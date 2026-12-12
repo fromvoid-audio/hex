@@ -330,7 +330,7 @@ impl PreparedSessionInventory {
                             })
                             .and_then(|definition| definition.resource_factory_inline_bound())
                             .ok_or(crate::Invalid("resource factory storage is unknown"))?;
-                        crate::native_device_resources::inline_resource_factory_bytes(
+                        crate::native_device_resources::resource_factory_storage_bytes(
                             factory, bound,
                         )
                         .map_err(|_| {

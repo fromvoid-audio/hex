@@ -170,7 +170,7 @@ impl PreparedSessionInventory {
                 let Some(bound) = entry.resource_factory_inline_bound else {
                     return Ok(bytes);
                 };
-                let actual = crate::native_device_resources::inline_resource_factory_bytes(
+                let actual = crate::native_device_resources::resource_factory_storage_bytes(
                     entry.factory.as_ref(),
                     bound,
                 )?;
@@ -182,9 +182,9 @@ impl PreparedSessionInventory {
             })
     }
 
-    /// Actual inline-only resource factory backing. The module declares heap absence and the
+    /// Resource factories are inline except for the audited drum rack pad table. The
     /// host validates the dynamic payload size against its pre-allocation definition bound.
-    /// Only the audited scalar sampler retarget proof is admitted alongside its
+    /// Only an audited scalar sampler or rack retarget proof is admitted alongside its
     /// factory. Other resource-factory proof/heap owners still refuse.
     pub(crate) fn visit_device_resource_factories<'a>(
         &'a self,
@@ -200,7 +200,7 @@ impl PreparedSessionInventory {
             let Some(bound) = resources.factory_inline_bound(factory.track) else {
                 continue;
             };
-            let bytes = crate::native_device_resources::inline_resource_factory_bytes(
+            let bytes = crate::native_device_resources::resource_factory_storage_bytes(
                 factory.factory.as_ref(),
                 bound,
             )?;

@@ -108,8 +108,12 @@ impl<'a> DrumRackDefinition<'a> {
                     .prepare_instrument(child_state, &pad_context)?,
             };
             let latency = prepared_inst.algorithmic_latency_frames().unwrap_or(0);
-            let Some(factory) = prepared_inst.prepare_mutable_runtime()? else {
-                return Err(DeviceContractError::UnsupportedProcessingClass);
+            let factory = match prepared_inst.prepare_mutable_runtime()? {
+                Some(factory) => factory,
+                None => Box::new(super::analytic::Bank::prepare(
+                    prepared_inst.as_ref(),
+                    pad.play_note,
+                )?),
             };
             let child_latency = factory.algorithmic_latency_frames().unwrap_or(latency);
             if child_latency > DRUM_RACK_MAX_COMPENSATION_DELAY_FRAMES {
@@ -317,12 +321,7 @@ impl NativeDeviceMetadata for DrumRackDefinition<'_> {
         let Some(rack_id) = NonZeroU64::new(1) else {
             return Err(DeviceContractError::InvalidId);
         };
-        DrumRackSpec {
-            rack_id,
-            gain: 1.0,
-            pads: Vec::new(),
-        }
-        .encode_state()
+        DrumRackSpec::empty_grid(rack_id, 36, DRUM_RACK_MAX_PADS)?.encode_state()
     }
 
     fn migrate_state(
@@ -583,6 +582,65 @@ pub(super) struct DrumRackRetargetProof {
     pub(super) sample_rate: u32,
 }
 
+impl DrumRackRuntime {
+    /// Control-side ceiling for the shared pad table, mappings and child factories.
+    /// PCM is owned and charged separately by the resource provider.
+    pub const FACTORY_BACKING_LIMIT: usize = DRUM_RACK_MAX_PADS * 128 * 1024;
+    pub const RETARGET_BYTES: usize = size_of::<DrumRackRetargetProof>();
+
+    /// Charge the complete shared table conservatively to each retained rack.
+    /// Only known analytic banks and explicitly inline child factories qualify.
+    pub fn resource_factory_bytes(
+        factory: &dyn PreparedMutableInstrumentRuntime,
+        bound: usize,
+    ) -> Option<usize> {
+        let rack = factory.as_any().downcast_ref::<PreparedDrumRackRuntime>()?;
+        let inline = size_of::<PreparedDrumRackRuntime>();
+        if inline != size_of_val(factory) || inline > bound {
+            return None;
+        }
+        let arc_header = 2 * size_of::<usize>();
+        let mut bytes = arc_header + size_of::<Vec<PreparedPadFactory>>();
+        bytes = bytes.checked_add(
+            rack.pads
+                .capacity()
+                .checked_mul(size_of::<PreparedPadFactory>())?,
+        )?;
+        for pad in rack.pads.iter() {
+            bytes = bytes.checked_add(pad.asset_slot_map.capacity().checked_mul(size_of::<(
+                DeviceAssetSlot,
+                DeviceAssetSlot,
+            )>(
+            ))?)?;
+            let child = pad.factory.as_ref();
+            bytes = bytes.checked_add(size_of_val(child))?;
+            if let Some(bank) = child.as_any().downcast_ref::<super::analytic::Bank>() {
+                bytes = bytes
+                    .checked_add(arc_header)?
+                    .checked_add(size_of_val(bank.notes.as_ref()))?;
+            } else if child.resource_factory_inline_bytes() != Some(size_of_val(child)) {
+                return None;
+            }
+        }
+        (bytes <= Self::FACTORY_BACKING_LIMIT).then_some(inline + bytes)
+    }
+
+    /// The rack proof owns only the target rack identity and sample rate.
+    pub fn history_retarget_inline_bytes(
+        factory: &dyn PreparedMutableInstrumentRuntime,
+        proof: &dyn PreparedInstrumentHistoryRetarget,
+    ) -> Option<usize> {
+        let rack = factory.as_any().downcast_ref::<PreparedDrumRackRuntime>()?;
+        let target = proof.as_any().downcast_ref::<DrumRackRetargetProof>()?;
+        (proof.type_id() == std::any::TypeId::of::<DrumRackRetargetProof>()
+            && size_of_val(proof) == Self::RETARGET_BYTES
+            && proof.declared_fixed_storage_bytes() == Self::RETARGET_BYTES
+            && target.rack_id == rack.rack_id
+            && target.sample_rate == rack.sample_rate)
+            .then_some(Self::RETARGET_BYTES)
+    }
+}
+
 impl PreparedInstrumentHistoryRetarget for DrumRackRetargetProof {
     fn declared_fixed_storage_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
@@ -616,10 +674,6 @@ impl PreparedMutableInstrumentRuntime for PreparedDrumRackRuntime {
 
     fn declared_twin_bytes(&self) -> usize {
         self.declared_twin_bytes
-    }
-
-    fn resource_factory_inline_bytes(&self) -> Option<usize> {
-        Some(std::mem::size_of::<Self>())
     }
 
     fn max_events_per_block(&self) -> usize {

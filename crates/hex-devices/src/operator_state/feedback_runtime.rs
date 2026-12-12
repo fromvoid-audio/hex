@@ -59,6 +59,10 @@ pub(super) fn prepare_factory(
 }
 
 impl PreparedMutableInstrumentRuntime for OperatorFeedbackFactory {
+    fn resource_factory_inline_bytes(&self) -> Option<usize> {
+        Some(size_of::<Self>())
+    }
+
     fn algorithmic_latency_frames(&self) -> Option<u32> {
         Some(0)
     }

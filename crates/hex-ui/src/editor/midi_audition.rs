@@ -15,11 +15,17 @@ pub(super) struct MidiAudition {
     active: Option<Active>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Clip(ClipId),
+    DrumPad(hex_project::DeviceId),
+}
+
 #[derive(Clone)]
 pub(super) struct Intent {
     generation: u64,
     revision: u64,
-    clip: ClipId,
+    origin: Origin,
     track: TrackId,
     epoch: Option<u64>,
     notes: [(u8, u8); MAX_NOTE_AUDITION_NOTES],
@@ -42,7 +48,7 @@ impl MidiAudition {
 
     pub(super) fn active_matches_bank(&self, clip: ClipId, notes: &[(u8, u8)]) -> bool {
         self.active.as_ref().is_some_and(|active| {
-            active.intent.clip == clip
+            active.intent.origin == Origin::Clip(clip)
                 && active.intent.len == notes.len()
                 && active.intent.notes[..active.intent.len] == *notes
                 && !active.output.is_cancelled()
@@ -52,8 +58,27 @@ impl MidiAudition {
 }
 
 impl Intent {
+    fn origin_is_current(&self, view: &EditorView) -> bool {
+        match self.origin {
+            Origin::Clip(clip) => {
+                view.midi_editor.audition.enabled && view.detail_clip_id() == Some(clip)
+            }
+            Origin::DrumPad(device) => {
+                view.device_panel.active
+                    && view.selected_track == Some(self.track)
+                    && view.state.as_ref().is_some_and(|s| {
+                        s.revision == self.revision
+                            && s.project
+                                .track(self.track)
+                                .and_then(hex_project::Track::instrument)
+                                .is_some_and(|d| d.id() == device && !d.bypassed())
+                    })
+            }
+        }
+    }
+
     fn matches_pending(&self, view: &EditorView) -> bool {
-        view.midi_editor.audition.enabled
+        self.origin_is_current(view)
             && view.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
             && view.audio_detail.clip_view_open
             && view.project_generation == self.generation
@@ -61,7 +86,6 @@ impl Intent {
                 .state
                 .as_ref()
                 .is_some_and(|state| state.revision == self.revision)
-            && view.detail_clip_id() == Some(self.clip)
             && self
                 .epoch
                 .is_none_or(|epoch| view.midi_editor.selection.epoch() == epoch)
@@ -70,7 +94,7 @@ impl Intent {
     }
 
     fn matches_active(&self, view: &EditorView) -> bool {
-        view.midi_editor.audition.enabled
+        self.origin_is_current(view)
             && view.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
             && view.audio_detail.clip_view_open
             && view.project_generation == self.generation
@@ -81,7 +105,6 @@ impl Intent {
                     state.revision == self.revision
                 }
             })
-            && view.detail_clip_id() == Some(self.clip)
             && self
                 .epoch
                 .is_none_or(|epoch| view.midi_editor.selection.epoch() == epoch)
@@ -321,7 +344,7 @@ impl EditorView {
         self.queue_and_trigger_midi_audition(Intent {
             generation: self.project_generation,
             revision: state.revision,
-            clip,
+            origin: Origin::Clip(clip),
             track,
             epoch: Some(self.midi_editor.selection.epoch()),
             notes,
@@ -368,12 +391,48 @@ impl EditorView {
         self.queue_and_trigger_midi_audition(Intent {
             generation: self.project_generation,
             revision: state.revision,
-            clip,
+            origin: Origin::Clip(clip),
             track,
             epoch: None,
             notes,
             len,
         })
+    }
+
+    pub(super) fn audition_drum_pad(
+        &mut self,
+        track: TrackId,
+        device: hex_project::DeviceId,
+        pitch: u8,
+    ) {
+        if self.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident {
+            self.error = Some("pad preview requires resident audio".into());
+            return;
+        }
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let mut notes = [(0, 0); MAX_NOTE_AUDITION_NOTES];
+        notes[0] = (pitch, 110);
+        self.midi_editor.audition.clear();
+        self.queue_and_trigger_midi_audition(Intent {
+            generation: self.project_generation,
+            revision: state.revision,
+            origin: Origin::DrumPad(device),
+            track,
+            epoch: None,
+            notes,
+            len: 1,
+        });
+    }
+
+    pub(super) fn drum_audition_track(&self) -> Option<TrackId> {
+        let audition = &self.midi_editor.audition;
+        let intent = audition
+            .pending
+            .as_ref()
+            .or_else(|| audition.active.as_ref().map(|a| &a.intent))?;
+        matches!(intent.origin, Origin::DrumPad(_)).then_some(intent.track)
     }
 
     fn queue_and_trigger_midi_audition(&mut self, intent: Intent) -> bool {
@@ -446,7 +505,7 @@ impl EditorView {
     ) {
         let matches = |intent: &Intent| {
             intent.generation == context.scene.generation
-                && intent.clip == context.scene.clip
+                && intent.origin == Origin::Clip(context.scene.clip)
                 && intent.epoch == Some(context.selection_epoch)
         };
         if self
@@ -524,7 +583,7 @@ impl EditorView {
             }
         }
 
-        if !self.midi_editor.audition.enabled
+        if (!self.midi_editor.audition.enabled && self.drum_audition_track().is_none())
             || !self.audio_detail.clip_view_open
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
@@ -568,7 +627,10 @@ impl EditorView {
             return None;
         }
 
-        let Some(track) = self.detail_midi_clip_owner_track() else {
+        let Some(track) = self
+            .drum_audition_track()
+            .or_else(|| self.detail_midi_clip_owner_track())
+        else {
             if self.is_clip_audition_only_root() {
                 self.retire_computer_keyboard_audio();
                 return Some(true);
@@ -699,7 +761,7 @@ impl EditorView {
     }
 
     pub(super) fn midi_audition_preparation_matches(&self, request: u64, revision: u64) -> bool {
-        self.midi_editor.audition.enabled
+        (self.midi_editor.audition.enabled || self.drum_audition_track().is_some())
             && self.audio_detail.clip_view_open
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open
@@ -707,7 +769,8 @@ impl EditorView {
             && request == self.recording.computer_keyboard.request_id
             && self.recording.computer_keyboard.target
                 == self
-                    .detail_midi_clip_owner_track()
+                    .drum_audition_track()
+                    .or_else(|| self.detail_midi_clip_owner_track())
                     .map(|track| (self.project_generation, revision, track))
             && self
                 .recording

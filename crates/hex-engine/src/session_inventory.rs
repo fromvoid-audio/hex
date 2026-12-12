@@ -82,7 +82,7 @@ struct PreparedMutableTrackInstrument {
 }
 
 /// Resource proofs need an audited actual ownership shape, rather than trusting
-/// the provider's byte declaration. CURRENT's exact-target scalar proof owns no
+/// the provider's byte declaration. The sampler and rack scalar proofs own no
 /// PCM, source lease or child allocation; arbitrary resource proofs still refuse.
 fn resource_retarget_inline_bytes(
     entry: &PreparedMutableTrackInstrument,
@@ -90,18 +90,22 @@ fn resource_retarget_inline_bytes(
     let Some(proof) = entry.history_retarget_target.as_deref() else {
         return Ok(0);
     };
-    if !entry
+    if entry
         .factory
         .as_any()
         .is::<hex_devices::sampler::PreparedSamplerRuntime>()
     {
-        return Err(crate::AudioStorageError::UnknownStorage);
+        hex_devices::sampler::PreparedSamplerRuntime::history_retarget_inline_bytes(proof)
+    } else {
+        hex_lattice::drum_rack::DrumRackRuntime::history_retarget_inline_bytes(
+            entry.factory.as_ref(),
+            proof,
+        )
     }
-    hex_devices::sampler::PreparedSamplerRuntime::history_retarget_inline_bytes(proof)
-        .filter(|bytes| {
-            *bytes > 0 && *bytes <= crate::mutable_instrument::MAX_INSTRUMENT_RETARGET_PROOF_BYTES
-        })
-        .ok_or(crate::AudioStorageError::UnknownStorage)
+    .filter(|bytes| {
+        *bytes > 0 && *bytes <= crate::mutable_instrument::MAX_INSTRUMENT_RETARGET_PROOF_BYTES
+    })
+    .ok_or(crate::AudioStorageError::UnknownStorage)
 }
 
 /// Structural work envelope. Guard ceilings are not physical CPU budgets.

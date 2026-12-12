@@ -37,7 +37,7 @@ pub use admission::{
     inspect_device_resource_union,
 };
 pub use ingress::ResidentAudioIngressRefusal;
-pub(crate) use prepared::{CompilerDeviceResources, inline_resource_factory_bytes};
+pub(crate) use prepared::{CompilerDeviceResources, resource_factory_storage_bytes};
 pub use prepared::{
     DeviceResourceAdmission, DeviceResourcePublication, DeviceResourcePublishError,
     MAX_PLAYBACK_DEVICE_RESOURCE_LEASES, PreparedDeviceResourceLease, PreparedDeviceResources,

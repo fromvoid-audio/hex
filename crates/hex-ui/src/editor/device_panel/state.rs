@@ -113,6 +113,8 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) instrument_catalog:
         Option<Result<Vec<hex_engine::NativeDeviceCatalogEntry>, String>>,
     pub(in crate::editor) pending_values: HashMap<ParameterKey, ParameterValue>,
+    pub(super) drum_sources: Option<DeviceId>,
+    pub(super) drum_pad: Option<(DeviceId, std::num::NonZeroU64)>,
     pub(super) operator_pages: HashMap<DeviceId, operator_panel::OperatorPanelState>,
     pub(super) operator_navigation_focus:
         HashMap<(DeviceId, operator_panel::NavigationTarget), gpui::FocusHandle>,

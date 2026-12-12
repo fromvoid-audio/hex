@@ -393,6 +393,8 @@ pub(in crate::editor) fn clear_owner_state(
     view.device_panel.controls.clear();
     view.device_panel.views.clear();
     view.device_panel.pending_values.clear();
+    view.device_panel.drum_sources = None;
+    view.device_panel.drum_pad = None;
     view.device_panel.operator_pages.clear();
     view.device_panel.operator_navigation_focus.clear();
     view.device_panel.operator_section_focus.clear();

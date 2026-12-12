@@ -59,7 +59,8 @@ fn reconcile_owner_inner(
                         definition.instrument().state().type_id().as_str(),
                         Ok("hex.instrument.fm4"
                             | "hex.instrument.operator"
-                            | "hex.instrument.sampler")
+                            | "hex.instrument.sampler"
+                            | "hex.rack.drum")
                     )
                 })
             || state

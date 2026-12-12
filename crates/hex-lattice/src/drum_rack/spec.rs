@@ -3,6 +3,44 @@
 use super::*;
 
 impl DrumRackSpec {
+    /// Consecutive receive notes, each triggering middle C on its own instrument.
+    pub fn empty_grid(
+        rack_id: NonZeroU64,
+        base_note: u8,
+        pad_count: usize,
+    ) -> Result<Self, DeviceContractError> {
+        if !(1..=DRUM_RACK_MAX_PADS).contains(&pad_count) {
+            return Err(DeviceContractError::InvalidParameterValue);
+        }
+        let mut pads = Vec::with_capacity(pad_count);
+        for idx in 0..pad_count {
+            let receive_note = base_note
+                .checked_add(idx as u8)
+                .filter(|&n| n <= 127)
+                .ok_or(DeviceContractError::InvalidParameterValue)?;
+            let pad_id = NonZeroU64::new((idx as u64) + 1).ok_or(DeviceContractError::InvalidId)?;
+            let device_id =
+                NonZeroU64::new(100 + (idx as u64) + 1).ok_or(DeviceContractError::InvalidId)?;
+            pads.push(DrumRackPadSpec {
+                pad_id,
+                device_id,
+                name: format!("pad {}", idx + 1),
+                receive_note,
+                play_note: 60,
+                choke_group: None,
+                gain: 1.0,
+                muted: false,
+                output_port: NativeOutputPortId::MAIN_STEREO,
+                state: None,
+            });
+        }
+        Ok(Self {
+            rack_id,
+            gain: 1.0,
+            pads,
+        })
+    }
+
     pub fn validate(&self) -> Result<(), DeviceContractError> {
         if !self.gain.is_finite() || !(0.0..=DRUM_RACK_MAX_PAD_GAIN).contains(&self.gain) {
             return Err(DeviceContractError::InvalidParameterValue);

@@ -130,9 +130,13 @@ impl super::EditorView {
                     |(generation, revision, track)| {
                         let live_target = self.live_midi_target_track(&state.project);
                         let track_matches = live_target == Some(track)
-                            || (self.midi_editor.audition.enabled
+                            || ((self.midi_editor.audition.enabled
+                                || self.drum_audition_track().is_some())
                                 && self.audio_detail.clip_view_open
-                                && self.detail_midi_clip_owner_track() == Some(track)
+                                && self
+                                    .drum_audition_track()
+                                    .or_else(|| self.detail_midi_clip_owner_track())
+                                    == Some(track)
                                 && self
                                     .recording
                                     .computer_keyboard
@@ -335,7 +339,9 @@ impl super::EditorView {
                     return true;
                 }
             }
-        } else if self.midi_editor.audition.enabled && self.audio_detail.clip_view_open {
+        } else if (self.midi_editor.audition.enabled || self.drum_audition_track().is_some())
+            && self.audio_detail.clip_view_open
+        {
             match input.with_live_audition() {
                 Ok(input) => input,
                 Err(error) => {
