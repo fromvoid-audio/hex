@@ -139,7 +139,9 @@ fn host_output_modulation_uses_output_automation_and_preserves_bypass() {
                     let normalized = (f64::from(base) + f64::from(DEPTH) * wave) as f32;
                     let db = (84_000.0 * f64::from(normalized) - 60_000.0).round() as f32 / 1000.0;
                     let provider = if provider_route {
-                        1.0 + 0.25 * wave as f32
+                        crate::device_modulation::utility_gain_ratio(
+                            0.25 * wave as f32 / MAX_UTILITY_GAIN,
+                        )
                     } else {
                         1.0
                     };

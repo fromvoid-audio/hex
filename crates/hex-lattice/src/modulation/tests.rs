@@ -398,3 +398,79 @@ fn fill_values_matches_scalar_sample_on_logarithmic_modulated_lanes() {
         assert_eq!(*chunk_val, scalar, "mismatch at offset {offset}");
     }
 }
+
+#[test]
+fn gain_depth_tracks_dial_travel_and_preserves_automation_units() {
+    let mut gain = target(1, 1.0);
+    gain.descriptor.presentation = ParameterPresentation::LinearAmplitudeDecibels;
+    let id = gain.descriptor.id;
+    let route = ModulationRoute {
+        source: 0,
+        target: id,
+        amount: 0.1,
+        range: [-1.0, 1.0],
+    };
+    let program = PreparedModulation::new(&[gain], &[route], 1).unwrap();
+    let samples: [&[f32]; 1] = [&[-1.0, 0.0, 1.0]];
+    let block = program.block(None, &samples, 3).unwrap();
+    let mut chunk = [None; 3];
+    block.fill_target_values(id, &mut chunk).unwrap();
+    // Above -18 dB the top 75% of travel spans 38 dB for a +20 dB maximum.
+    for (i, sign) in [-1.0, 0.0, 1.0].into_iter().enumerate() {
+        let expected = 10.0_f32.powf(sign * 0.1 * 38.0 / 0.75 / 20.0);
+        let Some(ParameterValue::Float(actual)) = chunk[i] else {
+            panic!("missing gain")
+        };
+        assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
+        assert_eq!(block.value_at(id, i), chunk[i]);
+        assert!((block.normalized_value_at(id, i).unwrap() * 10.0 - expected).abs() < 1e-6);
+    }
+    let upstream = Upstream { ids: [id] };
+    let samples: [&[f32]; 1] = [&[0.0, 1.0, 0.0]];
+    let block = program.block(Some(&upstream), &samples, 3).unwrap();
+    assert_eq!(block.value_at(id, 1), Some(ParameterValue::Float(10.0)));
+    assert_eq!(block.value_at(id, 0), Some(gain.base));
+}
+
+#[test]
+fn gain_travel_reaches_silence_and_both_decibel_knees() {
+    let mut gain = target(1, 0.0);
+    gain.descriptor.presentation = ParameterPresentation::LinearAmplitudeDecibels;
+    gain.semantics.modulation = ParameterModulation::SampleRate;
+    let id = gain.descriptor.id;
+    let route = ModulationRoute {
+        source: 0,
+        target: id,
+        amount: 1.0,
+        range: [-1.0, 1.0],
+    };
+    let program = PreparedModulation::new(&[gain], &[route], 1).unwrap();
+    let samples: [&[f32]; 1] = [&[-1.0, 0.025, 0.05, 0.125, 0.25, 1.0]];
+    let block = program.block(None, &samples, samples[0].len()).unwrap();
+    let amplitude = |db: f32| 10.0_f32.powf(db / 20.0);
+    for (i, expected) in [
+        0.0,
+        amplitude(-72.0) / 2.0,
+        amplitude(-72.0),
+        amplitude(-51.75),
+        amplitude(-18.0),
+        10.0,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let Some(ParameterValue::Float(actual)) = block.value_at(id, i) else {
+            panic!("missing gain")
+        };
+        assert!(
+            (actual - expected).abs() <= 1e-6 * expected,
+            "{actual} != {expected}"
+        );
+    }
+    let pressure =
+        PreparedPressureRoute::new(gain.descriptor, gain.semantics, 0.125, [-1.0, 1.0]).unwrap();
+    let value = pressure
+        .compose(gain.base, block.normalized_before_clamp(id, 3), 127)
+        .unwrap();
+    assert_eq!(Some(value), block.value_at(id, 4));
+}

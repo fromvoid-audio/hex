@@ -1,3 +1,4 @@
+use super::utility_gain_ratio;
 use crate::{
     Audio, AudioCandidateEffects, AudioCandidatePreparation, AudioSourceContext,
     AudioStorageLedgerReservation, PlaybackAction, PlaybackCommand, PreparedRevision,
@@ -179,7 +180,11 @@ fn macro_value_updates_active_sample_frames_and_matches_the_sealed_graph() {
         .unwrap();
     let mut output = [[0.0; 2]; 8];
     playback.render(&mut output[..3]).unwrap();
-    compare(&output[..3], 1.25, 1.0);
+    compare(
+        &output[..3],
+        utility_gain_ratio(0.25 / MAX_UTILITY_GAIN),
+        1.0,
+    );
     assert_eq!(
         meter.modulation_sample(source, ModulationOutputId::MAIN),
         Some(0.25)
@@ -190,10 +195,14 @@ fn macro_value_updates_active_sample_frames_and_matches_the_sealed_graph() {
     let mut successor = Playback::try_from_prepared_with_session(Arc::new(updated)).unwrap();
     successor.try_inherit_runtime_from(&mut playback).unwrap();
     successor.render(&mut output[3..]).unwrap();
-    compare(&output[3..], 2.0, -1.0);
+    compare(
+        &output[3..],
+        utility_gain_ratio(1.0 / MAX_UTILITY_GAIN),
+        -1.0,
+    );
 
     if render_sealed(editor.project(), asset, &audio, &mut output) {
-        compare(&output, 2.0, -1.0);
+        compare(&output, utility_gain_ratio(1.0 / MAX_UTILITY_GAIN), -1.0);
     }
 }
 
@@ -286,9 +295,15 @@ fn saved_button_switches_signed_gain_after_live_handoff() {
     let mut successor = Playback::try_from_prepared_with_session(Arc::new(updated)).unwrap();
     successor.try_inherit_runtime_from(&mut playback).unwrap();
     successor.render(&mut output[3..]).unwrap();
-    assert_eq!(output[3..], [dry.map(|sample| sample * 0.5); 5]);
+    assert_eq!(
+        output[3..],
+        [dry.map(|sample| sample * utility_gain_ratio(-0.5 / MAX_UTILITY_GAIN)); 5]
+    );
     if render_sealed(editor.project(), asset, &audio, &mut output) {
-        assert_eq!(output, [dry.map(|sample| sample * 0.5); 8]);
+        assert_eq!(
+            output,
+            [dry.map(|sample| sample * utility_gain_ratio(-0.5 / MAX_UTILITY_GAIN)); 8]
+        );
     }
 }
 
@@ -445,7 +460,7 @@ fn saved_source_routes_deliver_sample_rate_pcm_and_preserve_authored_macro_value
     let mut pcm = [[0.0; 2]; 8];
     let compare = |output: &[[f32; 2]], modulation: &[f32]| {
         for (index, frame) in output.iter().enumerate() {
-            let gain = 1.0 + modulation[index % modulation.len()];
+            let gain = utility_gain_ratio(modulation[index % modulation.len()] / MAX_UTILITY_GAIN);
             assert!((frame[0] - 0.125 * gain).abs() < 1e-6, "{frame:?}");
             assert!((frame[1] + 0.25 * gain).abs() < 1e-6, "{frame:?}");
         }
@@ -584,14 +599,14 @@ fn saved_lfo_rate_route_doubles_the_free_and_synced_phase_steps_in_both_graphs()
     // At +1 octave, the free 6 kHz oscillator advances a quarter
     // cycle per sample. The synced oscillator also advances a quarter
     // cycle until the tempo halves at frame four, then an eighth.
-    for (rate, gains) in [
+    for (rate, offsets) in [
         (
             lfo::Rate::Hertz(6_000.0),
-            [0.5, 0.75, 1.0, 1.25, 0.5, 0.75, 1.0, 1.25],
+            [-0.5, -0.25, 0.0, 0.25, -0.5, -0.25, 0.0, 0.25],
         ),
         (
             lfo::Rate::BeatsPerCycle(1.0 / 3000.0),
-            [0.5, 0.75, 1.0, 1.25, 0.5, 0.625, 0.75, 0.875],
+            [-0.5, -0.25, 0.0, 0.25, -0.5, -0.375, -0.25, -0.125],
         ),
     ] {
         let (_, revision) = editor.execute_prepared(command(rate), prepare).unwrap();
@@ -601,7 +616,8 @@ fn saved_lfo_rate_route_doubles_the_free_and_synced_phase_steps_in_both_graphs()
         playback.render(&mut pcm[..3]).unwrap();
         playback.render(&mut pcm[3..]).unwrap();
         let compare = |pcm: &[[f32; 2]; 8]| {
-            for (index, (frame, gain)) in pcm.iter().zip(gains).enumerate() {
+            for (index, (frame, offset)) in pcm.iter().zip(offsets).enumerate() {
+                let gain = utility_gain_ratio(offset / MAX_UTILITY_GAIN);
                 assert!(
                     (frame[0] - 0.125 * gain).abs() < 1e-6,
                     "{rate:?} frame {index}: {frame:?}"
@@ -722,9 +738,10 @@ fn macro_four_routes_each_output_and_applies_an_incoming_signal_per_sample() {
     playback
         .try_apply_action(PlaybackAction::Transport(PlaybackCommand::Play))
         .unwrap();
-    let compare = |frames: &[[f32; 2]], gains: &[f32], polarity: [f32; 2]| {
-        assert_eq!(frames.len(), gains.len());
-        for (&frame, &gain) in frames.iter().zip(gains) {
+    let compare = |frames: &[[f32; 2]], offsets: &[f32], polarity: [f32; 2]| {
+        assert_eq!(frames.len(), offsets.len());
+        for (&frame, &offset) in frames.iter().zip(offsets) {
+            let gain = utility_gain_ratio(offset / MAX_UTILITY_GAIN);
             assert!(
                 (frame[0] - dry[0] * gain * polarity[0]).abs() < 1e-6,
                 "{frame:?}"
@@ -737,7 +754,7 @@ fn macro_four_routes_each_output_and_applies_an_incoming_signal_per_sample() {
     };
     let mut output = [[0.0; 2]; 8];
     playback.render(&mut output[..3]).unwrap();
-    compare(&output[..3], &[1.625, 1.625, 1.375], [-1.0, 1.0]);
+    compare(&output[..3], &[0.625, 0.625, 0.375], [-1.0, 1.0]);
 
     let prior = editor.project().clone();
     let mut invalid = routes.clone();
@@ -767,11 +784,11 @@ fn macro_four_routes_each_output_and_applies_an_incoming_signal_per_sample() {
     let mut successor = Playback::try_from_prepared_with_session(Arc::new(updated)).unwrap();
     successor.try_inherit_runtime_from(&mut playback).unwrap();
     successor.render(&mut output[3..]).unwrap();
-    compare(&output[3..], &[1.25, 1.5, 1.5, 1.25, 1.25], [1.0, -1.0]);
+    compare(&output[3..], &[0.25, 0.5, 0.5, 0.25, 0.25], [1.0, -1.0]);
     if render_sealed(editor.project(), asset, &audio, &mut output) {
         compare(
             &output,
-            &[1.5, 1.5, 1.25, 1.25, 1.5, 1.5, 1.25, 1.25],
+            &[0.5, 0.5, 0.25, 0.25, 0.5, 0.5, 0.25, 0.25],
             [1.0, -1.0],
         );
     }
@@ -788,7 +805,7 @@ fn saved_math_inputs_drive_native_gain_in_ordinary_and_closed_graphs() {
         .encode()
         .unwrap(),
         &[(0.0, math::INPUT_A, 0.25), (0.25, math::INPUT_B, 0.125)],
-        &[1.0, 1.125, 0.875, 0.75],
+        &[0.0, 0.125, -0.125, -0.25],
     );
 }
 
@@ -807,7 +824,7 @@ fn saved_mix_blends_three_independent_signals_in_ordinary_and_closed_graphs() {
             (0.25, mix::INPUT_B, 0.25),
             (0.5, mix::BLEND, 0.25),
         ],
-        &[1.203125, 1.140625, 0.9375, 1.125],
+        &[0.203125, 0.140625, -0.0625, 0.125],
     );
 }
 
@@ -824,7 +841,7 @@ fn saved_steps_reaches_utility_gain_at_the_same_sample_in_ordinary_and_closed_gr
         .encode()
         .unwrap(),
         &[],
-        &[0.75, 0.75, 0.75, 0.75, 0.75, 0.75, 1.25, 1.25],
+        &[-0.25, -0.25, -0.25, -0.25, -0.25, -0.25, 0.25, 0.25],
     );
 }
 
@@ -841,7 +858,7 @@ fn saved_arrangement_steps_crosses_the_utility_boundary_after_seek() {
         .encode()
         .unwrap(),
         &[],
-        &[0.75, 0.75, 1.25, 1.25, 1.25, 1.25, 1.25, 1.25],
+        &[-0.25, -0.25, 0.25, 0.25, 0.25, 0.25, 0.25, 0.25],
         1498,
     );
 }
@@ -849,15 +866,15 @@ fn saved_arrangement_steps_crosses_the_utility_boundary_after_seek() {
 fn check_saved_routed_source(
     settings: hex_lattice_contract::NativeDeviceState,
     inputs: &[(f64, hex_lattice_contract::ParameterId, f32)],
-    gains: &[f32],
+    offsets: &[f32],
 ) {
-    check_saved_routed_source_from(settings, inputs, gains, 0);
+    check_saved_routed_source_from(settings, inputs, offsets, 0);
 }
 
 fn check_saved_routed_source_from(
     settings: hex_lattice_contract::NativeDeviceState,
     inputs: &[(f64, hex_lattice_contract::ParameterId, f32)],
-    gains: &[f32],
+    offsets: &[f32],
     start: u64,
 ) {
     use hex_devices::modulation::lfo;
@@ -986,7 +1003,8 @@ fn check_saved_routed_source_from(
     playback.render(&mut output[..3]).unwrap();
     playback.render(&mut output[3..]).unwrap();
     let check = |output: &[[f32; 2]]| {
-        for (&frame, &gain) in output.iter().zip(gains.iter().cycle()) {
+        for (&frame, &offset) in output.iter().zip(offsets.iter().cycle()) {
+            let gain = utility_gain_ratio(offset / MAX_UTILITY_GAIN);
             for (&actual, expected) in frame.iter().zip(dry.map(|sample| sample * gain)) {
                 assert!((actual - expected).abs() < 1e-6, "{frame:?}");
             }
@@ -1095,7 +1113,11 @@ fn saved_buttons_route_two_latches_independently_after_live_handoff() {
     assert_eq!(*editor.project(), stable);
 
     for (window, on, frame) in [
-        (2..5, [true, false], [0.1875, -0.375]),
+        (
+            2..5,
+            [true, false],
+            dry.map(|sample| sample * utility_gain_ratio(0.5 / MAX_UTILITY_GAIN)),
+        ),
         (5..8, [false, true], [0.125, 0.25]),
     ] {
         let (_, next) = editor

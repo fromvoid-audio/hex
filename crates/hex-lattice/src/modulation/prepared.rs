@@ -94,10 +94,18 @@ impl PreparedModulation {
                 .normalization
                 .normalize(descriptor, target.base)?;
             let mapping = Mapping::prepare(descriptor, target.semantics)?;
+            let gain_scale = gain::GainScale::prepare(descriptor, target.semantics);
             ids.push(descriptor.id);
             prepared_targets.push(Target {
                 authored: target,
                 normalized_base,
+                base_position: match (gain_scale, target.base) {
+                    (Some(scale), ParameterValue::Float(amplitude)) => {
+                        scale.position(f64::from(amplitude))
+                    }
+                    _ => f64::from(normalized_base),
+                },
+                gain_scale,
                 mapping,
                 route_start: 0,
                 route_end: 0,

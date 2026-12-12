@@ -225,7 +225,9 @@ fn saved_lfos_modulate_automation_per_sample_in_arrangement_session_and_sealed_p
     let project = hex_project::Project::from_snapshot(editor.project().snapshot()).unwrap();
     let assert_pcm = |frames: [[f32; 2]; 8]| {
         for (index, frame) in frames.into_iter().enumerate() {
-            let gain = 1.75 + [0.0, 1.0, 0.0, -1.0][index % 4];
+            let offset = [0.0, 1.0, 0.0, -1.0][index % 4] - 0.25;
+            let gain =
+                2.0 * crate::device_modulation::utility_gain_ratio(offset / MAX_UTILITY_GAIN);
             assert!(
                 (frame[0] - 0.125 * gain).abs() < 1e-6,
                 "left at {index}: {frame:?}"
@@ -298,10 +300,11 @@ fn saved_lfos_modulate_automation_per_sample_in_arrangement_session_and_sealed_p
     next.try_inherit_runtime_from(&mut prior).unwrap();
     let mut first = [[0.0; 2]];
     next.render(&mut first).unwrap();
-    // At the inherited fourth sample the LFO is negative one. Its new
-    // depth makes the gain 1.25, compared with 0.75 before the edit.
-    assert!((first[0][0] - 0.125 * 1.25).abs() < 1e-6, "{first:?}");
-    assert!((first[0][1] + 0.25 * 1.25).abs() < 1e-6, "{first:?}");
+    // At the inherited fourth sample the LFO is negative one. Its reduced
+    // depth combines with the second route relative to the automated base.
+    let gain = 2.0 * crate::device_modulation::utility_gain_ratio(-0.75 / MAX_UTILITY_GAIN);
+    assert!((first[0][0] - 0.125 * gain).abs() < 1e-6, "{first:?}");
+    assert!((first[0][1] + 0.25 * gain).abs() < 1e-6, "{first:?}");
 
     if !crate::audio_storage_constructor_layout_supported() {
         eprintln!("sealed modulation playback requires the supported constructor layout");
@@ -447,8 +450,9 @@ fn assert_utility_input_modulation(
     renderer.render(&mut output[..3]).unwrap();
     renderer.render(&mut output[3..]).unwrap();
     for ((actual, input), level) in output.into_iter().zip(inputs).zip(levels) {
+        let gain = crate::device_modulation::utility_gain_ratio(level / MAX_UTILITY_GAIN);
         for (output, dry) in actual.into_iter().zip(input) {
-            assert!((output - dry * (1.0 + level)).abs() < 1e-6, "{output}");
+            assert!((output - dry * gain).abs() < 1e-6, "{output}");
         }
     }
 }
@@ -531,7 +535,9 @@ fn saved_square_lfo_uses_its_shape_at_each_utility_sample() {
         render.render(block).unwrap();
     }
     for (i, frame) in output.into_iter().enumerate() {
-        let gain = [1.5, 1.5, 0.5, 0.5][i % 4];
+        let gain = crate::device_modulation::utility_gain_ratio(
+            [0.5, 0.5, -0.5, -0.5][i % 4] / MAX_UTILITY_GAIN,
+        );
         for (actual, input) in frame.into_iter().zip(dry) {
             assert!((actual - input * gain).abs() < 1e-6);
         }
