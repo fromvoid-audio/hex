@@ -3354,6 +3354,79 @@ fn assert_cursor_keeps_clip_detail(cx: &mut TestAppContext, midi: bool) {
 }
 
 #[gpui::test]
+fn u_sets_arrangement_play_start_and_moves_the_locked_marker(cx: &mut TestAppContext) {
+    cx.update(super::bind_editor_keys);
+    let (project, _, track, _) = audio_project();
+    let (handle, editor) = editor_window(cx, project, Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let lane = visual
+        .debug_bounds(Box::leak(
+            format!("arrangement-lane-{}", track.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    let at = |fraction| point(lane.left() + lane.size.width * fraction, lane.center().y);
+
+    visual.simulate_click(at(0.125), Modifiers::default());
+    visual.run_until_parked();
+    let first = editor.read_with(&visual, |v, _| v.interaction.edit_cursor.unwrap().frame);
+    visual.simulate_keystrokes("u");
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.valid_locked_play_start().map(|cursor| cursor.frame),
+            Some(first)
+        );
+    });
+    let marker_x = visual
+        .debug_bounds("locked-play-start-top")
+        .unwrap()
+        .center()
+        .x;
+
+    visual.simulate_click(at(0.5), Modifiers::default());
+    visual.run_until_parked();
+    let second = editor.read_with(&visual, |v, _| {
+        assert_eq!(v.playback_start_frame(), first);
+        v.interaction.edit_cursor.unwrap().frame
+    });
+    editor.update(&mut visual, |v, cx| {
+        v.interaction.play_start_at_beginning = true;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("u");
+    visual.run_until_parked();
+
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.valid_locked_play_start().map(|cursor| cursor.frame),
+            Some(second)
+        );
+        assert_eq!(v.playback_start_frame(), second);
+        assert!(v.test_probes.last_transport_command.is_none());
+        assert!(v.test_probes.last_enqueued_edit.is_none());
+    });
+    assert!(
+        visual
+            .debug_bounds("locked-play-start-top")
+            .unwrap()
+            .center()
+            .x
+            > marker_x
+    );
+
+    visual.simulate_click(at(0.75), Modifiers::default());
+    editor.update(&mut visual, |v, cx| {
+        v.recording.computer_keyboard.enabled = true;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("u");
+    editor.read_with(&visual, |v, _| assert_eq!(v.playback_start_frame(), second));
+}
+
+#[gpui::test]
 fn either_cursor_triangle_locks_play_start_across_selection_and_unlocks(cx: &mut TestAppContext) {
     use super::time_selection::TimeSelection;
     use hex_engine::playback::PlaybackCommand;
