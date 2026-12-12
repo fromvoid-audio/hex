@@ -9,7 +9,7 @@ pub(crate) use config::TrackBuildConfig;
 pub use mix::PreparedTrackMix;
 pub(crate) use mix::TrackSoloSelection;
 pub(crate) use render_audio::AudioRangeMix;
-pub(crate) use render_instrument::TrackInstrumentContext;
+pub(crate) use render_instrument::{MidiPaste, TrackInstrumentContext};
 
 use crate::{
     Clip, Invalid, clip_index, gain_envelope, midi_activity, midi_clip_volume, midi_compile,

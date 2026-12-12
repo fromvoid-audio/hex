@@ -71,6 +71,19 @@ impl Playback {
             runtime.arm_browser_audition(track, start, timing);
         }
     }
+    /// Audition a late V paste through the destination instrument on this pass.
+    pub fn arm_midi_paste(
+        &mut self,
+        track: hex_project::TrackId,
+        clip: hex_project::ClipId,
+        start: u64,
+        timing: &BrowserAuditionTiming,
+    ) {
+        if let Some(runtime) = self.runtime.session_mut() {
+            runtime.arm_midi_paste(track, clip, start, timing);
+        }
+    }
+
     pub fn bind_browser_audition_transport(&mut self, output_identity: u64, epoch: u64) {
         if let Some(runtime) = self.runtime.session_mut() {
             runtime.bind_browser_audition_transport(output_identity, epoch);

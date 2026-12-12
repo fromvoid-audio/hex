@@ -451,14 +451,16 @@ fn automation_locked_controls_cut_paste_insert_and_fill_time_range() {
         .unwrap()
         .gain_envelope();
     assert!(after_paste.len() >= 2);
-    assert_eq!(after_paste[0].beat, BeatTime::from_quarters(2).unwrap());
-    assert!((after_paste[0].gain - 0.25).abs() < 1e-4);
+    // The old first point held backward. Pasting at beat two preserves that prefix.
+    assert_eq!(after_paste[0].beat, BeatTime::ZERO);
+    assert_eq!(after_paste[0].gain, 0.75);
+    assert_eq!(after_paste[1].beat, BeatTime::from_quarters(2).unwrap());
+    assert_eq!(after_paste[1].incoming_gain, Some(0.75));
+    assert_eq!(after_paste[1].gain, 0.25);
 }
 
 #[test]
 fn clip_paste_in_place_arms_live_audition_on_late_handoff_and_undoes_cleanly() {
-    use std::sync::{Arc, Mutex, atomic::AtomicBool};
-
     struct TempWav {
         dir: std::path::PathBuf,
         path: std::path::PathBuf,
@@ -506,64 +508,8 @@ fn clip_paste_in_place_arms_live_audition_on_late_handoff_and_undoes_cleanly() {
         }
     }
 
-    struct CapturePlaybackSink {
-        latest: Arc<Mutex<Option<hex_engine::playback::Playback>>>,
-        revision: u64,
-    }
-    impl WorkerAudioSink for CapturePlaybackSink {
-        fn initialize(&mut self, _: &AtomicBool) -> Result<u32, String> {
-            Ok(48_000)
-        }
-        fn canonical_changed(&mut self, _: Arc<CanonicalAudioSourceSnapshot>) {}
-        fn close(&mut self) {}
-        fn poll(&mut self) {}
-        fn resident_publication_enabled(&self) -> bool {
-            true
-        }
-        fn publish_resident_transition(
-            &mut self,
-            request: crate::service::ResidentPublicationRequest<'_>,
-            _: &mut dyn FnMut(
-                &[hex_engine::native_device_resources::DeviceResourceAdmission<'_>],
-            ) -> Result<(), String>,
-        ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
-            self.revision += 1;
-            *self.latest.lock().unwrap() = Some(request.playback);
-            Ok(ResidentPublicationAcceptance::Submitted {
-                output_identity: 7,
-                audio_revision: self.revision,
-            })
-        }
-    }
-
     let wav = TempWav::new(64);
-    let latest = Arc::new(Mutex::new(None));
-    let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES
-        .checked_mul(2)
-        .unwrap();
-    let service = Service::with_audio_sink_and_native_reservation(
-        32,
-        8_000_000,
-        None,
-        Box::new(CapturePlaybackSink {
-            latest: Arc::clone(&latest),
-            revision: 0,
-        }),
-        crate::ResidentNativeReservation {
-            storage: hex_engine::AudioStorageLedgerReservation {
-                data_rows: 256,
-                handle_rows: 64,
-                root_rows: 64,
-                max_retained_bytes: retained,
-                max_construction_peak_bytes: retained
-                    + hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
-            },
-            max_scan_frames: 8_000_000,
-        },
-    )
-    .unwrap();
-    next_event(&service);
-
+    let (service, latest) = paste_service();
     let imported = run(&service, Request::Import(wav.path.clone()));
     let track = imported.state.project.tracks()[0].id();
     let original_clip = imported.state.project.tracks()[0].clips()[0].id();
@@ -648,4 +594,193 @@ fn clip_paste_in_place_arms_live_audition_on_late_handoff_and_undoes_cleanly() {
     assert_eq!(undone.state.project.track(track).unwrap().clips().len(), 2);
     let redone = run(&service, Request::Redo);
     assert_eq!(redone.state.project.track(track).unwrap().clips().len(), 3);
+}
+
+type CapturedPlayback = std::sync::Arc<std::sync::Mutex<Option<hex_engine::playback::Playback>>>;
+
+fn paste_service() -> (Service, CapturedPlayback) {
+    use std::sync::{Arc, Mutex, atomic::AtomicBool};
+    struct CapturePlaybackSink {
+        latest: Arc<Mutex<Option<hex_engine::playback::Playback>>>,
+        revision: u64,
+    }
+    impl WorkerAudioSink for CapturePlaybackSink {
+        fn initialize(&mut self, _: &AtomicBool) -> Result<u32, String> {
+            Ok(48_000)
+        }
+        fn canonical_changed(&mut self, _: Arc<CanonicalAudioSourceSnapshot>) {}
+        fn close(&mut self) {}
+        fn poll(&mut self) {}
+        fn resident_publication_enabled(&self) -> bool {
+            true
+        }
+        fn publish_resident_transition(
+            &mut self,
+            request: crate::service::ResidentPublicationRequest<'_>,
+            _: &mut dyn FnMut(
+                &[hex_engine::native_device_resources::DeviceResourceAdmission<'_>],
+            ) -> Result<(), String>,
+        ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+            self.revision += 1;
+            *self.latest.lock().unwrap() = Some(request.playback);
+            Ok(ResidentPublicationAcceptance::Submitted {
+                output_identity: 7,
+                audio_revision: self.revision,
+            })
+        }
+    }
+
+    let latest = Arc::new(Mutex::new(None));
+    let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES
+        .checked_mul(2)
+        .unwrap();
+    let service = Service::with_audio_sink_and_native_reservation(
+        32,
+        8_000_000,
+        None,
+        Box::new(CapturePlaybackSink {
+            latest: Arc::clone(&latest),
+            revision: 0,
+        }),
+        crate::ResidentNativeReservation {
+            storage: hex_engine::AudioStorageLedgerReservation {
+                data_rows: 256,
+                handle_rows: 64,
+                root_rows: 64,
+                max_retained_bytes: retained,
+                max_construction_peak_bytes: retained
+                    + hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+            },
+            max_scan_frames: 8_000_000,
+        },
+    )
+    .unwrap();
+    next_event(&service);
+
+    (service, latest)
+}
+
+#[test]
+fn clip_paste_in_place_plays_missed_midi_attack_only_on_the_paste_pass() {
+    check_midi_paste(3_064, 1, hex_project::default_instrument_state().unwrap());
+    check_midi_paste(0, 1, hex_project::default_instrument_state().unwrap());
+    check_midi_paste(3_064, 2, hex_project::default_instrument_state().unwrap());
+    check_midi_paste(
+        3_064,
+        1,
+        hex_engine::default_native_device_state_for_class(
+            hex_engine::NativeDeviceClass::Instrument,
+            hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.operator"),
+        )
+        .unwrap(),
+    );
+}
+
+fn check_midi_paste(lateness: u64, epoch: u64, state: hex_lattice_contract::NativeDeviceState) {
+    use hex_engine::playback::{BrowserAuditionTiming, PlaybackAction, PlaybackCommand};
+    let (service, latest) = paste_service();
+    let added = run(
+        &service,
+        Request::Edit(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state,
+            }
+            .into(),
+        ),
+    );
+    let track = added.state.project.tracks()[0].id();
+    let placed = run(
+        &service,
+        Request::Edit(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::ONE,
+            }
+            .into(),
+        ),
+    );
+    let Some(Created::Clip(clip)) = placed.created else {
+        panic!("missing clip")
+    };
+    for (pitch, start) in [(60, 0), (67, 0), (64, 1)] {
+        run(
+            &service,
+            Request::Edit(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::from_ratio(start, 4).unwrap(),
+                    duration: BeatTime::from_ratio(1, 32).unwrap(),
+                    pitch,
+                    channel: 0,
+                    velocity: 110,
+                }
+                .into(),
+            ),
+        );
+    }
+    run(&service, Request::CopyClips(vec![clip]));
+    let mut previous = latest.lock().unwrap().take().unwrap();
+    let target = 96_000;
+    previous
+        .try_apply_action(PlaybackAction::Transport(PlaybackCommand::PlayFrom(
+            target + lateness - 64,
+        )))
+        .unwrap();
+    previous.render(&mut [[0.0; 2]; 64]).unwrap();
+    run(
+        &service,
+        Request::PasteInPlace {
+            track,
+            frame: target,
+            audition_timing: Some(BrowserAuditionTiming {
+                grid: hex_project::ResolvedInputGrid::off(),
+                output_identity: 7,
+                transport_epoch: 1,
+            }),
+        },
+    );
+    let mut next = latest.lock().unwrap().take().unwrap();
+    next.bind_browser_audition_transport(7, epoch);
+    next.try_inherit_runtime_in_control_context(&mut previous, Some(0), Some(0))
+        .unwrap();
+    let mut heard = vec![[0.0; 2]; 8_000];
+    for block in heard.chunks_mut(128) {
+        next.render(block).unwrap();
+    }
+    // A stale gesture must match ordinary playback at the inherited position,
+    // including any existing release tail, instead of restarting the chord.
+    let reference_start = if epoch == 1 {
+        target
+    } else {
+        target + lateness
+    };
+    next.try_apply_action(PlaybackAction::Transport(PlaybackCommand::PlayFrom(
+        reference_start,
+    )))
+    .unwrap();
+    let mut reference = vec![[0.0; 2]; heard.len()];
+    for block in reference.chunks_mut(128) {
+        next.render(block).unwrap();
+    }
+    if epoch == 1 {
+        assert!(reference[..512].iter().any(|f| f[0].abs() > 0.001));
+        assert!(reference[6_000..6_512].iter().any(|f| f[0].abs() > 0.001));
+        assert!(
+            heard[..512].iter().any(|f| f[0].abs() > 0.001),
+            "missed chord during paste"
+        );
+    }
+    let error = reference
+        .iter()
+        .zip(heard)
+        .map(|(a, b)| (a[0] - b[0]).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(
+        error < 0.0001,
+        "MIDI paste at delay {lateness}, epoch {epoch} differed from replay by {error}"
+    );
 }

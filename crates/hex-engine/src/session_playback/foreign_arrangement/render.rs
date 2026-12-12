@@ -166,45 +166,53 @@ fn stage_authored_events_for_span(
             RouteOwner::Arrangement => {
                 let mut overflow = false;
                 track
-                    .for_each_mutable_midi_span(context.arrangement, end, |span| {
-                        if !span.admitted_at_interactive_start(context.interactive_onset_floor) {
-                            return;
-                        }
-                        if span.start < context.arrangement && !(chase || wrapped || first_route) {
-                            return;
-                        }
-                        let key = MutableOccurrenceKey::new(
-                            id,
-                            span.clip,
-                            span.note,
-                            span.iteration,
-                            context.loop_pass,
-                        );
-                        // A faster tempo can round a held occurrence's
-                        // start to the new cursor. It already has a gate.
-                        if retimed_cursor
-                            && ledger
-                                .notes
-                                .iter()
-                                .any(|note| !note.note_off_sent && note.signature.key() == key)
-                        {
-                            return;
-                        }
-                        overflow |= onsets
-                            .push(MutableNoteOnset {
-                                key,
-                                onset_beat: span.onset_beat,
-                                gate_end_beat: span.gate_end_beat,
-                                source_start: span.start.max(context.arrangement),
-                                source_gate_end: span.gate_end,
-                                pitch: span.pitch,
-                                channel: span.channel,
-                                velocity: span.velocity,
-                                expression: span.expression,
-                                contributor_fade_in: false,
-                            })
-                            .is_err();
-                    })
+                    .visit_mutable_playback_spans(
+                        context.arrangement,
+                        end,
+                        session
+                            .route
+                            .midi_paste
+                            .filter(|p| p.applies(context.arrangement, context.performance)),
+                        context.interactive_onset_floor,
+                        |span| {
+                            if span.start < context.arrangement
+                                && !(chase || wrapped || first_route)
+                            {
+                                return;
+                            }
+                            let key = MutableOccurrenceKey::new(
+                                id,
+                                span.clip,
+                                span.note,
+                                span.iteration,
+                                context.loop_pass,
+                            );
+                            // A faster tempo can round a held occurrence's
+                            // start to the new cursor. It already has a gate.
+                            if retimed_cursor
+                                && ledger
+                                    .notes
+                                    .iter()
+                                    .any(|note| !note.note_off_sent && note.signature.key() == key)
+                            {
+                                return;
+                            }
+                            overflow |= onsets
+                                .push(MutableNoteOnset {
+                                    key,
+                                    onset_beat: span.onset_beat,
+                                    gate_end_beat: span.gate_end_beat,
+                                    source_start: span.start.max(context.arrangement),
+                                    source_gate_end: span.gate_end,
+                                    pitch: span.pitch,
+                                    channel: span.channel,
+                                    velocity: span.velocity,
+                                    expression: span.expression,
+                                    contributor_fade_in: false,
+                                })
+                                .is_err();
+                        },
+                    )
                     .map_err(|_| SessionPlaybackError::MutableInstrumentEvents)?;
                 if overflow {
                     return Err(SessionPlaybackError::MutableInstrumentEvents);

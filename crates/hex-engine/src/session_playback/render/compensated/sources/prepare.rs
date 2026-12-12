@@ -356,12 +356,16 @@ impl SessionPlayback {
         {
             track
                 .render_raw_instrument(
-                    (prep.window.arrangement_frame, prep.window.performance_frame),
+                    prep.window.arrangement_frame,
                     output,
-                    &self.scratch.suppressions,
-                    &self.analytic_state.analytic_continuations,
-                    Some(self.revision.session().timing()),
-                    prep.window.interactive_onset_floor,
+                    crate::track::TrackInstrumentContext {
+                        paste: route.midi_paste,
+                        performance_frame: prep.window.performance_frame,
+                        suppressions: &self.scratch.suppressions,
+                        continuations: &self.analytic_state.analytic_continuations,
+                        timing: Some(self.revision.session().timing()),
+                        interactive_onset_floor: prep.window.interactive_onset_floor,
+                    },
                 )
                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
             quantized_jump::apply_or_record_track_source(

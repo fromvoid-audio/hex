@@ -150,6 +150,9 @@ impl SessionPlayback {
                     }
                 }
                 self.clocks.playing = false;
+                for route in &mut self.route_state.routes {
+                    route.midi_paste = None;
+                }
                 self.aux_routers.browser_audition.voices = Default::default();
             }
             SessionPlaybackCommand::Stop => {

@@ -61,6 +61,7 @@ impl SessionPlayback {
             tail.cancel();
         }
         for route in &mut self.route_state.routes {
+            route.midi_paste = None;
             route.current_first_frame = false;
             route.audio_release = None;
             route.last_source_frame = SourceFrameBits::default();
@@ -265,6 +266,7 @@ impl SessionPlayback {
         self.clocks.route_historical_floors.fill(None);
         self.restart_audio_history(&[false; MAX_TRACKS]);
         for route in &mut self.route_state.routes {
+            route.midi_paste = None;
             route.pending = None;
             if let RouteOwner::Session { clip, .. } = route.owner {
                 route.owner = RouteOwner::Session {

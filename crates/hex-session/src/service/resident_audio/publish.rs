@@ -552,7 +552,7 @@ pub(in crate::service) fn execute_command(
 }
 
 /// Same as [`execute_command`], optionally arming live onset audition on the
-/// newly pasted resident audio clip during playback (`'v'` paste-in-place).
+/// newly pasted resident audio or MIDI clip during playback (`'v'` paste-in-place).
 pub(in crate::service) fn execute_paste_command(
     session: &mut Session,
     command: Command,
