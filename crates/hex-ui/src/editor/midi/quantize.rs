@@ -7,8 +7,8 @@ use hex_project::{BeatTime, Command, Invalid, MidiCommand, MidiNoteInsert, MidiN
 use hex_session::service::Request;
 
 impl EditorView {
-    pub(in crate::editor) fn quantize_selected_midi_notes(&mut self) {
-        if self.edit_pending() || self.midi_editor.selection.is_empty() {
+    pub(in crate::editor) fn quantize_midi_notes(&mut self) {
+        if self.edit_pending() {
             return;
         }
         let Some(clip) = self.detail_midi_clip_data() else {
@@ -36,16 +36,22 @@ impl EditorView {
             .midi_clip()
             .ok_or(Invalid("selected midi source is unavailable"))?;
         let selection = &self.midi_editor.selection;
+        let all_notes = selection.is_empty();
+        let target_count = if all_notes {
+            source.notes().len()
+        } else {
+            selection.len()
+        };
         let origin = source.source_start().raw();
         let grid = self.midi_editor.snap_grid;
         let mut updates = Vec::new();
         updates
-            .try_reserve_exact(selection.len())
+            .try_reserve_exact(target_count)
             .map_err(|_| Invalid("could not reserve quantized notes"))?;
         for note in source
             .notes()
             .iter()
-            .filter(|note| selection.contains(note.id()))
+            .filter(|note| all_notes || selection.contains(note.id()))
         {
             let last_start = source
                 .source_length()

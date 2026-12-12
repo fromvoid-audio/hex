@@ -21,9 +21,7 @@ fn note(start: u64, duration: u64, pitch: u8) -> MidiNoteInsert {
 }
 
 #[gpui::test]
-fn command_q_quantizes_selected_onsets_to_the_source_grid_in_one_history_step(
-    cx: &mut TestAppContext,
-) {
+fn q_quantizes_selected_onsets_to_the_source_grid_in_one_history_step(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |view, _| {
         assert!(view.enqueue(Request::Edit(Command::from(
@@ -65,7 +63,7 @@ fn command_q_quantizes_selected_onsets_to_the_source_grid_in_one_history_step(
         notes
     });
     visual.run_until_parked();
-    visual.simulate_keystrokes("cmd-q");
+    visual.simulate_keystrokes("q");
     pump(&editor, &mut visual);
     let quantized = editor.read_with(&visual, |view, _| {
         let notes = view.midi_clip().unwrap().notes();
@@ -82,7 +80,7 @@ fn command_q_quantizes_selected_onsets_to_the_source_grid_in_one_history_step(
         assert_eq!(view.midi_editor.selection.len(), 3);
         notes.to_vec()
     });
-    visual.simulate_keystrokes("cmd-q cmd-z");
+    visual.simulate_keystrokes("q cmd-z");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.midi_clip().unwrap().notes(), original);
@@ -95,7 +93,7 @@ fn command_q_quantizes_selected_onsets_to_the_source_grid_in_one_history_step(
 }
 
 #[gpui::test]
-fn command_q_keeps_notes_when_grid_is_off_or_snapping_would_overwrite(cx: &mut TestAppContext) {
+fn q_keeps_notes_when_grid_is_off_or_snapping_would_overwrite(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |view, _| {
         assert!(
@@ -107,21 +105,15 @@ fn command_q_keeps_notes_when_grid_is_off_or_snapping_would_overwrite(cx: &mut T
     });
     pump(&editor, &mut visual);
     let original = editor.update(&mut visual, |view, cx| {
-        view.midi_editor.selection.clear();
-        cx.notify();
-        view.midi_clip().unwrap().notes().to_vec()
-    });
-    assert_eq!(original.len(), 2);
-    // An empty selection consumes the shortcut without closing the editor.
-    visual.simulate_keystrokes("cmd-q");
-    editor.update(&mut visual, |view, cx| {
-        assert!(view.error.is_none(), "{:?}", view.error);
-        assert!(!view.persistence.automation_close_preflight.frozen());
-        view.midi_editor.selection.set_single(original[0].id());
+        let notes = view.midi_clip().unwrap().notes().to_vec();
+        assert_eq!(notes.len(), 2);
+        view.midi_editor.selection.set_single(notes[0].id());
         view.midi_editor.snap_grid = MidiGrid::Off;
         cx.notify();
+        notes
     });
-    visual.simulate_keystrokes("cmd-q");
+    visual.run_until_parked();
+    visual.simulate_keystrokes("q");
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, cx| {
         assert_eq!(view.midi_clip().unwrap().notes(), original);
@@ -130,7 +122,7 @@ fn command_q_keeps_notes_when_grid_is_off_or_snapping_would_overwrite(cx: &mut T
         view.midi_editor.snap_grid = MidiGrid::Sixteenth;
         cx.notify();
     });
-    visual.simulate_keystrokes("cmd-q");
+    visual.simulate_keystrokes("q");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.midi_clip().unwrap().notes(), original);
@@ -140,13 +132,59 @@ fn command_q_keeps_notes_when_grid_is_off_or_snapping_would_overwrite(cx: &mut T
         );
     });
 
-    let focus = editor.read_with(&visual, |view, _| view.focus.clone());
-    visual.update(|window, _| focus.focus(window));
     visual.simulate_keystrokes("cmd-q");
     editor.read_with(&visual, |view, _| {
         assert!(
             view.persistence.automation_close_preflight.frozen(),
-            "outside the piano roll, command-q requests quit"
+            "command-q requests quit even while the piano roll is focused"
         );
+    });
+}
+
+#[gpui::test]
+fn q_quantizes_all_notes_only_with_piano_roll_focus(cx: &mut TestAppContext) {
+    let (mut visual, editor, _environment, clip) = fixture(cx);
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            view.enqueue(Request::Edit(Command::from(MidiCommand::AddMidiNotes {
+                clip,
+                notes: vec![note(3, 2, 60), note(11, 2, 62)],
+            })))
+        );
+    });
+    pump(&editor, &mut visual);
+    let (arrangement_focus, piano_focus, original) = editor.update(&mut visual, |view, cx| {
+        view.midi_editor.selection.clear();
+        view.midi_editor.snap_grid = MidiGrid::Sixteenth;
+        cx.notify();
+        (
+            view.focus.clone(),
+            view.midi_editor.focus.clone(),
+            view.midi_clip().unwrap().notes().to_vec(),
+        )
+    });
+
+    visual.update(|window, _| arrangement_focus.focus(window));
+    visual.run_until_parked();
+    visual.simulate_keystrokes("q");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.midi_clip().unwrap().notes(), original);
+    });
+
+    visual.update(|window, _| piano_focus.focus(window));
+    visual.run_until_parked();
+    visual.simulate_keystrokes("q");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let notes = view.midi_clip().unwrap().notes();
+        assert_eq!(notes.len(), original.len());
+        for (old, start) in original.iter().zip([4, 12]) {
+            let new = notes.iter().find(|note| note.id() == old.id()).unwrap();
+            assert_eq!(new.start(), tick(start));
+            assert_eq!(new.duration(), old.duration());
+            assert_eq!(new.active(), old.active());
+        }
+        assert!(view.midi_editor.selection.is_empty());
     });
 }
