@@ -78,9 +78,6 @@ fn browser_drag_fixture_with_tracks(
     PreferencesTestDirectory,
     std::path::PathBuf,
 ) {
-    let directory = PreferencesTestDirectory::new();
-    let path = directory.0.join("loop.WAV");
-    std::fs::write(&path, mono_pcm_wav(4_800)).expect("wav fixture");
     let mut model = Editor::new(Project::new(48_000).expect("project"), 4).expect("editor");
     let mut tracks = Vec::with_capacity(names.len());
     for name in names {
@@ -94,6 +91,22 @@ fn browser_drag_fixture_with_tracks(
         };
         tracks.push(track);
     }
+    let (handle, editor, directory, path) = browser_drag_project(cx, model.project());
+    (handle, editor, tracks, directory, path)
+}
+
+fn browser_drag_project(
+    cx: &mut TestAppContext,
+    project: &Project,
+) -> (
+    gpui::AnyWindowHandle,
+    gpui::Entity<EditorView>,
+    PreferencesTestDirectory,
+    std::path::PathBuf,
+) {
+    let directory = PreferencesTestDirectory::new();
+    let path = directory.0.join("loop.WAV");
+    std::fs::write(&path, mono_pcm_wav(4_800)).expect("wav fixture");
     let bootstrap = cx.add_window(|_, _| Empty);
     let handle = *bootstrap;
     let editor = cx
@@ -109,7 +122,7 @@ fn browser_drag_fixture_with_tracks(
                 view.state = Some(Arc::new(ViewState {
                     canonical_audio_source: None,
                     comparison_audio: None,
-                    project: Arc::new(model.project().clone()),
+                    project: Arc::new(project.clone()),
                     waveforms: Default::default(),
                     source_overviews: Default::default(),
                     audio_clip_waveforms: Default::default(),
@@ -147,7 +160,7 @@ fn browser_drag_fixture_with_tracks(
             editor
         })
         .expect("editor window");
-    (handle, editor, tracks, directory, path)
+    (handle, editor, directory, path)
 }
 
 fn windowed_audition_matches_resident_pcm(cx: &mut TestAppContext, rate: u32, fraction: f64) {

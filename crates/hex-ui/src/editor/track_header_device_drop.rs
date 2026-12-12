@@ -218,7 +218,25 @@ impl EditorView {
         let revision = self.state.as_ref().map(|state| state.revision);
         let owner = cx.entity();
         let sample_owner = owner.clone();
+        let hover_owner = owner.clone();
         header
+            .on_drag_move::<BrowserAudioDrag>(move |event, window, cx| {
+                let pointer = event.event.position;
+                if !event.bounds.contains(&pointer) {
+                    return;
+                }
+                let view = hover_owner.read(cx);
+                // The edge of a group header can still insert a new sampler track.
+                if view
+                    .state
+                    .as_ref()
+                    .and_then(|state| state.project.track(track))
+                    .is_some_and(hex_project::Track::is_group)
+                    && view.painted_sampler_track_gap(pointer).is_none()
+                {
+                    cx.set_active_drag_cursor_style(gpui::CursorStyle::OperationNotAllowed, window);
+                }
+            })
             .drag_over::<BrowserAudioDrag>(move |style, drag, _, cx| {
                 let view = sample_owner.read(cx);
                 let is_gap = view.mode == super::EditorMode::Arrangement

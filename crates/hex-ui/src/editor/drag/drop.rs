@@ -382,7 +382,9 @@ impl EditorView {
         if let Some(drag) = self.browser.active_audio_drag.clone() {
             let snap_changed = drag.snap_modifier.replace(held) != held;
             let copy_changed = drag.copy_modifier.replace(copy) != copy;
-            cx.set_active_drag_cursor_style(copy_cursor(copy), window);
+            if cx.active_drag_cursor_style() != Some(gpui::CursorStyle::OperationNotAllowed) {
+                cx.set_active_drag_cursor_style(copy_cursor(copy), window);
+            }
             if (snap_changed || copy_changed)
                 && let Some((x, y)) = drag.last_pointer.get()
             {

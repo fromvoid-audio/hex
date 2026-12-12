@@ -670,3 +670,102 @@ fn browser_sample_header_gaps_insert_loaded_sampler_tracks(cx: &mut TestAppConte
         fixture.finish(cx);
     }
 }
+
+#[gpui::test]
+fn sample_drag_warns_before_release_only_on_group_headers(cx: &mut TestAppContext) {
+    use crate::editor::EditorMode;
+    use gpui::CursorStyle;
+
+    for mode in [EditorMode::Arrangement, EditorMode::Session] {
+        let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+        let Created::Track(track) = model
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "child".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("child track")
+        };
+        let Created::Track(group) = model
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+                name: "group".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("group track")
+        };
+        let (handle, editor, _directory, _) = browser_drag_project(cx, model.project());
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(gpui::size(px(1500.0), px(850.0)));
+        editor.update(&mut visual, |view, cx| {
+            view.mode = mode;
+            view.browser.open = true;
+            view.browser.auto_audition = false;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let source = visual.debug_bounds("browser-entry-0").unwrap().center();
+        let mut header = |id: TrackId| {
+            let prefix = if mode == EditorMode::Arrangement {
+                "arrangement-track-header"
+            } else {
+                "session-track-label"
+            };
+            visual
+                .debug_bounds(Box::leak(
+                    format!("{prefix}-{}", id.value()).into_boxed_str(),
+                ))
+                .unwrap()
+        };
+        let blocked = header(group);
+        let valid = header(track).center();
+        visual.simulate_mouse_down(source, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(
+            point(source.x + px(12.0), source.y),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        let mut hover = |position, expected| {
+            visual.simulate_mouse_move(position, MouseButton::Left, Modifiers::default());
+            visual.run_until_parked();
+            visual.update(|_, cx| assert_eq!(cx.active_drag_cursor_style(), Some(expected)));
+            assert_eq!(
+                visual
+                    .debug_bounds("browser-audio-floating-preview")
+                    .is_some(),
+                expected != CursorStyle::OperationNotAllowed
+            );
+        };
+        hover(blocked.center(), CursorStyle::OperationNotAllowed);
+        hover(valid, CursorStyle::Arrow);
+        if mode == EditorMode::Arrangement {
+            hover(
+                point(blocked.center().x, blocked.top() + px(1.0)),
+                CursorStyle::Arrow,
+            );
+        }
+        hover(blocked.center(), CursorStyle::OperationNotAllowed);
+        visual.simulate_modifiers_change(Modifiers {
+            alt: true,
+            ..Default::default()
+        });
+        visual.run_until_parked();
+        visual.update(|_, cx| {
+            assert_eq!(
+                cx.active_drag_cursor_style(),
+                Some(CursorStyle::OperationNotAllowed)
+            )
+        });
+        visual.simulate_mouse_up(blocked.center(), MouseButton::Left, Modifiers::default());
+        editor.read_with(&visual, |view, _| {
+            assert!(view.browser.active_audio_drag.is_none());
+            assert!(!view.first_sampler_pending_matches(1));
+            assert_eq!(
+                view.state.as_ref().unwrap().project.tracks(),
+                model.project().tracks()
+            );
+        });
+    }
+}
