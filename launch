@@ -1,7 +1,31 @@
 #!/bin/sh
-# Update this checkout and run the optimized desktop app.
+# Open the local macOS bundle, or update and run from source.
 set -e
 cd "$(dirname "$0")"
+if [ "${1-}" = --source ]; then
+    shift
+elif [ "$(uname -s)" = Darwin ]; then
+    if [ "${HEX_DEV_APP_PATH+x}" ]; then
+        app=$HEX_DEV_APP_PATH
+    else
+        app=$(python3 -c 'import json; print(json.load(open("scripts/hex-test-build.json"))["app_path"])')
+    fi
+    case "$app" in
+        /*) ;;
+        *)
+            common=$(git rev-parse --git-common-dir)
+            primary=$(CDPATH= cd -P "$common/.." && pwd -P)
+            app="$primary/$app"
+            ;;
+    esac
+    executable="$app/Contents/MacOS/hex"
+    if [ ! -f "$executable" ] || [ ! -x "$executable" ]; then
+        printf 'hex: no runnable macOS bundle at %s\nuse ./launch --source to build and run from this checkout\n' "$app" >&2
+        exit 1
+    fi
+    exec "$executable" "$@"
+fi
+
 git pull
 # Open the runtime steps from the updated checkout.
 exec /bin/sh ./scripts/run-desktop.sh "$@"

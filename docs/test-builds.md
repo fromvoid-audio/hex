@@ -9,19 +9,26 @@ Supply optimized exact-source builds for user testing. Save and quit hex first;
 never force-quit, discard unsaved projects or claim replacing a file reloads a
 running process. Preserve projects, media, preferences and historical artifacts.
 
-## Run from source
+## Launch the local app or run from source
 
 ```sh
-./launch                    # git pull, then cargo run -r
+./launch                    # run the local macOS hex.app
 ./launch --diagnostics=off  # forward arguments to hex
+./launch --source           # git pull, then cargo run -r
 ```
 
-The launcher runs in the checkout containing it. It stops on a failed pull and
-forwards all arguments to the release binary. It does not install an app bundle,
-run local CI, or terminate an existing process. Git and Cargo use their normal
-configuration, including `CARGO_TARGET_DIR` when set.
+On macOS, `./launch` runs the configured local `hex.app`, by default
+`artifacts/hex.app` in the primary checkout, including when launched from a
+linked worktree. Set `HEX_DEV_APP_PATH` to open a different local bundle.
+If the bundle is missing, use `./launch --source` to run from the checkout.
+The installed app's build and Dock icon come from that bundle.
 
-On macOS arm64, `./launch` also makes VST3 discovery available in the source
+The source launch runs in its own checkout. It stops on a failed pull and
+forwards arguments to the release binary. Git and Cargo use their normal
+configuration, including `CARGO_TARGET_DIR` when set. On other platforms,
+`./launch` runs from source by default.
+
+On macOS arm64, `./launch --source` also makes VST3 discovery available in the source
 build. Set `HEX_VST3_SDK` to a pinned clean SDK checkout, or place it at
 `artifacts/vst3-sdk` in the primary checkout. The first preparation for a new
 native helper source needs committed native helper files and the configured
