@@ -361,6 +361,9 @@ fn external_audio_batch_ui_to_real_service_orders_media_and_whole_undo_redo(
                 .find(|a| a.id() == clip.asset())
                 .unwrap();
             assert_eq!(asset.path(), paths[i]);
+            let stem = ["Z", "a"][i];
+            assert_eq!(t.name(), stem);
+            assert_eq!(clip.name(), stem);
             assert_eq!(clip.duration(), if i == 0 { 48_000 } else { 7 });
         }
         assert_eq!(

@@ -498,8 +498,10 @@ impl Session {
             }
             _ => None,
         };
-        let command = verified_import_command(&source, destination, self.project(), 0)
-            .with_auto_group_color(auto_color_group_tracks);
+        let command = verified_import_command(&source, destination, || {
+            self.project().next_default_track_name(0)
+        })
+        .with_auto_group_color(auto_color_group_tracks);
         let commands = vec![command];
         let mut bank = self.media_bank();
         bank.epoch = fresh_source_epoch()?;
@@ -568,8 +570,7 @@ pub(crate) fn exceeds_resident_decode(
 fn verified_import_command(
     source: &VerifiedAudioFile,
     destination: VerifiedImportDestination,
-    project: &Project,
-    pending_tracks: usize,
+    new_track_name: impl FnOnce() -> String,
 ) -> Command {
     let path = source.path().to_path_buf();
     let rate = source.source_rate();
@@ -579,7 +580,7 @@ fn verified_import_command(
     match destination {
         VerifiedImportDestination::NewTrack { before, start } => {
             Command::from(hex_project::ClipCommand::ImportPreparedAudioTrackAt {
-                name: project.next_default_track_name(pending_tracks),
+                name: new_track_name(),
                 before_track: before,
                 start,
                 path,

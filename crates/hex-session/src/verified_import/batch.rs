@@ -160,44 +160,34 @@ impl Session {
         };
         let following =
             options.following_destination(self.project(), destination, sources.len())?;
-        let mut created_tracks = 0usize;
         for (index, source) in sources.iter().enumerate() {
             let destination = if index == 0 { destination } else { following };
-            let (target, pending_tracks) = match destination {
+            let target = match destination {
                 AudioBatchDestination::Console(_) => {
                     let cell = console_cell
                         .ok_or(SessionError::Invalid("console import target missing"))?;
-                    (
-                        VerifiedImportDestination::Session {
-                            track: cell.track,
-                            scene: cell.scene,
-                        },
-                        0,
-                    )
+                    VerifiedImportDestination::Session {
+                        track: cell.track,
+                        scene: cell.scene,
+                    }
                 }
-                AudioBatchDestination::Track { track, .. } => (
-                    VerifiedImportDestination::Track {
-                        track,
-                        start: cursor,
-                        overwrite: options.overwrite,
-                    },
-                    0,
-                ),
+                AudioBatchDestination::Track { track, .. } => VerifiedImportDestination::Track {
+                    track,
+                    start: cursor,
+                    overwrite: options.overwrite,
+                },
                 AudioBatchDestination::NewTracks { before_track, .. } => {
-                    let pending = created_tracks;
-                    created_tracks += 1;
-                    (
-                        VerifiedImportDestination::NewTrack {
-                            before: before_track,
-                            start: cursor,
-                        },
-                        pending,
-                    )
+                    VerifiedImportDestination::NewTrack {
+                        before: before_track,
+                        start: cursor,
+                    }
                 }
             };
             commands.push(
-                verified_import_command(source, target, self.project(), pending_tracks)
-                    .with_auto_group_color(options.auto_color_group_tracks),
+                verified_import_command(source, target, || {
+                    options.new_track_name(self.project(), source.path(), sources.len())
+                })
+                .with_auto_group_color(options.auto_color_group_tracks),
             );
             if matches!(following, AudioBatchDestination::Track { .. }) {
                 cursor = cursor
