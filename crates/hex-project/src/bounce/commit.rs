@@ -56,6 +56,12 @@ pub(super) fn commit_planned(
     };
     let mut first = None;
     let mut last = None;
+    let print_mixers = match &target {
+        BounceTarget::MergeInto { source, target } => project
+            .plan_merge_into_bounce(source, *target)?
+            .prints_mixers(),
+        _ => false,
+    };
     let merged_target_clips: BTreeSet<ClipId> = if target.is_merge_into() {
         plan.iter()
             .filter(|item| item.source == BounceSource::Arrangement)
@@ -394,6 +400,17 @@ pub(super) fn commit_planned(
     } = &target
     {
         clear_baked_ordinary_track_devices(project, *dest)?;
+        if print_mixers {
+            // These stages are already in every printed destination file.
+            // Keep the downstream group, sends and their automation live.
+            let owner = project.track_mut(*dest)?;
+            owner.gain = 1.0;
+            owner.balance = 0.0;
+            owner.muted = false;
+            owner.gain_lane = Default::default();
+            owner.balance_lane = Default::default();
+            owner.mute_lane = Default::default();
+        }
         match source {
             BounceMergeSource::Clips { clips, .. } => {
                 let external_clips: Vec<ClipId> = clips
