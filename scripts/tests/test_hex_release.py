@@ -7,6 +7,7 @@ import sys
 import json
 from pathlib import Path
 import plistlib
+import re
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -16,6 +17,21 @@ from unittest.mock import patch
 SPEC = importlib.util.spec_from_file_location("release_fixture", Path(__file__).resolve().parents[1] / "hex-release.py")
 release = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(release)
+
+
+class PublishedAppIconTests(unittest.TestCase):
+    def test_ship_uses_the_same_icon_as_the_local_release_bundle(self):
+        root = Path(__file__).resolve().parents[2]
+        config = (root / "release.toml").read_text()
+        app = config.split("\n[macos.app]\n", 1)[1].split("\n[", 1)[0]
+        icon = re.search(r'^icon\s*=\s*("[^"\n]+")', app, re.MULTILINE)
+        self.assertIsNotNone(icon, "the published app must configure an icon")
+        with tempfile.TemporaryDirectory() as temporary:
+            resources = Path(temporary)
+            icon_name = release.delivery.stage_app_icon(root, resources)
+            ship_icon = root / json.loads(icon[1])
+            self.assertEqual(ship_icon.name, icon_name)
+            self.assertEqual(ship_icon.read_bytes(), (resources / icon_name).read_bytes())
 
 
 class DeliveryImportSourceTests(unittest.TestCase):
