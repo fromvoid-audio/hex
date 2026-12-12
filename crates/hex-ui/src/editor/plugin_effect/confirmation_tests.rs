@@ -524,7 +524,7 @@ fn confirmation_modal_keyboard_precedence_expiry_and_project_replace(cx: &mut Te
     assert!(visual.debug_bounds("device-insert-confirmation").is_none());
     assert!(visual.update(|window, _| editor_focus.is_focused(window)));
 
-    // 2. Tab cycles cancel -> proceed -> cancel, and Enter/Space activates focused button.
+    // 2. Tab cycles cancel -> proceed -> cancel, and Enter activates focused button.
     let (_service_tab, offer_tab) = make_confirmation_offer(Duration::from_secs(30));
     editor.update(&mut visual, |view, cx| {
         view.install_device_confirmation(offer_tab.clone());
@@ -553,7 +553,7 @@ fn confirmation_modal_keyboard_precedence_expiry_and_project_replace(cx: &mut Te
     assert!(visual.debug_bounds("device-insert-confirmation").is_none());
     assert!(visual.update(|window, _| editor_focus.is_focused(window)));
 
-    // 3. Space on cancel activates cancel and does not toggle playback underneath.
+    // 3. Space leaves the dialog pending. Enter activates cancel.
     let (_service_space, offer_space) = make_confirmation_offer(Duration::from_secs(30));
     editor.update(&mut visual, |view, cx| {
         view.install_device_confirmation(offer_space.clone());
@@ -562,8 +562,12 @@ fn confirmation_modal_keyboard_precedence_expiry_and_project_replace(cx: &mut Te
     visual.run_until_parked();
     visual.simulate_keystrokes("space");
     visual.run_until_parked();
+    assert!(offer_space.is_pending());
+    assert!(visual.debug_bounds("device-insert-confirmation").is_some());
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
     assert!(!offer_space.is_pending());
-    assert!(!offer_space.proceed(), "Space on cancel must call cancel()");
+    assert!(!offer_space.proceed(), "Enter on cancel must call cancel()");
     assert!(visual.debug_bounds("device-insert-confirmation").is_none());
     assert!(visual.update(|window, _| editor_focus.is_focused(window)));
 

@@ -127,7 +127,7 @@ fn diagrams_stage_keyboard_choices_without_context_or_transport_edits_and_commit
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     assert!(visual.debug_bounds(popup(device)).is_none());
-    visual.simulate_keystrokes("space");
+    visual.simulate_keystrokes("enter");
     visual.simulate_keystrokes("right");
     visual.simulate_keystrokes("enter");
     pump_until(&editor, cx, |view| {

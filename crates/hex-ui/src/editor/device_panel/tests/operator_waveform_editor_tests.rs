@@ -81,7 +81,7 @@ fn waveform_panel_keeps_the_envelope_stable_and_obeys_native_edit_barriers(
         bounds(&mut visual, format!("device-drop-card-{}", device.value())),
         closed
     );
-    visual.simulate_keystrokes("space");
+    visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     let row = operator_context_selection_tests::row_background(&mut visual, device, 3);
     visual.simulate_click(row, Modifiers::default());

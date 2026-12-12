@@ -10,10 +10,11 @@ use std::{cell::Cell, rc::Rc};
 gpui::actions!(hex_source_picker, [OpenSourcePicker]);
 
 pub(in crate::editor) fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        gpui::KeyBinding::new("enter", OpenSourcePicker, Some("hex_source_picker")),
-        gpui::KeyBinding::new("space", OpenSourcePicker, Some("hex_source_picker")),
-    ]);
+    cx.bind_keys([gpui::KeyBinding::new(
+        "enter",
+        OpenSourcePicker,
+        Some("hex_source_picker"),
+    )]);
 }
 
 #[derive(Default)]

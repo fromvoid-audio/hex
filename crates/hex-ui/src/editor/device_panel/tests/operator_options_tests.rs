@@ -76,7 +76,7 @@ fn optional_oscillator_controls_resize_the_real_rail_and_commit_native_history(
         bounds(&mut visual, "device-drop-card", device).size.width,
         closed.size.width
     );
-    visual.simulate_keystrokes("space");
+    visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     assert_eq!(
         bounds(&mut visual, "device-drop-card", device).size.width,

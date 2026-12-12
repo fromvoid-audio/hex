@@ -582,7 +582,16 @@ fn operator_section_navigation_keeps_rendered_bounds_and_owner_fields(cx: &mut T
             view.device_panel.operator_pages[&device].page,
             page_before_space
         );
-        assert!(view.test_probes.last_transport_command.is_none());
+        assert!(view.test_probes.last_transport_command.is_some());
+        assert!(
+            view.device_panel.operator_previews[&device]
+                .routing_popup
+                .is_none()
+        );
+    });
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
         assert!(
             view.device_panel.operator_previews[&device]
                 .routing_popup

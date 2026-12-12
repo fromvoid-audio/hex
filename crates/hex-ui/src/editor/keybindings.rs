@@ -278,6 +278,13 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
     ]);
     hex_widgets::bind_numeric_control_keys(cx);
     hex_widgets::bind_selector_keys(cx);
+    // GPUI resolves actions before raw key capture. Leave Space unbound here
+    // so the editor's repeat-aware transport handler gets it even in a popup.
+    cx.bind_keys([KeyBinding::new(
+        "space",
+        gpui::NoAction,
+        Some("hex_selector"),
+    )]);
     hex_widgets::bind_text_input_keys(cx);
     // Foreground automation handles clipboard and duplicate actions. Other
     // background clip shortcuts have no target while automation owns focus.

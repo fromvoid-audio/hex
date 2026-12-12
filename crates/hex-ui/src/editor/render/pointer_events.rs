@@ -98,7 +98,6 @@ impl EditorView {
                 context.contains("hex_text_editing")
                     || context.contains("hex_text_input")
                     || context.contains("hex_browser_search")
-                    || context.contains("hex_modulator_slot")
                     || context.contains("hex_device_confirmation")
                     || context.contains("hex_missing_media")
                     || context.contains("hex_issue_report")

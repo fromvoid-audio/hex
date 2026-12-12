@@ -510,7 +510,6 @@ pub(in crate::editor) fn bind_keys(cx: &mut gpui::App) {
         gpui::KeyBinding::new("down", SlotStepDown, Some("hex_modulator_slot")),
         gpui::KeyBinding::new("left", SlotStepDown, Some("hex_modulator_slot")),
         gpui::KeyBinding::new("enter", SlotArmToggle, Some("hex_modulator_slot")),
-        gpui::KeyBinding::new("space", SlotArmToggle, Some("hex_modulator_slot")),
         gpui::KeyBinding::new("escape", SlotExitModMode, Some("hex_modulator_slot")),
         gpui::KeyBinding::new("backspace", SlotRemove, Some("hex_modulator_slot")),
         gpui::KeyBinding::new("delete", SlotRemove, Some("hex_modulator_slot")),
