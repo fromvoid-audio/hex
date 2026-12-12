@@ -35,7 +35,6 @@ impl Gallery {
         }));
         let mut macro_panel = hex_widgets::HostSlotPanelConfig::new(
             "sandbox-macros",
-            "macros",
             "no macros",
             theme::device_style(active_theme, theme::DeviceStyleRole::Control),
         );
@@ -57,7 +56,6 @@ impl Gallery {
         });
         let mut modulator_panel = hex_widgets::HostSlotPanelConfig::new(
             "sandbox-modulators",
-            "modulators",
             "no modulators",
             theme::device_style(active_theme, theme::DeviceStyleRole::Control),
         );

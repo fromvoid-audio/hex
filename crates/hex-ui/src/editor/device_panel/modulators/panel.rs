@@ -101,27 +101,9 @@ pub(in crate::editor) fn panel_with_targets(
     }
     let mut slot_cfg = hex_widgets::HostSlotPanelConfig::new(
         "device-modulator-slots",
-        "modulators",
         "no modulators",
         theme::device_style(active_theme, theme::DeviceStyleRole::Control),
     );
-    if bank.sources().len() < hex_project::MAX_MODULATORS_PER_DEVICE
-        && (hex_engine::device_available_modulation_outputs(device) > 0 || can_add_note_pressure)
-    {
-        let target = AddModulatorTarget {
-            generation,
-            revision,
-            owner: view.device_panel.owner,
-            device: id,
-        };
-        let add_button = add_slot(active_theme, format!("add-modulator-{}", id.value())).on_click(
-            cx.listener(move |view, event: &gpui::ClickEvent, window, cx| {
-                cx.stop_propagation();
-                open_add_menu(view, target, is_effect, event.position(), window, cx);
-            }),
-        );
-        slot_cfg.add_slot = Some(add_button.into_any_element());
-    }
     let mut body = div().flex().flex_col().flex_shrink_0().gap(px(3.0));
     if let Some(source) = selected
         && host_gain_available
@@ -240,6 +222,26 @@ pub(in crate::editor) fn panel_with_targets(
             interactive: Some(interactive),
         });
     }
+    if bank.sources().len() < hex_project::MAX_MODULATORS_PER_DEVICE
+        && (hex_engine::device_available_modulation_outputs(device) > 0 || can_add_note_pressure)
+    {
+        let target = AddModulatorTarget {
+            generation,
+            revision,
+            owner: view.device_panel.owner,
+            device: id,
+        };
+        slot_cfg.set_add_slots(|index| {
+            add_slot(active_theme, format!("add-modulator-{}", id.value()), index)
+                .on_click(
+                    cx.listener(move |view, event: &gpui::ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        open_add_menu(view, target, is_effect, event.position(), window, cx);
+                    }),
+                )
+                .into_any_element()
+        });
+    }
     if !bank.sources().is_empty() {
         slot_cfg.detail = Some(
             div()
@@ -258,7 +260,16 @@ pub(in crate::editor) fn panel_with_targets(
     Some(hex_widgets::host_slot_panel(slot_cfg).into_any_element())
 }
 
-fn add_slot(active_theme: theme::ActiveTheme, key: String) -> gpui::Stateful<gpui::Div> {
+fn add_slot(
+    active_theme: theme::ActiveTheme,
+    key: String,
+    index: usize,
+) -> gpui::Stateful<gpui::Div> {
+    let key = if index == 0 {
+        key
+    } else {
+        format!("{key}-{index}")
+    };
     let style = theme::device_style(active_theme, theme::DeviceStyleRole::Control);
     div()
         .id(ElementId::Name(key.clone().into()))

@@ -98,6 +98,7 @@ pub struct DeviceFrameStyle {
     pub(crate) border: u32,
     pub(crate) header_background: u32,
     pub(crate) header_text: u32,
+    pub(crate) modulator_accent: (u32, u32),
 }
 
 impl From<ControlStyle> for DeviceFrameStyle {
@@ -106,12 +107,19 @@ impl From<ControlStyle> for DeviceFrameStyle {
             border: controls.border,
             header_background: controls.surface,
             header_text: controls.text,
+            modulator_accent: (controls.accent, controls.accent_text),
             controls,
         }
     }
 }
 
 impl DeviceFrameStyle {
+    /// Match the open modulator strip to its toggle. Macros use the control accent.
+    pub fn with_modulator_accent(mut self, background: u32, text: u32) -> Self {
+        self.modulator_accent = (background, text);
+        self
+    }
+
     /// Inject semantic header foreground/background colors, independently of the
     /// shell. The product can supply a contrast-checked selected foreground.
     pub fn with_header_colors(mut self, background: u32, text: u32) -> Self {

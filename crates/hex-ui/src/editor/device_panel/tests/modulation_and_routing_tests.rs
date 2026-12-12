@@ -366,7 +366,7 @@ fn modulation_panel_closes_the_add_menu_when_its_device_is_removed(cx: &mut Test
     click_modulator_control(&mut visual, "device-modulator-toggle".into(), false);
     click_modulator_control(
         &mut visual,
-        format!("add-modulator-{}", device.value()),
+        format!("add-modulator-{}-1", device.value()),
         false,
     );
     assert!(visual.debug_bounds("context-menu-panel").is_some());
