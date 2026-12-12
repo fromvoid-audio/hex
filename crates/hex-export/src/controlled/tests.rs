@@ -110,6 +110,45 @@ fn per_item_bounce_progress_tracks_queued_active_peaks_and_done() {
 }
 
 #[test]
+fn bounce_preview_matches_per_frame_peaks_at_unaligned_bin_boundaries() {
+    let frames: Vec<_> = (0..1041)
+        .map(|index| {
+            if index % 57 == 0 {
+                [f32::INFINITY, 0.0]
+            } else if index % 63 == 0 {
+                [f32::NAN, -0.75]
+            } else {
+                [(index % 97) as f32 / 96.0, -(index % 37) as f32 / 36.0]
+            }
+        })
+        .collect();
+    for (span, chunk) in [(256, 21), (257, 256), (1031, 119), (1031, 256)] {
+        let job = ExportControl::default();
+        let item = job.for_bounce_item(0, 1).unwrap();
+        let mut expected = [0_u8; BOUNCE_PREVIEW_BINS];
+        for (index, block) in frames.chunks(chunk).enumerate() {
+            let offset = index * chunk;
+            item.record_bounce_preview(offset as u64, span as u64, block);
+            for (index, [left, right]) in block.iter().enumerate() {
+                let frame = offset + index;
+                if frame < span {
+                    let bin = frame * BOUNCE_PREVIEW_BINS / span;
+                    let sample = left.abs().max(right.abs());
+                    if sample.is_finite() {
+                        expected[bin] =
+                            expected[bin].max((sample.clamp(0.0, 1.0) * 255.0).round() as u8);
+                    }
+                }
+            }
+            let progress = job.bounce_item_progress(0);
+            let mut visible = expected;
+            visible[progress.filled_bins..].fill(0);
+            assert_eq!(progress.peaks, visible, "{span} / {chunk} at {offset}");
+        }
+    }
+}
+
+#[test]
 fn control_storage_quote_counts_owned_capacity_and_rejects_unbounded_selection() {
     let mut editor = Editor::new(hex_project::Project::new(48000).unwrap(), 1).unwrap();
     let Created::Track(track) = editor
