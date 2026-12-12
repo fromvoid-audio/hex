@@ -449,25 +449,40 @@ impl EditorView {
                 .is_some_and(|bounds| bounds.contains(&position))
     }
 
-    pub(in crate::editor) fn set_arrangement_play_start_key(
+    pub(in crate::editor) fn handle_arrangement_play_start_key(
         &mut self,
+        event: &gpui::KeyDownEvent,
         window: &gpui::Window,
-        cx: &Context<Self>,
+        cx: &mut Context<Self>,
     ) -> bool {
-        if self.recording.computer_keyboard.enabled
+        if event.keystroke.key != "u"
+            || event.keystroke.modifiers != Modifiers::default()
+            || self.recording.computer_keyboard.enabled
             || !self.focus.is_focused(window)
+            || window.context_stack().iter().any(|context| {
+                context.contains("hex_text_editing") || context.contains("hex_text_input")
+            })
             || self.state.is_none()
             || !self.play_start_interaction_available(cx)
         {
             return false;
         }
+        if event.is_held {
+            return true;
+        }
+        let _scope = crate::diagnostics::action_scope(cx, "hex_editor::SetArrangementPlayStart");
         let frame = self.unpinned_playback_start_frame(None, None);
+        let pinned_here = !self.interaction.play_start_at_beginning
+            && self
+                .valid_locked_play_start()
+                .is_some_and(|cursor| cursor.frame == frame);
         self.interaction.play_start_at_beginning = false;
         self.interaction.escape_stop_armed = false;
-        self.interaction.locked_play_start = Some(EditCursor {
-            pulse_color: theme::locked_time_position_marker_color(cx, 0.0),
+        self.interaction.locked_play_start = (!pinned_here).then(|| EditCursor {
+            pulse_color: theme::locked_time_position_marker_color(&*cx, 0.0),
             ..EditCursor::new(None, frame, self.project_generation)
         });
+        cx.notify();
         true
     }
 

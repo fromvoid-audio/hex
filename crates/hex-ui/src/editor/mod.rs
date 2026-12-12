@@ -535,7 +535,6 @@ actions!(
         SplitClip,
         ToggleObjectTimeSelection,
         LoopSelection,
-        SetArrangementPlayStart,
         SetScopeStart,
         SetScopeEnd,
         BounceToNewTracks,

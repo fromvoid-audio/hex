@@ -171,11 +171,6 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             ToggleObjectTimeSelection,
             Some(EDITOR_PRINTABLE_KEY_CONTEXT),
         ),
-        KeyBinding::new(
-            "u",
-            SetArrangementPlayStart,
-            Some(EDITOR_PRINTABLE_KEY_CONTEXT),
-        ),
         KeyBinding::new("cmd-l", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT)),
         KeyBinding::new("cmd-w", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT)),
         // `b` toggles draw mode inside the midi editor (`hex_midi`).
