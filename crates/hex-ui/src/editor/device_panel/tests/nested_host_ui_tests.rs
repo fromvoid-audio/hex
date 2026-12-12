@@ -116,7 +116,17 @@ fn vector_to_delay_renders_full_card_meter_marker_collapse_power_and_descendant_
         Box::leak(format!("device-nested-parent-{}-depth-1", vector_id.value()).into_boxed_str());
     assert!(visual.debug_bounds(delay_meter_sel).is_some());
     assert!(visual.debug_bounds(delay_add_sel).is_some());
-    assert!(visual.debug_bounds(delay_marker_sel).is_some());
+    let marker = visual.debug_bounds(delay_marker_sel).unwrap();
+    assert_eq!(marker.origin, delay_card.origin);
+    assert_eq!(marker.bottom(), delay_card.bottom());
+    assert_eq!(marker.right(), delay_card.right() - px(device_meter::WIDTH));
+    let (_, edges, _) = visual
+        .rendered_border(delay_marker_sel)
+        .expect("nested bracket");
+    assert_eq!(edges.left, gpui::ScaledPixels::default());
+    assert!(edges.top > gpui::ScaledPixels::default());
+    assert_eq!(edges.top, edges.right);
+    assert_eq!(edges.top, edges.bottom);
     assert!(visual.debug_bounds(delay_parent_depth_sel).is_some());
     let housing = visual
         .debug_bounds("source-chain-housing")
