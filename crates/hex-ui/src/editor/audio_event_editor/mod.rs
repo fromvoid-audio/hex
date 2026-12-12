@@ -20,6 +20,7 @@ mod playhead;
 mod playhead_tests;
 mod pointer;
 mod projection;
+mod random_gain;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
 mod transients;
@@ -42,7 +43,9 @@ pub(super) use view::view;
 fn is_event_amplitude_edit(operation: &AudioEventEdit) -> bool {
     matches!(
         operation,
-        AudioEventEdit::SetFade { .. } | AudioEventEdit::SetGain { .. }
+        AudioEventEdit::SetFade { .. }
+            | AudioEventEdit::SetGain { .. }
+            | AudioEventEdit::SetGains { .. }
     )
 }
 

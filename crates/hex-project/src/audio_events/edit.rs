@@ -406,6 +406,25 @@ impl AudioEvents {
                     .ok_or(Invalid("audio event no longer exists"))?
                     .gain = gain;
             }
+            AudioEventEdit::SetGains { mut gains } => {
+                if gains.is_empty() || gains.len() > next.events.len() {
+                    return Err(Invalid("invalid audio event gain batch"));
+                }
+                gains.sort_unstable_by_key(|&(id, _)| id);
+                if gains.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                    return Err(Invalid("duplicate audio event identity"));
+                }
+                let mut matched = 0;
+                for event in &mut next.events {
+                    if let Ok(index) = gains.binary_search_by_key(&event.id, |&(id, _)| id) {
+                        event.gain = gains[index].1;
+                        matched += 1;
+                    }
+                }
+                if matched != gains.len() {
+                    return Err(Invalid("audio event no longer exists"));
+                }
+            }
             AudioEventEdit::SetActive { mut events, active } => {
                 if events.is_empty() || events.len() > MAX_AUDIO_EVENTS {
                     return Err(Invalid("invalid audio event activation batch"));

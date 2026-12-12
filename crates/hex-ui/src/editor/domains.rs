@@ -122,6 +122,7 @@ impl MidiEditorState {
 /// Audio clip detail and clip-local event editing state owned by [`super::EditorView`].
 pub(in crate::editor) struct AudioEventEditorState {
     pub(in crate::editor) event: audio_event_editor::State,
+    pub(in crate::editor) random_gain_millidb: i32,
     pub(in crate::editor) focus: FocusHandle,
     pub(in crate::editor) _blur: Subscription,
     pub(in crate::editor) clip_controls: arrangement_audio_panel::controls::Controls,
@@ -144,6 +145,7 @@ impl AudioEventEditorState {
     ) -> Self {
         Self {
             event: audio_event_editor::State::default(),
+            random_gain_millidb: 3_000,
             focus,
             _blur: blur,
             clip_controls: Default::default(),

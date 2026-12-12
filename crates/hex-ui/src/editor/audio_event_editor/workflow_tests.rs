@@ -4489,3 +4489,46 @@ fn opt_drag_unlocks_event_bottom_fade_handle_vertically_without_trimming(cx: &mu
         assert!(fade.in_floor() > 0);
     });
 }
+
+#[gpui::test]
+fn random_gain_changes_only_touched_events_and_redoes_the_same_draw(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    for at in [32_000, 64_000] {
+        edit(&mut visual, &editor, clip, AudioEventEdit::Split { at });
+    }
+    let events = |view: &EditorView| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events()
+    };
+    let before = editor.update(&mut visual, |view, cx| {
+        view.audio_detail.event.range = Some((16_000, 64_000));
+        cx.notify();
+        events(view)
+    });
+    visual.run_until_parked();
+    for selector in ["audio-event-random-less", "audio-event-random-gain"] {
+        let button = visual.debug_bounds(selector).unwrap();
+        visual.simulate_click(button.center(), Modifiers::default());
+        visual.run_until_parked();
+    }
+    pump(&editor, &mut visual);
+    let after = editor.read_with(&visual, |view, _| {
+        assert_eq!(view.audio_detail.random_gain_millidb, 2500);
+        events(view)
+    });
+    assert_eq!(after.events.len(), 3);
+    for event in &after.events[..2] {
+        assert!((1..=2500).contains(&event.gain.millidb().abs()));
+    }
+    assert_eq!(after.events[2], before.events[2]);
+    for (request, expected) in [(Request::Undo, before), (Request::Redo, after)] {
+        editor.update(&mut visual, |view, _| assert!(view.enqueue(request)));
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| assert_eq!(events(view), expected));
+    }
+}

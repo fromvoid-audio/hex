@@ -1173,3 +1173,32 @@ mod cropped_capacity_regression {
         assert_eq!((events.events[0].start, events.events[0].end), (0, 96_000));
     }
 }
+
+#[test]
+fn gain_batch_matches_ids_and_rejects_missing_or_duplicate_targets_atomically() {
+    let events = AudioEvents::identity(100)
+        .edited(AudioEventEdit::Split { at: 40 }, 100)
+        .unwrap();
+    let a = events.events[0].id;
+    let b = events.events[1].id;
+    let low = crate::ClipGain::new(-2000).unwrap();
+    let high = crate::ClipGain::new(3000).unwrap();
+    let apply = |gains| events.edited(AudioEventEdit::SetGains { gains }, 100);
+    for invalid in [
+        vec![],
+        vec![(a, low), (a, high)],
+        vec![(a, low), (99, high)],
+    ] {
+        assert!(apply(invalid).is_err());
+    }
+    assert!(
+        events
+            .events
+            .iter()
+            .all(|e| e.gain == crate::ClipGain::UNITY)
+    );
+    let mut expected = events.clone();
+    expected.events[0].gain = low;
+    expected.events[1].gain = high;
+    assert_eq!(apply(vec![(b, high), (a, low)]).unwrap(), expected);
+}
