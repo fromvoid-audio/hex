@@ -424,3 +424,34 @@ fn slow_optional_media_read_does_not_hold_save_or_cancel_publication() {
     assert!(budget.for_file(&source.with_extension("other")).is_none());
     assert!(stalled.try_recv().is_err());
 }
+
+#[test]
+fn stalled_media_lookup_releases_save_before_a_late_result_and_allows_retry() {
+    use std::{
+        sync::{Arc, mpsc},
+        time::Duration,
+    };
+    let files = Files::new();
+    let service = Service::new(48_000, 16, 2_000_000).unwrap();
+    assert!(next(&service).error.is_none());
+    let source = files.0.join("stem.wav");
+    fs::write(&source, super::super::service_tests::wav_mono(&[8192; 64])).unwrap();
+    let imported = run(&service, Request::Import(source.clone()));
+    let pending = Arc::clone(&imported.state.project);
+    let (release, stalled) = mpsc::sync_channel(1);
+    let (finished, late) = mpsc::sync_channel(1);
+    let result = super::Image::prepare_media(Duration::from_millis(20), move |deadline| {
+        let _ = stalled.recv_timeout(crate::test_wait::HANG_BOUND);
+        let image =
+            super::Image::resolve_media(pending, None, Default::default(), None, None, deadline);
+        let _ = finished.send(());
+        image
+    });
+    assert!(matches!(result, Err(reason) if reason.contains("timed out")));
+    let saved = save_as(&service, &files.0.join("retry.hex"));
+    release.send(()).unwrap();
+    late.recv_timeout(crate::test_wait::HANG_BOUND).unwrap();
+    let reopened = hex_storage::load(saved.state.document_path.as_ref().unwrap()).unwrap();
+    assert_eq!(reopened.assets().next().unwrap().path(), source);
+    assert_eq!(reopened.tracks(), imported.state.project.tracks());
+}
