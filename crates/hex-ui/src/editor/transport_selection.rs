@@ -268,6 +268,16 @@ impl EditorView {
         if let Some(cursor) = self.valid_locked_play_start() {
             return cursor.frame;
         }
+        self.unpinned_playback_start_frame(section, clip_cursor)
+    }
+
+    /// Resolve the current Arrangement target independently of the pinned marker
+    /// and the transport's temporary return-to-zero override.
+    pub(super) fn unpinned_playback_start_frame(
+        &self,
+        section: Option<u64>,
+        clip_cursor: Option<u64>,
+    ) -> u64 {
         if let Some(frame) = clip_cursor {
             return frame;
         }

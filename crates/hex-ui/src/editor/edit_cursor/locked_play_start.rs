@@ -449,6 +449,28 @@ impl EditorView {
                 .is_some_and(|bounds| bounds.contains(&position))
     }
 
+    pub(in crate::editor) fn set_arrangement_play_start_key(
+        &mut self,
+        window: &gpui::Window,
+        cx: &Context<Self>,
+    ) -> bool {
+        if self.recording.computer_keyboard.enabled
+            || !self.focus.is_focused(window)
+            || self.state.is_none()
+            || !self.play_start_interaction_available(cx)
+        {
+            return false;
+        }
+        let frame = self.unpinned_playback_start_frame(None, None);
+        self.interaction.play_start_at_beginning = false;
+        self.interaction.escape_stop_armed = false;
+        self.interaction.locked_play_start = Some(EditCursor {
+            pulse_color: theme::locked_time_position_marker_color(cx, 0.0),
+            ..EditCursor::new(None, frame, self.project_generation)
+        });
+        true
+    }
+
     pub(in crate::editor) fn lock_play_start(
         &mut self,
         clip_editor_start: Option<u64>,
