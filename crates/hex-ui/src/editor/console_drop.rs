@@ -22,7 +22,22 @@ impl EditorView {
         let active_theme = theme::ActiveTheme::get(cx);
         let active = self.sample_drop_target() == Some(BrowserDropDestination::Console(target));
         let entity = cx.entity();
+        let empty_cell = self.interaction.active_clip_drag.is_some()
+            && matches!(target, ConsoleDestination::Cell { track, scene }
+            if self.state.as_ref().is_some_and(|state| state.project.session_cell(track, scene).is_none()));
         surface
+            .when(empty_cell, |surface| {
+                surface.drag_over::<ClipDrag>(move |style, drag, _, _| {
+                    if drag.group.borrow().ids.len() == 1 {
+                        style.bg(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Secondary,
+                        )))
+                    } else {
+                        style
+                    }
+                })
+            })
             .when(active, |surface| {
                 surface
                     .bg(rgb(theme::color_in(
