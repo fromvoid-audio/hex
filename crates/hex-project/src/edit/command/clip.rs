@@ -292,6 +292,10 @@ pub enum ClipCommand {
     },
     /// Reverse finite audible content atomically, preserving sources and edit settings.
     ReverseClips(Vec<ClipId>),
+    /// Split at both boundaries and reflect clip positions and content within the range.
+    ReverseTimeRange {
+        range: crate::TimeRange,
+    },
     /// Replace each targeted Arrangement audio clip with only its kept non-silent
     /// timeline intervals as one atomic, undoable edit. Empty `keep` removes the clip.
     RemoveClipSilence {

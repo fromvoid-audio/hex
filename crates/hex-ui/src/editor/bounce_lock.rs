@@ -573,6 +573,7 @@ impl BounceLock {
             | ClipCommand::SetTimeRangeActive { range, .. }
             | ClipCommand::GroupTimeRange(range)
             | ClipCommand::GroupTimeRangeOrCreate(range)
+            | ClipCommand::ReverseTimeRange { range }
             | ClipCommand::SplitTimeRange { range }
             | ClipCommand::SplitWithAutoFade {
                 target: hex_project::SplitTarget::Range(range),
@@ -1059,15 +1060,19 @@ mod tests {
             lock.conflict_for_request(&project, &Request::CutTimeRange(range.clone())),
             Some(BOUNCE_LOCKED_RANGE_ERROR)
         );
-        assert_eq!(
-            lock.conflict_for_request(
-                &project,
-                &Request::Edit(Command::from(ClipCommand::DeleteTimeRange {
-                    range: range.clone(),
-                }))
-            ),
-            Some(BOUNCE_LOCKED_RANGE_ERROR)
-        );
+        for command in [
+            ClipCommand::DeleteTimeRange {
+                range: range.clone(),
+            },
+            ClipCommand::ReverseTimeRange {
+                range: range.clone(),
+            },
+        ] {
+            assert_eq!(
+                lock.conflict_for_request(&project, &Request::Edit(Command::from(command))),
+                Some(BOUNCE_LOCKED_RANGE_ERROR)
+            );
+        }
         assert_eq!(
             lock.conflict_for_request(
                 &project,

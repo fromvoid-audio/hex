@@ -271,6 +271,9 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         ClipCommand::GroupAudioEventRange { clip, start, end } => {
             describe!("group_audio_event_range"; ["clip" => clip.value(), "start" => start, "end" => end]; omitted="")
         }
+        ClipCommand::ReverseTimeRange { range } => {
+            describe!("reverse_time_range"; ["tracks_count" => range.tracks().len(), "start" => range.start(), "end" => range.end()]; omitted="")
+        }
         ClipCommand::ReverseClips(value0) => {
             describe!("reverse_clips"; ["value0_count" => value0.len()]; omitted="")
         }

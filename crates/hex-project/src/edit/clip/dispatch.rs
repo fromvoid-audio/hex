@@ -254,6 +254,9 @@ impl Project {
             ClipCommand::GroupAudioEventRange { clip, start, end } => {
                 crate::clip_consolidate::event_range(self, clip, start, end)
             }
+            ClipCommand::ReverseTimeRange { range } => {
+                crate::clip_reverse::apply_range(self, &range)
+            }
             ClipCommand::ReverseClips(clips) => crate::clip_reverse::apply(self, clips),
             ClipCommand::RemoveClipSilence { clips } => crate::clip_silence::apply(self, clips),
             ClipCommand::DuplicateClip(clip) => {
