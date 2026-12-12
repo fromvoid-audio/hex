@@ -36,7 +36,7 @@ pub(super) fn copy_range(
                 if clip.start() != project.tempo_map().frame_to_beat(range.start())? {
                     return Err(Invalid("console cells cannot retain leading silence"));
                 }
-                commands::insert_arrangement_midi_cell(project, &clip, target, scene)?;
+                commands::insert_arrangement_midi_cell(project, &clip, target, scene, false)?;
             }
         }
     }
@@ -47,10 +47,16 @@ pub(super) fn copy(
     project: &mut Project,
     section: SectionId,
     before: Option<SceneId>,
+    alias: bool,
 ) -> Result<Created, Invalid> {
     let source = project
         .arrangement_section(section)
         .ok_or(Invalid("arrangement scene no longer exists"))?;
+    if alias && source.linked_scene().is_some() {
+        return Err(Invalid(
+            "arrangement scene is already linked to a console scene",
+        ));
+    }
     let (start, end) = (source.start(), source.end());
     let name = source.name().to_owned();
     let tempo = project.tempo_map();
@@ -113,7 +119,7 @@ pub(super) fn copy(
         if audio {
             commands::copy_arrangement_audio_placement_to_session(project, clip, scene, track)?;
         } else {
-            commands::copy_arrangement_midi_to_session(project, clip, scene, Some(track))?;
+            commands::copy_arrangement_midi_to_session(project, clip, scene, Some(track), alias)?;
             let original = project
                 .midi_clip(clip)
                 .ok_or(Invalid("source clip no longer exists"))?;
@@ -133,6 +139,15 @@ pub(super) fn copy(
         return Err(Invalid(
             "console scene cannot yet retain trailing empty time",
         ));
+    }
+    if alias {
+        project
+            .arrangement_sections
+            .iter_mut()
+            .find(|item| item.id() == section)
+            .ok_or(Invalid("arrangement scene no longer exists"))?
+            .linked_scene = Some(scene);
+        project.auto_first_section = crate::AutoFirstSection::Manual;
     }
     Ok(Created::Scene(scene))
 }
@@ -253,6 +268,7 @@ mod tests {
                 .execute(Command::from(ClipCommand::CopyArrangementSceneToConsole {
                     section,
                     before: None,
+                    alias: false,
                 }))
                 .unwrap_err();
             assert_eq!(error.0, expected);

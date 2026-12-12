@@ -55,6 +55,25 @@ pub(crate) fn prepare_link(
     Ok(())
 }
 
+pub(crate) fn alias_midi_source(
+    project: &mut Project,
+    original: &crate::MidiClip,
+) -> Result<ClipId, Invalid> {
+    let source = match project.clip_alias(original.id()) {
+        Some(source) => source,
+        None => register_source(
+            project,
+            original.id(),
+            Content::Midi(Arc::clone(&original.source.content)),
+        )?,
+    };
+    let id = ClipId(project.allocate_id()?);
+    Arc::make_mut(&mut project.aliases)
+        .members
+        .insert(id, source);
+    Ok(id)
+}
+
 fn register_source(
     project: &mut Project,
     clip: ClipId,

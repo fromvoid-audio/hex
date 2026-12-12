@@ -420,21 +420,23 @@ pub(crate) fn apply(
             track,
             scene,
         } => scene_capture::copy_range(project, &range, track, scene),
-        ClipCommand::CopyArrangementSceneToConsole { section, before } => {
-            scene_capture::copy(project, section, before)
-        }
+        ClipCommand::CopyArrangementSceneToConsole {
+            section,
+            before,
+            alias,
+        } => scene_capture::copy(project, section, before, alias),
         ClipCommand::CopyArrangementClipToConsoleCell { clip, track, scene } => {
             if project.clip(clip).is_some() {
                 copy_arrangement_audio_placement_to_session(project, clip, scene, track)
             } else {
-                copy_arrangement_midi_to_session(project, clip, scene, Some(track))
+                copy_arrangement_midi_to_session(project, clip, scene, Some(track), false)
             }
         }
         ClipCommand::CopyArrangementAudioClipToSession { source, scene } => {
             copy_arrangement_audio_to_session(project, source, scene, None)
         }
         ClipCommand::CopyArrangementMidiToSession { source, scene } => {
-            copy_arrangement_midi_to_session(project, source, scene, None)
+            copy_arrangement_midi_to_session(project, source, scene, None, false)
         }
         ClipCommand::CopyArrangementAudioClipToNewSessionTrack {
             source,

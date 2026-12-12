@@ -1551,3 +1551,79 @@ fn stretch_midi_clip_edge_on_alias_scales_peer_source_loop_and_volume_on_compres
     Project::from_snapshot(editor.project().snapshot())
         .expect("expanded aliased MIDI clip must reopen cleanly");
 }
+
+#[test]
+fn arranger_scene_alias_shares_notes_and_undo_restores_the_independent_copy() {
+    let (mut editor, track, original) = midi();
+    let Created::ArrangementSection(section) = editor
+        .execute(
+            crate::SectionCommand::AddArrangementSection {
+                start: beat(0),
+                end: beat(4),
+                name: "intro".into(),
+                color: crate::ElementColor::Amber,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("section")
+    };
+    let command = |alias| {
+        Command::from(crate::ClipCommand::CopyArrangementSceneToConsole {
+            section,
+            before: None,
+            alias,
+        })
+    };
+    let capture = |editor: &mut Editor, alias| {
+        let Created::Scene(scene) = editor.execute(command(alias)).unwrap() else {
+            panic!("scene")
+        };
+        let Some(crate::SessionCellContent::Midi(cell)) =
+            editor.project().session_cell(track, scene)
+        else {
+            panic!("midi cell")
+        };
+        (scene, cell.id())
+    };
+    let (_, copy) = capture(&mut editor, false);
+    let mut before = editor.project().snapshot();
+    let (scene, alias) = capture(&mut editor, true);
+    assert_eq!(
+        editor
+            .project()
+            .arrangement_section(section)
+            .unwrap()
+            .linked_scene(),
+        Some(scene)
+    );
+    let linked = editor.project().snapshot();
+    assert!(editor.execute(command(true)).is_err());
+    assert_eq!(editor.project().snapshot(), linked);
+    assert!(editor.undo());
+    // Undo preserves the high-water mark for allocated identities.
+    before.next_id = editor.project().snapshot().next_id;
+    assert_eq!(editor.project().snapshot(), before);
+    assert!(editor.redo());
+    editor
+        .execute(
+            crate::MidiCommand::AddMidiNote {
+                clip: alias,
+                start: beat(2),
+                duration: beat(1),
+                pitch: 65,
+                channel: 0,
+                velocity: 100,
+            }
+            .into(),
+        )
+        .unwrap();
+    let project = editor.project();
+    assert_eq!(project.midi_source(original).unwrap().notes().len(), 2);
+    assert_eq!(project.midi_source(copy).unwrap().notes().len(), 1);
+    assert_eq!(
+        Project::from_snapshot(project.snapshot()).unwrap(),
+        *project
+    );
+}

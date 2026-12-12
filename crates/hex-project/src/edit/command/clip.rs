@@ -534,11 +534,14 @@ pub enum ClipCommand {
         source: ClipId,
         scene: crate::SceneId,
     },
-    /// Insert an independent Console scene from an Arrangement scene whose
+    /// Insert a Console scene from an Arrangement scene whose
     /// entire clip layout can be represented by the single-clip grid.
     CopyArrangementSceneToConsole {
         section: crate::SectionId,
         before: Option<crate::SceneId>,
+        /// Link scene names and MIDI sources. Audio cells use the same recording
+        /// with independent playback windows.
+        alias: bool,
     },
     /// Copy finite time-selection fragments to empty cells starting at `track`.
     CopyTimeRangeToConsole {

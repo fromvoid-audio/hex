@@ -286,6 +286,7 @@ pub(super) struct MenuAction {
 }
 #[derive(Clone)]
 enum MenuKind {
+    AddToConsole,
     EditSceneInConsole(hex_project::SceneId),
     Rename,
     Color(ElementColor),
