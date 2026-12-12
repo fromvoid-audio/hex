@@ -604,9 +604,7 @@ impl SessionPlayback {
                 }
             }
         }
-        for runtime in self.mutable_instruments.iter_mut().flatten() {
-            runtime.commit_block();
-        }
+        self.commit_instruments();
         for tail in self.tails.mutable_instruments[..tail_limit]
             .iter_mut()
             .flatten()

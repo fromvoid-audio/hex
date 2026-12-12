@@ -239,6 +239,11 @@ impl ModulationRuntime {
         self.bank.commit()
     }
 
+    /// Commit the bank and optionally publish its final samples to the audible device tap.
+    pub fn commit_metered(&mut self, meter: Option<&crate::DeviceMeter>) -> Result<(), Error> {
+        self.bank.commit_metered(meter)
+    }
+
     pub fn rollback(&mut self) {
         self.bank.rollback();
     }

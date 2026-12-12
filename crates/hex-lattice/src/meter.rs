@@ -1,5 +1,6 @@
 //! Lock-free peak handoff. Positive finite floats preserve bit ordering.
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+mod modulation;
 mod render_work;
 pub use render_work::{RenderWorkMeter, RenderWorkSample};
 
@@ -31,6 +32,7 @@ pub struct DevicePeaks {
 #[cfg_attr(target_pointer_width = "64", repr(align(8)))]
 #[derive(Debug, Default)]
 pub struct DeviceMeter {
+    modulation: modulation::ModulationMeter,
     input: AtomicU32,
     /// Post-device left/right sample peaks for the passive inter-device meter.
     output: [AtomicU32; 2],
@@ -46,6 +48,7 @@ impl DeviceMeter {
     /// No heap/shared/Weak children exist; new fields require owning-module audit.
     pub fn control_storage_declaration(&self) -> crate::PreparedStorageDeclaration {
         let Self {
+            modulation: _,
             input: _,
             output: _,
             track_output: _,

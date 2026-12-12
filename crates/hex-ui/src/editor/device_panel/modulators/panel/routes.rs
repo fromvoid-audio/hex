@@ -35,13 +35,23 @@ pub(super) fn append_source_route_rows(
         } else {
             "unipolar"
         };
+        let live = (source.enabled && route.enabled).then(|| {
+            let color = theme::element_colors(&*cx, source.color).accent;
+            live::indicator(view, cx, ctx.device_id, live::Signal::Route(*route), color)
+        });
         body = body.child(
             div()
                 .flex()
                 .flex_wrap()
                 .items_center()
                 .gap(px(3.0))
-                .child(theme::text(label))
+                .child(
+                    div()
+                        .relative()
+                        .pb(px(3.0))
+                        .child(theme::text(label))
+                        .children(live),
+                )
                 .child(ctx.button(
                     cx,
                     key("less"),

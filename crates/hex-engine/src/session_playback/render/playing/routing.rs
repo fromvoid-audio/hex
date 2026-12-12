@@ -16,6 +16,19 @@ pub(super) struct PlayingBlockCommit<'a, 'cap, 'p, P: MediaPages + ?Sized> {
 }
 
 impl SessionPlayback {
+    pub(in crate::session_playback::render) fn commit_instruments(&mut self) {
+        let tracks = self.revision.arrangement().tracks();
+        for (index, runtime) in self.mutable_instruments.iter_mut().enumerate() {
+            if let Some(runtime) = runtime {
+                let meter = tracks
+                    .get(index)
+                    .filter(|track| self.telemetry.device_metering && !track.instrument_bypassed)
+                    .map(|track| track.instrument_meter.as_ref());
+                runtime.commit_metered(meter);
+            }
+        }
+    }
+
     pub(super) fn commit_playing_block<P: MediaPages + ?Sized>(
         &mut self,
         commit: PlayingBlockCommit<'_, '_, '_, P>,
@@ -57,9 +70,7 @@ impl SessionPlayback {
             chain.commit_block();
         }
         self.return_effect_tails.commit_block();
-        for runtime in self.mutable_instruments.iter_mut().flatten() {
-            runtime.commit_block();
-        }
+        self.commit_instruments();
         for tail in self.tails.mutable_instruments[..tail_limit]
             .iter_mut()
             .flatten()

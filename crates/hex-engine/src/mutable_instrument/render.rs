@@ -520,6 +520,10 @@ impl MutableInstrumentTrackRuntime {
     }
 
     pub(crate) fn commit_block(&mut self) {
+        self.commit_metered(None);
+    }
+
+    pub(crate) fn commit_metered(&mut self, meter: Option<&hex_lattice::DeviceMeter>) {
         self.pair.commit_block();
         if let Some(stage) = &mut self.midi_processor {
             stage.commit_block();
@@ -529,7 +533,7 @@ impl MutableInstrumentTrackRuntime {
         }
         self.bypass_state.commit_block();
         if let Some(modulation) = &mut self.modulation {
-            let _ = modulation.commit();
+            let _ = modulation.commit_metered(meter);
         }
         std::mem::swap(&mut self.primary, &mut self.scratch);
         self.next_id = self.next_id_scratch;

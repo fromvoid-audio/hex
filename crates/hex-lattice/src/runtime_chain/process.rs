@@ -674,8 +674,10 @@ impl NativeRuntimeChain {
                 if entry.direct_fast_eligible() {
                     continue;
                 }
+                let meter = (entry.metering && !entry.scratch_effective_bypassed)
+                    .then_some(entry.meter.as_ref());
                 if let Some(modulation) = &mut entry.modulation {
-                    let _ = modulation.commit();
+                    let _ = modulation.commit_metered(meter);
                 }
                 entry.committed_host_gains = entry.scratch_host_gains;
                 entry.committed_output_gain_ramp = entry.scratch_output_gain_ramp;
@@ -691,7 +693,7 @@ impl NativeRuntimeChain {
                 );
                 if !was_powered_off {
                     if !entry.direct_commit {
-                        entry.runtime.commit();
+                        entry.runtime.commit(meter);
                     }
                     if entry.powered_off(entry.committed_bypass_ramp) {
                         entry.runtime.reset();
@@ -707,10 +709,12 @@ impl NativeRuntimeChain {
             return;
         }
         for entry in &mut self.entries {
+            let meter = (entry.metering && !entry.scratch_effective_bypassed)
+                .then_some(entry.meter.as_ref());
             if let Some(modulation) = &mut entry.modulation {
                 // Commit follows successful rendering of every provider; a
                 // refused render aborts the enclosing transaction instead.
-                let _ = modulation.commit();
+                let _ = modulation.commit_metered(meter);
             }
             entry.committed_host_gains = entry.scratch_host_gains;
             entry.committed_output_gain_ramp = entry.scratch_output_gain_ramp;
@@ -725,7 +729,7 @@ impl NativeRuntimeChain {
                 &mut entry.scratch_aligned_dry,
             );
             if !was_powered_off {
-                entry.runtime.commit();
+                entry.runtime.commit(meter);
                 if entry.powered_off(entry.committed_bypass_ramp) {
                     entry.runtime.reset();
                 }

@@ -55,7 +55,7 @@ impl TooltipKey {
 }
 
 /// Borrow the endpoint only from the currently audible, generation-matched owner.
-fn audible_meter(
+pub(super) fn audible_meter(
     view: &EditorView,
     id: DeviceId,
     type_id: hex_lattice_contract::DeviceTypeId,

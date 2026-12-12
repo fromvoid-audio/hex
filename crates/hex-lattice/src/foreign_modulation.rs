@@ -468,7 +468,14 @@ impl ForeignModulationRuntime {
     }
 
     pub fn commit(&mut self) -> Result<(), Error> {
-        self.runtime.commit()?;
+        self.commit_metered(None)
+    }
+
+    pub(crate) fn commit_metered(
+        &mut self,
+        meter: Option<&crate::DeviceMeter>,
+    ) -> Result<(), Error> {
+        self.runtime.commit_metered(meter)?;
         self.committed_values = self.staged_values;
         Ok(())
     }

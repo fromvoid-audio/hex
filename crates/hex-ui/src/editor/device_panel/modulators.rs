@@ -495,6 +495,7 @@ impl HostGainStages {
 }
 
 mod apply;
+pub(super) mod live;
 pub(super) mod note_snapshot_capture;
 mod overlays;
 mod panel;

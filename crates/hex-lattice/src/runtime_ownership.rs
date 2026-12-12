@@ -421,14 +421,14 @@ impl RuntimeOwnership {
             Self::Memoryless => {}
         }
     }
-    pub(super) fn commit(&mut self) {
+    pub(super) fn commit(&mut self, meter: Option<&crate::DeviceMeter>) {
         match self {
             Self::Legacy { primary, scratch } => std::mem::swap(primary, scratch),
             Self::Owned(v) => v.commit_block(),
             Self::Foreign(value) => {
                 value.committed_drained = value.scratch_drained;
                 if let Some(modulation) = &mut value.modulation {
-                    let _ = modulation.commit();
+                    let _ = modulation.commit_metered(meter);
                 }
             }
             Self::Memoryless => {}

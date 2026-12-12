@@ -167,13 +167,23 @@ fn macro_value_updates_active_sample_frames_and_matches_the_sealed_graph() {
         }
     };
     let (_, initial) = editor.execute_prepared(replace(0.25), prepare).unwrap();
+    let meter = initial
+        .arrangement()
+        .device_meter(device.value())
+        .unwrap()
+        .clone();
     let mut playback = Playback::try_from_prepared_with_session(Arc::new(initial)).unwrap();
+    playback.set_device_metering(true);
     playback
         .try_apply_action(PlaybackAction::Transport(PlaybackCommand::Play))
         .unwrap();
     let mut output = [[0.0; 2]; 8];
     playback.render(&mut output[..3]).unwrap();
     compare(&output[..3], 1.25, 1.0);
+    assert_eq!(
+        meter.modulation_sample(source, ModulationOutputId::MAIN),
+        Some(0.25)
+    );
 
     let (_, updated) = editor.execute_prepared(replace(1.0), prepare).unwrap();
     assert_eq!(editor.project().device(device).unwrap().state(), &base);

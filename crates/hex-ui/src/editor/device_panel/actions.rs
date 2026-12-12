@@ -438,7 +438,7 @@ pub(in crate::editor) fn parameter_control_with_label(
             compact_toggle_width,
         },
     );
-    let feedback = modulators::modulation_feedback_overlay(&*cx, view, device, parameter);
+    let feedback = modulators::modulation_feedback_overlay(cx, view, device, parameter);
     let overlay = modulators::target_overlay(view, cx, device, parameter);
     if feedback.is_some() || overlay.is_some() {
         control.relative().children(feedback).children(overlay)
