@@ -265,7 +265,7 @@ impl EditorView {
             match entry.kind {
                 EntryKind::WaveAudio => self.play_browser_sample(entry.path, cx),
                 EntryKind::Directory => self.expand_browser_folder(entry.path, cx),
-                EntryKind::Project | EntryKind::DevicePreset => {}
+                EntryKind::Project | EntryKind::DevicePreset | EntryKind::DevicePackage => {}
             }
         }
         cx.notify();

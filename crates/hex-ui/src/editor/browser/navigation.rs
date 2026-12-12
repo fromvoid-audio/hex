@@ -15,10 +15,15 @@ impl EditorView {
 
     pub(in crate::editor) fn browser_inline_text_focused(&self, window: &Window, cx: &App) -> bool {
         self.browser
-            .layout
-            .collection_rename_input
+            .file_name
             .as_ref()
-            .is_some_and(|(_, input)| input.read(cx).focus_handle().is_focused(window))
+            .is_some_and(|draft| draft.input.read(cx).focus_handle().is_focused(window))
+            || self
+                .browser
+                .layout
+                .collection_rename_input
+                .as_ref()
+                .is_some_and(|(_, input)| input.read(cx).focus_handle().is_focused(window))
             || self
                 .browser
                 .layout
@@ -284,19 +289,22 @@ impl EditorView {
             }
             return;
         };
-        if matches!(entry.kind, EntryKind::WaveAudio | EntryKind::DevicePreset)
-            && self
-                .browser
-                .search
-                .read(cx)
-                .focus_handle()
-                .is_focused(window)
+        if matches!(
+            entry.kind,
+            EntryKind::WaveAudio | EntryKind::DevicePreset | EntryKind::DevicePackage
+        ) && self
+            .browser
+            .search
+            .read(cx)
+            .focus_handle()
+            .is_focused(window)
         {
             return;
         }
         match entry.kind {
             EntryKind::Directory => self.toggle_browser_folder(entry.path, false, cx),
             EntryKind::WaveAudio => self.insert_browser_audio(entry.path, cx),
+            EntryKind::DevicePackage => self.drop_external_paths(&[entry.path], window, cx),
             EntryKind::DevicePreset => self.load_browser_device_preset(entry.path, cx),
             EntryKind::Project => self.open_browser_project(entry.path, cx),
         }

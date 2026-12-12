@@ -201,7 +201,7 @@ fn return_and_main_menu_ownership_refuses_a_stale_action_and_saves_the_main_stat
     editor.read_with(cx, |view, _| {
         assert!(view.interaction.context_menu.is_none())
     });
-    editor.update(&mut visual, |view, cx| {
+    editor.update_in(&mut visual, |view, window, cx| {
         view.perform_device_preset_action(
             match stale {
                 super::super::super::context_menu::EditorContextAction::DevicePreset(intent) => {
@@ -209,6 +209,7 @@ fn return_and_main_menu_ownership_refuses_a_stale_action_and_saves_the_main_stat
                 }
                 _ => panic!("preset intent"),
             },
+            window,
             cx,
         )
     });
@@ -272,8 +273,8 @@ fn device_preset_rendered_save_cancel_and_stale_dialog_preserve_project(cx: &mut
     assert!(load.origin.x >= frame.origin.x && load.right() <= frame.right());
     click_save(&mut visual, device);
     visual.run_until_parked();
-    editor.read_with(cx, |view, _| assert!(view.device_panel.preset_dialog_open));
-    cx.simulate_new_path_selection(|_| None);
+    assert!(visual.debug_bounds("browser-preset-draft").is_some());
+    visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
         assert!(!view.device_panel.preset_dialog_open);
@@ -301,13 +302,19 @@ fn device_preset_rendered_save_and_worker_load_one_history_step(cx: &mut TestApp
     let (service, state, track, device, parameter, original_bool) = actor_utility_fixture();
     let original = state.project.clone();
     let directory = crate::test_temp::TestTempDir::new("hex-preset-ui");
-    let path = directory.join("user.hex-device-preset.json");
+    let path = directory.join("user.hexpreset");
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
+    editor.update(cx, |view, _| {
+        view.browser.directory = directory.path().to_owned();
+        view.browser.places.push(directory.path().to_owned());
+    });
     click_save(&mut visual, device);
     visual.run_until_parked();
-    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    assert!(visual.debug_bounds("browser-preset-draft").is_some());
+    visual.simulate_input(path.file_stem().unwrap().to_str().unwrap());
+    visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     pump_until(&editor, cx, |view| {
         view.worker_requests_pending == 0 && view.pending_requests.is_empty()
@@ -374,8 +381,8 @@ fn device_preset_return_owner_exposes_actions_and_cancel_keeps_sends(cx: &mut Te
     visual.run_until_parked();
     click_save(&mut visual, device);
     visual.run_until_parked();
-    editor.read_with(cx, |view, _| assert!(view.device_panel.preset_dialog_open));
-    cx.simulate_new_path_selection(|_| None);
+    assert!(visual.debug_bounds("browser-preset-draft").is_some());
+    visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project, original);
@@ -417,7 +424,7 @@ fn device_preset_operator_header_saves_complete_native_state(cx: &mut TestAppCon
     let original_revision = replaced.state.revision;
     let original = replaced.state.project.clone();
     let directory = crate::test_temp::TestTempDir::new("hex-operator-preset-ui");
-    let path = directory.join("operator.hex-device-preset.json");
+    let path = directory.join("operator.hexpreset");
     let (handle, editor) = actor_editor_window(cx, service, replaced.state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
@@ -510,9 +517,15 @@ fn device_preset_operator_header_saves_complete_native_state(cx: &mut TestAppCon
         assert!(entity.read(cx).is_editing());
         assert_eq!(entity.read(cx).display_text(), "1.23");
     });
+    editor.update(cx, |view, _| {
+        view.browser.directory = directory.path().to_owned();
+        view.browser.places.push(directory.path().to_owned());
+    });
     click_save(&mut visual, device);
     visual.run_until_parked();
-    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    assert!(visual.debug_bounds("browser-preset-draft").is_some());
+    visual.simulate_input(path.file_stem().unwrap().to_str().unwrap());
+    visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     pump_until(&editor, cx, |view| {
         view.worker_requests_pending == 0 && view.pending_requests.is_empty()
@@ -644,12 +657,12 @@ fn chain_title_drop_names_a_preset_in_the_browser_without_moving_the_device(
     visual.simulate_click(place, Modifiers::default());
     visual.run_until_parked();
     let title = Box::leak(format!("device-drag-title-{}", device.value()).into_boxed_str());
-    let path = samples.join("warm.hex-device-preset.json");
+    let path = samples.join("warm.hexpreset");
     let settled =
         |view: &EditorView| view.worker_requests_pending == 0 && view.pending_requests.is_empty();
     for (selector, destination, save) in [
-        ("browser-entry-0", &folder, false),
         ("browser-files", &samples, false),
+        ("browser-entry-0", &folder, false),
         ("browser-place-0", &samples, true),
     ] {
         let start = visual.debug_bounds(title).unwrap().center();
@@ -670,21 +683,31 @@ fn chain_title_drop_names_a_preset_in_the_browser_without_moving_the_device(
         visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
-            assert!(view.device_panel.preset_dialog_open, "{:?}", view.error);
+            assert!(!view.device_panel.preset_dialog_open, "{:?}", view.error);
+            assert_eq!(&view.browser.directory, destination);
             assert!(view.device_panel.active_native_drag.is_none());
         });
-        visual.simulate_new_path_selection(|root| {
-            assert_eq!(root, destination);
-            save.then(|| root.join("warm"))
-        });
+        assert!(visual.debug_bounds("browser-preset-draft").is_some());
+        assert!(!path.exists());
+        visual.simulate_input("warm");
+        visual.simulate_keystrokes(if save { "enter" } else { "escape" });
         visual.run_until_parked();
+        assert!(visual.debug_bounds("browser-preset-draft").is_none());
         pump_until(&editor, &mut visual, settled);
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.state.as_ref().unwrap().project, original)
         });
     }
-    assert!(path.exists());
+    let saved = std::fs::read(&path).unwrap();
+    click_save(&mut visual, device);
+    visual.simulate_input("warm");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("browser-preset-draft").is_some());
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
     assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0);
     click_toggle(&mut visual, device, parameter);
     pump_until(&editor, &mut visual, settled);

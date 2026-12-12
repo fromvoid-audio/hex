@@ -257,6 +257,7 @@ impl EditorView {
         self.browser.error = None;
         self.browser.error_permission_denied = false;
         self.browser.tree.source_changed();
+        self.browser.file_name = None;
         self.browser.section = source;
         self.reset_browser_results();
         match &self.browser.section {
@@ -289,6 +290,7 @@ impl EditorView {
 
     pub(super) fn request_browser_scan(&mut self, directory: PathBuf, cx: &mut Context<Self>) {
         if directory != self.browser.directory {
+            self.browser.file_name = None;
             self.reset_browser_results();
         }
         if matches!(self.browser.section, BrowserSection::Place(_)) {

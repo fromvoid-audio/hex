@@ -150,7 +150,8 @@ impl EditorView {
                 }
             },
             EntryKind::WaveAudio => (None, Some("icons/browser-place/samples.svg")),
-            EntryKind::DevicePreset => (None, Some("icons/browser-place/devices.svg")),
+            EntryKind::DevicePreset => (None, Some("icons/browser-place/preset.svg")),
+            EntryKind::DevicePackage => (None, Some("icons/browser-place/package.svg")),
             EntryKind::Project => (None, Some("icons/browser-place/projects.svg")),
         };
         let path = entry.path.clone();
@@ -222,6 +223,11 @@ impl EditorView {
                                 // Import is an explicit Enter or drag/drop action.
                                 cx.stop_propagation();
                             }
+                            EntryKind::DevicePackage => view.drop_external_paths(
+                                std::slice::from_ref(&click_path),
+                                window,
+                                cx,
+                            ),
                             EntryKind::DevicePreset => {
                                 view.load_browser_device_preset(click_path.clone(), cx)
                             }

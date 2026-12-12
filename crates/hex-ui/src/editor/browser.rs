@@ -10,6 +10,7 @@ mod random_rank;
 
 mod audition;
 mod file_move;
+mod file_name;
 mod folder_places;
 mod history;
 pub(in crate::editor) mod insertion;
@@ -292,6 +293,7 @@ pub(super) struct BrowserState {
     places_save_in_flight: bool,
     folder_bookmark_pending: bool,
     file_transfer_pending: bool,
+    file_name: Option<file_name::Draft>,
     pub(in crate::editor) collecting_samples: bool,
     pending_places_save: Option<BrowserPlaces>,
     /// Latest failure from a save that a queued save followed; reported when
@@ -404,6 +406,7 @@ impl BrowserState {
             places_save_in_flight: false,
             folder_bookmark_pending: false,
             file_transfer_pending: false,
+            file_name: None,
             collecting_samples: false,
             pending_places_save: None,
             unreported_places_save_error: None,
@@ -504,7 +507,10 @@ fn drag_source_caption(kind: EntryKind, name: &str) -> String {
     let name = hex_session::service::text::verbatim(name);
     match kind {
         EntryKind::Directory => format!("folder · {name}"),
-        EntryKind::WaveAudio | EntryKind::Project | EntryKind::DevicePreset => name,
+        EntryKind::WaveAudio
+        | EntryKind::Project
+        | EntryKind::DevicePreset
+        | EntryKind::DevicePackage => name,
     }
 }
 
