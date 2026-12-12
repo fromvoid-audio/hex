@@ -215,18 +215,63 @@ impl EditorView {
         }
     }
 
+    pub(in crate::editor) fn fade_selected_event(&mut self) {
+        let selection = &self.audio_detail.event;
+        if selection.source_view
+            || selection.retained_selection.is_some()
+            || selection.gesture.is_some()
+            || !self.event_context_current()
+        {
+            return;
+        }
+        let Some(event) = selection.selected else {
+            return;
+        };
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let Some(clip) = self.detail_clip_id().and_then(|id| state.project.clip(id)) else {
+            return;
+        };
+        match clip.default_event_fade(
+            event,
+            self.settings.track_defaults.split_fade_ms(),
+            state.project.tempo_map(),
+        ) {
+            Ok(Some(fade)) => self.event_commit(AudioEventEdit::SetFade {
+                event,
+                fade: Some(fade),
+            }),
+            Ok(None) => {}
+            Err(error) => self.error = Some(error.0.into()),
+        }
+    }
+
     pub(super) fn event_split(&mut self) {
         let Some((_, root, _)) = self.event_context() else {
             return;
         };
-        if let Some((start, end)) = self.audio_detail.event.range.filter(|(a, b)| a < b) {
-            self.event_commit(AudioEventEdit::SplitRange { start, end });
-            return;
-        }
-        let at = self.audio_detail.event.cursor;
-        if at > editor_bounds(&root).0 && at < editor_bounds(&root).1 {
-            self.event_commit(AudioEventEdit::Split { at });
-        }
+        let (start, end) =
+            if let Some((start, end)) = self.audio_detail.event.range.filter(|(a, b)| a < b) {
+                (start, Some(end))
+            } else {
+                let at = self.audio_detail.event.cursor;
+                let (first, last) = editor_bounds(&root);
+                if at <= first || at >= last {
+                    return;
+                }
+                (at, None)
+            };
+        let operation = match (self.settings.track_defaults.auto_split_fade_ms(), end) {
+            (Some(milliseconds), _) => AudioEventEdit::SplitWithAutoFade {
+                start,
+                end,
+                milliseconds,
+            },
+            (None, Some(end)) => AudioEventEdit::SplitRange { start, end },
+            (None, None) => AudioEventEdit::Split { at: start },
+        };
+        self.event_commit(operation);
     }
 
     pub(super) fn event_nudge(&mut self, right: bool, trim: bool, platform: bool) {

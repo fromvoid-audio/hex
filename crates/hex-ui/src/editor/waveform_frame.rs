@@ -954,7 +954,10 @@ mod tests {
             .project()
             .clip(clip)
             .unwrap()
-            .preview_audio_event_edit(AudioEventEdit::Delete { start: 16, end: 48 })
+            .preview_audio_event_edit(
+                AudioEventEdit::Delete { start: 16, end: 48 },
+                model.project().tempo_map(),
+            )
             .unwrap();
         let (waveform, projection) = Projection::for_display(
             model.project(),

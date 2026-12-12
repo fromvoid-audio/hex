@@ -39,7 +39,10 @@ impl EditorView {
         let Some((clip, root, _)) = self.event_context() else {
             return;
         };
-        let Some(source) = self.state.as_ref().and_then(|s| s.project.clip(clip)) else {
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let Some(source) = state.project.clip(clip) else {
             return;
         };
         let placement = match self.placement_preview_result(&operation) {
@@ -71,7 +74,7 @@ impl EditorView {
         let preview = if let Some(placement) = &placement {
             placement.clip().audio_events()
         } else {
-            match source.preview_audio_event_edit(operation.clone()) {
+            match source.preview_audio_event_edit(operation.clone(), state.project.tempo_map()) {
                 Ok(events) => events,
                 Err(error) => {
                     self.error = Some(error.0.into());
@@ -97,6 +100,7 @@ impl EditorView {
                 start,
                 end,
                 destination,
+                ..
             } => end
                 .checked_sub(*start)
                 .and_then(|length| destination.checked_add(length))

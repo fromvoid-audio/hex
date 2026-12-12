@@ -263,6 +263,7 @@ fn signed_range_placement_gates_moved_pcm_and_preserves_a_hole_when_revealed() {
                 start: 10,
                 end: 60,
                 destination,
+                fade_ms: None,
             },
         ] {
             editor

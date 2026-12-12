@@ -139,7 +139,10 @@ pub(in crate::editor) fn view(
         placement
             .map(|p| p.clip().audio_events())
             .or_else(|| {
-                operation.and_then(|op| events.edited(op.clone(), root.domain.clock.length()).ok())
+                operation.and_then(|op| {
+                    clip.preview_audio_event_edit(op.clone(), state.project.tempo_map())
+                        .ok()
+                })
             })
             .map(Cow::Owned)
     });

@@ -82,6 +82,11 @@ impl State {
         self.writable = writable;
     }
 
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn set_test_split_fade(&mut self, enabled: bool, ms: u16) {
+        self.committed = self.committed.with_split_fade(enabled, ms).unwrap();
+    }
+
     pub(super) fn committed_gain(&self) -> f32 {
         self.committed.gain()
     }

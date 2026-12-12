@@ -1459,6 +1459,7 @@ fn cropped_legacy_range_moves_stay_bounded_and_free_event_nudge_uses_canonical_p
                     start,
                     end,
                     destination,
+                    ..
                 } => (*destination, end - start),
                 _ => panic!("move"),
             };
@@ -1622,6 +1623,7 @@ fn copied_event_waveform_skips_muted_and_partial_reads() {
                 start: 96,
                 end: 116,
                 destination: 4,
+                fade_ms: None,
             },
             128,
         )

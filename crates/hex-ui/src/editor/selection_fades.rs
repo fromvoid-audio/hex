@@ -1,5 +1,5 @@
 //! Option-F fits fades to the focused range, falling back to default edge
-//! fades on selected clips. Command-Option-F only acts on a range.
+//! fades on selected clips or the selected audio event. Command-Option-F only acts on a range.
 //! Project commands own fade fitting, source handles and atomic history.
 use super::{EditorMode, EditorView};
 use gpui::{Context, Window};
@@ -9,6 +9,15 @@ use hex_session::service::Request;
 impl EditorView {
     pub(super) fn apply_clip_fades(&mut self, window: &Window, cx: &Context<Self>) {
         if self.create_selection_fades(window, cx) {
+            return;
+        }
+        if self.audio_detail.focus.is_focused(window) {
+            if self.mode == EditorMode::Arrangement
+                && self.arrangement_view_change_available(cx)
+                && !self.device_panel.has_pending_draft(cx)
+            {
+                self.fade_selected_event();
+            }
             return;
         }
         if self.mode != EditorMode::Arrangement

@@ -97,7 +97,8 @@ fn range_move_matches_separate_delete_and_paste_for_overlapping_and_empty_spans(
                     AudioEventEdit::MoveRange {
                         start,
                         end,
-                        destination
+                        destination,
+                        fade_ms: None,
                     },
                     100
                 )
@@ -683,7 +684,7 @@ fn moving_an_audio_event_to_its_current_start_preserves_the_clip() {
             start: event.start,
         };
         let preview = original
-            .preview_audio_event_edit(operation.clone())
+            .preview_audio_event_edit(operation.clone(), before.tempo_map())
             .unwrap();
         assert_eq!(preview, stored, "stationary move removed an event");
         editor
@@ -761,6 +762,7 @@ mod range_tests {
                     start: 20,
                     end: 60,
                     destination: 60,
+                    fade_ms: None,
                 },
                 100,
             )

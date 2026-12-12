@@ -36,26 +36,38 @@ pub(crate) fn fade_cut_edge(
     tempo: &TempoMap,
 ) -> Result<Clip, Invalid> {
     let shape = clip.visible_corner_fade(tempo)?;
+    let next = with_cut_fade(shape, incoming, frames)?;
+    if next == shape {
+        return Ok(clip.clone());
+    }
+    clip.with_authored_outer_fade(tempo, next)
+}
+
+/// Apply one corner ramp in the shape's own clock, preserving the opposite ramp.
+pub(crate) fn with_cut_fade(
+    shape: crate::ClipFade,
+    incoming: bool,
+    requested: u64,
+) -> Result<crate::ClipFade, Invalid> {
     let (existing, floor, opposite) = if incoming {
         (shape.fade_in(), shape.in_floor(), shape.fade_out())
     } else {
         (shape.fade_out(), shape.out_floor(), shape.fade_in())
     };
-    let length = frames.min(clip.duration().saturating_sub(opposite));
+    let length = requested.min(shape.span().saturating_sub(opposite));
     if existing > 0 || floor > 0 || length == 0 {
-        return Ok(clip.clone());
+        return Ok(shape);
     }
     let (fade_in, fade_out) = if incoming {
         (length, opposite)
     } else {
         (opposite, length)
     };
-    let next = crate::ClipFade::new(clip.duration(), 0, fade_in, fade_out)?
+    Ok(crate::ClipFade::new(shape.span(), 0, fade_in, fade_out)?
         .with_shape(0, 0, shape.in_curve(), shape.out_curve())?
         .with_curve_positions(shape.in_position(), shape.out_position())?
         .with_endpoint_floors(shape.in_floor(), shape.out_floor())?
-        .with_curve_laws(shape.curve_laws());
-    clip.with_authored_outer_fade(tempo, next)
+        .with_curve_laws(shape.curve_laws()))
 }
 
 pub(crate) fn fade_unfaded(

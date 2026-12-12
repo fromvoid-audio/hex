@@ -622,3 +622,104 @@ fn range_auto_fades_both_corners_of_short_middle_and_manual_skips_existing_fades
     let fade = editor.project().clip(clip).unwrap().fade();
     assert_eq!((fade.fade_in(), fade.fade_out()), (240, 240));
 }
+
+#[test]
+fn event_range_auto_fades_only_new_edges_and_keeps_manual_corners() {
+    let (mut editor, clip) = imported(2000, ClipFade::neutral(2000).unwrap());
+    let edit = |operation| Command::from(crate::ClipCommand::EditAudioEvents { clip, operation });
+    let shape = ClipFade::new(2000, 0, 320, 400)
+        .unwrap()
+        .with_shape(0, 0, -300, 400)
+        .unwrap();
+    editor
+        .execute(edit(AudioEventEdit::SetFade {
+            event: 1,
+            fade: Some(crate::AudioEventFade::new(0, shape).unwrap()),
+        }))
+        .unwrap();
+    let before = editor.project().clone();
+    let split = AudioEventEdit::SplitWithAutoFade {
+        start: 800,
+        end: Some(900),
+        milliseconds: 5,
+    };
+    editor.execute(edit(split)).unwrap();
+    let after = editor.project().clone();
+    let events = after.clip(clip).unwrap().audio_events();
+    assert_eq!(events.events.len(), 3);
+    for (event, (incoming, outgoing)) in
+        events.events.iter().zip([(320, 240), (50, 50), (240, 400)])
+    {
+        let fade = event.fade.unwrap();
+        assert_eq!(fade.source_start(), event.source_start);
+        assert_eq!(fade.shape().span(), event.length());
+        assert_eq!(
+            (fade.shape().fade_in(), fade.shape().fade_out()),
+            (incoming, outgoing)
+        );
+    }
+    assert_eq!(events.events[0].fade.unwrap().shape().in_curve(), -300);
+    assert_eq!(events.events[2].fade.unwrap().shape().out_curve(), 400);
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before);
+    assert!(editor.redo());
+    assert_eq!(editor.project(), &after);
+    editor
+        .execute(edit(AudioEventEdit::Split { at: 1200 }))
+        .unwrap();
+    let existing = editor.project().clone();
+    editor
+        .execute(edit(AudioEventEdit::SplitWithAutoFade {
+            start: 1200,
+            end: None,
+            milliseconds: 5,
+        }))
+        .unwrap();
+    assert_eq!(editor.project(), &existing);
+    assert!(
+        editor
+            .execute(edit(AudioEventEdit::SplitWithAutoFade {
+                start: 600,
+                end: None,
+                milliseconds: 0
+            }))
+            .is_err()
+    );
+    assert_eq!(editor.project(), &existing);
+}
+
+#[test]
+fn musical_event_auto_fade_uses_milliseconds_in_the_processing_clock() {
+    let (mut editor, clip) = imported(96000, ClipFade::neutral(96000).unwrap());
+    editor
+        .execute(Command::from(crate::ClipCommand::SetAudioClipMusical {
+            clip,
+            enabled: true,
+        }))
+        .unwrap();
+    let root = editor.project().clip(clip).unwrap().audio_event_root();
+    assert!(matches!(
+        root.domain.clock,
+        crate::AudioDomainClock::Beats(_)
+    ));
+    let cut = root.domain.clock.length() / 2;
+    editor
+        .execute(Command::from(crate::ClipCommand::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::SplitWithAutoFade {
+                start: cut,
+                end: None,
+                milliseconds: 10,
+            },
+        }))
+        .unwrap();
+    let events = editor.project().clip(clip).unwrap().audio_events();
+    let frame = |pos| {
+        root.root_frame_at(pos, editor.project().tempo_map())
+            .unwrap()
+    };
+    let left = events.events[0].fade.unwrap().shape().fade_out();
+    let right = events.events[1].fade.unwrap().shape().fade_in();
+    assert_eq!(frame(cut) - frame(cut - left), 480);
+    assert_eq!(frame(cut + right) - frame(cut), 480);
+}
