@@ -73,6 +73,7 @@ binary = "target/release/hex-desktop"
 executable_name = "hex"
 bundle_id = "audio.fromvoid.hex"
 display_name = "hex"
+icon = "assets/app-icon/hex.icns"
 
 [macos.app.info_plist]
 LSApplicationCategoryType = "public.app-category.music"
