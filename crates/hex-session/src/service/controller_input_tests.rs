@@ -303,13 +303,9 @@ fn verified_streaming_refuses_controller_before_success_ack_or_playback() {
         .unwrap();
     let edited = next(&service);
     assert!(edited.error.is_none());
-    let generation = edited
-        .state
-        .canonical_audio_source
-        .as_ref()
-        .unwrap()
-        .context()
-        .project_generation;
+    let source = edited.state.canonical_audio_source.as_ref().unwrap();
+    assert!(source.uses_ordinary_worker_publication());
+    let generation = source.context().project_generation;
     let input = Arc::new(LiveExpressionInput::new(generation, track, instrument));
     service
         .submit(Request::PrepareLiveExpression {
