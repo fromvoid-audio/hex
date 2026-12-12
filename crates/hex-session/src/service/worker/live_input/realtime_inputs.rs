@@ -8,8 +8,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             input,
             revision: expected_revision,
         } => {
-            if !ctx.worker.doc.session.uses_ordinary_worker_publication()
-                && ctx.worker.media.resident_snapshot.is_none()
+            let session = &ctx.worker.doc.session;
+            let resident_publication = ctx.worker.io.events.resident_publication_enabled();
+            // VerifiedStreaming bypasses the standalone playback event. It
+            // needs the native publisher to install controller input even
+            // when its mixed graph qualifies for ordinary preparation.
+            if (session.audio_mode() == crate::DocumentAudioMode::VerifiedStreaming
+                && !resident_publication)
+                || (!session.uses_ordinary_worker_publication()
+                    && ctx.worker.media.resident_snapshot.is_none())
             {
                 input.cancel();
                 ctx.outcome.error =
@@ -18,7 +25,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 || expected_revision != ctx.worker.doc.revision
                 || input.is_cancelled()
             {
-                if !ctx.worker.io.events.resident_publication_enabled()
+                if !resident_publication
                     || !ctx
                         .worker
                         .media
@@ -30,7 +37,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     input.cancel();
                 }
                 ctx.outcome.error = Some("controller input preparation is stale".into());
-            } else if ctx.worker.io.events.resident_publication_enabled() {
+            } else if resident_publication {
                 let result = (|| {
                     let snapshot = ctx.worker.media.resident_snapshot.as_mut().ok_or(
                         SessionError::Invalid("native controller source unavailable"),
