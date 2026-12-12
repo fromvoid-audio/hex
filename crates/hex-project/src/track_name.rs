@@ -17,7 +17,8 @@
 //! Effects never rename, and removing an instrument keeps the
 //! current name. New, pasted and renamed tracks and returns share one
 //! case-insensitive namespace. Name collisions receive a numeric suffix.
-//! Pasted tracks preserve their origin flag.
+//! Pasted tracks preserve their origin flag. Opening a document preserves its
+//! authored labels, including duplicates stored by older versions.
 
 use crate::{Command, Created, DeviceId, Invalid, Project, RoutingOwner, TrackDeviceSlot, TrackId};
 use std::collections::HashSet;
@@ -40,26 +41,6 @@ impl Project {
 
     pub(crate) fn allocate_track_name(&self, name: String, except: Option<RoutingOwner>) -> String {
         unique_track_name(&name, &mut self.track_name_keys(except))
-    }
-
-    /// Keep the first use of each saved name. Reserve all original names so
-    /// numbering earlier duplicates never renames an unrelated track later.
-    pub(crate) fn resolve_saved_track_names(&mut self) {
-        let mut reserved = self.track_name_keys(None);
-        if reserved.len() == self.tracks.len() + self.returns.len() {
-            return;
-        }
-        let mut seen = HashSet::new();
-        for name in self
-            .tracks
-            .iter_mut()
-            .map(|track| &mut track.name)
-            .chain(self.returns.iter_mut().map(|track| &mut track.name))
-        {
-            if !seen.insert(name.to_lowercase()) {
-                *name = unique_track_name(name, &mut reserved);
-            }
-        }
     }
 
     /// The automatic label for the next empty track after any still-pending births,
@@ -222,7 +203,7 @@ mod tests {
     use crate::Editor;
 
     #[test]
-    fn track_names_are_unique_across_edits_and_reopening() {
+    fn track_edits_allocate_unique_names_and_reopening_preserves_saved_labels() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(first) = editor
             .execute(Command::from(crate::TrackCommand::AddTrack {
@@ -267,13 +248,24 @@ mod tests {
         let mut old = editor.project().snapshot();
         old.tracks[1].name = "lead".into();
         let reopened = Project::from_snapshot(old).unwrap();
-        assert_eq!(reopened.track(second).unwrap().name(), "lead 2");
+        assert_eq!(reopened.track(second).unwrap().name(), "lead");
         assert_eq!(reopened.return_tracks()[0].id(), bus);
         assert_eq!(reopened.return_tracks()[0].name(), "Lead 3");
         assert_eq!(
             Project::from_snapshot(reopened.snapshot()).unwrap(),
             reopened
         );
+        let mut reopened = Editor::new(reopened, 4).unwrap();
+        reopened
+            .execute(
+                crate::TrackCommand::AddReturnTrack {
+                    name: "Lead".into(),
+                }
+                .into(),
+            )
+            .unwrap();
+        assert_eq!(reopened.project().return_tracks()[1].name(), "Lead 2");
+        assert_eq!(reopened.project().track(second).unwrap().name(), "lead");
     }
 
     #[test]
