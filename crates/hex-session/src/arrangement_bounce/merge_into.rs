@@ -354,6 +354,8 @@ fn mix_wav_files_streaming(
     dest_path: &Path,
     sample_rate: u32,
     total_frames: u64,
+    preview: &hex_export::ExportControl,
+    authored_frames: u64,
     source_wav: &Path,
     source_offset: u64,
     source_frames: u64,
@@ -423,6 +425,9 @@ fn mix_wav_files_streaming(
                         dst[1] += src[1];
                     }
                 }
+                // Only this sum has destination timing and phase cancellation.
+                // Keep tail samples outside the authored preview footprint.
+                preview.record_bounce_preview(chunk_start, authored_frames, chunk);
                 cursor = chunk_end;
             }
             Ok(())
@@ -513,13 +518,14 @@ pub(super) fn render_merge_into_arrangement_item<R>(
     }
     let source_work = prepare(session, &source_project, &source_item, retained_resident, 0)
         .map_err(PrepareBounceError::into_message)?;
+    let stem_control = item_control.intermediate_bounce();
     let source_frames = render(
         &source_wav,
         source_work.runtime,
         &source_project,
         &source_item,
         source_tails,
-        item_control,
+        &stem_control,
     )?;
     scratch.0.push(&source_wav);
 
@@ -542,7 +548,7 @@ pub(super) fn render_merge_into_arrangement_item<R>(
         &target_project,
         &target_item,
         true,
-        item_control,
+        &stem_control,
     )?;
     scratch.0.push(&target_wav);
 
@@ -573,6 +579,8 @@ pub(super) fn render_merge_into_arrangement_item<R>(
         dest_path,
         project.sample_rate(),
         total_frames,
+        item_control,
+        item.end - item.start,
         &source_wav,
         source_offset,
         source_frames,
@@ -667,6 +675,19 @@ mod tests {
         .unwrap()
     }
 
+    // These small fixtures have one bin per frame. Check both channels,
+    // including signed offsets and overlap, against the published float WAV.
+    fn assert_preview_matches(control: &hex_export::ExportControl, frames: &[[f32; 2]]) {
+        let preview = control.bounce_item_waveform(0).expect("merged waveform");
+        assert_eq!(preview.total_bins, frames.len());
+        assert_eq!(preview.bins.len(), frames.len());
+        for (peaks, frame) in preview.bins.iter().zip(frames) {
+            for (peak, &sample) in peaks.iter().zip(frame) {
+                assert_eq!((peak.min, peak.max), (sample, sample));
+            }
+        }
+    }
+
     #[test]
     fn merge_into_clips_prints_independent_mixers_after_devices_before_summing() {
         let dir = TempDir::new();
@@ -708,14 +729,9 @@ mod tests {
             },
             target: dest,
         };
+        let control = hex_export::ExportControl::default();
         let (Created::Clips { first, .. }, _) = session
-            .bounce_arrangement(
-                target,
-                true,
-                &dir.0,
-                &hex_export::ExportControl::default(),
-                None,
-            )
+            .bounce_arrangement(target, true, &dir.0, &control, None)
             .unwrap()
         else {
             panic!("expected merged clip");
@@ -732,6 +748,7 @@ mod tests {
         let decoded =
             hex_media::decode_wav_file(wav.path(), hex_media::Limits::new(64_000, 4_000)).unwrap();
         let frames = decoded.audio().frames();
+        assert_preview_matches(&control, frames);
         assert_eq!(frames.len(), 192);
         let d_only = [0.05 * gain_2x, -0.1 * gain_2x];
         let s_only = [0.05 * gain_2x, 0.025 * gain_2x];
@@ -782,14 +799,9 @@ mod tests {
             },
             target: empty_dest,
         };
+        let control = hex_export::ExportControl::default();
         let (Created::Clips { first, .. }, _) = session
-            .bounce_arrangement(
-                target,
-                true,
-                &dir.0,
-                &hex_export::ExportControl::default(),
-                None,
-            )
+            .bounce_arrangement(target, true, &dir.0, &control, None)
             .unwrap()
         else {
             panic!("expected merged clip");
@@ -810,6 +822,7 @@ mod tests {
         let decoded =
             hex_media::decode_wav_file(wav.path(), hex_media::Limits::new(64_000, 4_000)).unwrap();
         assert_eq!(decoded.audio().frames().len(), 128);
+        assert_preview_matches(&control, decoded.audio().frames());
         assert!(
             decoded
                 .audio()
@@ -876,14 +889,9 @@ mod tests {
             },
             target: track,
         };
+        let control = hex_export::ExportControl::default();
         let (Created::Clips { first, .. }, _) = session
-            .bounce_arrangement(
-                clip_target,
-                true,
-                &dir.0,
-                &hex_export::ExportControl::default(),
-                None,
-            )
+            .bounce_arrangement(clip_target, true, &dir.0, &control, None)
             .unwrap()
         else {
             panic!("expected same-track merged clip");
@@ -900,6 +908,7 @@ mod tests {
             hex_media::decode_wav_file(wav.path(), hex_media::Limits::new(64_000, 4_000)).unwrap();
         let frames = decoded.audio().frames();
         assert_eq!(frames.len(), 300);
+        assert_preview_matches(&control, frames);
         // [0, 100): original section 1 preserved (copied).
         for f in &frames[0..100] {
             assert!((f[0] - 0.25 * gain).abs() < 1e-3, "sec1 L: {}", f[0]);
@@ -936,14 +945,9 @@ mod tests {
             },
             target: track,
         };
+        let control = hex_export::ExportControl::default();
         let (Created::Clips { first, .. }, _) = session
-            .bounce_arrangement(
-                range_target,
-                true,
-                &dir.0,
-                &hex_export::ExportControl::default(),
-                None,
-            )
+            .bounce_arrangement(range_target, true, &dir.0, &control, None)
             .unwrap()
         else {
             panic!("expected same-track range merged clip");
@@ -962,6 +966,7 @@ mod tests {
             hex_media::decode_wav_file(wav.path(), hex_media::Limits::new(64_000, 4_000)).unwrap();
         let frames = decoded.audio().frames();
         assert_eq!(frames.len(), 300);
+        assert_preview_matches(&control, frames);
         for f in &frames[0..100] {
             assert!((f[0] - 0.25 * gain).abs() < 1e-3);
             assert!((f[1] + 0.10 * gain).abs() < 1e-3);
