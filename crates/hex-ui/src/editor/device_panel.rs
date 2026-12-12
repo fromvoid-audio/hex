@@ -32,6 +32,7 @@ mod bindings;
 mod bypass;
 mod chorus_panel;
 mod delay_panel;
+mod kiln_panel;
 mod overdrive_panel;
 mod rattle_panel;
 mod shifter_panel;

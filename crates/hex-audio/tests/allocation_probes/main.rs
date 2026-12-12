@@ -31,6 +31,7 @@ mod live_release_receiver;
 mod main_chain_allocations;
 mod manual_host_gain_allocations;
 
+mod kiln_modulation_allocations;
 mod midi_once_allocations;
 mod midi_source_prefix;
 mod modulation_compositor_allocations;

@@ -164,6 +164,7 @@ impl ChainCustody {
                 device.state().type_id() == hex_devices::channel_eq::CHANNEL_EQ_TYPE_ID;
             let redux = device.state().type_id() == hex_devices::redux::REDUX_TYPE_ID;
             let erosion = device.state().type_id() == hex_devices::erosion::EROSION_TYPE_ID;
+            let kiln = device.state().type_id() == hex_devices::kiln::KILN_TYPE_ID;
             let external_audio_effect = device.state().type_id()
                 == hex_devices::external_audio_effect::EXTERNAL_AUDIO_EFFECT_TYPE_ID;
             let multiband_dynamics = device.state().type_id()
@@ -216,6 +217,11 @@ impl ChainCustody {
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?
             } else if erosion {
                 hex_devices::erosion::EROSION_DEFINITION
+                    .migrate_state(device.state())
+                    .and_then(|state| state.with_host_metadata_from(device.state()))
+                    .map_err(|_| AudioStorageError::UnsupportedGraph)?
+            } else if kiln {
+                hex_devices::kiln::KILN_DEFINITION
                     .migrate_state(device.state())
                     .and_then(|state| state.with_host_metadata_from(device.state()))
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?
@@ -408,6 +414,7 @@ impl ChainCustody {
                 || channel_eq
                 || redux
                 || erosion
+                || kiln
                 || external_audio_effect
                 || multiband_dynamics
                 || phaser_flanger
@@ -473,6 +480,16 @@ impl ChainCustody {
                 Some(
                     OwnedShared::new_owned(
                         hex_devices::erosion::ErosionDefinition::prepare_owned(
+                            &migrated, rate, parameters,
+                        )
+                        .map_err(|_| AudioStorageError::UnsupportedGraph)?,
+                    )
+                    .into_owned_processor_parts_on_control(),
+                )
+            } else if kiln {
+                Some(
+                    OwnedShared::new_owned(
+                        hex_devices::kiln::KilnDefinition::prepare_owned(
                             &migrated, rate, parameters,
                         )
                         .map_err(|_| AudioStorageError::UnsupportedGraph)?,
