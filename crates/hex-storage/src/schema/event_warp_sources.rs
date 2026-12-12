@@ -247,7 +247,11 @@ mod tests {
 
     #[test]
     fn live_event_warp_inventory_round_trips_over_a_complete_schema123_document() {
-        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        // Automatic Arrangement scenes arrived in schema 134. Build this
+        // historical fixture with the manual state used by its readers.
+        let mut snapshot = Project::new(48_000).unwrap().snapshot();
+        snapshot.auto_first_section = hex_project::AutoFirstSectionSnapshot::Manual;
+        let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 16).unwrap();
         let mut import = || {
             let Created::Imported { asset, track, clip } = editor
                 .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
@@ -272,7 +276,7 @@ mod tests {
             }),
             Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip: scoped,
-                operation: AudioViewResizeOperation::ScopeRange {
+                operation: AudioViewResizeOperation::CycleRange {
                     start: beat,
                     end: 3 * beat,
                     looping: true,
@@ -299,6 +303,21 @@ mod tests {
                 settings: Some(warp.clone()),
             }))
             .unwrap();
+        // A schema 122–124 warped clip implicitly used the legacy resampler.
+        let mut snapshot = editor.project().snapshot();
+        let clip = snapshot
+            .tracks
+            .iter_mut()
+            .find(|row| row.id == track.value())
+            .unwrap()
+            .audio_clips_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row.id == split.value())
+            .unwrap();
+        let domain = Arc::make_mut(&mut clip.edit.as_mut().unwrap().domain);
+        Arc::make_mut(&mut domain.content).warp_resampler = hex_project::WarpResampler::V1;
+        let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 16).unwrap();
         editor
             .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip: split,
