@@ -6,6 +6,8 @@
 //! rendering borrows all storage and never changes authored values. Upstream
 //! manual/automation selection wins over base; bipolar sources are summed in
 //! normalized units, then clamped and converted to canonical units once.
+//! Linear-amplitude gains use dB dial travel for depth. Their upstream
+//! automation and provider values retain linear amplitude units.
 //! An already admitted structural automation lane retains its exact typed value
 //! and can coexist with routes to other parameters.
 use crate::parameter_automation::Mapping;
@@ -77,6 +79,8 @@ type HostGainRoutes<'a> = Option<(HostGain, &'a [HostGainModulationRoute])>;
 struct Target {
     authored: ModulationTarget,
     normalized_base: f32,
+    base_position: f64,
+    gain_scale: Option<gain::GainScale>,
     mapping: Mapping,
     route_start: usize,
     route_end: usize,
@@ -121,6 +125,7 @@ pub struct PreparedPressureRoute {
     descriptor: ParameterDescriptor,
     semantics: ParameterSemantics,
     mapping: Mapping,
+    gain_scale: Option<gain::GainScale>,
     contribution: RangeContribution,
 }
 
@@ -143,6 +148,7 @@ impl PreparedPressureRoute {
             descriptor,
             semantics,
             mapping: Mapping::prepare(descriptor, semantics)?,
+            gain_scale: gain::GainScale::prepare(descriptor, semantics),
             contribution: RangeContribution::prepare(amount, range)?,
         })
     }
@@ -173,22 +179,30 @@ impl PreparedPressureRoute {
         if contribution == 0.0 {
             return Ok(base);
         }
-        let normalized = match normalized_before_clamp {
+        let position = match normalized_before_clamp {
             Some(value) => value,
-            None => f64::from(
-                self.semantics
+            None => {
+                let normalized = self
+                    .semantics
                     .normalization
-                    .normalize_validated(self.descriptor, base)?,
-            ),
+                    .normalize_validated(self.descriptor, base)?;
+                self.gain_scale
+                    .map_or(f64::from(normalized), |scale| scale.position(normalized))
+            }
         };
+        let position = (position + contribution).clamp(0.0, 1.0);
+        let normalized = self
+            .gain_scale
+            .map_or(position, |scale| scale.normalized(position));
         self.mapping
-            .value((normalized + contribution).clamp(0.0, 1.0) as f32)?
+            .value(normalized as f32)?
             .provider()
             .ok_or(Error::InvalidDescriptor)
     }
 }
 
 mod block;
+mod gain;
 mod prepared;
 #[cfg(test)]
 mod tests;

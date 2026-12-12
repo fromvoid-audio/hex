@@ -711,7 +711,7 @@ fn shared_lfo_drives_two_utility_controls_on_each_sample() {
     let mut output = input;
     chain.process_block(&mut output).unwrap();
     for (index, lfo) in [0.0, 1.0, 0.0, -1.0, 0.0].into_iter().enumerate() {
-        let gain = (1.0 + lfo * 0.01 * MAX_UTILITY_GAIN).clamp(0.0, MAX_UTILITY_GAIN);
+        let gain = 10.0_f32.powf(lfo * 0.01 * 53.0 / 0.75 / 20.0);
         let balance = lfo * 0.4;
         let state = UTILITY_DEFINITION
             .patch_parameter(&base, ids[0], ParameterValue::Float(gain))
@@ -765,7 +765,7 @@ fn shared_lfo_drives_two_utility_controls_on_each_sample() {
         .into_iter()
         .enumerate()
     {
-        let gain = (1.0 + lfo * 0.01 * MAX_UTILITY_GAIN).clamp(0.0, MAX_UTILITY_GAIN);
+        let gain = 10.0_f32.powf(lfo * 0.01 * 53.0 / 0.75 / 20.0);
         let state = UTILITY_DEFINITION
             .patch_parameter(&base, ids[0], ParameterValue::Float(gain))
             .unwrap();

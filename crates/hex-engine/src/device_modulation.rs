@@ -583,3 +583,10 @@ mod macro_tests;
 
 #[cfg(test)]
 mod random_tests;
+
+/// Independent PCM oracle for Utility fixtures in the upper, constant dB
+/// segment. The last 75% of travel spans -18 to +35 dB.
+#[cfg(test)]
+pub(crate) fn utility_gain_ratio(depth: f32) -> f32 {
+    10.0_f32.powf(depth * 53.0 / 0.75 / 20.0)
+}

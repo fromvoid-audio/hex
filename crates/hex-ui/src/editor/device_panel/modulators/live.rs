@@ -257,7 +257,7 @@ pub(super) fn target_indicator(
     range: Reach,
     parameter: Option<&NativeDeviceParameterView>,
 ) -> AnyElement {
-    let Signal::Target(_, base, _) = signal else {
+    let Signal::Target(target, base, added) = signal else {
         return div().into_any_element();
     };
     let binding = parameter.and_then(|row| {
@@ -276,8 +276,11 @@ pub(super) fn target_indicator(
     let vertical = binding
         .as_ref()
         .is_some_and(|(entity, ..)| entity.read(cx).is_vertical());
-    // Modulation is summed in engine units. A dB knob, for example, has a
-    // different scale and must project the result through its own display law.
+    // Gain depth is already in dial travel. Convert its base once before
+    // adding routes. Other targets project the summed engine value instead.
+    let gain = binding.as_ref().is_some_and(|(_, descriptor, _)| {
+        descriptor.presentation == ParameterPresentation::LinearAmplitudeDecibels
+    });
     let project = move |n: f32, cx: &gpui::App| {
         let Some((entity, descriptor, law)) = &binding else {
             return n;
@@ -290,6 +293,9 @@ pub(super) fn target_indicator(
             .display_position(f64::from(value))
             .unwrap_or(n)
     };
+    let base = if gain { project(base, cx) } else { base };
+    let signal = Signal::Target(target, base, added);
+    let project = move |n, cx: &gpui::App| if gain { n } else { project(n, cx) };
     let display = TargetDisplay {
         low: project((base + range.low).clamp(0.0, 1.0), cx),
         high: project((base + range.high).clamp(0.0, 1.0), cx),
@@ -469,7 +475,17 @@ fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppCont
     let down = gpui::point(target.x, target.y + px(50.0));
     visual.simulate_mouse_down(target, MouseButton::Left, modifiers);
     visual.simulate_mouse_move(down, Some(MouseButton::Left), modifiers);
-    assert_ne!(mapped, position(&mut visual));
+    let neutral = position(&mut visual);
+    assert_ne!(mapped, neutral);
+    // Reverse the same depth with the sample frozen. Equal angular distances
+    // on a circle have equal chords, allowing for GPUI pixel rounding.
+    let reversed = gpui::point(target.x, target.y + px(100.0));
+    visual.simulate_mouse_move(reversed, Some(MouseButton::Left), modifiers);
+    let distance =
+        |p: gpui::Point<Pixels>| f32::from(p.x - neutral.x).hypot(f32::from(p.y - neutral.y));
+    let opposite = position(&mut visual);
+    assert_ne!(mapped, opposite);
+    assert!((distance(mapped) - distance(opposite)).abs() < 1.5);
     visual.simulate_keystrokes("escape");
     visual.simulate_mouse_up(down, MouseButton::Left, modifiers);
     assert_eq!(mapped, position(&mut visual));

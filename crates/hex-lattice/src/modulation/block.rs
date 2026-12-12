@@ -145,7 +145,7 @@ impl ModulationBlock<'_> {
         let normalized = self
             .selected_normalized(target, offset)?
             .unwrap_or(target.normalized_base);
-        let final_value = (f64::from(normalized) + sum).clamp(0.0, 1.0) as f32;
+        let final_value = target.composed(normalized, sum);
         target
             .mapping
             .value(final_value)?
@@ -234,7 +234,7 @@ impl ModulationBlock<'_> {
                     self.selected_normalized(target, offset)?
                         .unwrap_or(target.normalized_base)
                 };
-                let final_value = (f64::from(normalized) + sum).clamp(0.0, 1.0) as f32;
+                let final_value = target.composed(normalized, sum);
                 *slot = Some(
                     target
                         .mapping
@@ -262,7 +262,9 @@ impl NativeParameterAutomation for ModulationBlock<'_> {
             .selected_normalized(target, offset)
             .ok()?
             .unwrap_or(target.normalized_base);
-        Some(f64::from(base) + self.sum_routes(routes, offset).ok()?)
+        let sum = self.sum_routes(routes, offset).ok()?;
+        // Further per-occurrence modulation consumes the same travel domain.
+        Some(target.position(base) + sum)
     }
 
     fn normalized_value_at(&self, id: ParameterId, offset: usize) -> Option<f32> {
@@ -278,7 +280,7 @@ impl NativeParameterAutomation for ModulationBlock<'_> {
         let sum = self
             .sum_routes(target.route_start..target.route_end, offset)
             .ok()?;
-        Some((f64::from(base) + sum).clamp(0.0, 1.0) as f32)
+        Some(target.composed(base, sum))
     }
 
     fn fill_values(

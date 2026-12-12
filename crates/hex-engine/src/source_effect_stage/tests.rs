@@ -1657,7 +1657,8 @@ fn a_bound_native_suffix_modulates_only_generator_audio_and_preserves_phase_on_h
     assert!(dry.iter().any(|frame| frame[0].abs() > 0.001));
     let compare = |frames: &[[f32; 2]; WIDTH]| {
         for (index, (actual, source)) in frames.iter().zip(dry).enumerate() {
-            let gain = if index % 4 < 2 { 1.5 } else { 0.5 };
+            let wave = if index % 4 < 2 { 1.0 } else { -1.0 };
+            let gain = crate::device_modulation::utility_gain_ratio(0.5 * wave / MAX_UTILITY_GAIN);
             let expected = [CLIP[0] + source[0] * gain, CLIP[1] + source[1] * gain];
             for (sample, expected) in actual.iter().zip(expected) {
                 assert!(
@@ -1822,7 +1823,7 @@ fn check_live_source_route_edits(matrix_route: bool) {
         };
         let wave = if index % 4 < 2 { 1.0 } else { -1.0 };
         let gain = if matrix_route {
-            1.0 + MAX_UTILITY_GAIN * depth * wave as f32
+            crate::device_modulation::utility_gain_ratio(depth * wave as f32)
         } else {
             let normalized = (f64::from(60.0_f32 / 84.0) + f64::from(depth) * wave) as f32;
             let db = (84_000.0 * f64::from(normalized) - 60_000.0).round() as f32 / 1000.0;

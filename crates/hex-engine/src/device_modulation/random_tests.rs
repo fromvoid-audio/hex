@@ -87,7 +87,8 @@ fn saved_random_modulation_drives_utility_and_restarts_on_seek() {
     }
     let expected = [0x3f44_4150, 0xbe0c_3b10, 0xbf72_7746, 0x3f71_1770];
     for (index, frame) in output.iter().enumerate() {
-        let gain = 1.0 + f32::from_bits(expected[index / 4]);
+        let gain =
+            super::utility_gain_ratio(f32::from_bits(expected[index / 4]) / MAX_UTILITY_GAIN);
         assert!((frame[0] - 0.125 * gain).abs() < 1e-6, "{frame:?}");
         assert!((frame[1] + 0.25 * gain).abs() < 1e-6, "{frame:?}");
     }
