@@ -310,7 +310,7 @@ fn looping_audio_scope_preserves_the_arrangement_gate_in_each_clock() {
 }
 
 #[test]
-fn legacy_looping_audio_scope_captures_a_cycle_without_resizing() {
+fn legacy_looping_audio_scope_preserves_the_play_start_and_gate() {
     let (mut editor, clip) = imported(96_000);
     editor
         .execute(Command::from(crate::ClipCommand::SetClipLooping {
@@ -335,7 +335,12 @@ fn legacy_looping_audio_scope_captures_a_cycle_without_resizing() {
     assert_eq!((changed.start(), changed.duration()), gate);
     let projection =
         crate::AudioViewProjection::new(changed, editor.project().tempo_map()).unwrap();
-    assert_eq!(projection.occurrence_count(), 4);
+    assert_eq!(changed.audio_edit().unwrap().repeat_lead_in, Some(24_000));
+    assert_eq!(projection.occurrence_count(), 3);
+    let first = projection.occurrence(0).unwrap();
+    let repeat = projection.occurrence(1).unwrap();
+    assert_eq!((first.root_start, first.root_end), (0, 48_000));
+    assert_eq!((repeat.root_start, repeat.root_end), (24_000, 48_000));
 }
 
 #[test]
@@ -399,7 +404,7 @@ fn signed_musical_moves_preserve_the_scope_and_its_read_phase() {
             events
                 .events
                 .iter()
-                .find(|event| event.start == beat)
+                .find(|event| event.start == root.view_start)
                 .unwrap()
         };
         let (first, last) = before
