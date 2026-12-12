@@ -322,7 +322,7 @@ the arrangement view displays hybrid tracks vertically and musical time horizont
   - `command+0` fits the full arrangement extent; `command+=` / `command+-` zoom horizontally; `option+left` / `option+right` pan horizontally; `+` / `-` make the grid coarser/finer; `command+4` toggles grid snapping.
   - `command+option+=` / `command+option+-` / `command+option+0` adjust or reset global vertical waveform zoom across the arranger.
 
-- press `y` to turn the current selection into a time selection. drag an arrangement time selection between tracks to create new tracks for the selected material.
+- press `y` to switch between an arrangement time range and the whole clips it overlaps on the tracks it covers. in the piano roll, `y` switches between a time range and the whole notes it overlaps. drag an arrangement time selection between tracks to create new tracks for the selected material.
 - press `shift+v` to render the arrangement clipboard as audio at the paste destination. see [fluid bounce workflows](#fluid-bounce-workflows).
 
 ## fades and crossfades
@@ -816,7 +816,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | reverse clips | `r` |
 | toggle activation for the focused selection | `c` or `/` |
 | delete selected clips, tracks, or devices | `x` or `backspace` |
-| convert selection to time selection / momentary time-selection tool | `y` / hold `2` |
+| toggle object and time selection / momentary time-selection tool | `y` / hold `2` |
 | quantized paste in place | `v` |
 | copy / cut / paste selection | `command+c` / `command+x` / `command+v` |
 | copy / cut / ripple-paste / duplicate / delete song-wide time | `command+shift+c` / `command+shift+x` / `command+shift+v` / `command+shift+d` / `command+shift+backspace` |

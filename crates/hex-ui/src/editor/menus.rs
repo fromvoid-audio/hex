@@ -1,11 +1,11 @@
 //! Native application menus dispatch the editor's existing guarded actions.
 use super::{
-    AddMidiClip, AddMidiTrack, AddTrack, CancelUpdate, ConvertToTimeSelection, ExportProject,
-    ImportAudio, InstallUpdateOnQuit, NewProject, OpenAutomationRecovery, OpenProject,
-    OpenRecentProject, OpenRelinkedProject, OpenSettings, PanTimelineLeft, PanTimelineRight,
-    QuitFromMenu, RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject,
-    RecoverUntitledProject, Redo, RemoveTrack, ResetDefaultTemplate, SaveAndRestartForUpdate,
-    SaveAsDefaultTemplate, SaveAsProject, SaveProject, SplitClip, Undo, WaveformZoomIn,
+    AddMidiClip, AddMidiTrack, AddTrack, CancelUpdate, ExportProject, ImportAudio,
+    InstallUpdateOnQuit, NewProject, OpenAutomationRecovery, OpenProject, OpenRecentProject,
+    OpenRelinkedProject, OpenSettings, PanTimelineLeft, PanTimelineRight, QuitFromMenu,
+    RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject, RecoverUntitledProject, Redo,
+    RemoveTrack, ResetDefaultTemplate, SaveAndRestartForUpdate, SaveAsDefaultTemplate,
+    SaveAsProject, SaveProject, SplitClip, ToggleObjectTimeSelection, Undo, WaveformZoomIn,
     WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
 };
 use crate::theme;
@@ -92,8 +92,8 @@ fn application_menus(recent_projects: &[PathBuf]) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action(theme::text("split clip"), SplitClip),
                 MenuItem::action(
-                    theme::text("convert to time selection"),
-                    ConvertToTimeSelection,
+                    theme::text("toggle object / time selection"),
+                    ToggleObjectTimeSelection,
                 ),
             ],
         },
@@ -240,7 +240,7 @@ mod tests {
         assert!(has_action("edit", &|a| a.as_any().is::<Redo>()));
         assert!(has_action("edit", &|a| a.as_any().is::<SplitClip>()));
         assert!(has_action("edit", &|a| {
-            a.as_any().is::<ConvertToTimeSelection>()
+            a.as_any().is::<ToggleObjectTimeSelection>()
         }));
         assert!(has_action("track", &|a| a.as_any().is::<AddTrack>()));
         assert!(has_action("track", &|a| a.as_any().is::<AddMidiTrack>()));

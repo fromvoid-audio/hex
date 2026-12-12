@@ -234,16 +234,83 @@ impl EditorView {
             return false;
         }
 
-        let scope = (self.project_generation, state.revision);
+        let revision = state.revision;
         self.advance_selection_intent();
+        self.replace_whole_clip_selection((track_id, primary), members, revision);
+        true
+    }
+
+    /// Convert a range to whole clips, including clips that cross either edge.
+    pub(super) fn select_clips_overlapping_time_range(
+        &mut self,
+        range: &hex_project::TimeRange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        let project = &state.project;
+        let mut members = BTreeSet::new();
+        let mut primary = None;
+        for &track_id in range.tracks() {
+            if !self.arrangement_track_visible(track_id) {
+                continue;
+            }
+            let Some(track) = project.track(track_id) else {
+                continue;
+            };
+            let audio = track.clips().iter().map(|clip| {
+                (
+                    clip.start(),
+                    clip.start().saturating_add(clip.duration()),
+                    clip.id(),
+                )
+            });
+            let midi = track.midi_clips().iter().filter_map(|clip| {
+                let (start, end) = midi_clip_frame_span(project, clip)?;
+                Some((start, end, clip.id()))
+            });
+            let first = audio
+                .chain(midi)
+                .filter(|&(start, end, _)| {
+                    start < end && start < range.end() && end > range.start()
+                })
+                .map(|(start, _, id)| {
+                    members.insert(id);
+                    (start, id)
+                })
+                .min();
+            if let Some((_, id)) = first {
+                primary.get_or_insert((track_id, id));
+            }
+        }
+        let Some((track, clip)) = primary else {
+            return false;
+        };
+        let revision = state.revision;
+        if !self.set_selected_clip(track, clip, window, cx) {
+            return false;
+        }
+        self.replace_whole_clip_selection((track, clip), members, revision);
+        self.interaction.suppress_cursor_click = false;
+        self.fit_clip_editor_to_selected_clip();
+        true
+    }
+
+    fn replace_whole_clip_selection(
+        &mut self,
+        primary: (TrackId, ClipId),
+        members: BTreeSet<ClipId>,
+        revision: u64,
+    ) {
         self.cancel_duplicate_chain();
         self.clear_ranges_for_clip_selection();
         let selection = &mut self.interaction.clip_selection;
         selection.apply_members(members);
-        selection.anchor = Some((track_id, primary));
-        selection.scope = Some(scope);
+        selection.anchor = Some(primary);
+        selection.scope = Some((self.project_generation, revision));
         self.update_clip_selection_status();
-        true
     }
 
     /// Select only actual committed copy births, never the integer ID range.

@@ -532,7 +532,7 @@ actions!(
         NextLocator,
         MakeClipUnique,
         SplitClip,
-        ConvertToTimeSelection,
+        ToggleObjectTimeSelection,
         LoopSelection,
         SetScopeStart,
         SetScopeEnd,
