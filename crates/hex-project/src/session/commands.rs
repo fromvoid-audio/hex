@@ -321,8 +321,47 @@ pub(super) fn copy_arrangement_audio_to_session(
                 .map(|clip| (track.id(), clip.clone()))
         })
         .ok_or(Invalid("arrangement audio clip no longer exists"))?;
+    // The existing source-copy actions bring the retained media interval into
+    // a one-shot, including when its Arrangement placement repeats it.
+    if original.audio_edit().is_some() {
+        return Err(Invalid(
+            "transformed or musically anchored arrangement audio cannot yet transfer to an unwarped session one-shot",
+        ));
+    }
+    let source_end = original
+        .source_offset()
+        .checked_add(original.source_length())
+        .ok_or(Invalid("source end overflow"))?;
+    insert_arrangement_audio_cell(
+        project,
+        &original,
+        destination.unwrap_or(track),
+        scene,
+        source_end,
+    )
+}
+
+pub(super) fn copy_arrangement_audio_placement_to_session(
+    project: &mut crate::Project,
+    source: ClipId,
+    scene: SceneId,
+    track: TrackId,
+) -> Result<Created, Invalid> {
+    let original = project
+        .clip(source)
+        .ok_or(Invalid("arrangement audio clip no longer exists"))?
+        .clone();
     let source_end = console_audio_copy_end(&original)?;
-    let track = destination.unwrap_or(track);
+    insert_arrangement_audio_cell(project, &original, track, scene, source_end)
+}
+
+fn insert_arrangement_audio_cell(
+    project: &mut crate::Project,
+    original: &crate::Clip,
+    track: TrackId,
+    scene: SceneId,
+    source_end: u64,
+) -> Result<Created, Invalid> {
     require_known_cell_key(project, track, scene)?;
     ensure_empty(project, track, scene)?;
     ensure_clip_room(project, 1)?;

@@ -420,7 +420,7 @@ pub(crate) fn apply(
         }
         ClipCommand::CopyArrangementClipToConsoleCell { clip, track, scene } => {
             if project.clip(clip).is_some() {
-                copy_arrangement_audio_to_session(project, clip, scene, Some(track))
+                copy_arrangement_audio_placement_to_session(project, clip, scene, track)
             } else {
                 copy_arrangement_midi_to_session(project, clip, scene, Some(track))
             }

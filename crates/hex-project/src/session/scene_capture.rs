@@ -71,7 +71,7 @@ pub(super) fn copy(
     };
     for (track, clip, audio) in cells {
         if audio {
-            commands::copy_arrangement_audio_to_session(project, clip, scene, Some(track))?;
+            commands::copy_arrangement_audio_placement_to_session(project, clip, scene, track)?;
         } else {
             commands::copy_arrangement_midi_to_session(project, clip, scene, Some(track))?;
             let original = project
