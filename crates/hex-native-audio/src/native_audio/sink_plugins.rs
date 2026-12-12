@@ -479,11 +479,6 @@ impl NativeAudioSink {
         };
         let proposal_attempt = attempt.filter(|attempt| attempt.proposal_control().is_some());
         let proposal = proposal_attempt.and_then(|attempt| attempt.proposal_control());
-        let bindings = self.plugins.verified_effect_bindings(
-            input,
-            proposal,
-            staged_cancellation.is_some(),
-        )?;
         let projection_cancellation = if let Some(attempt) = proposal_attempt {
             Some(
                 self.request_cancellation
@@ -494,6 +489,24 @@ impl NativeAudioSink {
         } else {
             staged_cancellation
         };
+        if let (Some(attempt), Some(operation)) = (proposal_attempt, proposal)
+            && self
+                .plugins
+                .verified_insert_binding(input.context(), operation)
+                .is_some()
+        {
+            // Use the proposal snapshot, as in resident insertion. An ordinary
+            // edit is forbidden while this plug-in operation is pending.
+            self.plugins.prepare_insert_companions(
+                self.output.as_mut(),
+                &attempt.source().effect_preparation(),
+                self.desired.as_deref(),
+                projection_cancellation.as_ref(),
+            )?;
+        }
+        let bindings = self
+            .plugins
+            .verified_effect_bindings(input, proposal, staged.is_some())?;
         let control = self
             .output
             .as_mut()

@@ -6,6 +6,8 @@ use crate::{Invalid, StreamChunkWindow, StreamResourceExtent, compile::PreparedA
 mod visit;
 
 pub(super) struct HandoffDemand<'a> {
+    /// Next frame of the rendered donor, before any speculative fade projection.
+    pub donor_performance_frame: u64,
     pub ordinary: bool,
     pub maximum_frames: usize,
     pub playing: Option<bool>,
@@ -100,6 +102,7 @@ impl SessionPlayback {
             previous.clocks.playing,
         ) = (performance, arrangement, pass, false);
         let mut demand = HandoffDemand {
+            donor_performance_frame: checkpoint.0,
             ordinary,
             maximum_frames,
             playing: Some(true),
@@ -338,6 +341,7 @@ impl SessionPlayback {
         }
         self.require_fresh_candidate()?;
         let mut demand = HandoffDemand {
+            donor_performance_frame: previous.clocks.performance_frame,
             ordinary,
             maximum_frames,
             playing,

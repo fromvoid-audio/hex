@@ -134,11 +134,16 @@ impl SessionPlayback {
         if !self.device_cut_keeps_effect_clocks(previous, tail_policy) {
             return Err(SessionPlaybackError::LatencyLayoutChanged);
         }
+        // Stream preflight projects the cursor to the end of the fade, but
+        // the delay history still ends at the last rendered frame. The held
+        // cut and commit each validate again against the actual cursor.
+        let donor_frame = demand.map_or(previous.clocks.performance_frame, |preview| {
+            preview.donor_performance_frame
+        });
         let donor_epoch_matches = previous.compensation.as_ref().is_none_or(|old| {
             old.delays.latest_stamp().is_none_or(|stamp| {
                 !stamp.transport_is_running
-                    || stamp.performance_frame.checked_add(1)
-                        == Some(previous.clocks.performance_frame)
+                    || stamp.performance_frame.checked_add(1) == Some(donor_frame)
             })
         });
         // First upstream lookahead introduces a new empty delay epoch. There

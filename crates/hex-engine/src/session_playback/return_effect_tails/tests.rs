@@ -274,7 +274,28 @@ fn main_insert_before_existing_vst3_with_refreshed_bindings_succeeds_paused_and_
                         unapproved.try_inherit_state_live_from(&mut predecessor),
                         Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
                     );
+                    let cursor = predecessor.performance_frame();
+                    candidate
+                        .preview_stream_device_insert(&mut predecessor, 128, 256, true, &mut |_| {
+                            Ok(())
+                        })
+                        .expect("project the cut without advancing committed delay history");
+                    assert_eq!(predecessor.performance_frame(), cursor);
+                    predecessor
+                        .render_with_foreign_processors(
+                            &mut [[0.0; 2]; 128],
+                            None,
+                            None,
+                            None,
+                            &mut runner,
+                        )
+                        .unwrap();
                     predecessor.set_playing_at_device_insert_cut(false);
+                    candidate
+                        .preview_stream_device_insert(&mut predecessor, 0, 256, true, &mut |_| {
+                            Ok(())
+                        })
+                        .expect("revalidate the actual held cut");
                     candidate
                         .try_inherit_state_at_device_insert_cut(&mut predecessor)
                         .expect("confirmed Main VST3 insert cut must succeed");

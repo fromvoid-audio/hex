@@ -131,6 +131,41 @@ impl Plugins {
         Ok(reusable && matched_foreign == current.arrangement_vst3_binding_count())
     }
 
+    /// Rebuild surviving effects whose input chain changed. The insertion
+    /// owns these private workers until its exact receipt commits or refuses.
+    pub(in crate::native_audio) fn prepare_insert_companions(
+        &mut self,
+        mut output: Option<&mut WorkerPreparedOutput>,
+        input: &ResidentEffectPreparation<'_>,
+        desired: Option<&CanonicalAudioSourceSnapshot>,
+        cancellation: Option<&hex_session::service::RequestCancellation>,
+    ) -> Result<(), String> {
+        if let Some(previous_snapshot) = desired.filter(|source| {
+            source.context().project_generation == input.context().project_generation
+        }) {
+            let previous = previous_snapshot.effect_preparation();
+            input.visit_plugin_devices(|destination, device, state| {
+                if input.upstream_chain_topology_changed(&previous, destination, device) {
+                    self.prepare_edit_source(
+                        output.as_deref_mut().ok_or("native output closed")?,
+                        edits::EditDeviceTarget {
+                            input,
+                            destination,
+                            device,
+                            state,
+                        },
+                        desired,
+                        cancellation,
+                        edits::PrepareEditSourceOptions::default(),
+                    )
+                    .map_err(bounded_error)?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+
     pub fn compile(
         &mut self,
         output: Option<&mut WorkerPreparedOutput>,
@@ -244,30 +279,8 @@ impl Plugins {
                     },
                 )?;
             }
-        } else if self.device_insert_control(input.context()).is_some()
-            && let Some(previous_snapshot) = desired.filter(|source| {
-                source.context().project_generation == input.context().project_generation
-            })
-        {
-            let previous = previous_snapshot.effect_preparation();
-            input.visit_plugin_devices(|destination, device, state| {
-                if input.upstream_chain_topology_changed(&previous, destination, device) {
-                    self.prepare_edit_source(
-                        output.as_deref_mut().ok_or("native output closed")?,
-                        edits::EditDeviceTarget {
-                            input: &input,
-                            destination,
-                            device,
-                            state,
-                        },
-                        desired,
-                        cancellation,
-                        edits::PrepareEditSourceOptions::default(),
-                    )
-                    .map_err(bounded_error)?;
-                }
-                Ok(())
-            })?;
+        } else if self.device_insert_control(input.context()).is_some() {
+            self.prepare_insert_companions(output.as_deref_mut(), &input, desired, cancellation)?;
         }
         let mut bindings = Vec::new();
         bindings
