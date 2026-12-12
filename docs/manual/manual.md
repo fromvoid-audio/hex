@@ -571,7 +571,7 @@ with the arrangement timeline focused (and computer midi keyboard off):
 - **automatic release-tail detection**: clip and whole-track bounces retain up to **30 seconds** of instrument/effect release tail (`-80 dbfs` stereo silence threshold with echo lookahead and 50 ms post-tail margin). bounced clips keep the original clip length on the timeline—drag the right edge out to reveal the rendered tail.
 - per-track bounces render 32-bit float audio pre-mixer so mixer automation, sends, returns, and main processing stay live. press `escape` to cancel an in-progress bounce; one undo restores the full operation.
 
-- **merge bounce into a track** — hold `shift+b` before or during a clip or time-selection drag and drop onto the destination track. the destination can be the source track.
+- **merge bounce into a track** — hold `shift+b` before or during a clip or time-selection drag and drop onto the destination track. the destination can be the source track. when merging across tracks, hex renders each track’s gain, pan, mute and their automation before adding the audio. the destination fader returns to unity, pan to center and mute to off because those settings are in the audio. same-track copies keep their live mixer. dropping material back at the same time counts the destination only once.
 - **paste bounce** — press `shift+v` to render the arrangement clipboard to audio on the destination track at the active time-selection target or snapped edit cursor.
 - hex runs one bounce at a time. the active bounce displays progress and locks the affected clips, ranges, or tracks until it finishes or is cancelled. whole-track bounce in place also works on group children, and merged range bounces stay inside their enclosing group where applicable.
 

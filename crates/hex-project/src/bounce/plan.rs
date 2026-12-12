@@ -12,6 +12,8 @@ struct TrackArrangementExtent {
 /// Resolved source and target extents for [`BounceTarget::MergeInto`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergeIntoPlan {
+    /// Destination whose entire original output is included once.
+    pub target: TrackId,
     /// Original timeline span `[source_start, source_end)` of the dragged sources.
     pub source_start: u64,
     pub source_end: u64,
@@ -23,6 +25,14 @@ pub struct MergeIntoPlan {
     pub target_span: Option<(u64, u64)>,
     /// All Arrangement clips on the target track (active and inactive) to clear on adoption.
     pub target_clips: Vec<ClipId>,
+}
+
+impl MergeIntoPlan {
+    /// Different tracks have independent faders, pans and automation. Print
+    /// those before summing. A same-track copy can share its original live mixer.
+    pub fn prints_mixers(&self) -> bool {
+        self.source_tracks.iter().any(|id| *id != self.target)
+    }
 }
 
 pub(super) fn has_arrangement_clips(track: &crate::Track) -> bool {
@@ -570,6 +580,7 @@ impl Project {
             return Err(Invalid("bounce exceeds its finite frame budget"));
         }
         Ok(MergeIntoPlan {
+            target,
             source_start,
             source_end,
             source_shifted_start,

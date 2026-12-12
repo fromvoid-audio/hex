@@ -54,6 +54,102 @@ fn aligned_tap(session: &Session, frames: usize) -> Vec<hex_engine::Frame> {
 }
 
 #[test]
+fn merged_bounces_play_the_original_stereo_mix_once_inside_a_shared_group() {
+    let folder = Folder::new();
+    let mut session = Session::new(8_000, 32, 80_000).unwrap();
+    let a = audio_track(&mut session, &folder, "a", [0.2, 0.4]);
+    let b = audio_track(&mut session, &folder, "b", [0.3, -0.2]);
+    let inner = group(&mut session, &[a], "inner");
+    let bus = group(&mut session, &[inner, b], "bus");
+    for (track, gain) in [(a, 0.25), (b, 0.5), (inner, 0.5), (bus, 0.75)] {
+        session
+            .command(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain,
+            }))
+            .unwrap();
+    }
+    session
+        .command(Command::from(hex_project::TrackCommand::Balance {
+            track: a,
+            balance: -0.75,
+        }))
+        .unwrap();
+    session
+        .command(Command::from(
+            hex_project::AutomationCommand::SetTrackMixerAutomation {
+                track: b,
+                target: hex_project::MixerLaneTarget::Balance,
+                points: vec![hex_project::MixerAutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: 0.5,
+                    outgoing: hex_project::AutomationInterpolation::Step,
+                }],
+            },
+        ))
+        .unwrap();
+    let points = [(4_000, 0.25), (4_192, 0.75)]
+        .into_iter()
+        .map(|(frame, gain)| hex_project::GainPoint {
+            beat: session.project().tempo_map().frame_to_beat(frame).unwrap(),
+            gain,
+            incoming_gain: None,
+            outgoing: hex_project::GainInterpolation::Linear,
+        })
+        .collect();
+    session
+        .command(Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope { track: b, points },
+        ))
+        .unwrap();
+    let before = aligned_tap(&session, 4_256);
+    assert!(before[4_080][0].abs() > 0.01);
+    let merge_into = |tracks| BounceTarget::MergeInto {
+        source: hex_project::BounceMergeSource::Range {
+            range: TimeRange::new(tracks, 4_000, 4_192).unwrap(),
+            expand_groups: false,
+            start: 4_000,
+        },
+        target: b,
+    };
+    for target in [
+        merge_into(vec![a]),
+        merge_into(vec![a, b]),
+        merge_into(vec![b]),
+        merge_into(vec![bus, a, b]),
+        BounceTarget::MergedRange {
+            range: TimeRange::new(vec![a, b], 4_000, 4_192).unwrap(),
+            expand_groups: false,
+        },
+    ] {
+        let in_place = target.is_merge_into();
+        let adoption = if in_place {
+            BounceAdoption::NewTracks
+        } else {
+            BounceAdoption::NewTracksMutingSources
+        };
+        session
+            .bounce_arrangement_adopting(
+                target.clone(),
+                in_place,
+                adoption,
+                &folder.0,
+                &hex_export::ExportControl::default(),
+                None,
+            )
+            .unwrap();
+        let after = aligned_tap(&session, 4_256);
+        for (frame, (actual, expected)) in after.iter().zip(&before).enumerate() {
+            assert!(
+                (actual[0] - expected[0]).abs() < 1e-6 && (actual[1] - expected[1]).abs() < 1e-6,
+                "{target:?} frame {frame}: {actual:?} vs {expected:?}"
+            );
+        }
+        assert!(session.undo());
+    }
+}
+
+#[test]
 fn range_bounces_print_the_audible_frozen_source() {
     let folder = Folder::new();
     let mut session = Session::new(8_000, 32, 40_000).unwrap();

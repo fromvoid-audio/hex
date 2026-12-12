@@ -2760,7 +2760,7 @@ mod tests {
         });
 
         // Give target_track an effect device and non-unity gain so we verify
-        // in-place baking removes devices while keeping target_track's live mixer.
+        // cross-track baking prints the devices and mixer exactly once.
         editor.update(&mut visual, |v, _| {
             assert!(v.enqueue(hex_session::service::Request::Edit(
                 hex_project::Command::from(hex_project::TrackCommand::Gain {
@@ -2830,7 +2830,7 @@ mod tests {
                 assert_eq!(p.tracks().len(), 2, "must merge into existing target track");
                 let baked = p.track(target_track).unwrap();
                 assert!(baked.devices().is_empty(), "target devices must be baked");
-                assert_eq!(baked.gain(), 0.5, "target live mixer gain must stay live");
+                assert_eq!(baked.gain(), 1.0, "printed gain must not apply twice");
                 assert_eq!(baked.clips().len(), 1);
                 assert!(
                     !p.clip(audio).unwrap().active(),

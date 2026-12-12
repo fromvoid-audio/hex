@@ -4085,8 +4085,8 @@ fn merge_into_clips_and_range_plan_commit_bake_target_mute_sources_and_undo() {
     assert!(editor.next_history_requires_stopped_bounce(false));
     let baked = editor.project().track(dest).unwrap();
     assert!(baked.devices().is_empty());
-    assert_eq!(baked.gain(), 0.5);
-    assert_eq!(baked.balance(), -0.25);
+    assert_eq!(baked.gain(), 1.0);
+    assert_eq!(baked.balance(), 0.0);
     assert_eq!(baked.clips().len(), 1);
     assert_ne!(baked.clips()[0].id(), clip_dest);
     assert_eq!(

@@ -112,6 +112,41 @@ pub(super) fn sidechain_key_dependencies(
         .collect()
 }
 
+/// Include intermediate source buses even when their headers weren't selected.
+/// Stop at the destination's live ancestors, which will process the sum once.
+pub(super) fn merge_render_tracks(
+    project: &Project,
+    sources: &[hex_project::TrackId],
+    destination_parent: Option<hex_project::TrackId>,
+) -> std::collections::BTreeSet<hex_project::TrackId> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let parents: BTreeMap<_, _> = project
+        .tracks()
+        .iter()
+        .filter(|t| t.output_destination() == hex_project::TrackOutputDestination::Default)
+        .filter_map(|t| Some((t.id(), t.parent_group()?)))
+        .collect();
+    let mut live = BTreeSet::new();
+    let mut next = destination_parent;
+    while let Some(id) = next {
+        if !live.insert(id) {
+            break;
+        }
+        next = parents.get(&id).copied();
+    }
+    let mut printed = BTreeSet::new();
+    for &source in sources {
+        let mut next = Some(source);
+        while let Some(id) = next {
+            if live.contains(&id) || !printed.insert(id) {
+                break;
+            }
+            next = parents.get(&id).copied();
+        }
+    }
+    printed
+}
+
 pub(crate) fn isolated(
     project: &Project,
     target: &BounceTarget,
@@ -121,13 +156,40 @@ pub(crate) fn isolated(
     if let BounceTarget::PasteClipboard { source, start, .. } = target {
         return super::paste_clipboard::isolate_paste_clipboard(project, source, *start);
     }
-    let redirected;
-    let target = if let BounceTarget::MergeInto { target: dest, .. } = target {
-        redirected = BounceTarget::Track(*dest);
-        &redirected
-    } else {
-        target
-    };
+    if let BounceTarget::MergeInto {
+        target: dest,
+        source,
+    } = target
+    {
+        let merge = project
+            .plan_merge_into_bounce(source, *dest)
+            .map_err(|e| e.to_string())?;
+        return isolate_merge_target(project, &merge, item);
+    }
+    isolate_item(project, target, item, in_place, false)
+}
+
+pub(super) fn isolate_merge_target(
+    project: &Project,
+    merge: &hex_project::MergeIntoPlan,
+    item: &BounceTrack,
+) -> Result<Project, String> {
+    isolate_item(
+        project,
+        &BounceTarget::Track(merge.target),
+        item,
+        true,
+        merge.prints_mixers(),
+    )
+}
+
+fn isolate_item(
+    project: &Project,
+    target: &BounceTarget,
+    item: &BounceTrack,
+    in_place: bool,
+    print_mixer: bool,
+) -> Result<Project, String> {
     let group_members = if matches!(
         target,
         BounceTarget::Range(_) | BounceTarget::Track(_) | BounceTarget::Tracks(_)
@@ -203,8 +265,14 @@ pub(crate) fn isolated(
         let range = project
             .merged_bounce_tracks(range, *expand_groups)
             .map_err(|e| e.to_string())?;
+        let parent = project
+            .track(item.track)
+            .and_then(hex_project::Track::parent_group);
         let selected: std::collections::BTreeSet<_> =
-            range.tracks().iter().map(|id| id.value()).collect();
+            merge_render_tracks(project, range.tracks(), parent)
+                .into_iter()
+                .map(|id| id.value())
+                .collect();
         snapshot.tracks.retain(|track| selected.contains(&track.id));
         for track in &mut snapshot.tracks {
             // The output has one unity mixer, so these tracks' own gain,
@@ -392,12 +460,14 @@ pub(crate) fn isolated(
         }
         for (index, track) in snapshot.tracks.iter_mut().enumerate() {
             if index == track_index {
-                track.gain = 1.0;
-                track.balance = 0.0;
-                track.muted = false;
+                if !print_mixer {
+                    track.gain = 1.0;
+                    track.balance = 0.0;
+                    track.muted = false;
+                    track.gain_envelope.clear();
+                    track.gain_touch_spans.clear();
+                }
                 track.soloed = false;
-                track.gain_envelope.clear();
-                track.gain_touch_spans.clear();
                 track.sends.clear();
                 if !selected_is_receiver && !render_contributor {
                     let audio_clips =
@@ -639,8 +709,12 @@ pub(crate) fn isolated(
     snapshot.return_feeds.clear();
     // A group print includes the children's mixers but leaves its own
     // post-device fader, pan and mute live. Merged ranges print all mixers.
-    // Sidechain-keyed bounces keep mixer automation on key-only tracks only.
-    if group_bus || matches!(target, BounceTarget::MergedRange { .. }) || !key_only.is_empty() {
+    // Cross-track merges also print the target mixer. Keys retain their own automation.
+    if print_mixer
+        || group_bus
+        || matches!(target, BounceTarget::MergedRange { .. })
+        || !key_only.is_empty()
+    {
         snapshot.mixer_automation.retain_mut(|entry| {
             entry.sends.clear();
             let retain_track = if group_bus {
@@ -648,7 +722,8 @@ pub(crate) fn isolated(
             } else if matches!(target, BounceTarget::MergedRange { .. }) {
                 kept.contains(&entry.track)
             } else {
-                key_only.contains_key(&entry.track)
+                (print_mixer && entry.track == selected_track_id)
+                    || key_only.contains_key(&entry.track)
             };
             retain_track && (!entry.balance.is_empty() || !entry.mute.is_empty())
         });

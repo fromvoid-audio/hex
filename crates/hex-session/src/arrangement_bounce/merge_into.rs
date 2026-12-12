@@ -1,18 +1,15 @@
-//! Isolated source rendering and streaming PCM mixing for [`BounceTarget::MergeInto`].
+//! Isolated source rendering and streaming PCM mixing for [`hex_project::BounceTarget::MergeInto`].
 //!
-//! Dragged source material renders at its original timeline position (preserving
-//! exact tempo, MIDI timing, automation, warp, and fades) post-device/pre-mixer;
-//! the existing target track renders independently via the canonical whole-track
-//! isolation path post-device/pre-mixer. Both float32 stereo renders are streamed
-//! and summed into one atomic output WAV at the merged extent while keeping the
-//! target track's live mixer, sends, automation, and parent group intact.
+//! Render at original timeline positions before shifting the selected audio.
+//! Cross-track merges print independent mixers before summing. Same-track copies
+//! share one live mixer. The destination group and Main remain downstream.
 use super::{
     PrepareBounceError, PreparedBounceWork,
-    isolate::{isolated, sidechain_key_dependencies},
+    isolate::{isolate_merge_target, sidechain_key_dependencies},
 };
 use crate::{Project, Session};
 use hex_project::{
-    BounceMergeSource, BounceSource, BounceTarget, BounceTrack, MAX_ARRANGEMENT_BOUNCE_FRAMES,
+    BounceMergeSource, BounceSource, BounceTrack, MAX_ARRANGEMENT_BOUNCE_FRAMES,
     TrackContentSnapshot, TrackId,
 };
 use std::{
@@ -25,14 +22,21 @@ use std::{
 const MIX_CHUNK_FRAMES: usize = 4096;
 
 /// Isolate only the dragged merge-into sources at their original timeline
-/// positions, rendering post-device/pre-mixer (with any selected group subtrees
-/// retaining child mix into their group bus and outputting at unity post-device).
+/// positions. The separate target render already includes unshifted target material.
 pub(super) fn isolate_merge_sources(
     project: &Project,
     source: &BounceMergeSource,
     plan: &hex_project::MergeIntoPlan,
 ) -> Result<Project, String> {
-    let source_track_ids: BTreeSet<TrackId> = plan.source_tracks.iter().copied().collect();
+    let destination = project.track(plan.target).ok_or("merge target changed")?;
+    let parent = if destination.output_destination() == hex_project::TrackOutputDestination::Default
+    {
+        destination.parent_group()
+    } else {
+        None
+    };
+    let source_track_ids =
+        super::isolate::merge_render_tracks(project, &plan.source_tracks, parent);
     let source_ids: BTreeSet<u64> = source_track_ids.iter().map(|id| id.value()).collect();
     let key_only = if project.sidechains().is_empty() {
         BTreeMap::new()
@@ -44,113 +48,99 @@ pub(super) fn isolate_merge_sources(
         .tracks
         .retain(|track| source_ids.contains(&track.id) || key_only.contains_key(&track.id));
 
-    match source {
-        BounceMergeSource::Clips { clips, .. } => {
-            let selected_clips: BTreeSet<u64> = clips.iter().map(|id| id.value()).collect();
-            let single_source_id =
-                (plan.source_tracks.len() == 1).then_some(plan.source_tracks[0].value());
-            let mut promoted_source_instrument: Option<(u64, u64)> = None;
-            for track in &mut snapshot.tracks {
-                if !source_ids.contains(&track.id) {
-                    track.sends.clear();
-                    track.soloed = false;
-                    continue;
-                }
-                match &mut track.content {
-                    TrackContentSnapshot::Hybrid {
-                        audio_clips,
-                        midi_clips,
-                    } => {
-                        audio_clips.retain(|clip| selected_clips.contains(&clip.id));
-                        midi_clips.retain(|clip| selected_clips.contains(&clip.id));
-                        if single_source_id == Some(track.id)
-                            && !midi_clips.is_empty()
-                            && let Some(instrument_id) = track.instrument.as_ref().map(|i| i.id)
-                            && let Some(native_source) = snapshot.native_sources.iter().find(|s| {
-                                s.devices
-                                    .get(s.instrument_index)
-                                    .is_some_and(|d| d.id == instrument_id)
-                            })
-                            && native_source.receiver != Some(track.id)
-                        {
-                            promoted_source_instrument = Some((track.id, instrument_id));
-                        }
-                    }
-                    _ => return Err("merge bounce requires a hybrid track".into()),
-                }
-                track.parent_group = None;
-                track.gain = 1.0;
-                track.balance = 0.0;
-                track.muted = false;
-                track.soloed = false;
-                track.gain_envelope.clear();
-                track.gain_touch_spans.clear();
-                track.sends.clear();
+    if let BounceMergeSource::Clips { clips, .. } = source {
+        let selected_clips: BTreeSet<u64> = clips.iter().map(|id| id.value()).collect();
+        let single_source_id =
+            (plan.source_tracks.len() == 1).then_some(plan.source_tracks[0].value());
+        let mut promoted_source_instrument: Option<(u64, u64)> = None;
+        for track in &mut snapshot.tracks {
+            if !source_ids.contains(&track.id) || track.kind == hex_project::TrackKind::Group {
+                continue;
             }
-            if let Some((track_id, instrument_id)) = promoted_source_instrument
-                && let Some(native_source) = snapshot.native_sources.iter_mut().find(|s| {
+            match &mut track.content {
+                TrackContentSnapshot::Hybrid {
+                    audio_clips,
+                    midi_clips,
+                } => {
+                    audio_clips.retain(|clip| selected_clips.contains(&clip.id));
+                    midi_clips.retain(|clip| selected_clips.contains(&clip.id));
+                    if single_source_id == Some(track.id)
+                        && !midi_clips.is_empty()
+                        && let Some(instrument_id) = track.instrument.as_ref().map(|i| i.id)
+                        && let Some(native_source) = snapshot.native_sources.iter().find(|s| {
+                            s.devices
+                                .get(s.instrument_index)
+                                .is_some_and(|d| d.id == instrument_id)
+                        })
+                        && native_source.receiver != Some(track.id)
+                    {
+                        promoted_source_instrument = Some((track.id, instrument_id));
+                    }
+                }
+                _ => return Err("merge bounce requires a hybrid track".into()),
+            }
+        }
+        if let Some((track_id, instrument_id)) = promoted_source_instrument
+            && let Some(native_source) = snapshot.native_sources.iter_mut().find(|s| {
+                s.devices
+                    .get(s.instrument_index)
+                    .is_some_and(|d| d.id == instrument_id)
+            })
+        {
+            native_source.receiver = Some(track_id);
+        }
+        // Strip instrument/MIDI on tracks that are neither the receiver nor
+        // a promoted single contributor.
+        let receivers: BTreeSet<(u64, u64)> = snapshot
+            .native_sources
+            .iter()
+            .filter_map(|s| {
+                let receiver = s.receiver?;
+                let inst = s.devices.get(s.instrument_index)?.id;
+                Some((receiver, inst))
+            })
+            .collect();
+        for track in &mut snapshot.tracks {
+            if !source_ids.contains(&track.id) {
+                continue;
+            }
+            if let Some(inst_id) = track.instrument.as_ref().map(|i| i.id) {
+                let is_shared = snapshot.native_sources.iter().any(|s| {
                     s.devices
                         .get(s.instrument_index)
-                        .is_some_and(|d| d.id == instrument_id)
-                })
-            {
-                native_source.receiver = Some(track_id);
-            }
-            // Strip instrument/MIDI on tracks that are neither the receiver nor
-            // a promoted single contributor.
-            let receivers: BTreeSet<(u64, u64)> = snapshot
-                .native_sources
-                .iter()
-                .filter_map(|s| {
-                    let receiver = s.receiver?;
-                    let inst = s.devices.get(s.instrument_index)?.id;
-                    Some((receiver, inst))
-                })
-                .collect();
-            for track in &mut snapshot.tracks {
-                if !source_ids.contains(&track.id) {
-                    continue;
-                }
-                if let Some(inst_id) = track.instrument.as_ref().map(|i| i.id) {
-                    let is_shared = snapshot.native_sources.iter().any(|s| {
-                        s.devices
-                            .get(s.instrument_index)
-                            .is_some_and(|d| d.id == inst_id)
-                    });
-                    if is_shared && !receivers.contains(&(track.id, inst_id)) {
-                        let audio_clips =
-                            std::mem::take(track.audio_clips_mut().map_err(|e| e.to_string())?);
-                        track.instrument = None;
-                        track.instrument_position = None;
-                        track.content = TrackContentSnapshot::Hybrid {
-                            audio_clips,
-                            midi_clips: Vec::new(),
-                        };
-                    }
+                        .is_some_and(|d| d.id == inst_id)
+                });
+                if is_shared && !receivers.contains(&(track.id, inst_id)) {
+                    let audio_clips =
+                        std::mem::take(track.audio_clips_mut().map_err(|e| e.to_string())?);
+                    track.instrument = None;
+                    track.instrument_position = None;
+                    track.content = TrackContentSnapshot::Hybrid {
+                        audio_clips,
+                        midi_clips: Vec::new(),
+                    };
                 }
             }
         }
-        BounceMergeSource::Range { .. } => {
-            for track in &mut snapshot.tracks {
-                track.sends.clear();
-                track.soloed = false;
-                if !source_ids.contains(&track.id) {
-                    continue;
-                }
-                let parent_kept = track
-                    .parent_group
-                    .is_some_and(|parent| source_ids.contains(&parent));
-                if !parent_kept {
-                    // Top-level dragged source track (or selected group bus):
-                    // render post-device/pre-mixer so target's live mixer owns gain/pan.
-                    track.parent_group = None;
-                    track.gain = 1.0;
-                    track.balance = 0.0;
-                    track.muted = false;
-                    track.gain_envelope.clear();
-                    track.gain_touch_spans.clear();
-                }
-            }
+    }
+
+    let duplicate = (plan.source_start == plan.source_shifted_start).then_some(plan.target.value());
+    let print_mixers = plan.prints_mixers();
+    for track in &mut snapshot.tracks {
+        track.sends.clear();
+        track.soloed = false;
+        if !source_ids.contains(&track.id) {
+            continue;
+        }
+        if !print_mixers {
+            track.gain = 1.0;
+            track.balance = 0.0;
+            track.muted = false;
+            track.gain_envelope.clear();
+            track.gain_touch_spans.clear();
+        }
+        if Some(track.id) == duplicate {
+            track.muted = true;
         }
     }
 
@@ -248,8 +238,14 @@ pub(super) fn isolate_merge_sources(
         track.parent_group = parent;
     }
 
+    // Explicit Main outputs bypass a selected parent group in the live graph.
+    let mut entries = std::mem::take(&mut snapshot.track_io);
+    entries.retain_mut(|entry| {
+        entry.monitoring = hex_project::InputMonitoring::Auto;
+        source_ids.contains(&entry.track)
+            && entry.output == hex_project::TrackOutputDestination::Main
+    });
     if !key_only.is_empty() {
-        let mut entries = Vec::new();
         for track in &snapshot.tracks {
             let Some(&live_output) = key_only.get(&track.id) else {
                 continue;
@@ -278,10 +274,8 @@ pub(super) fn isolate_merge_sources(
             }
         }
         entries.sort_by_key(|entry| entry.track);
-        snapshot.track_io = entries;
-    } else {
-        snapshot.track_io.clear();
     }
+    snapshot.track_io = entries;
 
     snapshot
         .track_midi_processors
@@ -314,33 +308,14 @@ pub(super) fn isolate_merge_sources(
     }
     snapshot.return_feeds.clear();
 
-    // Only children of a selected group in a Range bounce or key-only tracks
-    // keep mixer automation; top-level dragged source tracks render pre-mixer.
-    let child_in_selected_group: BTreeSet<u64> =
-        if matches!(source, BounceMergeSource::Range { .. }) {
-            snapshot
-                .tracks
-                .iter()
-                .filter(|track| {
-                    source_ids.contains(&track.id)
-                        && track
-                            .parent_group
-                            .is_some_and(|parent| source_ids.contains(&parent))
-                })
-                .map(|track| track.id)
-                .collect()
-        } else {
-            BTreeSet::new()
-        };
-    if !child_in_selected_group.is_empty() || !key_only.is_empty() {
-        snapshot.mixer_automation.retain_mut(|entry| {
-            entry.sends.clear();
-            (child_in_selected_group.contains(&entry.track) || key_only.contains_key(&entry.track))
-                && (!entry.balance.is_empty() || !entry.mute.is_empty())
-        });
-    } else {
-        snapshot.mixer_automation.clear();
-    }
+    snapshot.mixer_automation.retain_mut(|entry| {
+        entry.sends.clear();
+        (key_only.contains_key(&entry.track)
+            || (print_mixers
+                && source_ids.contains(&entry.track)
+                && Some(entry.track) != duplicate))
+            && (!entry.balance.is_empty() || !entry.mute.is_empty())
+    });
 
     let print_freeze = matches!(source, BounceMergeSource::Range { .. });
     snapshot.frozen_tracks.retain(|entry| {
@@ -456,7 +431,7 @@ fn mix_wav_files_streaming(
     Ok(report.frames)
 }
 
-/// Render the Arrangement item of a [`BounceTarget::MergeInto`] bounce into
+/// Render the Arrangement item of a [`hex_project::BounceTarget::MergeInto`] bounce into
 /// `dest_path`, mixing the shifted dragged source render with the target
 /// track's own post-device render when the target has active Arrangement audio.
 #[allow(clippy::too_many_arguments)]
@@ -557,12 +532,7 @@ pub(super) fn render_merge_into_arrangement_item<R>(
         end: target_end,
         clips: merge.target_clips.clone(),
     };
-    let target_project = isolated(
-        project,
-        &BounceTarget::Track(dest_track),
-        &target_item,
-        true,
-    )?;
+    let target_project = isolate_merge_target(project, &merge, &target_item)?;
     let target_work = prepare(session, &target_project, &target_item, retained_resident, 0)
         .map_err(PrepareBounceError::into_message)?;
     let target_frames = render(
@@ -697,7 +667,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_into_clips_sums_shifted_post_device_source_with_target_and_keeps_live_target_mixer() {
+    fn merge_into_clips_prints_independent_mixers_after_devices_before_summing() {
         let dir = TempDir::new();
         let mut session = Session::new(8_000, 16, 40_000).unwrap();
         let src = add_audio_track(&mut session, &dir.0, "src", 0, [0.2, 0.1], 128);
@@ -752,7 +722,7 @@ mod tests {
 
         let baked = session.project().track(dest).unwrap();
         assert!(baked.devices().is_empty());
-        assert_eq!(baked.gain(), 0.5);
+        assert_eq!(baked.gain(), 1.0);
         assert!(!session.project().clip(src_clip).unwrap().active());
         let clip = session.project().clip(first).unwrap();
         assert_eq!((clip.start(), clip.duration()), (64, 192));
@@ -762,8 +732,8 @@ mod tests {
             hex_media::decode_wav_file(wav.path(), hex_media::Limits::new(64_000, 4_000)).unwrap();
         let frames = decoded.audio().frames();
         assert_eq!(frames.len(), 192);
-        let d_only = [0.1 * gain_2x, -0.2 * gain_2x];
-        let s_only = [0.2 * gain_2x, 0.1 * gain_2x];
+        let d_only = [0.05 * gain_2x, -0.1 * gain_2x];
+        let s_only = [0.05 * gain_2x, 0.025 * gain_2x];
         let both = [d_only[0] + s_only[0], d_only[1] + s_only[1]];
         // Sample inside each steady region (skipping any utility smoother edge).
         for (idx, expected) in [(32, d_only), (96, both), (160, s_only)] {

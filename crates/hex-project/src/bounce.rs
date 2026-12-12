@@ -137,10 +137,10 @@ pub enum BounceTarget {
     /// their drop position) mixed with the target track's own post-device
     /// Arrangement material, bakes the target track in place (removing its
     /// devices, instrument, MIDI processor, and freeze, and baking any Console
-    /// cells), keeps the target track's live mixer, sends, automation, and
-    /// parent group, and mutes dragged sources from other tracks while keeping
-    /// same-track sources copied in their original position in one atomic
-    /// history step.
+    /// cells). Cross-track merges bake each mixer before summing and reset
+    /// the printed target stages. Same-track copies share the live mixer.
+    /// Sends and parent routing remain live. External sources are deactivated
+    /// and unshifted target material is counted once in one history step.
     MergeInto {
         source: BounceMergeSource,
         target: TrackId,
