@@ -63,7 +63,7 @@ fn per_item_bounce_progress_tracks_queued_active_peaks_and_done() {
         assert_eq!(item.state, BounceItemState::Queued);
         assert_eq!(item.fraction, 0.0);
         assert_eq!(item.fill_fraction, 0.0);
-        assert_eq!(item.filled_bins, 0);
+        assert!(job.bounce_item_waveform(i).is_none());
     }
 
     // Starting item 2 out of order transitions only item 2 to Active and bumps revision.
@@ -73,7 +73,7 @@ fn per_item_bounce_progress_tracks_queued_active_peaks_and_done() {
     assert_eq!(job.bounce_item_progress(0).state, BounceItemState::Queued);
     assert_eq!(job.bounce_item_progress(2).state, BounceItemState::Active);
 
-    // Recording preview blocks populates quantized peaks and advances fill_fraction.
+    // Recording preview blocks populates signed stereo peaks and advances fill_fraction.
     second.total.store(512, Ordering::Relaxed);
     let half_block = [[0.5_f32, -0.25_f32]; 256];
     second.record_bounce_preview(0, 512, &half_block);
@@ -84,34 +84,46 @@ fn per_item_bounce_progress_tracks_queued_active_peaks_and_done() {
     assert_eq!(mid.state, BounceItemState::Active);
     assert!(mid.fraction > 0.4 && mid.fraction < 0.6);
     assert!((mid.fill_fraction - 0.5).abs() < 0.01);
-    assert_eq!(mid.filled_bins, BOUNCE_PREVIEW_BINS / 2);
-    assert!(mid.peaks[..mid.filled_bins].iter().all(|&p| p == 128));
-    assert!(mid.peaks[mid.filled_bins..].iter().all(|&p| p == 0));
+    let waveform = job.bounce_item_waveform(2).unwrap();
+    assert_eq!(waveform.total_bins, 512);
+    assert_eq!(waveform.bins.len(), 256);
+    assert!(!waveform.identical_channels);
+    assert!(waveform.bins.iter().all(|bin| bin[0].min == 0.5
+        && bin[0].max == 0.5
+        && bin[1].min == -0.25
+        && bin[1].max == -0.25));
 
-    // Short span (< BOUNCE_PREVIEW_BINS) fills bins without gaps.
     let short = job.for_bounce_item(0, 3).unwrap();
-    short.record_bounce_preview(0, 64, &[[1.0_f32, 0.0]; 32]);
-    let short_mid = job.bounce_item_progress(0);
-    assert_eq!(short_mid.filled_bins, BOUNCE_PREVIEW_BINS / 2);
+    let scratch = short.intermediate_bounce();
+    scratch.record_bounce_preview(0, 64, &[[1., 0.]; 64]);
+    assert!(job.bounce_item_waveform(0).is_none());
+    assert_eq!(job.bounce_item_progress(0).fill_fraction, 0.);
+    short.record_bounce_preview(0, 64, &[[-0.125; 2]; 32]);
+    let preview = job.bounce_item_waveform(0).unwrap();
+    assert_eq!(preview.bins.len(), 32);
+    assert!(preview.identical_channels);
     assert!(
-        short_mid.peaks[..short_mid.filled_bins]
+        preview
+            .bins
             .iter()
-            .all(|&p| p == 255)
+            .flatten()
+            .all(|peak| peak.min == -0.125 && peak.max == -0.125)
     );
 
+    second.record_bounce_preview(256, 512, &half_block);
     // Finishing item 2 marks it Done (1.0) while item 1 stays Queued.
     second.finish_bounce_item();
     let done = job.bounce_item_progress(2);
     assert_eq!(done.state, BounceItemState::Done);
     assert_eq!(done.fraction, 1.0);
     assert_eq!(done.fill_fraction, 1.0);
-    assert_eq!(done.filled_bins, BOUNCE_PREVIEW_BINS);
+    assert_eq!(job.bounce_item_waveform(2).unwrap().bins.len(), 512);
     assert_eq!(job.bounce_item_progress(1).state, BounceItemState::Queued);
 }
 
 #[test]
 fn bounce_preview_matches_per_frame_peaks_at_unaligned_bin_boundaries() {
-    let frames: Vec<_> = (0..1041)
+    let frames: Vec<_> = (0..4137)
         .map(|index| {
             if index % 57 == 0 {
                 [f32::INFINITY, 0.0]
@@ -122,29 +134,37 @@ fn bounce_preview_matches_per_frame_peaks_at_unaligned_bin_boundaries() {
             }
         })
         .collect();
-    for (span, chunk) in [(256, 21), (257, 256), (1031, 119), (1031, 256)] {
+    for (span, chunk) in [(256, 21), (257, 256), (1031, 119), (4127, 256)] {
         let job = ExportControl::default();
         let item = job.for_bounce_item(0, 1).unwrap();
-        let mut expected = [0_u8; BOUNCE_PREVIEW_BINS];
+        let count = span.min(BOUNCE_PREVIEW_BINS);
+        let mut expected = vec![
+            [hex_media::waveform::Peak {
+                min: f32::INFINITY,
+                max: f32::NEG_INFINITY
+            }; 2];
+            count
+        ];
         for (index, block) in frames.chunks(chunk).enumerate() {
             let offset = index * chunk;
             item.record_bounce_preview(offset as u64, span as u64, block);
-            for (index, [left, right]) in block.iter().enumerate() {
-                let frame = offset + index;
-                if frame < span {
-                    let bin = frame * BOUNCE_PREVIEW_BINS / span;
-                    let sample = left.abs().max(right.abs());
-                    if sample.is_finite() {
-                        expected[bin] =
-                            expected[bin].max((sample.clamp(0.0, 1.0) * 255.0).round() as u8);
-                    }
+            for (i, pair) in block.iter().enumerate().take(span.saturating_sub(offset)) {
+                let bin = (offset + i) * count / span;
+                for (peak, &sample) in expected[bin].iter_mut().zip(pair) {
+                    let sample = if sample.is_finite() { sample } else { 0. };
+                    peak.min = peak.min.min(sample);
+                    peak.max = peak.max.max(sample);
                 }
             }
-            let progress = job.bounce_item_progress(0);
-            let mut visible = expected;
-            visible[progress.filled_bins..].fill(0);
-            assert_eq!(progress.peaks, visible, "{span} / {chunk} at {offset}");
+            let preview = job.bounce_item_waveform(0).unwrap();
+            let rendered = (offset + block.len()).min(span);
+            assert_eq!(preview.bins.len(), rendered * count / span);
+            assert_eq!(&*preview.bins, &expected[..preview.bins.len()]);
         }
+        assert_eq!(
+            &*job.bounce_item_waveform(0).unwrap().bins,
+            expected.as_slice()
+        );
     }
 }
 

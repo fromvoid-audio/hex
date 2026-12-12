@@ -32,8 +32,8 @@ enum BounceStart {
     Rejected,
 }
 
-/// Released bounce drop: the frozen destination keeps painting, with sources
-/// visible, until its own bounce job's terminal installs the adopted state.
+/// Keep drop identity through the terminal for cursor placement. A regular B
+/// drop paints its frozen drag, while a merge paints its actual rendered mix.
 pub(super) struct PendingBounceDrop {
     drag: ClipDrag,
     control: ExportControl,
@@ -307,6 +307,11 @@ impl EditorView {
     }
 
     pub(super) fn pending_bounce_drag(&self) -> Option<&ClipDrag> {
+        // The source ghost would cover the live destination waveform and
+        // suggest separate clips where the merge produces just one.
+        if self.persistence.in_place_bounce.is_some() {
+            return None;
+        }
         self.persistence
             .pending_bounce_drop
             .as_ref()
@@ -791,6 +796,26 @@ mod tests {
             cx.notify();
         });
         visual.run_until_parked();
+
+        item1.record_bounce_preview(0, 4, &[[0.25, -0.5], [-0.75, 0.125]]);
+        editor.update(&mut visual, |view, cx| {
+            assert!(view.poll_bounce_progress());
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let wave = visual
+            .debug_bounds(sel(format!("bounce-waveform-{t1}")))
+            .expect("live rendered prefix");
+        let filled = visual
+            .debug_bounds(sel(format!("bounce-track-filled-{t1}")))
+            .unwrap();
+        assert!(wave.left() >= filled.left() && wave.right() <= filled.right());
+        assert!(
+            visual
+                .debug_bounds(sel(format!("bounce-waveform-{t0}")))
+                .is_none()
+        );
+        item1.record_bounce_preview(2, 4, &[[0.0; 2]; 2]);
 
         // Finish item 1 while item 0 is still Queued: track 1 fills completely while track 0 stays pending.
         item1.finish_bounce_item();
@@ -2815,6 +2840,10 @@ mod tests {
 
             visual.simulate_mouse_up(release, MouseButton::Left, Modifiers::default());
             visual.run_until_parked();
+            assert!(
+                visual.debug_bounds("clip-drop-preview").is_none(),
+                "the original waveform must not obscure the merge"
+            );
             // Simulate key-repeat and key-up after drop: must not error or double-bounce.
             visual.simulate_keystrokes("shift-b");
             b_up(&mut visual);

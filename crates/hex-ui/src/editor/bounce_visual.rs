@@ -2,18 +2,17 @@
 //!
 //! Existing clips on bounced tracks dim immediately when whole-track bounce
 //! starts. As parallel workers render each track, its Arrangement span fills
-//! left-to-right with a live bounced clip preview and peak bars, paired with a
+//! left-to-right with a live bounced clip preview and signed stereo peaks, paired with a
 //! compact track-header progress bar and right-edge status badge. Display state
 //! retires in the exact receive that installs the adopted or refused terminal.
 use super::*;
 use gpui::{
-    Div, InteractiveElement, ParentElement, Styled, canvas, div, prelude::FluentBuilder, px,
-    relative, rgb,
+    Div, InteractiveElement, ParentElement, Styled, div, prelude::FluentBuilder, px, relative, rgb,
 };
 use hex_project::{
     BounceSource, BounceTarget, BounceTrack, ClipFlavor, ClipId, Project, Track, TrackId,
 };
-use hex_session::service::{BOUNCE_PREVIEW_BINS, BounceItemProgress, BounceItemState};
+use hex_session::service::BounceItemState;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Opacity applied to existing Arrangement clips while their track is bouncing in place.
@@ -247,8 +246,7 @@ pub(in crate::editor) struct BounceTrackProgress {
     pub(in crate::editor) fraction: f32,
     pub(in crate::editor) arrangement_span: Option<(u64, u64)>,
     pub(in crate::editor) arrangement_fill_fraction: f32,
-    pub(in crate::editor) filled_bins: usize,
-    pub(in crate::editor) peaks: [u8; BOUNCE_PREVIEW_BINS],
+    arrangement_item: Option<usize>,
     pub(in crate::editor) clear_only: bool,
     pub(in crate::editor) cancelling: bool,
 }
@@ -410,8 +408,7 @@ impl EditorView {
                 fraction: 0.0,
                 arrangement_span: None,
                 arrangement_fill_fraction: 0.0,
-                filled_bins: 0,
-                peaks: [0; BOUNCE_PREVIEW_BINS],
+                arrangement_item: None,
                 clear_only: true,
                 cancelling,
             };
@@ -419,7 +416,7 @@ impl EditorView {
         let mut all_done = !visual.item_indices.is_empty();
         let mut any_started = false;
         let mut fraction_sum = 0.0_f32;
-        let mut arrangement_progress: Option<BounceItemProgress> = None;
+        let mut arrangement_fill_fraction = 0.0;
         for &index in &visual.item_indices {
             let item = control.bounce_item_progress(index);
             match item.state {
@@ -434,7 +431,7 @@ impl EditorView {
             }
             fraction_sum += item.fraction;
             if visual.arrangement_item == Some(index) {
-                arrangement_progress = Some(item);
+                arrangement_fill_fraction = item.fill_fraction;
             }
         }
         let count = visual.item_indices.len().max(1) as f32;
@@ -448,17 +445,12 @@ impl EditorView {
         } else {
             (BounceItemState::Queued, 0.0)
         };
-        let (arrangement_fill_fraction, filled_bins, peaks) = match arrangement_progress {
-            Some(progress) => (progress.fill_fraction, progress.filled_bins, progress.peaks),
-            None => (0.0, 0, [0; BOUNCE_PREVIEW_BINS]),
-        };
         BounceTrackProgress {
             state,
             fraction,
             arrangement_span: visual.arrangement_span,
             arrangement_fill_fraction,
-            filled_bins,
-            peaks,
+            arrangement_item: visual.arrangement_item,
             clear_only: false,
             cancelling,
         }
@@ -553,39 +545,38 @@ impl EditorView {
                     } else {
                         "bouncing"
                     };
-                    let peaks = progress.peaks;
-                    let filled_bins = progress.filled_bins;
-                    let waveform_color =
-                        rgb(theme::color_in(active_theme, theme::PaletteRole::Waveform));
-                    let centerline_color = gpui::Hsla::from(rgb(theme::color_in(
-                        active_theme,
-                        theme::PaletteRole::Border,
-                    )))
-                    .alpha(0.5);
-                    let waveform_canvas = canvas(
-                        |_, _, _| (),
-                        move |bounds, _, window, _| {
-                            paint_live_bounce_peaks(
-                                bounds,
-                                LiveBouncePeaks {
-                                    span_start,
-                                    span_len,
-                                    vis_start,
-                                    vis_end,
-                                    peaks: &peaks,
-                                    filled_bins,
-                                    waveform_color,
-                                    centerline_color,
-                                },
-                                window,
-                            );
-                        },
-                    )
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(px(header_h))
-                    .bottom_0();
+                    let waveform = progress.arrangement_item.and_then(|index| {
+                        let preview = self
+                            .persistence
+                            .bounce_control
+                            .as_ref()?
+                            .bounce_item_waveform(index)?;
+                        let cache = &self.timeline_caches.waveform_geometry_cache;
+                        let plot = super::external_audio_drop::progressive_waveform_plot(
+                            hex_session::import_batch_decode::LoadingWaveformPreview {
+                                member_index: index,
+                                total_bins: preview.total_bins,
+                                total_frames: span_len,
+                                bins: preview.bins,
+                                identical_channels: preview.identical_channels,
+                            },
+                            (vis_start - span_start) as f64 / span_len as f64,
+                            (vis_end - span_start) as f64 / span_len as f64,
+                            cache.amplitude_scale(),
+                            cache.vertical_zoom(),
+                            active_theme,
+                        );
+                        Some(
+                            plot.debug_selector(move || {
+                                format!("bounce-waveform-{}", track_id.value())
+                            })
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top(px(header_h))
+                            .bottom_0(),
+                        )
+                    });
 
                     let mut clip_box = div()
                         .debug_selector(move || format!("bounce-track-filled-{}", track_id.value()))
@@ -601,7 +592,7 @@ impl EditorView {
                             active_theme,
                             theme::PaletteRole::ClipOutline,
                         )))
-                        .children([waveform_canvas]);
+                        .children(waveform);
 
                     if show_header {
                         clip_box = clip_box.child(
@@ -899,81 +890,4 @@ fn render_bouncing_span_box(spec: BouncingSpanBox) -> Option<Div> {
     }
 
     Some(container)
-}
-
-struct LiveBouncePeaks<'a> {
-    span_start: u64,
-    span_len: u64,
-    vis_start: u64,
-    vis_end: u64,
-    peaks: &'a [u8; BOUNCE_PREVIEW_BINS],
-    filled_bins: usize,
-    waveform_color: gpui::Rgba,
-    centerline_color: gpui::Hsla,
-}
-
-fn paint_live_bounce_peaks(
-    bounds: gpui::Bounds<gpui::Pixels>,
-    spec: LiveBouncePeaks<'_>,
-    window: &mut gpui::Window,
-) {
-    let LiveBouncePeaks {
-        span_start,
-        span_len,
-        vis_start,
-        vis_end,
-        peaks,
-        filled_bins,
-        waveform_color,
-        centerline_color,
-    } = spec;
-    let width = f32::from(bounds.size.width);
-    let height = f32::from(bounds.size.height);
-    if !width.is_finite() || width <= 0.0 || !height.is_finite() || height < 4.0 {
-        return;
-    }
-    let vis_len = vis_end.saturating_sub(vis_start);
-    if vis_len == 0 || span_len == 0 {
-        return;
-    }
-    let center_y = f32::from(bounds.origin.y) + height * 0.5;
-    window.paint_quad(gpui::fill(
-        gpui::Bounds::new(
-            gpui::point(bounds.origin.x, px(center_y)),
-            gpui::size(bounds.size.width, px(1.0)),
-        ),
-        centerline_color,
-    ));
-    let count = filled_bins.min(BOUNCE_PREVIEW_BINS);
-    if count == 0 {
-        return;
-    }
-    let half_max = (height * 0.5 - 1.5).max(1.0);
-    let origin_x = f32::from(bounds.origin.x);
-    let bins = BOUNCE_PREVIEW_BINS as u128;
-    let total = u128::from(span_len);
-    for (bin, &peak_u8) in peaks[..count].iter().enumerate() {
-        let bin_start = span_start + ((bin as u128 * total) / bins) as u64;
-        let bin_end = span_start + ((((bin + 1) as u128) * total) / bins) as u64;
-        if bin_end <= vis_start || bin_start >= vis_end {
-            continue;
-        }
-        let clamped_start = bin_start.max(vis_start);
-        let clamped_end = bin_end.min(vis_end);
-        let x0 = origin_x + ((clamped_start - vis_start) as f64 / vis_len as f64) as f32 * width;
-        let x1 = origin_x + ((clamped_end - vis_start) as f64 / vis_len as f64) as f32 * width;
-        let bar_w = (x1 - x0).max(1.0);
-        if peak_u8 == 0 {
-            continue;
-        }
-        let amp = f32::from(peak_u8) / 255.0;
-        let half_h = (amp * half_max).max(1.0);
-        window.paint_quad(gpui::fill(
-            gpui::Bounds::new(
-                gpui::point(px(x0), px(center_y - half_h)),
-                gpui::size(px(bar_w), px(half_h * 2.0)),
-            ),
-            waveform_color,
-        ));
-    }
 }

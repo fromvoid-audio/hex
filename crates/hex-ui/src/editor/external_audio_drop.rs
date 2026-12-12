@@ -10,6 +10,7 @@ use std::path::PathBuf;
 mod loading_waveform;
 mod preview;
 mod progress;
+pub(super) use loading_waveform::progressive_waveform_plot;
 pub(super) use preview::AudioHover;
 pub(super) use progress::ImportDisplay;
 

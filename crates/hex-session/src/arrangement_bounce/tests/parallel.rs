@@ -142,9 +142,15 @@ fn parallel_multi_track_in_place_bounce_preserves_pcm_skips_empty_and_undoes_ato
         assert_eq!(item.state, hex_export::BounceItemState::Done);
         assert_eq!(item.fraction, 1.0);
         assert_eq!(item.fill_fraction, 1.0);
-        assert_eq!(item.filled_bins, hex_export::BOUNCE_PREVIEW_BINS);
+        let preview = control.bounce_item_waveform(index).unwrap();
+        assert_eq!(preview.bins.len(), preview.total_bins);
+        assert_eq!(preview.total_bins, hex_export::BOUNCE_PREVIEW_BINS);
         assert!(
-            item.peaks.iter().any(|&peak| peak > 0),
+            preview
+                .bins
+                .iter()
+                .flatten()
+                .any(|peak| peak.min < 0. || peak.max > 0.),
             "item {index} should capture non-zero preview peaks"
         );
     }
@@ -238,9 +244,15 @@ fn multi_track_bounce_spills_past_resident_budget_into_verified_streamed_sources
         assert_eq!(item.state, hex_export::BounceItemState::Done);
         assert_eq!(item.fraction, 1.0);
         assert_eq!(item.fill_fraction, 1.0);
-        assert_eq!(item.filled_bins, hex_export::BOUNCE_PREVIEW_BINS);
+        let preview = control.bounce_item_waveform(index).unwrap();
+        assert_eq!(preview.bins.len(), preview.total_bins);
+        assert_eq!(preview.total_bins, hex_export::BOUNCE_PREVIEW_BINS);
         assert!(
-            item.peaks.iter().any(|&peak| peak > 0),
+            preview
+                .bins
+                .iter()
+                .flatten()
+                .any(|peak| peak.min < 0. || peak.max > 0.),
             "item {index} should capture non-zero preview peaks"
         );
     }

@@ -1,8 +1,9 @@
 //! Export cancellation, progress accounting, storage allowance, and range sizing.
 use super::*;
+use hex_media::waveform::Peak;
 use std::sync::{
     OnceLock,
-    atomic::{AtomicU16, AtomicU64},
+    atomic::{AtomicU16, AtomicU32, AtomicU64},
 };
 
 /// Maximum offline causal preroll duration permitted for a single export or
@@ -15,8 +16,16 @@ pub fn max_export_preroll_frames(sample_rate: u32) -> u64 {
     u64::from(sample_rate).saturating_mul(MAX_EXPORT_PREROLL_SECONDS)
 }
 
-/// Fixed resolution of lock-free live peak bins captured per bounce output.
-pub const BOUNCE_PREVIEW_BINS: usize = 256;
+/// Maximum number of live waveform bins per output. Short clips use one per frame.
+pub const BOUNCE_PREVIEW_BINS: usize = 1024;
+
+/// Completed prefix of a single output, in authored time. The UI can request
+/// this separately so polling a badge never copies or allocates waveform data.
+pub struct BounceWaveform {
+    pub total_bins: usize,
+    pub bins: Arc<[[Peak; 2]]>,
+    pub identical_channels: bool,
+}
 
 /// Live lifecycle phase of one planned bounce output.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,7 +38,7 @@ pub enum BounceItemState {
     Done,
 }
 
-/// Snapshot of one bounce output's live progress and waveform preview peaks.
+/// Snapshot of one bounce output's live progress.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BounceItemProgress {
     pub state: BounceItemState,
@@ -37,10 +46,6 @@ pub struct BounceItemProgress {
     pub fraction: f32,
     /// Fraction of the authored clip span `[start, end)` rendered so far in `[0.0, 1.0]`.
     pub fill_fraction: f32,
-    /// Number of leading bins in `peaks` populated with rendered audio (`0..=BOUNCE_PREVIEW_BINS`).
-    pub filled_bins: usize,
-    /// Quantized stereo max-abs peaks (`0..=255` -> `[0.0, 1.0]`) across `[start, end)`.
-    pub peaks: [u8; BOUNCE_PREVIEW_BINS],
 }
 
 impl BounceItemProgress {
@@ -49,8 +54,6 @@ impl BounceItemProgress {
             state: BounceItemState::Queued,
             fraction: 0.0,
             fill_fraction: 0.0,
-            filled_bins: 0,
-            peaks: [0; BOUNCE_PREVIEW_BINS],
         }
     }
 }
@@ -77,8 +80,39 @@ pub(super) struct BounceItemSlot {
     progress_units: AtomicU16,
     /// Fraction of the authored clip span `[start, end)` rendered in `0..=10_000`.
     fill_units: AtomicU16,
-    /// Quantized stereo max-abs peaks (`0..=255`) across the authored clip span.
-    peaks: [AtomicU8; BOUNCE_PREVIEW_BINS],
+    // One sequential writer per final output. Only complete bins become
+    // visible through the release/acquire publication of completed_bins. Keep this count exact,
+    // independent of rounded progress and the final staging notification.
+    peaks: OnceLock<Box<[[ChannelPeak; 2]]>>,
+    completed_bins: AtomicU16,
+    stereo: AtomicBool,
+}
+
+#[derive(Debug)]
+struct ChannelPeak {
+    min: AtomicU32,
+    max: AtomicU32,
+}
+
+impl ChannelPeak {
+    fn new() -> Self {
+        Self {
+            min: AtomicU32::new(f32::INFINITY.to_bits()),
+            max: AtomicU32::new(f32::NEG_INFINITY.to_bits()),
+        }
+    }
+
+    fn read(&self) -> Peak {
+        Peak {
+            min: f32::from_bits(self.min.load(Ordering::Relaxed)),
+            max: f32::from_bits(self.max.load(Ordering::Relaxed)),
+        }
+    }
+
+    fn store(&self, peak: Peak) {
+        self.min.store(peak.min.to_bits(), Ordering::Relaxed);
+        self.max.store(peak.max.to_bits(), Ordering::Relaxed);
+    }
 }
 
 impl BounceItemSlot {
@@ -86,7 +120,9 @@ impl BounceItemSlot {
         Self {
             progress_units: AtomicU16::new(0),
             fill_units: AtomicU16::new(0),
-            peaks: std::array::from_fn(|_| AtomicU8::new(0)),
+            peaks: OnceLock::new(),
+            completed_bins: AtomicU16::new(0),
+            stereo: AtomicBool::new(false),
         }
     }
 }
@@ -94,6 +130,7 @@ impl BounceItemSlot {
 #[derive(Clone, Debug)]
 pub(super) struct BounceItem {
     index: usize,
+    intermediate: bool,
     share_units: u64,
     reported_units: Arc<AtomicU64>,
 }
@@ -153,7 +190,7 @@ impl ExportControl {
         self.bounce_revision.load(Ordering::Acquire)
     }
 
-    /// Pre-allocate lock-free per-item progress/peak slots for `count` outputs.
+    /// Pre-allocate progress slots for `count` outputs. Peak storage is lazy.
     /// Idempotent when called with the same count; rejects mismatched counts.
     pub fn prepare_bounce_items(&self, count: usize) -> Result<(), ExportError> {
         if count == 0 || count > BOUNCE_PROGRESS_UNITS as usize {
@@ -168,7 +205,7 @@ impl ExportControl {
         Ok(())
     }
 
-    /// Snapshot one bounce output's live state, progress, and rendered peaks.
+    /// Snapshot one bounce output's live state and progress.
     pub fn bounce_item_progress(&self, index: usize) -> BounceItemProgress {
         let Some(slot) = self.bounce_items.get().and_then(|slots| slots.get(index)) else {
             return BounceItemProgress::queued();
@@ -191,22 +228,10 @@ impl ExportControl {
             fill_units.min(BOUNCE_ITEM_PROGRESS_UNITS)
         };
         let fill_fraction = f32::from(fill_units) / f32::from(BOUNCE_ITEM_PROGRESS_UNITS);
-        let filled_bins = (usize::from(fill_units) * BOUNCE_PREVIEW_BINS
-            / usize::from(BOUNCE_ITEM_PROGRESS_UNITS))
-        .min(BOUNCE_PREVIEW_BINS);
-        let mut peaks = [0_u8; BOUNCE_PREVIEW_BINS];
-        for (dst, src) in peaks[..filled_bins]
-            .iter_mut()
-            .zip(&slot.peaks[..filled_bins])
-        {
-            *dst = src.load(Ordering::Relaxed);
-        }
         BounceItemProgress {
             state,
             fraction,
             fill_fraction,
-            filled_bins,
-            peaks,
         }
     }
 
@@ -232,6 +257,7 @@ impl ExportControl {
             bounce_items: Arc::clone(&self.bounce_items),
             bounce_item: Some(BounceItem {
                 index,
+                intermediate: false,
                 share_units: unit(index + 1) - unit(index),
                 reported_units: Arc::new(AtomicU64::new(0)),
             }),
@@ -275,18 +301,48 @@ impl ExportControl {
         }
     }
 
-    /// Record rendered stereo peak bins and authored-span fill progress for one
-    /// bounce output block. Uses only bounded lock-free atomics.
-    pub(crate) fn record_bounce_preview(
+    /// Scratch stems share progress and cancellation, but only their final
+    /// aligned sum can publish waveform samples for the destination.
+    pub fn intermediate_bounce(&self) -> Self {
+        let mut stem = self.clone();
+        if let Some(item) = &mut stem.bounce_item {
+            item.intermediate = true;
+        }
+        stem
+    }
+
+    /// Read only completed bins. An unfinished bin may still be accumulating
+    /// samples from subsequent render blocks.
+    pub fn bounce_item_waveform(&self, index: usize) -> Option<BounceWaveform> {
+        let slot = self.bounce_items.get()?.get(index)?;
+        let count = usize::from(slot.completed_bins.load(Ordering::Acquire));
+        let peaks = slot.peaks.get()?;
+        if count == 0 {
+            return None;
+        }
+        Some(BounceWaveform {
+            total_bins: peaks.len(),
+            bins: peaks[..count]
+                .iter()
+                .map(|bin| bin.each_ref().map(ChannelPeak::read))
+                .collect(),
+            identical_channels: !slot.stereo.load(Ordering::Relaxed),
+        })
+    }
+
+    /// Supply consecutive, finite output blocks from one offline renderer.
+    /// The authored span excludes tails. A scratch renderer must use
+    /// [Self::intermediate_bounce] and report only the final sum here.
+    pub fn record_bounce_preview(
         &self,
         rendered_before: u64,
         span_frames: u64,
         block: &[hex_engine::Frame],
     ) {
-        if span_frames == 0 || block.is_empty() || rendered_before >= span_frames {
+        if block.is_empty() || rendered_before >= span_frames {
             return;
         }
-        let Some(item) = &self.bounce_item else {
+        let Some(item) = self.bounce_item.as_ref().filter(|item| !item.intermediate) else {
             return;
         };
         let Some(slot) = self
@@ -296,70 +352,51 @@ impl ExportControl {
         else {
             return;
         };
-        let usable = (span_frames - rendered_before).min(block.len() as u64) as usize;
-        if usable == 0 {
+        let count = span_frames.min(BOUNCE_PREVIEW_BINS as u64) as usize;
+        let peaks = slot.peaks.get_or_init(|| {
+            (0..count)
+                .map(|_| std::array::from_fn(|_| ChannelPeak::new()))
+                .collect()
+        });
+        if peaks.len() != count {
             return;
         }
-        let bins = BOUNCE_PREVIEW_BINS as u128;
+        let usable = (span_frames - rendered_before).min(block.len() as u64) as usize;
         let total = u128::from(span_frames);
-        if span_frames >= BOUNCE_PREVIEW_BINS as u64 {
-            let mut frame_pos = u128::from(rendered_before);
-            let mut bin = ((frame_pos * bins) / total) as usize;
-            let mut remaining = &block[..usable];
-            while !remaining.is_empty() {
-                // Invert floor(frame * bins / total) to find the first frame
-                // of the next bin. Reduce the whole run without per-frame division.
-                let next_bin_start = ((bin as u128 + 1) * total).div_ceil(bins);
-                let count = (next_bin_start - frame_pos).min(remaining.len() as u128) as usize;
-                let (samples, rest) = remaining.split_at(count);
-                let peak_bits = samples
-                    .as_flattened()
-                    .iter()
-                    .map(|sample| sample.to_bits() & 0x7fff_ffff)
-                    .max()
-                    .unwrap_or(0);
-                let peak = if peak_bits < f32::INFINITY.to_bits() {
-                    // Nonnegative finite float bit patterns sort by magnitude.
-                    f32::from_bits(peak_bits)
-                } else {
-                    // Preserve the per-frame policy for non-finite input.
-                    samples
-                        .iter()
-                        .map(|frame| frame[0].abs().max(frame[1].abs()))
-                        .filter(|sample| sample.is_finite())
-                        .fold(0.0, f32::max)
-                };
-                let quantized = (peak.clamp(0.0, 1.0) * 255.0).round() as u8;
-                slot.peaks[bin].fetch_max(quantized, Ordering::Relaxed);
-                frame_pos += count as u128;
-                remaining = rest;
-                bin += 1;
-            }
-        } else {
-            for (offset, frame) in block[..usable].iter().enumerate() {
-                let frame_pos = rendered_before + offset as u64;
-                let bin_start = (((u128::from(frame_pos) * bins) / total) as usize)
-                    .min(BOUNCE_PREVIEW_BINS - 1);
-                let bin_end = (((u128::from(frame_pos + 1) * bins) / total) as usize)
-                    .max(bin_start + 1)
-                    .min(BOUNCE_PREVIEW_BINS);
-                let sample = frame[0].abs().max(frame[1].abs());
-                let quantized = if sample.is_finite() {
-                    (sample.clamp(0.0, 1.0) * 255.0).round() as u8
-                } else {
-                    0
-                };
-                for dst in &slot.peaks[bin_start..bin_end] {
-                    dst.fetch_max(quantized, Ordering::Relaxed);
+        let bins = count as u128;
+        let mut frame_pos = u128::from(rendered_before);
+        let mut bin = ((frame_pos * bins) / total) as usize;
+        let mut remaining = &block[..usable];
+        let mut stereo = false;
+        while !remaining.is_empty() {
+            // Invert floor(frame * bins / total) once per run, including
+            // when an output block starts or ends partway through a bin.
+            let end = ((bin as u128 + 1) * total).div_ceil(bins);
+            let len = (end - frame_pos).min(remaining.len() as u128) as usize;
+            let (samples, rest) = remaining.split_at(len);
+            let mut extrema = peaks[bin].each_ref().map(ChannelPeak::read);
+            for frame in samples {
+                stereo |= frame[0] != frame[1];
+                for (peak, &sample) in extrema.iter_mut().zip(frame) {
+                    let value = if sample.is_finite() { sample } else { 0.0 };
+                    peak.min = peak.min.min(value);
+                    peak.max = peak.max.max(value);
                 }
             }
+            for (dst, peak) in peaks[bin].iter().zip(extrema) {
+                dst.store(peak);
+            }
+            frame_pos += len as u128;
+            remaining = rest;
+            bin += 1;
         }
-        let rendered_after = rendered_before + usable as u64;
-        let fill_units = ((u128::from(rendered_after) * u128::from(BOUNCE_ITEM_PROGRESS_UNITS))
-            / total)
-            .min(u128::from(BOUNCE_ITEM_PROGRESS_UNITS)) as u16;
-        let prev = slot.fill_units.fetch_max(fill_units, Ordering::AcqRel);
-        if fill_units > prev {
+        if stereo {
+            slot.stereo.store(true, Ordering::Relaxed);
+        }
+        let fill_units = (frame_pos * u128::from(BOUNCE_ITEM_PROGRESS_UNITS) / total) as u16;
+        let completed = (frame_pos * bins / total) as u16;
+        let advanced = slot.completed_bins.fetch_max(completed, Ordering::AcqRel) < completed;
+        if slot.fill_units.fetch_max(fill_units, Ordering::AcqRel) < fill_units || advanced {
             self.bounce_revision.fetch_add(1, Ordering::Release);
         }
     }

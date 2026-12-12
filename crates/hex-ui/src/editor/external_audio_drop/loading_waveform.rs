@@ -205,6 +205,40 @@ pub(super) fn build_loading_waveform_geometry(
     })
 }
 
+/// Shared by import and bounce overlays. Fractions refer to the full output,
+/// even when the element covers just the visible part of a rendered prefix.
+pub(in crate::editor) fn progressive_waveform_plot(
+    preview: LoadingWaveformPreview,
+    vis_frac_start: f64,
+    vis_frac_end: f64,
+    amplitude_scale: WaveformAmplitudeScale,
+    vertical_zoom: WaveformVerticalZoom,
+    active_theme: theme::ActiveTheme,
+) -> Div {
+    let colors = WaveformColors {
+        waveform: theme::color_in(active_theme, Color::Waveform),
+        inactive: theme::color_in(active_theme, Color::Muted),
+        centerline: theme::color_in(active_theme, Color::Border),
+        overrange: theme::color_in(active_theme, Color::Error),
+    };
+    waveform_plot_with_offset(
+        move |viewport| {
+            build_loading_waveform_geometry(
+                &preview,
+                vis_frac_start,
+                vis_frac_end,
+                viewport.bounds,
+                viewport.scale,
+                amplitude_scale,
+                vertical_zoom,
+            )
+            .map(|geometry| (Arc::new(geometry), Point::default()))
+        },
+        colors,
+        WaveformEmphasis::Uniform,
+    )
+}
+
 pub(super) struct LoadingClipElementSpec<'a> {
     pub(super) left: f32,
     pub(super) width: f32,
@@ -263,27 +297,13 @@ pub(super) fn loading_clip_element(spec: LoadingClipElementSpec<'_>) -> Div {
     }
 
     if let Some(preview) = preview {
-        let colors = WaveformColors {
-            waveform: theme::color_in(active_theme, Color::Waveform),
-            inactive: theme::color_in(active_theme, Color::Muted),
-            centerline: theme::color_in(active_theme, Color::Border),
-            overrange: theme::color_in(active_theme, Color::Error),
-        };
-        let plot = waveform_plot_with_offset(
-            move |viewport| {
-                build_loading_waveform_geometry(
-                    &preview,
-                    vis_frac_start,
-                    vis_frac_end,
-                    viewport.bounds,
-                    viewport.scale,
-                    amplitude_scale,
-                    vertical_zoom,
-                )
-                .map(|geometry| (Arc::new(geometry), Point::default()))
-            },
-            colors,
-            WaveformEmphasis::Uniform,
+        let plot = progressive_waveform_plot(
+            preview,
+            vis_frac_start,
+            vis_frac_end,
+            amplitude_scale,
+            vertical_zoom,
+            active_theme,
         );
         clip = clip.child(clip_waveform_body(plot));
     }
