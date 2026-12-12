@@ -168,7 +168,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("e", SplitClip, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
         KeyBinding::new(
             "y",
-            ConvertToTimeSelection,
+            ToggleObjectTimeSelection,
             Some(EDITOR_PRINTABLE_KEY_CONTEXT),
         ),
         KeyBinding::new("cmd-l", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT)),
@@ -589,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn convert_to_time_selection_key_parses_and_respects_text_contexts() {
+    fn toggle_object_time_selection_key_respects_text_contexts() {
         let keystroke = gpui::Keystroke::parse("y").expect("y keystroke must parse");
         assert_eq!(keystroke.key, "y");
         assert_eq!(keystroke.modifiers, gpui::Modifiers::none());

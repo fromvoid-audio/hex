@@ -1,16 +1,16 @@
-//! Convert an active clip, Arrangement section, MIDI note, or loop selection
-//! into an editable time selection without modifying canonical project state.
+//! Toggle object and time selections without editing canonical project state.
 
 use super::*;
 use crate::editor::{EditorMode, edit_cursor::EditCursor};
 use std::collections::BTreeSet;
 
 impl EditorView {
-    /// Handle the `y` (`ConvertToTimeSelection`) shortcut and menu action.
+    /// Handle the `y` (`ToggleObjectTimeSelection`) shortcut and menu action.
     /// Yields to computer MIDI keyboard typing when active.
-    pub(in super::super) fn convert_selection_to_time_selection_key(
+    pub(in super::super) fn toggle_object_time_selection_key(
         &mut self,
-        window: &gpui::Window,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
     ) -> bool {
         if self.recording.computer_keyboard.enabled {
             return false;
@@ -19,15 +19,15 @@ impl EditorView {
             && !self.device_panel.active
             && self.midi_editor.focus.is_focused(window)
         {
-            return self.convert_midi_note_selection_to_time_selection();
+            return self.toggle_midi_object_time_selection();
         }
         if self.mode == EditorMode::Arrangement && self.focus.is_focused(window) {
-            return self.convert_arrangement_selection_to_time_selection();
+            return self.toggle_arrangement_object_time_selection(window, cx);
         }
         false
     }
 
-    fn convert_midi_note_selection_to_time_selection(&mut self) -> bool {
+    fn toggle_midi_object_time_selection(&mut self) -> bool {
         if self.has_blocking_overlay()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
@@ -40,9 +40,11 @@ impl EditorView {
             || self.midi_editor.note_gesture.is_some()
             || self.midi_editor.group_gesture.is_some()
             || self.midi_editor.active_trim_drag.is_some()
-            || self.midi_editor.selection.is_empty()
         {
             return false;
+        }
+        if let Some((start, end)) = self.midi_time_selection_bounds() {
+            return self.select_notes_overlapping_time_range(start, end);
         }
         let (Some(clip), Some(source)) = (self.detail_clip_id(), self.midi_clip()) else {
             return false;
@@ -78,7 +80,45 @@ impl EditorView {
         }
     }
 
-    fn convert_arrangement_selection_to_time_selection(&mut self) -> bool {
+    fn select_notes_overlapping_time_range(&mut self, start: u64, end: u64) -> bool {
+        let Some(clip) = self.detail_clip_id() else {
+            return false;
+        };
+        let Some(source) = self
+            .state
+            .as_ref()
+            .and_then(|state| state.project.midi_source(clip))
+        else {
+            return false;
+        };
+        let mut notes = source
+            .notes()
+            .iter()
+            .filter(|note| {
+                let note_start = note.start().raw();
+                note_start < end && note_start.saturating_add(note.duration().raw()) > start
+            })
+            .map(|note| note.id())
+            .peekable();
+        if notes.peek().is_none() {
+            return false;
+        }
+        match self.midi_editor.selection.select_all(notes) {
+            Ok(_) => {
+                self.clear_midi_time_selection();
+                self.error = None;
+                self.status = "converted to note selection".into();
+            }
+            Err(error) => self.error = Some(error.into()),
+        }
+        true
+    }
+
+    fn toggle_arrangement_object_time_selection(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
         if !self.range_input_available()
             || self.interaction.time_selection_gesture.is_some()
             || self.interaction.time_range_move_gesture.is_some()
@@ -88,6 +128,9 @@ impl EditorView {
             || self.interaction.arrangement_pan.is_some()
         {
             return false;
+        }
+        if let Some(range) = self.normalized_time_selection() {
+            return self.select_clips_overlapping_time_range(&range, window, cx);
         }
         let Some(revision) = self.state.as_ref().map(|state| state.revision) else {
             return false;
@@ -121,11 +164,7 @@ impl EditorView {
             }
         }
 
-        // 3. Active loop/scope region (when no non-empty time selection exists) ->
-        //    track-scoped time selection on selected tracks, or project-scoped if Main / none.
-        if self.normalized_time_selection().is_some() {
-            return false;
-        }
+        // 3. Active loop/scope region -> time selection on selected tracks or Main.
         let Some((loop_start, loop_end)) = self
             .state
             .as_ref()

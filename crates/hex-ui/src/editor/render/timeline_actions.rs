@@ -468,8 +468,8 @@ impl EditorView {
             cx.notify();
         }))
         .on_action(cx.trace(
-            |view, _: &super::super::ConvertToTimeSelection, window, cx| {
-                if view.convert_selection_to_time_selection_key(window) {
+            |view, _: &super::super::ToggleObjectTimeSelection, window, cx| {
+                if view.toggle_object_time_selection_key(window, cx) {
                     cx.notify();
                 }
             },

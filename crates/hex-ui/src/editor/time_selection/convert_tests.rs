@@ -1,5 +1,4 @@
-//! Rendered GPUI tests for converting clip, MIDI note, and loop selections
-//! into time selections via the `y` (`ConvertToTimeSelection`) shortcut.
+//! Rendered GPUI tests for toggling Arrangement and piano-roll selections with `y`.
 
 use crate::editor::clip_drag_ui_test::{audio_project, editor_window};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
@@ -95,6 +94,50 @@ fn y_converts_single_and_multi_track_clip_selections_to_time_selection_and_yield
         );
         assert!(!view.interaction.time_selection_project_scope);
         assert_eq!(view.selected_clip, None);
+    });
+
+    visual.simulate_keystrokes("y");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.normalized_time_selection().is_none());
+        assert_eq!(view.selected_clip_ids(), [audio_clip, midi_clip]);
+        assert!(view.test_probes.last_enqueued_edit.is_none());
+    });
+
+    // A project range selects a partially intersected clip, but not a clip at its end.
+    let start = expected_audio.0 + 1;
+    let end = expected_midi.0;
+    editor.update(&mut visual, |view, cx| {
+        let revision = view.state.as_ref().unwrap().revision;
+        assert!(view.select_project_time_range(start, end, view.project_generation, revision));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("y");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.normalized_time_selection().is_none());
+        assert_eq!(view.selected_clip_ids(), [audio_clip]);
+    });
+
+    // Keep an empty stretch of time selected so the user can still work with it.
+    editor.update(&mut visual, |view, cx| {
+        let revision = view.state.as_ref().unwrap().revision;
+        let start = expected_audio.1.max(expected_midi.1) + 1;
+        assert!(view.select_project_time_range(
+            start,
+            start + 24_000,
+            view.project_generation,
+            revision
+        ));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("y");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.normalized_time_selection().is_some());
+        assert!(view.selected_clip_ids().is_empty());
     });
 
     // 3. Computer MIDI keyboard active -> `y` yields and does NOT convert.
@@ -206,6 +249,14 @@ fn y_converts_selected_midi_notes_and_arrangement_loop_region_to_time_selection(
         );
         assert!(view.midi_editor.selection.is_empty());
         assert_eq!(view.midi_editor.marker, Some(BeatTime::ONE.raw()));
+    });
+
+    visual.simulate_keystrokes("y");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.midi_time_selection_bounds().is_none());
+        assert_eq!(view.midi_editor.selection.ids(), [note_a, note_b]);
+        assert!(view.test_probes.last_enqueued_edit.is_none());
     });
 
     // 2. Arrangement focused with no clip/time selection -> `y` converts loop region.
