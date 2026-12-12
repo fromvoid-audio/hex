@@ -244,10 +244,7 @@ pub(super) fn render_mutable_source_chunk<T: crate::prepared_tempo::MidiTempoBre
                     .midi_paste
                     .filter(|p| p.applies(arrangement_frame, performance_frame));
                 track
-                    .visit_mutable_playback_spans(arrangement_frame, arrangement_end, paste, |span| {
-                        if !span.admitted_at_interactive_start(interactive_onset_floor) {
-                            return;
-                        }
+                    .visit_mutable_playback_spans(arrangement_frame, arrangement_end, paste, interactive_onset_floor, |span| {
                         let key = crate::mutable_instrument::MutableOccurrenceKey::new(
                             track_id,
                             span.clip,

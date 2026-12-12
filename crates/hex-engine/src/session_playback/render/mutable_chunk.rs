@@ -185,10 +185,8 @@ pub(super) fn render_mutable_instrument_inner<
                     midi_route
                         .midi_paste
                         .filter(|p| p.applies(arrangement_frame, performance_frame)),
+                    interactive_onset_floor,
                     |span| {
-                        if !span.admitted_at_interactive_start(interactive_onset_floor) {
-                            return;
-                        }
                         let key = crate::mutable_instrument::MutableOccurrenceKey::new(
                             track_id,
                             span.clip,

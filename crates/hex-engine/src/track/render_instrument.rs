@@ -30,16 +30,19 @@ impl crate::InstrumentTrack {
         end: u64,
         floor: Option<u64>,
         paste: Option<MidiPaste>,
+        interactive_floor: Option<midi_compile::InteractiveOnsetFloor>,
         mut visit: impl FnMut(&midi_compile::CompiledNoteSpan),
     ) {
-        let Some(paste) = paste else {
-            return self.for_each_intersecting(start, end, floor, visit);
-        };
         self.for_each_intersecting(start, end, floor, |span| {
-            if span.clip != paste.clip {
+            if paste.is_none_or(|p| p.clip != span.clip)
+                && span.admitted_at_interactive_start(interactive_floor)
+            {
                 visit(span);
             }
         });
+        let Some(paste) = paste else { return };
+        // A live edit can restart the instrument after the authored gate ended.
+        // Only the new clip's translated attacks are fresh at that boundary.
         // Query the same interval index twice, without scanning or copying the clip.
         self.for_each_intersecting(
             start.saturating_sub(paste.delay),
@@ -138,7 +141,7 @@ impl Track {
         end: u64,
         visit: impl FnMut(&midi_compile::CompiledNoteSpan),
     ) -> Result<(), Invalid> {
-        self.visit_mutable_playback_spans(start, end, None, visit)
+        self.visit_mutable_playback_spans(start, end, None, None, visit)
     }
 
     pub(crate) fn visit_mutable_playback_spans(
@@ -146,6 +149,7 @@ impl Track {
         start: u64,
         end: u64,
         paste: Option<MidiPaste>,
+        interactive_floor: Option<midi_compile::InteractiveOnsetFloor>,
         visit: impl FnMut(&midi_compile::CompiledNoteSpan),
     ) -> Result<(), Invalid> {
         if start > end {
@@ -156,7 +160,7 @@ impl Track {
             .as_ref()
             .filter(|instrument| instrument.mutable)
         {
-            instrument.visit_playing_spans(start, end, None, paste, visit);
+            instrument.visit_playing_spans(start, end, None, paste, interactive_floor, visit);
         }
         Ok(())
     }
@@ -272,10 +276,9 @@ impl Track {
                     chunk_end,
                     midi_onset_floor_exclusive,
                     paste.filter(|p| p.applies(chunk_start, chunk_performance_frame)),
+                    interactive_onset_floor,
                     |span| {
-                        if failure.is_some()
-                            || !span.admitted_at_interactive_start(interactive_onset_floor)
-                        {
+                        if failure.is_some() {
                             return;
                         }
                         let carried = !suppressions.is_empty()

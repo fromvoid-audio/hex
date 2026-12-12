@@ -173,11 +173,8 @@ fn stage_authored_events_for_span(
                             .route
                             .midi_paste
                             .filter(|p| p.applies(context.arrangement, context.performance)),
+                        context.interactive_onset_floor,
                         |span| {
-                            if !span.admitted_at_interactive_start(context.interactive_onset_floor)
-                            {
-                                return;
-                            }
                             if span.start < context.arrangement
                                 && !(chase || wrapped || first_route)
                             {
