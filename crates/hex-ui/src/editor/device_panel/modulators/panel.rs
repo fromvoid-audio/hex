@@ -1,4 +1,5 @@
 //! Native and VST3 modulator strip panel layout and controls.
+mod field;
 mod macro_strip;
 mod routes;
 mod slots;
@@ -60,6 +61,7 @@ pub(in crate::editor) fn panel_with_targets(
     let state = view.state.as_ref()?;
     let id = device.id();
     let revision = state.revision;
+    let maximum_hz = f64::from(state.project.sample_rate()) * 0.5;
     let generation = view.project_generation;
     let can_add_note_pressure =
         hex_engine::project_device_can_add_note_pressure(&state.project, id);
@@ -166,6 +168,7 @@ pub(in crate::editor) fn panel_with_targets(
         selected.is_some_and(|output| is_pressure_source(bank.sources(), output.source));
     let row_ctx = PanelRowCtx {
         device_id: id,
+        maximum_hz,
         generation,
         revision,
         bank,

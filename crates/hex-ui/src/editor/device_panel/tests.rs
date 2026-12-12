@@ -1038,6 +1038,7 @@ enum Fm4MappingFixture {
 }
 
 fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFixture) {
+    cx.update(hex_widgets::bind_numeric_control_keys);
     use hex_devices::fm4::device::{FM4_DEFINITION, FM4_TYPE_ID, parameter};
     use hex_lattice_contract::NativeDeviceMetadata;
     use hex_project::{DeviceAutomationTarget, ModulationDestination};
@@ -1173,7 +1174,7 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
         });
         let key = |suffix| Box::leak(format!("steps-{}-{suffix}", source.value()).into_boxed_str());
         assert!(visual.debug_bounds(key("timing-mode")).is_none());
-        assert!(visual.debug_bounds(key("step time-shorter")).is_some());
+        assert!(visual.debug_bounds(key("step time")).is_some());
         return;
     }
     let kind = if pressure || counter || ramp || ahd_release || adsr {
@@ -1222,7 +1223,7 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
             |view: &EditorView| Settings::decode(&bank(view).sources()[0].state).unwrap();
         let edits = [
             (
-                "steps-more",
+                "steps",
                 Settings {
                     steps: 9,
                     increment: 1,
@@ -1230,7 +1231,7 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
                 },
             ),
             (
-                "increment-more",
+                "increment",
                 Settings {
                     steps: 9,
                     increment: 2,
@@ -1247,11 +1248,12 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
             ),
         ];
         for (suffix, expected) in edits {
-            click(
-                &mut visual,
-                format!("note counter-{}-{suffix}", source.value()),
-                true,
-            );
+            let key = format!("note counter-{}-{suffix}", source.value());
+            match suffix {
+                "steps" => type_modulator_field(&mut visual, key, "9"),
+                "increment" => type_modulator_field(&mut visual, key, "2"),
+                _ => click(&mut visual, key, true),
+            }
             pump_until(&editor, cx, |view| settings(view) == expected);
             visual.run_until_parked();
         }
@@ -1262,7 +1264,7 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
             |view: &EditorView| Settings::decode(&bank(view).sources()[0].state).unwrap();
         for (suffix, expected) in [
             (
-                "shorter",
+                "duration",
                 Settings {
                     duration_micros: 250_000,
                     ..Settings::default()
@@ -1295,11 +1297,11 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
                 },
             ),
         ] {
-            click(
-                &mut visual,
-                format!("ramp-{}-{suffix}", source.value()),
-                true,
-            );
+            let key = format!("ramp-{}-{suffix}", source.value());
+            match suffix {
+                "duration" => type_modulator_field(&mut visual, key, "250"),
+                _ => click(&mut visual, key, true),
+            }
             pump_until(&editor, cx, |view| settings(view) == expected);
             visual.run_until_parked();
         }
@@ -1311,20 +1313,22 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
         let mut expected = Settings::default();
         type SettingsEdit = fn(&mut Settings);
         let edits: [(&str, SettingsEdit); 7] = [
-            ("attack-shorter", |state| state.durations_micros[0] = 2_500),
-            ("hold-longer", |state| state.durations_micros[1] = 40_000),
-            ("decay-shorter", |state| state.durations_micros[2] = 100_000),
+            ("attack", |state| state.durations_micros[0] = 2_500),
+            ("hold", |state| state.durations_micros[1] = 40_000),
+            ("decay", |state| state.durations_micros[2] = 100_000),
             ("attack-curve", |state| state.curves[0] = Curve::EaseIn),
             ("decay-curve", |state| state.curves[1] = Curve::EaseIn),
             ("decay-curve", |state| state.curves[1] = Curve::EaseOut),
             ("single-trigger", |state| state.single_trigger = true),
         ];
         for (suffix, update) in edits {
-            click(
-                &mut visual,
-                format!("ahd on release-{}-{suffix}", source.value()),
-                true,
-            );
+            let key = format!("ahd on release-{}-{suffix}", source.value());
+            match suffix {
+                "attack" => type_modulator_field(&mut visual, key, "2.5"),
+                "hold" => type_modulator_field(&mut visual, key, "40"),
+                "decay" => type_modulator_field(&mut visual, key, "100"),
+                _ => click(&mut visual, key, true),
+            }
             update(&mut expected);
             pump_until(&editor, cx, |view| settings(view) == expected);
             visual.run_until_parked();
@@ -1338,20 +1342,21 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
         assert_eq!(editor.read_with(cx, |view, _| settings(view)), expected);
         type SettingsEdit = fn(&mut Settings);
         let edits: [(&str, SettingsEdit); 5] = [
-            ("attack-shorter", |state| state.durations_micros[0] = 2_500),
-            ("decay-longer", |state| state.durations_micros[1] = 200_000),
-            ("release-shorter", |state| {
-                state.durations_micros[2] = 100_000
-            }),
-            ("sustain-more", |state| state.sustain = 0.55),
+            ("attack", |state| state.durations_micros[0] = 2_500),
+            ("decay", |state| state.durations_micros[1] = 200_000),
+            ("release", |state| state.durations_micros[2] = 100_000),
+            ("sustain", |state| state.sustain = 0.55),
             ("single-trigger", |state| state.single_trigger = true),
         ];
         for (suffix, edit) in edits {
-            click(
-                &mut visual,
-                format!("adsr-{}-{suffix}", source.value()),
-                true,
-            );
+            let key = format!("adsr-{}-{suffix}", source.value());
+            match suffix {
+                "attack" => type_modulator_field(&mut visual, key, "2.5"),
+                "decay" => type_modulator_field(&mut visual, key, "200"),
+                "release" => type_modulator_field(&mut visual, key, "100"),
+                "sustain" => type_modulator_field(&mut visual, key, "55"),
+                _ => click(&mut visual, key, true),
+            }
             edit(&mut expected);
             pump_until(&editor, cx, |view| settings(view) == expected);
             visual.run_until_parked();
@@ -1577,10 +1582,10 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
         "the modulator strip is clipped"
     );
     for expected in [0.05, 0.0, -0.05] {
-        click(
+        drag_modulator_field(
             &mut visual,
-            format!("modulation-route-{}-less", route.value()),
-            true,
+            format!("modulation-route-{}-depth", route.value()),
+            -5.0,
         );
         let adjusted =
             |view: &EditorView| (bank(view).routes()[0].amount.get() - expected).abs() < 1e-6;
@@ -1672,6 +1677,24 @@ fn modulator_control_position(
     visual.debug_bounds(key).unwrap().center()
 }
 
+fn drag_modulator_field(visual: &mut VisualTestContext, key: String, up: f32) {
+    let start = modulator_control_position(visual, key, true);
+    let end = point(start.x, start.y - px(up));
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+}
+
+fn type_modulator_field(visual: &mut VisualTestContext, key: String, text: &str) {
+    click_modulator_control(visual, key, true);
+    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_input(text);
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+}
+
 fn click_modulator_control(visual: &mut VisualTestContext, key: String, in_strip: bool) {
     let position = modulator_control_position(visual, key, in_strip);
     visual.simulate_click(position, Modifiers::default());
@@ -1685,6 +1708,7 @@ fn assert_modulation_mapping(
     type_id: hex_lattice_contract::DeviceTypeId,
     targets: &[hex_lattice_contract::ParameterId],
 ) {
+    cx.update(hex_widgets::bind_numeric_control_keys);
     let (service, state, track, device) = actor_native_effect_fixture(device_type);
     let original = state.project.device(device).unwrap().state().clone();
     let (handle, editor) = actor_editor_window(cx, service, state, track);
@@ -1747,10 +1771,10 @@ fn assert_modulation_mapping(
     let source_id = editor.read_with(cx, |view, _| source(view).unwrap());
     visual.run_until_parked();
     if type_id == hex_devices::modulation::macro_value::TYPE_ID {
-        click_modulator_control(
+        drag_modulator_field(
             &mut visual,
-            format!("macro-{}-more", source_id.value()),
-            true,
+            format!("macro-{}-value", source_id.value()),
+            5.0,
         );
         let value = |view: &EditorView| {
             let bank = view.state.as_ref()?.project.device(device)?.modulation();
@@ -1789,9 +1813,11 @@ fn assert_modulation_mapping(
         let pending = |view: &EditorView| {
             view.worker_requests_pending > 0 || !view.pending_requests.is_empty()
         };
-        let faster = format!("random-{}-faster", source_id.value());
-        scroll_to(&mut visual, &faster);
-        click(&mut visual, faster);
+        type_modulator_field(
+            &mut visual,
+            format!("random-{}-rate", source_id.value()),
+            "2",
+        );
         assert!(
             editor.read_with(cx, |view, _| pending(view)
                 || settings(view).is_some_and(|s| s.rate_hz == 2.0)),
@@ -1949,9 +1975,9 @@ fn assert_modulation_mapping(
                 .routes()[0]
         };
         let mut adjusted = editor.read_with(cx, |view, _| route(view));
-        let key = format!("modulation-route-{}-less", adjusted.id.value());
+        let key = format!("modulation-route-{}-depth", adjusted.id.value());
         for _ in 0..3 {
-            click_modulator_control(&mut visual, key.clone(), true);
+            drag_modulator_field(&mut visual, key.clone(), -5.0);
             adjusted.amount = ModulationAmount::new(adjusted.amount.get() - 0.05).unwrap();
             pump_until(&editor, cx, |view| route(view) == adjusted);
             visual.run_until_parked();
@@ -1986,13 +2012,14 @@ fn assert_modulation_mapping(
         };
         let mut active = editor.read_with(cx, |view, _| routes(view));
         let id = active[0].id.value();
+        drag_modulator_field(&mut visual, format!("modulation-route-{id}-depth"), 5.0);
         let mut click_route = |suffix: &str| {
             visual.run_until_parked();
             let selector = format!("modulation-route-{id}-{suffix}");
             scroll_to(&mut visual, &selector);
             click(&mut visual, selector);
         };
-        click_route("more");
+
         active[0].amount = ModulationAmount::new(active[0].amount.get() + 0.05).unwrap();
         pump_until(&editor, cx, |view| routes(view) == active);
         // The control bounds reflect the acknowledged authored state.

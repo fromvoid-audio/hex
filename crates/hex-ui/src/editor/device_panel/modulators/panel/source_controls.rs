@@ -1,5 +1,6 @@
 //! Per-source modulator row controls and shared button/mapping helpers.
 use super::super::*;
+use super::field::Domain;
 
 use super::source_controls_extra::{
     append_lfo_and_follower_controls, append_macro_and_composition_controls, append_random_controls,
@@ -33,6 +34,7 @@ impl MultipleSourceFlags {
 
 pub(super) struct PanelRowCtx<'a> {
     pub(super) device_id: DeviceId,
+    pub(super) maximum_hz: f64,
     pub(super) generation: u64,
     pub(super) revision: u64,
     pub(super) bank: &'a DeviceModulation,
@@ -79,11 +81,12 @@ impl PanelRowCtx<'_> {
         let generation = self.generation;
         let id = self.device_id;
         action(&*cx, key, theme::text(if mapping { "done" } else { "map" })).on_click(cx.listener(
-            move |view, _, _, cx| {
+            move |view, _, window, cx| {
                 cx.stop_propagation();
                 if view.project_generation != generation {
                     return;
                 }
+                view.focus.focus(window);
                 view.device_panel.mapping_source = (!mapping).then_some((id, source));
                 cx.notify();
             },
@@ -140,26 +143,30 @@ impl PanelRowCtx<'_> {
         source_key: &impl Fn(&str) -> String,
         name: &str,
         micros: u32,
-        edits: [Edit; 2],
+        min_micros: u32,
+        edit: impl Fn(u32) -> Edit + 'static,
     ) -> gpui::Div {
         div()
-            .max_w_full()
             .flex()
-            .flex_wrap()
-            .items_center()
+            .flex_col()
             .gap(px(2.0))
-            .child(theme::text(format!("{name} {}", duration_text(micros))))
-            .child(self.button(
+            .child(theme::text(name))
+            .child(self.field(
                 cx,
-                source_key(&format!("{name}-shorter")),
-                theme::text("−"),
-                edits[0],
-            ))
-            .child(self.button(
-                cx,
-                source_key(&format!("{name}-longer")),
-                theme::text("+"),
-                edits[1],
+                source_key(name),
+                Domain::Milliseconds {
+                    min: f64::from(min_micros) / 1000.0,
+                    max: f64::from(ramp::MAX_MICROS) / 1000.0,
+                },
+                f64::from(micros) / 1000.0,
+                move |ms| {
+                    let micros = (ms * 1000.0).round() as u32;
+                    edit(if micros == 0 {
+                        0
+                    } else {
+                        micros.max(ramp::MIN_MICROS)
+                    })
+                },
             ))
     }
 }
@@ -287,29 +294,18 @@ fn append_button_and_counter_controls(
             (
                 "steps",
                 settings.steps,
-                CounterEdit::Steps as fn(i16) -> CounterEdit,
+                CounterEdit::Steps as fn(u16) -> CounterEdit,
             ),
             ("increment", settings.increment, CounterEdit::Increment),
         ] {
-            row = row.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.0))
-                    .child(theme::text(format!("{label} {value}")))
-                    .child(ctx.button(
-                        cx,
-                        source_key(&format!("{label}-less")),
-                        theme::text("−"),
-                        Edit::NoteCounter(source_id, edit(-1)),
-                    ))
-                    .child(ctx.button(
-                        cx,
-                        source_key(&format!("{label}-more")),
-                        theme::text("+"),
-                        Edit::NoteCounter(source_id, edit(1)),
-                    )),
-            );
+            let min = if label == "steps" { 2 } else { 1 };
+            row = row.child(theme::text(label)).child(ctx.field(
+                cx,
+                source_key(label),
+                Domain::Count(min, 128),
+                f64::from(value),
+                move |v| Edit::NoteCounter(source_id, edit(v as u16)),
+            ));
         }
         row = row.child(ctx.button(
             cx,
@@ -375,30 +371,21 @@ fn append_note_snapshots_controls(
         };
         row = row.child(theme::text(status));
     }
-    let glide_label = if settings.glide_micros == 0 {
-        "glide 0 ms".to_owned()
-    } else {
-        format!("glide {} ms", settings.glide_micros / 1000)
-    };
-    row = row.child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .child(theme::text(glide_label))
-            .child(ctx.button(
-                cx,
-                source_key("glide-less"),
-                theme::text("−"),
-                Edit::NoteSnapshots(source_id, NoteSnapshotsEdit::Glide { longer: false }),
-            ))
-            .child(ctx.button(
-                cx,
-                source_key("glide-more"),
-                theme::text("+"),
-                Edit::NoteSnapshots(source_id, NoteSnapshotsEdit::Glide { longer: true }),
-            )),
-    );
+    row = row.child(theme::text("glide")).child(ctx.field(
+        cx,
+        source_key("glide"),
+        Domain::Milliseconds {
+            min: 0.0,
+            max: f64::from(note_snapshots::MAX_GLIDE_MICROS) / 1000.0,
+        },
+        f64::from(settings.glide_micros) / 1000.0,
+        move |ms| {
+            Edit::NoteSnapshots(
+                source_id,
+                NoteSnapshotsEdit::Glide((ms * 1000.0).round() as u32),
+            )
+        },
+    ));
     for snapshot in &settings.snapshots {
         let name = note_snapshot_capture::note_name(snapshot.pitch);
         row = row.child(ctx.button(
@@ -423,28 +410,16 @@ fn append_envelope_and_step_controls(
     if let SourceKind::Ramp = kind
         && let Ok(settings) = ramp::Settings::decode(&source.state)
     {
-        let duration = duration_text(settings.duration_micros);
         let (curve, next) = curve_control(settings.curve);
         row = row
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.0))
-                    .child(ctx.button(
-                        cx,
-                        source_key("shorter"),
-                        theme::text("−"),
-                        Edit::Ramp(source_id, RampEdit::Duration { longer: false }),
-                    ))
-                    .child(theme::text(duration))
-                    .child(ctx.button(
-                        cx,
-                        source_key("longer"),
-                        theme::text("+"),
-                        Edit::Ramp(source_id, RampEdit::Duration { longer: true }),
-                    )),
-            )
+            .child(ctx.envelope_time(
+                cx,
+                source_key,
+                "duration",
+                settings.duration_micros,
+                ramp::MIN_MICROS,
+                move |us| Edit::Ramp(source_id, RampEdit::Duration(us)),
+            ))
             .child(ctx.button(
                 cx,
                 source_key("curve"),
@@ -481,15 +456,16 @@ fn append_envelope_and_step_controls(
                 source_key,
                 name,
                 settings.durations_micros[index],
-                [false, true].map(|longer| {
+                0,
+                move |micros| {
                     Edit::AhdRelease(
                         source_id,
                         AhdEdit::Duration {
                             segment: index,
-                            longer,
+                            micros,
                         },
                     )
-                }),
+                },
             );
             if let Some(curve_index) = curve_index {
                 let (curve, next) = curve_control(settings.curves[curve_index]);
@@ -528,34 +504,20 @@ fn append_envelope_and_step_controls(
                 source_key,
                 name,
                 settings.durations_micros[segment],
-                [false, true]
-                    .map(|longer| Edit::Adsr(source_id, AdsrEdit::Duration { segment, longer })),
+                0,
+                move |micros| Edit::Adsr(source_id, AdsrEdit::Duration { segment, micros }),
             );
             row = row.child(controls);
         }
         row = row
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.0))
-                    .child(theme::text(format!(
-                        "sustain {:.0}%",
-                        settings.sustain * 100.0
-                    )))
-                    .child(ctx.button(
-                        cx,
-                        source_key("sustain-less"),
-                        theme::text("−"),
-                        Edit::Adsr(source_id, AdsrEdit::Sustain(-0.05)),
-                    ))
-                    .child(ctx.button(
-                        cx,
-                        source_key("sustain-more"),
-                        theme::text("+"),
-                        Edit::Adsr(source_id, AdsrEdit::Sustain(0.05)),
-                    )),
-            )
+            .child(theme::text("sustain"))
+            .child(ctx.field(
+                cx,
+                source_key("sustain"),
+                Domain::Percent { signed: false },
+                f64::from(settings.sustain) * 100.0,
+                move |v| Edit::Adsr(source_id, AdsrEdit::Sustain((v / 100.0) as f32)),
+            ))
             .child(ctx.button(
                 cx,
                 source_key("single-trigger"),
@@ -587,36 +549,33 @@ fn append_envelope_and_step_controls(
                 Edit::Steps(source_id, StepsEdit::ToggleTiming),
             ));
         }
-        let time_edit = |longer| Edit::Steps(source_id, StepsEdit::Time { longer });
         let timing = match settings.timing {
-            steps::Timing::FreeMicros(micros) => ctx.envelope_time(
+            steps::Timing::FreeMicros(micros) => ctx
+                .envelope_time(
+                    cx,
+                    source_key,
+                    "step time",
+                    micros,
+                    ramp::MIN_MICROS,
+                    move |us| {
+                        Edit::Steps(source_id, StepsEdit::Time(steps::Timing::FreeMicros(us)))
+                    },
+                )
+                .into_any_element(),
+            steps::Timing::Arrangement { steps_per_beat } => ctx.field(
                 cx,
-                source_key,
-                "step time",
-                micros,
-                [false, true].map(time_edit),
+                source_key("arrangement-time"),
+                Domain::Division,
+                f64::from(steps_per_beat),
+                move |v| {
+                    Edit::Steps(
+                        source_id,
+                        StepsEdit::Time(steps::Timing::Arrangement {
+                            steps_per_beat: v as u32,
+                        }),
+                    )
+                },
             ),
-            steps::Timing::Arrangement { steps_per_beat } => {
-                let timing = source_key("arrangement-time");
-                div()
-                    .debug_selector(move || timing.clone())
-                    .flex()
-                    .items_center()
-                    .gap(px(2.0))
-                    .child(ctx.button(
-                        cx,
-                        source_key("division-shorter"),
-                        theme::text("−"),
-                        time_edit(false),
-                    ))
-                    .child(theme::text(format!("1/{}", 4 * steps_per_beat)))
-                    .child(ctx.button(
-                        cx,
-                        source_key("division-longer"),
-                        theme::text("+"),
-                        time_edit(true),
-                    ))
-            }
         };
         row = row
             .children([timing])
@@ -626,54 +585,35 @@ fn append_envelope_and_step_controls(
                 theme::text(direction),
                 Edit::Steps(source_id, StepsEdit::CycleDirection),
             ))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.0))
-                    .child(theme::text(format!("{} steps", settings.pattern.len())))
-                    .child(ctx.button(
-                        cx,
-                        source_key("length-less"),
-                        theme::text("−"),
-                        Edit::Steps(source_id, StepsEdit::Length { add: false }),
-                    ))
-                    .child(ctx.button(
-                        cx,
-                        source_key("length-more"),
-                        theme::text("+"),
-                        Edit::Steps(source_id, StepsEdit::Length { add: true }),
-                    )),
-            );
+            .child(theme::text("steps"))
+            .child(ctx.field(
+                cx,
+                source_key("length"),
+                Domain::Count(1, steps::MAX_MODULATION_STEPS as u32),
+                settings.pattern.len() as f64,
+                move |v| Edit::Steps(source_id, StepsEdit::Length(v as usize)),
+            ));
         let mut pattern = div().w_full().flex().flex_wrap().gap(px(3.0));
         for (index, value) in settings.pattern.into_iter().enumerate() {
             let number = index + 1;
-            let amount = f32::from(value) / f32::from(i16::MAX) * 100.0;
-            pattern = pattern.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.0))
-                    .child(theme::text(format!("{number} {amount:+.0}%")))
-                    .child(ctx.button(
-                        cx,
-                        source_key(&format!("step-{number}-less")),
-                        theme::text("−"),
+            let amount = f64::from(value) / f64::from(i16::MAX) * 100.0;
+            pattern = pattern
+                .child(theme::text(format!("step {number}")))
+                .child(ctx.field(
+                    cx,
+                    source_key(&format!("step-{number}")),
+                    Domain::Percent { signed: true },
+                    amount,
+                    move |v| {
                         Edit::Steps(
                             source_id,
                             StepsEdit::Value {
                                 index,
-                                delta: -3277,
+                                value: (v * f64::from(i16::MAX) / 100.0).round() as i16,
                             },
-                        ),
-                    ))
-                    .child(ctx.button(
-                        cx,
-                        source_key(&format!("step-{number}-more")),
-                        theme::text("+"),
-                        Edit::Steps(source_id, StepsEdit::Value { index, delta: 3277 }),
-                    )),
-            );
+                        )
+                    },
+                ));
         }
         row = row.children([pattern]);
     }

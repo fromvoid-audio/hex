@@ -256,20 +256,20 @@ fn lfo_rate_destination(source: ModulationSourceId) -> ModulationDestination {
 
 #[derive(Clone, Copy)]
 enum CounterEdit {
-    Steps(i16),
-    Increment(i16),
+    Steps(u16),
+    Increment(u16),
     TogglePolarity,
 }
 
 #[derive(Clone, Copy)]
 enum NoteSnapshotsEdit {
-    Glide { longer: bool },
+    Glide(u32),
     RemoveNote(u8),
 }
 
 #[derive(Clone, Copy)]
 enum RampEdit {
-    Duration { longer: bool },
+    Duration(u32),
     Curve(ramp::Curve),
     ToggleDirection,
     ToggleLoop,
@@ -279,7 +279,7 @@ enum RampEdit {
 enum AhdEdit {
     Duration {
         segment: usize,
-        longer: bool,
+        micros: u32,
     },
     Curve {
         index: usize,
@@ -290,26 +290,18 @@ enum AhdEdit {
 
 #[derive(Clone, Copy)]
 enum AdsrEdit {
-    Duration { segment: usize, longer: bool },
+    Duration { segment: usize, micros: u32 },
     Sustain(f32),
     ToggleSingleTrigger,
 }
 
 #[derive(Clone, Copy)]
 enum StepsEdit {
-    Time { longer: bool },
+    Time(steps::Timing),
     ToggleTiming,
-    Length { add: bool },
-    Value { index: usize, delta: i16 },
+    Length(usize),
+    Value { index: usize, value: i16 },
     CycleDirection,
-}
-
-fn duration_text(micros: u32) -> String {
-    if micros < 1000 {
-        format!("{micros} µs")
-    } else {
-        format!("{:.3} ms", f64::from(micros) / 1000.0)
-    }
 }
 
 fn curve_control(curve: ramp::Curve) -> (&'static str, ramp::Curve) {
@@ -317,18 +309,6 @@ fn curve_control(curve: ramp::Curve) -> (&'static str, ramp::Curve) {
         ramp::Curve::Linear => ("linear", ramp::Curve::EaseIn),
         ramp::Curve::EaseIn => ("ease in", ramp::Curve::EaseOut),
         ramp::Curve::EaseOut => ("ease out", ramp::Curve::Linear),
-    }
-}
-
-fn duration_step(micros: u32, longer: bool) -> u32 {
-    if longer {
-        micros
-            .saturating_mul(2)
-            .clamp(ramp::MIN_MICROS, ramp::MAX_MICROS)
-    } else if micros <= ramp::MIN_MICROS {
-        0
-    } else {
-        (micros / 2).max(ramp::MIN_MICROS)
     }
 }
 
@@ -350,19 +330,20 @@ enum Edit {
     Sync(ModulationSourceId),
     LfoShape(ModulationSourceId, lfo::Waveform),
     MacroValue(ModulationSourceId, f32),
+    SetMacroValue(ModulationSourceId, f32),
     MacroFourValue(ModulationSourceId, ParameterId, f32),
     CompositionValue(ModulationSourceId, ParameterId, f32),
     MathOperation(ModulationSourceId, math::Operation),
     FollowerTime {
         source: ModulationSourceId,
         attack: bool,
-        factor: f64,
+        seconds: f64,
     },
     RandomRate(ModulationSourceId, f64),
     Reseed(ModulationSourceId),
     Map(MappingOutput, MappingTarget, f32),
-    SetDepth(ModulationRouteId, ModulationAmount),
-    Adjust(ModulationRouteId, f32),
+    SetDepth(ModulationRouteId, f32),
+
     Range(ModulationRouteId),
     ToggleRoute(ModulationRouteId),
     RemoveRoute(ModulationRouteId),
