@@ -119,7 +119,7 @@ pub(super) struct Placement {
 
 pub(super) enum Mode<'a> {
     Move(&'a BTreeSet<ClipId>),
-    Copy,
+    Copy { fade_frames: Option<u64> },
     ReplaceRenderedRange,
     LinkedCopy(&'a BTreeSet<ClipId>),
 }
@@ -131,7 +131,7 @@ pub(super) fn apply(
     copy: bool,
 ) -> Result<Placement, Invalid> {
     let mode = if copy {
-        Mode::Copy
+        Mode::Copy { fade_frames: None }
     } else {
         Mode::Move(selected)
     };
@@ -145,10 +145,10 @@ pub(super) fn apply_with_cuts(
     cuts: &[(crate::TrackId, u64, u64)],
 ) -> Result<Placement, Invalid> {
     let empty = BTreeSet::new();
-    let independent = matches!(mode, Mode::Copy);
+    let independent = matches!(mode, Mode::Copy { .. });
     let (copy, selected, protected) = match mode {
         Mode::Move(ids) => (false, ids, &empty),
-        Mode::Copy | Mode::ReplaceRenderedRange => (true, &empty, &empty),
+        Mode::Copy { .. } | Mode::ReplaceRenderedRange => (true, &empty, &empty),
         Mode::LinkedCopy(ids) => (true, &empty, ids),
     };
     let mut overwrote = false;
@@ -293,6 +293,7 @@ pub(super) fn apply_with_cuts(
                 .checked_add(original.duration())
                 .ok_or(Invalid("timeline end overflow"))?;
             if let Some(pieces) = remainder(original.start(), end, &row.frames)? {
+                let original_end = end;
                 if protected.contains(&original.id()) {
                     return Err(Invalid(
                         "alias destination would overwrite an original clip",
@@ -306,6 +307,20 @@ pub(super) fn apply_with_cuts(
                         crate::edit::retained_audio_fragment(original, start, end, id, tempo)?
                     } else {
                         crate::edit::split_audio_fragment(original, start, end, id, tempo)?
+                    };
+                    let fragment = if let Mode::Copy {
+                        fade_frames: Some(frames),
+                    } = mode
+                    {
+                        crate::clip_fade_split::fade_cut_edges(
+                            fragment,
+                            start > original.start(),
+                            end < original_end,
+                            frames,
+                            tempo,
+                        )?
+                    } else {
+                        fragment
                     };
                     push(&mut row.audio, fragment)?;
                 }

@@ -423,7 +423,7 @@ impl EditorView {
     }
 
     pub(in super::super) fn finish_time_range_move_gesture(&mut self) -> bool {
-        let Some(gesture) = self.interaction.time_range_move_gesture.take() else {
+        let Some(mut gesture) = self.interaction.time_range_move_gesture.take() else {
             return false;
         };
         let merge_bounce = self.take_merge_bounce_drag();
@@ -471,6 +471,9 @@ impl EditorView {
             return true;
         }
         let source_revision = gesture.revision;
+        gesture.range = gesture
+            .range
+            .with_transfer_fade(self.settings.track_defaults.auto_split_fade_ms());
         let source = gesture.range.clone();
         let project_scope = self.interaction.time_selection_project_scope;
         let (command, destination) = match preview.destination {
@@ -708,7 +711,9 @@ impl EditorView {
                 .edit_cursor
                 .is_none_or(|cursor| cursor.generation != self.project_generation)
             || self.interaction.time_selection_project_scope != pending.project_scope
-            || self.normalized_time_selection().as_ref() != Some(&pending.source)
+            || self
+                .normalized_time_selection()
+                .is_none_or(|range| !range.same_selection(&pending.source))
         {
             return 0;
         }

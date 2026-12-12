@@ -23,6 +23,7 @@ pub struct TimeRange {
     tracks: Vec<TrackId>,
     start: u64,
     end: u64,
+    transfer_fade_ms: Option<u16>,
 }
 impl TimeRange {
     pub fn new(tracks: Vec<TrackId>, start: u64, end: u64) -> Result<Self, Invalid> {
@@ -40,7 +41,23 @@ impl TimeRange {
                 return Err(Invalid("time selection contains duplicate tracks"));
             }
         }
-        Ok(Self { tracks, start, end })
+        Ok(Self {
+            tracks,
+            start,
+            end,
+            transfer_fade_ms: None,
+        })
+    }
+
+    /// Capture the editor preference at drag release, before asynchronous admission.
+    pub fn with_transfer_fade(mut self, milliseconds: Option<u16>) -> Self {
+        self.transfer_fade_ms = milliseconds;
+        self
+    }
+
+    /// Compare selection geometry independently of the transfer preference.
+    pub fn same_selection(&self, other: &Self) -> bool {
+        self.start == other.start && self.end == other.end && self.tracks == other.tracks
     }
     pub fn tracks(&self) -> &[TrackId] {
         &self.tracks
@@ -88,6 +105,7 @@ impl TimeRange {
 #[derive(Debug, Clone)]
 pub struct RangeClipboard {
     clock: crate::clip_clipboard::ClipboardClock,
+    cut_fade_frames: Option<u64>,
     duration: u64,
     rows: usize,
     source_tracks: Vec<TrackId>,
@@ -318,6 +336,10 @@ impl Project {
             automation::capture_range_automation(self, range.tracks(), range.start, range.end)?;
         let mut result = RangeClipboard {
             clock: crate::clip_clipboard::ClipboardClock::new(self, range.start),
+            cut_fade_frames: range
+                .transfer_fade_ms
+                .map(|ms| crate::clip_fade_split::milliseconds_to_frames(ms, self.sample_rate()))
+                .transpose()?,
             duration: range.duration(),
             rows: range.tracks.len(),
             source_tracks: range.tracks.clone(),
@@ -358,6 +380,15 @@ impl Project {
                         self.tempo_map(),
                     )?
                     .0;
+                }
+                if let Some(frames) = result.cut_fade_frames {
+                    fragment = crate::clip_fade_split::fade_cut_edges(
+                        fragment,
+                        start > clip.start(),
+                        end < clip_end,
+                        frames,
+                        self.tempo_map(),
+                    )?;
                 }
                 fragment.start = start - range.start;
                 self.capture_clip_assets(clip, &mut seen_assets, &mut result.assets)?;
@@ -665,7 +696,7 @@ fn paste_rows_with_source(
         );
     }
     let incoming = materialize_rows(project, clipboard, rows, frame)?;
-    crate::clip_group::place_batch(project, incoming, &cuts)?;
+    crate::clip_group::place_batch_with_fades(project, incoming, &cuts, clipboard.cut_fade_frames)?;
     if policy == AutomationPolicy::Follow {
         if let Some(source) = source {
             automation::clear_range_automation(project, &source.tracks, source.start, source.end)?;
@@ -925,6 +956,7 @@ pub(crate) fn insert_empty_with_policy(
     let clipboard = RangeClipboard {
         clock: crate::clip_clipboard::ClipboardClock::new(project, frame),
         duration,
+        cut_fade_frames: None,
         rows: tracks.len(),
         source_tracks: tracks,
         assets: Vec::new(),

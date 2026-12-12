@@ -65,7 +65,16 @@ pub(crate) fn place_batch(
     incoming: Vec<ClipGroupPreview>,
     cuts: &[(TrackId, u64, u64)],
 ) -> Result<Created, Invalid> {
-    Ok(batch::apply_with_cuts(project, incoming, batch::Mode::Copy, cuts)?.created)
+    place_batch_with_fades(project, incoming, cuts, None)
+}
+
+pub(crate) fn place_batch_with_fades(
+    project: &mut Project,
+    incoming: Vec<ClipGroupPreview>,
+    cuts: &[(TrackId, u64, u64)],
+    fade_frames: Option<u64>,
+) -> Result<Created, Invalid> {
+    Ok(batch::apply_with_cuts(project, incoming, batch::Mode::Copy { fade_frames }, cuts)?.created)
 }
 
 /// Clear the audio span covered by a render while preserving the original

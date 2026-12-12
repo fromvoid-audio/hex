@@ -723,3 +723,77 @@ fn musical_event_auto_fade_uses_milliseconds_in_the_processing_clock() {
     assert_eq!(frame(cut) - frame(cut - left), 480);
     assert_eq!(frame(cut + right) - frame(cut), 480);
 }
+
+#[test]
+fn dragged_ranges_fade_only_cut_edges_including_overwrites_and_overlaps() {
+    let outer = ClipFade::new(4_000, 0, 100, 140).unwrap();
+    let (mut editor, clip) = imported(4_000, outer);
+    let track = editor.project().tracks()[0].id();
+    let before = editor.project().clone();
+    for (destination, enabled, expected) in [
+        (
+            2000,
+            true,
+            vec![
+                (0, 100, 240),
+                (1200, 240, 240),
+                (2000, 200, 200),
+                (2400, 240, 140),
+            ],
+        ),
+        (
+            1000,
+            true,
+            vec![(0, 100, 240), (1000, 200, 200), (1400, 240, 140)],
+        ),
+        (
+            2000,
+            false,
+            vec![(0, 100, 0), (1200, 0, 0), (2000, 0, 0), (2400, 0, 140)],
+        ),
+    ] {
+        let range = crate::TimeRange::new(vec![track], 800, 1200)
+            .unwrap()
+            .with_transfer_fade(enabled.then_some(5));
+        editor
+            .execute(
+                Command::from(crate::ClipCommand::MoveTimeRange {
+                    range,
+                    track,
+                    frame: destination,
+                })
+                .with_locked_automation(true),
+            )
+            .unwrap();
+        let mut actual = editor
+            .project()
+            .track(track)
+            .unwrap()
+            .clips()
+            .iter()
+            .map(|c| (c.start(), c.fade().fade_in(), c.fade().fade_out()))
+            .collect::<Vec<_>>();
+        actual.sort_unstable();
+        assert_eq!(actual, expected);
+        assert!(editor.undo());
+        assert_eq!(editor.project().tracks(), before.tracks());
+    }
+    let range = crate::TimeRange::new(vec![track], 800, 1200)
+        .unwrap()
+        .with_transfer_fade(Some(5));
+    editor
+        .execute(Command::from(
+            crate::ClipCommand::CopyTimeRangeToNewTracks {
+                range,
+                before_track: None,
+                frame: 1000,
+                initial_gain: None,
+            },
+        ))
+        .unwrap();
+    assert_eq!(editor.project().clip(clip), before.clip(clip));
+    let copied = editor.project().tracks()[1].clips()[0].fade();
+    assert_eq!((copied.fade_in(), copied.fade_out()), (200, 200));
+    assert!(editor.undo());
+    assert_eq!(editor.project().tracks(), before.tracks());
+}

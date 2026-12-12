@@ -398,7 +398,7 @@ the arrangement view displays hybrid tracks vertically and musical time horizont
 - **fades from a time selection** — press `option+f` across a clip’s start or end to fit a fade-in or fade-out to the selected audio. span the join between two adjacent audio clips to create a crossfade in one undo step. both clips need enough source audio to cover the range. `command+option+f` still works for time selections.
 - select multiple audio clips before editing a fade to apply the edit across the selected clip instances.
 - **default edge fades (`option+f`)**: select arrangement audio clips without a time selection to add default-length fades to clips with neutral fades. clips with existing authored fades are left unchanged.
-- in settings, choose **auto fade on split** and a **default fade length** from 1 to 100 ms. automatic split fades are off by default; the initial default length is 5 ms. split fades apply at newly cut edges while preserving exterior fades.
+- in settings, choose **auto fade on split** and a **default fade length** from 1 to 100 ms. automatic split fades are off by default; the initial default length is 5 ms. split fades apply at newly cut edges while preserving exterior fades. dragging a time selection also fades the cut edges of the moved or copied audio and any clip fragments left behind or cut by the drop.
 
 ## arrangement locators and temporary review markers
 
