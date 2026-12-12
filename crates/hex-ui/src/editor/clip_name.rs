@@ -511,6 +511,14 @@ mod tests {
             crate::editor::bind_editor_keys(app);
         });
         let (project, track, _, clip) = audio_project();
+        let mut model = hex_project::Editor::new(project, 8).unwrap();
+        model
+            .execute(Command::from(hex_project::ClipCommand::RenameClip {
+                clip,
+                name: "vox".into(),
+            }))
+            .unwrap();
+        let project = model.project().clone();
         let duration = project.clip(clip).expect("audio fixture clip").duration();
         let (handle, editor) = editor_window_with_timeline(cx, project, Arc::default(), 96_000_000);
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -519,6 +527,8 @@ mod tests {
         visual.update(|window, cx| {
             editor.update(cx, |view, cx| {
                 view.viewport = Some(wide);
+                view.audio_detail.clip_view_open = true;
+                view.device_panel.active = false;
                 view.select_arrangement_clip(track, clip);
                 view.focus.focus(window);
                 cx.notify();
@@ -530,6 +540,11 @@ mod tests {
             Box::leak(format!("clip-name-label-{}", clip.value()).into_boxed_str());
         let body: &'static str =
             Box::leak(format!("clip-visual-{}", clip.value()).into_boxed_str());
+        // The inspector must paint the three-letter custom label, not missing.wav.
+        assert_eq!(
+            visual.rendered_monochrome_colors("audio-clip-name").len(),
+            3
+        );
         let wide_bounds = visual.debug_bounds(name).expect("expanded title label");
         let wide_glyphs = visual.rendered_monochrome_colors(name);
         assert!(wide_bounds.size.width > px(0.0) && !wide_glyphs.is_empty());
@@ -646,7 +661,7 @@ mod tests {
             assert!(v.interaction.clip_name_edit.is_none());
             assert_eq!(
                 v.state.as_ref().unwrap().project.clip_name(clip),
-                Some("clip")
+                Some("missing")
             );
             assert!(v.test_probes.last_enqueued_edit.is_none());
         });

@@ -3,14 +3,6 @@
 use super::{ClipWindow, Field};
 use crate::editor::{EditorMode, EditorView};
 use hex_project::Command;
-use std::path::Path;
-
-pub(super) fn lowercase_path_tail(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .to_lowercase()
-}
 
 pub(super) fn format_frame_time(frames: i128, sample_rate: u32) -> String {
     let rate = u128::from(sample_rate.max(1));

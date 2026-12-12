@@ -402,6 +402,7 @@ with the computer midi keyboard off, select one or more clips of one media kind 
 - drag the vertical **play-start marker** (arrow at top of the ruler) to slip where playback begins inside the clip without moving its arrangement bounds.
 
 - to consolidate arrangement clips in place, select audio or midi clips or an arrangement time range and press `command+g` or `option+g`. audio consolidation renders clip processing into a flat clip before the track's device chain, leaving track effects live. use plain `g` to keep audio sources editable inside an event container.
+- new audio clips take the sample filename without its extension. select a clip and press `command+r` to rename it. the audio inspector shows the clip name. hover over it to see the source filename.
 - drag the divider beside the waveform to resize the audio inspector. narrow it to stack the controls or widen it to see sample and clip settings side by side. press `escape` during a drag to restore the previous width.
 - hover over a time field to see its frame count. enter seconds with an `s` suffix, such as `7.5s`, or type a whole number for frames.
 - use the audio editor's loop brace, play-start marker, and clip-end handle to edit those bounds independently.
@@ -816,7 +817,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | action | shortcut |
 | --- | --- |
 | add track / add midi track / add midi clip | `t` / `command+shift+t` / `command+shift+m` |
-| rename selected track or locator | `command+r` |
+| rename selected clip, track or locator | `command+r` |
 | isolate selected tracks / toggle additive solo | `s` / `shift+s` |
 | clear regular solos / toggle locked solo | `option+s` / `shift+option+s` |
 | mute or unmute selected tracks | `\` |

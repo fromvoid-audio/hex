@@ -559,5 +559,11 @@ mod tests {
         };
         assert_eq!(session.project().track(second).unwrap().name(), "track 2");
         assert_eq!(session.project().assets().count(), 1);
+        for track in [first, second] {
+            assert_eq!(
+                session.project().track(track).unwrap().clips()[0].name(),
+                "take"
+            );
+        }
     }
 }

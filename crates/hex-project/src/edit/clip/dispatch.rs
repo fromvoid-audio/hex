@@ -362,7 +362,7 @@ impl Project {
                 let fade = ClipFade::neutral(duration)?;
                 let incoming = Clip {
                     active: true,
-                    name: crate::clip_name::DEFAULT_AUDIO_CLIP_NAME.into(),
+                    name: crate::imported_clip_name(media.path()).into(),
                     flavor: crate::ClipFlavor::default(),
                     id: ClipId(0),
                     asset,

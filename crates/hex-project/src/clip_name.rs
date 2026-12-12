@@ -4,6 +4,24 @@ use crate::{ClipId, Created, Invalid, Project, SessionCellContent};
 /// Placeholder persisted for an Arrangement audio clip without an authored label.
 pub(crate) const DEFAULT_AUDIO_CLIP_NAME: &str = "clip";
 
+/// Validated filename stem for audio clip/Console track labels, or `None` when absent/empty.
+pub fn audio_file_stem(path: &std::path::Path) -> Option<String> {
+    let raw = path.file_stem()?.to_string_lossy();
+    let cleaned: String = raw.chars().filter(|ch| !ch.is_control()).collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let end = trimmed.floor_char_boundary(crate::MAX_NAME_BYTES);
+    let bounded = trimmed[..end].trim();
+    (!bounded.is_empty()).then(|| bounded.to_owned())
+}
+
+/// Choose a name once at import or placement. Relinking never renames a clip.
+pub fn imported_clip_name(path: &std::path::Path) -> String {
+    audio_file_stem(path).unwrap_or_else(|| DEFAULT_AUDIO_CLIP_NAME.into())
+}
+
 impl Project {
     pub fn clip_name(&self, id: ClipId) -> Option<&str> {
         self.clip(id)

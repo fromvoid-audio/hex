@@ -12,9 +12,7 @@ mod source_view;
 #[cfg(test)]
 mod tests;
 
-use commands::{
-    clip_window_is_current, command_for, format_frame_time, frame_step, lowercase_path_tail,
-};
+use commands::{clip_window_is_current, command_for, format_frame_time, frame_step};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Field {
@@ -122,10 +120,16 @@ pub(super) fn view(
         revision: state.revision,
         generation: view.project_generation,
     };
-    let title = if grouped_audio {
+    let title = theme::text(clip.name());
+    let source = if grouped_audio {
         format!("grouped audio · {retained_source_count} sources")
     } else {
-        lowercase_path_tail(asset.path())
+        asset
+            .path()
+            .file_name()
+            .unwrap_or(asset.path().as_os_str())
+            .to_string_lossy()
+            .into_owned()
     };
     let details = div()
         .h(px(view.audio_detail.detail_body_height))
@@ -169,14 +173,15 @@ pub(super) fn view(
         .child(
             div()
                 .id("audio-clip-name")
+                .debug_selector(|| "audio-clip-name".into())
                 .min_w_0()
                 .flex_1()
                 .truncate()
-                .child(theme::text(&title))
+                .child(title.clone())
                 .tooltip(move |_, cx| {
                     cx.new(|_| super::waveform::ClipTooltip {
                         kind: crate::tooltips::Kind::Identification,
-                        name: title.clone(),
+                        name: format!("{title} · {source}"),
                     })
                     .into()
                 }),
