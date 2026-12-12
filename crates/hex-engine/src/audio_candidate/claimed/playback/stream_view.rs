@@ -145,13 +145,31 @@ impl StreamPlayback<'_> {
         &mut self,
         prepared: PreparedStreamAction,
     ) -> Result<(), PlaybackActionError> {
+        let start_fade = if self.status().is_some_and(|status| !status.playing)
+            && prepared.playing_after_commit()
+        {
+            crate::playback::transport_fade::start_fade(prepared.action())
+        } else {
+            None
+        };
         match &mut self.runtime {
-            Runtime::Constructor(r) => r.commit_stream_action(prepared),
+            Runtime::Constructor(r) => {
+                r.commit_stream_action(prepared)?;
+                if let Some(fade) = start_fade
+                    && let Some(playback) = r.current_playback_mut()
+                {
+                    playback.begin_arrangement_start(fade);
+                }
+            }
             Runtime::Ordinary(r, context) => {
                 prepared.check_ordinary_context(*context)?;
-                r.commit_stream_action(prepared)
+                r.commit_stream_action(prepared)?;
+                if let Some(fade) = start_fade {
+                    r.begin_arrangement_start(fade);
+                }
             }
         }
+        Ok(())
     }
     pub fn visit_prepared_stream_action(
         &mut self,

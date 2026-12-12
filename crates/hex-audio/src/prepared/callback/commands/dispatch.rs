@@ -144,6 +144,7 @@ impl Callback {
                     0,
                 );
                 self.flush_session_route_transitions();
+                self.prepare_priority_stop_output(through_ticket);
                 self.finish_midi_before_stop();
                 self.revoke_output_transport_for_stop();
                 self.revoke_current_sampler_keyboard();

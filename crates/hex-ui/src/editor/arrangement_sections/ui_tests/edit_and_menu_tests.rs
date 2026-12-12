@@ -196,6 +196,7 @@ fn applied_keyboard_section_copy_starts_before_its_terminal(cx: &mut TestAppCont
                 hex_engine::playback::PlaybackCommand::PlayFromWithNoteChase {
                     frame: expected,
                     note_chase: hex_engine::NoteChase::On,
+                    fade: hex_engine::PlaybackStartFade::PreserveOnset
                 }
             )
         );

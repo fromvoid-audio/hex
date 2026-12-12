@@ -71,6 +71,13 @@ impl ActivePublication {
     }
 }
 impl RuntimeRef<'_> {
+    pub(super) fn priority_stop_fade_frames(&self) -> u32 {
+        match self {
+            Self::Ordinary(p) => p.priority_stop_fade_frames(),
+            Self::Eligible(p) => p.priority_stop_fade_frames(),
+        }
+    }
+
     pub(super) fn project_sample_sources_supported(
         &self,
         layout: &crate::sample_recording::Layout,

@@ -234,7 +234,12 @@ impl EditorView {
         frame: u64,
         source: hex_audio::prepared::AppliedAudioSource,
     ) {
-        self.queue_applied_source_play(frame, source, false);
+        self.queue_normal_start(crate::editor::playback_settings::Start::Source {
+            frame,
+            source,
+            allow_playing: false,
+            fade: hex_engine::PlaybackStartFade::PreserveOnset,
+        });
     }
 
     pub(in crate::editor) fn queue_applied_source_play(
@@ -247,6 +252,7 @@ impl EditorView {
             frame,
             source,
             allow_playing,
+            fade: hex_engine::PlaybackStartFade::Audition,
         });
     }
 
@@ -304,6 +310,7 @@ impl EditorView {
         &mut self,
         frame: u64,
         note_chase: hex_engine::NoteChase,
+        fade: hex_engine::PlaybackStartFade,
     ) -> bool {
         if !self.needs_vst3_buffer_reset_before_play() {
             return false;
@@ -327,7 +334,11 @@ impl EditorView {
         self.audio_pub.stopped_playback_restore =
             Some(crate::editor::audio_admission::StoppedPlaybackRestore::Preparing);
         self.audio_pub.deferred_play = Some((
-            PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase { frame, note_chase }),
+            PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase {
+                frame,
+                note_chase,
+                fade,
+            }),
             None,
             self.project_generation,
         ));
@@ -344,6 +355,7 @@ impl EditorView {
         source: hex_audio::prepared::AppliedAudioSource,
         allow_playing: bool,
         note_chase: hex_engine::NoteChase,
+        fade: hex_engine::PlaybackStartFade,
     ) {
         self.wake_poll();
         let playing = self
@@ -359,7 +371,7 @@ impl EditorView {
             self.error = Some("applying edit · wait for audio".into());
             return;
         }
-        if self.defer_play_with_vst3_buffer_reset(frame, note_chase) {
+        if self.defer_play_with_vst3_buffer_reset(frame, note_chase, fade) {
             return;
         }
         let token = match crate::editor::play_intent::prepare_admission(
@@ -388,13 +400,17 @@ impl EditorView {
         let Some(ticket) = self.audio.as_mut().and_then(|audio| {
             audio
                 .control
-                .play_from_with_note_chase_source_with_ticket(frame, note_chase, source)
+                .start_from_source_with_ticket(frame, note_chase, fade, source)
                 .ok()
         }) else {
             self.error = Some("playback unavailable · retry".into());
             return;
         };
-        let command = PlaybackCommand::PlayFromWithNoteChase { frame, note_chase };
+        let command = PlaybackCommand::PlayFromWithNoteChase {
+            frame,
+            note_chase,
+            fade,
+        };
         self.admit_play_intent(
             PendingPlaybackAction {
                 action: PlaybackAction::Transport(command),
@@ -406,7 +422,7 @@ impl EditorView {
             Some(ticket),
         );
         self.audio_pub.pending_seek_ticket = Some(ticket);
-        self.record_play_start_retry(ticket, frame);
+        self.record_play_start_retry(ticket, frame, fade);
         if self.has_live_vst3_for_restore() {
             self.audio_pub.vst3_dsp_dirty = true;
             self.audio_pub.vst3_pause_reset_attempted = false;

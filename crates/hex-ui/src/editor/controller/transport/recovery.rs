@@ -223,13 +223,16 @@ impl EditorView {
                 || self.current_seek_requires_preroll().is_some())
         {
             self.audio_pub.next_play_start_retries = Some(intent.busy_retries_remaining);
-            if matches!(intent.target, TogglePlayTarget::Publication) {
+            if matches!(intent.target, TogglePlayTarget::Publication)
+                && intent.fade == hex_engine::PlaybackStartFade::Audition
+            {
                 self.queue_normal_play(intent.frame);
             } else {
                 self.queue_normal_start(crate::editor::playback_settings::Start::Source {
                     frame: intent.frame,
                     source,
                     allow_playing: false,
+                    fade: intent.fade,
                 });
             }
             self.audio_pub.next_play_start_retries = None;
@@ -411,7 +414,11 @@ impl EditorView {
             );
         }
         self.audio_pub.deferred_play = Some((
-            PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase { frame, note_chase }),
+            PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase {
+                frame,
+                note_chase,
+                fade: hex_engine::PlaybackStartFade::Audition,
+            }),
             None,
             self.project_generation,
         ));

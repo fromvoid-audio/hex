@@ -24,6 +24,7 @@ pub(super) enum Start {
         frame: u64,
         source: AppliedAudioSource,
         allow_playing: bool,
+        fade: hex_engine::PlaybackStartFade,
     },
     Prepared {
         intent: SeekIntent,
@@ -134,6 +135,7 @@ impl EditorView {
                         hex_engine::PlaybackCommand::PlayFromWithNoteChase {
                             frame: *frame,
                             note_chase,
+                            fade: hex_engine::PlaybackStartFade::Audition,
                         },
                     ),
                     None,
@@ -164,6 +166,7 @@ impl EditorView {
                         hex_engine::PlaybackCommand::PlayFromWithNoteChase {
                             frame: *frame,
                             note_chase,
+                            fade: hex_engine::PlaybackStartFade::Audition,
                         },
                     ),
                     None,
@@ -318,18 +321,26 @@ impl EditorView {
                 self.queue_session_launch_with_note_chase(command, revision, note_chase);
             }
             Start::Play { frame } => {
-                self.queue_applied_source_play_with_note_chase(frame, source, false, note_chase);
+                self.queue_applied_source_play_with_note_chase(
+                    frame,
+                    source,
+                    false,
+                    note_chase,
+                    hex_engine::PlaybackStartFade::Audition,
+                );
             }
             Start::Source {
                 frame,
                 source,
                 allow_playing,
+                fade,
             } => {
                 self.queue_applied_source_play_with_note_chase(
                     frame,
                     source,
                     allow_playing,
                     note_chase,
+                    fade,
                 );
             }
             Start::Prepared {

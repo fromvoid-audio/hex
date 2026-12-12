@@ -117,6 +117,7 @@ fn launch_and_transport_actions_have_explicit_play_intents() {
                 PlaybackCommand::PlayFromWithNoteChase {
                     frame: 750,
                     note_chase,
+                    fade: hex_engine::PlaybackStartFade::Audition
                 }
             )),
             Some(true),

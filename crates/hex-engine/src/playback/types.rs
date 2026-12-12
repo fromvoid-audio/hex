@@ -41,6 +41,15 @@ pub enum NoteChase {
     Off,
 }
 
+/// Fade policy for an explicit interactive start from a stopped position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaybackStartFade {
+    /// Smooth a cut through an already sounding Arrangement audio clip.
+    Audition,
+    /// Preserve the first sample of a deliberate section launch.
+    PreserveOnset,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackCommand {
     Play,
@@ -56,11 +65,22 @@ pub enum PlaybackCommand {
     PlayFromWithNoteChase {
         frame: u64,
         note_chase: NoteChase,
+        fade: PlaybackStartFade,
     },
     Pause,
     Stop,
     /// Absolute content cursor; loop participation resumes only before its end.
     Seek(u64),
+}
+
+impl PlaybackCommand {
+    /// Preserve the explicit audition policy when a start must be retried.
+    pub fn start_fade(self) -> PlaybackStartFade {
+        match self {
+            Self::PlayFromWithNoteChase { fade, .. } => fade,
+            _ => PlaybackStartFade::Audition,
+        }
+    }
 }
 
 /// Browser Enter freezes the grid, output identity and that output's transport epoch.

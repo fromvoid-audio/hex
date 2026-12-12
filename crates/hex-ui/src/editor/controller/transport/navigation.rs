@@ -80,7 +80,11 @@ impl EditorView {
             .is_some_and(|status| status.playing.load(Acquire));
         if self.desired_playing(playing)
             && self.audio_pub.pending_audio_commands.is_empty()
-            && self.defer_play_with_vst3_buffer_reset(frame, self.settings.playback.policy())
+            && self.defer_play_with_vst3_buffer_reset(
+                frame,
+                self.settings.playback.policy(),
+                hex_engine::PlaybackStartFade::Audition,
+            )
         {
             return;
         }

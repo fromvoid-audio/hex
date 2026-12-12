@@ -22,16 +22,6 @@ fn is_stream_seek(action: PlaybackAction) -> bool {
     )
 }
 
-fn starts_nonzero_play_from(action: PlaybackAction) -> bool {
-    matches!(
-        action,
-        PlaybackAction::Transport(
-            hex_engine::PlaybackCommand::PlayFrom(frame)
-                | hex_engine::PlaybackCommand::PlayFromWithNoteChase { frame, .. }
-        ) if frame != 0
-    )
-}
-
 impl ActiveView<'_> {
     pub(crate) fn has_stream_action(&self) -> bool {
         self.state
@@ -114,14 +104,12 @@ impl ActiveView<'_> {
             });
             return StageAction::Pending;
         }
-        // A settled page hold already silenced the old position; a stopped
-        // nonzero PlayFrom starts mid-timeline. Admit through normal readiness
-        // and ramp in over F frames on commit.
-        let fade_in = playing_seek || (!playing && starts_nonzero_play_from(action));
+        // A settled page hold has silenced the old position. The engine
+        // handles stopped audition starts when the target commits.
         workspace.pending_action = Some(PendingAction {
             prepared,
             ticket,
-            fade_in,
+            fade_in: playing_seek,
         });
         StageAction::Pending
     }

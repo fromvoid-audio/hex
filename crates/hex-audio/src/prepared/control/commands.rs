@@ -147,14 +147,20 @@ impl Control {
     }
 
     pub fn stop(&self) {
+        self.stop_output(false);
+    }
+
+    /// Stop immediately and smooth the audible cut if it interrupts an audio clip.
+    pub fn stop_with_declick(&self) {
+        self.stop_output(true);
+    }
+
+    fn stop_output(&self, audition: bool) {
         self.midi_recording.finish();
         self.status.keyboard_activation.revoke_reserved_prefix();
         self.status.sampler_keyboard.revoke_all();
-        // Ticket MAX is refused for ordinary commands, so the supported marker
-        // encoding (ticket + 1) is always nonzero and cannot wrap.
         self.status
-            .pending_stop_marker
-            .store(self.command_ticket.saturating_add(1), Release);
+            .request_priority_stop(self.command_ticket, audition);
         self.processor_audition.invalidate_current_immediately();
         self.publication
             .candidate_root

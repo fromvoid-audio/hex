@@ -95,7 +95,7 @@ impl Client {
             endpoints.rolling_recorder.stop();
             endpoints.input_monitor.stop();
             endpoints.status.closing.store(true, Release);
-            endpoints.stop();
+            endpoints.stop(false);
         }
         self.endpoints.close();
     }
@@ -127,9 +127,16 @@ impl Client {
     }
     pub fn stop(&self) {
         if let Some(endpoints) = self.endpoints.owner_ref() {
-            endpoints.stop();
+            endpoints.stop(false);
         }
     }
+    /// Stop immediately and smooth the audible cut if it interrupts an audio clip.
+    pub fn stop_with_declick(&self) {
+        if let Some(endpoints) = self.endpoints.owner_ref() {
+            endpoints.stop(true);
+        }
+    }
+
     pub fn action_with_ticket(&mut self, action: PlaybackAction) -> Result<u64, PlaybackAction> {
         let Some(endpoints) = self.endpoints.owner_mut() else {
             return Err(action);
@@ -170,8 +177,28 @@ impl Client {
         note_chase: hex_engine::NoteChase,
         expected: AppliedAudioSource,
     ) -> Result<u64, PlaybackCommand> {
+        self.start_from_source_with_ticket(
+            frame,
+            note_chase,
+            hex_engine::PlaybackStartFade::Audition,
+            expected,
+        )
+    }
+
+    /// Enqueue a source-fenced start with an explicit fade policy.
+    pub fn start_from_source_with_ticket(
+        &mut self,
+        frame: u64,
+        note_chase: hex_engine::NoteChase,
+        fade: hex_engine::PlaybackStartFade,
+        expected: AppliedAudioSource,
+    ) -> Result<u64, PlaybackCommand> {
         self.command_from_source_with_ticket(
-            PlaybackCommand::PlayFromWithNoteChase { frame, note_chase },
+            PlaybackCommand::PlayFromWithNoteChase {
+                frame,
+                note_chase,
+                fade,
+            },
             expected,
         )
     }

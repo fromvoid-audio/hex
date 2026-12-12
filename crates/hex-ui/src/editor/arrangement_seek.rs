@@ -352,6 +352,7 @@ impl EditorView {
                 source,
                 false,
                 note_chase,
+                hex_engine::PlaybackStartFade::PreserveOnset,
             );
             return;
         }

@@ -282,7 +282,8 @@ fn applied_locator_actions_survive_held_recovery(cx: &mut TestAppContext) {
             view.test_probes.last_transport_command,
             Some(PlaybackCommand::PlayFromWithNoteChase {
                 frame: 24_000,
-                note_chase: hex_engine::NoteChase::On
+                note_chase: hex_engine::NoteChase::On,
+                fade: hex_engine::PlaybackStartFade::Audition
             })
         );
         assert!(view.service.try_event().is_err());
@@ -444,7 +445,8 @@ fn stateful_locator_actions_survive_held_checkpoint(cx: &mut TestAppContext) {
             view.test_probes.last_transport_command,
             Some(PlaybackCommand::PlayFromWithNoteChase {
                 frame: 24_000,
-                note_chase: hex_engine::NoteChase::On
+                note_chase: hex_engine::NoteChase::On,
+                fade: hex_engine::PlaybackStartFade::Audition
             })
         );
         assert!(view.service.try_event().is_err());
@@ -501,7 +503,8 @@ fn stateful_locator_actions_survive_held_checkpoint(cx: &mut TestAppContext) {
             view.test_probes.last_transport_command,
             Some(PlaybackCommand::PlayFromWithNoteChase {
                 frame: 24_000,
-                note_chase: hex_engine::NoteChase::On
+                note_chase: hex_engine::NoteChase::On,
+                fade: hex_engine::PlaybackStartFade::Audition
             })
         );
         assert!(view.service.try_event().is_err());
@@ -1390,7 +1393,8 @@ fn locator_click_uses_the_captured_grid_only_while_playing(cx: &mut TestAppConte
             view.test_probes.last_transport_command,
             Some(PlaybackCommand::PlayFromWithNoteChase {
                 frame: 23_960,
-                note_chase: hex_engine::NoteChase::Off
+                note_chase: hex_engine::NoteChase::Off,
+                fade: hex_engine::PlaybackStartFade::Audition
             })
         );
         assert!(view.audio_pub.prepared_seek.is_none());
@@ -1461,7 +1465,8 @@ fn locator_click_uses_the_captured_grid_only_while_playing(cx: &mut TestAppConte
             view.test_probes.last_transport_command,
             Some(PlaybackCommand::PlayFromWithNoteChase {
                 frame: 23_960,
-                note_chase: hex_engine::NoteChase::Off
+                note_chase: hex_engine::NoteChase::Off,
+                fade: hex_engine::PlaybackStartFade::Audition
             })
         );
     });

@@ -78,7 +78,12 @@ fn stop_before_first_vst3_graph_cancels_play_without_revoking_sources(
             .unwrap()
             .applied_revision
             .store(1, Release);
-        view.defer_toggle_play_with_retries(120, crate::editor::TogglePlayTarget::Publication, 0);
+        view.defer_toggle_play_with_retries(
+            120,
+            crate::editor::TogglePlayTarget::Publication,
+            0,
+            hex_engine::PlaybackStartFade::Audition,
+        );
         view.stop();
         assert!(view.audio_pub.deferred_toggle_play.is_none());
         assert!(view.audio_pub.stopped_playback_restore.is_none());
@@ -1085,6 +1090,7 @@ fn explicit_no_chase_recovery_retains_the_exact_deferred_action(cx: &mut gpui::T
         Some(PlaybackCommand::PlayFromWithNoteChase {
             frame: 18_000,
             note_chase: hex_engine::NoteChase::Off,
+            fade: hex_engine::PlaybackStartFade::Audition,
         }),
     );
 }
@@ -2416,6 +2422,7 @@ fn recovered_cursor(cx: &mut gpui::TestAppContext, result: RecoveryResult) {
                 hex_engine::PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase {
                     frame: 129,
                     note_chase: hex_engine::NoteChase::On,
+                    fade: hex_engine::PlaybackStartFade::Audition,
                 }),
                 None,
                 view.project_generation,
@@ -4563,6 +4570,7 @@ fn toggle_play_defers_while_audio_publication_pending_and_retries_stream_action_
             generation: v.project_generation,
             frame: 5_921_119,
             retries_remaining: 2,
+            fade: hex_engine::PlaybackStartFade::Audition,
         });
         let mut busy_batch = [None; hex_audio::prepared::ACTION_OUTCOME_CAPACITY];
         busy_batch[0] = Some(hex_audio::prepared::ActionOutcomeReceipt {
@@ -4593,6 +4601,7 @@ fn toggle_play_defers_while_audio_publication_pending_and_retries_stream_action_
             generation: v.project_generation,
             frame: 5_921_119,
             retries_remaining: 0,
+            fade: hex_engine::PlaybackStartFade::Audition,
         });
         let mut final_batch = [None; hex_audio::prepared::ACTION_OUTCOME_CAPACITY];
         final_batch[0] = Some(hex_audio::prepared::ActionOutcomeReceipt {
@@ -4996,6 +5005,7 @@ fn metronome_stays_enabled_when_pressing_play_across_stopped_restore_and_fresh_i
             PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase {
                 frame: 0,
                 note_chase: hex_engine::NoteChase::On,
+                fade: hex_engine::PlaybackStartFade::Audition,
             }),
             None,
             v.project_generation,

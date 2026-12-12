@@ -21,13 +21,12 @@ impl ClientEndpoints {
     ) {
         self.action_admission = Some(admission);
     }
-    pub(super) fn stop(&self) {
+    pub(super) fn stop(&self, audition: bool) {
         self.midi_recording.finish();
         self.status.keyboard_activation.revoke_reserved_prefix();
         self.status.sampler_keyboard.revoke_all();
         self.status
-            .pending_stop_marker
-            .store(self.command_ticket.saturating_add(1), Release);
+            .request_priority_stop(self.command_ticket, audition);
         self.processor_audition.invalidate_current_immediately();
         self.stream_idle.set_idle(true);
     }

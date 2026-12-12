@@ -121,6 +121,7 @@ fn current_sampler_console_templates_construct_with_paired_storage() {
                 crate::PlaybackCommand::PlayFromWithNoteChase {
                     frame: 0,
                     note_chase: crate::NoteChase::Off,
+                    fade: crate::PlaybackStartFade::Audition
                 }
             ))
             .is_err(),

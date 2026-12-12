@@ -1143,6 +1143,7 @@ mod note_chase {
                 PlaybackCommand::PlayFromWithNoteChase {
                     frame: 7,
                     note_chase: crate::NoteChase::Off,
+                    fade: crate::PlaybackStartFade::Audition,
                 },
             ))
             .unwrap();
@@ -1164,6 +1165,7 @@ mod note_chase {
                 PlaybackCommand::PlayFromWithNoteChase {
                     frame: 7,
                     note_chase: crate::NoteChase::Off,
+                    fade: crate::PlaybackStartFade::Audition
                 },
             )),
             Err(crate::PlaybackActionError::SessionUnavailable(
@@ -1188,6 +1190,7 @@ mod note_chase {
         let action = PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase {
             frame: 750,
             note_chase: crate::NoteChase::Off,
+            fade: crate::PlaybackStartFade::Audition,
         });
         assert_eq!(
             playback.try_apply_declicked_action(action),

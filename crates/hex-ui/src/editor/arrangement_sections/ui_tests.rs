@@ -472,6 +472,7 @@ fn held_recovery_allows_queued_duplicate(cx: &mut TestAppContext, copy_kind: u8)
                 hex_engine::playback::PlaybackCommand::PlayFromWithNoteChase {
                     frame: expected,
                     note_chase: hex_engine::NoteChase::On,
+                    fade: hex_engine::PlaybackStartFade::PreserveOnset
                 }
             )
         );
@@ -768,6 +769,7 @@ fn pointer_section_copy_plays_from_the_selected_copy(cx: &mut TestAppContext, co
                 hex_engine::playback::PlaybackCommand::PlayFromWithNoteChase {
                     frame: expected,
                     note_chase: hex_engine::NoteChase::On,
+                    fade: hex_engine::PlaybackStartFade::PreserveOnset
                 }
             )
         );

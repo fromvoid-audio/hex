@@ -102,12 +102,12 @@ impl EditorView {
                         self.audio_pub.vst3_pause_reset_attempted = false;
                     }
                     if let PlaybackAction::Transport(
-                        PlaybackCommand::PlayFrom(frame)
-                        | PlaybackCommand::PlayFromWithNoteChase { frame, .. },
+                        command @ (PlaybackCommand::PlayFrom(frame)
+                        | PlaybackCommand::PlayFromWithNoteChase { frame, .. }),
                     ) = action
                     {
                         self.audio_pub.pending_seek_ticket = Some(ticket);
-                        self.record_play_start_retry(ticket, frame);
+                        self.record_play_start_retry(ticket, frame, command.start_fade());
                     }
                     if matches!(
                         action,
@@ -342,7 +342,7 @@ impl EditorView {
             if let Some(trace) = &self.diagnostics.transport_trace {
                 trace.stop(audio);
             }
-            audio.control.stop();
+            audio.control.stop_with_declick();
         }
         self.cancel_tuning_audition();
         self.stop_computer_keyboard();

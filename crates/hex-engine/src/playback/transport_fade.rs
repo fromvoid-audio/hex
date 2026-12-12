@@ -8,9 +8,8 @@
 //! zero; its audible end is reported only by the completed fade outcome
 //! (`TransportFadeCompletion`), never as the transport position. The paused
 //! or stopped output that follows (release tails, monitoring) ramps back in
-//! over `F` frames, as does Play from a paused, nonzero position or PlayFrom
-//! from a stopped, nonzero position. Play or PlayFrom from frame zero keeps
-//! its first transient.
+//! over `F` frames. Starting or resuming inside an Arrangement audio clip
+//! uses a separate 1 ms ramp and preserves clip and loop onsets.
 //!
 //! A declicked Seek (transport or Session) or PlayFrom while playing fades out
 //! at the old position, applies the original action at the fade end and ramps
@@ -20,13 +19,13 @@
 //!
 //! The owner splits a render block at the fade end so the result does not
 //! depend on block size. Any other action, including a direct immediate one,
-//! completes a pending fade first. `apply_priority_stop` cuts immediately.
+//! completes a pending fade first. `apply_priority_stop` cuts the graph immediately.
 //!
 //! Gain is applied to the project mix before monitor-only metronome and tuning
 //! audition audio. Device and project-output taps observe the pre-fade signal.
 //! The state is a few integers: no allocation, locking or ownership transfer.
 
-use crate::{Frame, PlaybackAction, PlaybackActionRejection, PlaybackCommand};
+use crate::{Frame, PlaybackAction, PlaybackActionRejection, PlaybackCommand, PlaybackStartFade};
 
 /// Reference ramp length at 48 kHz.
 const REFERENCE_FADE_FRAMES: u64 = 128;
@@ -36,6 +35,11 @@ const REFERENCE_RATE: u64 = 48_000;
 pub(crate) fn fade_frames(rate: u32) -> u32 {
     let scaled = (u64::from(rate) * REFERENCE_FADE_FRAMES + REFERENCE_RATE / 2) / REFERENCE_RATE;
     u32::try_from(scaled.max(1)).unwrap_or(u32::MAX)
+}
+
+/// One millisecond, rounded to the closest frame.
+pub(crate) fn audition_frames(rate: u32) -> u32 {
+    ((rate.saturating_add(500)) / 1000).max(1)
 }
 
 /// Pause/Stop actions whose audible cut is replaced by a fade.
@@ -70,16 +74,18 @@ pub(crate) fn pauses(action: PlaybackAction) -> bool {
     )
 }
 
-/// Play actions that start or resume playback at an arrangement position.
-pub(crate) fn starts_at_position(action: PlaybackAction) -> bool {
-    matches!(
-        action,
-        PlaybackAction::Transport(
-            PlaybackCommand::Play
-                | PlaybackCommand::PlayFrom(_)
-                | PlaybackCommand::PlayFromWithNoteChase { .. }
-        ) | PlaybackAction::Session(crate::SessionPlaybackCommand::Play)
-    )
+/// Fade policy for a Play action starting from rest.
+pub(crate) fn start_fade(action: PlaybackAction) -> Option<PlaybackStartFade> {
+    match action {
+        PlaybackAction::Transport(PlaybackCommand::Play | PlaybackCommand::PlayFrom(_))
+        | PlaybackAction::Session(crate::SessionPlaybackCommand::Play) => {
+            Some(PlaybackStartFade::Audition)
+        }
+        PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase { fade, .. }) => {
+            Some(fade)
+        }
+        _ => None,
+    }
 }
 
 /// Compact deferred action; `Playback` is moved by value through publication.
@@ -95,6 +101,7 @@ enum Pending {
     PlayFromWithNoteChase {
         frame: u64,
         note_chase: super::NoteChase,
+        fade: PlaybackStartFade,
     },
 }
 
@@ -117,7 +124,12 @@ impl Pending {
             PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase {
                 frame,
                 note_chase,
-            }) => Some(Self::PlayFromWithNoteChase { frame, note_chase }),
+                fade,
+            }) => Some(Self::PlayFromWithNoteChase {
+                frame,
+                note_chase,
+                fade,
+            }),
             _ => None,
         }
     }
@@ -133,12 +145,15 @@ impl Pending {
                 PlaybackAction::Session(crate::SessionPlaybackCommand::Seek(frame))
             }
             Self::PlayFrom(frame) => PlaybackAction::Transport(PlaybackCommand::PlayFrom(frame)),
-            Self::PlayFromWithNoteChase { frame, note_chase } => {
-                PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase {
-                    frame,
-                    note_chase,
-                })
-            }
+            Self::PlayFromWithNoteChase {
+                frame,
+                note_chase,
+                fade,
+            } => PlaybackAction::Transport(PlaybackCommand::PlayFromWithNoteChase {
+                frame,
+                note_chase,
+                fade,
+            }),
         }
     }
 }
@@ -172,6 +187,7 @@ pub(crate) struct TransportFade {
     out_elapsed: u32,
     /// Frames left in the ramp up from silence.
     in_left: u32,
+    audition_in_total: Option<u32>,
     /// A deferred action that could not apply at its fade end.
     failure: Option<PlaybackActionRejection>,
     /// The latest completed deferred action, until taken.
@@ -193,6 +209,12 @@ impl TransportFade {
 
     pub(crate) fn begin_in(&mut self, frames: u32) {
         self.in_left = frames;
+        self.audition_in_total = None;
+    }
+
+    pub(crate) fn begin_audition_in(&mut self, frames: u32) {
+        self.in_left = frames;
+        self.audition_in_total = Some(frames);
     }
 
     pub(crate) fn begin_device_insert_cut(&mut self) -> bool {
@@ -311,6 +333,8 @@ impl TransportFade {
         }
         let total = frames.max(1);
         let scale = 1.0 / total as f32;
+        let in_total = self.audition_in_total.unwrap_or(total).max(1);
+        let in_scale = 1.0 / in_total as f32;
         for frame in output.iter_mut() {
             let mut gain = 1.0;
             if self.pending.is_some() {
@@ -319,7 +343,7 @@ impl TransportFade {
                 gain *= (total - self.out_elapsed) as f32 * scale;
             }
             if self.in_left > 0 {
-                gain *= (total.saturating_sub(self.in_left) + 1).min(total) as f32 * scale;
+                gain *= (in_total.saturating_sub(self.in_left) + 1).min(in_total) as f32 * in_scale;
                 self.in_left -= 1;
             }
             frame[0] *= gain;

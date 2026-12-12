@@ -156,6 +156,7 @@ fn operator_preroll(lfo: Option<bool>) {
             reference.apply(PlaybackCommand::PlayFromWithNoteChase {
                 frame: destination,
                 note_chase,
+                fade: hex_engine::PlaybackStartFade::Audition,
             });
             let mut actual = [[0.0; 2]; 256];
             let mut expected = [[0.0; 2]; 256];

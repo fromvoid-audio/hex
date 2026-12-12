@@ -8,6 +8,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 const RATE: u32 = 48_000;
 const F: usize = 128;
+const AUDITION: usize = 48;
 const CLIP: u64 = 20_000;
 
 fn dc_project() -> (Project, BTreeMap<hex_project::AssetId, Audio>) {
@@ -259,10 +260,9 @@ fn pause_stop_and_resume_ramp_a_dc_clip_identically_for_every_block_size() {
             }),
             "{name}"
         );
-        // Frame zero keeps its transient; every later step is one ramp step.
         assert_eq!(reference[0], [1.0, -1.0], "{name}");
         assert!(
-            largest_step(&reference[1..]) <= 1.0 / F as f32 + 1e-6,
+            largest_step(&reference[1..]) <= 1.0 / AUDITION as f32 + 1e-6,
             "{name}: step {}",
             largest_step(&reference[1..])
         );
@@ -278,7 +278,7 @@ fn pause_stop_and_resume_ramp_a_dc_clip_identically_for_every_block_size() {
         );
         assert_eq!(
             reference[2000][0],
-            1.0 / F as f32,
+            1.0 / AUDITION as f32,
             "{name}: resume ramps in"
         );
         assert_eq!(reference[2000 + F - 1], [1.0, -1.0], "{name}");
@@ -417,12 +417,13 @@ fn play_from_while_playing_declicks_across_blocks() {
 }
 
 #[test]
-fn play_from_nonzero_when_stopped_ramps_in_and_frame_zero_keeps_transient() {
+fn stopped_play_from_inside_audio_ramps_in_and_frame_zero_keeps_transient() {
     let nonzero_actions = [
         PlaybackCommand::PlayFrom(5000),
         PlaybackCommand::PlayFromWithNoteChase {
             frame: 5000,
             note_chase: crate::playback::NoteChase::On,
+            fade: crate::PlaybackStartFade::Audition,
         },
     ];
     for (name, make) in [
@@ -438,15 +439,15 @@ fn play_from_nonzero_when_stopped_ramps_in_and_frame_zero_keeps_transient() {
                 assert!(playback.playing(), "{name}, {command:?}");
                 assert_eq!(playback.pending_transport_fade(), None);
                 assert_eq!(playback.position(), 5000);
-                render(&mut playback, block, F + 32, &mut output);
-                assert_eq!(output[0][0], 1.0 / F as f32, "{name}, {command:?}");
-                assert_eq!(output[F - 1], [1.0, -1.0], "{name}, {command:?}");
-                assert_eq!(output[F], [1.0, -1.0], "{name}, {command:?}");
+                render(&mut playback, block, AUDITION + 32, &mut output);
+                assert_eq!(output[0][0], 1.0 / AUDITION as f32, "{name}, {command:?}");
+                assert_eq!(output[AUDITION - 1], [1.0, -1.0], "{name}, {command:?}");
+                assert_eq!(output[AUDITION], [1.0, -1.0], "{name}, {command:?}");
                 let mut with_silence = vec![[0.0; 2]];
                 with_silence.extend_from_slice(&output);
                 let step = largest_step(&with_silence);
                 assert!(
-                    step <= 1.0 / F as f32 + 1e-6,
+                    step <= 1.0 / AUDITION as f32 + 1e-6,
                     "{name}, {command:?}, block {block}: step {step}"
                 );
                 match &reference {
@@ -462,6 +463,7 @@ fn play_from_nonzero_when_stopped_ramps_in_and_frame_zero_keeps_transient() {
             PlaybackCommand::PlayFromWithNoteChase {
                 frame: 0,
                 note_chase: crate::playback::NoteChase::On,
+                fade: crate::PlaybackStartFade::Audition,
             },
         ] {
             let mut playback = make();
@@ -505,6 +507,39 @@ fn assert_seek_action(action: PlaybackAction) {
             None => reference = Some(output),
             Some(reference) => assert_eq!(&output, reference, "{action:?}, block {block}"),
         }
+    }
+}
+
+#[test]
+fn stopped_play_keeps_audible_clip_and_section_onsets() {
+    let audio = Audio::new(RATE, vec![[0.25, -0.25]; 256]).unwrap();
+    let track = |start| {
+        let clip = crate::Clip::new(audio.clone(), start, 256, false).unwrap();
+        crate::Track::new(vec![clip], 1.0, false).unwrap()
+    };
+    let section = hex_project::LoopRegion::new(72, 200, true).unwrap();
+    for (command, samples) in [
+        (PlaybackCommand::PlayFrom(24), vec![[0.0; 2], [0.25, -0.25]]),
+        (PlaybackCommand::PlayFrom(25), vec![[0.25, -0.25]]),
+        (PlaybackCommand::PlayFrom(48), vec![[0.5, -0.5]]),
+        (PlaybackCommand::PlayFrom(72), vec![[0.5, -0.5]]),
+        (
+            PlaybackCommand::PlayFromWithNoteChase {
+                frame: 60,
+                note_chase: crate::NoteChase::On,
+                fade: crate::PlaybackStartFade::PreserveOnset,
+            },
+            vec![[0.5, -0.5]],
+        ),
+    ] {
+        let project =
+            crate::Project::with_loop_region(RATE, vec![track(25), track(48)], Some(section))
+                .unwrap();
+        let mut playback = Playback::new(project);
+        declicked(&mut playback, command);
+        let mut output = Vec::new();
+        render(&mut playback, 1, samples.len(), &mut output);
+        assert_eq!(output, samples, "{command:?}");
     }
 }
 

@@ -68,14 +68,15 @@ impl EditorView {
                     }
                     match pending.action {
                         PlaybackAction::Transport(
-                            PlaybackCommand::PlayFrom(frame)
-                            | PlaybackCommand::PlayFromWithNoteChase { frame, .. },
+                            command @ (PlaybackCommand::PlayFrom(frame)
+                            | PlaybackCommand::PlayFromWithNoteChase { frame, .. }),
                         ) => {
                             self.audio_pub.pending_seek_ticket = Some(ticket);
                             self.audio_pub.record_play_start_retry(
                                 ticket,
                                 self.project_generation,
                                 frame,
+                                command.start_fade(),
                             );
                         }
                         PlaybackAction::Transport(PlaybackCommand::Seek(_)) => {
@@ -173,6 +174,7 @@ impl EditorView {
                                     retry.frame,
                                     crate::editor::TogglePlayTarget::Publication,
                                     retry.retries_remaining - 1,
+                                    retry.fade,
                                 );
                                 retried_busy_play = true;
                             }
