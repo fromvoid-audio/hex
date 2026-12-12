@@ -427,3 +427,54 @@ fn sealed_native_graphs_match_canonical_pcm_report_nested_payload_and_recover_or
         }
     }
 }
+
+#[test]
+fn declick_catalog_insert_prepares_owned_track_effect_and_aligned_bypass() {
+    use hex_project::{Command, Created, Editor, Project};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "repair".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    let id = hex_devices::declick::TYPE_ID;
+    assert!(
+        crate::native_device_catalog()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.type_id == id)
+    );
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: crate::default_native_device_state(id).unwrap(),
+        }))
+        .unwrap();
+
+    let devices = editor.project().track(track).unwrap().devices();
+    let mut custody = super::ChainCustody::default();
+    let (quoted, overlap) = custody.quote_with_input(devices, 48_000, None).unwrap();
+    let prepared = custody.prepare(devices, track, 48_000).unwrap();
+    assert!(custody.bytes(&prepared).unwrap() <= quoted);
+    assert!(custody.construction_overlap() <= overlap);
+    let factory = prepared[0].definition.as_ref().unwrap();
+    assert_eq!(factory.algorithmic_latency_frames(), Some(16));
+    let mut input = [[0.125; 2]; 96];
+    input[32][0] = 0.875;
+    for bypassed in [false, true] {
+        let mut prepared = prepared.to_vec();
+        prepared[0].bypassed = bypassed;
+        let mut chain = hex_lattice::NativeRuntimeChain::new_prepared(prepared).unwrap();
+        let mut output = input;
+        chain.begin_block();
+        chain.process_block(&mut output).unwrap();
+        chain.commit_block();
+        assert_eq!(output[..16], [[0.0; 2]; 16]);
+        assert_eq!(output[48], if bypassed { input[32] } else { [0.125; 2] });
+        assert_eq!(output[64], input[48]);
+    }
+}
