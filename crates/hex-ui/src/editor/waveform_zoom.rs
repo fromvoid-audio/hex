@@ -1,5 +1,5 @@
 //! Ableton Live-style global vertical waveform zoom control and state.
-//! Display-only vertical scaling (`0..+24 dB`) synced across Arrangement,
+//! Display-only vertical scaling (`0..+48 dB`) synced across Arrangement,
 //! Audio Clip Detail, and loading import clips; never mutates audio or project state.
 use super::{EditorView, waveform::WaveformVerticalZoom};
 use crate::theme::{self, PaletteRole as Color};
@@ -8,8 +8,8 @@ use gpui::{
     ScrollWheelEvent, canvas, div, point, prelude::*, px, relative, rgb, rgba, size,
 };
 
-/// Pixels of vertical or horizontal drag spanning the full `0..+24 dB` zoom range.
-const DRAG_SPAN_PX: f32 = 120.0;
+/// Pixels of vertical or horizontal drag spanning the full `0..+48 dB` zoom range.
+const DRAG_SPAN_PX: f32 = 240.0;
 const FINE_DRAG_FACTOR: f32 = 0.25;
 
 #[derive(Clone, Copy, Debug)]
@@ -257,7 +257,7 @@ impl EditorView {
                 cx.new(|_| super::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::control("waveform zoom level"),
                     description:
-                        "drag up/down or scroll to zoom 0..+24 db · shift fine · double-click or option-click to reset"
+                        "drag up/down or scroll to zoom 0..+48 db · shift fine · double-click or option-click to reset"
                             .into(),
                 })
                 .into()
@@ -377,7 +377,7 @@ mod tests {
 
     #[test]
     fn drag_zoom_supports_vertical_horizontal_and_shift_fine_scrubbing() {
-        // Dragging up half the span from 0 dB reaches +12.0 dB.
+        // Dragging up a quarter of the span from 0 dB reaches +12.0 dB.
         assert_eq!(
             drag_zoom(0, 0.0, -60.0, false),
             WaveformVerticalZoom::DEFAULT_TOGGLE
@@ -387,7 +387,8 @@ mod tests {
             drag_zoom(60, 0.0, 200.0, false),
             WaveformVerticalZoom::UNITY
         );
-        // Dragging up beyond max clamps cleanly at +24.0 dB.
+        assert_eq!(drag_zoom(0, 240.0, 0.0, false).db(), 48.0);
+        // Dragging up beyond max clamps cleanly at +48.0 dB.
         assert_eq!(
             drag_zoom(120, 0.0, -300.0, false),
             WaveformVerticalZoom::MAX

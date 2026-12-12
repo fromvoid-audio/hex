@@ -39,14 +39,14 @@ impl WaveformAmplitudeScale {
 }
 
 /// Display-only global vertical waveform zoom, quantized in tenths of a decibel
-/// (`0.0..=24.0 dB`, i.e. `1.0x..~15.85x`). Never mutates project or audio gain.
+/// (`0.0..=48.0 dB`, i.e. `1.0x..~251.19x`). Never mutates project or audio gain.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(in crate::editor) struct WaveformVerticalZoom(u16);
 
 impl WaveformVerticalZoom {
     pub(in crate::editor) const UNITY: Self = Self(0);
     pub(in crate::editor) const DEFAULT_TOGGLE: Self = Self(120);
-    pub(in crate::editor) const MAX: Self = Self(240);
+    pub(in crate::editor) const MAX: Self = Self(480);
     pub(in crate::editor) const STEP_TENTHS: u16 = 30;
     pub(in crate::editor) const WHEEL_STEP_TENTHS: u16 = 10;
 
@@ -1012,6 +1012,8 @@ mod vertical_zoom_tests {
         assert!(!WaveformVerticalZoom::UNITY.is_zoomed());
         assert_eq!(WaveformVerticalZoom::UNITY.label(), "0 db");
         assert_eq!(WaveformVerticalZoom::DEFAULT_TOGGLE.label(), "+12 db");
+        assert_eq!(WaveformVerticalZoom::MAX.label(), "+48 db");
+        assert!((WaveformVerticalZoom::MAX.gain() - 251.188_64).abs() < 0.001);
         assert_eq!(WaveformVerticalZoom::from_db(6.5).label(), "+6.5 db");
         assert_eq!(
             WaveformVerticalZoom::from_db(f32::NAN),
