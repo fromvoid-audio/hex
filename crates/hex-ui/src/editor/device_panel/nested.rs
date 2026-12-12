@@ -212,8 +212,8 @@ pub(in crate::editor) fn membership_marker_color(
     }
 }
 
-/// Overlay membership marker bar for nested child cards (`device.parent().is_some()`).
-/// Absolute positioning preserves exact 200 px height and card width/culling geometry.
+/// The bracket opens left toward the parent. Paint inside the child frame
+/// so the external meter and chain layout keep their original bounds.
 pub(in crate::editor) fn membership_marker(
     theme: impl theme::ThemeSource,
     device: &Device,
@@ -226,11 +226,13 @@ pub(in crate::editor) fn membership_marker(
         div()
             .debug_selector(move || format!("device-nested-marker-{}", id.value()))
             .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .h(px(2.0))
-            .bg(rgb(color))
+            .inset_0()
+            .border_t(px(2.0))
+            .border_r(px(2.0))
+            .border_b(px(2.0))
+            .border_color(rgb(color))
+            .rounded_tr(px(hex_widgets::DEVICE_CORNER_RADIUS))
+            .rounded_br(px(hex_widgets::DEVICE_CORNER_RADIUS))
             .child(
                 div()
                     .debug_selector(move || {
