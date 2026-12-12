@@ -59,7 +59,26 @@ fn real_macro_and_modulator_slots_obey_horizontal_order_uniform_sizes_focus_and_
         .unwrap();
     assert_eq!(card.size.height, px(DEVICE_FRAME_HEIGHT));
 
-    // 2. Add 2 real macros via macro panel header `+` -> 2-high uniform squares, NOT duplicated in modulator slot grid.
+    // Empty squares are the add controls, including when both panels are open.
+    for panel in ["macro", "modulator"] {
+        let empty = visual
+            .debug_bounds(Box::leak(
+                format!("device-{panel}-slots-empty-slot").into_boxed_str(),
+            ))
+            .unwrap();
+        let add = visual
+            .debug_bounds(Box::leak(
+                format!("add-{panel}-{}", device.value()).into_boxed_str(),
+            ))
+            .unwrap();
+        assert_eq!(empty.size.width, empty.size.height);
+        assert!(empty.contains(&add.center()));
+        assert!(add.size.width >= empty.size.width - px(2.0));
+    }
+    let first_empty = visual
+        .debug_bounds("device-macro-slots-empty-slot")
+        .unwrap();
+    // Add two macros without duplicating them in the modulator grid.
     for count in 1..=2 {
         click_modulator_control(&mut visual, format!("add-macro-{}", device.value()), false);
         pump_until(&editor, cx, |view| bank(view).sources().len() == count);
@@ -86,6 +105,12 @@ fn real_macro_and_modulator_slots_obey_horizontal_order_uniform_sizes_focus_and_
         "2-high macro slot must be square"
     );
     assert_eq!(m1.size, m2.size, "macro slots share one uniform size");
+    assert_eq!(first_empty.origin, m1.origin);
+    let next = visual
+        .debug_bounds("device-macro-slots-empty-slot")
+        .unwrap();
+    assert!(next.left() > m1.right());
+    assert_eq!(next.size, m1.size);
     assert!(
         visual
             .debug_bounds("device-modulator-slots-empty-slot")
@@ -98,23 +123,24 @@ fn real_macro_and_modulator_slots_obey_horizontal_order_uniform_sizes_focus_and_
         Box::leak(format!("host-slot-action-macro-{}", macros[0].id.value()).into_boxed_str());
     let m1_armed: &'static str =
         Box::leak(format!("host-slot-armed-macro-{}", macros[0].id.value()).into_boxed_str());
-    let m1_bounds = visual
-        .debug_bounds(m1_action)
-        .expect("macro 1 interactive overlay");
-    visual.simulate_click(m1_bounds.center(), Modifiers::default());
+    let map = visual
+        .debug_bounds(Box::leak(
+            format!("host-slot-map-macro-{}", macros[0].id.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    assert!(map.center().y > m1.center().y && m1.contains(&map.center()));
+    visual.simulate_click(map.center(), Modifiers::default());
     visual.run_until_parked();
     assert!(
         visual.debug_bounds(m1_armed).is_some(),
         "clicked slot arms mod mode"
     );
-    assert!(
-        visual
-            .debug_bounds(Box::leak(
-                format!("macro-done-{}", device.value()).into_boxed_str()
-            ))
-            .is_some(),
-        "armed macro header exposes done action"
-    );
+    let done = visual
+        .debug_bounds(Box::leak(
+            format!("host-slot-done-macro-{}", macros[0].id.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    assert_eq!(map, done);
 
     // Raise macro 1 value to 50% via keyboard up (10 * 5%)? Do 4 steps (20%) to keep test fast!
     for step in 1..=4 {
@@ -160,8 +186,7 @@ fn real_macro_and_modulator_slots_obey_horizontal_order_uniform_sizes_focus_and_
     visual.run_until_parked();
 
     // Exit mod mode with Escape while focused on slot; verify actual effective-value feedback (+10% = 20% macro * +50% depth).
-    let m1_bounds = visual.debug_bounds(m1_action).unwrap();
-    visual.simulate_click(m1_bounds.center(), Modifiers::default()); // disarms & focuses
+    visual.simulate_click(done.center(), Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds(m1_armed).is_none());
     let eff_selector: &'static str = Box::leak(
@@ -178,6 +203,9 @@ fn real_macro_and_modulator_slots_obey_horizontal_order_uniform_sizes_focus_and_
     );
 
     // 4. Add 5 real LFOs -> verify 3-high at 3 LFOs and 2-column 4-high at 5 LFOs (never mixing sizes).
+    let empty_lfo = visual
+        .debug_bounds("device-modulator-slots-empty-slot")
+        .unwrap();
     let mut lfo_ids = Vec::new();
     for count in 1..=5 {
         add_modulator_from_menu(&mut visual, device, "lfo");
@@ -185,6 +213,18 @@ fn real_macro_and_modulator_slots_obey_horizontal_order_uniform_sizes_focus_and_
         visual.run_until_parked();
         let id = editor.read_with(cx, |view, _| bank(view).sources().last().unwrap().id);
         lfo_ids.push(id);
+        if count == 1 {
+            let first = visual
+                .debug_bounds(Box::leak(
+                    format!("host-slot-mod-{}", id.value()).into_boxed_str(),
+                ))
+                .unwrap();
+            assert_eq!(empty_lfo, first);
+            let next = visual
+                .debug_bounds("device-modulator-slots-empty-slot")
+                .unwrap();
+            assert!(next.top() > first.bottom());
+        }
         if count == 3 {
             let s1 = visual
                 .debug_bounds(Box::leak(

@@ -42,12 +42,21 @@ impl HostSlotGridLayout {
     /// Compute uniform square slot geometry for `slot_count` assigned slots
     /// inside an interior panel height of `available_height` pixels.
     pub fn compute(slot_count: usize, available_height: f32) -> Self {
+        Self::for_panel(slot_count, false, available_height)
+    }
+
+    fn for_panel(slot_count: usize, add_slot: bool, available_height: f32) -> Self {
+        // Only assigned sources determine density. A trailing add slot can
+        // start a new column without shrinking the existing previews.
         let rows = match slot_count {
             0..=2 => 2,
             3 => 3,
             _ => 4,
         };
-        let columns = slot_count.max(1).div_ceil(rows);
+        let columns = slot_count
+            .saturating_add(usize::from(add_slot))
+            .max(1)
+            .div_ceil(rows);
         let padding = HOST_PANEL_PADDING;
         let gap = HOST_PANEL_GAP;
         let header_height = HOST_PANEL_HEADER_HEIGHT;
@@ -130,7 +139,8 @@ pub struct HostSlotPanelConfig {
     pub title: SharedString,
     pub empty_label: SharedString,
     pub slots: Vec<HostSlotItem>,
-    pub header_action: Option<AnyElement>,
+    /// Trailing empty square while the host can add another source.
+    pub add_slot: Option<AnyElement>,
     pub detail: Option<AnyElement>,
     pub style: ControlStyle,
     pub available_height: f32,
@@ -148,7 +158,7 @@ impl HostSlotPanelConfig {
             title: title.into(),
             empty_label: empty_label.into(),
             slots: Vec::new(),
-            header_action: None,
+            add_slot: None,
             detail: None,
             style,
             available_height: DEVICE_HOST_PANEL_HEIGHT - 2.0 * DEVICE_FRAME_BORDER_WIDTH,
@@ -162,7 +172,11 @@ impl HostSlotPanelConfig {
 /// by `HostSlotGridLayout::compute`. Labels, previews/rings, and value readouts
 /// sit in non-overlapping vertical bands tuned to 2-high, 3-high, and 4-high sizes.
 pub fn host_slot_panel(config: HostSlotPanelConfig) -> Div {
-    let layout = HostSlotGridLayout::compute(config.slots.len(), config.available_height);
+    let layout = HostSlotGridLayout::for_panel(
+        config.slots.len(),
+        config.add_slot.is_some(),
+        config.available_height,
+    );
     let style = config.style;
     let panel_id = config.id;
     let has_detail = config.detail.is_some();
@@ -181,8 +195,7 @@ pub fn host_slot_panel(config: HostSlotPanelConfig) -> Div {
                 .text_color(rgb(style.muted))
                 .overflow_hidden()
                 .child(style.text_case.present(config.title.as_ref())),
-        )
-        .children(config.header_action);
+        );
 
     let mut grid = div()
         .debug_selector(move || format!("{panel_id}-grid"))
@@ -191,40 +204,45 @@ pub fn host_slot_panel(config: HostSlotPanelConfig) -> Div {
         .flex_shrink_0()
         .gap(px(layout.gap));
 
-    if config.slots.is_empty() {
-        grid = grid.child(
-            div().flex().flex_col().gap(px(layout.gap)).child(
-                div()
-                    .debug_selector(move || format!("{panel_id}-empty-slot"))
-                    .w(px(layout.slot_size))
-                    .h(px(layout.slot_size))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .p(px(3.0))
-                    .rounded(px(DEVICE_CORNER_RADIUS - 1.0))
-                    .border_1()
-                    .border_color(rgb(style.border))
-                    .bg(rgb(style.surface))
-                    .text_size(px(8.0))
-                    .text_color(rgb(style.muted))
-                    .overflow_hidden()
-                    .child(style.text_case.present(config.empty_label.as_ref())),
-            ),
-        );
-    } else {
-        let mut iter = config.slots.into_iter();
-        for _ in 0..layout.columns {
-            let mut column = div().flex().flex_col().flex_shrink_0().gap(px(layout.gap));
-            for _ in 0..layout.rows {
-                let Some(slot) = iter.next() else {
-                    break;
-                };
-                column = column.child(render_slot(slot, layout, style));
-            }
-            grid = grid.child(column);
+    let empty = config.add_slot.or_else(|| {
+        config.slots.is_empty().then(|| {
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(3.0))
+                .rounded(px(DEVICE_CORNER_RADIUS - 1.0))
+                .border_1()
+                .border_color(rgb(style.border))
+                .bg(rgb(style.surface))
+                .text_size(px(8.0))
+                .text_color(rgb(style.muted))
+                .overflow_hidden()
+                .child(style.text_case.present(config.empty_label.as_ref()))
+                .into_any_element()
+        })
+    });
+    let mut slots = config
+        .slots
+        .into_iter()
+        .map(|slot| render_slot(slot, layout, style))
+        .chain(empty.map(|content| {
+            div()
+                .debug_selector(move || format!("{panel_id}-empty-slot"))
+                .size(px(layout.slot_size))
+                .flex_shrink_0()
+                .child(content)
+        }));
+    for _ in 0..layout.columns {
+        let mut column = div().flex().flex_col().flex_shrink_0().gap(px(layout.gap));
+        for _ in 0..layout.rows {
+            let Some(slot) = slots.next() else {
+                break;
+            };
+            column = column.child(slot);
         }
+        grid = grid.child(column);
     }
 
     let slots_column = div()
@@ -279,11 +297,18 @@ fn render_slot(slot: HostSlotItem, layout: HostSlotGridLayout, style: ControlSty
     } else {
         style.border
     };
-    let label_size = if layout.rows >= 4 { 7.0 } else { 8.0 };
-    let value_size = if layout.rows >= 4 { 7.0 } else { 8.0 };
-    let label_height = if layout.rows >= 4 { 9.0 } else { 11.0 };
-    let value_height = if layout.rows >= 4 { 9.0 } else { 11.0 };
-    let graphic_size = (size - label_height - value_height - 8.0).clamp(12.0, 42.0);
+    let mapping = slot.interactive.is_some() && !slot.unsupported;
+    let compact = layout.rows >= 4;
+    let text_size = if compact { 7.0 } else { 8.0 };
+    let band_height = if compact && mapping {
+        7.0
+    } else if compact {
+        9.0
+    } else {
+        11.0
+    };
+    let footer_height = if mapping { band_height } else { 0.0 };
+    let graphic_size = (size - 2.0 * band_height - footer_height - 7.0).clamp(10.0, 42.0);
     let preview = slot.preview;
     let ring = if slot.unsupported {
         None
@@ -319,7 +344,8 @@ fn render_slot(slot: HostSlotItem, layout: HostSlotGridLayout, style: ControlSty
         .items_center()
         .justify_between()
         .px(px(2.0))
-        .py(px(2.0))
+        .pt(px(if mapping { 1.0 } else { 2.0 }))
+        .pb(px(if mapping { 4.0 } else { 2.0 }))
         .rounded(px(DEVICE_CORNER_RADIUS - 1.0))
         .border_1()
         .border_color(rgb(border_color))
@@ -332,12 +358,12 @@ fn render_slot(slot: HostSlotItem, layout: HostSlotGridLayout, style: ControlSty
         .child(
             div()
                 .w_full()
-                .h(px(label_height))
+                .h(px(band_height))
                 .flex()
                 .items_center()
                 .justify_center()
                 .overflow_hidden()
-                .text_size(px(label_size))
+                .text_size(px(text_size))
                 .text_color(rgb(if active { style.text } else { style.muted }))
                 .child(style.text_case.present(slot.label.as_ref())),
         )
@@ -345,15 +371,34 @@ fn render_slot(slot: HostSlotItem, layout: HostSlotGridLayout, style: ControlSty
         .child(
             div()
                 .w_full()
-                .h(px(value_height))
+                .h(px(band_height))
                 .flex()
                 .items_center()
                 .justify_center()
                 .overflow_hidden()
-                .text_size(px(value_size))
+                .text_size(px(text_size))
                 .text_color(rgb(if active { style.text } else { style.muted }))
                 .child(style.text_case.present(slot.value.as_ref())),
         );
+    if mapping {
+        let label = if slot.armed { "done" } else { "map" };
+        let id = slot.id.clone();
+        card = card.child(
+            div()
+                .debug_selector(move || format!("host-slot-{label}-{id}"))
+                .w_full()
+                .h(px(footer_height))
+                .line_height(px(footer_height))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(2.0))
+                .text_size(px(text_size))
+                .text_color(rgb(if slot.armed { style.rail } else { accent }))
+                .bg(rgb(if slot.armed { accent } else { style.rail }))
+                .child(style.text_case.present(label)),
+        );
+    }
     if slot.armed && !slot.unsupported {
         card = card.child(
             div()

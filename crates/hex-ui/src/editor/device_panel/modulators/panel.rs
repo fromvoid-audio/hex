@@ -99,7 +99,12 @@ pub(in crate::editor) fn panel_with_targets(
     if !has_target && !host_gain_available && bank.is_empty() {
         return None;
     }
-    let mut body = div().flex().flex_col().flex_shrink_0().gap(px(3.0));
+    let mut slot_cfg = hex_widgets::HostSlotPanelConfig::new(
+        "device-modulator-slots",
+        "modulators",
+        "no modulators",
+        theme::device_style(active_theme, theme::DeviceStyleRole::Control),
+    );
     if bank.sources().len() < hex_project::MAX_MODULATORS_PER_DEVICE
         && (hex_engine::device_available_modulation_outputs(device) > 0 || can_add_note_pressure)
     {
@@ -109,19 +114,15 @@ pub(in crate::editor) fn panel_with_targets(
             owner: view.device_panel.owner,
             device: id,
         };
-        let add_button = action(
-            active_theme,
-            format!("add-modulator-{}", id.value()),
-            theme::text("+ modulator"),
-        )
-        .on_click(
+        let add_button = add_slot(active_theme, format!("add-modulator-{}", id.value())).on_click(
             cx.listener(move |view, event: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
                 open_add_menu(view, target, is_effect, event.position(), window, cx);
             }),
         );
-        body = body.child(add_button);
+        slot_cfg.add_slot = Some(add_button.into_any_element());
     }
+    let mut body = div().flex().flex_col().flex_shrink_0().gap(px(3.0));
     if let Some(source) = selected
         && host_gain_available
         && !is_pressure_source(bank.sources(), source.source)
@@ -185,32 +186,6 @@ pub(in crate::editor) fn panel_with_targets(
         body = body.child(source_row(&row_ctx, view, cx, slot, source, kind));
         body = append_source_route_rows(&row_ctx, view, cx, body, view_data, source, kind);
     }
-    let mut slot_cfg = hex_widgets::HostSlotPanelConfig::new(
-        "device-modulator-slots",
-        "modulators",
-        "no modulators",
-        theme::device_style(active_theme, theme::DeviceStyleRole::Control),
-    );
-    let armed_modulator = selected.is_some_and(|output| {
-        bank.sources().iter().any(|source| {
-            source.id == output.source && !slot_source_kind(source).is_some_and(is_macro_kind)
-        })
-    });
-    if armed_modulator {
-        slot_cfg.header_action = Some(
-            action(
-                active_theme,
-                format!("modulator-done-{}", id.value()),
-                theme::text("done"),
-            )
-            .on_click(cx.listener(move |view, _, _, cx| {
-                cx.stop_propagation();
-                view.device_panel.mapping_source = None;
-                cx.notify();
-            }))
-            .into_any_element(),
-        );
-    }
     let mut modulator_index = 0usize;
     for source in bank.sources() {
         let Some(kind) = slot_source_kind(source) else {
@@ -265,18 +240,43 @@ pub(in crate::editor) fn panel_with_targets(
             interactive: Some(interactive),
         });
     }
-    slot_cfg.detail = Some(
-        div()
-            .id("device-modulator-scroll")
-            .debug_selector(|| "device-modulator-scroll".into())
-            .flex()
-            .flex_col()
-            .w(px(104.0))
-            .h_full()
-            .occlude()
-            .overflow_y_scroll()
-            .child(body)
-            .into_any_element(),
-    );
+    if !bank.sources().is_empty() {
+        slot_cfg.detail = Some(
+            div()
+                .id("device-modulator-scroll")
+                .debug_selector(|| "device-modulator-scroll".into())
+                .flex()
+                .flex_col()
+                .w(px(104.0))
+                .h_full()
+                .occlude()
+                .overflow_y_scroll()
+                .child(body)
+                .into_any_element(),
+        );
+    }
     Some(hex_widgets::host_slot_panel(slot_cfg).into_any_element())
+}
+
+fn add_slot(active_theme: theme::ActiveTheme, key: String) -> gpui::Stateful<gpui::Div> {
+    let style = theme::device_style(active_theme, theme::DeviceStyleRole::Control);
+    div()
+        .id(ElementId::Name(key.clone().into()))
+        .debug_selector(move || key.clone())
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(hex_widgets::DEVICE_CORNER_RADIUS - 1.0))
+        .border_1()
+        .border_color(rgb(style.muted))
+        .text_size(px(16.0))
+        .text_color(rgb(style.text))
+        .cursor_pointer()
+        .hover(move |slot| {
+            slot.bg(rgb(style.surface))
+                .border_color(rgb(style.focus_marker))
+        })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(theme::text("+"))
 }

@@ -367,7 +367,7 @@ fn modulation_panel_closes_the_add_menu_when_its_device_is_removed(cx: &mut Test
     click_modulator_control(
         &mut visual,
         format!("add-modulator-{}", device.value()),
-        true,
+        false,
     );
     assert!(visual.debug_bounds("context-menu-panel").is_some());
     assert!(editor.read_with(cx, |view, _| {
@@ -1074,7 +1074,11 @@ fn modulation_panel_edits_shared_source_effect_on_receiver_and_contributor(
     let mid_side_control =
         Box::leak(format!("device-{}-parameter-10-value", device.value()).into_boxed_str());
     assert!(visual.debug_bounds(mid_side_control).is_none());
-    click_modulator_control(&mut visual, format!("lfo-{}-map", slot.value()), true);
+    click(&mut visual, format!("host-slot-map-mod-{}", slot.value()));
+    // The source detail column appears with the first source.
+    let bounds = visual.debug_bounds(selector).unwrap();
+    let panel = visual.debug_bounds("device-modulator-panel").unwrap();
+    assert_eq!(bounds.size.width, compact.size.width + panel.size.width);
     let mut mapping_targets = 0;
     for parameter in 1..=10 {
         let key = Box::leak(format!("map-target-{}-{parameter}", device.value()).into_boxed_str());
@@ -1320,7 +1324,7 @@ fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base
     click_modulator_control(
         &mut visual,
         format!("add-modulator-{}", device.value()),
-        true,
+        false,
     );
     let menu_index = editor.read_with(cx, |view, _| {
         view.interaction

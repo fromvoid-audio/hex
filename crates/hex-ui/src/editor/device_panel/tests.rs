@@ -765,7 +765,7 @@ fn exercise_sampler_modulation_mapper(cx: &mut TestAppContext, host_output: bool
     click_modulator_control(
         &mut visual,
         format!("add-modulator-{}", device.value()),
-        true,
+        false,
     );
     assert!(editor.read_with(cx, |view, _| {
         let items = &view.interaction.context_menu.as_ref().unwrap().items;
@@ -963,7 +963,7 @@ fn exercise_vector_modulation_mapper(cx: &mut TestAppContext, kind: Option<&str>
     click_modulator_control(
         &mut visual,
         format!("add-modulator-{}", device.value()),
-        true,
+        false,
     );
     let index = editor.read_with(cx, |view, _| {
         let items = &view.interaction.context_menu.as_ref().unwrap().items;
@@ -1097,7 +1097,7 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
     click(
         &mut visual,
         format!("add-modulator-{}", device.value()),
-        true,
+        false,
     );
     assert_eq!(
         editor.read_with(cx, |view, _| {
@@ -1145,7 +1145,7 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
         click(
             &mut visual,
             format!("add-modulator-{}", device.value()),
-            true,
+            false,
         );
         let index = editor.read_with(cx, |view, _| {
             view.interaction
@@ -1181,7 +1181,7 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
         click(
             &mut visual,
             format!("add-modulator-{}", device.value()),
-            true,
+            false,
         );
         let kind = if pressure {
             "note pressure"
@@ -1373,7 +1373,7 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
         click(
             &mut visual,
             format!("add-modulator-{}", device.value()),
-            true,
+            false,
         );
         assert!(editor.read_with(cx, |view, _| {
             view.interaction
@@ -1607,7 +1607,7 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
 }
 
 fn add_modulator_from_menu(visual: &mut VisualTestContext, device: DeviceId, kind: &str) {
-    click_modulator_control(visual, format!("add-modulator-{}", device.value()), true);
+    click_modulator_control(visual, format!("add-modulator-{}", device.value()), false);
     let panel = visual
         .debug_bounds("context-menu-panel")
         .expect("modulator menu");
