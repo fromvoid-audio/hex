@@ -448,6 +448,57 @@ fn detail_track_clips<'a>(
     clips.get(first..end).unwrap_or_default()
 }
 
+/// Keep reads and paint masks on the same clip-relative boundaries. A tile is
+/// at most half a read, leaving room for neighboring columns on either side.
+/// At overview scales avoid subdividing an arbitrarily large project.
+pub(super) fn arrangement_tiles(
+    state: &super::ViewState,
+    clip: &hex_project::Clip,
+    visible: std::ops::Range<u64>,
+    viewport_frames: u64,
+) -> impl Iterator<Item = std::ops::Range<u64>> {
+    let max_tile = MAX_WAVEFORM_DETAIL_WINDOW_FRAMES as u64 / 2;
+    let tiled = clip.audio_edit().is_none()
+        && !clip.looping()
+        && !state.audio_clip_waveforms.contains_key(&clip.id())
+        && state
+            .waveforms
+            .get(&clip.asset())
+            .is_some_and(|w| w.bounded_samples(0..1, 1).is_none());
+    // Beyond eight tiles per viewport use one stable overview. A sliver
+    // entering the viewport must not switch to a previously cached close-up.
+    let step = if viewport_frames > max_tile * 8 {
+        clip.duration().max(1)
+    } else {
+        viewport_frames
+            .clamp(MIN_DETAIL_WINDOW_FRAMES / 2, max_tile)
+            .next_power_of_two()
+    };
+    let mut start = if tiled {
+        clip.start() + visible.start.saturating_sub(clip.start()) / step * step
+    } else {
+        visible.start
+    };
+    let end = if tiled {
+        clip.start().saturating_add(clip.duration())
+    } else {
+        visible.end
+    };
+    std::iter::from_fn(move || {
+        if start >= visible.end || start >= end {
+            return None;
+        }
+        let next = if tiled {
+            start.saturating_add(step).min(end)
+        } else {
+            end
+        };
+        let tile = start..next;
+        start = next;
+        Some(tile)
+    })
+}
+
 impl EditorView {
     /// Detail starts at the same partially visible row as the Arrangement list.
     /// The full window height bounds lookahead even before the resized list is measured.
@@ -459,6 +510,7 @@ impl EditorView {
     ) -> impl Iterator<Item = (&'a hex_project::Clip, std::ops::Range<u64>)> {
         let clip_index = self.timeline_caches.arrangement_clip_index.borrow();
         let current = clip_index.is_current(self.project_generation, state);
+        let viewport_frames = viewport.end.saturating_sub(viewport.start);
         let clip_viewport = viewport.clone();
         let list = &self.tracks.scroll.list;
         let top = list.logical_scroll_top();
@@ -488,6 +540,9 @@ impl EditorView {
                 let end = clip.start().checked_add(clip.duration())?;
                 let span = clip.start().max(viewport.start)..end.min(viewport.end);
                 (!span.is_empty()).then_some((clip, span))
+            })
+            .flat_map(move |(clip, span)| {
+                arrangement_tiles(state, clip, span, viewport_frames).map(move |tile| (clip, tile))
             })
     }
 
@@ -588,12 +643,24 @@ impl EditorView {
                             return None;
                         };
                         let (start, end) = if clip.audio_edit().is_none() {
-                            waveform_source::visible_clip_source_span(
+                            let (start, end) = waveform_source::visible_clip_source_span(
                                 clip,
                                 clip.start(),
                                 span,
                                 waveform.source_frames(),
-                            )?
+                            )?;
+                            // Require interpolation samples beyond internal seams even
+                            // when a cached window ends exactly on the tile boundary.
+                            let guard = if clip.looping() || end - start >= clip.duration() {
+                                0
+                            } else {
+                                (end - start) / 8
+                            };
+                            (
+                                start.saturating_sub(guard),
+                                end.saturating_add(guard)
+                                    .min(waveform.source_frames() as u64),
+                            )
                         } else {
                             super::waveform_frame::visible_source_span(
                                 &state.project,
@@ -1219,9 +1286,8 @@ mod tests {
 
         let temp = crate::test_temp::TestTempDir::new(name);
         let path = temp.join("kick.wav");
-        // Write a 32,768-frame 16-bit mono WAV that is silent in 0..512 and has a
-        // full-scale impulse at frame 1,000 (inside coarse bin 0 when summarized to 16 bins).
-        let frames = 32_768u32;
+        // One impulse in the first overview bin and another beyond a single read.
+        let frames = 524_288u32;
         {
             let data_bytes = frames * 2;
             let mut wav = Vec::with_capacity(44 + data_bytes as usize);
@@ -1238,7 +1304,11 @@ mod tests {
             wav.extend_from_slice(b"data");
             wav.extend_from_slice(&data_bytes.to_le_bytes());
             for i in 0..frames {
-                let sample: i16 = if i == 1_000 { 32_000 } else { 0 };
+                let sample: i16 = if matches!(i, 1_000 | 400_000) {
+                    32_000
+                } else {
+                    0
+                };
                 wav.extend_from_slice(&sample.to_le_bytes());
             }
             std::fs::write(&path, wav).unwrap();
@@ -1284,14 +1354,15 @@ mod tests {
             other => panic!("expected VerifiedFile binding, got {:?}", other.is_some()),
         };
 
-        // Coarse peak-only overview: 16 bins over 32,768 frames (2,048 frames/bin), so
+        // Coarse peak-only overview: 256 bins over 524,288 frames (2,048 frames/bin), so
         // bin 0 covers 0..2048 and carries the full-scale impulse from frame 1,000.
-        let mut bins = vec![[hex_media::waveform::Peak { min: 0.0, max: 0.0 }; 2]; 16];
+        let mut bins = vec![[hex_media::waveform::Peak { min: 0.0, max: 0.0 }; 2]; 256];
         bins[0] = [hex_media::waveform::Peak {
             min: 0.0,
             max: 0.98,
         }; 2];
-        let coarse_overview = Arc::new(Waveform::from_peaks(32_768, bins).unwrap());
+        bins[400_000 / 2048] = bins[0];
+        let coarse_overview = Arc::new(Waveform::from_peaks(frames as usize, bins).unwrap());
         let src = &imported.state;
         imported.state = Arc::new(hex_session::service::ViewState {
             canonical_audio_source: src.canonical_audio_source.clone(),
@@ -1319,6 +1390,59 @@ mod tests {
             clip,
             identity,
         }
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn panning_a_long_clip_keeps_loaded_samples_across_the_read_limit(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::editor::viewport::Viewport;
+        let VerifiedStreamingCoarseFixture {
+            _temp,
+            service,
+            replacement,
+            imported,
+            ..
+        } = verified_streaming_coarse_fixture("pan-long-clip", cx);
+        let window = cx.add_window(|window, cx| {
+            let mut view = EditorView::new(window, cx, service, Err("headless test".into()));
+            view.receive(replacement);
+            view.receive(imported);
+            view.mode = EditorMode::Arrangement;
+            view.viewport = Some(Viewport {
+                start: 280_000,
+                length: 300_000,
+            });
+            view
+        });
+        let editor = window.root(cx).unwrap();
+        let visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(800.0)));
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            // The same source frame must stay exact even before the next read completes.
+            for start in [280_000, 210_000] {
+                let (clip, span) = view
+                    .arrangement_detail_clip_spans(state, start..start + 300_000, 800.0)
+                    .find(|(_, span)| span.contains(&400_000))
+                    .unwrap();
+                let (waveform, mapping) = view
+                    .resolve_audio_waveform_source(state, clip, span.start, span.end)
+                    .unwrap();
+                let super::super::waveform_geometry::WaveformMapping::ClipDetail {
+                    window_start,
+                    ..
+                } = mapping
+                else {
+                    panic!("lost detail at pan {start}");
+                };
+                let local = (400_000 - window_start) as usize;
+                let sample = waveform.bounded_samples(local..local + 1, 1).unwrap()[0];
+                assert!(sample[0] > 0.95, "lost impulse at pan {start}");
+            }
+        });
     }
 
     #[cfg(feature = "ui-test-support")]

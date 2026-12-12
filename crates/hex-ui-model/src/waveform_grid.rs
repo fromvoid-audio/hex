@@ -56,7 +56,9 @@ impl WaveformGrid {
         let seconds_per_pixel =
             viewport.length as f64 / f64::from(sample_rate) / (f64::from(width) * f64::from(scale));
         let device_columns = waveform_column_count(width, scale);
-        if seconds_per_pixel < 0.001 {
+        let binned = seconds_per_pixel >= 0.001;
+        // Keep sub-sample spacing for the continuous sample trace.
+        if !binned && viewport.length < device_columns as u64 {
             return Some(Self {
                 start: viewport.start,
                 end,
@@ -79,7 +81,7 @@ impl WaveformGrid {
             left,
             width,
             columns: target_columns,
-            binned: true,
+            binned,
         };
         // A power-of-two frame step anchors bins to the timeline rather than
         // the moving viewport and keeps bin boundaries strictly nested across
@@ -87,7 +89,15 @@ impl WaveformGrid {
         // At the u64 boundary, keep the same coarse density and full coverage;
         // a span that cannot be padded uses the valid unpadded grid above.
         let raw_step = viewport.length.div_ceil(target_columns as u64).max(1);
-        if let Some(step) = raw_step.checked_next_power_of_two()
+        let step = if binned {
+            raw_step.checked_next_power_of_two()
+        } else {
+            // At fine zoom keep native density without letting a fractional pan
+            // shift the source frames grouped into each peak.
+            let native = viewport.length / target_columns as u64;
+            Some(native.max(viewport.length.div_ceil(max_binned as u64)))
+        };
+        if let Some(step) = step
             && let Ok(actual_columns) = usize::try_from(viewport.length.div_ceil(step))
             && let Some(padded_columns) = actual_columns.clamp(1, max_binned).checked_add(3)
             && let Some(span) = step.checked_mul(padded_columns as u64)
@@ -110,7 +120,7 @@ impl WaveformGrid {
                         left: padded_left,
                         width: padded_width,
                         columns: padded_columns,
-                        binned: true,
+                        binned,
                     };
                 }
             }
@@ -143,6 +153,23 @@ mod tests {
     }
 
     #[test]
+    fn fine_pan_keeps_the_same_frames_under_each_peak() {
+        let peak = 25_072;
+        let bin = |start| {
+            let view = Viewport {
+                start,
+                length: 41_300,
+            };
+            let grid = WaveformGrid::arrangement(view, 12.0, 1000.0, 2.0, 48_000).unwrap();
+            let span = grid.end - grid.start;
+            let columns = grid.columns as u64;
+            let column = ((peak - grid.start + 1) * columns).div_ceil(span) - 1;
+            grid.start + column * span / columns..grid.start + (column + 1) * span / columns
+        };
+        assert_eq!(bin(10_000), bin(10_007));
+    }
+
+    #[test]
     fn arranger_detail_preserves_close_zoom_and_anchors_coarse_bins() {
         for sample_rate in [8_000_u32, 44_100, 48_000, 192_000] {
             let close = Viewport {
@@ -150,8 +177,12 @@ mod tests {
                 length: u64::from(sample_rate) / 4,
             };
             let grid = WaveformGrid::arrangement(close, 12.0, 1000.0, 2.0, sample_rate).unwrap();
-            assert_eq!((grid.start, grid.end), (close.start, close.end().unwrap()));
-            assert_eq!((grid.left, grid.width, grid.columns), (12.0, 1000.0, 2000));
+            assert!(!grid.binned);
+            assert!(grid.start <= close.start && grid.end >= close.end().unwrap());
+            assert!(grid.width / grid.columns as f32 <= 0.501);
+            let x = grid.left
+                + (close.start - grid.start) as f32 * grid.width / (grid.end - grid.start) as f32;
+            assert!((x - 12.0).abs() < 0.001);
             let length = u64::from(sample_rate) * 120;
             let mut step = None;
             for start in [0, 17_123, length / 2] {

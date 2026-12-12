@@ -120,19 +120,54 @@ impl TrackLaneCanvas {
                             body_bottom - body_top,
                         ),
                     );
-                    if let Some((waveform_data, mapping)) = view.resolve_audio_waveform_source(
+                    let frame_x = |frame: u64| {
+                        bounds.left()
+                            + px(snap_px(
+                                (frame - self.viewport.start) as f64 / self.viewport.length as f64
+                                    * f64::from(lane_width),
+                                scale,
+                            ))
+                    };
+                    for tile in super::super::waveform_detail_cache::arrangement_tiles(
                         &self.snapshot,
                         audio_clip,
-                        clip.visible_start,
-                        clip.visible_end,
+                        clip.visible_start..clip.visible_end,
+                        self.viewport.length,
                     ) {
+                        let visible_start = tile.start.max(clip.visible_start);
+                        let visible_end = tile.end.min(clip.visible_end);
+                        // Mask only the shared seam. The grid and clip envelope remain
+                        // continuous, including the neighbor columns used for interpolation.
+                        let mut tile_bounds = body_bounds;
+                        if visible_end < clip.visible_end {
+                            tile_bounds.size.width = frame_x(visible_end) - body_bounds.left();
+                        }
+                        if visible_start > clip.visible_start {
+                            let left = frame_x(visible_start);
+                            tile_bounds.size.width = tile_bounds.right() - left;
+                            tile_bounds.origin.x = left;
+                        }
+                        let Some((waveform_data, mapping)) = view.resolve_audio_waveform_source(
+                            &self.snapshot,
+                            audio_clip,
+                            tile.start,
+                            tile.end,
+                        ) else {
+                            let label = if audio_clip.audio_edit().is_some() {
+                                "prepared waveform unavailable"
+                            } else {
+                                "missing media"
+                            };
+                            missing_labels.push((label, body_bounds));
+                            break;
+                        };
                         waveform::paint_timeline_waveform_cached(
                             waveform::TimelineWaveformPaint {
-                                bounds: body_bounds,
+                                bounds: tile_bounds,
                                 waveform: &waveform_data,
                                 mapping: &mapping,
-                                visible_start: clip.visible_start,
-                                visible_end: clip.visible_end,
+                                visible_start,
+                                visible_end,
                                 cache: &view.timeline_caches.waveform_geometry_cache,
                                 grid: waveform_grid,
                                 ink: clip.waveform_ink,
@@ -141,13 +176,6 @@ impl TrackLaneCanvas {
                             window,
                             active_theme,
                         );
-                    } else {
-                        let label = if audio_clip.audio_edit().is_some() {
-                            "prepared waveform unavailable"
-                        } else {
-                            "missing media"
-                        };
-                        missing_labels.push((label, body_bounds));
                     }
                     #[cfg(feature = "ui-test-support")]
                     window.record_debug_bounds("clip-waveform-body", body_bounds);
