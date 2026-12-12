@@ -3,10 +3,10 @@
 use super::super::{
     CancelDragOrStop, EditorView, ImportAudio, NewProject, NewStreamingProject,
     OpenAutomationRecovery, OpenProject, OpenRecentProject, OpenRelinkedProject,
-    OpenStreamingProject, QuantizeMidiNotes, RecoverKeptSession, RecoverPreviousSave,
-    RecoverSavedProject, RecoverUntitledProject, Redo, ResetDefaultTemplate, SaveAsDefaultTemplate,
-    SaveAsProject, SaveProject, SelectAllMidiNotes, Stop, ToggleMetronome, ToggleMidiDrawMode,
-    TogglePlay, Undo,
+    OpenStreamingProject, QuantizeArrangementClip, QuantizeMidiNotes, RecoverKeptSession,
+    RecoverPreviousSave, RecoverSavedProject, RecoverUntitledProject, Redo, ResetDefaultTemplate,
+    SaveAsDefaultTemplate, SaveAsProject, SaveProject, SelectAllMidiNotes, Stop, ToggleMetronome,
+    ToggleMidiDrawMode, TogglePlay, Undo,
 };
 use crate::diagnostics::ActionTraceContext as _;
 use gpui::{Context, prelude::*};
@@ -317,6 +317,14 @@ impl EditorView {
         .on_action(cx.trace(|view, _: &SelectAllMidiNotes, _, cx| {
             view.select_all_midi_notes();
             cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &QuantizeArrangementClip, window, cx| {
+            if view.focus.is_focused(window) && view.mode == super::super::EditorMode::Arrangement {
+                view.quantize_arrangement_clip();
+                cx.notify();
+            } else {
+                cx.propagate();
+            }
         }))
         .on_action(cx.trace(|view, _: &QuantizeMidiNotes, window, cx| {
             if view.midi_editor.focus.is_focused(window) {
