@@ -206,7 +206,9 @@ impl EditorView {
                         .child(folder_dialog),
                 );
         }
-        panel = panel.child(self.browser_tag_selector(cx));
+        panel = panel
+            .child(self.browser_tag_selector(cx))
+            .children(self.preset_name_row(cx));
         if section == BrowserSection::All {
             if self.browser.error_permission_denied {
                 panel = panel.child(self.browser_folder_permission_card(&path, cx));
@@ -416,6 +418,7 @@ impl EditorView {
                     );
                 }
             }
+            _ if row_count == 0 && self.browser.file_name.is_some() => {}
             _ if row_count == 0 => {
                 let empty = if self
                     .browser
@@ -494,7 +497,7 @@ impl EditorView {
                     && !self.browser_place_missing(place)
                     && self.device_panel.active_native_drag.is_some()
                 {
-                    Self::file_drop_target(files, place.clone(), cx)
+                    Self::file_drop_target(files, self.browser.directory.clone(), cx)
                 } else {
                     files
                 }

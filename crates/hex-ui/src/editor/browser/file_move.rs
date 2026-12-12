@@ -68,7 +68,7 @@ impl EditorView {
             style.bg(rgb(theme::color_in(cx, theme::PaletteRole::Hover)))
         })
         .on_drop(
-            cx.listener(move |view, drag: &drag::NativeDeviceDrag, _, cx| {
+            cx.listener(move |view, drag: &drag::NativeDeviceDrag, window, cx| {
                 let target = view.dragged_preset_target(drag);
                 view.clear_native_device_drag(drag);
                 if let Some(target) = target
@@ -77,7 +77,7 @@ impl EditorView {
                         &view.browser_visible_entries(cx),
                     )
                 {
-                    view.save_device_preset_in(target, &preset_target, cx);
+                    view.save_device_preset_in(target, &preset_target, window, cx);
                 }
                 cx.notify();
             }),
@@ -186,10 +186,14 @@ impl EditorView {
         directory: &Path,
         entries: &[hex_library::LibraryEntry],
     ) -> bool {
-        self.browser
-            .places
-            .iter()
-            .any(|place| place == directory && self.browser_place_visible(place))
+        (matches!(self.browser.section, BrowserSection::Place(_))
+            && directory == self.browser.directory
+            && !self.browser_place_unavailable())
+            || self
+                .browser
+                .places
+                .iter()
+                .any(|place| place == directory && self.browser_place_visible(place))
             || entries
                 .iter()
                 .any(|entry| entry.path == directory && entry.kind == EntryKind::Directory)

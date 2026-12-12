@@ -129,7 +129,7 @@ impl EditorView {
             }
             EditorContextAction::AddModulator(action) => action.perform(self),
             EditorContextAction::DevicePreset(target) => {
-                self.perform_device_preset_action(target, cx)
+                self.perform_device_preset_action(target, window, cx)
             }
             EditorContextAction::BounceTracks {
                 generation,

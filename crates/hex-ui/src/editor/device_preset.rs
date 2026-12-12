@@ -111,25 +111,6 @@ pub(super) fn card(
     ))
 }
 
-fn save_path(mut path: PathBuf) -> Result<PathBuf, &'static str> {
-    if !path
-        .as_os_str()
-        .to_string_lossy()
-        .ends_with(".hex-device-preset.json")
-    {
-        let mut name = path
-            .file_name()
-            .ok_or("device preset target needs a filename")?
-            .to_os_string();
-        name.push(".hex-device-preset.json");
-        path.set_file_name(name);
-    }
-    if path.as_os_str().len() > 4096 {
-        return Err("device preset path exceeds the 4096-byte limit");
-    }
-    Ok(path)
-}
-
 impl EditorView {
     fn preset_owner(&self, device: DeviceId, class: NativeDeviceClass) -> Option<Owner> {
         Target::capture(self, device, class).map(|target| target.owner)
@@ -155,9 +136,7 @@ impl EditorView {
             || !self.pending_requests.is_empty()
             || self.device_gesture_pending()
         {
-            self.error = Some(
-                "device edit is still applying · open the preset dialog again when finished".into(),
-            );
+            self.error = Some("device edit is still applying · try again when finished".into());
             return None;
         }
         let owner = self.preset_owner(device, class);
@@ -212,7 +191,12 @@ impl EditorView {
         cx.notify();
     }
 
-    pub(super) fn perform_device_preset_action(&mut self, intent: Intent, cx: &mut Context<Self>) {
+    pub(super) fn perform_device_preset_action(
+        &mut self,
+        intent: Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !current(self, &intent) {
             self.error =
                 Some("device preset target changed · retry from the current device".into());
@@ -223,14 +207,8 @@ impl EditorView {
         match intent.action {
             Action::Load => self.load_device_preset_dialog(owner, cx),
             Action::Save => {
-                let directory = self
-                    .state
-                    .as_ref()
-                    .and_then(|state| state.document_path.as_deref())
-                    .and_then(Path::parent)
-                    .unwrap_or(Path::new("."))
-                    .to_owned();
-                self.save_device_preset_in(owner, &directory, cx);
+                let directory = self.browser.directory.clone();
+                self.save_device_preset_in(owner, &directory, window, cx);
             }
             Action::SaveDefault => {
                 if let Some(owner) = self.device_preset_ready(owner.device, owner.class, cx) {
@@ -299,6 +277,7 @@ impl EditorView {
         &mut self,
         owner: Owner,
         directory: &Path,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(owner) = self.device_preset_ready(owner.device, owner.class, cx) else {
@@ -311,24 +290,8 @@ impl EditorView {
             .and_then(|catalog| catalog.iter().find(|entry| entry.type_id == owner.type_id))
             .map(|entry| entry.name.as_str())
             .unwrap_or("untitled");
-        let filename = format!("{}.hex-device-preset.json", name.replace(['/', ':'], "-"));
-        self.device_panel.preset_dialog_open = true;
-        let response = cx.prompt_for_new_path(directory, Some(&filename));
-        cx.spawn(async move |this, cx| {
-            let picked = response.await;
-            let _ = this.update(cx, |view, cx| {
-                view.device_panel.preset_dialog_open = false;
-                match picked {
-                    Ok(Ok(Some(path))) => view.choose_device_preset(owner, path, true, cx),
-                    Ok(Err(_)) => {
-                        view.error = Some("device preset dialog failed · try again".into())
-                    }
-                    _ => {}
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        let name = name.replace(['/', ':'], "-");
+        self.begin_preset_name(owner, directory, &name, window, cx);
     }
 
     fn load_device_preset_dialog(&mut self, owner: Owner, cx: &mut Context<Self>) {
@@ -342,7 +305,7 @@ impl EditorView {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("load device preset (.hex-device-preset.json)".into()),
+            prompt: Some("load device preset (.hexpreset or .hex-device-preset.json)".into()),
         });
         cx.spawn(async move |this, cx| {
             let picked = response.await;
@@ -378,17 +341,13 @@ impl EditorView {
                 && current.revision == owner.revision
                 && current.type_id == owner.type_id
         }) {
-            self.error = Some(
-                "device preset canceled · project changed; open the preset dialog again".into(),
-            );
+            self.error = Some("device preset canceled · project changed; try again".into());
             return;
         }
         if !super::device_panel::finalize_controls(self, cx) {
             return;
         }
-        let path = if save {
-            save_path(path)
-        } else if path.as_os_str().len() > 4096 {
+        let path = if path.as_os_str().len() > 4096 {
             Err("device preset path exceeds the 4096-byte limit")
         } else {
             Ok(path)

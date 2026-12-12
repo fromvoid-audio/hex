@@ -33,6 +33,7 @@ pub enum EntryKind {
     WaveAudio,
     Project,
     DevicePreset,
+    DevicePackage,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,7 +122,8 @@ impl ScanError {
 
 /// Enumerates one folder without recursing and returns directories, supported
 /// audio files (`.wav`, `.rf64`, `.bw64`, `.aif`, `.aiff`, `.aifc`, `.flac`),
-/// Hex projects (`.hex`), and device presets (`.hex-device-preset.json`).
+/// Hex projects (`.hex`), device packages (`.hexdevice`), and device presets
+/// (`.hexpreset` or legacy `.hex-device-preset.json`).
 ///
 /// Hidden entries are excluded. Enumeration stops after [`MAX_ENUMERATED_ENTRIES`];
 /// retained entries are sorted case-insensitively with directories first, then
@@ -161,9 +163,14 @@ pub fn scan_directory(directory: impl AsRef<Path>) -> Result<DirectoryListing, S
         } else if file_type.is_file() && is_project(extension) {
             EntryKind::Project
         } else if file_type.is_file()
-            && name
-                .as_encoded_bytes()
-                .ends_with(b".hex-device-preset.json")
+            && extension.is_some_and(|ext| ext.eq_ignore_ascii_case("hexdevice"))
+        {
+            EntryKind::DevicePackage
+        } else if file_type.is_file()
+            && (extension.is_some_and(|ext| ext.eq_ignore_ascii_case("hexpreset"))
+                || name
+                    .as_encoded_bytes()
+                    .ends_with(b".hex-device-preset.json"))
         {
             EntryKind::DevicePreset
         } else {
@@ -245,7 +252,10 @@ fn sort_first_entries(entries: &mut [LibraryEntry], limit: usize, with_path: boo
     }
     let rank = |kind| match kind {
         EntryKind::Directory => 0_u8,
-        EntryKind::WaveAudio | EntryKind::Project | EntryKind::DevicePreset => 1,
+        EntryKind::WaveAudio
+        | EntryKind::Project
+        | EntryKind::DevicePreset
+        | EntryKind::DevicePackage => 1,
     };
     let mut keys: Vec<_> = entries
         .iter()
@@ -356,6 +366,8 @@ mod tests {
         fixture.file("notes.txt");
         fixture.file("notes.json");
         fixture.file("warm.hex-device-preset.json");
+        fixture.file("wide.hexpreset");
+        fixture.file("zz.hexdevice");
         fixture.file("My Set.HEX");
         fixture.file(".hidden.wav");
 
@@ -372,12 +384,16 @@ mod tests {
                 "mixA.wav",
                 "mixB.WAV",
                 "My Set.HEX",
-                "warm.hex-device-preset.json"
+                "warm.hex-device-preset.json",
+                "wide.hexpreset",
+                "zz.hexdevice",
             ]
         );
         assert_eq!(listing.entries[0].kind, EntryKind::Directory);
         assert_eq!(listing.entries[2].kind, EntryKind::WaveAudio);
         assert_eq!(listing.entries[5].kind, EntryKind::DevicePreset);
+        assert_eq!(listing.entries[6].kind, EntryKind::DevicePreset);
+        assert_eq!(listing.entries[7].kind, EntryKind::DevicePackage);
         assert_eq!(listing.entries[3].path, fixture.0.join("mixB.WAV"));
     }
 
