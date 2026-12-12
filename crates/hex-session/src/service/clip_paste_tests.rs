@@ -677,7 +677,7 @@ fn clip_paste_in_place_plays_missed_midi_attack_only_on_the_paste_pass() {
 }
 
 fn check_midi_paste(lateness: u64, epoch: u64, state: hex_lattice_contract::NativeDeviceState) {
-    use hex_engine::playback::{BrowserAuditionTiming, PlaybackCommand};
+    use hex_engine::playback::{BrowserAuditionTiming, PlaybackAction, PlaybackCommand};
     let (service, latest) = paste_service();
     let added = run(
         &service,
@@ -725,8 +725,11 @@ fn check_midi_paste(lateness: u64, epoch: u64, state: hex_lattice_contract::Nati
     run(&service, Request::CopyClips(vec![clip]));
     let mut previous = latest.lock().unwrap().take().unwrap();
     let target = 96_000;
-    previous.apply(PlaybackCommand::Seek(target + lateness - 64));
-    previous.apply(PlaybackCommand::Play);
+    previous
+        .try_apply_action(PlaybackAction::Transport(PlaybackCommand::PlayFrom(
+            target + lateness - 64,
+        )))
+        .unwrap();
     previous.render(&mut [[0.0; 2]; 64]).unwrap();
     run(
         &service,
@@ -755,8 +758,10 @@ fn check_midi_paste(lateness: u64, epoch: u64, state: hex_lattice_contract::Nati
     } else {
         target + lateness
     };
-    next.apply(PlaybackCommand::Seek(reference_start));
-    next.apply(PlaybackCommand::Play);
+    next.try_apply_action(PlaybackAction::Transport(PlaybackCommand::PlayFrom(
+        reference_start,
+    )))
+    .unwrap();
     let mut reference = vec![[0.0; 2]; heard.len()];
     for block in reference.chunks_mut(128) {
         next.render(block).unwrap();
@@ -764,6 +769,10 @@ fn check_midi_paste(lateness: u64, epoch: u64, state: hex_lattice_contract::Nati
     if epoch == 1 {
         assert!(reference[..512].iter().any(|f| f[0].abs() > 0.001));
         assert!(reference[6_000..6_512].iter().any(|f| f[0].abs() > 0.001));
+        assert!(
+            heard[..512].iter().any(|f| f[0].abs() > 0.001),
+            "missed chord during paste"
+        );
     }
     let error = reference
         .iter()

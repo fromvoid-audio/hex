@@ -134,6 +134,12 @@ impl SessionPlayback {
                 .iter_mut()
                 .find(|route| route.id == midi.track)
         {
+            // The handoff suppresses pre-cut occurrences, including mutable
+            // release tails. This newly created clip had no previous owner.
+            // Its translated onsets must be admitted exactly once.
+            self.route_state
+                .suppressions
+                .retain(|entry| entry.clip != clip);
             route.midi_paste = Some(crate::track::MidiPaste {
                 clip,
                 delay: self.clocks.arrangement_frame - midi.start,
