@@ -5,9 +5,7 @@ fn selector(value: String) -> &'static str {
 }
 
 #[gpui::test]
-fn native_choice_popup_keys_own_input_before_editor_transport_and_launch_actions(
-    cx: &mut TestAppContext,
-) {
+fn native_choice_popup_reserves_space_for_transport_and_enter_for_choices(cx: &mut TestAppContext) {
     cx.update(crate::editor::bind_editor_keys);
     let (service, state, track, device) = operator_navigation_tests::operator_fixture();
     assert_eq!(
@@ -44,22 +42,32 @@ fn native_choice_popup_keys_own_input_before_editor_transport_and_launch_actions
         );
         assert!(view.pending_requests.is_empty());
     });
-    for key in ["enter", "space"] {
-        visual.simulate_keystrokes(key);
-        visual.run_until_parked();
-        assert!(
-            visual.debug_bounds(popup_id).is_some(),
-            "{key} opens the focused choice"
-        );
-        editor.read_with(cx, |view, _| {
-            assert_eq!(
-                view.worker_requests_pending, 0,
-                "{key} does not launch or play"
-            )
-        });
-        visual.simulate_keystrokes("escape");
-        visual.run_until_parked();
-    }
+    editor.update(cx, |view, _| view.test_probes.last_transport_command = None);
+    visual.simulate_keystrokes("space");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(popup_id).is_none());
+    editor.update(cx, |view, _| {
+        assert!(view.test_probes.last_transport_command.take().is_some());
+        assert_eq!(view.state.as_ref().unwrap().revision, revision);
+    });
+    visual.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("space").unwrap(),
+        is_held: true,
+    });
+    editor.read_with(cx, |view, _| {
+        assert!(view.test_probes.last_transport_command.is_none())
+    });
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(popup_id).is_some());
+    visual.simulate_keystrokes("space");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(popup_id).is_some());
+    editor.read_with(cx, |view, _| {
+        assert!(view.test_probes.last_transport_command.is_some())
+    });
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
     visual.simulate_keystrokes("enter");
     visual.simulate_keystrokes("up");
     visual.run_until_parked();

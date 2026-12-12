@@ -31,7 +31,6 @@ gpui::actions!(
 pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         gpui::KeyBinding::new("enter", ActivatePluginProposal, Some("hex_plugin_proposal")),
-        gpui::KeyBinding::new("space", ActivatePluginProposal, Some("hex_plugin_proposal")),
         gpui::KeyBinding::new(
             "escape",
             CancelDeviceConfirmation,

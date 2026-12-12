@@ -24,9 +24,7 @@ pub(in crate::editor) use naming::{cancel_name, name_overlay};
 pub(in crate::editor) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         gpui::KeyBinding::new("enter", OpenSourceManager, Some("hex_source_manager")),
-        gpui::KeyBinding::new("space", OpenSourceManager, Some("hex_source_manager")),
         gpui::KeyBinding::new("enter", CloseSourceView, Some("hex_source_view_close")),
-        gpui::KeyBinding::new("space", CloseSourceView, Some("hex_source_view_close")),
         gpui::KeyBinding::new("enter", CommitSourceName, Some("hex_source_name")),
         gpui::KeyBinding::new("escape", CancelSourceName, Some("hex_source_name")),
     ]);

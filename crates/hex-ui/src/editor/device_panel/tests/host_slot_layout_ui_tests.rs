@@ -157,6 +157,14 @@ fn real_macro_and_modulator_slots_obey_horizontal_order_uniform_sizes_focus_and_
         .unwrap();
     assert_eq!(map, done);
 
+    editor.update(cx, |view, _| view.test_probes.last_transport_command = None);
+    visual.simulate_keystrokes("space");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(m1_armed).is_some());
+    editor.read_with(cx, |view, _| {
+        assert!(view.test_probes.last_transport_command.is_some())
+    });
+
     // Raise macro 1 value to 50% via keyboard up (10 * 5%)? Do 4 steps (20%) to keep test fast!
     for step in 1..=4 {
         visual.simulate_keystrokes("up");

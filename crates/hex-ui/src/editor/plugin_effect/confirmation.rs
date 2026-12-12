@@ -288,7 +288,7 @@ impl EditorView {
                                 cx.notify();
                                 cx.stop_propagation();
                             }
-                            "enter" | "space" if plain => {
+                            "enter" if plain => {
                                 cx.stop_propagation();
                                 if key_proceed_focus.is_focused(window) {
                                     view.answer_device_confirmation(submission, true, window, cx);

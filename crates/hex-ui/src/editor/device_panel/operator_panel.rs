@@ -90,12 +90,9 @@ gpui::actions!(
 pub(in crate::editor) fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
         gpui::KeyBinding::new("enter", ToggleOptions, Some("hex_operator_options")),
-        gpui::KeyBinding::new("space", ActivateSection, Some("hex_operator_waveform")),
-        gpui::KeyBinding::new("space", ToggleOptions, Some("hex_operator_options")),
         gpui::KeyBinding::new("enter", ActivateSection, Some("hex_operator_section")),
         gpui::KeyBinding::new("enter", ActivatePower, Some("hex_operator_power")),
         gpui::KeyBinding::new("enter", ActivateRouting, Some("hex_operator_routing")),
-        gpui::KeyBinding::new("space", ActivateRouting, Some("hex_operator_routing")),
         gpui::KeyBinding::new("alt-enter", RoutingSettings, Some("hex_operator_routing")),
         gpui::KeyBinding::new("escape", CloseRouting, Some("hex_operator_routing_open")),
         gpui::KeyBinding::new("down", NextRouting, Some("hex_operator_routing_open")),
