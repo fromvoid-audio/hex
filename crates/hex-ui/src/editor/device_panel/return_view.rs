@@ -150,13 +150,8 @@ pub(super) fn render(
         view.device_panel.message = None;
     }
 
-    if view.device_panel.effect_catalog.is_none() {
-        view.device_panel.effect_catalog = Some(
-            hex_engine::native_device_catalog_for_class(NativeDeviceClass::Effect).map_err(
-                |error| hex_session::service::text::lowercase_outside_verbatim(&error.to_string()),
-            ),
-        );
-    }
+    let _ = view.device_panel.device_catalog(NativeDeviceClass::Effect);
+
     let mut root = div()
         .id("device-panel")
         .debug_selector(|| "device-panel".into())

@@ -385,6 +385,7 @@ press `tab` to switch to **console view**, which presents one scene/clip grid ce
 - the lower clip editor follows the launched cell's live playhead position and loop wrap while that cell owns its track.
 - **current scope**: arrangement view is currently the primary deep-editing surface; some directed-clip transfers (such as reversed midi clips) and live audio recording remain arrangement-only.
 
+- each mixer strip lists devices in chain order below the peak readout. scroll over the list to see more devices, or hover over a slot to read its full name. dimmed slots indicate bypassed devices.
 - scroll or pan horizontally to reach offscreen console tracks. drag a column edge to resize the track column.
 
 # audio clips, events, warping and pitch

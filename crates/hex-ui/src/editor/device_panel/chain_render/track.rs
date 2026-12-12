@@ -1,6 +1,33 @@
 //! Track device chain panel rendering.
 use super::*;
 
+/// Include shared-source effects immediately after their instrument, before
+/// applying any panel-specific folding or output-section visibility.
+pub(in crate::editor) fn track_chain<'a>(
+    project: &'a hex_project::Project,
+    track: &'a hex_project::Track,
+) -> impl Iterator<Item = hex_project::TrackDeviceRef<'a>> {
+    let source_effects = source_effects(project, track);
+    track.ordered_device_chain().flat_map(move |node| {
+        let suffix = if matches!(node, hex_project::TrackDeviceRef::Instrument(_)) {
+            source_effects
+        } else {
+            &[]
+        };
+        std::iter::once(node).chain(suffix.iter().map(hex_project::TrackDeviceRef::Effect))
+    })
+}
+
+fn source_effects<'a>(
+    project: &'a hex_project::Project,
+    track: &hex_project::Track,
+) -> &'a [hex_project::Device] {
+    track
+        .source_id()
+        .and_then(|source| project.native_source(source))
+        .map_or(&[][..], hex_project::NativeSource::post_instrument_effects)
+}
+
 pub(in crate::editor) fn render_track(
     view: &mut EditorView,
     hovered_meter: &mut Option<DeviceId>,
@@ -13,24 +40,12 @@ pub(in crate::editor) fn render_track(
     let Some(track) = state.project.track(track_id) else {
         return empty_panel(active_theme, "selected track is no longer available");
     };
-    let source_effects = track
-        .source_id()
-        .and_then(|source| state.project.native_source(source))
-        .map_or(&[][..], hex_project::NativeSource::post_instrument_effects);
+    let source_effects = source_effects(&state.project, track);
     let is_source_effect = |id| source_effects.iter().any(|effect| effect.id() == id);
     let out_devices = track.out_devices();
     let out_ids: Option<HashSet<DeviceId>> = (!out_devices.is_empty())
         .then(|| out_devices.iter().map(hex_project::Device::id).collect());
-    let all_nodes: Vec<_> = track
-        .ordered_device_chain()
-        .flat_map(|node| {
-            let suffix = if matches!(node, hex_project::TrackDeviceRef::Instrument(_)) {
-                source_effects
-            } else {
-                &[]
-            };
-            std::iter::once(node).chain(suffix.iter().map(hex_project::TrackDeviceRef::Effect))
-        })
+    let all_nodes: Vec<_> = track_chain(&state.project, track)
         .filter(|node| {
             let id = match node {
                 hex_project::TrackDeviceRef::MidiProcessor(device)
@@ -277,27 +292,13 @@ pub(in crate::editor) fn render_track(
 
     parameter_rows::reconcile(view, cx);
 
-    if view.device_panel.midi_processor_catalog.is_none() {
-        view.device_panel.midi_processor_catalog = Some(
-            hex_engine::native_device_catalog_for_class(NativeDeviceClass::MidiProcessor).map_err(
-                |error| hex_session::service::text::lowercase_outside_verbatim(&error.to_string()),
-            ),
-        );
-    }
-    if view.device_panel.effect_catalog.is_none() {
-        view.device_panel.effect_catalog = Some(
-            hex_engine::native_device_catalog_for_class(NativeDeviceClass::Effect).map_err(
-                |error| hex_session::service::text::lowercase_outside_verbatim(&error.to_string()),
-            ),
-        );
-    }
-    if view.device_panel.instrument_catalog.is_none() {
-        view.device_panel.instrument_catalog = Some(
-            hex_engine::native_device_catalog_for_class(NativeDeviceClass::Instrument).map_err(
-                |error| hex_session::service::text::lowercase_outside_verbatim(&error.to_string()),
-            ),
-        );
-    }
+    let _ = view
+        .device_panel
+        .device_catalog(NativeDeviceClass::MidiProcessor);
+    let _ = view.device_panel.device_catalog(NativeDeviceClass::Effect);
+    let _ = view
+        .device_panel
+        .device_catalog(NativeDeviceClass::Instrument);
 
     let mut root = div()
         .id("device-panel")

@@ -193,6 +193,26 @@ pub(in crate::editor) struct DevicePanelState {
 }
 
 impl DevicePanelState {
+    /// Share the picker catalog with compact chain labels without decoding
+    /// parameter state for every visible mixer strip.
+    pub(in crate::editor) fn device_catalog(
+        &mut self,
+        class: NativeDeviceClass,
+    ) -> Result<&[hex_engine::NativeDeviceCatalogEntry], &String> {
+        let catalog = match class {
+            NativeDeviceClass::MidiProcessor => &mut self.midi_processor_catalog,
+            NativeDeviceClass::Instrument => &mut self.instrument_catalog,
+            NativeDeviceClass::Effect => &mut self.effect_catalog,
+        };
+        catalog
+            .get_or_insert_with(|| {
+                hex_engine::native_device_catalog_for_class(class).map_err(|error| {
+                    hex_session::service::text::lowercase_outside_verbatim(&error.to_string())
+                })
+            })
+            .as_deref()
+    }
+
     pub(in crate::editor) fn set_eq_hover_modifiers(
         &self,
         modifiers: gpui::Modifiers,
