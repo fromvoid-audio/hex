@@ -181,14 +181,16 @@ impl PreparedPressureRoute {
         }
         let position = match normalized_before_clamp {
             Some(value) => value,
-            None => {
-                let normalized = self
-                    .semantics
-                    .normalization
-                    .normalize_validated(self.descriptor, base)?;
-                self.gain_scale
-                    .map_or(f64::from(normalized), |scale| scale.position(normalized))
-            }
+            None => match (self.gain_scale, base) {
+                (Some(scale), ParameterValue::Float(amplitude)) => {
+                    scale.position(f64::from(amplitude))
+                }
+                _ => f64::from(
+                    self.semantics
+                        .normalization
+                        .normalize_validated(self.descriptor, base)?,
+                ),
+            },
         };
         let position = (position + contribution).clamp(0.0, 1.0);
         let normalized = self

@@ -37,8 +37,7 @@ impl GainScale {
         })
     }
 
-    pub(super) fn position(self, normalized: f32) -> f64 {
-        let amplitude = f64::from(normalized) * self.max;
+    pub(super) fn position(self, amplitude: f64) -> f64 {
         if amplitude <= FLOOR {
             FLOOR_TRAVEL * amplitude / FLOOR
         } else if amplitude <= SPLIT {
@@ -66,7 +65,7 @@ impl Target {
     pub(super) fn position(&self, base: f32) -> f64 {
         match self.gain_scale {
             Some(_) if base == self.normalized_base => self.base_position,
-            Some(scale) => scale.position(base),
+            Some(scale) => scale.position(f64::from(base) * scale.max),
             None => f64::from(base),
         }
     }

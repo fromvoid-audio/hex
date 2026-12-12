@@ -99,9 +99,12 @@ impl PreparedModulation {
             prepared_targets.push(Target {
                 authored: target,
                 normalized_base,
-                base_position: gain_scale.map_or(f64::from(normalized_base), |scale| {
-                    scale.position(normalized_base)
-                }),
+                base_position: match (gain_scale, target.base) {
+                    (Some(scale), ParameterValue::Float(amplitude)) => {
+                        scale.position(f64::from(amplitude))
+                    }
+                    _ => f64::from(normalized_base),
+                },
                 gain_scale,
                 mapping,
                 route_start: 0,
