@@ -80,7 +80,10 @@ pub fn device_frame_style(theme: impl ThemeSource, selected: bool) -> DeviceFram
     let theme = theme.active_theme();
     let mut style = device_style(theme, DeviceStyleRole::Layout);
     style.border = theme.color(PaletteRole::Border);
-    style.with_device_selection(selected)
+    let primary = theme.color(PaletteRole::Primary);
+    style
+        .with_device_selection(selected)
+        .with_modulator_accent(primary, readable_text(primary, style.text))
 }
 
 /// Stable musical identities a/b/c/d, shared by badges and routing diagrams.

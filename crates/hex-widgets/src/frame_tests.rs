@@ -781,7 +781,7 @@ struct HorizontalSlotFixture {
 impl Render for HorizontalSlotFixture {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let palette = [0x4c9aff, 0x36b37e, 0xffab00, 0xff5630, 0x8777d9, 0x00b8d9];
-        let mut macro_cfg = crate::HostSlotPanelConfig::new("macros", "macros", "no macros", STYLE);
+        let mut macro_cfg = crate::HostSlotPanelConfig::new("macros", "no macros", STYLE);
         for index in 0..self.macro_count {
             let norm = ((index + 1) as f32 / (self.macro_count.max(1) + 1) as f32).clamp(0.0, 1.0);
             macro_cfg.slots.push(crate::HostSlotItem {
@@ -801,8 +801,7 @@ impl Render for HorizontalSlotFixture {
                 interactive: Some(div().size_full().into_any_element()),
             });
         }
-        let mut mod_cfg =
-            crate::HostSlotPanelConfig::new("mods", "modulators", "no modulators", STYLE);
+        let mut mod_cfg = crate::HostSlotPanelConfig::new("mods", "no modulators", STYLE);
         for index in 0..self.modulator_count {
             mod_cfg.slots.push(crate::HostSlotItem {
                 id: format!("mod-{}", index + 1).into(),

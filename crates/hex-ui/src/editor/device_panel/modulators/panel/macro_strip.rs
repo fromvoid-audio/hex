@@ -53,24 +53,9 @@ pub(super) fn macro_panel_with_targets(
     }
     let mut cfg = hex_widgets::HostSlotPanelConfig::new(
         "device-macro-slots",
-        "macros",
         "no macros",
         theme::device_style(active_theme, theme::DeviceStyleRole::Control),
     );
-    let can_add_macro = (has_target || host_gain_available || !bank.is_empty())
-        && bank.sources().len() < hex_project::MAX_MODULATORS_PER_DEVICE
-        && hex_engine::device_available_modulation_outputs(device) > 0;
-    if can_add_macro {
-        cfg.add_slot = Some(
-            super::add_slot(active_theme, format!("add-macro-{}", id.value()))
-                .on_click(cx.listener(move |view, _, _, cx| {
-                    cx.stop_propagation();
-                    submit(view, generation, revision, id, Edit::Add(SourceKind::Macro));
-                    cx.notify();
-                }))
-                .into_any_element(),
-        );
-    }
     let mut macro_index = 0usize;
     for source in bank.sources() {
         let Some(kind) = slot_source_kind(source) else {
@@ -119,6 +104,20 @@ pub(super) fn macro_panel_with_targets(
             preview,
             modulation_ring: ring,
             interactive: Some(interactive),
+        });
+    }
+    let can_add_macro = (has_target || host_gain_available || !bank.is_empty())
+        && bank.sources().len() < hex_project::MAX_MODULATORS_PER_DEVICE
+        && hex_engine::device_available_modulation_outputs(device) > 0;
+    if can_add_macro {
+        cfg.set_add_slots(|index| {
+            super::add_slot(active_theme, format!("add-macro-{}", id.value()), index)
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    cx.stop_propagation();
+                    submit(view, generation, revision, id, Edit::Add(SourceKind::Macro));
+                    cx.notify();
+                }))
+                .into_any_element()
         });
     }
     Some(hex_widgets::host_slot_panel(cfg).into_any_element())

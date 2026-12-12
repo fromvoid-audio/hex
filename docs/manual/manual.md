@@ -630,7 +630,9 @@ click the a/b control to switch slots, or right-click it to copy the active slot
 
 ## what works today
 
-eligible device cards expose a **`+ modulator`** strip and shared macro bar supporting up to **32 modulators** and **256 modulation routes per device** (including acyclic modulator-to-modulator routing, host input/output gain modulation, click-to-arm mapping overlays, and drag-depth adjustment).
+use the **dial** button for macros and the **wave** button for modulators. each open strip has a thin left border in its button’s color. click either empty `+` slot to add a macro or choose a modulator. once a source is in place, use the remaining `+` to add another.
+
+eligible devices support up to **32 modulators** and **256 modulation routes per device** (including acyclic modulator-to-modulator routing, host input/output gain modulation, click-to-arm mapping overlays, and drag-depth adjustment).
 
 hex ships **16 built-in modulators**:
 

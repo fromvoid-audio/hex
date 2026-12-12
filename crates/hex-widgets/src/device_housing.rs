@@ -18,7 +18,6 @@ pub const DEVICE_HOST_PANEL_HEIGHT: f32 = 200.0;
 pub const DEVICE_NESTED_SLOT_WIDTH: f32 = 16.0;
 const HOST_PANEL_PADDING: f32 = 4.0;
 const HOST_PANEL_GAP: f32 = 3.0;
-const HOST_PANEL_HEADER_HEIGHT: f32 = 16.0;
 const HOST_SLOT_MIN_SIZE: f32 = 24.0;
 
 /// Uniform square slot grid geometry for a macro or modulator host panel.
@@ -34,7 +33,6 @@ pub struct HostSlotGridLayout {
     pub slot_size: f32,
     pub gap: f32,
     pub padding: f32,
-    pub header_height: f32,
     pub panel_width: f32,
 }
 
@@ -42,10 +40,10 @@ impl HostSlotGridLayout {
     /// Compute uniform square slot geometry for `slot_count` assigned slots
     /// inside an interior panel height of `available_height` pixels.
     pub fn compute(slot_count: usize, available_height: f32) -> Self {
-        Self::for_panel(slot_count, false, available_height)
+        Self::for_panel(slot_count, 0, available_height)
     }
 
-    fn for_panel(slot_count: usize, add_slot: bool, available_height: f32) -> Self {
+    fn for_panel(slot_count: usize, add_slots: usize, available_height: f32) -> Self {
         // Only assigned sources determine density. A trailing add slot can
         // start a new column without shrinking the existing previews.
         let rows = match slot_count {
@@ -53,19 +51,15 @@ impl HostSlotGridLayout {
             3 => 3,
             _ => 4,
         };
-        let columns = slot_count
-            .saturating_add(usize::from(add_slot))
-            .max(1)
-            .div_ceil(rows);
+        let columns = slot_count.saturating_add(add_slots).max(1).div_ceil(rows);
         let padding = HOST_PANEL_PADDING;
         let gap = HOST_PANEL_GAP;
-        let header_height = HOST_PANEL_HEADER_HEIGHT;
         let safe_height = if available_height.is_finite() {
             available_height.max(64.0)
         } else {
             DEVICE_HOST_PANEL_HEIGHT - 2.0 * DEVICE_FRAME_BORDER_WIDTH
         };
-        let grid_height = (safe_height - 2.0 * padding - header_height - gap).max(32.0);
+        let grid_height = (safe_height - 2.0 * padding).max(32.0);
         let slot_size = ((grid_height - gap * rows.saturating_sub(1) as f32) / rows as f32)
             .floor()
             .max(HOST_SLOT_MIN_SIZE);
@@ -77,7 +71,6 @@ impl HostSlotGridLayout {
             slot_size,
             gap,
             padding,
-            header_height,
             panel_width,
         }
     }
@@ -136,11 +129,9 @@ pub struct HostSlotItem {
 /// Configuration for a uniform horizontal macro or modulator slot panel.
 pub struct HostSlotPanelConfig {
     pub id: &'static str,
-    pub title: SharedString,
     pub empty_label: SharedString,
     pub slots: Vec<HostSlotItem>,
-    /// Trailing empty square while the host can add another source.
-    pub add_slot: Option<AnyElement>,
+    add_slots: Vec<AnyElement>,
     pub detail: Option<AnyElement>,
     pub style: ControlStyle,
     pub available_height: f32,
@@ -149,20 +140,25 @@ pub struct HostSlotPanelConfig {
 impl HostSlotPanelConfig {
     pub fn new(
         id: &'static str,
-        title: impl Into<SharedString>,
         empty_label: impl Into<SharedString>,
         style: ControlStyle,
     ) -> Self {
         Self {
             id,
-            title: title.into(),
             empty_label: empty_label.into(),
             slots: Vec::new(),
-            add_slot: None,
+            add_slots: Vec::new(),
             detail: None,
             style,
             available_height: DEVICE_HOST_PANEL_HEIGHT - 2.0 * DEVICE_FRAME_BORDER_WIDTH,
         }
+    }
+
+    /// Call after populating the panel. Fill both rows when empty, then keep
+    /// one trailing add control without changing the assigned slots' density.
+    pub fn set_add_slots(&mut self, make_slot: impl FnMut(usize) -> AnyElement) {
+        let count = if self.slots.is_empty() { 2 } else { 1 };
+        self.add_slots = (0..count).map(make_slot).collect();
     }
 }
 
@@ -174,29 +170,11 @@ impl HostSlotPanelConfig {
 pub fn host_slot_panel(config: HostSlotPanelConfig) -> Div {
     let layout = HostSlotGridLayout::for_panel(
         config.slots.len(),
-        config.add_slot.is_some(),
+        config.add_slots.len(),
         config.available_height,
     );
     let style = config.style;
     let panel_id = config.id;
-    let has_detail = config.detail.is_some();
-
-    let header = div()
-        .h(px(layout.header_height))
-        .w_full()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_between()
-        .gap(px(3.0))
-        .child(
-            div()
-                .text_size(px(8.0))
-                .text_color(rgb(style.muted))
-                .overflow_hidden()
-                .child(style.text_case.present(config.title.as_ref())),
-        );
-
     let mut grid = div()
         .debug_selector(move || format!("{panel_id}-grid"))
         .flex()
@@ -204,58 +182,54 @@ pub fn host_slot_panel(config: HostSlotPanelConfig) -> Div {
         .flex_shrink_0()
         .gap(px(layout.gap));
 
-    let empty = config.add_slot.or_else(|| {
-        config.slots.is_empty().then(|| {
+    let panel_width = if config.add_slots.is_empty() && config.slots.is_empty() {
+        // A text-only status should not reserve two-high control space in compact hosts.
+        grid = grid.items_center().justify_center().child(
             div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(px(3.0))
-                .rounded(px(DEVICE_CORNER_RADIUS - 1.0))
-                .border_1()
-                .border_color(rgb(style.border))
-                .bg(rgb(style.surface))
+                .debug_selector(move || format!("{panel_id}-empty-slot"))
                 .text_size(px(8.0))
                 .text_color(rgb(style.muted))
                 .overflow_hidden()
-                .child(style.text_case.present(config.empty_label.as_ref()))
-                .into_any_element()
-        })
-    });
-    let mut slots = config
-        .slots
-        .into_iter()
-        .map(|slot| render_slot(slot, layout, style))
-        .chain(empty.map(|content| {
-            div()
-                .debug_selector(move || format!("{panel_id}-empty-slot"))
-                .size(px(layout.slot_size))
-                .flex_shrink_0()
-                .child(content)
-        }));
-    for _ in 0..layout.columns {
-        let mut column = div().flex().flex_col().flex_shrink_0().gap(px(layout.gap));
-        for _ in 0..layout.rows {
-            let Some(slot) = slots.next() else {
-                break;
-            };
-            column = column.child(slot);
+                .child(style.text_case.present(config.empty_label.as_ref())),
+        );
+        68.0
+    } else {
+        let mut slots = config
+            .slots
+            .into_iter()
+            .map(|slot| render_slot(slot, layout, style))
+            .chain(
+                config
+                    .add_slots
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, content)| {
+                        div()
+                            .debug_selector(move || {
+                                if index == 0 {
+                                    format!("{panel_id}-empty-slot")
+                                } else {
+                                    format!("{panel_id}-empty-slot-{index}")
+                                }
+                            })
+                            .size(px(layout.slot_size))
+                            .flex_shrink_0()
+                            .child(content)
+                    }),
+            );
+        for _ in 0..layout.columns {
+            let mut column = div().flex().flex_col().flex_shrink_0().gap(px(layout.gap));
+            for _ in 0..layout.rows {
+                let Some(slot) = slots.next() else {
+                    break;
+                };
+                column = column.child(slot);
+            }
+            grid = grid.child(column);
         }
-        grid = grid.child(column);
-    }
 
-    let slots_column = div()
-        .w(px(layout.panel_width))
-        .h_full()
-        .flex()
-        .flex_col()
-        .flex_shrink_0()
-        .p(px(layout.padding))
-        .gap(px(layout.gap))
-        .child(header)
-        .child(grid);
-
+        layout.panel_width
+    };
     let mut container = div()
         .h_full()
         .flex()
@@ -264,7 +238,7 @@ pub fn host_slot_panel(config: HostSlotPanelConfig) -> Div {
         .bg(rgb(style.rail))
         .text_color(rgb(style.text))
         .text_size(px(style.font_size))
-        .child(slots_column);
+        .child(grid.w(px(panel_width)).h_full().p(px(layout.padding)));
 
     if let Some(detail) = config.detail {
         container = container.child(
@@ -278,9 +252,8 @@ pub fn host_slot_panel(config: HostSlotPanelConfig) -> Div {
                 .p(px(layout.padding))
                 .child(detail),
         );
-    }
-    if !has_detail {
-        container = container.w(px(layout.panel_width));
+    } else {
+        container = container.w(px(panel_width));
     }
     container
 }
@@ -668,6 +641,10 @@ impl RenderOnce for Housing {
             return row.child(header);
         };
         let style = self.style.controls;
+        let accents = [
+            (style.accent, style.accent_text),
+            self.style.modulator_accent,
+        ];
         let mut controls = div()
             .flex()
             .flex_col()
@@ -702,11 +679,10 @@ impl RenderOnce for Housing {
             let other_focus = state.read(cx).focus[1 - index].clone();
             let click_state = state.clone();
             let key_state = state.clone();
-            let background = if checked { style.accent } else { style.raised };
-            let text = if checked {
-                style.accent_text
+            let (background, text) = if checked {
+                accents[index]
             } else {
-                style.text
+                (style.raised, style.text)
             };
             controls = controls.child(
                 action_surface(ActionStyle {
@@ -775,7 +751,6 @@ impl RenderOnce for Housing {
             let panel = self.macro_panel.unwrap_or_else(|| {
                 host_slot_panel(HostSlotPanelConfig::new(
                     "device-macro-slots",
-                    "macros",
                     "no macros",
                     style,
                 ))
@@ -787,8 +762,8 @@ impl RenderOnce for Housing {
                     .h_full()
                     .flex()
                     .flex_shrink_0()
-                    .border_r_1()
-                    .border_color(rgb(style.border))
+                    .border_l_1()
+                    .border_color(rgb(accents[0].0))
                     .bg(rgb(style.rail))
                     .overflow_hidden()
                     .child(panel),
@@ -798,7 +773,6 @@ impl RenderOnce for Housing {
             let panel = self.modulator_panel.unwrap_or_else(|| {
                 host_slot_panel(HostSlotPanelConfig::new(
                     "device-modulator-slots",
-                    "modulators",
                     "no modulators",
                     style,
                 ))
@@ -810,8 +784,8 @@ impl RenderOnce for Housing {
                     .h_full()
                     .flex()
                     .flex_shrink_0()
-                    .border_r_1()
-                    .border_color(rgb(style.border))
+                    .border_l_1()
+                    .border_color(rgb(accents[1].0))
                     .bg(rgb(style.rail))
                     .overflow_hidden()
                     .child(panel),

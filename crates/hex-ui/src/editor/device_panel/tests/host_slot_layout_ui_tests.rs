@@ -71,6 +71,16 @@ fn real_macro_and_modulator_slots_obey_horizontal_order_uniform_sizes_focus_and_
                 format!("add-{panel}-{}", device.value()).into_boxed_str(),
             ))
             .unwrap();
+        let lower = visual
+            .debug_bounds(Box::leak(
+                format!("add-{panel}-{}-1", device.value()).into_boxed_str(),
+            ))
+            .unwrap();
+        assert_eq!(lower.size, add.size);
+        assert_eq!(lower.left(), add.left());
+        assert!(lower.top() > add.bottom());
+        assert!(add.top() - header.top() < px(8.0));
+        assert!(lower.bottom() <= header.bottom());
         assert_eq!(empty.size.width, empty.size.height);
         assert!(empty.contains(&add.center()));
         assert!(add.size.width >= empty.size.width - px(2.0));
@@ -80,7 +90,12 @@ fn real_macro_and_modulator_slots_obey_horizontal_order_uniform_sizes_focus_and_
         .unwrap();
     // Add two macros without duplicating them in the modulator grid.
     for count in 1..=2 {
-        click_modulator_control(&mut visual, format!("add-macro-{}", device.value()), false);
+        let suffix = if count == 1 { "-1" } else { "" };
+        click_modulator_control(
+            &mut visual,
+            format!("add-macro-{}{suffix}", device.value()),
+            false,
+        );
         pump_until(&editor, cx, |view| bank(view).sources().len() == count);
         visual.run_until_parked();
     }
