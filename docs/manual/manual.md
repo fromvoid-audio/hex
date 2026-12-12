@@ -21,6 +21,7 @@ open a project and press `space`. the **arrangement** shows when each part plays
 the cover shows a working project during playback. zoom in on the pdf or open a figure in its own browser tab to read small controls. the examples with **kick & hat**, **sub bass** and **lead synth** use hex’s demo so you can follow the same parts from the arrangement to the console. use your own sounds for the exercises. save a copy before trying changes to a song you want to keep.
 
 - **new to hex?** [make a first loop](#your-first-five-minutes), then [turn a console row into a passage](#console-session-view).
+- **playing in a part?** [tap in browser samples](#play-samples-from-the-browser-with-enter), [play the clipboard](#play-the-clipboard-with-v) or [repeat a loop across a range](#fill-a-time-selection-with-a-pattern).
 - **editing a song?** [reorder scenes](#arrangement-scenes-and-song-structure), [keep repeated parts linked](#linked-clip-copies-aliases) or [print a submix](#fluid-bounce-workflows).
 - **troubleshooting?** start with [missing media](#missing-media-and-relinking), [recovery](#explicit-multi-tier-recovery) or [diagnostics](#diagnostics-logs-and-reporting-issues).
 
@@ -39,7 +40,71 @@ hex is in active alpha. **[early / underdeveloped]** identifies a partial workfl
 
 # standout features
 
-try these exercises on a short loop. each starts with a musical decision and ends with something you can hear or see.
+play a rhythm into the arrangement, turn it into a pattern, then build a song around it. try the first three exercises on an empty track alongside a beat you already like. leave the computer midi keyboard (`m`) and automation view (`a`) off.
+
+| what you want to play | what to press | where it lands |
+| --- | --- | --- |
+| [a browser sample](#play-samples-from-the-browser-with-enter) | `enter` on a sample row | at the playhead on the selected track |
+| [a copied hit or phrase](#play-the-clipboard-with-v) | `command+c` once, then tap `v` | at the playhead on each tap |
+| [a repeating pattern](#fill-a-time-selection-with-a-pattern) | `command+c`, select a range, then `command+v` | across the selected time |
+
+## play samples from the browser with enter
+
+![the demo browser. project → samples lists sounds already in the song. select a sample row to play it into the arrangement.](images/sample-list.png){width=78%}
+
+1. select an empty arrangement track. set **in** in the top toolbar to **1/8** and press `space` to start the beat. leave playback running.
+2. open the browser with `command+option+b` if it is hidden. click a short wav file in a folder under **places**, or choose **project → samples** and click a sound. use `right` to preview a file.
+3. count **one and two and three and four and**. tap `enter` (the `return` key on a mac) on each **and**. four clips appear on the selected track. each tap places the start on the nearest eighth note.
+4. use `up` or `down` to choose another short sound. tap it on beats two and four in the next bar. play both bars back to hear the change.
+
+these are edits you can keep without arming a track. use short sounds and clear space because a new placement can replace audio underneath it. if `return` does nothing, check that a sample row has focus and the cursor is out of the search field.
+
+## play the clipboard with v
+
+![a selected bass phrase in the demo. click the clip header to copy the whole phrase, or hold 2 and drag across a shorter passage.](images/clipboard-source.png){width=100%}
+
+1. pick a short arrangement clip, or hold `2` and drag over a hit and the silence that follows it. release `2` and press `command+c` once. **let go of command.**
+2. choose the destination track by clicking its header. for midi, choose a track with an instrument. start playback if it is stopped.
+3. tap plain `v` in rhythm. try a hit on beat one, another on the **and** of two, then two close together at the end of the bar. each tap places the same material again. use `command+z` once to take back the last tap.
+4. try the same gesture with a longer phrase. leave room for it to finish between taps. change tracks between phrases to hear the same notes through another instrument.
+
+**choose the feel.** `v` and browser `enter` share the [input grid](#input-quantization). try **1/16** for tighter subdivisions or **off** to keep your timing. the neighboring launch setting controls scenes. even with a time range highlighted, plain `v` follows the playhead. use `command+v` for the range.
+
+## fill a time selection with a pattern
+
+![the demo’s sub bass row. the highlighted space before bass a spans the four bars of the intro. the two-bar phrase fits twice.](images/fill-range.png){width=88%}
+
+1. click the **bass a** clip header and press `command+c`. for a pattern made of several clips, hold `2` and drag over the exact cycle before copying. include any rest at the end so the next repeat starts on time.
+2. on the destination row, hold `2` and drag from the start of bar 1 to the start of bar 5. release `2`. check the selection edges before pasting, especially over existing music.
+3. press `command+v` once. listen from bar 1. the phrase starts at bars 1 and 3, then the original **bass a** starts at bar 5.
+
+a continuous loop can extend as one clip. separate hits keep their gaps.
+
+**try an uneven length.** paste a two-bar phrase into five empty bars. you get two complete passes and the first bar of a third. hex trims the last pass at the selection edge. click once to leave just an edit cursor and `command+v` places a single copy there.
+
+## focus on a scene with q
+
+![intro focused. kick & hat, lead synth, chords and texture have parts here. follow the visible rows to the right to see their later clips.](images/intro-focus.png){width=100%}
+
+1. click **intro** in the colored lane beside **main**. press `q` with the arrangement focused. tracks with active clips in the intro stay in view, together with their parent groups and any armed tracks.
+2. click **verse** in the same lane. watch the track list change as the bass enters. `shift`-click the neighboring **chorus** to see the tracks used across both passages. focus changes what you see. it leaves the mix and loop alone.
+
+![verse focused. percussion and sub bass appear, while texture drops out of view. the highlighted scene below the tracks has moved to verse.](images/verse-focus.png){width=100%}
+
+**borrow a track from another scene.** press `q` until the full list returns. select a previously hidden track without changing the scene selection, then press `q` again. the extra row stays available so you can write a new part there.
+
+**watch the status line.** if a track becomes empty during an edit, hex keeps it visible. when the status offers a refresh, press `q` to hide unneeded rows, then `q` again to leave focus. in the piano roll, `q` quantizes notes. click the scene lane first.
+
+## build a song by rearranging scenes
+
+![the demo starts with four equal passages. read the bottom strip from intro through outro. the verse starts at bar 5 and the chorus at bar 9.](images/scenes.png){width=100%}
+
+1. **divide the song.** with sixteen bars of music in one automatic scene, click inside the bottom scene lane at bar 5 and press `e`. repeat at bars 9 and 13. select each header and use `command+r` to name the four passages **intro**, **verse**, **chorus** and **outro**. skip this step if your scenes are already in place.
+2. **make a second verse.** hold `option` and drag the **verse** header to the boundary just before **outro**. release at the insertion line. the outro moves later and the first verse stays in place. if the whole outro lights up, move to its edge before releasing to avoid replacing it.
+3. **bring the hook back.** repeat with **chorus**, again inserting just before **outro**. the order is **intro → verse → chorus → verse → chorus → outro**. six four-bar scenes now make a 24-bar song.
+4. **try another order.** drag the first chorus header without a modifier to the boundary before the first verse. the drums, bass, lead and automation move together. play through the new transition, then press `command+z` to compare with the previous order.
+
+hold `w` and click a scene’s play triangle to loop it while refining the part. use [marker-only edits](#moving-copying-replacing-splitting-and-marker-only-edits) when the music already lands correctly and only the boundaries need to move.
 
 ## put a recording and an instrument on one track
 
@@ -51,19 +116,9 @@ try these exercises on a short loop. each starts with a musical decision and end
 
 use [hybrid tracks](#hybrid-tracks) for a synth line that answers a recorded phrase. use separate tracks when the two parts need independent faders.
 
-## try a second chorus without rebuilding the mix
-
-![demo arrangement. the verse starts at bar 5 and the chorus at bar 9. the colored scene headers sit below the clips, next to main.](images/scenes.png){width=100%}
-
-1. click **chorus** in the bottom scene lane. press `q` to see the tracks playing in that passage. press it again to restore the full track list.
-2. hold `option` and drag the scene header to a free position at the end of the song. check the destination before releasing. a highlighted scene body means replacement.
-3. hold `w` and click the new scene’s play triangle. listen across the loop boundary. check that the bass, lead and drums all start together.
-
-use [marker-only edits](#moving-copying-replacing-splitting-and-marker-only-edits) when the music already lands correctly and only the section boundaries need to move.
-
 ## show who carries the melody
 
-![the mark picker over the demo. choose a visual mark for the handoff. mute changes what plays.](images/marks.png){width=55%}
+![the mark picker over the demo. choose a visual mark for the handoff. mute changes what plays.](images/marks.png){width=40%}
 
 1. click the arrangement, hold `'` and use the arrow keys to highlight a visual mark. release the key to choose the brush.
 2. drag over the last two bars of the verse on the lead track, then over the first two bars of the chorus on the answering track. tap `'` to leave brush mode.
@@ -265,6 +320,8 @@ press `command+option+b` to toggle the left-hand browser. press `command+f` to f
 
 ## browsing places, folders, and samples
 
+**play a sample into the song.** select a destination track before returning to the browser. while the arrangement plays, tap `return` on a sample result to insert it on the [input grid](#input-quantization). see [play samples from the browser with enter](#play-samples-from-the-browser-with-enter).
+
 - **keyboard navigation**: `up`/`down` moves through results, `right` previews the selected audio item, `left` collapses a folder, `r` jumps to a random sample in the visible folder listing, `cmd+r` automatically expands subfolders to focus and play a random sample in the active place and filter context, `return` activates or inserts the selection, and `escape` clears or cancels.
 - **bookmarking folders**: drag any folder from the results list onto **places** to bookmark it without moving it on disk. right-click a custom place to assign a persistent icon. if a bookmarked folder moves or is renamed, it shows **missing**—right-click and choose **relocate…** to point it at the new folder while preserving its position and icon.
 - **protected apple folders**: hex skips protected apple media containers cleanly and provides folder-access recovery prompts when macos privacy permissions are needed.
@@ -322,7 +379,8 @@ the arrangement view displays hybrid tracks vertically and musical time horizont
 
 - **momentary time-selection tool (`2`)**: hold `2` anywhere over arrange clips, audio events, piano-roll notes, or velocity bars (even with draw mode on) to force an i-beam time selection; release `2` to return to normal editing.
 - **power-of-two indicator**: a dark dot follows a time selection's dragged corner whenever its musical length is a power of two (such as 2 or 4 beats).
-- **clipboard and quantized paste (`v`)**: `command+c`/`x`/`v` copy, cut, and paste clip/time selections (pasting into a time selection fills the selection). press `v` for **quantized paste in place**.
+- **paste while playing.** copy clips or a time range with `command+c`. tap [plain `v`](#play-the-clipboard-with-v) to place each copy as the playhead moves.
+- **paste into a destination.** press `command+v` at an edit cursor for one copy, or [fill a time selection](#fill-a-time-selection-with-a-pattern) with repeats up to its right edge.
 - **zooming and navigation**:
   - `z` toggles **zoom to fit** (fitting the active selection or content in time and selected tracks vertically) and restores your exact previous viewport, track heights, and scroll position on the second press.
   - `command+0` fits the full arrangement extent; `command+=` / `command+-` zoom horizontally; `option+left` / `option+right` pan horizontally; `+` / `-` make the grid coarser/finer; `command+4` toggles grid snapping.
@@ -330,6 +388,8 @@ the arrangement view displays hybrid tracks vertically and musical time horizont
 
 - press `y` to switch between an arrangement time range and the whole clips it overlaps on the tracks it covers. in the piano roll, `y` switches between a time range and the whole notes it overlaps. drag an arrangement time selection between tracks to create new tracks for the selected material.
 - press `shift+v` to render the arrangement clipboard as audio at the paste destination. see [fluid bounce workflows](#fluid-bounce-workflows).
+
+**what gets replaced?** a single track can fill any one destination track. for a multitrack pattern, select the original tracks at the new time. only rows shared by the copy and the destination change. the paste replaces the selected span on those rows, including rests.
 
 ## fades and crossfades
 
@@ -360,7 +420,7 @@ use marks to show where a part matters, even across a gap in its clips. the demo
 
 ![intro, verse, chorus and outro in the demo. each play triangle starts its passage. the colored header beside it is the drag target.](images/structure.png){width=100%}
 
-look beside **main** at the bottom of the arranger. each scene header spans a passage across all tracks. the [demo arrangement](#try-a-second-chorus-without-rebuilding-the-mix) shows four passages. the flags above the tracks are locators.
+look beside **main** at the bottom of the arranger. each scene header spans a passage across all tracks. the [demo arrangement](#build-a-song-by-rearranging-scenes) shows four passages. the flags above the tracks are locators.
 
 ## automatic scene 1
 
@@ -372,23 +432,21 @@ in a new project, adding the first arrangement audio or midi clip automatically 
 - **move or copy**: drag a scene header to move its full musical content across all tracks, tempo, meter, gain, locators, focal points, and device automation (closing the old gap atomically). hold `option` to copy instead of moving. dropping onto a highlighted scene body **replaces** that scene's content and ripples later music by the length difference.
 - **splitting**: with the scene lane focused, press `e` to split a scene; the new right-hand scene automatically receives a fresh random semantic color.
 - **marker-only edits**: hold `option+command` before or during a drag (or press `option+command+backspace`) to resize, move, or remove scene markers without moving any music.
-- **scene clipboard**: click the scene lane to place the scene cursor; `command+c`, `command+x`, and `command+v` cut, copy, and ripple-paste whole scenes across all tracks, advancing the cursor for repeated pastes.
+- **scene clipboard** — select one scene and press `command+c` to copy or `command+x` to cut. click the scene lane to set the destination. `command+v` inserts the scene across all tracks and moves later music along. the cursor advances for the next paste.
 - **song-wide time commands**: from any arrangement time selection or selected scene, use `command+shift+c` (copy time), `command+shift+x` (cut time and close gap), `command+shift+v` (ripple-paste time), `command+shift+d` (duplicate time), and `command+shift+backspace` (delete time and close gap).
 
 ## scene focus and live scene launch
 
-- **scene focus (`q`)** hides tracks with no unmuted clips in the focused scenes and keeps parent groups and selected empty tracks visible. the border distinguishes a scene ready to filter, a changed filter, and a current filter. press `q` again to restore all tracks.
+- [**scene focus**](#focus-on-a-scene-with-q) filters the track list by the selected passages. `q` can apply the scene under a newly placed cursor, refresh retained rows or clear a current filter. watch the status line for the next action.
 - **live quantized launch** starts playback from a scene at the toolbar's launch quantization boundary. click the scene's play button or press `return` with the scene focused. hold `w` while clicking the scene's play button to launch it in a loop, or use the toolbar's scene autoplay and loop controls.
 
 # console (session) view
 
 ![the demo console. the verse row has a kick and percussion. the chorus lead starts one row lower. the triangles at far right launch whole rows.](images/cells.png){width=100%}
 
-**build a passage from a row.** press `tab` and find two neighboring tracks. put a loop in one cell and a midi phrase in the cell alongside. select the scene name and press `return` to hear both together. once the parts work together, drag the name, tap `tab` without letting go and drop beside **main** in free time. the console keeps its row. edit the arrangement copy to make a one-off transition.
+press `tab` for the console. each column is a track with a mixer strip. put a loop and a midi phrase next to each other in one row. select the scene name and press `return` to hear both together.
 
 ## launch and transfer clips
-
-press `tab` to switch to **console view**, which presents one scene/clip grid cell per track/scene alongside vertical mixer strips and return buses.
 
 - blank projects start with one scene. double-click an empty track cell to create a midi clip and open its editor, or drop a sample into the cell. use the toolbar’s **add scene** button for more rows.
 - drag a scene name onto another scene name to move the whole row. the line shows where it will land. you can also select a scene and press `command+option+up` or `command+option+down`.
@@ -399,14 +457,14 @@ press `tab` to switch to **console view**, which presents one scene/clip grid ce
 - select a clip cell or scene and press `return` to launch it quantized to the toolbar's launch dropdown. outgoing audio clips fade briefly when replaced by a new launch.
 - duplicating a clip in console places the copy in the next empty cell on the same track and adds a scene when needed.
 - the lower clip editor follows the launched cell's live playhead position and loop wrap while that cell owns its track.
-- **current scope**: arrangement view is currently the primary deep-editing surface; some directed-clip transfers (such as reversed midi clips) and live audio recording remain arrangement-only.
+- use arrangement for reversed midi clips and live audio recording.
 
 - each mixer strip lists devices in chain order below the peak readout. scroll over the list to see more devices, or hover over a slot to read its full name. dimmed slots indicate bypassed devices.
 - click a device slot to select it and reveal its controls. use shift-click for a range or command-click to toggle individual devices. use `command+c`, `command+x`, `command+v`, `d` and `backspace` to copy, cut, paste, duplicate and remove. click the blank space below the list to paste at the end.
 - drag to the upper or lower half of a slot to place a device before or after it. option-drag to copy. to move several devices to another track, drop at the end of its chain.
 - scroll or pan horizontally to reach offscreen console tracks. drag a column edge to resize the track column.
 
-- drag an arrangement time selection, press `tab` while holding it, and release over an empty console track cell to copy the selected material. multitrack ranges map across adjacent tracks. each populated destination cell must be empty and receive one representable clip without a leading gap; unsupported transfers are refused. the arrangement originals remain in place.
+- drag an arrangement range through `tab` to copy onto adjacent tracks. each receiving cell must be empty and get one supported clip with no leading gap.
 
 # audio clips, events, warping and pitch
 
@@ -492,12 +550,11 @@ press `command+shift+t` to add a track and `command+shift+m` to create a midi cl
 
 ## input quantization
 
-![the cover toolbar. 143 is the tempo, 1 bar sets the launch boundary and in 1/16 controls incoming note timing.](images/input.png){width=58%}
+![143 bpm · 1 bar for launches · in 1/16 for notes, enter and v.](images/input.png){width=58%}
 
-use **`in 1/16 ▾`** in the transport to select `off`, `1/4`, `1/8`, `1/16` (default), or `adaptive`. this setting governs both recorded midi note starts and browser sample insertion with `return`.
+**in** sets the timing for recorded notes, browser `return` and live paste (`v`). choose **off** for free timing, **adaptive** for the visible grid or **1/4**, **1/8** or **1/16** (default) for the nearest subdivision regardless of zoom.
 
-- fixed subdivisions act independently of the arrangement snap grid; `adaptive` follows the arrangement's visible grid density.
-- recording locks the chosen grid when you click record so later zoom changes cannot alter the in-flight take. monitoring remains immediate at audio-block boundaries, and quantization applies on commit while preserving musical note lengths.
+recording locks the grid at the start of the take. monitoring stays live. hex snaps starts when you finish and keeps note lengths intact.
 
 ## recording midi notes
 
@@ -850,14 +907,14 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | toggle grid snap | `command+4` |
 | toggle arrangement automation view / reveal all lanes | `a` / `shift+a` |
 | toggle compact track overview / reset track heights | `command+h` / `h` |
-| toggle scene focus | `q` |
+| apply, refresh or clear scene focus | `q` |
 
 ## tracks, clips, scenes, and markers
 
 | action | shortcut |
 | --- | --- |
 | add track / add midi track / add midi clip | `t` / `command+shift+t` / `command+shift+m` |
-| rename selected clip, track or locator | `command+r` |
+| rename selected clip, track, scene or locator | `command+r` |
 | isolate selected tracks / toggle additive solo | `s` / `shift+s` |
 | clear regular solos / toggle locked solo | `option+s` / `shift+option+s` |
 | mute or unmute selected tracks | `\` |
@@ -870,7 +927,9 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | toggle activation for the focused selection | `c` or `/` |
 | delete selected clips, tracks, or devices | `x` or `backspace` |
 | toggle object and time selection / momentary time-selection tool | `y` / hold `2` |
-| quantized paste in place | `v` |
+| insert a selected browser sample at the playhead | `return` on the sample row |
+| play the arrangement clipboard at the playhead | `command+c` once, then tap `v` |
+| fill a selected time range with repeats | `command+v` with the range selected |
 | copy / cut / paste selection | `command+c` / `command+x` / `command+v` |
 | copy / cut / ripple-paste / duplicate / delete song-wide time | `command+shift+c` / `command+shift+x` / `command+shift+v` / `command+shift+d` / `command+shift+backspace` |
 | show fade handles / create selection fades or crossfade | hold `f` / `command+option+f` |
