@@ -1570,6 +1570,113 @@ fn event_content_hover_reveals_only_its_fade_handles_and_preserves_capture(
 }
 
 #[gpui::test]
+fn option_f_fades_only_the_selected_event_and_preserves_existing_fades(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Split { at: 48000 },
+    );
+    focus_events(&mut visual);
+    editor.update(&mut visual, |v, _| {
+        v.settings.track_defaults.set_test_split_fade(false, 12);
+        v.audio_detail.event.selected = Some(2);
+        v.audio_detail.event.range = None;
+    });
+    let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
+    visual.simulate_keystrokes("alt-f");
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |v, _| {
+        let c = v.state.as_ref().unwrap().project.clip(clip).unwrap();
+        let events = c.audio_events();
+        assert!(events.events[0].fade.is_none());
+        let fade = events.events[1].fade.expect("selected event fades");
+        assert_eq!(fade.source_start(), 48000);
+        assert_eq!(
+            (fade.shape().fade_in(), fade.shape().fade_out()),
+            (576, 576)
+        );
+        assert!(c.fade().is_neutral());
+        v.settings.track_defaults.set_test_split_fade(false, 5);
+    });
+    visual.simulate_keystrokes("alt-f");
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.state.as_ref().unwrap().project, before)
+    });
+}
+
+#[gpui::test]
+fn event_split_uses_committed_auto_fade_in_preview_and_history(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    focus_events(&mut visual);
+    for enabled in [false, true] {
+        editor.update(&mut visual, |v, _| {
+            v.settings.track_defaults.set_test_split_fade(enabled, 12);
+            v.audio_detail.event.cursor = 48000;
+            v.audio_detail.event.range = None;
+        });
+        visual.simulate_keystrokes("e");
+        let preview = editor.read_with(&visual, |v, _| {
+            v.audio_detail
+                .event
+                .pending
+                .as_ref()
+                .expect("split pending")
+                .preview
+                .clone()
+        });
+        assert_eq!(preview.events.len(), 2);
+        let fade = enabled.then_some(576);
+        assert_eq!(preview.events[0].fade.map(|f| f.shape().fade_out()), fade);
+        assert_eq!(preview.events[1].fade.map(|f| f.shape().fade_in()), fade);
+        pump(&editor, &mut visual);
+        editor.update(&mut visual, |v, _| {
+            assert_eq!(
+                v.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .clip(clip)
+                    .unwrap()
+                    .audio_events(),
+                preview
+            );
+            let pcm = render_state(v);
+            let level = pcm[47000][0];
+            assert!(level > 0.);
+            assert_eq!(pcm[49000][0], level);
+            if enabled {
+                for sample in [47999, 48000] {
+                    assert!(pcm[sample][0].abs() < level * 0.01);
+                }
+            } else {
+                assert_eq!(pcm[48000][0], level);
+            }
+            assert!(v.enqueue(Request::Undo));
+        });
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(
+                v.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .clip(clip)
+                    .unwrap()
+                    .audio_events()
+                    .events
+                    .len(),
+                1
+            )
+        });
+    }
+}
+
+#[gpui::test]
 fn split_fade_handles_fit_each_event_and_remain_editable_through_history(cx: &mut TestAppContext) {
     use hex_project::{AudioEventFade, ClipFade};
 

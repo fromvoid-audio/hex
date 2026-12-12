@@ -36,6 +36,7 @@ pub(super) fn replacement_spans(
                 start,
                 end,
                 destination,
+                ..
             } => {
                 if start == destination {
                     return Vec::new();
@@ -125,6 +126,7 @@ mod tests {
             start: 3,
             end: 9,
             destination: 0,
+            fade_ms: None,
         };
         assert_eq!(replacement_spans(&events, &moved), [(0, 3)]);
     }
@@ -173,6 +175,7 @@ mod tests {
                     start: 0,
                     end: 40,
                     destination: 25,
+                    fade_ms: None,
                 },
                 vec![(60, 65)],
             ),
@@ -181,6 +184,7 @@ mod tests {
                     start: 10,
                     end: 70,
                     destination: 0,
+                    fade_ms: None,
                 },
                 vec![(0, 10)],
             ),

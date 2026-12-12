@@ -721,12 +721,9 @@ fn signed_range_drag_keeps_waveform_and_selection_through_release_and_history(
 ) {
     let (files, mut visual, editor, clip) = open(cx);
     let duration = editor.read_with(&visual, |v, _| v.event_context().unwrap().1.view_end);
-    edit(
-        &mut visual,
-        &editor,
-        clip,
-        AudioEventEdit::Split { at: duration / 4 },
-    );
+    editor.update(&mut visual, |v, _| {
+        v.settings.track_defaults.set_test_split_fade(true, 5)
+    });
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
     for direction in [-0.25, 0.4] {
         editor.update(&mut visual, |v, cx| {
@@ -798,6 +795,8 @@ fn signed_range_drag_keeps_waveform_and_selection_through_release_and_history(
             let events = c.audio_events();
             let event = events.events.iter().find(|e| e.id == 1).unwrap();
             assert_eq!(event.source_start, 0);
+            let shape = event.fade.unwrap().shape();
+            assert_eq!((shape.fade_in(), shape.fade_out()), (0, 240));
             assert_eq!(v.audio_detail.event.range, Some((event.start, event.end)));
             project.clone()
         });
@@ -1167,6 +1166,7 @@ fn check_partial_range_drag(cx: &mut TestAppContext, faded: bool) {
             .clip(clip)
             .unwrap()
             .duration();
+        v.settings.track_defaults.set_test_split_fade(faded, 5);
         v.audio_detail.event.grid = SnapGrid::Off;
         v.audio_detail.event.range = Some((len / 8, len / 4));
         cx.notify();
@@ -1224,4 +1224,28 @@ fn check_partial_range_drag(cx: &mut TestAppContext, faded: bool) {
     check(&mut visual);
     pump(&editor, &mut visual);
     check(&mut visual);
+    editor.read_with(&visual, |v, _| {
+        let events = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events();
+        assert_eq!(events.events.len(), 4);
+        for (event, (incoming, outgoing)) in
+            events
+                .events
+                .iter()
+                .zip([(0, 240), (240, 240), (240, 240), (240, 0)])
+        {
+            if faded {
+                let fade = event.fade.expect("cut edges should fade").shape();
+                assert_eq!((fade.fade_in(), fade.fade_out()), (incoming, outgoing));
+            } else {
+                assert!(event.fade.is_none());
+            }
+        }
+    });
 }

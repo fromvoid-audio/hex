@@ -487,6 +487,7 @@ fn signed_range_moves_keep_whole_ids_split_sources_and_replace_through_gaps() {
             start,
             end,
             destination,
+            fade_ms: None,
         };
         assert!(
             editor
@@ -503,6 +504,7 @@ fn signed_range_moves_keep_whole_ids_split_sources_and_replace_through_gaps() {
             start: 10,
             end: 70,
             destination,
+            fade_ms: None,
         };
         let preview = editor
             .project()

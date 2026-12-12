@@ -97,7 +97,7 @@ fn audio_event_lower_body_paints_and_repaints_while_upper_rail_moves_range(
             matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(),
                 Some(hex_project::ClipCommand::EditAudioEvents {
                     clip: id,
-                    operation: hex_project::AudioEventEdit::PlaceRange { start, end, destination },
+                    operation: hex_project::AudioEventEdit::PlaceRange { start, end, destination, .. },
                 }) if id == clip && start < end && i128::from(destination) > i128::from(start)
             ),
             "the upper rail must move the selected range right, got {:?}",

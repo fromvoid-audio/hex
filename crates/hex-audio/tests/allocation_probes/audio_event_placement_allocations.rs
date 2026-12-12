@@ -80,6 +80,7 @@ fn moved_range_is_silent_outside_clip_then_revealed_with_original_pcm_without_ca
                 start: 0,
                 end: 2048,
                 destination: DESTINATION as i64,
+                fade_ms: None,
             },
         }))?;
         let revision = control

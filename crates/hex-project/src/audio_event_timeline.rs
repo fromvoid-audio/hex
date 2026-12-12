@@ -110,6 +110,7 @@ pub(crate) fn prepare(
             start,
             end,
             destination,
+            ..
         }
         | AudioEventEdit::DuplicateRange {
             start,
@@ -184,7 +185,7 @@ pub(crate) fn prepare(
     } else {
         domain.clock = AudioDomainClock::Frames(timeline);
     }
-    let next = match *operation {
+    let mut next = match *operation {
         AudioEventEdit::Place { event, .. } => events.edited(
             AudioEventEdit::Move {
                 event,
@@ -216,6 +217,18 @@ pub(crate) fn prepare(
             timeline,
         )?,
     };
+    if let AudioEventEdit::PlaceRange {
+        fade_ms: Some(ms), ..
+    } = *operation
+    {
+        next.fade_new_edges(&events, &edit, project.tempo_map(), ms, |at| {
+            if (destination..end).contains(&at) {
+                old_start + lead + (at - destination)
+            } else {
+                at
+            }
+        })?;
+    }
     finish_candidate(project, original, edit, next)
 }
 

@@ -352,6 +352,7 @@ impl EditorView {
                     start,
                     end,
                     destination,
+                    fade_ms: self.settings.track_defaults.auto_split_fade_ms(),
                 });
             }
             Kind::FreeRangeMove { .. }

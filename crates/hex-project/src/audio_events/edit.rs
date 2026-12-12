@@ -1,6 +1,75 @@
 //! Audio event editing, retained-root warp updates, and range placement/copy.
 use super::*;
 
+impl Clip {
+    /// Build the same source-anchored ramps as a split, on both corners of
+    /// an explicitly selected event. Existing fades belong to the user.
+    pub fn default_event_fade(
+        &self,
+        id: u64,
+        milliseconds: u16,
+        tempo: &crate::TempoMap,
+    ) -> Result<Option<AudioEventFade>, Invalid> {
+        let frames =
+            crate::clip_fade_split::milliseconds_to_frames(milliseconds, tempo.sample_rate())?;
+        let mut event = self
+            .editable_audio_events_view()?
+            .events
+            .iter()
+            .find(|e| e.id == id)
+            .copied()
+            .ok_or(Invalid("audio event no longer exists"))?;
+        if event.fade.is_some() {
+            return Ok(None);
+        }
+        event.fade_cut_edges(&self.audio_event_root(), tempo, frames, true, true)?;
+        Ok(event.fade)
+    }
+}
+
+impl AudioEvent {
+    fn fade_cut_edges(
+        &mut self,
+        root: &AudioClipEdit,
+        tempo: &crate::TempoMap,
+        frames: u64,
+        incoming: bool,
+        outgoing: bool,
+    ) -> Result<(), Invalid> {
+        let start = root.root_frame_at(self.start, tempo)?;
+        let end = root.root_frame_at(self.end, tempo)?;
+        let available = end.saturating_sub(start);
+        let duration = frames.min(if incoming && outgoing {
+            available / 2
+        } else {
+            available
+        });
+        if duration == 0 {
+            return Ok(());
+        }
+        let mut shape = match self.fade {
+            Some(fade) => fade.shape(),
+            None => crate::ClipFade::neutral(self.length())?,
+        };
+        // Each side of a tempo change can need a different beat distance.
+        // Event fades are anchored to source_start but play at the destination.
+        if incoming {
+            let at = root.root_position_at(start + duration, tempo)?;
+            shape =
+                crate::clip_fade_split::with_cut_fade(shape, true, at.saturating_sub(self.start))?;
+        }
+        if outgoing {
+            let at = root.root_position_at(end - duration, tempo)?;
+            shape =
+                crate::clip_fade_split::with_cut_fade(shape, false, self.end.saturating_sub(at))?;
+        }
+        if !shape.is_neutral() {
+            self.fade = Some(AudioEventFade::new(self.source_start, shape)?);
+        }
+        Ok(())
+    }
+}
+
 impl AudioEvents {
     pub fn edited(&self, operation: AudioEventEdit, length: u64) -> Result<Self, Invalid> {
         // Cropped views may add two virtual boundary fragments. Only the final
@@ -23,13 +92,80 @@ impl AudioEvents {
         Ok(next)
     }
 
+    // Map each fragment back to its parent before the cut. This also covers
+    // overlapping moves, where the destination can consume a source edge.
+    pub(crate) fn fade_new_edges(
+        &mut self,
+        before: &Self,
+        root: &AudioClipEdit,
+        tempo: &crate::TempoMap,
+        milliseconds: u16,
+        original_position: impl Fn(u64) -> u64,
+    ) -> Result<(), Invalid> {
+        let frames =
+            crate::clip_fade_split::milliseconds_to_frames(milliseconds, tempo.sample_rate())?;
+        for event in &mut self.events {
+            let at = original_position(event.start);
+            let index = before.events.partition_point(|parent| parent.end <= at);
+            let parent = before
+                .events
+                .get(index)
+                .filter(|parent| parent.start <= at && event.length() <= parent.end - at)
+                .ok_or(Invalid("audio event cut outside its source"))?;
+            let incoming = at > parent.start;
+            let outgoing = event.length() < parent.end - at;
+            if incoming || outgoing {
+                event.fade_cut_edges(root, tempo, frames, incoming, outgoing)?;
+            }
+        }
+        self.validate(root.domain.clock.length())
+    }
+
     pub(super) fn edited_in_root(
         &self,
         operation: AudioEventEdit,
         root: &AudioClipEdit,
+        tempo: &crate::TempoMap,
     ) -> Result<Self, Invalid> {
         let length = root.domain.clock.length();
         match operation {
+            AudioEventEdit::SplitWithAutoFade {
+                start,
+                end,
+                milliseconds,
+            } => {
+                let split = match end {
+                    Some(end) => AudioEventEdit::SplitRange { start, end },
+                    None => AudioEventEdit::Split { at: start },
+                };
+                let mut next = self.edited(split, length)?;
+                next.fade_new_edges(self, root, tempo, milliseconds, |at| at)?;
+                Ok(next)
+            }
+            AudioEventEdit::MoveRange {
+                start,
+                end,
+                destination,
+                fade_ms: Some(ms),
+            } => {
+                let mut next = self.edited(
+                    AudioEventEdit::MoveRange {
+                        start,
+                        end,
+                        destination,
+                        fade_ms: None,
+                    },
+                    length,
+                )?;
+                next.fade_new_edges(self, root, tempo, ms, |at| {
+                    if (destination..destination + (end - start)).contains(&at) {
+                        start + (at - destination)
+                    } else {
+                        at
+                    }
+                })?;
+                Ok(next)
+            }
             AudioEventEdit::SetRetainedWarp { event, settings } if self.sources.is_empty() => {
                 let mut next = self.clone();
                 next.set_split_warp(event, settings, root)?;
@@ -341,6 +477,12 @@ impl AudioEvents {
                     .ok_or(Invalid("audio event no longer exists"))?
                     .fade = fade.filter(|fade| !fade.shape().is_neutral());
             }
+            AudioEventEdit::SplitWithAutoFade { .. }
+            | AudioEventEdit::MoveRange {
+                fade_ms: Some(_), ..
+            } => {
+                return Err(Invalid("automatic event fades require the clip clock"));
+            }
             AudioEventEdit::Split { at } => next.split_at(at)?,
             AudioEventEdit::SplitRange { start, end } => {
                 if start >= end || end > length {
@@ -482,6 +624,7 @@ impl AudioEvents {
                 start,
                 end,
                 destination,
+                fade_ms: None,
             } => {
                 if start >= end || end > length {
                     return Err(Invalid("invalid audio event time range"));
@@ -607,7 +750,7 @@ impl AudioEvents {
     }
 
     pub(crate) fn place_range(
-        self,
+        &self,
         start: u64,
         end: u64,
         destination: u64,

@@ -125,6 +125,13 @@ pub enum AudioEventEdit {
         start: u64,
         end: u64,
     },
+    /// Cut at the cursor or both range boundaries. Only newly created
+    /// corners receive fades, projected using the clip's processing clock.
+    SplitWithAutoFade {
+        start: u64,
+        end: Option<u64>,
+        milliseconds: u16,
+    },
     Move {
         event: u64,
         start: u64,
@@ -153,6 +160,7 @@ pub enum AudioEventEdit {
         start: u64,
         end: u64,
         destination: u64,
+        fade_ms: Option<u16>,
     },
     Trim {
         event: u64,
@@ -189,6 +197,7 @@ pub enum AudioEventEdit {
         start: u64,
         end: u64,
         destination: i64,
+        fade_ms: Option<u16>,
     },
 }
 impl AudioEvents {

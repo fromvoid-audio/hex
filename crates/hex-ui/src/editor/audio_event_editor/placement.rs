@@ -14,7 +14,8 @@ use std::{rc::Rc, sync::Arc};
 /// event can install new summaries while this edit still awaits its own receipt.
 /// Never interpret those new summaries through the old candidate's source map.
 pub(super) struct Preview {
-    model: AudioEventPlacementPreview,
+    candidate: Clip,
+    waveform_map: AudioEventPlacementPreview,
     source: Option<Source>,
     origin_shift: i64,
     frame_shift: i128,
@@ -235,8 +236,41 @@ impl Preview {
                 destination: after,
             })
         });
+        // Expanded and musical previews can only translate accepted peaks.
+        // Query the identical cut before adding the ramps for that translation.
+        // The displayed handles and the pending edit keep the faded candidate.
+        let candidate = model.clip().clone();
+        let waveform_map = if !matches!(
+            source,
+            Some(Source::Frame {
+                clock: FrameClock::Destination,
+                ..
+            })
+        ) && let AudioEventEdit::PlaceRange {
+            start,
+            end,
+            destination,
+            fade_ms: Some(_),
+        } = *operation
+        {
+            state
+                .project
+                .preview_audio_event_edit(
+                    clip,
+                    &AudioEventEdit::PlaceRange {
+                        start,
+                        end,
+                        destination,
+                        fade_ms: None,
+                    },
+                )
+                .ok()?
+        } else {
+            model
+        };
         Some(Self {
-            model,
+            candidate,
+            waveform_map,
             source,
             origin_shift,
             frame_shift,
@@ -257,7 +291,7 @@ impl Preview {
         self.grouped_start
     }
     pub(super) fn clip(&self) -> &Clip {
-        self.model.clip()
+        &self.candidate
     }
     pub(super) fn replacement_spans(
         &self,
@@ -297,10 +331,12 @@ impl Preview {
                 start,
                 end,
                 destination,
+                ..
             } => Some(AudioEventEdit::MoveRange {
                 start: self.position(start)?,
                 end: self.position(end)?,
                 destination: placed(destination)?,
+                fade_ms: None,
             }),
             AudioEventEdit::DuplicateRange {
                 start,
@@ -321,6 +357,7 @@ impl Preview {
                 start,
                 end,
                 destination,
+                ..
             } => Some((
                 destination,
                 destination.checked_add(end.checked_sub(start)?)?,
@@ -345,8 +382,8 @@ impl Preview {
         use gpui::prelude::*;
         let event = fragment.id;
         if let Some(clock) = &self.musical {
-            let (start, end_raw) = self.model.waveform_destination(event)?;
-            let original_start = self.model.original_waveform_position(event, start)?;
+            let (start, end_raw) = self.waveform_map.waveform_destination(event)?;
+            let original_start = self.waveform_map.original_waveform_position(event, start)?;
             let Source::Processed(waveform) = self.source.as_ref()? else {
                 return None;
             };
@@ -373,8 +410,8 @@ impl Preview {
         }
         let original_window = || {
             Some(
-                self.model.original_waveform_position(event, first)?
-                    ..self.model.original_waveform_position(event, end)?,
+                self.waveform_map.original_waveform_position(event, first)?
+                    ..self.waveform_map.original_waveform_position(event, end)?,
             )
         };
         let element = match self.source.as_ref()? {
@@ -547,6 +584,7 @@ impl EditorView {
                 start: from,
                 end,
                 destination: start,
+                fade_ms: self.settings.track_defaults.auto_split_fade_ms(),
             },
             _ => return,
         };

@@ -3095,6 +3095,7 @@ fn section_pcm_oracle(transformed: bool, cropped: bool) {
                     start: beat(1).raw(),
                     end: beat(2).raw(),
                     destination: beat(4).raw(),
+                    fade_ms: None,
                 },
             }))
             .unwrap();

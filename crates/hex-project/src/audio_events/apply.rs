@@ -35,10 +35,11 @@ impl Clip {
     pub fn preview_audio_event_edit(
         &self,
         operation: AudioEventEdit,
+        tempo: &crate::TempoMap,
     ) -> Result<AudioEvents, Invalid> {
         let root = self.audio_event_root();
         self.editable_audio_events_view()?
-            .edited_in_root(operation, &root)
+            .edited_in_root(operation, &root, tempo)
     }
     /// The implicit initial event keeps legacy clips allocation-free until edited.
     pub fn audio_events(&self) -> AudioEvents {
@@ -101,7 +102,7 @@ pub(crate) fn apply(
         AudioEventEdit::SetRetainedWarp { event, .. } => Some(*event),
         _ => None,
     };
-    let next = events.edited_in_root(operation, &edit)?;
+    let next = events.edited_in_root(operation, &edit, project.tempo_map())?;
     if next == *events {
         return Ok(());
     }

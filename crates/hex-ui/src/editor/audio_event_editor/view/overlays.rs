@@ -177,6 +177,7 @@ pub(super) fn add_foreground_overlays(
             start,
             end,
             destination,
+            ..
         }) => Some((*destination, *destination + (*end - *start))),
         _ => view.audio_detail.event.range,
     };
