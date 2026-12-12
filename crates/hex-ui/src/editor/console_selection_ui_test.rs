@@ -52,6 +52,78 @@ fn session(visual: &mut VisualTestContext, editor: &Entity<EditorView>) {
     visual.run_until_parked();
 }
 #[gpui::test]
+fn double_click_empty_console_cell_creates_and_opens_one_midi_clip(cx: &mut TestAppContext) {
+    let (mut visual, editor, tracks) = live_tracks(cx, 1, false);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "first".into(),
+            },
+        ))));
+    });
+    receive(&mut visual, &editor);
+    session(&mut visual, &editor);
+    let track = tracks[0];
+    let scene = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.scenes()[0].id()
+    });
+    let position = visual
+        .debug_bounds(Box::leak(
+            format!("console-cell-{}-{}", track.value(), scene.value()).into_boxed_str(),
+        ))
+        .unwrap()
+        .center();
+    visual.simulate_click(position, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.session_grid.selected_cell, Some((track, scene)));
+        assert!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .session_cell(track, scene)
+                .is_none()
+        );
+    });
+    visual.simulate_event(gpui::MouseDownEvent {
+        position,
+        modifiers: Modifiers::default(),
+        button: MouseButton::Left,
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual.simulate_event(gpui::MouseUpEvent {
+        position,
+        modifiers: Modifiers::default(),
+        button: MouseButton::Left,
+        click_count: 2,
+    });
+    receive(&mut visual, &editor);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let Some(hex_project::SessionCellContent::Midi(clip)) = project.session_cell(track, scene)
+        else {
+            panic!("expected a MIDI clip");
+        };
+        assert_eq!(view.selected_clip, Some(clip.id()));
+        assert!(view.audio_detail.clip_view_open);
+    });
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    receive(&mut visual, &editor);
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .session_cell(track, scene)
+                .is_none()
+        );
+    });
+}
+
+#[gpui::test]
 fn console_multi_selection_is_visible_and_drags_as_one_history_step(cx: &mut TestAppContext) {
     let (mut visual, editor, ids) = live_tracks(cx, 4, false);
     let group = group(&mut visual, &editor, &ids[..1]);

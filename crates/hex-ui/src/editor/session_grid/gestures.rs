@@ -529,19 +529,19 @@ impl EditorView {
         );
     }
 
-    pub(super) fn create_session_midi(&mut self, track: TrackId, scene: SceneId) {
+    pub(super) fn create_session_midi(&mut self, track: TrackId, scene: SceneId) -> bool {
         let Some(state) = self.state.as_ref() else {
-            return;
+            return false;
         };
         if self.edit_pending() || state.project.track(track).is_none() {
-            return;
+            return false;
         }
         if !matches!(
             state.project.session_cell(track, scene),
             None | Some(SessionCellContent::Stop)
         ) {
             self.error = Some("session cell is occupied".into());
-            return;
+            return false;
         }
         self.enqueue(Request::Edit(Command::from(
             hex_project::ClipCommand::CreateSessionMidiClip {
@@ -550,7 +550,7 @@ impl EditorView {
                 name: "midi clip".into(),
                 source_length: BeatTime::from_quarters(4).unwrap_or(BeatTime::ONE),
             },
-        )));
+        )))
     }
 
     pub(super) fn copy_arrangement_midi_to_session(&mut self, track: TrackId, scene: SceneId) {

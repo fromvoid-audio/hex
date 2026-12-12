@@ -420,21 +420,33 @@ impl EditorView {
                             theme::PaletteRole::Muted,
                         )))
                         .child(theme::text("·"))
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            if view.session_callback_current(revision, generation)
-                                && view.cell_still_contains(
-                                    track_id,
-                                    scene_id,
-                                    CellExpectation::Empty,
-                                )
-                            {
-                                view.focus_track_details(window);
-                                view.focus.focus(window);
-                                view.advance_selection_intent();
-                                view.select_session_cell(track_id, scene_id);
-                            }
-                            cx.notify();
-                        }));
+                        .on_click(cx.listener(
+                            move |view, event: &gpui::ClickEvent, window, cx| {
+                                if view.session_callback_current(revision, generation)
+                                    && view.cell_still_contains(
+                                        track_id,
+                                        scene_id,
+                                        CellExpectation::Empty,
+                                    )
+                                {
+                                    let create_clip =
+                                        event.click_count() == 2 && event.standard_click();
+                                    if !create_clip {
+                                        view.focus_track_details(window);
+                                    }
+                                    view.focus.focus(window);
+                                    view.advance_selection_intent();
+                                    view.select_session_cell(track_id, scene_id);
+                                    if create_clip
+                                        && view.focus_clip_details(window, cx)
+                                        && view.create_session_midi(track_id, scene_id)
+                                    {
+                                        view.audio_detail.clip_view_open = true;
+                                    }
+                                }
+                                cx.notify();
+                            },
+                        ));
                 }
             }
             // Separate narrow edge hit surfaces select insertion, never replace
