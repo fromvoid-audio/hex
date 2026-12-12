@@ -514,6 +514,38 @@ fn workspace_tab_switches_both_directions_without_edit_or_view_state_loss(cx: &m
 }
 
 #[gpui::test]
+fn workspace_tab_switches_after_mixer_drag_but_not_during_it(cx: &mut TestAppContext) {
+    cx.update(hex_widgets::bind_numeric_control_keys);
+    for main in [false, true] {
+        let (_files, mut visual, editor, [track, _]) = super::track_gain::tests::actor_fixture(cx);
+        visual.update(|window, cx| {
+            editor.update(cx, |v, cx| {
+                v.set_mode(EditorMode::Session);
+                v.focus.focus(window);
+                cx.notify();
+            })
+        });
+        visual.run_until_parked();
+        let selector = if main {
+            "main-volume-slider"
+        } else {
+            format!("track-volume-{}-slider", track.value()).leak()
+        };
+        let start = visual.debug_bounds(selector).unwrap().center();
+        let end = start - gpui::point(gpui::px(0.0), gpui::px(18.0));
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+        visual.simulate_keystrokes("tab");
+        editor.read_with(&visual, |v, _| assert_eq!(v.mode, EditorMode::Session));
+        visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        visual.simulate_keystrokes("tab");
+        editor.read_with(&visual, |v, _| assert_eq!(v.mode, EditorMode::Arrangement));
+        visual.simulate_keystrokes("tab");
+        editor.read_with(&visual, |v, _| assert_eq!(v.mode, EditorMode::Session));
+    }
+}
+
+#[gpui::test]
 fn workspace_tab_leaves_browser_numeric_and_nested_focus_in_charge(cx: &mut TestAppContext) {
     cx.update(hex_widgets::bind_numeric_control_keys);
     let (_files, handle, editor) = fixture(cx);

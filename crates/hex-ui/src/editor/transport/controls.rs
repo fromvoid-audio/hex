@@ -28,7 +28,10 @@ impl EditorView {
                 self.workspace_view_name()
             )),
             style,
-            move |view, _, _| view.set_mode(next),
+            move |view, window, _| {
+                view.set_mode(next);
+                view.focus.focus(window);
+            },
             cx,
         )
         .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))

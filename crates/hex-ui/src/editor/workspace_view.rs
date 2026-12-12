@@ -121,6 +121,21 @@ impl EditorView {
         }
     }
 
+    // A numeric control keeps focus after a drag so it can still receive arrow keys.
+    // Plain Tab can leave it once the pointer and any text draft have been released.
+    fn idle_numeric_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+        let contexts = window.context_stack();
+        contexts
+            .iter()
+            .any(|context| context.contains("hex_numeric_control"))
+            && !contexts.iter().any(|context| {
+                context.contains("hex_text_editing") || context.contains("hex_text_input")
+            })
+            && !window.is_pointer_dragging()
+            && !self.tracks.gain_controls.has_pending_draft(cx)
+            && !self.device_panel.has_pending_draft(cx)
+    }
+
     /// Bubbling, never capture/global: children retain local traversal and text input.
     pub(super) fn workspace_tab(
         &mut self,
@@ -136,7 +151,9 @@ impl EditorView {
         if event.keystroke.key != "tab"
             || (event.keystroke.modifiers != Modifiers::default() && !reverse)
             || event.is_held
-            || !(self.focus.is_focused(window) || self.track_header_focused(window))
+            || !(self.focus.is_focused(window)
+                || self.track_header_focused(window)
+                || (!reverse && self.idle_numeric_focus(window, cx)))
             || self.tracks.name.is_editing()
             || self.interaction.clip_name_edit.is_some()
             || self.has_blocking_overlay()
@@ -184,7 +201,7 @@ impl EditorView {
             EditorMode::Arrangement => EditorMode::Session,
             EditorMode::Session => EditorMode::Arrangement,
         });
-        // A focused track header leaves the tree when Console mounts.
+        // The focused header or numeric control may unmount when switching views.
         self.focus.focus(window);
         cx.notify();
         true
