@@ -24,6 +24,11 @@ pub enum DialLayout {
 }
 
 impl DialLayout {
+    /// Clockwise angle in radians at a normalized rail position.
+    pub fn angle(self, position: f32) -> f32 {
+        self.start() + position.clamp(0.0, 1.0) * SWEEP
+    }
+
     fn start(self) -> f32 {
         match self {
             Self::ReadoutGap => std::f32::consts::FRAC_PI_2,
@@ -64,7 +69,7 @@ impl DialValue {
     }
 
     fn angle(self, position: f32) -> f32 {
-        self.layout.start() + position * SWEEP
+        self.layout.angle(position)
     }
 
     fn fill_angles(self) -> Option<(f32, f32)> {
