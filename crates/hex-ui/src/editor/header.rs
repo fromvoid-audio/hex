@@ -55,6 +55,7 @@ pub(super) fn window_controls(
     ];
     let mut lights = div()
         .id("window-controls")
+        .when(cfg!(target_os = "macos"), |lights| lights.occlude())
         .absolute()
         .left_2()
         .top_0()
@@ -111,6 +112,36 @@ pub(super) fn window_controls(
     lights
 }
 
+/// The native drag can consume mouse-up. Decide from the initial press,
+/// before the pointer can cross from a control into an empty gap.
+#[cfg(target_os = "macos")]
+pub(super) fn drag_backdrop(cx: &gpui::Context<super::EditorView>) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(TOOLBAR_HEIGHT))
+        .occlude()
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|_view, event: &gpui::MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                if event.click_count == 2 {
+                    window.titlebar_double_click();
+                } else if event.click_count == 1 && !window.is_fullscreen() {
+                    // GPUI's headless TestWindow has no native move implementation.
+                    #[cfg(all(test, feature = "ui-test-support"))]
+                    {
+                        _view.test_probes.window_move_requests += 1;
+                    }
+                    #[cfg(not(all(test, feature = "ui-test-support")))]
+                    window.start_window_move();
+                }
+            }),
+        )
+}
+
 pub(super) fn toolbar_row(theme: impl theme::ThemeSource) -> Stateful<Div> {
     let active_theme = theme.active_theme();
     let row = div()
@@ -126,9 +157,9 @@ pub(super) fn toolbar_row(theme: impl theme::ThemeSource) -> Stateful<Div> {
         .border_b_1()
         .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
         .bg(rgb(active_theme.color(theme::PaletteRole::Surface)));
-    if cfg!(target_os = "windows") {
-        // On Windows, `WindowControlArea::Drag` (`HTCAPTION`) handles
-        // double-click maximize/restore natively.
+    if cfg!(any(target_os = "windows", target_os = "macos")) {
+        // Windows handles double-clicks in HTCAPTION. On macOS only the
+        // first-row backdrop may receive titlebar gestures.
         row
     } else {
         row.on_click(|event, window, cx| {
@@ -168,6 +199,67 @@ mod ui_tests {
     };
     use hex_project::Project;
     use std::sync::Arc;
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn only_empty_first_row_space_starts_window_moves(cx: &mut TestAppContext) {
+        use gpui::Modifiers;
+        let (handle, editor) = super::super::clip_drag_ui_test::editor_window(
+            cx,
+            Project::new(48_000).unwrap(),
+            Arc::default(),
+        );
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        assert!(
+            !visual.update(
+                |_, cx| super::super::window_lifecycle::editor_window_options(cx).is_movable
+            ),
+            "AppKit must not claim the entire transparent titlebar"
+        );
+        for (index, width) in [1240., 1600.].into_iter().enumerate() {
+            visual.simulate_resize(size(px(width), px(760.)));
+            visual.run_until_parked();
+            let left = visual.debug_bounds("transport-left-zone").unwrap();
+            let center = visual.debug_bounds("transport-center-zone").unwrap();
+            let gap = point((left.right() + center.left()) / 2., center.center().y);
+            assert!(gap.x > left.right() && gap.x < center.left());
+            for selector in [
+                "transport-play-icon",
+                "transport-stop-icon",
+                "record-toggle",
+                "project-tempo-field",
+                "window-control-close",
+                "workspace-view-toggle",
+            ] {
+                let pos = visual.debug_bounds(selector).expect(selector).center();
+                visual.simulate_mouse_down(pos, MouseButton::Left, Modifiers::default());
+                visual.simulate_mouse_move(gap, MouseButton::Left, Modifiers::default());
+                visual.simulate_mouse_up(gap, MouseButton::Left, Modifiers::default());
+                visual.run_until_parked();
+                assert_eq!(
+                    editor.read_with(&visual, |v, _| v.test_probes.window_move_requests),
+                    index,
+                    "{selector}"
+                );
+            }
+            if width < super::WIDE_TOOLBAR_MIN_WIDTH {
+                let lower = point(gap.x, gap.y + px(super::TOOLBAR_HEIGHT));
+                visual.simulate_click(lower, Modifiers::default());
+            }
+            visual.simulate_mouse_down(gap, MouseButton::Right, Modifiers::default());
+            visual.simulate_mouse_up(gap, MouseButton::Right, Modifiers::default());
+            assert_eq!(
+                editor.read_with(&visual, |v, _| v.test_probes.window_move_requests),
+                index
+            );
+            visual.simulate_mouse_down(gap, MouseButton::Left, Modifiers::default());
+            assert_eq!(
+                editor.read_with(&visual, |v, _| v.test_probes.window_move_requests),
+                index + 1
+            );
+            visual.simulate_mouse_up(gap, MouseButton::Left, Modifiers::default());
+        }
+    }
 
     #[gpui::test]
     fn cpu_meter_click_resets_the_visible_overload(cx: &mut TestAppContext) {

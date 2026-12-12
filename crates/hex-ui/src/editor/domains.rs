@@ -295,6 +295,8 @@ pub(in crate::editor) struct PersistenceState {
 #[cfg(test)]
 #[derive(Default)]
 pub(in crate::editor) struct EditorTestProbes {
+    #[cfg(all(target_os = "macos", feature = "ui-test-support"))]
+    pub(in crate::editor) window_move_requests: usize,
     pub(in crate::editor) drag_move_event_count: usize,
     pub(in crate::editor) last_enqueued_edit: Option<hex_project::Command>,
     pub(in crate::editor) last_enqueued_clip_conversion: Option<(u64, u64, ClipId, bool)>,

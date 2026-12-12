@@ -30,6 +30,9 @@ pub(super) fn editor_window_options_with_size(cx: &App, width: f32, height: f32)
             hide_native_window_controls: cfg!(target_os = "macos"),
             ..Default::default()
         }),
+        // AppKit would otherwise drag the entire transparent titlebar,
+        // including controls. Only the toolbar's empty backdrop opts in.
+        is_movable: !cfg!(target_os = "macos"),
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(880.0), px(540.0))),
         ..Default::default()
