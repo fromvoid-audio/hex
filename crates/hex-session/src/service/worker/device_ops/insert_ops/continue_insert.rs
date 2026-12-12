@@ -6,7 +6,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>) -> ControlFlow<()> {
     let Some(mut pending) = ctx.worker.devices.pending_device_insert.take() else {
         return ControlFlow::Continue(());
     };
-    use resident_audio::device_insert::Progress;
+    use resident_audio::device_insert::{Operation, Progress};
     let cancel = ctx.worker.doc.session.shutdown.load(Ordering::Acquire)
         || pending.document_intent != ctx.worker.doc.document_intent.load(Ordering::Acquire);
     let Some(progress) = pending.poll(cancel) else {
@@ -158,6 +158,17 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>) -> ControlFlow<()> {
                     DeviceInsertOutcome::ProjectCommitFailed
                 }
             }
+        }
+        DeviceInsertAudioState::Refused(
+            reason @ hex_engine::PlaybackHandoffRejection::LatencyLayoutChanged,
+        ) if matches!(
+            operation,
+            Operation::Device(GraphEditOperation::InsertDevice)
+        ) =>
+        {
+            ctx.outcome.status = Some("device not inserted".into());
+            ctx.outcome.error = Some("cannot change latency live · stop playback and retry".into());
+            DeviceInsertOutcome::Refused(reason)
         }
         DeviceInsertAudioState::Refused(reason)
             if pending.is_live_return_power_off()
