@@ -56,10 +56,9 @@ python3 scripts/manual.py verify --output artifacts/manual-preview
 
 For `ship` releases configured in `release.toml`, the `[docs]` stage is
 mandatory (and cannot be bypassed with `--skip-tests`). Before checks, version
-bumping, and packaging, `ship` runs `scripts/sync-manual.py update` (invoking
-Antigravity CLI `agy` headless mode when installed, falling back to `codex` or
-`claude`) to keep `docs/manual/manual.md`—including versioned `what's new`
-entries, standout features, and `[early / underdeveloped]` notices—synchronized
+bumping, and packaging, `ship` runs `scripts/sync-manual.py update` with GPT
+via Codex CLI (`gpt-6.1-sol`) to keep `docs/manual/manual.md`, including versioned `what's new`
+entries, standout features, and `[early / underdeveloped]` notices, synchronized
 with `HEAD`, then runs `scripts/sync-changelog.py update` to synchronize the
 embedded in-app changelog (`changelog/generated.json`) from `docs/manual/manual.md`.
 It verifies both via `scripts/sync-manual.py verify`, `scripts/sync-changelog.py verify`,

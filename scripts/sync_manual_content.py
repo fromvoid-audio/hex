@@ -6,8 +6,7 @@ Maintains docs/manual/manual.md in Ableton Live reference manual format with:
 - explicit [early / underdeveloped] maturity callouts
 - deterministic verification run as a mandatory gate by `ship`
 
-Supports Antigravity CLI (`agy`) headless mode first, with automatic fallback to
-`codex` (`codex exec`) or `claude` (`claude -p`), or a custom command template.
+Release documentation is generated with GPT through Codex CLI.
 """
 from __future__ import annotations
 
