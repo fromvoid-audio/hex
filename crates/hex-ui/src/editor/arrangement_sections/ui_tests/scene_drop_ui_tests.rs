@@ -47,44 +47,43 @@ fn console_scene_fixture(
 }
 
 #[gpui::test]
-fn drag_console_scene_to_main_track_places_linked_scene_repeats_undoes_and_persists(
-    cx: &mut TestAppContext,
-) {
+fn drag_console_scene_to_main_track_copies_contents_undoes_and_persists(cx: &mut TestAppContext) {
     let (handle, editor, chorus) = console_scene_fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
 
+    // Hold the Console scene name and use Tab to reveal the Arrangement target.
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.set_mode(EditorMode::Session);
+            view.focus.focus(window);
+            cx.notify();
+        });
+    });
+    visual.run_until_parked();
+    let source = visual
+        .debug_bounds(Box::leak(
+            format!("console-scene-menu-{}", chorus.value()).into_boxed_str(),
+        ))
+        .expect("console scene name")
+        .center();
+    let modifiers = Modifiers::default();
+    visual.simulate_mouse_down(source, gpui::MouseButton::Left, modifiers);
+    visual.simulate_mouse_move(
+        gpui::point(source.x - gpui::px(10.0), source.y),
+        gpui::MouseButton::Left,
+        modifiers,
+    );
+    visual.run_until_parked();
+    assert!(visual.update(|_, cx| cx.has_active_drag()));
+    visual.simulate_keystrokes("tab");
+    visual.run_until_parked();
     let main_lane = visual
         .debug_bounds("main-track-lane")
         .expect("arrangement main track lane");
-
-    // 1. Capture stable Console scene drag payload (default duration = 4 quarters from active cell).
-    let drag_payload = editor.read_with(&visual, |view, _| {
-        let state = view.state.as_ref().unwrap();
-        ConsoleSceneDrag {
-            project_generation: view.project_generation,
-            revision: state.revision,
-            scene: chorus,
-            name: "chorus".into(),
-            duration: state.project.default_scene_placement_length(chorus),
-            color: ElementColor::Blue,
-        }
-    });
-    assert_eq!(drag_payload.duration, BeatTime::from_quarters(4).unwrap());
-
-    // Hover over main-track-lane -> shows live candidate preview without mutating canonical state.
-    let drop_x = f32::from(main_lane.origin.x) + 4.0;
-    let drop_y = f32::from(main_lane.center().y);
-    editor.update(&mut visual, |view, cx| {
-        view.begin_console_scene_drag(drag_payload.clone());
-        assert!(view.hover_console_scene_on_main_track(
-            &drag_payload,
-            drop_x,
-            drop_y,
-            Modifiers::default()
-        ));
-        cx.notify();
-    });
+    let target = gpui::point(main_lane.origin.x + gpui::px(4.0), main_lane.center().y);
+    let drop_y = f32::from(target.y);
+    visual.simulate_mouse_move(target, gpui::MouseButton::Left, modifiers);
     visual.run_until_parked();
     assert!(
         visual.debug_bounds("arrangement-section-0").is_some(),
@@ -102,16 +101,7 @@ fn drag_console_scene_to_main_track_places_linked_scene_repeats_undoes_and_persi
         );
     });
 
-    // Drop onto main-track-lane -> holds frozen preview in pending_edit across repaints until exact ACK!
-    editor.update(&mut visual, |view, cx| {
-        assert!(view.drop_console_scene_on_main_track(
-            &drag_payload,
-            drop_x,
-            drop_y,
-            Modifiers::default()
-        ));
-        cx.notify();
-    });
+    visual.simulate_mouse_up(target, gpui::MouseButton::Left, modifiers);
     // Delayed terminal/repaint check (AGENTS.md Golden Rule #6): run multiple repaints BEFORE delivering terminal.
     visual.run_until_parked();
     visual.run_until_parked();
@@ -134,7 +124,7 @@ fn drag_console_scene_to_main_track_places_linked_scene_repeats_undoes_and_persi
         "frozen final preview must remain painted across repaints before terminal acknowledgement"
     );
 
-    // Deliver exact terminal acknowledgement from service and install canonical linked placement.
+    // Deliver exact terminal acknowledgement from service and install canonical scene copy.
     let first_event = editor.update(&mut visual, |view, _| next(&view.service));
     assert!(first_event.error.is_none(), "{:?}", first_event.error);
     editor.update(&mut visual, |view, cx| {
@@ -146,7 +136,12 @@ fn drag_console_scene_to_main_track_places_linked_scene_repeats_undoes_and_persi
         assert!(!view.timeline_nav.sections.pending());
         let sections = view.state.as_ref().unwrap().project.arrangement_sections();
         assert_eq!(sections.len(), 1);
-        assert_eq!(sections[0].linked_scene(), Some(chorus));
+        assert_eq!(sections[0].linked_scene(), None);
+        let track = &view.state.as_ref().unwrap().project.tracks()[0];
+        let copied = &track.midi_clips()[0];
+        assert_eq!(copied.name(), "chords");
+        assert_eq!(copied.start(), sections[0].start());
+        assert_eq!(copied.length(), BeatTime::from_quarters(4).unwrap());
         assert_eq!(sections[0].name(), "chorus");
     });
 
@@ -158,7 +153,6 @@ fn drag_console_scene_to_main_track_places_linked_scene_repeats_undoes_and_persi
             revision: state.revision,
             scene: chorus,
             name: "chorus".into(),
-            duration: state.project.default_scene_placement_length(chorus),
             color: ElementColor::Rose,
         }
     });
@@ -182,10 +176,11 @@ fn drag_console_scene_to_main_track_places_linked_scene_repeats_undoes_and_persi
     editor.read_with(&visual, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
         assert_eq!(project.arrangement_sections().len(), 2);
-        assert_eq!(project.linked_sections_for_scene(chorus).count(), 2);
+        assert_eq!(project.linked_sections_for_scene(chorus).count(), 0);
+        assert_eq!(project.tracks()[0].midi_clips().len(), 2);
     });
 
-    // 3. One Undo removes the repeated placement; Redo restores it with the link intact.
+    // 3. One Undo removes the repeated placement; Redo restores its contents.
     editor.update(&mut visual, |view, _| {
         view.service.submit(Request::Undo).unwrap();
     });
@@ -196,12 +191,9 @@ fn drag_console_scene_to_main_track_places_linked_scene_repeats_undoes_and_persi
     });
     editor.read_with(&visual, |view, _| {
         assert_eq!(
-            view.state
-                .as_ref()
-                .unwrap()
-                .project
-                .linked_sections_for_scene(chorus)
-                .count(),
+            view.state.as_ref().unwrap().project.tracks()[0]
+                .midi_clips()
+                .len(),
             1
         );
     });
@@ -215,17 +207,14 @@ fn drag_console_scene_to_main_track_places_linked_scene_repeats_undoes_and_persi
     });
     editor.read_with(&visual, |view, _| {
         assert_eq!(
-            view.state
-                .as_ref()
-                .unwrap()
-                .project
-                .linked_sections_for_scene(chorus)
-                .count(),
+            view.state.as_ref().unwrap().project.tracks()[0]
+                .midi_clips()
+                .len(),
             2
         );
     });
 
-    // 4. Save/reopen round-trip through hex-session retains both linked placements under schema 131.
+    // 4. Save/reopen round-trip through hex-session retains both copied clips.
     let save_dir = crate::test_temp::TestTempDir::new("hex-scene-drop");
     let save_path = save_dir.join("linked-scenes.hex");
     editor.update(&mut visual, |view, _| {
@@ -246,14 +235,7 @@ fn drag_console_scene_to_main_track_places_linked_scene_repeats_undoes_and_persi
     });
     let open_event = editor.update(&mut visual, |view, _| next(&view.service));
     assert!(open_event.error.is_none(), "{:?}", open_event.error);
-    assert_eq!(
-        open_event
-            .state
-            .project
-            .linked_sections_for_scene(chorus)
-            .count(),
-        2
-    );
+    assert_eq!(open_event.state.project.tracks()[0].midi_clips().len(), 2);
 }
 
 #[gpui::test]
@@ -281,7 +263,6 @@ fn console_scene_drop_rejects_main_bus_other_track_overlap_cancel_stale_and_repl
             revision: state.revision,
             scene: chorus,
             name: "chorus".into(),
-            duration: BeatTime::from_quarters(4).unwrap(),
             color: ElementColor::Blue,
         }
     });

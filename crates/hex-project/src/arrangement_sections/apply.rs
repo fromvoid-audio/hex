@@ -74,6 +74,31 @@ pub(crate) fn apply(project: &mut Project, command: SectionCommand) -> Result<Cr
             validate(&project.arrangement_sections, project.tempo_map())?;
             Ok(Created::ArrangementSection(id))
         }
+        SectionCommand::CopyConsoleSceneToArrangement {
+            scene,
+            start,
+            color,
+        } => {
+            let end = project.console_scene_copy_end(scene, start)?;
+            let name = project
+                .scenes()
+                .iter()
+                .find(|item| item.id() == scene)
+                .ok_or(Invalid("console scene no longer exists"))?
+                .name()
+                .to_owned();
+            let marker = apply(
+                project,
+                SectionCommand::AddArrangementSection {
+                    name,
+                    color,
+                    start,
+                    end,
+                },
+            )?;
+            project.place_console_scene_clips(scene, start)?;
+            Ok(marker)
+        }
         SectionCommand::PlaceLinkedScene {
             scene,
             start,

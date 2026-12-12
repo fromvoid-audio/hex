@@ -510,7 +510,6 @@ impl EditorView {
             revision,
             scene: scene_id,
             name: scene.name().to_owned(),
-            duration: state.project.default_scene_placement_length(scene_id),
             color: drag_color,
         };
         let scene_column = div()

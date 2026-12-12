@@ -8,6 +8,117 @@ use crate::{
 use std::sync::Arc;
 
 impl Project {
+    /// Resolve the end of one finite pass of every clip in a Console scene.
+    /// Audio keeps its frame duration at the destination tempo, while MIDI
+    /// keeps its beat duration. The preview allocates no project IDs.
+    pub fn console_scene_copy_end(
+        &self,
+        scene: SceneId,
+        start: BeatTime,
+    ) -> Result<BeatTime, Invalid> {
+        if self.scenes().iter().all(|item| item.id() != scene) {
+            return Err(Invalid("console scene no longer exists"));
+        }
+        let tempo = self.tempo_map();
+        let start_frame = tempo.beat_to_frame(start)?;
+        let mut end = start;
+        for cell in self
+            .session_cells()
+            .iter()
+            .filter(|cell| cell.scene() == scene)
+        {
+            let item_end = match cell.content() {
+                SessionCellContent::Audio(audio) => {
+                    let duration = audio
+                        .loop_range()
+                        .map_or(audio.source_end(), |range| range.end())
+                        - audio.source_start();
+                    tempo.frame_to_beat(
+                        start_frame
+                            .checked_add(duration)
+                            .ok_or(Invalid("scene exceeds timeline"))?,
+                    )?
+                }
+                SessionCellContent::Midi(midi) => {
+                    checked_beat_end(start, arrangement_midi_duration(midi)?)?
+                }
+                SessionCellContent::Stop => continue,
+            };
+            end = end.max(item_end);
+        }
+        if end == start {
+            end = checked_beat_end(start, BeatTime::from_quarters(16)?.raw())?;
+        }
+        tempo.beat_to_frame(end)?;
+        Ok(end)
+    }
+
+    /// Copy the scene's finite concerted launch onto its original tracks.
+    /// The caller owns the arrangement marker and the atomic history step.
+    pub(crate) fn place_console_scene_clips(
+        &mut self,
+        scene: SceneId,
+        start: BeatTime,
+    ) -> Result<(), Invalid> {
+        let start_frame = self.tempo_map().beat_to_frame(start)?;
+        let mut placements = Vec::new();
+        for cell in self
+            .session_cells()
+            .iter()
+            .filter(|cell| cell.scene() == scene)
+        {
+            let track = self
+                .track(cell.track())
+                .filter(|track| !track.is_group())
+                .ok_or(Invalid("console scene track is unavailable"))?;
+            let (content, end_frame) = match cell.content() {
+                SessionCellContent::Audio(audio) => {
+                    let clip = arrangement_audio(audio, start_frame, self)?;
+                    let end = clip
+                        .start()
+                        .checked_add(clip.duration())
+                        .ok_or(Invalid("scene exceeds timeline"))?;
+                    (ClipGroupContent::Audio(clip), end)
+                }
+                SessionCellContent::Midi(midi) => {
+                    let clip = arrangement_midi(midi, start, self)?;
+                    let end = self
+                        .tempo_map()
+                        .beat_to_frame(checked_beat_end(start, clip.length().raw())?)?;
+                    (ClipGroupContent::Midi(clip), end)
+                }
+                SessionCellContent::Stop => continue,
+            };
+            if track.clips().iter().any(|clip| {
+                clip.start() < end_frame
+                    && clip.start().saturating_add(clip.duration()) > start_frame
+            }) {
+                return Err(Invalid("scene drop would overwrite arrangement clips"));
+            }
+            for clip in track.midi_clips() {
+                let clip_start = self.tempo_map().beat_to_frame(clip.start())?;
+                let clip_end = self
+                    .tempo_map()
+                    .beat_to_frame(checked_beat_end(clip.start(), clip.length().raw())?)?;
+                if clip_start < end_frame && clip_end > start_frame {
+                    return Err(Invalid("scene drop would overwrite arrangement clips"));
+                }
+            }
+            placements
+                .try_reserve(1)
+                .map_err(|_| Invalid("could not reserve scene clips"))?;
+            placements.push(ClipGroupPreview {
+                track: cell.track(),
+                content,
+            });
+        }
+        if !placements.is_empty() {
+            crate::clip_group::place_batch(self, placements, &[])?;
+            crate::clip_group::validate_replacement(self)?;
+        }
+        Ok(())
+    }
+
     /// Resolve a current Console clip and a normal destination track. The
     /// projection retains its source identity and allocates no project IDs.
     /// The editor assigns a fresh placement on commit.
@@ -86,23 +197,10 @@ fn arrangement_midi(
     start: BeatTime,
     project: &Project,
 ) -> Result<MidiClip, Invalid> {
-    let source = midi.source();
-    let pass = source.effective_end().raw() - source.source_start().raw();
-    let offset = midi.playback_offset().raw();
-    let length = pass
-        .checked_sub(offset)
-        .filter(|length| *length > 0)
-        .or_else(|| {
-            source
-                .looping()
-                .then(|| source.loop_end().raw() - source.loop_start().raw())
-        })
-        .ok_or(Invalid("console midi clip has no remaining playback"))?;
-    let end = start
-        .raw()
-        .checked_add(length)
-        .ok_or(Invalid("clip exceeds timeline"))?;
-    project.tempo_map().beat_to_frame(BeatTime::from_raw(end))?;
+    let length = arrangement_midi_duration(midi)?;
+    project
+        .tempo_map()
+        .beat_to_frame(checked_beat_end(start, length)?)?;
     Ok(MidiClip {
         content_view: None,
         active: midi.active(),
@@ -117,10 +215,143 @@ fn arrangement_midi(
     })
 }
 
+fn arrangement_midi_duration(midi: &SessionMidiClip) -> Result<u64, Invalid> {
+    let source = midi.source();
+    let pass = source.effective_end().raw() - source.source_start().raw();
+    let offset = midi.playback_offset().raw();
+    pass.checked_sub(offset)
+        .filter(|length| *length > 0)
+        .or_else(|| {
+            source
+                .looping()
+                .then(|| source.loop_end().raw() - source.loop_start().raw())
+        })
+        .ok_or(Invalid("console midi clip has no remaining playback"))
+}
+
+fn checked_beat_end(start: BeatTime, length: u64) -> Result<BeatTime, Invalid> {
+    start
+        .raw()
+        .checked_add(length)
+        .map(BeatTime::from_raw)
+        .ok_or(Invalid("scene exceeds timeline"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{ClipCommand, Created, Editor, SessionAudioLoop, TrackCommand};
+
+    #[test]
+    fn console_scene_copy_keeps_audio_frames_midi_beats_and_source_identity() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let mut add_track = |name: &str| {
+            let Created::Track(track) = editor
+                .execute(TrackCommand::AddTrack { name: name.into() }.into())
+                .unwrap()
+            else {
+                panic!("track");
+            };
+            track
+        };
+        let audio_track = add_track("audio");
+        let midi_track = add_track("midi");
+        let Created::Scene(scene) = editor
+            .execute(
+                ClipCommand::AddScene {
+                    name: "original".into(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("scene");
+        };
+        let Created::Asset(asset) = editor
+            .execute(
+                ClipCommand::AddAsset {
+                    path: "/test/scene.wav".into(),
+                    sample_rate: 48_000,
+                    frames: 96_000,
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("asset");
+        };
+        let start = BeatTime::from_quarters(8).unwrap();
+        for command in [
+            crate::Command::from(TrackCommand::SetTempoPoint {
+                beat: start,
+                tempo: crate::Tempo::new(60_000_000).unwrap(),
+            }),
+            ClipCommand::CreateSessionAudioClip {
+                track: audio_track,
+                scene,
+                name: "audio".into(),
+                asset,
+                source_start: 0,
+                source_end: 96_000,
+            }
+            .into(),
+            ClipCommand::CreateSessionMidiClip {
+                track: midi_track,
+                scene,
+                name: "midi".into(),
+                source_length: BeatTime::ONE,
+            }
+            .into(),
+        ] {
+            editor.execute(command).unwrap();
+        }
+        let source_cells = editor.project().session_cells().to_vec();
+        let start_frame = editor.project().tempo_map().beat_to_frame(start).unwrap();
+        let command = crate::Command::from(crate::SectionCommand::CopyConsoleSceneToArrangement {
+            scene,
+            start,
+            color: crate::ElementColor::Blue,
+        });
+        let Created::ArrangementSection(placed) = editor.execute(command.clone()).unwrap() else {
+            panic!("arrangement scene");
+        };
+        let project = editor.project();
+        let marker = project.arrangement_section(placed).unwrap();
+        assert_eq!(marker.name(), "original");
+        assert_eq!(marker.linked_scene(), None);
+        assert_eq!(marker.end(), BeatTime::from_quarters(10).unwrap());
+        let audio = &project.track(audio_track).unwrap().clips()[0];
+        let midi = &project.track(midi_track).unwrap().midi_clips()[0];
+        assert_eq!(
+            (audio.asset(), audio.start(), audio.duration()),
+            (asset, start_frame, 96_000)
+        );
+        assert_eq!((midi.start(), midi.length()), (start, BeatTime::ONE));
+        assert_eq!(project.session_cells(), source_cells);
+        let after = project.snapshot();
+        assert!(editor.execute(command).is_err());
+        assert_eq!(editor.project().snapshot(), after);
+        assert!(editor.undo());
+        assert!(editor.project().arrangement_section(placed).is_none());
+        assert!(
+            editor
+                .project()
+                .track(audio_track)
+                .unwrap()
+                .clips()
+                .is_empty()
+        );
+        assert!(
+            editor
+                .project()
+                .track(midi_track)
+                .unwrap()
+                .midi_clips()
+                .is_empty()
+        );
+        assert!(editor.redo());
+        assert_eq!(editor.project().snapshot(), after);
+    }
 
     #[test]
     fn console_audio_copy_retains_intro_cycle_and_original_media() {

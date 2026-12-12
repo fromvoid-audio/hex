@@ -251,6 +251,7 @@ impl Command {
                 | SectionCommand::RenameArrangementLocator { .. }
                 | SectionCommand::RemoveArrangementLocator(_)
                 | SectionCommand::AddArrangementSection { .. }
+                | SectionCommand::CopyConsoleSceneToArrangement { .. }
                 | SectionCommand::PlaceLinkedScene { .. }
                 | SectionCommand::UnlinkSectionScene(_)
                 | SectionCommand::SetArrangementSectionRange { .. }

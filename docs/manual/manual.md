@@ -375,6 +375,7 @@ in a new project, adding the first arrangement audio or midi clip automatically 
 press `tab` to switch to **console view**, which presents one scene/clip grid cell per track/scene alongside vertical mixer strips and return buses.
 
 - double-click an empty track cell to create a midi clip and open its editor.
+- drag a console scene by its header, press `tab` while holding it, and drop it onto the arranger's main lane. the arranger gets an independent scene and one pass of each audio and midi clip on its original track. use free timeline space for the scene.
 - drag a console clip, press `tab` while holding it, and drop onto a track lane in the arranger to copy it. the console slot keeps its original clip.
 - drag a forward arranger midi clip or a plain audio clip, press `tab` while holding it, and drop onto any empty console track cell. the arranger keeps its original clip.
 - select a clip cell or scene and press `return` to launch it quantized to the toolbar's launch dropdown. outgoing audio clips fade briefly when replaced by a new launch.
