@@ -66,35 +66,52 @@ inline bool has_visible_plugin_popup(NSWindow* panel) {
     return false;
 }
 
-// Keep plug-in popup/dropdown windows (e.g. JUCE borderless MenuWindow created
-// at NSNormalWindowLevel or NSFloatingWindowLevel) strictly above the floating
-// editor panel so hover/clicks cannot fall through to the panel and dismiss them.
-// Titled auxiliary plug-in dialogs below the panel level are raised just above
-// the panel while remaining beneath NSPopUpMenuWindowLevel.
-inline void elevate_plugin_popups(NSPanel* panel) {
+// A plug-in can restore its menu's level during tracking. Raising it from
+// the event pump then creates a feedback loop. Yield the host panel instead,
+// preserving the plug-in's ordering of menus and submenus.
+inline void sync_editor_window_order(NSPanel* panel) {
     if(!panel || !NSApp || ![panel isVisible] || ![NSThread isMainThread]) return;
-    static thread_local bool elevating=false;
-    if(elevating) return;
-    elevating=true;
+    static thread_local bool syncing_order=false;
+    if(syncing_order) return;
+    syncing_order=true;
     NSArray<NSWindow*>* windows=[[NSApp windows] copy];
     struct ScopeGuard {
         bool& active;
         NSArray<NSWindow*>* snapshot;
         ~ScopeGuard() { [snapshot release];active=false; }
-    } guard{elevating,windows};
-    const NSInteger panel_level=[panel level];
-    const NSInteger popup_level=std::max<NSInteger>(NSPopUpMenuWindowLevel,panel_level+1);
-    const NSInteger dialog_level=panel_level+1;
+    } guard{syncing_order,windows};
+    NSInteger level=NSFloatingWindowLevel;
+    bool shares_level=false;
     for(NSWindow* other in windows) {
         if(!is_eligible_plugin_auxiliary_window(other,panel)) continue;
-        const bool titled=([other styleMask]&NSWindowStyleMaskTitled)!=0;
-        const NSInteger target=titled?dialog_level:popup_level;
-        const NSInteger threshold=titled?panel_level:popup_level;
-        if([other level]<threshold) {
-            [other setLevel:target];
-            // Only reorder when raising level so an already-elevated parent
-            // popup is never brought in front of a newly opened submenu.
-            [other orderFront:nil];
+        if([other styleMask]&NSWindowStyleMaskTitled) {
+            if([other level]<NSFloatingWindowLevel) {
+                [other setLevel:NSFloatingWindowLevel+1];
+                [other orderFront:nil];
+            }
+        } else {
+            // Background surfaces must never pull the editor behind Hex.
+            const NSInteger candidate=[other level];
+            if(candidate>=NSNormalWindowLevel && candidate<=level) {
+                level=candidate;
+                shares_level=true;
+            }
+        }
+    }
+    if([panel level]!=level) [panel setLevel:level];
+    if(!shares_level) return;
+
+    // AppKit lists the active space front to back. Only move the panel if
+    // it actually covers a menu, just behind the backmost such menu.
+    NSArray<NSNumber*>* order=[NSWindow windowNumbersWithOptions:0];
+    if(!order) return;
+    const auto index=[order indexOfObject:@([panel windowNumber])];
+    if(index==NSNotFound) return;
+    for(NSUInteger i=[order count];i>index+1;--i) {
+        NSWindow* other=[NSApp windowWithWindowNumber:[order[i-1] integerValue]];
+        if(is_plugin_popup_window(other,panel) && [other level]==level) {
+            [panel orderWindow:NSWindowBelow relativeTo:[other windowNumber]];
+            break;
         }
     }
 }
@@ -509,7 +526,7 @@ private:
 
 // Subclass NSApplication for the isolated editor helper so plain Spacebar is
 // reserved before plug-in nested event loops, sendEvent:, or local monitors,
-// and plug-in popup menus remain elevated above the floating editor panel.
+// and nested menu tracking keeps the editor panel behind plug-in menus.
 @interface HexVSTEditorApplication : NSApplication {
 @public
     hex_instance::TransportSpaceHook transport_space_hook;
@@ -522,7 +539,7 @@ private:
                         untilDate:(NSDate*)expiration
                            inMode:(NSRunLoopMode)mode
                           dequeue:(BOOL)deqFlag {
-    if(deqFlag && editor_panel) hex_instance::elevate_plugin_popups(editor_panel);
+    if(deqFlag && editor_panel) hex_instance::sync_editor_window_order(editor_panel);
     for(int skipped=0;skipped<64;++skipped) {
         NSEvent* event=[super nextEventMatchingMask:mask
                                           untilDate:expiration
@@ -539,7 +556,7 @@ private:
     const auto hook=transport_space_hook;
     if(hook.intercept && hook.intercept(hook.context,event)) return;
     [super sendEvent:event];
-    if(editor_panel) hex_instance::elevate_plugin_popups(editor_panel);
+    if(editor_panel) hex_instance::sync_editor_window_order(editor_panel);
 }
 @end
 
@@ -560,13 +577,13 @@ private:
 - (void)makeKeyAndOrderFront:(id)sender {
     if(!suppress_activation) {
         [super makeKeyAndOrderFront:sender];
-        hex_instance::elevate_plugin_popups(self);
+        hex_instance::sync_editor_window_order(self);
     }
 }
 - (void)orderFront:(id)sender {
     if(!suppress_activation) {
         [super orderFront:sender];
-        hex_instance::elevate_plugin_popups(self);
+        hex_instance::sync_editor_window_order(self);
     }
 }
 - (void)sendEvent:(NSEvent*)event {
@@ -575,7 +592,7 @@ private:
     if(!suppress_activation && event && hex_instance::is_mouse_down([event type]) && ![NSApp isActive])
         [NSApp activateIgnoringOtherApps:YES];
     [super sendEvent:event];
-    if(!suppress_activation) hex_instance::elevate_plugin_popups(self);
+    if(!suppress_activation) hex_instance::sync_editor_window_order(self);
 }
 - (BOOL)performKeyEquivalent:(NSEvent*)event {
     const auto hook=transport_space_hook;

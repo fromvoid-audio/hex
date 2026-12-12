@@ -162,7 +162,7 @@ public:
     bool pump(bool reserve_space,TransportPress send_transport_press) {
         if(!window) return true;
         @autoreleasepool {
-            elevate_plugin_popups(window);
+            sync_editor_window_order(window);
             // Bound AppKit event work before the next control/cancellation check.
             int pumped=0;
             for(int n=0;n<32 && is_open();++n) {
@@ -181,12 +181,12 @@ public:
                 if(!reserved_space &&
                    (!frame || !frame->handle_key_event(event,reserve_space?&transport_press:nullptr)))
                     [NSApp sendEvent:event];
-                elevate_plugin_popups(window);
+                sync_editor_window_order(window);
                 if(transport_press) send_transport_press();
             }
             if(pumped>0) {
                 [NSApp updateWindows];
-                elevate_plugin_popups(window);
+                sync_editor_window_order(window);
             }
             if(nonactivating_focus_guard_until && is_open() && owner>0) {
                 if(std::chrono::steady_clock::now()>=*nonactivating_focus_guard_until ||
@@ -207,7 +207,7 @@ public:
                     if(active && [active processIdentifier]>0) {
                         visibility.sync(window,is_editor_foreground_group(
                             [active processIdentifier],::getpid(),owner,[active bundleIdentifier]));
-                        elevate_plugin_popups(window);
+                        sync_editor_window_order(window);
                     }
                 }
             }
