@@ -5,7 +5,6 @@ use hex_project::{
 #[derive(Clone, Copy)]
 pub(super) enum Action {
     Pitch(i16),
-    Anchor,
     Warp,
     SelectMode(u8),
     Grain(i16),
@@ -72,16 +71,6 @@ pub(super) fn command(
                     .saturating_add(delta)
                     .clamp(-4_800, 4_800),
             }));
-        }
-        Action::Anchor => {
-            return Ok(Command::from(
-                hex_project::ClipCommand::SetAudioClipMusical {
-                    clip: id,
-                    enabled: clip
-                        .audio_edit()
-                        .is_none_or(|e| e.live_musical_start().is_none()),
-                },
-            ));
         }
         Action::Warp => {
             return Ok(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
@@ -295,8 +284,7 @@ pub(super) fn selection_command(
         Action::Resolution(delta) => ClipEdit::WarpAdjust {
             adjustment: WarpAdjustment::Resolution(delta),
         },
-        Action::Anchor
-        | Action::MarkerAdd
+        Action::MarkerAdd
         | Action::MarkerRemove(_)
         | Action::EnvelopeAdd
         | Action::EnvelopeRemove(_)

@@ -337,7 +337,6 @@ fn action_key(action: Action) -> String {
                     } else {
                         1
                     },
-                Action::Anchor => 2,
                 Action::Warp => 3,
                 Action::Grain(v) =>
                     if v < 0 {

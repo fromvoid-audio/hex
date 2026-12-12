@@ -387,6 +387,17 @@ fn selected_arrangement_audio_shows_left_controls_ruler_and_stereo_waveform(
     assert!(f32::from(play_start.size.width) > 0.0);
     assert!(visual.debug_bounds("source-start-marker").is_some());
     assert!(visual.debug_bounds("play-start-marker").is_some());
+
+    // The space beside warp and loop must not issue a timing conversion.
+    let warp = visual.debug_bounds("audio-clip-warp-toggle").unwrap();
+    let looping = visual.debug_bounds("audio-clip-loop-toggle").unwrap();
+    assert!(warp.right() < looping.left());
+    let blank = point(controls.right() - px(30.0), looping.center().y);
+    assert!(blank.x > looping.right());
+    visual.simulate_click(blank, Modifiers::default());
+    editor.read_with(&visual, |view, _| {
+        assert!(view.test_probes.last_enqueued_edit.is_none());
+    });
 }
 
 #[gpui::test]
