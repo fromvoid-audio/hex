@@ -10,13 +10,21 @@ hex is a native Rust digital audio workstation using GPUI and CPAL, currently in
 
 ## Build
 
-Requires macOS arm64 (Xcode Command Line Tools) and the Rust toolchain pinned in `rust-toolchain.toml` (`rustup`).
+**First time building hex?** Choose your computer for installation steps, copy-and-paste commands and troubleshooting.
+
+- [macOS on Apple silicon](docs/build.md#macos) — primary development platform
+- [Linux on Ubuntu 24.04 LTS](docs/build.md#linux) — experimental
+- [Windows 11 on Intel or AMD](docs/build.md#windows) — experimental
+
+### macOS quick reference
+
+Install Xcode Command Line Tools and Rustup, then run these commands from the hex folder. The `./launch` shortcuts also use Python 3.
 
 ```sh
 cargo run --release --locked            # build and run hex
 cargo run --release --locked -- --demo  # launch with the demo session
 cargo build --release --locked          # build release binary only
-./launch                                # pull, build, and run a local macOS hex.app
+./launch                                # pull, build, and run a temporary macOS hex.app
 ./launch --installed                    # run the previously installed macOS hex.app
 ./launch --source                       # pull and run the bare optimized executable
 ```
