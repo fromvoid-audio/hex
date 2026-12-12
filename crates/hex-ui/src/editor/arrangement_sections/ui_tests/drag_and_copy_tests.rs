@@ -128,11 +128,15 @@ fn isolated_section_trailing_handle_owns_its_exact_endpoint(cx: &mut TestAppCont
     let (handle, editor, ids) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
-    let (down,to)=editor.read_with(&visual,|view,_| {
-        let down=position(view,4);
-        assert!(matches!(view.section_edge_hit(f32::from(down.x)),Some(SectionEdge::Single(id,hex_project::TrimEdge::Right)) if id==ids[0]));
-        assert!(view.section_hit(f32::from(down.x),f32::from(down.y)).is_none());
-        (down,position(view,5))
+    let (down, to) = editor.read_with(&visual, |view, _| {
+        let down = position(view, 4);
+        let (x, y) = (f32::from(down.x), f32::from(down.y));
+        assert!(matches!(
+            view.section_edge_hit(x, y),
+            Some(SectionEdge::Single(id, hex_project::TrimEdge::Right)) if id == ids[0]
+        ));
+        assert!(view.section_hit(x, y).is_none());
+        (down, position(view, 5))
     });
     visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
@@ -944,12 +948,16 @@ fn ordinary_clip_and_text_focus_release_section_keyboard_ownership(cx: &mut Test
     });
 }
 
+fn first_header(visual: &mut VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+    visual.debug_bounds("arrangement-section-header-0").unwrap()
+}
+
 #[gpui::test]
 fn section_cursor_zones_distinguish_inner_edges_and_shared_seam(cx: &mut TestAppContext) {
     let (handle, _editor, _) = touching_fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
-    let left = bounds(&mut visual, 0);
+    let left = first_header(&mut visual);
     let seam = left.right();
     for (offset, cursor) in [
         (-3.0, gpui::CursorStyle::ResizeRightBracket),
@@ -971,11 +979,46 @@ fn section_cursor_zones_distinguish_inner_edges_and_shared_seam(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn lower_scene_edges_and_seam_start_time_selection(cx: &mut TestAppContext) {
+    for offset in [-3.0, 0.0, 3.0] {
+        let (handle, editor, _) = touching_fixture(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let header = first_header(&mut visual);
+        let start = point(header.right() + px(offset), header.bottom() + px(1.0));
+        let end = point(header.center().x, start.y);
+        visual.simulate_mouse_move(start, None, Modifiers::default());
+        visual.run_until_parked();
+        assert!(!matches!(
+            visual.rendered_cursor_style(),
+            Some(
+                gpui::CursorStyle::ResizeLeftBracket
+                    | gpui::CursorStyle::ResizeRightBracket
+                    | gpui::CursorStyle::ResizeLeftRight
+            )
+        ));
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(
+                view.normalized_time_selection().is_some(),
+                "offset {offset}"
+            );
+            assert!(view.interaction.time_selection_project_scope);
+            assert!(view.timeline_nav.sections.pending.is_none());
+            assert_eq!(view.worker_requests_pending, 0);
+        });
+    }
+}
+
+#[gpui::test]
 fn command_snap_changes_live_without_entering_marker_mode(cx: &mut TestAppContext) {
     let (handle, editor, ids) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
-    let edge = bounds(&mut visual, 0);
+    let edge = first_header(&mut visual);
     let down = point(edge.right() - px(1.0), edge.center().y);
     let to = editor.read_with(cx, |v, _| {
         let a = position(v, 6);
@@ -1028,7 +1071,7 @@ fn control_alias_inverts_snap_and_option_command_selects_marker_resize(cx: &mut 
     visual.run_until_parked();
     for marker_only in [false, true] {
         for free in [false, true] {
-            let edge = bounds(&mut visual, 0);
+            let edge = first_header(&mut visual);
             let down = point(edge.right() - px(1.0), edge.center().y);
             let to = editor.read_with(cx, |v, _| {
                 let a = position(v, 6);
@@ -1090,7 +1133,7 @@ fn shared_seam_drags_publish_both_edges_atomically_and_option_command_preserves_
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
         let before = editor.read_with(cx, |v, _| v.state.as_ref().unwrap().project.snapshot());
-        let left = bounds(&mut visual, 0);
+        let left = first_header(&mut visual);
         let down = point(left.right(), left.center().y);
         let to = editor.read_with(cx, |v, _| position(v, 5));
         let modifiers = Modifiers {
@@ -1186,7 +1229,7 @@ fn option_command_after_shared_seam_capture_can_resize_past_the_neighbor(cx: &mu
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let before = editor.read_with(cx, |v, _| v.state.as_ref().unwrap().project.snapshot());
-    let left = bounds(&mut visual, 0);
+    let left = first_header(&mut visual);
     let down = point(left.right(), left.center().y);
     let to = editor.read_with(cx, |v, _| position(v, 10));
     let marker_modifier = Modifiers {
@@ -1225,7 +1268,7 @@ fn inner_zones_resize_only_the_touched_edge_and_leave_the_neighbor_in_place(
             let (handle, editor, ids) = touching_fixture(cx);
             let mut visual = VisualTestContext::from_window(handle, cx);
             visual.run_until_parked();
-            let left = bounds(&mut visual, 0);
+            let left = first_header(&mut visual);
             let neighbor = editor.read_with(cx, |v, _| {
                 v.state
                     .as_ref()

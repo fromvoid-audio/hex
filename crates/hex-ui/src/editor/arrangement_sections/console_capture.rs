@@ -31,10 +31,10 @@ impl EditorView {
         capture_drag_modifiers(modifiers)
             && self.sections_available()
             && self.section_hit(x, y).is_some()
-            && self.section_edge_hit(x).is_none()
-            && self.section_layout().is_some_and(|[_, top, _, _]| {
-                y >= top && y < top + crate::editor::clip_name::CLIP_NAME_HEIGHT
-            })
+            && self.section_edge_hit(x, y).is_none()
+            && self
+                .section_layout()
+                .is_some_and(|[_, top, _, _]| y >= top && y < top + CLIP_NAME_HEIGHT)
     }
 
     pub(super) fn arrangement_scene_drag_source(

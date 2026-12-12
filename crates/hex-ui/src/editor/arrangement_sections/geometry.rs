@@ -140,13 +140,21 @@ impl EditorView {
             clicked,
         )
     }
-    pub(super) fn section_edge_hit(&self, x: f32) -> Option<SectionEdge> {
-        self.section_edge_hit_in(x, self.section_layout()?)
+    pub(super) fn section_edge_hit(&self, x: f32, y: f32) -> Option<SectionEdge> {
+        self.section_edge_hit_in(x, y, self.section_layout()?)
     }
-    pub(super) fn section_edge_hit_in(&self, x: f32, geometry: [f32; 4]) -> Option<SectionEdge> {
+    pub(super) fn section_edge_hit_in(
+        &self,
+        x: f32,
+        y: f32,
+        geometry: [f32; 4],
+    ) -> Option<SectionEdge> {
+        let [left, top, width, height] = geometry;
+        if !(top..top + height.min(CLIP_NAME_HEIGHT)).contains(&y) {
+            return None;
+        }
         let state = self.state.as_ref()?;
         let viewport = self.visible_viewport(state.timeline_frames);
-        let [left, _, width, _] = geometry;
         if !x.is_finite()
             || !left.is_finite()
             || !width.is_finite()

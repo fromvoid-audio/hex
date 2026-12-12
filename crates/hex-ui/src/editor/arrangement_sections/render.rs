@@ -1,6 +1,12 @@
 //! Section lane element rendering (headers, chamfered fills, drop indicators and rename inputs).
 use super::*;
 
+fn header_edge(part: RectanglePart, width: f32) -> gpui::Div {
+    hex_widgets::rectangle_edge(part, width, 0.0)
+        .h(px(CLIP_NAME_HEIGHT))
+        .max_h(relative(1.0))
+}
+
 impl EditorView {
     pub(in crate::editor) fn section_elements(
         &self,
@@ -97,7 +103,7 @@ impl EditorView {
                     geometry,
                     (position.x.into(), position.y.into()),
                 )?;
-                match self.section_edge_hit_in(position.x.into(), geometry) {
+                match self.section_edge_hit_in(position.x.into(), position.y.into(), geometry) {
                     Some(SectionEdge::Single(id, _)) | Some(SectionEdge::Shared(id, _)) => Some(id),
                     None => display
                         .markers
@@ -253,7 +259,7 @@ impl EditorView {
                 .w_full()
                 .tooltip(|_, cx| {
                     cx.new(|_| crate::editor::waveform::ClipTooltip { kind: crate::tooltips::Kind::Help,
-                        name: "header: select/reorder · shift-option-drag to console · click lane: place cursor · body drag: time selection · inner edge: resize one · seam: resize both · option: copy · option-command: markers only · command: snap · shift-click: select range · cmd-shift-click: toggle · g: merge · cmd-x/c/v: cut/copy/paste · cmd-d: duplicate · e: split"
+                        name: "header: select/reorder · shift-option-drag to console · click lane: place cursor · body drag: time selection · header edge: resize one · header seam: resize both · option: copy · option-command: markers only · command: snap · shift-click: select range · cmd-shift-click: toggle · g: merge · cmd-x/c/v: cut/copy/paste · cmd-d: duplicate · e: split"
                             .into(),
                     })
                     .into()
@@ -271,7 +277,7 @@ impl EditorView {
                 m.color,
                 selected,
                 owned_hover,
-                crate::editor::clip_name::CLIP_NAME_HEIGHT,
+                CLIP_NAME_HEIGHT,
             )
             .when(marker_only, |header| {
                 header.text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
@@ -352,9 +358,7 @@ impl EditorView {
                 } else {
                     RectanglePart::Leading
                 };
-                // Preserve the existing section cursor overlay within its border.
-                element =
-                    element.children([hex_widgets::rectangle_edge(part, INNER_EDGE_WIDTH, 0.0)]);
+                element = element.child(header_edge(part, INNER_EDGE_WIDTH));
             }
             elements.push(
                 crate::editor::clip_boundary::clip_boundary_shell(
@@ -403,11 +407,8 @@ impl EditorView {
                 continue;
             }
             elements.push(
-                hex_widgets::rectangle_edge(RectanglePart::Seam, 2.0 * SHARED_EDGE_RADIUS, 0.0)
+                header_edge(RectanglePart::Seam, 2.0 * SHARED_EDGE_RADIUS)
                     .debug_selector(|| "section-shared-edge".into())
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
                     .left(relative(
                         (frame - viewport.start) as f32 / viewport.length as f32,
                     ))
