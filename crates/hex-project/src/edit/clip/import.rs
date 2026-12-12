@@ -130,16 +130,11 @@ impl Project {
                 }
                 _ => return Err(Invalid("unsupported arrangement audio import command")),
             };
-            interval_valid(
-                start,
-                playback_frames,
-                0,
-                playback_frames,
-                self.asset(asset).ok_or(Invalid("imported media missing"))?,
-            )?;
+            let media = self.asset(asset).ok_or(Invalid("imported media missing"))?;
+            interval_valid(start, playback_frames, 0, playback_frames, media)?;
             let mut clip = Clip {
                 active: true,
-                name: crate::clip_name::DEFAULT_AUDIO_CLIP_NAME.into(),
+                name: crate::imported_clip_name(media.path()).into(),
                 flavor: crate::ClipFlavor::default(),
                 id: ClipId(0),
                 asset,

@@ -93,7 +93,7 @@ fn mixed_batch_reuses_existing_asset_as_one_undo_step_with_exact_undo_redo() {
                     overwrite: false,
                 },
             ),
-            new_import(track, 300, "new.wav", 50, false),
+            new_import(track, 300, "Drums/Kick.02.WAV", 50, false),
             reuse(
                 asset,
                 ExistingAudioPlacement::NewTrack {
@@ -109,8 +109,11 @@ fn mixed_batch_reuses_existing_asset_as_one_undo_step_with_exact_undo_redo() {
     let after = editor.project().clone();
     assert_eq!(created.len(), 3);
     let (first_track, first_asset, first_clip) = imported(&created[0]);
-    let (_, new_asset, _) = imported(&created[1]);
+    let (_, new_asset, new_clip) = imported(&created[1]);
     let (new_track, third_asset, third_clip) = imported(&created[2]);
+    assert_eq!(after.clip_name(first_clip), Some("existing"));
+    assert_eq!(after.clip_name(new_clip), Some("Kick.02"));
+    assert_eq!(after.clip_name(third_clip), Some("existing"));
     assert_eq!((first_track, first_asset), (track, asset));
     assert_eq!(third_asset, asset);
     assert_ne!(new_asset, asset);

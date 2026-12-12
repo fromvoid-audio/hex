@@ -27,6 +27,7 @@ use hex_media::{
 };
 use hex_project::{
     AssetId, Command, Created, Editor, Invalid as ProjectInvalid, MAX_ASSETS, Project,
+    imported_clip_name,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -280,27 +281,9 @@ impl PreparedImport {
     }
 }
 
-/// Validated filename stem for audio clip/Console track labels, or `None` when absent/empty.
-fn sanitized_file_stem(path: &std::path::Path) -> Option<String> {
-    let raw = path.file_stem()?.to_string_lossy();
-    let cleaned: String = raw.chars().filter(|ch| !ch.is_control()).collect();
-    let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let end = trimmed.floor_char_boundary(hex_project::MAX_NAME_BYTES);
-    let bounded = trimmed[..end].trim();
-    (!bounded.is_empty()).then(|| bounded.to_owned())
-}
-
-/// Session clip name for an audio file: its sanitized stem, else `"clip"`.
-fn imported_clip_name(path: &std::path::Path) -> String {
-    sanitized_file_stem(path).unwrap_or_else(|| "clip".into())
-}
-
 /// New Console track name for an audio drop: the sanitized stem, else `track N`.
 fn console_import_track_name(project: &Project, path: Option<&std::path::Path>) -> String {
-    path.and_then(sanitized_file_stem)
+    path.and_then(hex_project::audio_file_stem)
         .unwrap_or_else(|| project.next_default_track_name(0))
 }
 
