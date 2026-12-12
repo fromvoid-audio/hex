@@ -34,7 +34,13 @@ impl EditorView {
             }
             crate::editor::EditorMode::Session => {
                 use hex_ui_model::console_mixer_layout::{MIN_FADER_HEIGHT, RESIZE_HANDLE_HEIGHT};
+                let scrollbar = if self.console_max_scroll_px() > 0.5 {
+                    hex_ui_model::console_mixer_layout::HORIZONTAL_SCROLLBAR_HEIGHT
+                } else {
+                    0.0
+                };
                 super::super::session_grid::SESSION_TOOLBAR_HEIGHT
+                    + scrollbar
                     + super::super::session_grid::TRACK_HEADER_HEIGHT
                     + self.console_mixer_sections_above_fader(returns, cx)
                     + RESIZE_HANDLE_HEIGHT

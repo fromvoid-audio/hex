@@ -508,8 +508,7 @@ fn console_browser_cancel_outside_refusal_and_stale_scan_retire_only_owned_paylo
         match case {
             0 => {
                 visual.simulate_keystrokes("escape");
-                // GPUI may still carry its zero-sized payload until mouseup;
-                // actual late drop must refuse the now-retired token.
+                assert!(!visual.update(|_, cx| cx.has_active_drag()));
                 visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
             }
             1 => release(&mut visual, point(px(8.0), px(8.0))),
