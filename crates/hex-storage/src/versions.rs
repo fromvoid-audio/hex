@@ -39,7 +39,12 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = ASSET_FINGERPRINT_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = TRACK_MUTE_MARKS_SCHEMA_VERSION;
+
+/// Schema 149 reserves mark reference zero for output mute intervals. Older
+/// schemas only allow nonzero authored mark IDs and migrate unchanged with no
+/// active mutes, even for custom labels named "mute". Only active marks opt in.
+pub const TRACK_MUTE_MARKS_SCHEMA_VERSION: u32 = 149;
 
 /// Schema 148 adds optional exact file fingerprints for missing-media recovery.
 /// Older projects migrate with no fingerprints and retain their original format

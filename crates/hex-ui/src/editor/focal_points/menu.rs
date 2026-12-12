@@ -31,25 +31,40 @@ impl EditorView {
             return Vec::new();
         };
         let types = state.project.mark_types();
-        if !types.is_empty() {
-            return types
+        let mut items: Vec<_> = if types.is_empty() {
+            hex_project::DEFAULT_MARK_TYPES
+                .iter()
+                .enumerate()
+                .map(|(index, &(name, color))| MarkMenuEntry {
+                    target: FocalMarkTarget::Starter(index),
+                    name: name.to_owned(),
+                    color,
+                })
+                .collect()
+        } else {
+            types
                 .iter()
                 .map(|mt| MarkMenuEntry {
                     target: FocalMarkTarget::Existing(mt.id()),
                     name: mt.name().to_owned(),
                     color: mt.color(),
                 })
-                .collect();
-        }
-        hex_project::DEFAULT_MARK_TYPES
-            .iter()
-            .enumerate()
-            .map(|(index, &(name, color))| MarkMenuEntry {
-                target: FocalMarkTarget::Starter(index),
-                name: name.to_owned(),
-                color,
-            })
-            .collect()
+                .collect()
+        };
+        let mute = hex_project::MarkType::mute();
+        items.push(MarkMenuEntry {
+            target: FocalMarkTarget::Existing(mute.id()),
+            name: if types
+                .iter()
+                .any(|mt| mt.name().eq_ignore_ascii_case(mute.name()))
+            {
+                "mute · audio".into()
+            } else {
+                mute.name().to_owned()
+            },
+            color: mute.color(),
+        });
+        items
     }
 
     pub(super) fn active_mark_menu_index(&self, items: &[MarkMenuEntry]) -> usize {
@@ -150,9 +165,15 @@ impl EditorView {
         }
     }
 
+    fn can_add_mark_type(&self) -> bool {
+        self.state
+            .as_ref()
+            .is_some_and(|s| s.project.mark_types().len() < MAX_MARK_TYPES)
+    }
+
     pub(super) fn begin_add_mark_type(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let items = self.mark_menu_items();
-        if items.len() >= MAX_MARK_TYPES {
+        if !self.can_add_mark_type() {
             self.status = "mark type limit reached".into();
             cx.notify();
             return;

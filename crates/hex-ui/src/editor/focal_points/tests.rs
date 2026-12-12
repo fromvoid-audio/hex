@@ -634,6 +634,80 @@ fn brush_mode_drag_paints_with_delayed_ack_no_flicker_and_click_erases_or_repain
 }
 
 #[gpui::test]
+fn mute_brush_and_track_clear_are_distinct_from_deleting_a_type(cx: &mut TestAppContext) {
+    let mut model = ProjectEditor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(track) = model
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "bass".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    model
+        .execute(Command::from(hex_project::TrackCommand::AddMarkType {
+            name: "mute".into(),
+            color: ElementColor::Cyan,
+        }))
+        .unwrap();
+    model
+        .execute(Command::from(
+            hex_project::TrackCommand::ToggleTrackFocalRange {
+                tracks: vec![track],
+                start: BeatTime::ZERO,
+                end: BeatTime::ONE,
+                mark_type: FocalMarkTarget::Existing(MarkTypeId::MUTE),
+            },
+        ))
+        .unwrap();
+    let (handle, editor) = mount_hosted_window(cx, model.project().clone());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1200.0), px(720.0)));
+    visual.update(|window, cx| {
+        editor.update(cx, |v, cx| {
+            v.selected_track = Some(track);
+            v.open_mark_type_editor(window, cx);
+        })
+    });
+    visual.run_until_parked();
+    let row = visual.debug_bounds("mark-type-editor-row-1").unwrap();
+    assert!(visual.debug_bounds("mark-type-delete-1").is_none());
+    visual.simulate_click(row.center(), Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(
+        editor.read_with(&visual, |v, _| v.default_focal_mark_target()),
+        FocalMarkTarget::Existing(MarkTypeId::MUTE)
+    );
+    assert!(visual.debug_bounds("mark-clear-track-1").is_some());
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    let quote = gpui::Keystroke::parse("'").unwrap();
+    visual.simulate_event(gpui::KeyDownEvent {
+        keystroke: quote.clone(),
+        is_held: false,
+    });
+    visual.executor().advance_clock(HOLD_PICKER_DELAY);
+    visual.run_until_parked();
+    let clear = visual.debug_bounds("mark-clear-track-1").unwrap();
+    visual.simulate_click(clear.center(), Modifiers::default());
+    visual.simulate_event(gpui::KeyUpEvent { keystroke: quote });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(!v.is_mark_brush_mode());
+        let edit = v
+            .test_probes
+            .last_enqueued_edit
+            .as_ref()
+            .and_then(|cmd| cmd.as_track());
+        assert!(
+            matches!(edit, Some(hex_project::TrackCommand::ClearTrackMarks {
+            track: id, mark_type: MarkTypeId::MUTE
+        }) if *id == track)
+        );
+    });
+}
+
+#[gpui::test]
 fn right_click_toolbar_toggle_opens_mark_type_editor_modal_for_add_rename_recolor_and_delete(
     cx: &mut TestAppContext,
 ) {

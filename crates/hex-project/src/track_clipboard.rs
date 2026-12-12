@@ -301,12 +301,7 @@ pub(crate) fn paste(
                 .focal_ranges
                 .iter()
                 .copied()
-                .filter(|range| {
-                    project
-                        .mark_types()
-                        .iter()
-                        .any(|mt| mt.id() == range.mark_type())
-                })
+                .filter(|range| project.mark_type(range.mark_type()).is_some())
                 .collect();
             if filtered.len() != track.focal_ranges.len() {
                 track.focal_ranges = filtered.into();

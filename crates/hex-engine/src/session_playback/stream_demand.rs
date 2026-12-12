@@ -134,7 +134,11 @@ impl SessionPlayback {
                 let independent = graph.independent_main_routes();
                 if graph.supports_closed_group_stream()
                     || (independent
-                        && !graph.needs_upstream_frame_routing()
+                        // Fader mute intervals change output, never the source
+                        // frontier. Only latency and printed branches need
+                        // additional planning on independent Main routes.
+                        && graph.main_latency() == 0
+                        && graph.tracks.iter().all(|track| track.printed_merge.is_none())
                         && self.revision.session().audio_clips().is_empty())
                 {
                     return true;

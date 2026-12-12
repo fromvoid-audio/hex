@@ -2,6 +2,68 @@
 use super::*;
 
 impl EditorView {
+    fn clear_track_marks_button(
+        &self,
+        entry: &MarkMenuEntry,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let FocalMarkTarget::Existing(mark_type) = entry.target else {
+            return None;
+        };
+        let track = self.selected_track?;
+        let owner = self.state.as_ref()?.project.track(track)?;
+        if !owner
+            .focal_ranges()
+            .iter()
+            .any(|r| r.mark_type() == mark_type)
+        {
+            return None;
+        }
+        let hint = format!("clear all {} marks on {}", entry.name, owner.name());
+        let theme = theme::ActiveTheme::get(cx);
+        let muted = theme::color_in(theme, theme::PaletteRole::Muted);
+        let text = theme::color_in(theme, theme::PaletteRole::Text);
+        Some(
+            div()
+                .id(("mark-clear-track", index))
+                .debug_selector(move || format!("mark-clear-track-{index}"))
+                .flex_shrink_0()
+                .cursor_pointer()
+                .px(px(5.0))
+                .rounded(px(3.0))
+                .text_xs()
+                .text_color(rgb(muted))
+                .hover(move |el| el.text_color(rgb(text)))
+                .tooltip(move |_, cx| {
+                    cx.new(|_| MiniTooltip {
+                        kind: crate::tooltips::Kind::Identification,
+                        description: theme::text(&hint),
+                    })
+                    .into()
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |view, _, _, cx| {
+                        cx.stop_propagation();
+                        if view.selected_track != Some(track) || view.edit_pending() {
+                            return;
+                        }
+                        if let Some(hold) = &mut view.interaction.focal_delete.key_hold {
+                            hold.committed = true;
+                            hold.picker_open = false;
+                        }
+                        view.enqueue(Request::Edit(Command::from(
+                            hex_project::TrackCommand::ClearTrackMarks { track, mark_type },
+                        )));
+                        cx.notify();
+                    }),
+                )
+                .child(theme::text("×"))
+                .into_any_element(),
+        )
+    }
+
     /// Lightweight floating brush selector shown while holding `'`.
     pub(in crate::editor) fn focal_mark_menu_overlay(
         &self,
@@ -89,6 +151,7 @@ impl EditorView {
                         .text_ellipsis()
                         .child(theme::text(&entry.name)),
                 )
+                .children(self.clear_track_marks_button(entry, index, cx))
                 .when(is_highlighted, |el| {
                     el.child(
                         div()
@@ -150,7 +213,7 @@ impl EditorView {
         let border = theme::color_in(active_theme, theme::PaletteRole::Border);
         let text_color = theme::color_in(active_theme, theme::PaletteRole::Text);
         let muted = theme::color_in(active_theme, theme::PaletteRole::Muted);
-        let can_add = items.len() < MAX_MARK_TYPES && modal.editing.is_none();
+        let can_add = self.can_add_mark_type() && modal.editing.is_none();
 
         let header = div()
             .flex()
@@ -281,72 +344,80 @@ impl EditorView {
                                 .child(theme::text(&entry.name)),
                         ),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(3.0))
-                        .flex_shrink_0()
-                        .child(
+                .children(self.clear_track_marks_button(entry, index, cx))
+                .when(
+                    entry.target != FocalMarkTarget::Existing(MarkTypeId::MUTE),
+                    |row| {
+                        row.child(
                             div()
-                                .id(("mark-type-edit", index))
-                                .debug_selector(move || format!("mark-type-edit-{index}"))
-                                .cursor_pointer()
-                                .px(px(5.0))
-                                .py(px(1.0))
-                                .rounded(px(3.0))
-                                .text_size(px(10.0))
-                                .text_color(rgb(muted))
-                                .hover(|s| {
-                                    s.text_color(rgb(text_color))
-                                        .bg(Hsla::from(rgb(border)).alpha(0.45))
-                                })
-                                .tooltip(|_, cx| {
-                                    cx.new(|_| MiniTooltip {
-                                        kind: crate::tooltips::Kind::Identification,
-                                        description: theme::text("edit mark type"),
-                                    })
-                                    .into()
-                                })
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |view, _, window, cx| {
-                                        cx.stop_propagation();
-                                        view.begin_edit_mark_type(index, window, cx);
-                                    }),
+                                .flex()
+                                .items_center()
+                                .gap(px(3.0))
+                                .flex_shrink_0()
+                                .child(
+                                    div()
+                                        .id(("mark-type-edit", index))
+                                        .debug_selector(move || format!("mark-type-edit-{index}"))
+                                        .cursor_pointer()
+                                        .px(px(5.0))
+                                        .py(px(1.0))
+                                        .rounded(px(3.0))
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(muted))
+                                        .hover(|s| {
+                                            s.text_color(rgb(text_color))
+                                                .bg(Hsla::from(rgb(border)).alpha(0.45))
+                                        })
+                                        .tooltip(|_, cx| {
+                                            cx.new(|_| MiniTooltip {
+                                                kind: crate::tooltips::Kind::Identification,
+                                                description: theme::text("edit mark type"),
+                                            })
+                                            .into()
+                                        })
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |view, _, window, cx| {
+                                                cx.stop_propagation();
+                                                view.begin_edit_mark_type(index, window, cx);
+                                            }),
+                                        )
+                                        .child(theme::text("edit")),
                                 )
-                                .child(theme::text("edit")),
+                                .child(
+                                    div()
+                                        .id(("mark-type-delete", index))
+                                        .debug_selector(move || format!("mark-type-delete-{index}"))
+                                        .cursor_pointer()
+                                        .px(px(5.0))
+                                        .py(px(1.0))
+                                        .rounded(px(3.0))
+                                        .text_size(px(10.0))
+                                        .text_color(rgb(muted))
+                                        .hover(|s| {
+                                            s.text_color(rgb(text_color))
+                                                .bg(Hsla::from(rgb(border)).alpha(0.45))
+                                        })
+                                        .tooltip(|_, cx| {
+                                            cx.new(|_| MiniTooltip {
+                                                kind: crate::tooltips::Kind::Identification,
+                                                description: theme::text(
+                                                    "delete this type and its marks on all tracks",
+                                                ),
+                                            })
+                                            .into()
+                                        })
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |view, _, window, cx| {
+                                                cx.stop_propagation();
+                                                view.delete_mark_type_at(index, window, cx);
+                                            }),
+                                        )
+                                        .child(theme::text("delete type")),
+                                ),
                         )
-                        .child(
-                            div()
-                                .id(("mark-type-delete", index))
-                                .debug_selector(move || format!("mark-type-delete-{index}"))
-                                .cursor_pointer()
-                                .px(px(5.0))
-                                .py(px(1.0))
-                                .rounded(px(3.0))
-                                .text_size(px(10.0))
-                                .text_color(rgb(muted))
-                                .hover(|s| {
-                                    s.text_color(rgb(text_color))
-                                        .bg(Hsla::from(rgb(border)).alpha(0.45))
-                                })
-                                .tooltip(|_, cx| {
-                                    cx.new(|_| MiniTooltip {
-                                        kind: crate::tooltips::Kind::Identification,
-                                        description: theme::text("delete mark type"),
-                                    })
-                                    .into()
-                                })
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |view, _, window, cx| {
-                                        cx.stop_propagation();
-                                        view.delete_mark_type_at(index, window, cx);
-                                    }),
-                                )
-                                .child(theme::text("×")),
-                        ),
+                    },
                 );
             rows = rows.children([row]);
         }

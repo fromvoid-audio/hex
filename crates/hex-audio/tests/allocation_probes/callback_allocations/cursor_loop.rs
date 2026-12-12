@@ -484,6 +484,17 @@ fn group_output_mute_publication_preserves_clock_and_allocates_nothing_in_callba
     let mut gated = source.clone();
     let interval = GroupOutputMuteRange::new(83, 117)?;
     gated.add_group_output_mute(group, interval)?;
+    let mut marked = Editor::new(gated, 4)?;
+    for (track, start, end) in [(group, 100, 133), (tracks[1], 125, 176)] {
+        marked.execute(Command::from(
+            hex_project::TrackCommand::ToggleTrackFocalRange {
+                tracks: vec![track],
+                start: source.tempo_map().frame_to_beat(start)?,
+                end: source.tempo_map().frame_to_beat(end)?,
+                mark_type: hex_project::FocalMarkTarget::Existing(hex_project::MarkTypeId::MUTE),
+            },
+        ))?;
+    }
     let sine = Arc::new(SineTable::new());
     let plain = Arc::new(PreparedRevision::prepare(
         source,
@@ -491,7 +502,12 @@ fn group_output_mute_publication_preserves_clock_and_allocates_nothing_in_callba
         Arc::clone(&sine),
         None,
     )?);
-    let gated = Arc::new(PreparedRevision::prepare(&gated, &media, sine, None)?);
+    let gated = Arc::new(PreparedRevision::prepare(
+        marked.project(),
+        &media,
+        sine,
+        None,
+    )?);
     for block in [1, 7, 64, 512] {
         let (mut control, mut callback) = prepared::channel(RATE)?;
         control
@@ -515,10 +531,11 @@ fn group_output_mute_publication_preserves_clock_and_allocates_nothing_in_callba
             measured_block(&mut callback, chunk);
         }
         for (offset, frame) in output.into_iter().enumerate() {
-            let expected = if interval.contains((16 + offset) as u64) {
-                [0.125, 0.0625]
-            } else {
-                [0.375, 0.1875]
+            let expected = match 16 + offset {
+                83..125 => [0.125, 0.0625],
+                125..133 => [0.0, 0.0],
+                133..176 => [0.25, 0.125],
+                _ => [0.375, 0.1875],
             };
             assert_eq!(frame, expected, "arrangement frame {}", 16 + offset);
         }

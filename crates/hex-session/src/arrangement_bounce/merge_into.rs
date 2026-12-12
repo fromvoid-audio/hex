@@ -280,8 +280,9 @@ pub(super) fn isolate_merge_sources(
     snapshot
         .track_midi_processors
         .retain(|entry| kept.contains(&entry.track));
-    snapshot.mark_types.clear();
-    snapshot.track_focal_ranges.clear();
+    super::isolate::project_mute_marks(&mut snapshot, |track| {
+        kept.contains(&track) && track != plan.target.value()
+    });
     snapshot.group_track_limits.clear();
     snapshot.solo_locked_tracks.clear();
     snapshot

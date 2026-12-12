@@ -134,9 +134,36 @@ impl SignalGraph {
             {
                 let ranges = owner.group_output_mutes();
                 group_output_mutes
-                    .try_reserve_exact(ranges.len())
-                    .map_err(|_| Invalid("could not reserve prepared group output mute ranges"))?;
+                    .try_reserve_exact(ranges.len() + owner.mute_marks().count())
+                    .map_err(|_| Invalid("could not reserve prepared output mute ranges"))?;
                 group_output_mutes.extend_from_slice(ranges);
+                for mark in owner.mute_marks() {
+                    let frame = |beat| {
+                        canonical
+                            .tempo_map()
+                            .beat_to_frame(beat)
+                            .map_err(|_| Invalid("mute mark exceeds the arrangement timeline"))
+                    };
+                    let (start, end) = (frame(mark.start())?, frame(mark.end())?);
+                    if start < end {
+                        group_output_mutes.push(
+                            GroupOutputMuteRange::new(start, end)
+                                .map_err(|_| Invalid("invalid mute mark interval"))?,
+                        );
+                    }
+                }
+                // The callback searches by end frame. Union overlapping beat and
+                // frame ranges here so both starts and ends stay monotonic.
+                if group_output_mutes.len() > ranges.len() && !ranges.is_empty() {
+                    group_output_mutes.sort_unstable_by_key(|r| r.start());
+                    group_output_mutes.dedup_by(|next, current| {
+                        if next.start() > current.end() {
+                            return false;
+                        }
+                        *current = current.hull(*next);
+                        true
+                    });
+                }
             }
             tracks.push(TrackPlan {
                 id: track.canonical_track_id(),

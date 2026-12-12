@@ -29,6 +29,14 @@ impl GroupOutputMuteRange {
         self.end
     }
 
+    /// Smallest interval enclosing both ranges, including any intervening gap.
+    pub fn hull(self, other: Self) -> Self {
+        Self {
+            start: self.start.min(other.start),
+            end: self.end.max(other.end),
+        }
+    }
+
     pub fn contains(self, frame: u64) -> bool {
         (self.start..self.end).contains(&frame)
     }

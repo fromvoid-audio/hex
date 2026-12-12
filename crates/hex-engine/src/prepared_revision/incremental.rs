@@ -182,6 +182,7 @@ fn classify_delta(
             || old_track.retained_source_path() != new_track.retained_source_path()
             || old_track.instrument_position() != new_track.instrument_position()
             || old_track.group_output_mutes() != new_track.group_output_mutes()
+            || old_track.mute_marks().ne(new_track.mute_marks())
             || old_track.midi_processor() != new_track.midi_processor()
             || old_track.instrument() != new_track.instrument()
             || old_track.clips() != new_track.clips()
