@@ -544,6 +544,16 @@ impl EditorView {
                 checked: false,
                 action: make(MenuKind::Remove),
             },
+            MenuItem {
+                label: if linked_scene.is_some() {
+                    "add to console as copy"
+                } else {
+                    "add to console · cmd for alias"
+                },
+                swatch: None,
+                checked: false,
+                action: make(MenuKind::AddToConsole),
+            },
         ];
         if let Some(scene_id) = linked_scene {
             items.insert(
@@ -721,6 +731,25 @@ impl EditorView {
         }
         match a.kind {
             MenuKind::EditSceneInConsole(_) => {}
+            MenuKind::AddToConsole => {
+                self.focus.focus(window);
+                if let Some(section) = a.section
+                    && self.sections_available()
+                    && !self.edit_pending()
+                {
+                    self.enqueue(Request::MoveExistingClips {
+                        project_generation: a.generation,
+                        revision: a.revision,
+                        command: Command::from(
+                            hex_project::ClipCommand::CopyArrangementSceneToConsole {
+                                section,
+                                before: None,
+                                alias: window.modifiers().platform,
+                            },
+                        ),
+                    });
+                }
+            }
             MenuKind::Rename => {
                 self.focus.focus(window);
                 self.section_name_begin(window, cx);

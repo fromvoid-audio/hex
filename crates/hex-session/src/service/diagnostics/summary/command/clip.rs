@@ -467,8 +467,12 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         } => {
             describe!("copy_time_range_to_console"; ["start" => range.start(), "end" => range.end(), "tracks" => range.tracks().len(), "track" => track.value(), "scene" => scene.value()]; omitted="")
         }
-        ClipCommand::CopyArrangementSceneToConsole { section, before } => {
-            describe!("copy_arrangement_scene_to_console"; ["section" => section.value(), "before" => before.map(|id| id.value())]; omitted="")
+        ClipCommand::CopyArrangementSceneToConsole {
+            section,
+            before,
+            alias,
+        } => {
+            describe!("copy_arrangement_scene_to_console"; ["section" => section.value(), "before" => before.map(|id| id.value()), "alias" => alias]; omitted="")
         }
         ClipCommand::CopyArrangementClipToConsoleCell { clip, track, scene } => {
             describe!("copy_arrangement_clip_to_console_cell"; ["clip" => clip.value(), "track" => track.value(), "scene" => scene.value()]; omitted="")

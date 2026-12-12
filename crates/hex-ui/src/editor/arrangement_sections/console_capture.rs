@@ -112,6 +112,7 @@ impl EditorView {
                         command: Command::from(ClipCommand::CopyArrangementSceneToConsole {
                             section: drag.section,
                             before,
+                            alias: false,
                         }),
                     });
                 }

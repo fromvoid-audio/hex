@@ -279,3 +279,70 @@ fn edit_scene_in_console_refuses_stale_deleted_and_replaced_projects_without_mut
         );
     });
 }
+
+#[gpui::test]
+fn add_to_console_reads_command_when_choosing_the_menu_item(cx: &mut TestAppContext) {
+    let (handle, editor, _, [intro, ..]) = linked_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    editor.update(&mut visual, |view, cx| {
+        let track = view.state.as_ref().unwrap().project.tracks()[0].id();
+        view.service
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::from_quarters(4).unwrap(),
+                },
+            )))
+            .unwrap();
+        let event = next(&view.service);
+        assert!(event.error.is_none(), "{:?}", event.error);
+        view.receive(event);
+        cx.notify();
+    });
+    for alias in [false, true] {
+        visual.run_until_parked();
+        let header = visual
+            .debug_bounds("arrangement-section-header-0")
+            .unwrap()
+            .center();
+        visual.simulate_mouse_down(header, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(header, MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        let index = editor.read_with(&visual, |view, _| {
+            view.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .position(|item| item.label.starts_with("add to console"))
+                .unwrap()
+        });
+        let panel = visual.debug_bounds("context-menu-panel").unwrap();
+        let at = point(
+            panel.left() + px(20.),
+            panel.top() + px(14. + index as f32 * 24.),
+        );
+        let modifiers = Modifiers {
+            platform: alias,
+            ..Default::default()
+        };
+        visual.simulate_mouse_down(at, MouseButton::Left, modifiers);
+        visual.simulate_mouse_up(at, MouseButton::Left, modifiers);
+        visual.run_until_parked();
+        editor.update(&mut visual, |view, cx| {
+            let event = next(&view.service);
+            assert!(event.error.is_none(), "{:?}", event.error);
+            let project = &event.state.project;
+            let scene = project.scenes().last().unwrap();
+            assert_eq!(scene.name(), "intro");
+            assert_eq!(
+                project.arrangement_section(intro).unwrap().linked_scene(),
+                alias.then_some(scene.id())
+            );
+            view.receive(event);
+            cx.notify();
+        });
+    }
+}
