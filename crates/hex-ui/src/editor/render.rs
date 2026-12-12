@@ -192,6 +192,13 @@ impl Render for EditorView {
             self.browser_key_context(window, cx)
         };
         let mut key_context = gpui::KeyContext::parse(key_context).unwrap_or_default();
+        if key_context.contains("hex_editor")
+            && self.mode == super::EditorMode::Arrangement
+            && self.focus.is_focused(window)
+            && self.selected().is_some()
+        {
+            key_context.add("hex_arrangement_clip_selection");
+        }
         if !self.update_preparing() {
             if self.has_arrangement_sections()
                 && !self.midi_editor.focus.is_focused(window)

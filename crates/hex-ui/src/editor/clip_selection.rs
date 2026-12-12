@@ -211,6 +211,41 @@ fn multi_track_clip_range(
     Some(selected)
 }
 impl EditorView {
+    pub(super) fn select_all_clips_on_primary_track(&mut self, window: &Window) -> bool {
+        if self.mode != super::EditorMode::Arrangement || !self.focus.is_focused(window) {
+            return false;
+        }
+        let Some((track_id, primary)) = self.selected() else {
+            return false;
+        };
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        let Some(track) = state.project.track(track_id) else {
+            return false;
+        };
+        let members: BTreeSet<_> = track
+            .clips()
+            .iter()
+            .map(|clip| clip.id())
+            .chain(track.midi_clips().iter().map(|clip| clip.id()))
+            .collect();
+        if !members.contains(&primary) {
+            return false;
+        }
+
+        let scope = (self.project_generation, state.revision);
+        self.advance_selection_intent();
+        self.cancel_duplicate_chain();
+        self.clear_ranges_for_clip_selection();
+        let selection = &mut self.interaction.clip_selection;
+        selection.apply_members(members);
+        selection.anchor = Some((track_id, primary));
+        selection.scope = Some(scope);
+        self.update_clip_selection_status();
+        true
+    }
+
     /// Select only actual committed copy births, never the integer ID range.
     pub(super) fn select_copied_group(
         &mut self,
@@ -381,14 +416,7 @@ impl EditorView {
         if !self.set_selected_clip(track, clip, window, cx) {
             return;
         }
-        self.clear_automation_range();
-        // A deliberate whole-clip header click supersedes an unrelated time
-        // rectangle and a cursor placed inside the clip; body gestures retain
-        // their separate range-copy contract.
-        self.interaction.time_selection = None;
-        self.interaction.edit_cursor_in_selected_clip = None;
-        self.interaction.loop_start_over_clip = None;
-        self.interaction.time_selection_project_scope = false;
+        self.clear_ranges_for_clip_selection();
         let mut next_focus = None;
         if let Some(state) = &self.state {
             selection.select(&state.project, track, clip, modifiers, |id| {
@@ -428,13 +456,25 @@ impl EditorView {
         }
         self.interaction.clip_selection = selection;
         self.fit_clip_editor_to_selected_clip();
+        self.update_clip_selection_status();
+        cx.notify();
+    }
+
+    fn clear_ranges_for_clip_selection(&mut self) {
+        self.clear_automation_range();
+        self.interaction.time_selection = None;
+        self.interaction.edit_cursor_in_selected_clip = None;
+        self.interaction.loop_start_over_clip = None;
+        self.interaction.time_selection_project_scope = false;
+    }
+
+    fn update_clip_selection_status(&mut self) {
         let count = self.selected_clip_count();
         self.status = if count == 1 {
             "1 clip selected".into()
         } else {
             format!("{count} clips selected")
         };
-        cx.notify();
     }
 }
 
@@ -520,6 +560,40 @@ mod tests {
         }
         members
     }
+    #[gpui::test]
+    fn cmd_a_selects_audio_and_midi_clips_on_the_primary_clips_track(cx: &mut TestAppContext) {
+        cx.update(super::super::bind_editor_keys);
+        let (project, clips, other) = fixture();
+        let original = project.clone();
+        let (handle, editor) = window(cx, project);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+
+        click(&mut visual, other, Modifiers::default());
+        let primary = clips[1];
+        click(
+            &mut visual,
+            primary,
+            Modifiers {
+                platform: true,
+                ..Modifiers::default()
+            },
+        );
+        assert_eq!(
+            selected(&editor, &mut visual),
+            BTreeSet::from([other, primary])
+        );
+
+        visual.simulate_keystrokes("cmd-a");
+        visual.run_until_parked();
+        assert_eq!(selected(&editor, &mut visual), clips.into_iter().collect());
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.selected_clip(), Some(primary));
+            assert_eq!(view.status, "5 clips selected");
+            assert_eq!(view.state.as_ref().unwrap().project.as_ref(), &original);
+        });
+    }
+
     #[gpui::test]
     fn shift_header_click_selects_five_mixed_clips_and_keeps_reverse_repeated_anchor(
         cx: &mut TestAppContext,
