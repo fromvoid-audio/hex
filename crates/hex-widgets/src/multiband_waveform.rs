@@ -427,7 +427,7 @@ pub fn multiband_waveform(
                             let sel_edge = Hsla {
                                 h: 0.0,
                                 s: 0.0,
-                                l: 0.18,
+                                l: 0.76,
                                 a: 0.90,
                             };
                             let edge_h = f32::from(line_px);
