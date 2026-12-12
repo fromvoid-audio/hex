@@ -509,6 +509,7 @@ impl EditorView {
             project_generation: generation,
             revision,
             scene: scene_id,
+            row: index,
             name: scene.name().to_owned(),
             color: drag_color,
         };
@@ -595,6 +596,7 @@ impl EditorView {
                     })),
             );
         let scene_column = self.console_scene_drop_surface(scene_column, Some(scene_id), cx);
+        let scene_column = self.scene_reorder_target(scene_column, Some(index), cx);
         #[cfg(feature = "ui-test-support")]
         let scene_column = scene_column.debug_selector(|| "session-scene-column".into());
         let tail = self.console_column_surface(

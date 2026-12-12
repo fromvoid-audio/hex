@@ -46,12 +46,7 @@ impl EditorView {
             .h(px(SCENE_ROW_HEIGHT))
             .flex()
             .flex_shrink_0()
-            .when(scroll_sub_px > 0.0, |row| row.ml(px(-scroll_sub_px)))
-            .border_b_1()
-            .border_color(rgb(theme::color_in(
-                active_theme,
-                theme::PaletteRole::Border,
-            )));
+            .when(scroll_sub_px > 0.0, |row| row.ml(px(-scroll_sub_px)));
         if let Some(state) = self.state.as_ref() {
             for column in page.displayed_columns() {
                 let Some(column) = column else {
@@ -73,21 +68,7 @@ impl EditorView {
                     .debug_selector(move || format!("console-append-track-{}", id.value()))
                     .w(px(column_width))
                     .h(px(SCENE_ROW_HEIGHT))
-                    .flex_shrink_0()
-                    .border_l_1()
-                    .border_color(rgb(theme::color_in(
-                        active_theme,
-                        theme::PaletteRole::Border,
-                    )))
-                    .flex()
-                    .items_center()
-                    .px_2()
-                    .text_xs()
-                    .text_color(rgb(theme::color_in(
-                        active_theme,
-                        theme::PaletteRole::Muted,
-                    )))
-                    .child(theme::text("+"));
+                    .flex_shrink_0();
                 let cell = self.console_drop_surface(
                     cell,
                     ConsoleDestination::InsertScene {
@@ -124,17 +105,9 @@ impl EditorView {
             .id("console-append-scene-drop")
             .debug_selector(|| "console-append-scene-drop".into())
             .w(px(SCENE_HEADER_WIDTH))
-            .flex_shrink_0()
-            .px_2()
-            .flex()
-            .items_center()
-            .text_xs()
-            .text_color(rgb(theme::color_in(
-                active_theme,
-                theme::PaletteRole::Muted,
-            )))
-            .child(theme::text("add scene"));
+            .flex_shrink_0();
         let main = self.console_scene_drop_surface(main, None, cx);
+        let main = self.scene_reorder_target(main, None, cx);
         crate::editor::console_columns::pinned_row(
             row.child(tail),
             return_width,
@@ -150,6 +123,64 @@ impl EditorView {
                 view.open_console_scene_context_menu(event.position, None, window, cx);
             }),
         )
+    }
+
+    /// A drop takes the hovered row's position. Moving down inserts after it,
+    /// moving up inserts before it. The blank drop area appends to the list.
+    pub(in crate::editor::session_grid) fn scene_reorder_target(
+        &self,
+        header: gpui::Stateful<Div>,
+        row: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        use crate::editor::arrangement_sections::ConsoleSceneDrag;
+        let Some(state) = self.state.as_ref() else {
+            return header;
+        };
+        let scenes = state.project.scenes();
+        let Some(last) = scenes.len().checked_sub(1) else {
+            return header;
+        };
+        let target = row.unwrap_or(last);
+        let before = scenes.get(target).map(|scene| scene.id());
+        let after = scenes.get(target + 1).map(|scene| scene.id());
+        let generation = self.project_generation;
+        let revision = state.revision;
+        let accent = theme::ActiveTheme::get(cx).color(theme::PaletteRole::Secondary);
+        let eligible = move |drag: &ConsoleSceneDrag| {
+            drag.project_generation == generation && drag.revision == revision && drag.row != target
+        };
+        header
+            .drag_over::<ConsoleSceneDrag>(move |style, drag, _, _| {
+                if !eligible(drag) {
+                    style
+                } else if row.is_some() && drag.row < target {
+                    style.border_b_2().border_color(rgb(accent))
+                } else {
+                    style.border_t_2().border_color(rgb(accent))
+                }
+            })
+            .on_drop(
+                cx.listener(move |view, drag: &ConsoleSceneDrag, window, cx| {
+                    if eligible(drag)
+                        && view.scene_move_allowed(drag.scene, revision, generation)
+                        && !view.has_blocking_overlay()
+                        && !view.any_recording_blocks_edits()
+                        && view.focus_empty_details(window, cx)
+                    {
+                        view.focus.focus(window);
+                        view.advance_selection_intent();
+                        view.select_session_scene(drag.scene);
+                        view.enqueue(Request::Edit(Command::from(
+                            hex_project::ClipCommand::MoveScene {
+                                scene: drag.scene,
+                                before: if drag.row < target { after } else { before },
+                            },
+                        )));
+                        cx.notify();
+                    }
+                }),
+            )
     }
 
     pub(in crate::editor::session_grid) fn session_icon(
