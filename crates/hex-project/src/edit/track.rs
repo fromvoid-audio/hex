@@ -107,6 +107,24 @@ pub(crate) fn new_track(
 }
 
 impl Project {
+    /// Unmuting a member or enabling solo clears ancestor mutes in the same
+    /// edit. Solo still belongs to the member so siblings stay out of the
+    /// audition. An unmuted group can itself have a muted parent.
+    fn unmute_parent_groups(&mut self, members: &[TrackId]) -> Result<(), Invalid> {
+        for &id in members {
+            let mut parent = self.track(id).and_then(Track::parent_group);
+            for _ in 0..crate::MAX_GROUP_DEPTH {
+                let Some(group) = parent else { break };
+                let track = self.track_mut(group)?;
+                if track.muted() {
+                    track.muted = false;
+                }
+                parent = track.parent_group();
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn apply_track_command(
         &mut self,
         command: TrackCommand,
@@ -222,6 +240,9 @@ impl Project {
                     if tracks.ids().contains(&track.id()) {
                         track.muted = muted;
                     }
+                }
+                if !muted {
+                    self.unmute_parent_groups(tracks.ids())?;
                 }
                 Ok(Created::None)
             }
@@ -395,7 +416,12 @@ impl Project {
                 Ok(Created::None)
             }
             TrackCommand::Mute { track, muted } => {
-                self.track_mut(track)?.muted = muted;
+                let target = self.track_mut(track)?;
+                let unmuting = target.muted && !muted;
+                target.muted = muted;
+                if unmuting {
+                    self.unmute_parent_groups(&[track])?;
+                }
                 Ok(Created::None)
             }
             TrackCommand::ToggleSolo { track, exclusive } => {
@@ -412,6 +438,7 @@ impl Project {
                         }
                     }
                     self.track_mut(track)?.soloed = true;
+                    self.unmute_parent_groups(&[track])?;
                 }
                 Ok(Created::None)
             }
@@ -432,6 +459,9 @@ impl Project {
                         track.soloed = false;
                     }
                 }
+                if enable {
+                    self.unmute_parent_groups(ids)?;
+                }
                 Ok(Created::None)
             }
             TrackCommand::IsolateSoloTracks { tracks } => {
@@ -445,6 +475,9 @@ impl Project {
                     .all(|track| track.soloed == ids.contains(&track.id()));
                 for track in &mut self.tracks {
                     track.soloed = !already_isolated && ids.contains(&track.id());
+                }
+                if !already_isolated {
+                    self.unmute_parent_groups(ids)?;
                 }
                 Ok(Created::None)
             }
@@ -463,6 +496,7 @@ impl Project {
                 target.solo_locked = !locked;
                 if target.solo_locked {
                     target.soloed = false;
+                    self.unmute_parent_groups(&[track])?;
                 }
                 Ok(Created::None)
             }
@@ -483,6 +517,9 @@ impl Project {
                             track.soloed = false;
                         }
                     }
+                }
+                if enable {
+                    self.unmute_parent_groups(ids)?;
                 }
                 Ok(Created::None)
             }
@@ -941,6 +978,75 @@ mod tests {
             editor.project().track(group).unwrap().group_track_limit(),
             None
         );
+    }
+
+    #[test]
+    fn member_switches_open_only_their_ancestor_groups_in_one_history_step() {
+        use crate::{Editor, TrackSelectionIds};
+        let mut project = Project::new(48_000).unwrap();
+        let [kick, snare, pad] = ["kick", "snare", "pad"]
+            .map(|name| insert_track_before(&mut project, name.into(), None).unwrap());
+        let selection = |ids: &[TrackId]| TrackSelectionIds::new(ids).unwrap();
+        let mut group = |ids: &[TrackId], name: &str| {
+            let Created::Track(id) = project.group_tracks(&selection(ids), name.into()).unwrap()
+            else {
+                panic!("expected group")
+            };
+            id
+        };
+        let drums = group(&[kick, snare], "drums");
+        let outer = group(&[drums, pad], "all");
+        let mut editor = Editor::new(project, 16).unwrap();
+        editor
+            .execute(
+                TrackCommand::ToggleTracksMute(selection(&[outer, drums, kick, snare, pad])).into(),
+            )
+            .unwrap();
+        let muted = editor.project().clone();
+        let tracks = selection(&[kick, pad]);
+        for command in [
+            TrackCommand::ToggleMute(kick),
+            TrackCommand::ToggleTracksMute(tracks.clone()),
+            TrackCommand::ToggleSolo {
+                track: kick,
+                exclusive: false,
+            },
+            TrackCommand::ToggleSoloTracks {
+                tracks: tracks.clone(),
+                exclusive: true,
+            },
+            TrackCommand::IsolateSoloTracks {
+                tracks: tracks.clone(),
+            },
+            TrackCommand::ToggleSoloLock { track: kick },
+            TrackCommand::ToggleSoloLockTracks { tracks },
+        ] {
+            let solo = !matches!(
+                command,
+                TrackCommand::ToggleMute(_) | TrackCommand::ToggleTracksMute(_)
+            );
+            editor.execute(command.clone().into()).unwrap();
+            let track = |id| editor.project().track(id).unwrap();
+            for parent in [outer, drums] {
+                assert!(!track(parent).muted(), "{command:?}");
+                assert!(!track(parent).soloed() && !track(parent).solo_locked());
+            }
+            assert!(track(snare).muted() && !track(snare).soloed() && !track(snare).solo_locked());
+            assert_eq!(track(kick).muted(), solo);
+            assert_eq!(track(kick).soloed() || track(kick).solo_locked(), solo);
+            assert!(editor.undo());
+            assert_eq!(editor.project(), &muted);
+
+            // Re-muting a group during an audition is an explicit choice.
+            // Switching the member off must leave that choice intact.
+            assert!(editor.redo());
+            editor
+                .execute(TrackCommand::ToggleMute(outer).into())
+                .unwrap();
+            editor.execute(command.into()).unwrap();
+            assert!(editor.project().track(outer).unwrap().muted());
+            assert!(editor.undo() && editor.undo() && editor.undo());
+        }
     }
 
     #[test]
