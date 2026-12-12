@@ -241,6 +241,7 @@ pub(in crate::editor) fn panel_with_targets(
             SlotOverlaySpec {
                 device: id,
                 source_id: source.id,
+                live_color: source.enabled.then_some(color),
                 kind,
                 slot_id: &slot_id,
                 armed,

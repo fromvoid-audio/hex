@@ -222,6 +222,7 @@ pub(super) fn effective_macro_slot_value(
 pub(super) struct SlotOverlaySpec<'a> {
     pub(super) device: DeviceId,
     pub(super) source_id: ModulationSourceId,
+    pub(super) live_color: Option<u32>,
     pub(super) kind: SourceKind,
     pub(super) slot_id: &'a str,
     pub(super) armed: bool,
@@ -237,6 +238,7 @@ pub(super) fn slot_interactive_overlay(
     let SlotOverlaySpec {
         device,
         source_id,
+        live_color,
         kind,
         slot_id,
         armed,
@@ -253,6 +255,8 @@ pub(super) fn slot_interactive_overlay(
     let selector = format!("host-slot-action-{slot_id}");
     let focus_marker = theme::device_style(&*cx, theme::DeviceStyleRole::Control).focus_marker;
     let output = MappingOutput::main(source_id);
+    let indicator = live_color
+        .map(|color| live::indicator(view, cx, device, live::Signal::Source(source_id), color));
     div()
         .id(ElementId::Name(selector.clone().into()))
         .debug_selector(move || selector.clone())
@@ -261,6 +265,7 @@ pub(super) fn slot_interactive_overlay(
         .rounded(px(hex_widgets::DEVICE_CORNER_RADIUS - 1.0))
         .border_1()
         .border_color(gpui::transparent_black())
+        .children(indicator)
         .track_focus(&focus)
         .focus(move |slot| slot.border_color(rgb(focus_marker)))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

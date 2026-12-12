@@ -65,6 +65,41 @@ pub(in crate::editor) fn vst3_target_overlay(
     row: &hex_session::service::PluginParameterRow,
     control: &'static str,
 ) -> Option<AnyElement> {
+    let mapping = vst3_mapping_overlay(view, cx, device, row, control);
+    let target = DeviceAutomationTarget::Vst3 { parameter: row.id };
+    let bank = view.state.as_ref()?.project.device(device)?.modulation();
+    let source = bank.routes().iter().find_map(|route| {
+        if !route.enabled || !matches!(route.destination, ModulationDestination::Device { target: t, .. } if t == target) {
+            return None;
+        }
+        bank.sources().iter().find(|source| source.enabled && source.id == route.source)
+    });
+    let Some(source) = source else { return mapping };
+    let color = theme::element_colors(&*cx, source.color).accent;
+    let live = live::indicator(
+        view,
+        cx,
+        device,
+        live::Signal::Target(target, row.normalized as f32),
+        color,
+    );
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .child(live)
+            .children(mapping)
+            .into_any_element(),
+    )
+}
+
+fn vst3_mapping_overlay(
+    view: &EditorView,
+    cx: &mut Context<EditorView>,
+    device: DeviceId,
+    row: &hex_session::service::PluginParameterRow,
+    control: &'static str,
+) -> Option<AnyElement> {
     let (_, source) = view
         .device_panel
         .mapping_source
@@ -218,18 +253,17 @@ pub(super) fn route_static_contribution(
     route: &DeviceModulationRoute,
 ) -> Option<f32> {
     let sample = static_source_output(source, route.output)?;
-    let (start, end) = if manual_button::uses_identity_range(source.state.type_id()) {
-        (-1.0_f64, 1.0_f64)
-    } else {
-        (
-            f64::from(route.range.start.get()),
-            f64::from(route.range.end.get()),
-        )
-    };
+    Some(route_contribution(sample, route))
+}
+
+// Button routes are admitted only with the identity range.
+pub(super) fn route_contribution(sample: f32, route: &DeviceModulationRoute) -> f32 {
+    let start = f64::from(route.range.start.get());
+    let end = f64::from(route.range.end.get());
     let half_amount = f64::from(route.amount.get()) * 0.5;
     let scale = half_amount * (end - start);
     let offset = half_amount * (end + start);
-    Some((f64::from(sample) * scale + offset) as f32)
+    (f64::from(sample) * scale + offset) as f32
 }
 
 /// Evaluate canonical effective modulation feedback for a native parameter target
@@ -290,12 +324,12 @@ pub(super) fn effective_parameter_modulation(
 
 /// Non-interactive effective-value modulation indicator painted on mapped parameters.
 pub(in crate::editor) fn modulation_feedback_overlay(
-    theme: impl theme::ThemeSource,
+    cx: &mut Context<EditorView>,
     view: &EditorView,
     device: DeviceId,
     parameter: &NativeDeviceParameterView,
 ) -> Option<AnyElement> {
-    let active_theme = theme.active_theme();
+    let active_theme = theme::ActiveTheme::get(cx);
     if !parameter.enabled
         || !parameter
             .semantics
@@ -317,6 +351,21 @@ pub(in crate::editor) fn modulation_feedback_overlay(
     } else {
         effective.dynamic_span.clamp(0.15, 1.0)
     };
+    let base = parameter
+        .semantics?
+        .normalization
+        .normalize(parameter.descriptor, parameter.value)
+        .ok()?;
+    let live = live::indicator(
+        view,
+        cx,
+        device,
+        live::Signal::Target(
+            DeviceAutomationTarget::Parameter(parameter.descriptor.id),
+            base,
+        ),
+        effective.accent_color,
+    );
     Some(
         div()
             .debug_selector(move || selector.clone())
@@ -335,6 +384,7 @@ pub(in crate::editor) fn modulation_feedback_overlay(
                     .w(gpui::relative(fill))
                     .bg(rgb(effective.accent_color)),
             )
+            .child(live)
             .into_any_element(),
     )
 }

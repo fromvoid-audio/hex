@@ -180,6 +180,24 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
     assert!((eff.dynamic_span - 0.3).abs() < 1e-5);
     assert_eq!(eff.active_routes, 2);
 
+    // With no new edit, a negative-depth LFO moves the target in the
+    // opposite direction. Include the macro, then clamp the combined result.
+    let target = live::Signal::Target(DeviceAutomationTarget::Parameter(GAIN), 0.6);
+    let at = |lfo| {
+        target.position(
+            bank,
+            |id, _| {
+                if id == sources[0].id { Some(0.5) } else { lfo }
+            },
+        )
+    };
+    assert_eq!(at(None), None);
+    assert!((at(Some(1.0)).unwrap() - 0.5).abs() < 1e-5);
+    assert_eq!(at(Some(-1.0)), Some(1.0));
+    let source = live::Signal::Source(sources[1].id);
+    assert_eq!(source.position(bank, |_, _| Some(-1.0)), Some(0.0));
+    assert_eq!(source.position(bank, |_, _| Some(1.0)), Some(1.0));
+
     // Disabling both sources clears effective modulation feedback.
     for source_id in [sources[0].id, sources[1].id] {
         let modulation = apply(editor.project(), device, Edit::ToggleSource(source_id)).unwrap();

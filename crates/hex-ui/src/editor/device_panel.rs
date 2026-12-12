@@ -91,6 +91,9 @@ pub(in crate::editor) fn tick_hovered_meter_isolated(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
 ) -> bool {
+    if view.audio_detail.clip_view_open && view.device_panel.active {
+        cx.emit(modulators::live::Tick);
+    }
     let needs_root = device_meter::tick_hovered_isolated(view, cx);
     compressor_panel::display::tick_isolated(view, cx);
     gate_panel::display::tick_isolated(view, cx);

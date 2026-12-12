@@ -580,8 +580,18 @@ impl ModulationSourceBank {
 
     /// Install all speculative phases with the enclosing graph transaction.
     pub fn commit(&mut self) -> Result<(), Error> {
+        self.commit_metered(None)
+    }
+
+    pub(crate) fn commit_metered(
+        &mut self,
+        meter: Option<&crate::DeviceMeter>,
+    ) -> Result<(), Error> {
         if !self.active {
             return Err(Error::InvalidParameterValue);
+        }
+        if let Some(meter) = meter {
+            meter.observe_modulation(self);
         }
         for source in &mut self.sources {
             source.committed = source.scratch;

@@ -187,16 +187,30 @@ fn two_outputs_of_one_source_keep_distinct_routes_and_committed_phase() {
         runtime.bank.samples_for_output(id, right),
         Some([1.0, -1.0, -1.0].as_slice())
     );
+    let meter = crate::DeviceMeter::default();
     runtime.rollback();
+    assert!(runtime.commit_metered(Some(&meter)).is_err());
+    assert_eq!(meter.modulation_sample(id, right), None);
     runtime.begin();
     let missing = source(0.0).with_output(ModulationOutputId::new(3).unwrap());
     assert_eq!(runtime.retarget(missing), Err(Error::InvalidId));
     verify(&mut runtime, &first);
-    runtime.commit().unwrap();
+    runtime.commit_metered(Some(&meter)).unwrap();
+    assert_eq!(meter.modulation_sample(id, right), Some(-1.0));
     successor.inherit_committed(&runtime).unwrap();
     successor.begin();
     verify(&mut successor, &[[0.25, 0.75], [0.75, 0.75]]);
-    successor.commit().unwrap();
+    assert_eq!(meter.modulation_sample(id, right), Some(-1.0));
+    successor.commit_metered(Some(&meter)).unwrap();
+    assert_eq!(meter.modulation_sample(id, right), Some(1.0));
+    successor.begin();
+    verify(&mut successor, &[[0.75, 0.25]]);
+    successor.commit_metered(Some(&meter)).unwrap();
+    assert_eq!(
+        meter.modulation_sample(id, ModulationOutputId::MAIN),
+        Some(1.0)
+    );
+    assert_eq!(meter.modulation_sample(id, right), Some(-1.0));
 }
 
 #[test]
