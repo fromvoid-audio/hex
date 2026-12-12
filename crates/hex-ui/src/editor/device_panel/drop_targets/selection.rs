@@ -138,25 +138,8 @@ pub(in crate::editor) fn device_selection_listener(
             return;
         };
         let order = chain_ids(&state.project, owner);
-        let members: Vec<_> = if view.device_panel.is_selected(device) {
-            order
-                .iter()
-                .copied()
-                .filter(|id| view.device_panel.is_selected(*id))
-                .collect()
-        } else {
-            vec![device]
-        };
-        view.device_panel.drag_selection =
-            hex_project::DeviceSelectionIds::new(&members)
-                .ok()
-                .map(|selected| DeviceDragSelection {
-                    generation,
-                    revision: state.revision,
-                    owner,
-                    device,
-                    selected,
-                });
+        view.device_panel
+            .capture_drag_selection(generation, state.revision, owner, device, &order);
         if event.modifiers.alt && view.device_panel.is_selected(device) {
             view.device_panel.cancel_duplicate_selection_update();
             if let Some(previous) = view.device_panel.selected_device {
@@ -170,6 +153,36 @@ pub(in crate::editor) fn device_selection_listener(
         }
         cx.notify();
     })
+}
+
+impl DevicePanelState {
+    pub(in crate::editor::device_panel) fn capture_drag_selection(
+        &mut self,
+        generation: u64,
+        revision: u64,
+        owner: DevicePanelOwner,
+        device: DeviceId,
+        order: &[DeviceId],
+    ) {
+        let members: Vec<_> = if self.is_selected(device) {
+            order
+                .iter()
+                .copied()
+                .filter(|id| self.is_selected(*id))
+                .collect()
+        } else {
+            vec![device]
+        };
+        self.drag_selection = hex_project::DeviceSelectionIds::new(&members)
+            .ok()
+            .map(|selected| DeviceDragSelection {
+                generation,
+                revision,
+                owner,
+                device,
+                selected,
+            });
+    }
 }
 
 pub(in crate::editor) fn duplicate_device_action_in_section(

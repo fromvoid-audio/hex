@@ -1,6 +1,5 @@
 //! Ableton-style Console mixer presentation reusing canonical controls, gestures and meters.
 //! The page is shared with the clip grid; no numeric entity is mounted twice.
-mod device_slots;
 
 use super::{
     EditorView,
@@ -566,8 +565,10 @@ impl EditorView {
                 .child(peak_box)
                 .child(self.console_device_slots(
                     ("console-track-devices", id.value()),
+                    super::device_panel::DevicePanelOwner::Track(id),
                     super::device_panel::track_chain(&state.project, track),
                     active_theme,
+                    cx,
                 ))
                 .child(
                     div()
@@ -692,12 +693,14 @@ impl EditorView {
                             .child(
                                 self.console_device_slots(
                                     "console-main-devices",
+                                    super::device_panel::DevicePanelOwner::Main,
                                     state
                                         .project
                                         .main_devices()
                                         .iter()
                                         .map(hex_project::TrackDeviceRef::Effect),
                                     active_theme,
+                                    cx,
                                 ),
                             )
                             .child(
