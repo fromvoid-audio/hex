@@ -475,6 +475,16 @@ fn console_scene_context_actual_row_empty_list_focus_and_history(cx: &mut TestAp
     });
     receive_worker(&editor, cx);
     visual.run_until_parked();
+    let fresh = project(&editor, cx);
+    assert_eq!(fresh.scenes().len(), 1);
+    history(
+        &editor,
+        cx,
+        Request::Edit(Command::from(hex_project::ClipCommand::RemoveScene(
+            fresh.scenes()[0].id(),
+        ))),
+    );
+    visual.run_until_parked();
     let empty = project(&editor, cx);
     assert!(empty.tracks().is_empty() && empty.scenes().is_empty());
     let target = bounds(&mut visual, "console-append-row".into()).center();

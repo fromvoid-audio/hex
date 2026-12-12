@@ -359,6 +359,7 @@ mod tests {
 
         let assert_template_contents = |state: &ViewState| {
             assert!(state.document_path.is_none());
+            assert!(state.project.scenes().is_empty());
             assert!(!state.unsaved);
             assert!(!state.can_undo);
             assert!(!state.can_redo);
@@ -451,6 +452,10 @@ mod tests {
             },
         );
         assert!(blank.error.is_none(), "{:?}", blank.error);
+        assert!(!blank.state.unsaved);
+        assert!(!blank.state.can_undo);
+        assert_eq!(blank.state.project.scenes().len(), 1);
+        assert_eq!(blank.state.project.scenes()[0].name(), "scene 1");
         assert!(blank.state.project.tracks().is_empty());
         assert!(blank.state.project.return_tracks().is_empty());
         assert!(blank.state.project.main_devices().is_empty());
