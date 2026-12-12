@@ -599,20 +599,26 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
 
         // Deliver a callback refusal before its protected worker metadata.
         let control = output.publication.control().unwrap();
-        control.reclaim();
-        let fence = control.capture_fresh_runtime_fence().unwrap();
-        let rejected = control
-            .publish_with_policy_and_context_generation(
-                hex_engine::playback::Playback::try_from_prepared_with_session(runtime_prepared)
+        let reject = |control: &mut hex_audio::prepared::PublicationControl| {
+            control.reclaim();
+            let fence = control.capture_fresh_runtime_fence().unwrap();
+            let rejected = control
+                .publish_with_policy_and_context_generation(
+                    hex_engine::playback::Playback::try_from_prepared_with_session(Arc::clone(
+                        &runtime_prepared,
+                    ))
                     .unwrap(),
-                PublicationPolicy::InstallFreshRuntimeIfUnchanged(fence),
-                context.project_generation,
-            )
-            .unwrap();
-        assert_eq!(
-            control.cancel_fresh_runtime_publication(rejected),
-            hex_audio::prepared::FreshRuntimeCancellationResult::Cancelled
-        );
+                    PublicationPolicy::InstallFreshRuntimeIfUnchanged(fence),
+                    context.project_generation,
+                )
+                .unwrap();
+            assert_eq!(
+                control.cancel_fresh_runtime_publication(rejected),
+                hex_audio::prepared::FreshRuntimeCancellationResult::Cancelled
+            );
+            rejected
+        };
+        let rejected = reject(control);
         backend.render(&mut [[0.0; 2]; 64]).unwrap();
         view.tick(cx);
         assert_eq!(view.audio_pub.observed_rejected_revision, rejected);
@@ -621,7 +627,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
             output_identity,
             crate::EditorPublicationState::ResidentSubmitted {
                 audio_revision: rejected,
-                observation: runtime_observation,
+                observation: Arc::clone(&runtime_observation),
                 metadata: Box::new(metadata),
             },
         );
@@ -638,6 +644,59 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
                 .unwrap()
                 .audio_revision,
             runtime_revision
+        );
+
+        // A refused insert proposed the next editor revision, which will never
+        // arrive. Stop republishes the unchanged project on a newer audio revision.
+        let proposed = hex_engine::AudioSourceContext {
+            editor_revision: authored.revision + 1,
+            ..runtime_context
+        };
+        let rejected = reject(control);
+        backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        view.tick(cx);
+        metadata.context = proposed;
+        view.retain_publication_observation(
+            proposed,
+            output_identity,
+            crate::EditorPublicationState::ResidentSubmitted {
+                audio_revision: rejected,
+                observation: Arc::clone(&runtime_observation),
+                metadata: Box::new(metadata),
+            },
+        );
+        view.audio_pub.stopped_playback_restore =
+            Some(super::super::audio_admission::StoppedPlaybackRestore::Preparing);
+        control.reclaim();
+        let restored = control
+            .publish_with_policy_and_context_generation(
+                hex_engine::playback::Playback::try_from_prepared_with_session(runtime_prepared)
+                    .unwrap(),
+                PublicationPolicy::InstallFreshRuntime,
+                context.project_generation,
+            )
+            .unwrap();
+        backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        metadata.context = runtime_context;
+        metadata.stopped_restore = true;
+        view.retain_publication_observation(
+            runtime_context,
+            output_identity,
+            crate::EditorPublicationState::ResidentSubmitted {
+                audio_revision: restored,
+                observation: runtime_observation,
+                metadata: Box::new(metadata),
+            },
+        );
+        view.tick(cx);
+        assert!(view.audio_pub.stopped_playback_restore.is_none());
+        assert_eq!(
+            view.audio_pub
+                .audible_playback
+                .as_ref()
+                .unwrap()
+                .audio_revision,
+            restored
         );
 
         view.audio = None;
