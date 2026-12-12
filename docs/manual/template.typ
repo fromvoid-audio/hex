@@ -28,6 +28,11 @@
 #set heading(numbering: "1.1")
 #show heading: set block(sticky: true)
 #show figure: set block(breakable: true)
+#show figure.where(kind: image): set block(breakable: false, sticky: true, above: 10pt, below: 10pt)
+#set figure(supplement: [fig.], gap: 6pt)
+#show figure.caption: set text(size: 8pt, fill: rgb("385462"))
+#show figure.caption: set align(left)
+#show figure.caption: it => block(inset: (left: 7pt), stroke: (left: 1.5pt + rgb("6f929a")), it)
 #set table(
   align: left + top,
   stroke: .4pt + rgb("d4dada"),
@@ -77,8 +82,11 @@
 #v(10pt)
 #line(length: 100%, stroke: 1pt + rgb("2d353a"))
 #v(8pt)
-#text(size: 12pt, weight: "bold", fill: rgb("224452"))[contents]
-#v(4pt)
-#outline(title: none, depth: 2, indent: auto)
-#pagebreak()
+#let contents() = {
+  pagebreak()
+  text(size: 16pt, weight: "bold", fill: rgb("224452"))[contents]
+  v(8pt)
+  outline(title: none, depth: 2, indent: auto)
+  pagebreak()
+}
 $body$
