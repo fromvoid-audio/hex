@@ -35,6 +35,7 @@ pub(super) struct PendingKinds {
     mixer_edit: bool,
     modulation_depth: bool,
     clip_move: bool,
+    console_clip_drop: bool,
     clip_paint: bool,
     focal_brush: bool,
     section: bool,
@@ -83,6 +84,7 @@ impl PendingKinds {
             mixer_edit,
             modulation_depth,
             clip_move,
+            console_clip_drop,
             clip_paint,
             focal_brush,
             section,
@@ -136,6 +138,9 @@ impl PendingKinds {
         }
         if clip_move {
             visit(PendingEditCategory::ClipMove);
+        }
+        if console_clip_drop {
+            visit(PendingEditCategory::ConsoleClipDrop);
         }
         if clip_paint {
             visit(PendingEditCategory::ClipPaint);
@@ -254,6 +259,7 @@ impl EditorView {
                 mixer_edit: self.pending_mixer_edit_matches(request),
                 modulation_depth: self.pending_modulation_depth_matches(request),
                 clip_move: self.pending_clip_move_matches(request),
+                console_clip_drop: self.console_clip_drop_matches(request),
                 clip_paint: self.pending_clip_paint_matches(request),
                 focal_brush: self.pending_focal_brush_matches(request),
                 section: self.pending_section_matches(request),
@@ -508,6 +514,9 @@ impl EditorView {
         }
         if kinds.sample_drop {
             visible |= self.browser.pending_sample_drop.take().is_some();
+        }
+        if kinds.console_clip_drop {
+            visible |= self.retire_console_clip_drop();
         }
         self.midi_take_not_submitted(request);
         self.gain_take_not_submitted(request);

@@ -247,7 +247,10 @@ impl EditorView {
             .and_then(|drop| drop.preview)
             .or_else(|| self.displayed_browser_audio_drag()?.preview.get())
             .filter(|preview| preview.target_track == track_id);
-        if let Some(preview) = clip_preview.or(browser_preview) {
+        let console_preview = self
+            .displayed_console_clip_drop()
+            .filter(|preview| preview.target_track == track_id);
+        if let Some(preview) = clip_preview.or(browser_preview).or(console_preview) {
             let visible_start = preview.start_frame.max(viewport.start);
             let visible_end = preview.end_frame.min(viewport_end);
             if visible_start < visible_end {

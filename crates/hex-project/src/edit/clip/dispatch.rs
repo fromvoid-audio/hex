@@ -64,6 +64,24 @@ impl Project {
         command: ClipCommand,
     ) -> Result<Created, Invalid> {
         match command {
+            ClipCommand::CopyConsoleClipToArrangement {
+                source_track,
+                scene,
+                clip,
+                track,
+                start,
+            } => {
+                let placement = self.preview_console_clip_in_arrangement(
+                    source_track,
+                    scene,
+                    clip,
+                    track,
+                    start,
+                )?;
+                let created = crate::clip_group::place_one(self, track, placement.content, true)?;
+                crate::clip_group::validate_replacement(self)?;
+                Ok(created)
+            }
             session_cmd @ (ClipCommand::AddScene { .. }
             | ClipCommand::InsertScene { .. }
             | ClipCommand::DuplicateScene(_)

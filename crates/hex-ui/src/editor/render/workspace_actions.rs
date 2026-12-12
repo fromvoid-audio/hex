@@ -226,6 +226,7 @@ impl EditorView {
                     | view.cancel_track_resize(cx)
                     | view.cancel_track_reorder()
                     | view.cancel_locked_play_start_drag()
+                    | view.cancel_held_console_clip_drag()
                 {
                     cx.stop_active_drag(window);
                     cx.stop_propagation();
@@ -485,6 +486,12 @@ impl EditorView {
             if track_io_closed {
                 self.focus.focus(window);
             }
+            cx.stop_active_drag(window);
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if self.cancel_held_console_clip_drag() {
             cx.stop_active_drag(window);
             cx.stop_propagation();
             cx.notify();

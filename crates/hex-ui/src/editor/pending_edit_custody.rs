@@ -50,6 +50,7 @@ pub(in crate::editor) enum PendingEditCategory {
     ModulationDepth,
     AudioLoopGesture,
     ClipMove,
+    ConsoleClipDrop,
     ClipPaint,
     FocalBrush,
     Section,
@@ -97,6 +98,7 @@ impl PendingEditCategory {
         Self::ModulationDepth,
         Self::AudioLoopGesture,
         Self::ClipMove,
+        Self::ConsoleClipDrop,
         Self::ClipPaint,
         Self::FocalBrush,
         Self::Section,
@@ -209,12 +211,27 @@ impl EditorView {
         &mut self,
         event: &mut Event,
     ) -> PendingEditOutcomes {
+        let mut console_drop_complete = event.project_replaced;
         self.pending_edits.registry.observe_with(
             self.project_generation,
             event.project_replaced,
             event.request_complete,
-            |_| {},
+            |disposition| {
+                use hex_ui_model::pending_edit::ReceiptKeyEvent::{Invalidated, Terminal};
+                console_drop_complete |= matches!(
+                    disposition,
+                    Terminal(PendingEditCategory::ConsoleClipDrop)
+                        | Invalidated(PendingEditCategory::ConsoleClipDrop)
+                );
+            },
         );
+        if console_drop_complete {
+            self.retire_console_clip_drop();
+        }
+        if event.project_replaced {
+            self.session_grid.active_clip_drag = None;
+            self.session_grid.clip_drag_preview = None;
+        }
         let gain_control_preview = self.audio_detail.clip_controls.has_gain_preview();
         let play_start_control_preview = self.audio_detail.clip_controls.has_play_start_preview();
         if self
@@ -373,6 +390,7 @@ impl EditorView {
             PendingEditCategory::ModulationDepth => self.retire_pending_modulation_depth(),
             PendingEditCategory::AudioLoopGesture => self.cancel_audio_loop_gesture(),
             PendingEditCategory::ClipMove => self.retire_pending_clip_move(),
+            PendingEditCategory::ConsoleClipDrop => self.retire_console_clip_drop(),
             PendingEditCategory::ClipPaint => self.retire_pending_clip_paint(),
             PendingEditCategory::FocalBrush => self.retire_pending_focal_brush(),
             PendingEditCategory::Section => self.retire_pending_section(),
@@ -459,6 +477,7 @@ impl EditorView {
             | PendingEditCategory::ClipLoop
             | PendingEditCategory::ModulationTargetDrag
             | PendingEditCategory::AudioLoopGesture
+            | PendingEditCategory::ConsoleClipDrop
             | PendingEditCategory::ClipPaint
             | PendingEditCategory::FocalBrush
             | PendingEditCategory::LocatorMove

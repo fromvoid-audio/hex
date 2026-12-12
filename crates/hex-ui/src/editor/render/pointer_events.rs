@@ -226,6 +226,29 @@ impl EditorView {
                 });
             }
         })
+        .on_drag_move::<super::super::console_clip_drag::ConsoleClipDrag>({
+            let editor = cx.entity();
+            move |event, window, cx| {
+                let Some(drag) = event
+                    .dragged_item()
+                    .downcast_ref::<super::super::console_clip_drag::ConsoleClipDrag>(
+                ) else {
+                    return;
+                };
+                editor.update(cx, |view, cx| {
+                    if view.hover_console_clip(*drag, event.event.position, event.event.modifiers) {
+                        cx.notify();
+                    }
+                });
+                cx.set_active_drag_cursor_style(gpui::CursorStyle::DragCopy, window);
+            }
+        })
+        .on_drop(cx.listener(
+            |view, drag: &super::super::console_clip_drag::ConsoleClipDrag, window, cx| {
+                view.drop_console_clip(*drag, window.mouse_position(), window.modifiers());
+                cx.notify();
+            },
+        ))
         .on_drag_move::<super::super::arrangement_sections::ConsoleSceneDrag>({
             let scene_drag_root = cx.entity();
             move |_, _, cx| {
@@ -264,6 +287,14 @@ impl EditorView {
             }),
         )
         .capture_any_mouse_up(cx.listener(|view, event: &MouseUpEvent, window, cx| {
+            if event.button == MouseButton::Left
+                && let Some(drag) = view.session_grid.active_clip_drag
+            {
+                cx.defer_in(window, move |view, _, cx| {
+                    view.clear_console_clip_drag(drag);
+                    cx.notify();
+                });
+            }
             if event.button == MouseButton::Left
                 && let Some((generation, scene)) = view.timeline_nav.sections.scene_drag_identity()
             {

@@ -104,6 +104,19 @@ impl EditorView {
             match content {
                 Some(SessionCellContent::Midi(clip)) => {
                     let clip_id = clip.id();
+                    cell = self.console_clip_drag_source(
+                        cell,
+                        crate::editor::console_clip_drag::ConsoleClipDrag {
+                            generation,
+                            revision,
+                            source_track: track_id,
+                            scene: scene_id,
+                            clip: clip_id,
+                        },
+                        clip.name().to_owned(),
+                        track.color(),
+                        cx,
+                    );
                     let title = clip.name().to_lowercase();
                     let route_markers =
                         cell_route_markers(route, clip_id.value(), transport_playing);
@@ -244,6 +257,19 @@ impl EditorView {
                 }
                 Some(SessionCellContent::Audio(clip)) => {
                     let clip_id = clip.id();
+                    cell = self.console_clip_drag_source(
+                        cell,
+                        crate::editor::console_clip_drag::ConsoleClipDrag {
+                            generation,
+                            revision,
+                            source_track: track_id,
+                            scene: scene_id,
+                            clip: clip_id,
+                        },
+                        clip.name().to_owned(),
+                        track.color(),
+                        cx,
+                    );
                     let route_markers =
                         cell_route_markers(route, clip_id.value(), transport_playing);
                     cell = cell

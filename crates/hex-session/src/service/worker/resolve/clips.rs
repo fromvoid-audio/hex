@@ -45,6 +45,7 @@ impl WorkerLoop {
                     Command::Clip(cmd) => match cmd.as_ref() {
                         hex_project::ClipCommand::MoveClipWithOverwrite { .. }
                         | hex_project::ClipCommand::CopyClipTo { .. }
+                        | hex_project::ClipCommand::CopyConsoleClipToArrangement { .. }
                         | hex_project::ClipCommand::MoveClipToNewTrack { .. }
                         | hex_project::ClipCommand::CopyClipToNewTrack { .. }
                         | hex_project::ClipCommand::DuplicateAliasClipToNewTrack { .. } => true,
