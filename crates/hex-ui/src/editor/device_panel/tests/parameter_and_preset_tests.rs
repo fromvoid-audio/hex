@@ -279,7 +279,7 @@ fn modulation_panel_omits_note_sources_from_an_effect_without_events(cx: &mut Te
     click_modulator_control(
         &mut visual,
         format!("add-modulator-{}", device.value()),
-        true,
+        false,
     );
     assert!(editor.read_with(cx, |view, _| {
         view.interaction

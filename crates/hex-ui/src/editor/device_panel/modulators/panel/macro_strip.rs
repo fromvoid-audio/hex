@@ -57,43 +57,19 @@ pub(super) fn macro_panel_with_targets(
         "no macros",
         theme::device_style(active_theme, theme::DeviceStyleRole::Control),
     );
-    let armed_macro = selected.is_some_and(|output| {
-        bank.sources().iter().any(|source| {
-            source.id == output.source && slot_source_kind(source).is_some_and(is_macro_kind)
-        })
-    });
     let can_add_macro = (has_target || host_gain_available || !bank.is_empty())
         && bank.sources().len() < hex_project::MAX_MODULATORS_PER_DEVICE
         && hex_engine::device_available_modulation_outputs(device) > 0;
-    if armed_macro || can_add_macro {
-        let mut header_actions = div().flex().items_center().gap(px(2.0));
-        if armed_macro {
-            let control = action(
-                active_theme,
-                format!("macro-done-{}", id.value()),
-                theme::text("done"),
-            )
-            .on_click(cx.listener(move |view, _, _, cx| {
-                cx.stop_propagation();
-                view.device_panel.mapping_source = None;
-                cx.notify();
-            }));
-            header_actions = header_actions.child(control);
-        }
-        if can_add_macro {
-            let control = action(
-                active_theme,
-                format!("add-macro-{}", id.value()),
-                theme::text("+"),
-            )
-            .on_click(cx.listener(move |view, _, _, cx| {
-                cx.stop_propagation();
-                submit(view, generation, revision, id, Edit::Add(SourceKind::Macro));
-                cx.notify();
-            }));
-            header_actions = header_actions.child(control);
-        }
-        cfg.header_action = Some(header_actions.into_any_element());
+    if can_add_macro {
+        cfg.add_slot = Some(
+            super::add_slot(active_theme, format!("add-macro-{}", id.value()))
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    cx.stop_propagation();
+                    submit(view, generation, revision, id, Edit::Add(SourceKind::Macro));
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
     }
     let mut macro_index = 0usize;
     for source in bank.sources() {

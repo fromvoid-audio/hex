@@ -261,6 +261,7 @@ pub(super) fn slot_interactive_overlay(
         .id(ElementId::Name(selector.clone().into()))
         .debug_selector(move || selector.clone())
         .key_context("hex_modulator_slot")
+        .cursor_pointer()
         .size_full()
         .rounded(px(hex_widgets::DEVICE_CORNER_RADIUS - 1.0))
         .border_1()
