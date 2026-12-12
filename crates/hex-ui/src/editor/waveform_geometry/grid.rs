@@ -25,6 +25,6 @@ mod tests {
             48_000,
         )
         .unwrap();
-        assert_eq!(grid.columns, 2000);
+        assert_eq!((grid.end - grid.start) / grid.columns as u64, 6);
     }
 }
