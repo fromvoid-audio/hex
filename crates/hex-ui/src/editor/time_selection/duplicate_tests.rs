@@ -473,6 +473,9 @@ fn time_selection_drag_between_tracks_renders_insert_line_retains_delayed_ack_an
             end_frame: 72_000,
         });
 
+    editor.update(&mut visual, |view, _| {
+        view.settings.track_defaults.set_test_split_fade(true, 5)
+    });
     let (grab_x, grab_y, seam_y) = editor.read_with(&visual, |view, _| {
         let state = view.state.as_ref().unwrap();
         let viewport = view.visible_viewport(state.timeline_frames);
@@ -538,8 +541,13 @@ fn time_selection_drag_between_tracks_renders_insert_line_retains_delayed_ack_an
             project.track(created).unwrap().clips()[0].duration(),
             48_000
         );
+        let fade = project.track(created).unwrap().clips()[0].fade();
+        assert_eq!((fade.fade_in(), fade.fade_out()), (240, 240));
         // Source audio clip was split around [24_000, 72_000).
-        assert_eq!(project.track(audio).unwrap().clips().len(), 2);
+        let remaining = project.track(audio).unwrap().clips();
+        assert_eq!(remaining.len(), 2);
+        assert_eq!(remaining[0].fade().fade_out(), 240);
+        assert_eq!(remaining[1].fade().fade_in(), 240);
         let selection = view
             .normalized_time_selection()
             .expect("selection on new track");

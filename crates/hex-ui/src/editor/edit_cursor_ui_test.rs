@@ -1967,6 +1967,7 @@ fn pending_time_move_preview_survives_until_worker_failure_then_restores_source(
     cx: &mut TestAppContext,
 ) {
     let (project, source, target, _) = audio_project();
+    let mut model = Editor::new(project.clone(), 8).unwrap();
     let (handle, editor) = editor_window(cx, project, Arc::default());
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
@@ -1981,6 +1982,7 @@ fn pending_time_move_preview_survives_until_worker_failure_then_restores_source(
         ))
         .expect("destination lane");
     editor.update(cx, |view, cx| {
+        view.settings.track_defaults.set_test_split_fade(true, 12);
         view.interaction.time_selection = Some(super::time_selection::TimeSelection {
             anchor_track: Some(source),
             end_track: Some(source),
@@ -2008,6 +2010,16 @@ fn pending_time_move_preview_survives_until_worker_failure_then_restores_source(
         assert!(view.finish_time_range_move_gesture());
         assert!(view.interaction.pending_time_range_move.is_some());
         assert!(view.time_range_move_display().is_some());
+        model
+            .execute(view.test_probes.last_enqueued_edit.clone().unwrap())
+            .unwrap();
+        let remaining = &model.project().track(source).unwrap().clips()[0];
+        let moved = &model.project().track(target).unwrap().clips()[0];
+        assert_eq!(
+            (remaining.fade().fade_in(), remaining.fade().fade_out()),
+            (576, 0)
+        );
+        assert_eq!((moved.fade().fade_in(), moved.fade().fade_out()), (0, 576));
     });
     let failed = editor.read_with(cx, |view, _| Event {
         state: Arc::clone(view.state.as_ref().expect("current project state")),

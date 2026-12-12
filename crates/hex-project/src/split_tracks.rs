@@ -133,28 +133,13 @@ fn apply_at_frames(
             let clip = candidate
                 .clip(id)
                 .ok_or(Invalid("split clip no longer exists"))?;
-            let length = if incoming && outgoing {
-                frames.min(clip.duration() / 2)
-            } else {
-                frames
-            };
-            let mut faded = clip.clone();
-            if incoming {
-                faded = crate::clip_fade_split::fade_cut_edge(
-                    &faded,
-                    true,
-                    length,
-                    candidate.tempo_map(),
-                )?;
-            }
-            if outgoing {
-                faded = crate::clip_fade_split::fade_cut_edge(
-                    &faded,
-                    false,
-                    length,
-                    candidate.tempo_map(),
-                )?;
-            }
+            let faded = crate::clip_fade_split::fade_cut_edges(
+                clip.clone(),
+                incoming,
+                outgoing,
+                frames,
+                candidate.tempo_map(),
+            )?;
             *candidate.clip_mut(id)? = faded;
         }
     }

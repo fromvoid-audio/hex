@@ -27,6 +27,28 @@ pub(crate) fn milliseconds_to_frames(milliseconds: u16, rate: u32) -> Result<u64
         .max(1))
 }
 
+/// Fit both cut edges together so a short middle fragment shares its length.
+pub(crate) fn fade_cut_edges(
+    mut clip: Clip,
+    incoming: bool,
+    outgoing: bool,
+    frames: u64,
+    tempo: &TempoMap,
+) -> Result<Clip, Invalid> {
+    let length = if incoming && outgoing {
+        frames.min(clip.duration() / 2)
+    } else {
+        frames
+    };
+    if incoming {
+        clip = fade_cut_edge(&clip, true, length, tempo)?;
+    }
+    if outgoing {
+        clip = fade_cut_edge(&clip, false, length, tempo)?;
+    }
+    Ok(clip)
+}
+
 /// Supply only the newly cut edge. Preserve any fade already needed by an
 /// overlapping neighbour and leave the uncut edge's shape and endpoint alone.
 pub(crate) fn fade_cut_edge(
