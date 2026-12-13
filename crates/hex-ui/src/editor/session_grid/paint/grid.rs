@@ -286,6 +286,13 @@ impl EditorView {
                             ))
                             .text_size(px(11.0))
                             .line_height(px(14.0))
+                            .relative()
+                            .children(
+                                self.signal_path_marker(
+                                    hex_project::RoutingOwner::Track(track_id),
+                                    cx,
+                                ),
+                            )
                             .text_color(rgb(theme::color_in(
                                 active_theme,
                                 theme::PaletteRole::ClipText,

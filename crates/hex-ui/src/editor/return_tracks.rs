@@ -270,6 +270,8 @@ impl EditorView {
                     format!("return-track-focus-{}", id.value()).into(),
                 ))
                 .debug_selector(move || format!("return-track-focus-{}", id.value()))
+                .relative()
+                .children(self.signal_path_marker(hex_project::RoutingOwner::Return(id), cx))
                 .child(theme::text(format!(
                     "{} · ",
                     char::from(b'a' + index as u8)

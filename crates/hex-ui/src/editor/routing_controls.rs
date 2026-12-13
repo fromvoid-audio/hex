@@ -107,6 +107,7 @@ impl EditorView {
                         .find(|feed| feed.source() == id && feed.destination() == destination)
                         .map_or(0.0, |feed| feed.gain());
                     panel = panel.child(gain_row(
+                        (RoutingOwner::Return(id), RoutingOwner::Return(destination)),
                         source.name(),
                         gain,
                         format!("return-feed-{}-{}", id.value(), destination.value()),
@@ -214,6 +215,7 @@ impl EditorView {
                 RoutingOwner::Main => continue,
             };
             panel = panel.child(gain_row(
+                (owner, RoutingOwner::Track(destination_id)),
                 name,
                 gain,
                 format!("audio-feed-{key}-{}", destination_id.value()),
@@ -261,6 +263,16 @@ impl EditorView {
                         "select midi event source",
                         format!("midi-route-{key}"),
                     )
+                    .on_hover(cx.listener(move |v, h: &bool, _, cx| {
+                        if let Some(id) = source {
+                            v.hover_route(
+                                RoutingOwner::Track(id),
+                                RoutingOwner::Track(destination_id),
+                                *h,
+                                cx,
+                            )
+                        }
+                    }))
                     .on_click(cx.listener(move |view, _, _, cx| {
                         device_panel::enqueue_return_edit(
                             view,
@@ -280,14 +292,17 @@ impl EditorView {
     }
 }
 fn gain_row(
+    path: (RoutingOwner, RoutingOwner),
     name: &str,
     gain: f32,
     key: String,
     command: impl Fn(f32) -> Command + Copy + 'static,
     cx: &mut Context<EditorView>,
-) -> Div {
+) -> gpui::Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
     div()
+        .id(gpui::ElementId::Name(format!("{key}-path").into()))
+        .on_hover(cx.listener(move |v, h: &bool, _, cx| v.hover_route(path.0, path.1, *h, cx)))
         .flex()
         .items_center()
         .gap_1()

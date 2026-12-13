@@ -301,6 +301,14 @@ fn return_send_control_with_presentation(
         )
         .into(),
     ));
+    let container = container.on_hover(cx.listener(move |v, h: &bool, _, cx| {
+        v.hover_route(
+            hex_project::RoutingOwner::Track(track),
+            hex_project::RoutingOwner::Return(return_track),
+            *h,
+            cx,
+        )
+    }));
     if presentation == NumericControlPresentation::MicroDial {
         container
             .flex_shrink_0()

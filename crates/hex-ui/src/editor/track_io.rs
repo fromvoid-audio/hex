@@ -17,6 +17,7 @@ use hex_project::{
 use std::collections::HashMap;
 
 mod menu;
+mod trace;
 pub(super) use menu::drop_track_header_on_input;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TrackIoMenuKind {
@@ -33,6 +34,7 @@ pub(super) struct TrackIoMenu {
 
 #[derive(Default)]
 pub(super) struct TrackIoUiState {
+    trace: Option<trace::Trace>,
     pub(super) menu: Option<TrackIoMenu>,
     pub(super) focus: Option<gpui::FocusHandle>,
     pub(super) scroll: gpui::ScrollHandle,
@@ -44,8 +46,16 @@ pub(super) struct TrackIoUiState {
 }
 
 impl TrackIoUiState {
+    pub(in crate::editor) fn leave_surface(&mut self) {
+        self.clear_menu();
+        self.trace = None;
+    }
+
     pub(in crate::editor) fn clear_menu(&mut self) -> bool {
         let had = self.menu.take().is_some();
+        if had {
+            self.trace = None;
+        }
         self.menu_key = None;
         self.search.clear();
         self.highlighted = None;
@@ -288,6 +298,10 @@ impl EditorView {
 
         let input_picker = div()
             .id(("track-input-picker", track_id.value()))
+            .on_hover(cx.listener(move |v, h: &bool, _, cx| {
+                let owner = RoutingOwner::Track(track_id);
+                v.hover_route(owner, owner, *h, cx);
+            }))
             .debug_selector(move || format!("track-input-picker-{}", track_id.value()))
             .relative()
             .flex_1()
@@ -364,6 +378,10 @@ impl EditorView {
 
         let output_picker = div()
             .id(("track-output-picker", track_id.value()))
+            .on_hover(cx.listener(move |v, h: &bool, _, cx| {
+                let owner = RoutingOwner::Track(track_id);
+                v.hover_route(owner, owner, *h, cx);
+            }))
             .debug_selector(move || format!("track-output-picker-{}", track_id.value()))
             .flex_1()
             .min_w_0()
@@ -515,6 +533,10 @@ impl EditorView {
 
         let input_picker = div()
             .id(("console-io-in", track_id.value()))
+            .on_hover(cx.listener(move |v, h: &bool, _, cx| {
+                let owner = RoutingOwner::Track(track_id);
+                v.hover_route(owner, owner, *h, cx);
+            }))
             .debug_selector(move || format!("console-io-in-{}", track_id.value()))
             .relative()
             .w_full()
@@ -662,6 +684,10 @@ impl EditorView {
 
         let output_picker = div()
             .id(("console-io-out", track_id.value()))
+            .on_hover(cx.listener(move |v, h: &bool, _, cx| {
+                let owner = RoutingOwner::Track(track_id);
+                v.hover_route(owner, owner, *h, cx);
+            }))
             .debug_selector(move || format!("console-io-out-{}", track_id.value()))
             .w_full()
             .h(px(15.0))
@@ -766,6 +792,22 @@ mod tests {
                 format!("track-output-picker-{}", src.value()).into_boxed_str(),
             ))
             .expect("output picker bounds");
+        visual.simulate_mouse_move(out_bounds.center(), None, Modifiers::default());
+        visual.run_until_parked();
+        let source_marker = Box::leak(format!("route-track-{}", src.value()).into_boxed_str());
+        assert!(visual.debug_bounds(source_marker).is_some());
+        assert!(visual.debug_bounds("route-main").is_some());
+        assert!(
+            visual
+                .debug_bounds(Box::leak(
+                    format!("route-track-{}", bus.value()).into_boxed_str()
+                ))
+                .is_none()
+        );
+        visual.simulate_mouse_move(gpui::point(px(100.), px(10.)), None, Modifiers::default());
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("route-main").is_none());
+        assert!(visual.debug_bounds(source_marker).is_none());
         visual.simulate_mouse_down(out_bounds.center(), MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(out_bounds.center(), MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
@@ -775,6 +817,16 @@ mod tests {
                 format!("track-io-out-track-{}", bus.value()).into_boxed_str(),
             ))
             .expect("output menu item bounds");
+        visual.simulate_mouse_move(item_bounds.center(), None, Modifiers::default());
+        visual.run_until_parked();
+        assert!(
+            visual
+                .debug_bounds(Box::leak(
+                    format!("route-track-{}", bus.value()).into_boxed_str()
+                ))
+                .is_some()
+        );
+        assert!(entity.read_with(&visual, |v, _| v.test_probes.last_enqueued_edit.is_none()));
         visual.simulate_mouse_down(
             item_bounds.center(),
             MouseButton::Left,
@@ -794,6 +846,7 @@ mod tests {
             ));
         });
 
+        assert!(entity.read_with(&visual, |v, _| v.tracks.io.trace.is_none()));
         // 2. Monitor button cycles Auto -> In via canonical `SetTrackInputMonitoring`.
         let mon_bounds = visual
             .debug_bounds(Box::leak(
