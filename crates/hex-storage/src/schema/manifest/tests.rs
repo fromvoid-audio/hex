@@ -3231,3 +3231,106 @@ fn schema155_round_trips_independent_track_sounds_and_refuses_downgrade() {
     json["project"]["track_sounds"][0]["unit"]["schema"] = 99.into();
     bad(&json);
 }
+
+#[test]
+fn schema156_preserves_section_alternatives_and_migrates_unrelated_console_scenes() {
+    use hex_project::{ClipCommand as C, DeviceCommand as D, SectionCommand as S};
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "lead".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    editor
+        .execute(
+            D::CaptureTrackSound {
+                track,
+                slot: hex_project::DeviceVariant::A,
+                overwrite: false,
+            }
+            .into(),
+        )
+        .unwrap();
+    editor
+        .execute(
+            C::AddScene {
+                name: "original".into(),
+            }
+            .into(),
+        )
+        .unwrap();
+    let Created::ArrangementSection(section) = editor
+        .execute(
+            S::AddArrangementSection {
+                name: "drop".into(),
+                start: BeatTime::ZERO,
+                end: BeatTime::ONE,
+                color: hex_project::ElementColor::Amber,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    editor
+        .execute(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::ONE,
+            }
+            .into(),
+        )
+        .unwrap();
+    let before = editor.project().clone();
+    assert_eq!(crate::schema_version_for(&before), 155);
+    assert_eq!(
+        crate::decode(&crate::encode(&before).unwrap()).unwrap(),
+        before
+    );
+    assert!(before.scenes()[0].alternative_origin().is_none());
+    let Created::Scene(scene) = editor
+        .execute(C::CaptureSectionAlternative(section).into())
+        .unwrap()
+    else {
+        panic!()
+    };
+    let p = editor.project();
+    let bytes = crate::encode(p).unwrap();
+    assert_eq!(crate::schema_version_for(p), 156);
+    assert_eq!(crate::decode(&bytes).unwrap(), *p);
+    assert_eq!(p.scenes()[1].alternative_origin(), Some(section));
+    let hex_project::SessionCellContent::Midi(copy) = p.session_cell(track, scene).unwrap() else {
+        panic!()
+    };
+    assert_ne!(copy.id(), p.track(track).unwrap().midi_clips()[0].id());
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    doc["version"] = 155.into();
+    assert!(crate::decode(&serde_json::to_vec(&doc).unwrap()).is_err());
+    doc["version"] = 156.into();
+    for invalid in [Value::Null, 0.into(), scene.value().into()] {
+        doc["project"]["session"]["scenes"][1]["alternative_origin"] = invalid;
+        assert!(crate::decode(&serde_json::to_vec(&doc).unwrap()).is_err());
+    }
+    editor
+        .execute(S::RemoveArrangementSection(section).into())
+        .unwrap();
+    assert!(editor.project().session_cell(track, scene).is_some());
+    assert_eq!(
+        crate::decode(&crate::encode(editor.project()).unwrap()).unwrap(),
+        *editor.project()
+    );
+    assert!(editor.undo());
+    assert!(editor.undo());
+    assert!(editor.project().session_cell(track, scene).is_none());
+}

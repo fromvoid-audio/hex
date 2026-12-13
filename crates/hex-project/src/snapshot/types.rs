@@ -73,6 +73,7 @@ pub struct SessionSnapshot {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SceneSnapshot {
+    pub alternative_origin: Option<u64>,
     pub id: u64,
     pub name: String,
 }

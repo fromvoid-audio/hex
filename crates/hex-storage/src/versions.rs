@@ -39,7 +39,10 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = TRACK_SOUND_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = SECTION_ALTERNATIVE_SCHEMA_VERSION;
+/// Schema 156 adds optional historical section origins to independent console
+/// scenes. Older scenes keep their identity and have no alternative origin.
+pub const SECTION_ALTERNATIVE_SCHEMA_VERSION: u32 = 156;
 /// Schema 155 adds independent authored device snapshots. Older projects
 /// migrate to an empty bank and retain their prior minimum version until capture.
 pub const TRACK_SOUND_SCHEMA_VERSION: u32 = 155;

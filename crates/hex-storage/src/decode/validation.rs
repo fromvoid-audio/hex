@@ -68,6 +68,16 @@ pub(super) fn validate_decoded_schema(
 ) -> Result<(), StorageError> {
     use schema::long_granular::{self, LongWarpSchema};
 
+    if version < SECTION_ALTERNATIVE_SCHEMA_VERSION
+        && project
+            .scenes()
+            .iter()
+            .any(|s| s.alternative_origin().is_some())
+    {
+        return Err(StorageError::Invalid(
+            "section alternatives require schema 156",
+        ));
+    }
     if version < TRACK_SOUND_SCHEMA_VERSION && !project.track_sounds().is_empty() {
         return Err(StorageError::Invalid("track sounds require schema 155"));
     }

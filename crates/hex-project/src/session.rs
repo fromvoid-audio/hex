@@ -67,11 +67,18 @@ pub struct SceneFollowActionSnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scene {
+    pub(crate) alternative_origin: Option<crate::SectionId>,
     pub(crate) id: SceneId,
     pub(crate) name: String,
     pub(crate) follow_action: SceneFollowAction,
 }
 impl Scene {
+    /// Historical source of an independent version. Deleting its section
+    /// leaves an ordinary playable console scene with no live back-reference.
+    pub fn alternative_origin(&self) -> Option<crate::SectionId> {
+        self.alternative_origin
+    }
+
     pub fn id(&self) -> SceneId {
         self.id
     }
@@ -294,6 +301,7 @@ pub(crate) fn apply(
             project.session.scenes.insert(
                 index,
                 Scene {
+                    alternative_origin: None,
                     id,
                     name,
                     follow_action: SceneFollowAction::None,
@@ -420,11 +428,14 @@ pub(crate) fn apply(
             track,
             scene,
         } => scene_capture::copy_range(project, &range, track, scene),
+        ClipCommand::CaptureSectionAlternative(section) => {
+            scene_capture::capture_alternative(project, section)
+        }
         ClipCommand::CopyArrangementSceneToConsole {
             section,
             before,
             alias,
-        } => scene_capture::copy(project, section, before, alias),
+        } => scene_capture::copy(project, section, before, alias, false),
         ClipCommand::CopyArrangementClipToConsoleCell { clip, track, scene } => {
             if project.clip(clip).is_some() {
                 copy_arrangement_audio_placement_to_session(project, clip, scene, track)
@@ -811,6 +822,7 @@ mod scene_command_tests {
     fn move_scene_preserves_cell_identity_and_does_not_allocate_ids() {
         let (mut project, _, scene) = fixture(true);
         let extra = Scene {
+            alternative_origin: None,
             id: SceneId(project.next_id),
             name: "second".into(),
             follow_action: SceneFollowAction::None,
@@ -818,6 +830,7 @@ mod scene_command_tests {
         project.next_id += 1;
         project.session.scenes.push(extra.clone());
         let last = Scene {
+            alternative_origin: None,
             id: SceneId(project.next_id),
             name: "third".into(),
             follow_action: SceneFollowAction::None,

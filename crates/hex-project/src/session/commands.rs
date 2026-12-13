@@ -155,6 +155,7 @@ pub(super) fn duplicate_scene(
     project.session.scenes.insert(
         duplicate_index,
         Scene {
+            alternative_origin: None,
             id: duplicate_id,
             name: duplicate_name,
             follow_action,

@@ -46,6 +46,7 @@ impl WorkerLoop {
                         hex_project::ClipCommand::MoveClipWithOverwrite { .. }
                         | hex_project::ClipCommand::CopyClipTo { .. }
                         | hex_project::ClipCommand::CopyTimeRangeToConsole { .. }
+                        | hex_project::ClipCommand::CaptureSectionAlternative(_)
                         | hex_project::ClipCommand::CopyArrangementSceneToConsole { .. }
                         | hex_project::ClipCommand::CopyArrangementClipToConsoleCell { .. }
                         | hex_project::ClipCommand::CopyConsoleClipToArrangement { .. }

@@ -245,6 +245,7 @@ impl DocumentV12 {
                 .scenes
                 .into_iter()
                 .map(|scene| SceneSnapshot {
+                    alternative_origin: None,
                     id: scene.id,
                     name: scene.name,
                 })

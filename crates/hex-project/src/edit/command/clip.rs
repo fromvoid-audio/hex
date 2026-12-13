@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub enum ClipCommand {
+    CaptureSectionAlternative(crate::SectionId),
     /// Register a decoded source and replace one independent arrangement
     /// clip in a single candidate. Returns the new asset, never a new clip.
     ImportAudioClipReplacement {
