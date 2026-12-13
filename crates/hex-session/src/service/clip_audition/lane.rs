@@ -32,6 +32,13 @@ impl Mailbox {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    pub(in crate::service) fn holds_variation(
+        &self,
+        proposal: &ArrangementVariationAudition,
+    ) -> bool {
+        matches!(&self.lock().intent,Intent::Held(Target::Variation(current)) if current==proposal)
+    }
+
     pub(in crate::service) fn set(&self, target: Target) {
         Self::replace(&mut self.lock(), Intent::Held(target));
     }
@@ -405,8 +412,8 @@ impl Lane {
                 &cancel,
             );
             // Unlike a continuous drag, an unavailable choice must not leave the
-            // previous sample sounding under a different browser selection.
-            if kind == Kind::Sample && result.is_err() {
+            // previous choice sounding under a new selection.
+            if matches!(kind, Kind::Sample | Kind::Variation) && result.is_err() {
                 let mut state = mailbox.lock();
                 if state
                     .preparing

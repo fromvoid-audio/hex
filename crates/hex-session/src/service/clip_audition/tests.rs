@@ -555,3 +555,68 @@ fn replacing_a_sample_choice_cancels_preparation_and_only_matches_the_latest_com
     mailbox.clear(Some(Kind::Sample), false);
     assert!(preparing.load(Ordering::Acquire));
 }
+
+#[test]
+fn variation_release_requires_the_exact_note_update() {
+    let source = target();
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 4).unwrap();
+    let Created::Track(track) = editor
+        .execute(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "notes".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    editor
+        .execute(
+            hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::ONE,
+                notes: vec![hex_project::MidiNoteInsert {
+                    active: true,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::ONE,
+                    pitch: 40,
+                    velocity: 80,
+                    channel: 0,
+                }],
+            }
+            .into(),
+        )
+        .unwrap();
+    let clip = &editor.project().track(track).unwrap().midi_clips()[0];
+    let choice = |velocity| ArrangementVariationAudition {
+        context: source.context,
+        clip: clip.id(),
+        edit: ClipVariation::Midi(
+            vec![hex_project::MidiNoteUpdate {
+                note: clip.notes()[0].id(),
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 41,
+                velocity,
+                channel: 0,
+            }]
+            .into(),
+        ),
+    };
+    let mailbox = Mailbox::default();
+    let first = Target::Variation(choice(70));
+    let second = Target::Variation(choice(90));
+    mailbox.set(first.clone());
+    let preparing = mailbox.claim(first).unwrap();
+    mailbox.set(second.clone());
+    assert!(preparing.load(Ordering::Acquire));
+    assert!(!second.matches_release(&Request::Edit(choice(70).command())));
+    assert!(second.matches_release(&Request::Edit(choice(90).command())));
+    editor.execute(choice(90).command()).unwrap();
+    assert_eq!(
+        editor.project().track(track).unwrap().midi_clips()[0].notes()[0].velocity(),
+        90
+    );
+}

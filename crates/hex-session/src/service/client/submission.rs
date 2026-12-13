@@ -69,6 +69,35 @@ impl Service {
         self.arrangement_edit_views.try_recv()
     }
 
+    /// Bound retained note updates before admission. A rejected replacement
+    /// clears only a variation, never another owner's audition.
+    pub fn audition_variation(&self, target: Option<ArrangementVariationAudition>) -> bool {
+        if let Some(target) = target {
+            if matches!(&target.edit,ClipVariation::Midi(notes) if notes.is_empty() || notes.len()>ArrangementVariationAudition::MAX_NOTES)
+            {
+                self.clip_audition
+                    .clear(Some(clip_audition::Kind::Variation), false);
+                return false;
+            }
+            self.clip_audition
+                .set(clip_audition::Target::Variation(target));
+        } else {
+            self.clip_audition
+                .clear(Some(clip_audition::Kind::Variation), false);
+        }
+        true
+    }
+
+    /// True while the request is held, including preparation. This does
+    /// not acknowledge installation on the audio callback.
+    pub fn holds_variation(&self, proposal: &ArrangementVariationAudition) -> bool {
+        self.clip_audition.holds_variation(proposal)
+    }
+
+    pub fn finish_variation_audition(&self) {
+        self.clip_audition.release(clip_audition::Kind::Variation);
+    }
+
     /// Keep only the latest resident sample choice. Passing None cancels the
     /// preparation or retires the released preview after its edit terminal.
     pub fn audition_arrangement_sample(&self, target: Option<ArrangementSampleAudition>) {
