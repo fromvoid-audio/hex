@@ -177,6 +177,78 @@ fn held_single_midi_move_reschedules_the_note_before_commit() {
 }
 
 #[test]
+fn held_file_replacement_is_private_restores_on_bad_decode_and_commits_once() {
+    use hex_project::{Command, TrackCommand};
+    use hex_session::service::{ArrangementFileAudition, ResidentSourceOrigin};
+
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = ResidentHarness::with_frame_limit(524_288);
+    assert!(h.next().error.is_none());
+    let (applied, _) = h.applied(0);
+    let imported = h.run(Request::Import(files.constant_wav(
+        "first.wav",
+        48_000,
+        96_000,
+        &[8192],
+    )));
+    assert!(imported.error.is_none());
+    let (applied, _) = h.applied(applied);
+    let looped = h.run(Request::Edit(Command::from(TrackCommand::SetLoopRegion {
+        start: 0,
+        end: 8192,
+        enabled: true,
+    })));
+    let (applied, metadata) = h.applied(applied);
+    let clip = &looped.state.project.tracks()[0].clips()[0];
+    let choice = ArrangementFileAudition {
+        context: metadata.context,
+        clip: clip.id(),
+        expected_asset: clip.asset(),
+        path: files.constant_wav("new.wav", 48_000, 96_000, &[4096]),
+    };
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    assert_loop_pcm(&h, 0.25);
+    h.service.audition_arrangement_file(choice.clone());
+    let (preview, report) = h.applied(applied);
+    assert_eq!(
+        report.source_origin,
+        ResidentSourceOrigin::ClipSamplePreview
+    );
+    assert_loop_pcm(&h, 0.125);
+    let query = h.run(Request::QueryDeviceAutomationCloseSafety { request_id: 1 });
+    assert_eq!(query.state.project, looped.state.project);
+    assert_eq!(query.state.revision, looped.state.revision);
+    h.service
+        .audition_arrangement_file(ArrangementFileAudition {
+            path: choice.path.with_file_name("missing.wav"),
+            ..choice.clone()
+        });
+    let (restored, _) = h.applied(preview);
+    assert_loop_pcm(&h, 0.25);
+    h.service.audition_arrangement_file(choice.clone());
+    let (preview, _) = h.applied(restored);
+    h.service.finish_arrangement_sample_audition();
+    let committed = h.run(choice.request());
+    assert!(committed.error.is_none(), "{:?}", committed.error);
+    assert_eq!(committed.state.revision, looped.state.revision + 1);
+    h.service.audition_arrangement_sample(None);
+    let (applied, _) = h.applied(preview);
+    assert_loop_pcm(&h, 0.125);
+    assert_eq!(
+        h.run(Request::Undo).state.project.clip(clip.id()).unwrap(),
+        clip
+    );
+    h.applied(applied);
+    assert_loop_pcm(&h, 0.25);
+}
+
+#[test]
 fn held_sample_replacement_is_private_cancellable_and_commits_once() {
     use hex_project::{Command, TrackCommand};
     use hex_session::service::{ArrangementSampleAudition, ResidentSourceOrigin};

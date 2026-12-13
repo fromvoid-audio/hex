@@ -220,7 +220,7 @@ impl Session {
 
     pub(in crate::service) fn prepare_resident_preview(
         &self,
-        command: Command,
+        edit: resident_preview::Edit,
         identity: resident_preview::Identity,
         resident: ResidentSinkContext<'_>,
         current: &Snapshot,
@@ -231,11 +231,58 @@ impl Session {
             sink,
             admission,
         } = resident;
+        let (command, staged) = match edit {
+            resident_preview::Edit::Command(command) => (command, None),
+            resident_preview::Edit::File(file) => {
+                if self.audio_mode() != DocumentAudioMode::Resident || !file.path.is_absolute() {
+                    return Err(SessionError::Invalid(
+                        "file audition requires resident audio and an absolute path",
+                    ));
+                }
+                if let Some(member) = self.unchanged_resident_import(&file.path)
+                    && let Some(asset) = self.reusable_import_asset(&member)
+                {
+                    (
+                        Command::from(hex_project::ClipCommand::ReplaceAudioClipAsset {
+                            clip: file.clip,
+                            expected_asset: file.expected_asset,
+                            asset,
+                        }),
+                        None,
+                    )
+                } else {
+                    let remaining = self
+                        .max_resident_frames()
+                        .saturating_sub(self.resident_frames());
+                    let member = truncated_import::ImportDecode::default().prepare_cancellable(
+                        self,
+                        file.path,
+                        remaining,
+                        cancel.unwrap_or(&self.shutdown),
+                    )?;
+                    admission.check_legacy_stage(self, std::slice::from_ref(&member))?;
+                    (
+                        member.replacement_command(file.clip, file.expected_asset)?,
+                        Some((file.clip, member)),
+                    )
+                }
+            }
+        };
         let mut inputs = self.resident_seek_inputs(admission, Some(current), cancel)?;
         inputs.stopped_history = true;
         let result = (|| {
             let project = self.editor.stage_preview(command)?;
-            let media = self.media_bank();
+            let mut media = self.media_bank();
+            if let Some((clip, member)) = &staged {
+                let asset = project
+                    .clip(*clip)
+                    .ok_or(SessionError::Invalid("preview clip is missing"))?
+                    .asset();
+                if media.insert(asset, member.audio.clone()).is_some() {
+                    return Err(SessionError::Invalid("preview asset already exists"));
+                }
+                inputs.legacy.extend([&member.source_audio, &member.audio]);
+            }
             let mut snapshot = inputs.prepare_transition(
                 self.project(),
                 &project,

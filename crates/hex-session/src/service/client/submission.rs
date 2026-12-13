@@ -81,6 +81,12 @@ impl Service {
         }
     }
 
+    /// Decode on the session worker. File choices share cancellation and
+    /// release with resident samples, so only one overlay can own playback.
+    pub fn audition_arrangement_file(&self, target: ArrangementFileAudition) {
+        self.clip_audition.set(clip_audition::Target::File(target));
+    }
+
     /// Retain the exact sample while its canonical command is in flight.
     pub fn finish_arrangement_sample_audition(&self) {
         self.clip_audition.release(clip_audition::Kind::Sample);

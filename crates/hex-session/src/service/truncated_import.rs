@@ -151,12 +151,22 @@ impl ImportDecode {
         path: PathBuf,
         remaining: u64,
     ) -> Result<PreparedImport, SessionError> {
+        self.prepare_cancellable(session, path, remaining, &session.shutdown)
+    }
+
+    pub(super) fn prepare_cancellable(
+        &mut self,
+        session: &Session,
+        path: PathBuf,
+        remaining: u64,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<PreparedImport, SessionError> {
         if remaining == 0 {
             return Err(SessionError::Invalid("resident audio frame limit reached"));
         }
         let capacity = usize::try_from(remaining)
             .map_err(|_| SessionError::Invalid("resident frame limit exceeds addressable range"))?;
-        let decoded = self.decode(path, capacity, &session.shutdown)?;
+        let decoded = self.decode(path, capacity, cancel)?;
         let rate = session.project().sample_rate();
         let version = hex_project::import_conversion_version(decoded.sample_rate(), rate);
         let max_output_frames =
@@ -169,7 +179,7 @@ impl ImportDecode {
                 max_output_frames,
             },
             version,
-            &session.shutdown,
+            cancel,
             |_, _| {},
         )?;
         if member.retained_pcm_frames()? > remaining {
