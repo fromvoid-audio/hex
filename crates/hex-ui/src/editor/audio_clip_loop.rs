@@ -377,6 +377,25 @@ impl EditorView {
         }
         std::borrow::Cow::Borrowed(self.pending_clip_loop_audio(clip.id()).unwrap_or(clip))
     }
+    pub(super) fn displayed_audio_scope(&self, clip: &Clip, revision: u64) -> (u64, u64) {
+        self.audio_detail
+            .clip_loop
+            .audio_gesture
+            .as_ref()
+            .filter(|g| {
+                g.generation == self.project_generation
+                    && g.revision == revision
+                    && g.clip == clip.id()
+            })
+            .map(|g| g.preview)
+            .unwrap_or_else(|| {
+                let shown = self.pending_clip_loop_audio(clip.id()).unwrap_or(clip);
+                shown
+                    .audio_edit()
+                    .map_or((0, shown.duration()), AudioClipEdit::loop_bounds)
+            })
+    }
+
     pub(in crate::editor) fn audio_loop_ruler(
         &mut self,
         window: &gpui::Window,
@@ -406,14 +425,7 @@ impl EditorView {
         }
         let pending = self.pending_clip_loop_audio(id).map(Clip::audio_event_root);
         let root_loop = root.loop_bounds();
-        let (start, end) = self
-            .audio_detail
-            .clip_loop
-            .audio_gesture
-            .as_ref()
-            .map(|g| g.preview)
-            .or_else(|| pending.as_ref().map(AudioClipEdit::loop_bounds))
-            .unwrap_or(root_loop);
+        let (start, end) = self.displayed_audio_scope(clip, revision);
         let display = pending.as_ref().unwrap_or(&root);
         let looping = display.placement.map_or(display.domain.looping, |p| {
             p.mode == hex_project::AudioViewMode::Repeat

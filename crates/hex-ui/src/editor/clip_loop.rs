@@ -8,11 +8,13 @@ use super::{
 use hex_project::{AudioViewResizeOperation, Clip, ClipCommand, ClipId, Command, MidiCommand};
 #[path = "audio_clip_loop.rs"]
 mod audio;
+mod seam;
 mod slide;
 use hex_session::service::{ArrangementPlayStartAudition, Event, Request};
 
 #[derive(Default)]
 pub(super) struct State {
+    seam: Option<seam::Audition>,
     pending: Option<Pending>,
     slide: Option<slide::Slide>,
     play_start_audition_held: bool,

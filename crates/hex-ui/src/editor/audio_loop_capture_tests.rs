@@ -823,3 +823,101 @@ fn profile_audio_loop_pointer(cx: &mut TestAppContext) {
         );
     }
 }
+
+#[gpui::test]
+fn seam_retargets_held_edges_and_leaves_newer_preview_alone(cx: &mut TestAppContext) {
+    use crate::editor::device_panel::tests::eq_ui_tests::graph_layout_tests::{
+        headless_status_output, status_fixture_guard,
+    };
+    let _guard = status_fixture_guard();
+    let Fixture {
+        mut visual,
+        editor,
+        start,
+        width,
+        _files,
+        ..
+    } = open(cx, true);
+    let (mut output, mut callback) = headless_status_output();
+    editor.update(&mut visual, |v, cx| {
+        v.audio = Some(crate::editor_backend::EditorAudio {
+            control: output.take_client().unwrap(),
+            sample_rate: 48000,
+            label: "seam test".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let button = visual.debug_bounds("audio-seam").unwrap().center();
+    let snapshot = |visual: &VisualTestContext| {
+        editor.read_with(visual, |v, _| {
+            v.audio
+                .as_ref()
+                .unwrap()
+                .control
+                .preview_snapshot()
+                .unwrap()
+        })
+    };
+    let original = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
+    let toggle = |visual: &mut VisualTestContext| {
+        visual.simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(button, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+    };
+    toggle(&mut visual);
+    let initial = snapshot(&visual);
+    assert_eq!(
+        initial.frames,
+        24000,
+        "{:?}",
+        editor.read_with(&visual, |v, _| v.error.clone())
+    );
+    callback.render(&mut [[0.; 2]; 128]).unwrap();
+    assert_eq!(
+        snapshot(&visual).phase,
+        hex_audio::sample_preview::Phase::Playing
+    );
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        start + point(width * 0.25, px(0.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    assert!(snapshot(&visual).generation > initial.generation);
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    visual.simulate_mouse_up(start, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    toggle(&mut visual);
+    assert_eq!(
+        snapshot(&visual).phase,
+        hex_audio::sample_preview::Phase::Idle
+    );
+    toggle(&mut visual);
+    assert_eq!(snapshot(&visual).frames, 24000);
+    let newer = editor.update(&mut visual, |v, cx| {
+        let id = v.audio.as_mut().unwrap().control.preview_request().unwrap();
+        cx.notify();
+        id
+    });
+    visual.run_until_parked();
+    assert_eq!(snapshot(&visual).generation, newer);
+    assert!(!editor.read_with(&visual, |v, _| v.seam_active()));
+    toggle(&mut visual);
+    editor.update(&mut visual, |v, cx| {
+        v.audio_detail.clip_view_open = false;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        snapshot(&visual).phase,
+        hex_audio::sample_preview::Phase::Idle
+    );
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(original, v.state.as_ref().unwrap().project.snapshot())
+    });
+}

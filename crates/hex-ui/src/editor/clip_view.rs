@@ -297,6 +297,7 @@ impl EditorView {
         self.reconcile_piano_pan();
         self.reconcile_midi_ruler();
         self.reconcile_audio_loop();
+        self.reconcile_seam(cx);
         let open = self.audio_detail.clip_view_open;
         self.reconcile_clip_automation();
         let selected_midi = self.state.as_ref().is_some_and(|state| {
