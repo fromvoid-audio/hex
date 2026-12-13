@@ -115,6 +115,94 @@ pub fn replace_pad(
     encode_edit(&spec, rack_state)
 }
 
+/// A single, atomic edit to an existing pad. The outer rack retains asset custody.
+#[derive(Clone, Copy, Debug)]
+pub enum PadEdit {
+    Gain(f32),
+    Choke(u8),
+    Auxiliary(bool),
+    Parameter(
+        hex_lattice_contract::ParameterId,
+        hex_lattice_contract::ParameterValue,
+    ),
+}
+
+/// Selected pad controls, including state-dependent instrument descriptors.
+pub struct PadEditor {
+    pub gain: f32,
+    pub choke: u8,
+    pub auxiliary: bool,
+    pub instrument: crate::device_view::NativeDeviceView,
+}
+
+pub fn pad_editor(
+    state: &NativeDeviceState,
+    id: NonZeroU64,
+) -> Result<PadEditor, DrumRackDropError> {
+    let spec = editable_rack(state)?;
+    let pad = spec
+        .pad_by_id(id)
+        .ok_or(DrumRackDropError("missing drum pad"))?;
+    let child = pad
+        .state
+        .as_ref()
+        .ok_or(DrumRackDropError("empty drum pad"))?;
+    let instrument = crate::device_view::native_device_view_for_class(
+        crate::device_view::NativeDeviceClass::Instrument,
+        child,
+    )
+    .map_err(|_| DrumRackDropError("cannot read pad instrument"))?;
+    Ok(PadEditor {
+        gain: pad.gain,
+        choke: pad.choke_group.map_or(0, std::num::NonZeroU8::get),
+        auxiliary: pad.output_port == hex_lattice::multi_output::NativeOutputPortId::AUX_STEREO,
+        instrument,
+    })
+}
+
+pub fn edit_pad(
+    state: &NativeDeviceState,
+    id: NonZeroU64,
+    edit: PadEdit,
+) -> Result<NativeDeviceState, DrumRackDropError> {
+    use hex_lattice::multi_output::NativeOutputPortId;
+    let mut spec = editable_rack(state)?;
+    let pad = spec
+        .pads
+        .iter_mut()
+        .find(|p| p.pad_id == id)
+        .ok_or(DrumRackDropError("missing drum pad"))?;
+    let child = pad
+        .state
+        .as_mut()
+        .ok_or(DrumRackDropError("empty drum pad"))?;
+    match edit {
+        PadEdit::Gain(gain) => pad.gain = gain,
+        PadEdit::Choke(group) => pad.choke_group = std::num::NonZeroU8::new(group),
+        PadEdit::Auxiliary(aux) => {
+            pad.output_port = if aux {
+                NativeOutputPortId::AUX_STEREO
+            } else {
+                NativeOutputPortId::MAIN_STEREO
+            }
+        }
+        PadEdit::Parameter(key, value) => {
+            let registry = crate::native_leaf_instrument_registry()
+                .map_err(|_| DrumRackDropError("instrument registry unavailable"))?;
+            let definition = registry
+                .definition(child.type_id())
+                .ok_or(DrumRackDropError("missing pad instrument"))?;
+            if !definition.parameter_enabled(child, key).unwrap_or(false) {
+                return Err(DrumRackDropError("pad parameter unavailable"));
+            }
+            *child = registry
+                .patch_parameter(child, key, value)
+                .map_err(|_| DrumRackDropError("invalid pad parameter"))?;
+        }
+    }
+    encode_edit(&spec, state)
+}
+
 /// Adjust the sounding note and mute state without replacing the child device.
 pub fn set_pad_playback(
     rack_state: &NativeDeviceState,
@@ -245,6 +333,52 @@ fn truncate_pad_name(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pad_edits_are_isolated_and_validated() {
+        let id = NonZeroU64::MIN;
+        let empty = default_drum_rack_with_empty_pads(id, 36, 2).unwrap();
+        assert!(edit_pad(&empty, id, PadEdit::Gain(1.0)).is_err());
+        let kit = build_pad_instrument_state(
+            &empty,
+            id,
+            DeviceTypeId::from_static("hex.instrument.fm4"),
+            Some("bell"),
+        )
+        .unwrap();
+        let other = NonZeroU64::new(2).unwrap();
+        let kit = build_pad_sampler_state(&kit, other, 23, 800, Some("kick")).unwrap();
+        let initial = pad_editor(&kit, id).unwrap();
+        let index = 1; // FM4 operator one level
+        let key = initial.instrument.parameters[index].descriptor.id;
+        let mut edited = kit.clone();
+        for change in [
+            PadEdit::Gain(0.5),
+            PadEdit::Choke(3),
+            PadEdit::Auxiliary(true),
+            PadEdit::Parameter(key, hex_lattice_contract::ParameterValue::Float(0.25)),
+        ] {
+            edited = edit_pad(&edited, id, change).unwrap();
+        }
+        let after = pad_editor(&edited, id).unwrap();
+        assert_eq!((after.gain, after.choke, after.auxiliary), (0.5, 3, true));
+        assert_eq!(
+            after.instrument.parameters[index].value,
+            hex_lattice_contract::ParameterValue::Float(0.25)
+        );
+        assert_eq!(edited.asset_references(), kit.asset_references());
+        assert_eq!(
+            DrumRackSpec::decode_state(&edited).unwrap().pads[1],
+            DrumRackSpec::decode_state(&kit).unwrap().pads[1]
+        );
+        for invalid in [
+            PadEdit::Gain(f32::NAN),
+            PadEdit::Choke(17),
+            PadEdit::Parameter(key, hex_lattice_contract::ParameterValue::Bool(true)),
+        ] {
+            assert!(edit_pad(&edited, id, invalid).is_err());
+        }
+    }
 
     #[test]
     fn empty_rack_exposes_sixteen_assignable_notes() {

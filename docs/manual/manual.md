@@ -780,9 +780,13 @@ minimal zero-parameter analytic sine-wave instrument, tuning-aware for quick tes
 
 > [early / underdeveloped] `multisample` implements resident key-zone and velocity-layer playback in the engine (`gain`, `overlap policy`, `voice limit`), but currently exposes only a generic 3-row parameter panel and **has no key-zone, velocity-layer editor, or sample-mapping ui yet**.
 
-## drum rack `[early / underdeveloped]`
+## drum rack
 
-> [early / underdeveloped] `drum rack` routes midi notes to per-pad instruments and multi-output ports in the engine (with backend pad-drop support), but currently renders via generic parameter rows and **does not yet have a dedicated visual pad-grid ui**.
+click one of the 16 pads to select and audition it. choose a built-in instrument, use **copy from…** to take an independent copy from another track, or drag a sample onto a pad. change the play note beside **mute** to tune the triggered note independently of the incoming midi key.
+
+the selected pad’s level, choke group and output sit above its instrument parameters. use **−** and **+** to adjust values, hold shift for fine adjustments and click a numeric value to reset it. click a switch to toggle it. scroll the parameter list for more controls.
+
+for open and closed hats, click **choke** on both pads until they show the same number. shift-click steps backwards. playing one sends a note-off to the other. choose **aux** only when the rack’s auxiliary output is routed. **main** restores the normal output.
 
 ## external instruments and effects
 
@@ -993,7 +997,7 @@ hex is active alpha software on macos apple silicon. the table below summarizes 
 | --- | --- | --- |
 | **modulation & modulators** | `[early / underdeveloped]` | 16 device-local modulators work on supported devices + vst3 effects, but no cross-device/track modulation, no modulator panel on `subtractive`/`wavetable`/`multisample`/`drum rack`/vst3 instruments/midi effects, narrow per-note expression (`fm4` only), no per-band `eq` modulation. |
 | **browser tagging** | `[early / underdeveloped]` | persistent sample catalog + tag editor exist, but tagging works on `.wav` samples only (not devices/vst3/presets/midi/folders), no ui for creating/renaming/deleting/re-parenting tag hierarchy, custom tags omitted from top tag selector, codec/rate/duration filters & catalog sorting not exposed in ui. |
-| **wavetable, multisample & drum rack ui** | `[early / underdeveloped]` | dsp/engine kernels work, but all three render with generic parameter rows only—no wavetable pcm importer ui, no multisample key/velocity zone editor, and no drum-rack pad grid yet. |
+| **wavetable & multisample ui** | `[early / underdeveloped]` | dsp/engine kernels work, but both render with generic parameter rows. wavetable pcm import and multisample key/velocity zone editing are unavailable. |
 | **audio and instrument racks** | `[early / underdeveloped]` | rack editors are unavailable. external instrument and external audio effect are separate hardware devices. |
 | **midi effects browser & ui** | `[early / underdeveloped]` | all 9 native midi processors work in dsp and device picker, but use generic parameter rows, have no modulator banks, and are not listed in the left browser. |
 | **clap & au plug-in hosting** | `[early / underdeveloped]` | clap supports offline bundle scanning only (no hosting); audio units (au) hosting is not implemented; vst3 hosting is macos arm64 only. |

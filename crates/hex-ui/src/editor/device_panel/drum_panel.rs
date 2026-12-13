@@ -7,7 +7,8 @@ use modulators::note_snapshot_capture::note_name;
 use std::num::NonZeroU64;
 use theme::PaletteRole as Role;
 
-pub(super) const WIDTH: f32 = 658.0;
+pub(super) mod voice;
+pub(super) const WIDTH: f32 = 964.0;
 
 #[derive(Clone, Copy)]
 struct Target {
@@ -23,6 +24,7 @@ enum Edit {
     Copy(DeviceId),
     Sample(hex_project::AssetId),
     Playback(u8, bool),
+    Voice(rack::PadEdit),
     Clear,
 }
 
@@ -68,6 +70,7 @@ fn command(
             )
         }
         Edit::Playback(note, muted) => rack::set_pad_playback(old, target.pad, note, muted),
+        Edit::Voice(change) => rack::edit_pad(old, target.pad, change),
         Edit::Clear => rack::replace_pad(old, target.pad, None, None),
     }
     .map_err(|e| e.message())?;
@@ -428,7 +431,25 @@ pub(super) fn render_body(
             p,
         )
     });
-    panel.child(grid).child(inspector).children(gain)
+    let detail = if selected.occupied_type.is_some() {
+        voice::render(view, cx, target, device.state())
+    } else {
+        div()
+            .w(px(300.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .items_center()
+            .text_color(color(Role::SecondaryText))
+            .child(theme::text("drop a sample or instrument"))
+            .child(theme::text("or choose a sound on the left"))
+    };
+    panel
+        .child(grid)
+        .child(inspector)
+        .child(detail)
+        .children(gain)
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
@@ -521,6 +542,26 @@ mod tests {
         click(&mut visual, format!("drum-pad-{id}-51"));
         let second = click(&mut visual, format!("drum-{id}-fm4"));
         assert_eq!(second[15].name, "fm4");
+        click(&mut visual, format!("drum-{id}-param-2-down"));
+        click(&mut visual, format!("drum-{id}-choke"));
+        click(&mut visual, format!("drum-{id}-level-down"));
+        click(&mut visual, format!("drum-pad-{id}-36"));
+        click(&mut visual, format!("drum-pad-{id}-51"));
+        editor.read_with(&visual, |v, _| {
+            let state = v
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .state();
+            let voice = rack::pad_editor(state, second[15].pad_id).unwrap();
+            assert!(matches!(voice.instrument.parameters[1].value,ParameterValue::Float(level) if level < 1.0));
+            assert_eq!(voice.choke, 1);
+            assert!(voice.gain < 1.0);
+            assert_eq!(rack::pad_editor(state, first[0].pad_id).unwrap().gain, 1.0);
+        });
         let replaced = click(&mut visual, format!("drum-{id}-subtractive"));
         assert_eq!(replaced[15].name, "subtractive");
         let muted = click(&mut visual, format!("drum-{id}-mute"));
