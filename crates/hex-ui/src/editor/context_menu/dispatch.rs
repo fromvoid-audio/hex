@@ -38,6 +38,11 @@ impl EditorView {
                     self.explain_track(track, window, cx);
                 }
             }
+            EditorContextAction::Variations {
+                generation,
+                revision,
+                clip,
+            } => self.open_variation(generation, revision, clip, window, cx),
             EditorContextAction::SliceSampler {
                 generation,
                 revision,
@@ -584,6 +589,19 @@ impl EditorView {
                         || *generation != self.project_generation
                         || self.state.as_ref().is_none_or(|s| {
                             s.revision != *revision || s.project.clip(*clip).is_none()
+                        })
+                }
+                EditorContextAction::Variations {
+                    generation,
+                    revision,
+                    clip,
+                } => {
+                    self.mode != super::super::EditorMode::Arrangement
+                        || *generation != self.project_generation
+                        || self.state.as_ref().is_none_or(|s| {
+                            s.revision != *revision
+                                || (s.project.clip(*clip).is_none()
+                                    && s.project.midi_clip(*clip).is_none())
                         })
                 }
                 EditorContextAction::Groove(action) => !action.current(self),

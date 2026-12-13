@@ -100,7 +100,7 @@ impl EditorView {
             .audition_arrangement_sample(self.replacement_choice());
     }
 
-    pub(super) fn cancel_replacement(&mut self) -> bool {
+    pub(in crate::editor) fn cancel_replacement(&mut self) -> bool {
         if self.browser.replacement.take().is_none() {
             return false;
         }

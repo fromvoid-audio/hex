@@ -2,6 +2,7 @@
 mod editing;
 pub(super) mod groove;
 mod quantize;
+pub(super) mod variation;
 use super::EditorView;
 pub(super) use editing::NoteField;
 use hex_project::{BeatTime, ClipId, Command, MidiSource, NoteId};

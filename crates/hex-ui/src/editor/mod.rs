@@ -678,6 +678,7 @@ pub(super) struct EditorView {
     worker_requests_pending: usize,
     transition: Option<transition::Focus>,
     matched: Option<matched_comparison::Comparison>,
+    variation: Option<midi::variation::Panel>,
     project_search: Option<project_search::Search>,
     viewport: Option<Viewport>,
     status: String,

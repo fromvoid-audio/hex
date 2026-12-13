@@ -530,6 +530,16 @@ impl EditorView {
                             },
                         });
                     }
+                    menu.items.push(MenuItem {
+                        label: "clip variations…",
+                        swatch: None,
+                        checked: false,
+                        action: EditorContextAction::Variations {
+                            generation,
+                            revision,
+                            clip,
+                        },
+                    });
                     super::super::midi::groove::append(
                         &mut menu.items,
                         state,
