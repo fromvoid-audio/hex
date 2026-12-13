@@ -46,6 +46,12 @@ pub(in crate::editor) fn next(service: &Service) -> Event {
 pub(in crate::editor) fn fixture(
     cx: &mut TestAppContext,
 ) -> (gpui::AnyWindowHandle, Entity<EditorView>, [SectionId; 2]) {
+    fixture_with_length(cx, 16)
+}
+fn fixture_with_length(
+    cx: &mut TestAppContext,
+    length: u64,
+) -> (gpui::AnyWindowHandle, Entity<EditorView>, [SectionId; 2]) {
     cx.update(super::super::bind_editor_keys);
     let service = Service::new(48_000, 32, 8_000_000).unwrap();
     next(&service);
@@ -88,7 +94,7 @@ pub(in crate::editor) fn fixture(
             hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
-                length: BeatTime::from_quarters(16).unwrap(),
+                length: BeatTime::from_quarters(length).unwrap(),
             },
         )))
         .unwrap();
@@ -1508,3 +1514,73 @@ mod linked_scene_ui_tests;
 mod playback_and_loop_tests;
 #[path = "ui_tests/scene_drop_ui_tests.rs"]
 mod scene_drop_ui_tests;
+
+#[gpui::test]
+fn section_alternatives_preserve_separate_edits_through_menu_and_reopen(cx: &mut TestAppContext) {
+    let (handle, editor, [section, _]) = fixture_with_length(cx, 4);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|w, _| w.activate_window());
+    visual.run_until_parked();
+    let settle = |cx: &mut TestAppContext| {
+        crate::editor::device_panel::tests::pump_until(&editor, cx, |v| {
+            v.worker_requests_pending == 0 && v.pending_requests.is_empty()
+        });
+        editor.read_with(cx, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            v.state.as_ref().unwrap().clone()
+        })
+    };
+    let choose = |visual: &mut VisualTestContext, cx: &mut TestAppContext, label: &str| {
+        visual.update(|window, c| {
+            editor.update(c, |v, c| {
+                v.section_menu(section, window.mouse_position(), window, c);
+                let menu = v.interaction.context_menu.take().unwrap();
+                let item = menu.items.iter().find(|i| i.label == label).unwrap();
+                let crate::editor::context_menu::EditorContextAction::Section(action) =
+                    &item.action
+                else {
+                    panic!()
+                };
+                v.section_menu_action(action.clone(), window, c);
+                c.notify();
+            })
+        });
+        visual.run_until_parked();
+        settle(cx)
+    };
+    let saved = choose(&mut visual, cx, "store alternative");
+    let id = saved.project.tracks()[0].midi_clips()[0].id();
+    assert!(
+        saved
+            .project
+            .scenes()
+            .iter()
+            .any(|s| s.alternative_origin() == Some(section))
+    );
+    editor.update(cx, |v, _| {
+        assert!(
+            v.enqueue(Request::Edit(
+                hex_project::ClipCommand::SetClipActive {
+                    clip: id,
+                    active: false
+                }
+                .into()
+            ))
+        )
+    });
+    let edited = settle(cx);
+    assert!(!edited.project.midi_clip(id).unwrap().active());
+    let swapped = choose(&mut visual, cx, "swap with alt 1");
+    assert!(swapped.project.tracks()[0].midi_clips()[0].active());
+    assert!(!swapped.project.session_midi_clip(id).unwrap().active());
+    assert_eq!(
+        hex_storage::decode(&hex_storage::encode(&swapped.project).unwrap()).unwrap(),
+        *swapped.project
+    );
+    assert_eq!(
+        choose(&mut visual, cx, "swap with alt 1").project,
+        edited.project
+    );
+    editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+    assert_eq!(settle(cx).project, swapped.project);
+}

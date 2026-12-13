@@ -555,6 +555,45 @@ impl EditorView {
                 action: make(MenuKind::AddToConsole),
             },
         ];
+        if linked_scene.is_none() {
+            let mut versions: Vec<_> = state
+                .project
+                .scenes()
+                .iter()
+                .filter(|scene| scene.alternative_origin() == Some(id))
+                .map(|scene| scene.id())
+                .collect();
+            versions.sort_unstable();
+            let labels = [
+                "swap with alt 1",
+                "swap with alt 2",
+                "swap with alt 3",
+                "swap with alt 4",
+                "swap with alt 5",
+                "swap with alt 6",
+                "swap with alt 7",
+                "swap with alt 8",
+            ];
+            if versions.len() < labels.len() {
+                items.push(MenuItem {
+                    label: "store alternative",
+                    swatch: None,
+                    checked: false,
+                    action: make(MenuKind::Alternative(None)),
+                });
+            }
+            items.extend(
+                versions
+                    .into_iter()
+                    .zip(labels)
+                    .map(|(scene, label)| MenuItem {
+                        label,
+                        swatch: None,
+                        checked: false,
+                        action: make(MenuKind::Alternative(Some(scene))),
+                    }),
+            );
+        }
         if let Some(pair) = state
             .project
             .arrangement_sections()
@@ -743,6 +782,29 @@ impl EditorView {
                 self.focus.focus(window);
                 if let Some(left) = a.section {
                     self.start_transition(left, right, cx);
+                }
+            }
+            MenuKind::Alternative(version) => {
+                self.focus.focus(window);
+                if let Some(section) = a.section
+                    && self.sections_available()
+                    && !self.edit_pending()
+                {
+                    let edit = match version {
+                        None => hex_project::ClipCommand::CaptureSectionAlternative(section),
+                        Some(scene) => {
+                            hex_project::ClipCommand::ExchangeSectionAlternative { section, scene }
+                        }
+                    };
+                    if self.enqueue(Request::MoveExistingClips {
+                        project_generation: a.generation,
+                        revision: a.revision,
+                        command: edit.into(),
+                    }) {
+                        self.error = None;
+                    }
+                } else {
+                    self.error = Some("finish the current edit before switching versions".into());
                 }
             }
             MenuKind::AddToConsole => {

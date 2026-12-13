@@ -287,6 +287,7 @@ pub(super) struct MenuAction {
 #[derive(Clone)]
 enum MenuKind {
     Transition(SectionId),
+    Alternative(Option<hex_project::SceneId>),
     AddToConsole,
     EditSceneInConsole(hex_project::SceneId),
     Rename,

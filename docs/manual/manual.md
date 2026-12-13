@@ -434,6 +434,26 @@ use marks to show where a part matters, even across a gap in its clips. the demo
 
 # arrangement scenes and song structure
 
+## section alternatives
+
+right-click an unlinked arrangement scene and choose **store alternative**.
+edit the arrangement, then choose **swap with alt 1**. the current clips
+move into that slot and its previous clips become the arrangement. swap
+again to return, or undo. you can keep up to eight slots, numbered in
+creation order among the remaining alternatives.
+
+each stored version is a separate console scene. you can edit its clips
+there. deleting the console scene removes the slot. deleting the arrangement
+marker leaves the console material intact. audio versions share original
+media. track devices, routing, tempo and arrangement automation stay in place.
+return launched console tracks to arrangement playback to hear the switch.
+
+start each clip on the section boundary and use one per track. at least
+one clip must span the section when storing. use independent clips on
+unfrozen tracks. consolidate offsets, repeated or windowed midi, processed
+audio and fades first. stop cells and looped console audio cannot be swapped.
+
+
 ![intro, verse, chorus and outro in the demo. each play triangle starts its passage. the colored header beside it is the drag target.](images/structure.png){width=100%}
 
 look beside **main** at the bottom of the arranger. each scene header spans a passage across all tracks. the [demo arrangement](#build-a-song-by-rearranging-scenes) shows four passages. the flags above the tracks are locators.
