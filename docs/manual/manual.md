@@ -387,6 +387,7 @@ drag inside an arrangement clip to select the same time in its audio editor or p
 - **paste while playing.** copy clips or a time range with `command+c`. tap [plain `v`](#play-the-clipboard-with-v) to place each copy as the playhead moves.
 - **paste into a destination.** press `command+v` at an edit cursor for one copy, or [fill a time selection](#fill-a-time-selection-with-a-pattern) with repeats up to its right edge.
 - **zooming and navigation**:
+  - hold `shift+z` over the arrangement ruler or lanes for a closer look around the pointer. release to return to the previous view.
   - `z` toggles **zoom to fit** (fitting the active selection or content in time and selected tracks vertically) and restores your exact previous viewport, track heights, and scroll position on the second press.
   - `command+0` fits the full arrangement extent; `command+=` / `command+-` zoom horizontally; `option+left` / `option+right` pan horizontally; `+` / `-` make the grid coarser/finer; `command+4` toggles grid snapping.
   - `command+option+=` / `command+option+-` / `command+option+0` adjust or reset global vertical waveform zoom across the arranger.
