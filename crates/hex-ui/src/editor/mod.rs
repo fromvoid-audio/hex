@@ -189,6 +189,7 @@ mod midi_viewport_grid;
 mod missing_media;
 mod native_automation_recording;
 mod playback_settings;
+mod project_search;
 mod track_defaults;
 mod user_errors;
 #[cfg(feature = "ui-test-support")]
@@ -448,6 +449,7 @@ actions!(
         ToggleTrackLatency,
         ToggleBrowser,
         ToggleTrackPerformance,
+        SearchProject,
         SearchBrowser,
         OpenDeviceChain,
         ApplyClipFades,
@@ -672,6 +674,7 @@ pub(super) struct EditorView {
     pub(in crate::editor) surfaces: surface_views::EditorSurfaces,
     pending_requests: VecDeque<Request>,
     worker_requests_pending: usize,
+    project_search: Option<project_search::Search>,
     viewport: Option<Viewport>,
     status: String,
     history_feedback: Option<(String, std::time::Instant)>,

@@ -136,6 +136,8 @@ impl Render for EditorView {
         });
         let key_context = if self.update_preparing() {
             "hex_update_preparing"
+        } else if self.project_search.is_some() {
+            "hex_project_search hex_text_editing"
         } else if self.settings.silence_removal.preview.is_some() {
             "hex_silence_preview"
         } else if device_confirmation_active {
@@ -308,11 +310,13 @@ impl Render for EditorView {
                 window.set_modal_panel_level(
                     picker.is_some()
                         || device_confirmation_active
+                        || self.project_search.is_some()
                         || self.settings.silence_removal.preview.is_some(),
                 );
                 picker
             })
             .children(super::device_panel::source_name_overlay(self, cx))
+            .children(self.project_search_overlay(cx))
             .children(self.silence_preview_overlay(window, cx))
             .children(self.device_insert_confirmation_overlay(window, cx))
             .when_some(update_preparing_focus, |root, update_focus| {

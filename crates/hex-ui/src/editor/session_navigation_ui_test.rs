@@ -865,3 +865,28 @@ fn returning_to_session_copies_the_latest_arrangement_audio_selection(cx: &mut T
         );
     });
 }
+
+#[gpui::test]
+fn project_search_selects_scene_and_then_session_clip(cx: &mut TestAppContext) {
+    let (handle, editor, _, first) = session_window(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    for query in ["session scene two", "clip pattern"] {
+        visual.simulate_keystrokes("cmd-shift-f");
+        visual.run_until_parked();
+        visual.simulate_input(query);
+        visual.simulate_keystrokes("enter");
+        editor.read_with(visual, |v, _| {
+            let p = &v.state.as_ref().unwrap().project;
+            if query == "session scene two" {
+                assert_eq!(v.session_grid.selected_scene, Some(p.scenes()[1].id()));
+                assert_eq!(v.session_grid.selected_cell, None);
+            } else {
+                assert_eq!(
+                    v.session_grid.selected_cell,
+                    Some((p.tracks()[0].id(), first))
+                );
+            }
+            assert_eq!(v.worker_requests_pending, 0);
+        });
+    }
+}

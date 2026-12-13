@@ -201,7 +201,7 @@ impl Choice {
     }
 }
 
-pub(super) fn navigate_to_track(
+pub(in crate::editor) fn navigate_to_track(
     view: &mut EditorView,
     track: TrackId,
     window: &mut Window,

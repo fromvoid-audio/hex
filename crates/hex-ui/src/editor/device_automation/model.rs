@@ -223,7 +223,7 @@ impl std::fmt::Display for TargetKey {
     }
 }
 
-pub(super) fn device_display_name(class: NativeDeviceClass, device: &Device) -> String {
+pub(in crate::editor) fn device_display_name(class: NativeDeviceClass, device: &Device) -> String {
     if let Ok(view) = hex_engine::native_device_view_for_class(class, device.state()) {
         return view.name.to_string();
     }
@@ -241,7 +241,10 @@ pub(super) fn device_display_name(class: NativeDeviceClass, device: &Device) -> 
         .unwrap_or_else(|_| "device".to_string())
 }
 
-pub(super) fn devices(project: &Project, owner: Owner) -> Vec<(&Device, NativeDeviceClass)> {
+pub(in crate::editor) fn devices(
+    project: &Project,
+    owner: Owner,
+) -> Vec<(&Device, NativeDeviceClass)> {
     match owner {
         Owner::Track(id) => project
             .track(id)
@@ -369,7 +372,7 @@ impl Target {
 }
 
 impl Entry {
-    pub(super) fn read(
+    pub(in crate::editor) fn read(
         project: &Project,
         generation: u64,
         owner: Owner,

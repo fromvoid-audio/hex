@@ -319,6 +319,8 @@ open **file** and choose the recovery command that matches the work you need. in
 
 to find a compressor, select **devices**, type `compressor` in search and drag the result onto a track. to find a sound instead, choose a folder under **places**, select a sample and press `right` to listen. check the destination before dragging. dropping onto a track adds music to your project. dropping a file onto another folder can move it on disk.
 
+press `command+shift+f` to search the current project. combine words in any order, such as `clip bass`, `scene intro`, `sample kick` or `parameter output gain`. use the arrows and enter, or click a match. escape restores the previous focus. a jump can unfold a group or clear a tag filter that hides the track. parameter results open the corresponding automation lane for supported native and host controls. sample results select the file in project samples without inserting it. if the project changes, reopen search to update its results.
+
 press `command+option+b` to toggle the left-hand browser. press `command+f` to focus browser search. clicking the search bar keeps your arrangement selection. click `×` inside the search field to clear the query while keeping your active category or location.
 
 ## browsing places, folders, and samples
