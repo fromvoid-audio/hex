@@ -318,6 +318,8 @@ pub enum ClipCommand {
     /// timeline intervals as one atomic, undoable edit. Empty `keep` removes the clip.
     RemoveClipSilence {
         clips: Vec<crate::ClipSilencePlan>,
+        /// Optional 1–100 ms ramp only on newly exposed cut edges.
+        fade_ms: Option<u16>,
     },
     /// Split a clip at an absolute timeline frame.
     SplitClip {
