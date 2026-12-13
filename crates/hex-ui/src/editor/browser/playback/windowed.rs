@@ -380,6 +380,10 @@ impl EditorView {
                 self.browser.playback_phase = Phase::Idle;
             }
         }
+        if self.browser.replacement.is_some() {
+            self.preview_replacement(cx);
+            return;
+        }
         if self.browser.auto_audition
             && let Some(path) = path
         {

@@ -319,6 +319,7 @@ pub(super) struct BrowserState {
     selected_index: usize,
     project_sample_selection: Option<BrowserItemKey>,
     replacement: Option<replacement::Target>,
+    replacement_file: Option<PathBuf>,
     /// Randomly auditioned sample awaiting automatic ancestor folder expansion
     /// (`Cmd+R`), or retained as fallback if expansion hits tree limits; cleared
     /// once the file is focused or on any selection, navigation, filter, or
@@ -431,6 +432,7 @@ impl BrowserState {
             selected_index: 0,
             project_sample_selection: None,
             replacement: None,
+            replacement_file: None,
             random_context_sample: None,
             scroll: gpui::UniformListScrollHandle::new(),
             scrollbar: scrollbar::State::default(),

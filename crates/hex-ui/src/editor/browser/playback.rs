@@ -201,7 +201,8 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         // Previously painted controls can retain a path across source validation.
-        if self.browser_place_unavailable()
+        if self.browser.replacement.is_some()
+            || self.browser_place_unavailable()
             || self.browser.section == BrowserSection::ProjectSamples
         {
             return;

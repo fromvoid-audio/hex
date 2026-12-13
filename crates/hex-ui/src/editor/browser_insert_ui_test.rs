@@ -1977,3 +1977,61 @@ fn project_sample_replacement_cancels_then_commits_one_edit(cx: &mut TestAppCont
         );
     });
 }
+
+#[gpui::test]
+fn file_replacement_with_auto_audition_off_cancels_then_commits_on_the_same_clip(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, dir, path) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1400.), px(900.)));
+    let track = select_sample(&editor, visual);
+    let original = dir.root().join("original.wav");
+    std::fs::write(&original, mono_pcm_wav(16)).unwrap();
+    editor.update(visual, |view, cx| view.insert_browser_audio(original, cx));
+    receive_worker(&editor, visual, false);
+    let (clip, revision) = editor.update(visual, |view, cx| {
+        let state = view.state.as_ref().unwrap();
+        let clip = state.project.track(track).unwrap().clips()[0].clone();
+        view.selected_clip = Some(clip.id());
+        cx.notify();
+        (clip, state.revision)
+    });
+    let click = |visual: &mut VisualTestContext, id: &'static str| {
+        visual.run_until_parked();
+        let row = visual.debug_bounds(id).unwrap();
+        visual.simulate_click(row.center(), Modifiers::default());
+        visual.run_until_parked();
+    };
+    click(visual, "browser-replace-sample");
+    click(visual, "browser-entry-0");
+    editor.read_with(visual, |view, _| {
+        assert_eq!(view.browser.replacement_file.as_ref(), Some(&path));
+        assert!(view.browser.playback_output.is_none());
+    });
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    editor.read_with(visual, |view, _| {
+        assert!(view.browser.replacement_file.is_none());
+        assert_eq!(view.state.as_ref().unwrap().revision, revision);
+    });
+    click(visual, "browser-replace-sample");
+    visual.simulate_keystrokes("enter");
+    receive_worker(&editor, visual, false);
+    editor.update(visual, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        assert_eq!(state.revision, revision + 1, "{:?}", view.error);
+        assert_eq!(state.project.track(track).unwrap().clips().len(), 1);
+        let replaced = state.project.clip(clip.id()).unwrap();
+        assert_eq!(state.project.asset(replaced.asset()).unwrap().path(), path);
+        assert_eq!(replaced.duration(), clip.duration());
+        assert!(view.enqueue(Request::Undo));
+    });
+    receive_worker(&editor, visual, false);
+    editor.read_with(visual, |view, _| {
+        assert_eq!(
+            view.state.as_ref().unwrap().project.clip(clip.id()),
+            Some(&clip)
+        )
+    });
+}
