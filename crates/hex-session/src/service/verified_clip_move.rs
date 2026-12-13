@@ -46,7 +46,7 @@ impl VerifiedClipMoveSource {
         }
         Self::validate_target(&canonical, &target, true)?;
         let identity = target.identity();
-        let projected = session.stage_preview(clip_audition::Target::Move(target).command())?;
+        let projected = session.stage_preview(target.command())?;
         Self::finish(canonical, projected, identity)
     }
 
@@ -119,7 +119,7 @@ impl VerifiedClipMoveSource {
         Self::validate_target(&canonical, &target, current_authoring)?;
         let identity = target.identity();
         let mut editor = hex_project::Editor::new(project, 1)?;
-        editor.execute(clip_audition::Target::Move(target).command())?;
+        editor.execute(target.command())?;
         Self::finish(canonical, editor.project_arc(), identity)
     }
 
@@ -231,7 +231,7 @@ impl PreparedVerifiedClipAudition {
             ));
         }
         let identity = target.identity();
-        let command = clip_audition::Target::Move(target).command();
+        let command = target.command();
         let (project, snapshot) = session.prepare_verified_clip_move_snapshot(
             command,
             resident_audio::ResidentSinkContext {

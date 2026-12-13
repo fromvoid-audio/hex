@@ -232,7 +232,7 @@ fn new_track_targets_match_canonical_commands_and_reject_invalid_inputs() {
                     before_track: before
                 }
             );
-            let command = target.command();
+            let command = single.command();
             let request = Request::MoveExistingClips {
                 project_generation: single.context.project_generation,
                 revision: single.context.editor_revision,
@@ -382,7 +382,7 @@ fn group_custody_cancels_old_work_and_matches_only_its_source() {
     let request = Request::MoveExistingClips {
         project_generation: moved.context.project_generation,
         revision: moved.context.editor_revision,
-        command: b.command(),
+        command: moved.command(),
     };
     assert!(a.matches_release(&request));
     let Request::MoveExistingClips {
@@ -408,7 +408,7 @@ fn group_custody_cancels_old_work_and_matches_only_its_source() {
     assert!(!a.matches_release(&Request::MoveExistingClips {
         project_generation,
         revision,
-        command: Target::Move(different_group).command(),
+        command: different_group.command(),
     }));
     mailbox.clear(Some(Kind::Move), false);
     assert!(matches!(mailbox.lock().intent, Intent::Idle));
@@ -428,7 +428,7 @@ fn retained_group_bytes_cover_the_complete_selection() {
     let target = Target::Move(group.clone());
     assert!(target.retained_bytes() >= group.clips.len() * std::mem::size_of::<ClipId>());
     assert!(matches!(
-        target.command().as_clip(),
+        group.command().as_clip(),
         Some(hex_project::ClipCommand::MoveClipsWithOverwrite { clips, anchor, .. })
             if clips.as_slice() == group.clips.as_ref() && *anchor == group.anchor
     ));
@@ -444,7 +444,7 @@ fn targets_match_single_group_and_alias_commit_commands() {
     ] {
         group.mode = mode;
         let target = Target::Move(group.clone());
-        let command = target.command();
+        let command = group.command();
         assert!(matches!(
             (&mode, command.as_clip()),
             (
@@ -477,7 +477,7 @@ fn targets_match_single_group_and_alias_commit_commands() {
             group.position = position;
             group.mode = mode;
             let target = Target::Move(group.clone());
-            let command = target.command();
+            let command = group.command();
             assert!(match (position, mode, &command) {
                 (ClipGroupPosition::Audio(_), ArrangementMoveMode::Move, Command::Clip(cmd)) => {
                     matches!(

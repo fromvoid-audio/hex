@@ -80,7 +80,9 @@ impl Identity {
             Self::Clip(clip_audition::Target::PlayStart(_)) => {
                 ResidentSourceOrigin::ClipPlayStartPreview
             }
-            Self::Clip(clip_audition::Target::Sample(_)) => ResidentSourceOrigin::ClipSamplePreview,
+            Self::Clip(clip_audition::Target::Sample(_) | clip_audition::Target::File(_)) => {
+                ResidentSourceOrigin::ClipSamplePreview
+            }
             Self::Clip(clip_audition::Target::Gain(_)) => ResidentSourceOrigin::ClipGainPreview,
         }
     }
@@ -210,7 +212,7 @@ fn preview_device_draft(
     });
     prepare_preview(
         session,
-        command_for_snapshot(session, draft)?,
+        Edit::Command(command_for_snapshot(session, draft)?),
         identity,
         context,
         target,
@@ -273,7 +275,9 @@ pub(super) fn tuning_operation(
     match operation {
         TuningPreparation::Preview(draft) => prepare_preview(
             session,
-            Command::from(hex_project::TrackCommand::SetTuning(draft.tuning)),
+            Edit::Command(Command::from(hex_project::TrackCommand::SetTuning(
+                draft.tuning,
+            ))),
             Identity::Tuning(TuningPreviewIdentity {
                 project_generation: context.project_generation,
                 canonical_revision: context.editor_revision,
@@ -409,7 +413,7 @@ pub(super) fn clip_audition(
         .with_preview_cancellation(cancel, || {
             prepare_preview(
                 session,
-                target.command(),
+                target.edit(),
                 Identity::Clip(target.clone()),
                 target.context(),
                 preview_target,
@@ -450,9 +454,14 @@ fn commit_preview(
     Ok(Some((session.project_arc(), prepared)))
 }
 
+pub(super) enum Edit {
+    Command(Command),
+    File(ArrangementFileAudition),
+}
+
 fn prepare_preview(
     session: &Session,
-    command: Command,
+    edit: Edit,
     identity: Identity,
     context: hex_engine::AudioSourceContext,
     target: PreviewTarget<'_, '_>,
@@ -485,7 +494,7 @@ fn prepare_preview(
         )
         .ok_or(SessionError::Invalid("preview metadata overflow"))?;
     let (project, snapshot) = session.prepare_resident_preview(
-        command,
+        edit,
         identity.clone(),
         resident_audio::ResidentSinkContext {
             context,

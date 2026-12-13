@@ -2,6 +2,27 @@
 
 use super::*;
 
+/// One external file held against an exact arrangement revision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArrangementFileAudition {
+    pub context: hex_engine::AudioSourceContext,
+    pub clip: ClipId,
+    pub expected_asset: hex_project::AssetId,
+    pub path: PathBuf,
+}
+
+impl ArrangementFileAudition {
+    pub fn request(self) -> Request {
+        Request::ReplaceClipSampleFile {
+            project_generation: self.context.project_generation,
+            revision: self.context.editor_revision,
+            clip: self.clip,
+            expected_asset: self.expected_asset,
+            path: self.path,
+        }
+    }
+}
+
 /// A resident sample choice against one arrangement revision. The media bank
 /// retains both assets. Audition never changes project ownership or history.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
