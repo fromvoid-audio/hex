@@ -78,7 +78,7 @@ pub(in crate::service) fn validate_sampler_load_target(
             instrument.id() == *device
                 && instrument.state() == expected_state.as_ref()
                 && !instrument.bypassed()
-                && hex_engine::drum_rack_drop::pad_summaries(expected_state)
+                && hex_engine::drum_rack_drop::full_grid(expected_state)
                     .is_ok_and(|pads| pads.iter().any(|entry| entry.pad_id == *pad))
         }),
         SamplerLoadSlot::Existing {

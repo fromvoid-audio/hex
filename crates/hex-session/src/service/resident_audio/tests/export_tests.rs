@@ -351,7 +351,7 @@ fn drum_rack_sample_load_keeps_the_rack_and_undo_restores_the_empty_pad() {
                 slot: SamplerLoadSlot::DrumPad {
                     device: device.id(),
                     expected_state: Box::new(device.state().clone()),
-                    pad: std::num::NonZeroU64::MIN,
+                    pad: hex_engine::drum_rack_drop::full_grid(device.state()).unwrap()[127].pad_id,
                 },
             },
             path: files.source().to_owned(),
@@ -360,8 +360,12 @@ fn drum_rack_sample_load_keeps_the_rack_and_undo_restores_the_empty_pad() {
     );
     let rack = loaded.state.project.device(device.id()).unwrap();
     let pads = hex_engine::drum_rack_drop::pad_summaries(rack.state()).unwrap();
-    assert!(pads[0].has_sample_asset);
-    assert!(pads[1..].iter().all(|p| p.occupied_type.is_none()));
+    assert_eq!(pads.len(), 128);
+    assert!(pads.iter().all(|p| if p.receive_note == 127 {
+        p.has_sample_asset
+    } else {
+        p.occupied_type.is_none()
+    }));
     let undone = run(&s, Request::Undo);
     assert_eq!(undone.state.project.device(device.id()), Some(device));
     assert_eq!(undone.state.project.assets().count(), 0);
