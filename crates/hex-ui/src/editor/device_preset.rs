@@ -12,7 +12,7 @@ use gpui::{
     Context, Div, MouseButton, PathPromptOptions, Pixels, Point, Window, div, prelude::*, px,
 };
 use hex_engine::NativeDeviceClass;
-use hex_project::DeviceId;
+use hex_project::{DeviceId, DeviceVariant};
 use hex_session::service::{Request, preset::Owner};
 use std::path::{Path, PathBuf};
 
@@ -31,6 +31,8 @@ pub(super) enum Action {
     Save,
     SaveDefault,
     SaveChain,
+    CaptureSound(DeviceVariant, bool),
+    RecallSound(DeviceVariant, bool),
     CaptureReference,
 }
 #[derive(Clone, Copy)]
@@ -181,6 +183,37 @@ impl EditorView {
         if !multi {
             self.device_panel.select_only(Some(target.owner.device));
         }
+        let mut sounds = Vec::new();
+        if let super::device_panel::DevicePanelOwner::Track(track) = target.panel
+            && let Some(state) = self.state.as_ref()
+        {
+            for (slot, capture, replace, all, one) in [
+                (
+                    DeviceVariant::A,
+                    "capture sound a",
+                    "overwrite sound a",
+                    "recall sound a",
+                    "device from sound a",
+                ),
+                (
+                    DeviceVariant::B,
+                    "capture sound b",
+                    "overwrite sound b",
+                    "recall sound b",
+                    "device from sound b",
+                ),
+            ] {
+                let exists = state.project.track_sound(track, slot).is_some();
+                sounds.push((
+                    Action::CaptureSound(slot, exists),
+                    if exists { replace } else { capture },
+                ));
+                if exists {
+                    sounds.push((Action::RecallSound(slot, false), all));
+                    sounds.push((Action::RecallSound(slot, true), one));
+                }
+            }
+        }
         let focus = cx.focus_handle();
         focus.focus(window);
         self.interaction.context_menu = Some(PopupMenu {
@@ -198,6 +231,7 @@ impl EditorView {
             ]
             .into_iter()
             .chain(multi.then_some((Action::SaveChain, "save selected chain")))
+            .chain(sounds)
             .map(|(action, label)| MenuItem {
                 label,
                 swatch: None,
@@ -227,6 +261,43 @@ impl EditorView {
             Action::Save => {
                 let directory = self.browser.directory.clone();
                 self.save_device_preset_in(owner, &directory, window, cx);
+            }
+            Action::CaptureSound(..) | Action::RecallSound(..) => {
+                let super::device_panel::DevicePanelOwner::Track(track) = intent.target.panel
+                else {
+                    return;
+                };
+                if self.any_recording_blocks_edits() {
+                    self.error = Some("finish recording before changing track sounds".into());
+                    cx.notify();
+                    return;
+                }
+                if self
+                    .device_preset_ready(owner.device, owner.class, cx)
+                    .is_none()
+                {
+                    return;
+                }
+                let command = match intent.action {
+                    Action::CaptureSound(slot, overwrite) => {
+                        hex_project::DeviceCommand::CaptureTrackSound {
+                            track,
+                            slot,
+                            overwrite,
+                        }
+                    }
+                    Action::RecallSound(slot, one) => {
+                        hex_project::DeviceCommand::RecallTrackSound {
+                            track,
+                            slot,
+                            only: one.then_some(owner.device),
+                        }
+                    }
+                    _ => return,
+                };
+                if self.enqueue_device_barrier(Request::Edit(command.into())) {
+                    self.error = None;
+                }
             }
             Action::SaveChain => {
                 let Some((track, selected)) = self.device_panel.chain_selection() else {
