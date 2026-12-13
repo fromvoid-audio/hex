@@ -137,6 +137,7 @@ impl Command {
                     ClipCommandScope::Geometry { clip: *source }
                 }
                 ClipCommand::CopyTimeRangeToConsole { .. }
+                | ClipCommand::ExchangeSectionAlternative { .. }
                 | ClipCommand::CaptureSectionAlternative(_)
                 | ClipCommand::CopyArrangementSceneToConsole { .. } => ClipCommandScope::Unrelated,
                 ClipCommand::SetTimeRangeActive { .. }

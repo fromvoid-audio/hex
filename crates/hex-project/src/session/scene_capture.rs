@@ -1,7 +1,9 @@
 //! Exact Arrangement-to-Console imports within the current single-clip cell model.
 
+mod exchange;
 use super::{Created, Invalid, SceneId, SessionCellContent, commands};
 use crate::{ClipCommand, ClipId, Project, SectionId, TrackId};
+pub(super) use exchange::exchange;
 
 /// One edit for all populated lanes. A cell cannot encode a leading gap or
 /// multiple placements, so fail the transaction instead of shifting or losing audio.
