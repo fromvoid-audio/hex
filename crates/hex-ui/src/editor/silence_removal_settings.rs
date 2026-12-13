@@ -1,6 +1,7 @@
 //! Global silence-removal tuning preferences and settings panel controls.
 //! Persists threshold, minimum silence duration, and lead/trail padding off
 //! UI/audio callbacks via `hex-preferences`.
+mod preview;
 use super::EditorView;
 use crate::theme::{self, PaletteRole};
 use gpui::{AppContext, Context, Div, Entity, Subscription, div, prelude::*, px, rgb};
@@ -15,6 +16,7 @@ use hex_widgets::{
     NumericControl, NumericControlConfig, NumericControlEvent, NumericControlKind,
     NumericControlPresentation, NumericEventPhase, NumericScale, NumericSpec,
 };
+pub(super) use preview::Target;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +56,7 @@ pub(super) struct State {
     writable: bool,
     error: Option<String>,
     bindings: Option<Bindings>,
+    pub(super) preview: Option<preview::Preview>,
 }
 
 impl State {
@@ -67,6 +70,7 @@ impl State {
             writable: true,
             error: None,
             bindings: None,
+            preview: None,
         }
     }
 

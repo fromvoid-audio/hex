@@ -1268,6 +1268,83 @@ fn remove_silence_context_menu_processes_multi_clip_selection_and_undoes(cx: &mu
         assert_eq!(restored_gapped.start(), 500_000);
         assert_eq!(restored_gapped.duration(), ms(700) as u64);
     });
+    let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().revision);
+    for apply in [false, true] {
+        visual.update(|window, cx| {
+            editor.update(cx, |v, cx| {
+                v.select_clip_header(track, gapped_clip, Modifiers::default(), window, cx);
+                v.open_track_context_menu(point(px(120.), px(120.)), Some(track), window, cx);
+                let action = v
+                    .interaction
+                    .context_menu
+                    .as_ref()
+                    .unwrap()
+                    .items
+                    .iter()
+                    .find(|item| item.label == "preview silence removal…")
+                    .unwrap()
+                    .action
+                    .clone();
+                v.select_context_item(action, window, cx);
+            })
+        });
+        visual.run_until_parked();
+        for selector in ["lead-plus", "trail-plus", "fade-plus"] {
+            let at = visual
+                .debug_bounds(selector)
+                .expect("preview control")
+                .center();
+            visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+            visual.run_until_parked();
+        }
+        let deadline = crate::test_wait::hang_deadline();
+        loop {
+            editor.update(&mut visual, |v, cx| {
+                v.tick(cx);
+                cx.notify();
+            });
+            visual.run_until_parked();
+            if visual.debug_bounds("silence-apply").is_some() {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "no preview");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.state.as_ref().unwrap().revision, before)
+        });
+        if !apply {
+            visual.simulate_keystrokes("escape");
+            visual.run_until_parked();
+            assert!(visual.debug_bounds("silence-preview").is_none());
+        } else {
+            let at = visual.debug_bounds("silence-apply").unwrap().center();
+            visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+            pump(&editor, &mut visual);
+            editor.read_with(&visual, |v, _| {
+                let project = &v.state.as_ref().unwrap().project;
+                let parts: Vec<_> = project
+                    .track(track)
+                    .unwrap()
+                    .clips()
+                    .iter()
+                    .filter(|c| c.start() >= 500_000)
+                    .collect();
+                assert_eq!(parts.len(), 2);
+                assert_eq!(parts[0].duration(), ms(245) as u64);
+                assert_eq!(parts[1].start(), 500_000 + ms(485) as u64);
+                assert_eq!(
+                    parts[0]
+                        .visible_corner_fade(project.tempo_map())
+                        .unwrap()
+                        .fade_out(),
+                    ms(6) as u64
+                );
+            });
+        }
+    }
 }
 
 #[gpui::test]

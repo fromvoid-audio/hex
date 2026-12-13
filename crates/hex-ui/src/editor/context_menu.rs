@@ -66,6 +66,7 @@ pub(super) enum EditorContextAction {
         tracks: hex_project::TrackSelectionIds,
     },
     RemoveClipSilence {
+        preview: bool,
         generation: u64,
         revision: u64,
         clips: Vec<ClipId>,
@@ -159,4 +160,28 @@ pub(super) enum EditorContextAction {
         target_db: Option<f32>,
         open_settings: bool,
     },
+}
+
+pub(super) fn silence_items(
+    generation: u64,
+    revision: u64,
+    clips: Vec<ClipId>,
+    time_range: Option<(u64, u64)>,
+) -> [MenuItem<EditorContextAction>; 2] {
+    [false, true].map(|preview| MenuItem {
+        label: if preview {
+            "preview silence removal…"
+        } else {
+            "remove silence"
+        },
+        swatch: None,
+        checked: false,
+        action: EditorContextAction::RemoveClipSilence {
+            generation,
+            revision,
+            clips: clips.clone(),
+            time_range,
+            preview,
+        },
+    })
 }
