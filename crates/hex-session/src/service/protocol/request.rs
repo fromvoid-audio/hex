@@ -4,6 +4,15 @@ use super::*;
 /// Bounded requests accepted by the control worker.
 #[derive(Debug)]
 pub enum Request {
+    /// Replace a single independent clip from a resident-compatible browser file.
+    /// The worker checks the captured document before decoding or admitting media.
+    ReplaceClipSampleFile {
+        project_generation: u64,
+        revision: u64,
+        clip: hex_project::ClipId,
+        expected_asset: hex_project::AssetId,
+        path: PathBuf,
+    },
     /// Place an exact current-project asset using the captured import destination.
     /// Generation and revision must still match; offline, device-owned and
     /// nonresident media are refused. Warp, new-track gain and optional browser

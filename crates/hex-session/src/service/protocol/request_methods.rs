@@ -101,6 +101,7 @@ impl Request {
         matches!(
             self,
             Request::CommitMidiTake { .. }
+                | Request::ReplaceClipSampleFile { .. }
                 | Request::InsertProjectSample { .. }
                 | Request::ChangeProjectSampleRate { .. }
                 | Request::Undo
