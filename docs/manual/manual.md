@@ -790,7 +790,7 @@ minimal zero-parameter analytic sine-wave instrument, tuning-aware for quick tes
 
 ## drum rack
 
-open a midi clip on a drum rack track to see loaded pad names alongside their note numbers. empty keys keep their pitch labels. the keyboard follows the clip being edited in arrangement or session.
+open a midi clip on a drum rack track to see loaded pad names and colours alongside their note numbers. empty keys keep their pitch labels. the keyboard follows the clip being edited in arrangement or session.
 
 scroll the 4×4 grid vertically or choose a bank from the overview to reach all 128 midi keys. click **8×8** for a larger performance grid and **4×4** to see names again. enable **follow** to select newly sounding notes on the selected track. the line under an active pad shows velocity.
 

@@ -3,7 +3,7 @@ use super::*;
 
 pub(in crate::editor) struct DrumKeys {
     state: hex_lattice_contract::NativeDeviceState,
-    names: [Option<String>; 128],
+    pads: Box<[Option<hex_devices::drum_rack_drop::DrumRackPadSummary>; 128]>,
 }
 
 impl EditorView {
@@ -27,15 +27,16 @@ impl EditorView {
             self.midi_editor.drum_keys = hex_devices::drum_rack_drop::pad_summaries(state)
                 .ok()
                 .map(|pads| {
-                    let mut names = std::array::from_fn(|_| None);
+                    let mut loaded = Box::new(std::array::from_fn(|_| None));
                     for pad in pads {
                         if pad.occupied_type.is_some() {
-                            names[usize::from(pad.receive_note)] = Some(pad.name);
+                            let note = usize::from(pad.receive_note);
+                            loaded[note] = Some(pad);
                         }
                     }
                     DrumKeys {
                         state: state.clone(),
-                        names,
+                        pads: loaded,
                     }
                 });
         }
@@ -72,9 +73,12 @@ impl EditorView {
                 .midi_editor
                 .drum_keys
                 .as_ref()
-                .and_then(|keys| keys.names[usize::from(pitch)].as_deref());
-            let label = if let Some(name) = drum {
-                format!("{pitch}  {name}")
+                .and_then(|keys| keys.pads[usize::from(pitch)].as_ref());
+            let marker = drum
+                .and_then(|pad| pad.color.checked_sub(1))
+                .and_then(|index| hex_project::ElementColor::TRACK_CHOICES.get(usize::from(index)));
+            let label = if let Some(pad) = drum {
+                format!("{pitch}  {}", pad.name)
             } else if is_c {
                 format!("c{} {}", i16::from(pitch) / 12 - 2, pitch)
             } else {
@@ -112,6 +116,15 @@ impl EditorView {
                     }))
                     .border_b_1()
                     .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+                    .when_some(marker, |key, colour| {
+                        key.child(
+                            hex_widgets::device_identity_marker(
+                                theme::element_colors(active_theme, *colour).accent,
+                            )
+                            .mr(px(3.))
+                            .flex_shrink_0(),
+                        )
+                    })
                     .child(theme::text(label)),
             );
         }
@@ -261,6 +274,12 @@ mod tests {
             Some("bell"),
         )
         .unwrap();
+        let state = hex_devices::drum_rack_drop::edit_group(
+            &state,
+            1u128 << 60,
+            hex_devices::drum_rack_drop::PadGroupEdit::Color(3),
+        )
+        .unwrap();
         editor.update(&mut visual, |view, _| {
             assert!(view.enqueue(Request::Edit(hex_project::Command::from(
                 hex_project::DeviceCommand::InsertInstrument {
@@ -272,8 +291,10 @@ mod tests {
         pump(&editor, &mut visual);
         editor.read_with(&visual, |view, _| {
             let keys = view.midi_editor.drum_keys.as_ref().unwrap();
-            assert_eq!(keys.names[60].as_deref(), Some("bell"));
-            assert!(keys.names[61].is_none());
+            let bell = keys.pads[60].as_ref().unwrap();
+            assert_eq!(bell.name, "bell");
+            assert_eq!(bell.color, 3);
+            assert!(keys.pads[61].is_none());
         });
         let keys = visual.debug_bounds("midi-piano-keys").unwrap();
         let roll = visual.debug_bounds("midi-note-roll").unwrap();
