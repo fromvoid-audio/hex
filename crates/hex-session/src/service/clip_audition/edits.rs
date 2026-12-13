@@ -2,6 +2,26 @@
 
 use super::*;
 
+/// A resident sample choice against one arrangement revision. The media bank
+/// retains both assets. Audition never changes project ownership or history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArrangementSampleAudition {
+    pub context: hex_engine::AudioSourceContext,
+    pub clip: ClipId,
+    pub expected_asset: hex_project::AssetId,
+    pub asset: hex_project::AssetId,
+}
+
+impl ArrangementSampleAudition {
+    pub fn command(self) -> Command {
+        Command::from(hex_project::ClipCommand::ReplaceAudioClipAsset {
+            clip: self.clip,
+            expected_asset: self.expected_asset,
+            asset: self.asset,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ArrangementStretchAudition {
     pub context: hex_engine::AudioSourceContext,

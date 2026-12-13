@@ -77,10 +77,11 @@ pub use streamed_export::{StreamedExportRequest, StreamedExporter};
 mod clip_audition;
 pub use clip_audition::{
     ArrangementGainAudition, ArrangementMoveAudition, ArrangementMoveDestination,
-    ArrangementMoveMode, ArrangementPlayStartAudition, ArrangementStretchAudition,
-    ClipMovePreviewDestination, ClipMovePreviewIdentity, GainEdit, NewTrackMoveDestination,
-    PlayStartEdit, VerifiedArrangementGainSource, VerifiedArrangementGainUpdate,
-    VerifiedArrangementPlayStartSource, VerifiedArrangementPlayStartUpdate, VerifiedClipMoveUpdate,
+    ArrangementMoveMode, ArrangementPlayStartAudition, ArrangementSampleAudition,
+    ArrangementStretchAudition, ClipMovePreviewDestination, ClipMovePreviewIdentity, GainEdit,
+    NewTrackMoveDestination, PlayStartEdit, VerifiedArrangementGainSource,
+    VerifiedArrangementGainUpdate, VerifiedArrangementPlayStartSource,
+    VerifiedArrangementPlayStartUpdate, VerifiedClipMoveUpdate,
 };
 mod publication_wait;
 mod resident_audio;

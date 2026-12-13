@@ -22,9 +22,9 @@ mod verified_play_start;
 
 pub use edits::{
     ArrangementGainAudition, ArrangementMoveAudition, ArrangementMoveDestination,
-    ArrangementMoveMode, ArrangementPlayStartAudition, ArrangementStretchAudition,
-    ClipMovePreviewDestination, ClipMovePreviewIdentity, GainEdit, NewTrackMoveDestination,
-    PlayStartEdit, VerifiedClipMoveUpdate,
+    ArrangementMoveMode, ArrangementPlayStartAudition, ArrangementSampleAudition,
+    ArrangementStretchAudition, ClipMovePreviewDestination, ClipMovePreviewIdentity, GainEdit,
+    NewTrackMoveDestination, PlayStartEdit, VerifiedClipMoveUpdate,
 };
 #[cfg(test)]
 use lane::MOVE_PREVIEW_INTERVAL;

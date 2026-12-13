@@ -69,6 +69,23 @@ impl Service {
         self.arrangement_edit_views.try_recv()
     }
 
+    /// Keep only the latest resident sample choice. Passing None cancels the
+    /// preparation or retires the released preview after its edit terminal.
+    pub fn audition_arrangement_sample(&self, target: Option<ArrangementSampleAudition>) {
+        if let Some(target) = target {
+            self.clip_audition
+                .set(clip_audition::Target::Sample(target));
+        } else {
+            self.clip_audition
+                .clear(Some(clip_audition::Kind::Sample), false);
+        }
+    }
+
+    /// Retain the exact sample while its canonical command is in flight.
+    pub fn finish_arrangement_sample_audition(&self) {
+        self.clip_audition.release(clip_audition::Kind::Sample);
+    }
+
     /// Replace the one held stretch audition target outside the canonical FIFO.
     pub fn audition_arrangement_stretch(&self, target: Option<ArrangementStretchAudition>) {
         if let Some(target) = target {

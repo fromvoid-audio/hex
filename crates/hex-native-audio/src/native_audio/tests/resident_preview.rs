@@ -177,6 +177,86 @@ fn held_single_midi_move_reschedules_the_note_before_commit() {
 }
 
 #[test]
+fn held_sample_replacement_is_private_cancellable_and_commits_once() {
+    use hex_project::{Command, TrackCommand};
+    use hex_session::service::{ArrangementSampleAudition, ResidentSourceOrigin};
+
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = ResidentHarness::with_frame_limit(524_288);
+    assert!(h.next().error.is_none());
+    let (mut applied, _) = h.applied(0);
+    for (name, value) in [("first.wav", 8192), ("second.wav", 4096)] {
+        let event = h.run(Request::Import(files.constant_wav(
+            name,
+            48_000,
+            96_000,
+            &[value],
+        )));
+        assert!(event.error.is_none(), "{:?}", event.error);
+        applied = h.applied(applied).0;
+    }
+    let looped = h.run(Request::Edit(Command::from(TrackCommand::SetLoopRegion {
+        start: 0,
+        end: 8192,
+        enabled: true,
+    })));
+    let (applied, metadata) = h.applied(applied);
+    let original = looped.state.project.snapshot();
+    let tracks = looped.state.project.tracks();
+    let clip = &tracks[0].clips()[0];
+    let choice = ArrangementSampleAudition {
+        context: metadata.context,
+        clip: clip.id(),
+        expected_asset: clip.asset(),
+        asset: tracks[1].clips()[0].asset(),
+    };
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    // Two tracks initially sum to 0.25 + 0.125. Only the first changes.
+    assert_loop_pcm(&h, 0.375);
+    h.service.audition_arrangement_sample(Some(choice));
+    let (preview, report) = h.applied(applied);
+    assert_eq!(
+        report.source_origin,
+        ResidentSourceOrigin::ClipSamplePreview
+    );
+    assert_loop_pcm(&h, 0.25);
+    let query = h.run(Request::QueryDeviceAutomationCloseSafety { request_id: 1 });
+    assert_eq!(query.state.project.snapshot(), original);
+    assert_eq!(query.state.revision, looped.state.revision);
+    h.service.audition_arrangement_sample(None);
+    let (restored, _) = h.applied(preview);
+    assert_loop_pcm(&h, 0.375);
+
+    h.service.audition_arrangement_sample(Some(choice));
+    let (preview, _) = h.applied(restored);
+    h.service
+        .audition_arrangement_sample(Some(ArrangementSampleAudition {
+            expected_asset: choice.asset,
+            asset: choice.expected_asset,
+            ..choice
+        }));
+    let (restored, _) = h.applied(preview);
+    assert_loop_pcm(&h, 0.375);
+    h.service.audition_arrangement_sample(Some(choice));
+    let (preview, _) = h.applied(restored);
+    h.service.finish_arrangement_sample_audition();
+    let committed = h.run(Request::Edit(choice.command()));
+    assert!(committed.error.is_none(), "{:?}", committed.error);
+    h.service.audition_arrangement_sample(None);
+    let (committed, _) = h.applied(preview);
+    assert_loop_pcm(&h, 0.25);
+    assert_eq!(h.run(Request::Undo).state.project.snapshot(), original);
+    h.applied(committed);
+    assert_loop_pcm(&h, 0.375);
+}
+
+#[test]
 fn held_single_audio_move_uses_single_commit_and_restores_on_cancel() {
     use hex_project::{ClipGroupPosition, Command};
     use hex_session::service::{ArrangementMoveAudition, ArrangementMoveMode};

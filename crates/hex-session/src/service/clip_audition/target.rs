@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::service) enum Target {
+    Sample(ArrangementSampleAudition),
     Stretch(ArrangementStretchAudition),
     PlayStart(ArrangementPlayStartAudition),
     Move(ArrangementMoveAudition),
@@ -12,6 +13,7 @@ pub(in crate::service) enum Target {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::service) enum Kind {
+    Sample,
     Stretch,
     PlayStart,
     Move,
@@ -21,6 +23,7 @@ pub(in crate::service) enum Kind {
 impl Target {
     pub(super) fn kind(&self) -> Kind {
         match self {
+            Self::Sample(_) => Kind::Sample,
             Self::Stretch(_) => Kind::Stretch,
             Self::PlayStart(_) => Kind::PlayStart,
             Self::Move(_) => Kind::Move,
@@ -30,6 +33,7 @@ impl Target {
 
     pub(in crate::service) fn context(&self) -> hex_engine::AudioSourceContext {
         match self {
+            Self::Sample(target) => target.context,
             Self::Stretch(target) => target.context,
             Self::PlayStart(target) => target.context,
             Self::Move(target) => target.context,
@@ -46,6 +50,7 @@ impl Target {
 
     pub(in crate::service) fn command(&self) -> Command {
         match self {
+            Self::Sample(target) => target.command(),
             Self::Stretch(target) => {
                 Command::from(hex_project::ClipCommand::StretchAudioClipEdge {
                     clip: target.clip,
@@ -202,6 +207,7 @@ impl Target {
             return false;
         }
         match (self, other) {
+            (Self::Sample(a), Self::Sample(b)) => a == b,
             (Self::Stretch(a), Self::Stretch(b)) => a.clip == b.clip && a.edge == b.edge,
             (Self::PlayStart(a), Self::PlayStart(b)) => a.edit.clip() == b.edit.clip(),
             (Self::Move(a), Self::Move(b)) => {
@@ -276,6 +282,11 @@ impl Target {
             return false;
         };
         match self {
+            Self::Sample(target) => matches!(
+                command.as_clip(),
+                Some(hex_project::ClipCommand::ReplaceAudioClipAsset {clip, expected_asset, asset})
+                    if (*clip, *expected_asset, *asset) == (target.clip, target.expected_asset, target.asset)
+            ),
             Self::Stretch(_) => matches!(
                 command.as_clip(),
                 Some(
