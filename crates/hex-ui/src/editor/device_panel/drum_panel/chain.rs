@@ -1,6 +1,13 @@
 //! A pad owns one native instrument. Its editor sits between the rack and its output meter.
 use super::*;
 
+fn copy_sources(view: &EditorView) -> impl Iterator<Item = &hex_project::NativeSource> {
+    view.state
+        .iter()
+        .flat_map(|state| state.project.native_sources())
+        .filter(|source| rack::is_supported_pad_instrument(source.instrument().state().type_id()))
+}
+
 fn chooser(view: &EditorView, cx: &mut Context<EditorView>, target: Target) -> Stateful<Div> {
     let mut chooser = div()
         .id(("drum-choices", target.device.value()))
@@ -10,33 +17,14 @@ fn chooser(view: &EditorView, cx: &mut Context<EditorView>, target: Target) -> S
         .flex_col()
         .gap(px(3.))
         .overflow_y_scroll();
-    if let Ok(registry) = hex_devices::native_leaf_instrument_registry() {
-        for pair in registry.definitions().chunks(2) {
-            let mut row = div().flex().gap(px(3.)).flex_shrink_0();
-            for entry in pair {
-                let child = entry.type_id();
-                row = row.child(
-                    button(cx, target, name(child), Edit::Load(child))
-                        .flex_1()
-                        .min_w_0()
-                        .truncate(),
-                );
-            }
-            chooser = chooser.child(row);
-        }
-    }
-    if let Some(state) = view.state.as_ref() {
-        for source in state.project.native_sources() {
-            let instrument = source.instrument();
-            if rack::is_supported_pad_instrument(instrument.state().type_id()) {
-                let label = format!("{} · {}", source.name(), name(instrument.state().type_id()));
-                chooser = chooser.child(
-                    button(cx, target, &label, Edit::Copy(instrument.id()))
-                        .mb(px(3.0))
-                        .truncate(),
-                );
-            }
-        }
+    for source in copy_sources(view) {
+        let instrument = source.instrument();
+        let label = format!("{} · {}", source.name(), name(instrument.state().type_id()));
+        chooser = chooser.child(
+            button(cx, target, &label, Edit::Copy(instrument.id()))
+                .mb(px(3.))
+                .truncate(),
+        );
     }
     chooser
 }
@@ -76,7 +64,8 @@ fn sizes(view: &EditorView, device: &hex_project::Device) -> (f32, f32) {
             .or_else(|| pads.iter().find(|p| p.receive_note == 36));
         dimensions(
             pad.and_then(|p| p.occupied_type),
-            pad.is_some_and(|p| view.device_panel.drum_picker == Some((id, p.pad_id))),
+            pad.is_some_and(|p| view.device_panel.drum_picker == Some((id, p.pad_id)))
+                && copy_sources(view).next().is_some(),
         )
     };
     if let Some((_, pads)) = view
@@ -116,12 +105,12 @@ pub(super) fn render(
 ) -> Div {
     let active = theme::ActiveTheme::get(cx);
     let key = (target.device, target.pad);
-    let picker = view.device_panel.drum_picker == Some(key);
+    let copy_available = copy_sources(view).next().is_some();
+    let picker = view.device_panel.drum_picker == Some(key) && copy_available;
     let (_, width) = dimensions(pad.occupied_type, picker);
     let id = target.device.value();
-    let insert = hex_widgets::action_surface(theme::device_segment_style(active, picker))
-        .id(("drum-insert", id))
-        .debug_selector(move || format!("drum-insert-{id}"))
+    let insert = div()
+        .id(("drum-drop", id))
         .w(px(25.))
         .h_full()
         .flex_shrink_0()
@@ -133,12 +122,16 @@ pub(super) fn render(
         .child(hex_widgets::device_identity_marker(
             active.color(Role::Primary),
         ))
-        .child(theme::text(if picker { "×" } else { "+" }))
-        .on_click(cx.listener(move |v, _, _, cx| {
-            cx.stop_propagation();
-            v.device_panel.drum_picker = (!picker).then_some(key);
-            cx.notify();
-        }));
+        .when(copy_available, |slot| {
+            slot.debug_selector(move || format!("drum-insert-{id}"))
+                .cursor_pointer()
+                .child(theme::text(if picker { "×" } else { "+" }))
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    cx.stop_propagation();
+                    v.device_panel.drum_picker = (!picker).then_some(key);
+                    cx.notify();
+                }))
+        });
     let mut slot = div()
         .id(("drum-chain", id))
         .debug_selector(move || format!("drum-chain-{id}"))

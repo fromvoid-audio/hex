@@ -912,7 +912,7 @@ open a midi clip on a drum rack track to see loaded pad names and colours alongs
 
 scroll the 4×4 grid vertically or choose a bank from the overview to reach all 128 midi keys. click **8×8** for a larger performance grid and **4×4** to see names again. enable **follow** to select newly sounding notes on the selected track. the line under an active pad shows velocity.
 
-click a pad to select and audition it. drop a sample or built-in instrument on the pad or its chain to the right. click **+** on the chain to choose a built-in instrument or copy a sound from another track. selecting another pad shows its own instrument. change the play note beside **mute** to tune the triggered note independently of the incoming midi key.
+click a pad to select and audition it. drop a sample or built-in instrument on the pad or its chain to the right. when another track has a compatible instrument, click **+** on the chain to copy its sound. selecting another pad shows its own instrument. change the play note beside **mute** to tune the triggered note independently of the incoming midi key.
 
 drag a sound to move it. drop it on another sound to swap them. option-drag to an empty pad to make an independent copy. shift-click loaded pads to build a selection for **mute**, **solo** or **colour**. click a single pad to clear the group. use **name** to rename the selected sound. the small waveform uses the sample’s original peak overview when available.
 

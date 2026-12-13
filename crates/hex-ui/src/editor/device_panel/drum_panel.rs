@@ -98,6 +98,38 @@ fn command(
 }
 
 impl Target {
+    fn drop_instrument(
+        self,
+        view: &mut EditorView,
+        payload: &drag::NativeDeviceDrag,
+        cx: &mut Context<EditorView>,
+    ) {
+        let edit = if view.native_device_drag_is_current(payload)
+            && view
+                .device_panel
+                .active_native_drag
+                .as_ref()
+                .is_some_and(|d| std::rc::Rc::ptr_eq(&d.destination, &payload.destination))
+        {
+            match payload.source {
+                drag::NativeDeviceDragSource::Browser {
+                    class: NativeDeviceClass::Instrument,
+                    type_id,
+                } => Ok(Edit::Load(type_id)),
+                drag::NativeDeviceDragSource::Existing {
+                    class: NativeDeviceClass::Instrument,
+                    device,
+                    ..
+                } => Ok(Edit::Copy(device)),
+                _ => Err("this pad accepts built-in instruments only"),
+            }
+        } else {
+            Err("instrument drop canceled · project changed")
+        };
+        view.clear_native_device_drag(payload);
+        self.apply(view, edit, cx);
+    }
+
     pub(super) fn sampler(self, view: &EditorView) -> Option<&NativeDeviceState> {
         let state = view.state.as_ref()?;
         let controls = view.device_panel.drum_sample.as_ref()?;
@@ -475,30 +507,7 @@ fn drop_target(
         cx.listener(move |view, payload: &drag::NativeDeviceDrag, window, cx| {
             cx.stop_propagation();
             cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
-            let edit = if view.native_device_drag_is_current(payload)
-                && view
-                    .device_panel
-                    .active_native_drag
-                    .as_ref()
-                    .is_some_and(|d| std::rc::Rc::ptr_eq(&d.destination, &payload.destination))
-            {
-                match payload.source {
-                    drag::NativeDeviceDragSource::Browser {
-                        class: NativeDeviceClass::Instrument,
-                        type_id,
-                    } => Ok(Edit::Load(type_id)),
-                    drag::NativeDeviceDragSource::Existing {
-                        class: NativeDeviceClass::Instrument,
-                        device,
-                        ..
-                    } => Ok(Edit::Copy(device)),
-                    _ => Err("this pad accepts built-in instruments only"),
-                }
-            } else {
-                Err("instrument drop canceled · project changed")
-            };
-            view.clear_native_device_drag(payload);
-            slot.apply(view, edit, cx);
+            slot.drop_instrument(view, payload, cx);
         }),
     )
     .on_drop(
@@ -568,6 +577,27 @@ mod tests {
             .instrument()
             .unwrap()
             .id();
+        let Created::Track(other) = model
+            .execute(Command::from(TrackCommand::InsertTrackWithDevice {
+                name: "tone".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_devices::native_instrument_registry()
+                    .unwrap()
+                    .default_state(hex_devices::SINE_INSTRUMENT_TYPE_ID)
+                    .unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("source track")
+        };
+        let source = model
+            .project()
+            .track(other)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id();
         let (window, editor) = crate::editor::clip_drag_ui_test::editor_window(
             cx,
             model.project().clone(),
@@ -596,6 +626,22 @@ mod tests {
             v.audio_detail.clip_view_open = true;
             cx.notify();
         });
+        visual.run_until_parked();
+        let toggle: &'static str = format!("drum-insert-{}", device.value()).leak();
+        let point = visual.debug_bounds(toggle).unwrap().center();
+        visual.simulate_click(point, Modifiers::default());
+        visual.run_until_parked();
+        assert!(
+            visual
+                .debug_bounds(format!("drum-{}-copy-{}", device.value(), source.value()).leak())
+                .is_some()
+        );
+        assert!(
+            visual
+                .debug_bounds(format!("drum-{}-sine", device.value()).leak())
+                .is_none()
+        );
+        visual.simulate_click(point, Modifiers::default());
         visual.run_until_parked();
         let child: &'static str = format!("drum-child-{}-36", device.value()).leak();
         let bounds = visual.debug_bounds(child).unwrap();
@@ -692,7 +738,7 @@ mod tests {
         assert!(bounds(&mut visual, 36).top() > bounds(&mut visual, 48).top());
         assert!(
             visual
-                .debug_bounds(format!("drum-{id}-sine").leak())
+                .debug_bounds(format!("drum-insert-{id}").leak())
                 .is_none()
         );
         let dial = visual
@@ -707,13 +753,7 @@ mod tests {
         for pitch in 36..52 {
             assert!(bounds(&mut visual, pitch).size.height > px(24.0));
         }
-        let click = |visual: &mut VisualTestContext, label: String| {
-            let label: &'static str = label.leak();
-            let point = visual
-                .debug_bounds(label)
-                .unwrap_or_else(|| panic!("missing {label}"))
-                .center();
-            visual.simulate_click(point, Modifiers::default());
+        let settled = |visual: &mut VisualTestContext| {
             visual.run_until_parked();
             pump_until(&editor, visual, |v| !v.edit_pending());
             visual.run_until_parked();
@@ -731,8 +771,46 @@ mod tests {
                 .unwrap()
             })
         };
-        click(&mut visual, format!("drum-insert-{id}"));
-        let first = click(&mut visual, format!("drum-{id}-sine"));
+        let click = |visual: &mut VisualTestContext, label: String| {
+            let label: &'static str = label.leak();
+            let point = visual
+                .debug_bounds(label)
+                .unwrap_or_else(|| panic!("missing {label}"))
+                .center();
+            visual.simulate_click(point, Modifiers::default());
+            settled(visual)
+        };
+        let load = |visual: &mut VisualTestContext, type_id| {
+            editor.update(visual, |v, cx| {
+                let revision = v.state.as_ref().unwrap().revision;
+                let payload = drag::NativeDeviceDrag {
+                    project_generation: v.project_generation,
+                    revision,
+                    source: drag::NativeDeviceDragSource::Browser {
+                        class: NativeDeviceClass::Instrument,
+                        type_id,
+                    },
+                    destination: Default::default(),
+                    return_destination: Default::default(),
+                };
+                let slot = Target {
+                    generation: v.project_generation,
+                    revision,
+                    device,
+                    pad: v
+                        .device_panel
+                        .drum_pad
+                        .map_or(NonZeroU64::MIN, |(_, pad)| pad),
+                };
+                v.begin_native_device_drag(&payload);
+                slot.drop_instrument(v, &payload, cx);
+            });
+            settled(visual)
+        };
+        let first = load(
+            &mut visual,
+            DeviceTypeId::from_static("hex.instrument.sine"),
+        );
         assert!(
             visual
                 .debug_bounds(format!("drum-child-{id}-36").leak())
@@ -757,8 +835,7 @@ mod tests {
             assert_eq!(input.live_audition_word(0).unwrap() & 255, 37);
         });
         click(&mut visual, format!("drum-pad-{id}-51"));
-        click(&mut visual, format!("drum-insert-{id}"));
-        let second = click(&mut visual, format!("drum-{id}-fm4"));
+        let second = load(&mut visual, DeviceTypeId::from_static("hex.instrument.fm4"));
         assert!(
             visual
                 .debug_bounds(format!("drum-child-{id}-51").leak())
@@ -785,8 +862,10 @@ mod tests {
             assert!(voice.gain < 1.0);
             assert_eq!(rack::pad_editor(state, first[0].pad_id).unwrap().gain, 1.0);
         });
-        click(&mut visual, format!("drum-insert-{id}"));
-        let replaced = click(&mut visual, format!("drum-{id}-subtractive"));
+        let replaced = load(
+            &mut visual,
+            DeviceTypeId::from_static("hex.instrument.subtractive"),
+        );
         assert_eq!(replaced[15].name, "subtractive");
         let soloed = click(&mut visual, format!("drum-{id}-solo"));
         assert!(soloed[15].soloed);
@@ -799,8 +878,10 @@ mod tests {
         assert_eq!(cleared[0], first[0]);
         click(&mut visual, format!("drum-bank-{id}-0"));
         click(&mut visual, format!("drum-pad-{id}-0"));
-        click(&mut visual, format!("drum-insert-{id}"));
-        let low = click(&mut visual, format!("drum-{id}-sampler"));
+        let low = load(
+            &mut visual,
+            DeviceTypeId::from_static("hex.instrument.sampler"),
+        );
         assert!(
             visual
                 .debug_bounds(format!("drum-child-{id}-0").leak())
@@ -814,8 +895,7 @@ mod tests {
         assert!(bounds(&mut visual, 63).top() < bounds(&mut visual, 0).top());
         click(&mut visual, format!("drum-bank-{id}-7"));
         click(&mut visual, format!("drum-pad-{id}-127"));
-        click(&mut visual, format!("drum-insert-{id}"));
-        let high = click(&mut visual, format!("drum-{id}-fm4"));
+        let high = load(&mut visual, DeviceTypeId::from_static("hex.instrument.fm4"));
         assert!(
             high.iter()
                 .any(|p| p.receive_note == 127 && p.occupied_type.is_some())
