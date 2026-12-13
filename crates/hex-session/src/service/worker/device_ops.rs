@@ -123,6 +123,7 @@ mod automation_ops;
 mod insert_ops;
 mod plugin_ops;
 mod sampler_preset_ops;
+mod slice;
 
 pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
     match request {

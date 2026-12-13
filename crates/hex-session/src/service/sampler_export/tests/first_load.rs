@@ -736,3 +736,138 @@ fn drum_rack_sample_load_refuses_legacy_sampler_only_export_without_mutation() {
     );
     assert_eq!(loaded.state.project, before.state.project);
 }
+
+#[test]
+fn break_slices_validate_pcm_and_reopen_with_timed_triggers() {
+    use hex_devices::sampler::state::{AuthoredMode, SamplerState};
+    let files = Files::new(false);
+    let path = files.source.with_file_name("break.wav");
+    let write = |level: f32| {
+        let mut frame = 0usize;
+        hex_export::write_float_wav_new(&path, 48000, 48000, &AtomicBool::new(false), |block| {
+            for pair in block {
+                let phase = frame % 12000;
+                *pair = if phase < 64 {
+                    [level * (1. - phase as f32 / 64.); 2]
+                } else {
+                    [0.; 2]
+                };
+                frame += 1;
+            }
+            Ok(())
+        })
+        .unwrap();
+    };
+    write(0.7);
+    let mut budget = reservation();
+    budget.max_scan_frames = 200000;
+    budget.storage.max_retained_bytes = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 2;
+    budget.storage.max_construction_peak_bytes =
+        hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 3;
+    let service = Service::with_audio_sink_and_native_reservation(
+        16,
+        500000,
+        None,
+        crate::service::resident_audio::tests::fixture_sink(),
+        budget,
+    )
+    .unwrap();
+    event(&service);
+    service.submit(Request::Import(path.clone())).unwrap();
+    let before = event(&service);
+    assert!(before.error.is_none(), "{:?}", before.error);
+    let source = &before.state.project.tracks()[0];
+    let clip = source.clips()[0].id();
+    let load = || Request::LoadFirstSampler {
+        request_id: 1,
+        project_generation: 0,
+        revision: before.state.revision,
+        target: crate::service::SamplerLoadTarget::Slices { clip },
+        path: path.clone(),
+        cancel: Arc::new(AtomicBool::new(false)),
+    };
+    let mut looped = hex_project::Editor::new((*before.state.project).clone(), 1).unwrap();
+    looped
+        .execute(
+            hex_project::ClipCommand::SetClipLooping {
+                clip,
+                looping: true,
+            }
+            .into(),
+        )
+        .unwrap();
+    assert!(
+        crate::service::protocol::validate_sampler_load_target(
+            looped.project(),
+            &crate::service::SamplerLoadTarget::Slices { clip }
+        )
+        .is_err()
+    );
+    let mut stale = load();
+    if let Request::LoadFirstSampler { revision, .. } = &mut stale {
+        *revision += 1;
+    }
+    service.submit(stale).unwrap();
+    let rejected = event(&service);
+    assert!(rejected.error.is_some());
+    assert_eq!(rejected.state.project, before.state.project);
+    fs::remove_file(&path).unwrap();
+    write(0.1);
+    service.submit(load()).unwrap();
+    let refused = event(&service);
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("changed on disk")),
+        "{:?}",
+        refused.error
+    );
+    assert_eq!(refused.state.project, before.state.project);
+    fs::remove_file(&path).unwrap();
+    write(0.7);
+    service.submit(load()).unwrap();
+    let loaded = event(&service);
+    assert!(loaded.error.is_none(), "{:?}", loaded.error);
+    let p = &loaded.state.project;
+    assert_eq!(&p.tracks()[0], source);
+    let track = &p.tracks()[1];
+    let state = track.instrument().unwrap().state();
+    let sampler = SamplerState::from_native(state).unwrap();
+    let AuthoredMode::Slice {
+        starts, base_note, ..
+    } = sampler.mode
+    else {
+        panic!("slice mode")
+    };
+    let midi = &track.midi_clips()[0];
+    assert_eq!(starts.len(), 4, "{starts:?}");
+    assert_eq!(starts.len(), midi.notes().len());
+    for (i, (note, offset)) in midi.notes().iter().zip(&starts).enumerate() {
+        assert_eq!(note.pitch(), base_note + i as u8);
+        assert!(offset.abs_diff(12000 * i) < 400);
+        assert!(
+            p.tempo_map()
+                .beat_to_frame(note.start())
+                .unwrap()
+                .abs_diff(*offset as u64)
+                <= 1
+        );
+    }
+    service.submit(Request::Undo).unwrap();
+    let undone = event(&service);
+    assert!(undone.error.is_none(), "{:?}", undone.error);
+    assert_eq!(undone.state.project.tracks(), before.state.project.tracks());
+    assert_eq!(undone.state.project.assets().count(), 1);
+    service.submit(Request::Redo).unwrap();
+    assert_eq!(event(&service).state.project, *p);
+    let saved = path.with_file_name("sliced.hex");
+    service.submit(Request::SaveNew(saved.clone())).unwrap();
+    let saved_event = event(&service);
+    assert!(saved_event.save_complete, "{:?}", saved_event.error);
+    service.submit(Request::Open(saved)).unwrap();
+    let reopened = event(&service);
+    assert!(reopened.open_complete, "{:?}", reopened.error);
+    assert_eq!(reopened.state.project.tracks(), p.tracks());
+    assert_eq!(reopened.state.project.assets().count(), 2);
+}
