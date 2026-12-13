@@ -140,7 +140,10 @@ fn ordered_clips(project: &Project, track: TrackId) -> Vec<ClipId> {
     clips.into_iter().map(|(_, id)| id).collect()
 }
 
-fn midi_clip_frame_span(project: &Project, midi: &hex_project::MidiClip) -> Option<(u64, u64)> {
+pub(super) fn midi_clip_frame_span(
+    project: &Project,
+    midi: &hex_project::MidiClip,
+) -> Option<(u64, u64)> {
     let start = project.tempo_map().beat_to_frame(midi.start()).ok()?;
     let end_raw = midi.start().raw().checked_add(midi.length().raw())?;
     let end = project
@@ -628,6 +631,43 @@ mod tests {
         members
     }
     #[gpui::test]
+    fn selected_clips_above_and_below_the_virtual_rows(cx: &mut TestAppContext) {
+        use hex_project::{Command, Editor, TrackCommand};
+        let (project, clips, other) = fixture();
+        let mut model = Editor::new(project, 1).unwrap();
+        let last = model.project().tracks()[1].id();
+        for index in 0..28 {
+            model
+                .execute(Command::from(TrackCommand::InsertTrack {
+                    name: format!("space {index}"),
+                    before_track: Some(last),
+                }))
+                .unwrap();
+        }
+        let (handle, editor) = window(cx, model.project().clone());
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        click(&mut visual, clips[0], Modifiers::default());
+        let scroll = |visual: &mut VisualTestContext, row| {
+            editor.update(visual, |view, cx| {
+                view.tracks
+                    .scroll
+                    .scroll_to_item(row, gpui::ScrollStrategy::Top);
+                cx.notify();
+            });
+            visual.run_until_parked();
+        };
+        scroll(&mut visual, 29);
+        assert!(visual.debug_bounds("clips-selection-above").is_some());
+        click(&mut visual, other, Modifiers::default());
+        assert!(visual.debug_bounds("clips-selection-above").is_none());
+        scroll(&mut visual, 0);
+        assert!(visual.debug_bounds("clips-selection-below").is_some());
+        scroll(&mut visual, 29);
+        assert!(visual.debug_bounds("clips-selection-below").is_none());
+    }
+
+    #[gpui::test]
     fn cmd_a_selects_audio_and_midi_clips_on_the_primary_clips_track(cx: &mut TestAppContext) {
         cx.update(super::super::bind_editor_keys);
         let (project, clips, other) = fixture();
@@ -659,6 +699,25 @@ mod tests {
             assert_eq!(view.status, "5 clips selected");
             assert_eq!(view.state.as_ref().unwrap().project.as_ref(), &original);
         });
+        editor.update(&mut visual, |view, cx| {
+            view.viewport = Some(crate::editor::viewport::Viewport {
+                start: 60_000,
+                length: 60_000,
+            });
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("clips-selection-left").is_some());
+        assert!(visual.debug_bounds("clips-selection-right").is_some());
+        assert!(visual.debug_bounds("clips-selection-above").is_none());
+        assert!(visual.debug_bounds("clips-selection-below").is_none());
+        editor.update(&mut visual, |view, cx| {
+            view.fit_timeline();
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("clips-selection-left").is_none());
+        assert!(visual.debug_bounds("clips-selection-right").is_none());
     }
 
     #[gpui::test]

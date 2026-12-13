@@ -51,6 +51,7 @@ pub(in crate::editor) struct MidiEditorState {
     pub(in crate::editor) audition: midi_audition::MidiAudition,
     pub(in crate::editor) pending_created_note_selection: Option<midi_created_selection::Pending>,
     pub(in crate::editor) marquee: Option<midi_selection::Marquee>,
+    pub(in crate::editor) selection_extent: super::selection_edges::Cache,
     pub(in crate::editor) scene_cache: midi_scene::MidiSceneCache,
     pub(in crate::editor) hit_cycle: Option<midi_scene::HitCycle>,
     /// Only suppresses redundant pointer invalidations; paint resolves current geometry.
@@ -96,6 +97,7 @@ impl MidiEditorState {
             audition: midi_audition::MidiAudition::default(),
             pending_created_note_selection: None,
             marquee: None,
+            selection_extent: Default::default(),
             scene_cache: midi_scene::MidiSceneCache::default(),
             hit_cycle: None,
             hover: None,
@@ -473,6 +475,7 @@ impl AudioPublicationState {
 
 /// Timeline paint, lane-bounds, arrangement-map and waveform geometry caches owned by [`super::EditorView`].
 pub(in crate::editor) struct TimelineCacheState {
+    pub(in crate::editor) selection_extent: super::selection_edges::Cache,
     pub(in crate::editor) clip_content_cache: super::clip_content_cache::TrackCache,
     pub(in crate::editor) track_header_cache: super::track_header_cache::TrackHeaderCache,
     pub(in crate::editor) waveform_overrange_epoch: u64,
@@ -511,6 +514,7 @@ impl TimelineCacheState {
         waveform_geometry_cache: Rc<waveform_geometry::WaveformViewCache>,
     ) -> Self {
         Self {
+            selection_extent: Default::default(),
             clip_content_cache: super::clip_content_cache::TrackCache::default(),
             track_header_cache: super::track_header_cache::TrackHeaderCache::default(),
             waveform_overrange_epoch: 0,

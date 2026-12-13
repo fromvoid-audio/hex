@@ -10,6 +10,7 @@ pub(super) fn paint_roll_content(
     cx: &mut App,
 ) -> Option<(crate::editor::midi_stroke::StrokeContext, BeatTime)> {
     let RollPaintInput {
+        selection_edges,
         entity,
         clip_id,
         clip_len,
@@ -581,6 +582,12 @@ pub(super) fn paint_roll_content(
         );
     }
 
+    selection_edges.paint(
+        bounds,
+        active_theme.color(theme::PaletteRole::Primary),
+        window,
+        "notes",
+    );
     let rendered_context = crate::editor::midi_stroke::StrokeContext {
         generation,
         revision,

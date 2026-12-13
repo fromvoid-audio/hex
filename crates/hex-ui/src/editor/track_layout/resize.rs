@@ -97,6 +97,7 @@ impl EditorView {
         {
             return;
         }
+        self.timeline_caches.selection_extent.invalidate();
         self.tracks.layout.revision = revision;
         self.tracks.layout.focus_ranges = focus_ranges;
         let ids = tracks
