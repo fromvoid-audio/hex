@@ -38,6 +38,16 @@ impl EditorView {
                     self.explain_track(track, window, cx);
                 }
             }
+            EditorContextAction::SliceSampler {
+                generation,
+                revision,
+                clip,
+            } => {
+                if let Err(e) = self.slice_to_sampler(generation, revision, clip, cx) {
+                    self.error = Some(e.into());
+                }
+                cx.notify();
+            }
             EditorContextAction::Groove(action) => self.groove_action(action, cx),
             EditorContextAction::ClipAlias(target) => {
                 if !self.clip_alias_menu_current(&target) || self.edit_pending() {
@@ -563,6 +573,17 @@ impl EditorView {
                     *generation != self.project_generation
                         || self.state.as_ref().is_none_or(|s| {
                             s.revision != *revision || s.project.track(*track).is_none()
+                        })
+                }
+                EditorContextAction::SliceSampler {
+                    generation,
+                    revision,
+                    clip,
+                } => {
+                    self.mode != super::super::EditorMode::Arrangement
+                        || *generation != self.project_generation
+                        || self.state.as_ref().is_none_or(|s| {
+                            s.revision != *revision || s.project.clip(*clip).is_none()
                         })
                 }
                 EditorContextAction::Groove(action) => !action.current(self),
