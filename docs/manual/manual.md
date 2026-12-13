@@ -618,6 +618,7 @@ press **`a`** (or click the toolbar **`a`** button) to toggle **arrangement auto
 - click empty lane space to insert a point; drag points to move (`command` gives free beat placement); drag a marquee rectangle to select multiple points (`shift` adds, `command` toggles); drag any selected point to move the selection together; press `backspace` to delete selected points; press `escape` to cancel a held drag.
 - right-click a supported device parameter and choose **show automation** (main track automation row) or **add new automation lane** (dedicated lane). track, return, and main headers also provide **automatable parameters…**.
 - **show used automation lanes** displays lanes with authored points; **show all automation lanes** restores shown empty lanes and the active parameter preview.
+- drag a device automation selection handle to scale, ramp or stretch the curve. the faint line shows the original shape over the starting selection until you release or cancel.
 - right-click a lane for **clear automation** (returns to base value) or **hide lane** (keeps the curve active while hiding its lane). parameters with authored curves display a red indicator on the device control and graph handle.
 
 ## automation override, lock, and recording

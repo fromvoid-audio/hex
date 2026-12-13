@@ -105,7 +105,12 @@ pub(super) fn plot(
                     };
                     let lanes = &entity.read(cx).tracks.automation_view.devices;
                     let all_points = lanes.points_ref(&project, target);
-                    let paint_base = |section: std::ops::Range<u64>, window: &mut Window| {
+                    let active_transform = lanes.transform_draft.as_ref()
+                        .filter(|draft| draft.target == target && draft.revision == revision);
+                    let paint_curve = |all_points: &[AutomationPoint],
+                                       section: std::ops::Range<u64>,
+                                       original: bool,
+                                       window: &mut Window| {
                         let range = super::super::plot_geometry::visible_range(
                             all_points,
                             section.start,
@@ -115,7 +120,7 @@ pub(super) fn plot(
                         let first_index = range.start;
                         let points = all_points.get(range).unwrap_or_default();
                         if !points.is_empty() {
-                            let selected = lanes.selected.as_ref();
+                            let selected = lanes.selected.as_ref().filter(|_| !original);
                             let has_curved = points
                                 .iter()
                                 .any(|p| matches!(p.outgoing, AutomationInterpolation::Curve(_)));
@@ -189,7 +194,22 @@ pub(super) fn plot(
                                 }
                             }
                             if let Ok(path) = path.build() {
-                                window.paint_path(path, color);
+                                if original {
+                                    window.paint_path(path, color.opacity(0.35));
+                                    #[cfg(all(test, feature = "ui-test-support"))]
+                                    if let Some(&(x, y)) = paths.line.first() {
+                                        let mut extent = Bounds::new(point(px(x), px(y)), size(px(0.), px(0.)));
+                                        for &(x, y) in &paths.line {
+                                            extent = extent.union(&Bounds::new(point(px(x), px(y)), size(px(0.), px(0.))));
+                                        }
+                                        window.record_debug_bounds("automation-original-curve", extent);
+                                    }
+                                } else {
+                                    window.paint_path(path, color);
+                                }
+                            }
+                            if original {
+                                return;
                             }
                             for &(x, y, selected) in &paths.markers {
                                 let position = point(px(x), px(y));
@@ -225,6 +245,30 @@ pub(super) fn plot(
                                 ));
                             }
                         }
+                    };
+                    // Restrict the original stroke to the captured selection. The enclosing
+                    // section mask still protects recorded spans and the visible lane.
+                    let paint_base = |section: std::ops::Range<u64>, window: &mut Window| {
+                        if let Some(draft) = active_transform {
+                            let range = draft.original_range();
+                            let original = draft.snapshot.initial_points();
+                            if !original.is_empty()
+                                && let (Some(start), Some(end)) = (frame(range.start), frame(range.end))
+                            {
+                                let start = start.max(section.start);
+                                let end = end.min(section.end);
+                                if start < end {
+                                    let mask = Bounds::new(
+                                        point(px(x(start)), bounds.origin.y),
+                                        size(px(x(end) - x(start)), bounds.size.height),
+                                    );
+                                    window.with_content_mask(Some(gpui::ContentMask { bounds: mask }), |window| {
+                                        paint_curve(original, start..end, true, window);
+                                    });
+                                }
+                            }
+                        }
+                        paint_curve(all_points, section, false, window);
                     };
                     let recorded = recorded_spans(&project, target);
                     let visible = viewport.start..viewport.end().unwrap_or(u64::MAX);
@@ -317,12 +361,6 @@ pub(super) fn plot(
                                 .filter(|marquee| {
                                     marquee.target == target && marquee.revision == revision
                                 });
-                        let active_transform = view
-                            .tracks.automation_view
-                            .devices
-                            .transform_draft
-                            .as_ref()
-                            .filter(|draft| draft.target == target && draft.revision == revision);
                         let active_range = active_transform
                             .map(|draft| draft.active_range)
                             .or_else(|| lanes.range.filter(|range| range.target == target));
