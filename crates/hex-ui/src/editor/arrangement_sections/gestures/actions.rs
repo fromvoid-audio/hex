@@ -647,17 +647,12 @@ impl EditorView {
         if let Some(range) = self.normalized_time_selection() {
             let silence_clips = self.time_range_remove_silence_targets(&state.project, &range);
             if !silence_clips.is_empty() {
-                items.push(MenuItem {
-                    label: "remove silence",
-                    swatch: None,
-                    checked: false,
-                    action: crate::editor::context_menu::EditorContextAction::RemoveClipSilence {
-                        generation,
-                        revision,
-                        clips: silence_clips,
-                        time_range: Some((range.start(), range.end())),
-                    },
-                });
+                items.extend(crate::editor::context_menu::silence_items(
+                    generation,
+                    revision,
+                    silence_clips,
+                    Some((range.start(), range.end())),
+                ));
             }
         }
         let focus = cx.focus_handle();

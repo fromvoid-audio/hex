@@ -920,6 +920,10 @@ open **hex → settings…** or press `command+,`. choose **audio** for devices 
 
 under **editing → remove silence**, drag **sensitivity** or click the value to enter a threshold in dbfs. raising it from `-60` to `-40` treats more quiet audio as silence. lower it to preserve softer sounds. **min silence** sets how long the audio must stay below the threshold. **lead pad** and **trail pad** keep a margin before and after each sound. changes are saved automatically and apply the next time you run **remove silence**. **reset** restores all four defaults.
 
+right-click audio clips, a track or a time range and choose **preview silence removal…**. the strip shows the current clip with kept regions in colour, gaps in the background colour and new fades shaded at the edges. use the clip arrows to inspect each target. adjust lead and trail padding in 5 ms steps. cut fades start at 5 ms and range from 0 to 100 ms. short regions share the available space between fades. these changes apply only to this edit.
+
+choose **apply** or press **enter** to commit all cuts together. **escape** cancels. if the project or detected ranges change, preview again. the original **remove silence** command still runs immediately with your saved settings and adds no new fades.
+
 - **audio output** — choose the macos output device, preferred sample rate (`44.1`, `48`, `88.2`, `96`, `176.4`, or `192 khz`), and hardware buffer size (`64`, `128`, `256`, `512`, or `1024` frames). for output recovery, open the toolbar's sample-rate or **offline** pill and choose **restart audio engine**.
 - **audio input and monitoring** — select an input device or **system default** under **audio input**, refresh the device list if needed, and choose **hardware** or **software** monitoring. finish recording before changing these settings.
 - **midi input and mpe** — select a port and channel in settings or from the status-bar midi control. choose **refresh** to rediscover ports or **off** to disconnect. match the mpe zone, member channels, and pitch-bend range to your controller.

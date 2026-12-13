@@ -144,8 +144,18 @@ impl EditorView {
                 revision,
                 clips,
                 time_range,
-            } => self
-                .perform_remove_clip_silence(generation, revision, clips, time_range, window, cx),
+                preview,
+            } => self.perform_remove_clip_silence(
+                super::super::silence_removal_settings::Target {
+                    generation,
+                    revision,
+                    clips,
+                    time_range,
+                },
+                preview,
+                window,
+                cx,
+            ),
             EditorContextAction::ClearMutedClips {
                 generation,
                 revision,
@@ -332,10 +342,8 @@ impl EditorView {
 
     pub(in super::super) fn perform_remove_clip_silence(
         &mut self,
-        generation: u64,
-        revision: u64,
-        clips: Vec<ClipId>,
-        time_range: Option<(u64, u64)>,
+        target: super::super::silence_removal_settings::Target,
+        preview: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -344,24 +352,31 @@ impl EditorView {
             cx.notify();
             return;
         }
-        if !clips.is_empty()
-            && time_range.is_none_or(|(start, end)| start < end)
-            && generation == self.project_generation
+        if !target.clips.is_empty()
+            && target.time_range.is_none_or(|(start, end)| start < end)
+            && target.generation == self.project_generation
             && self.state.as_ref().is_some_and(|state| {
-                state.revision == revision
-                    && clips.iter().all(|id| state.project.clip(*id).is_some())
+                state.revision == target.revision
+                    && target
+                        .clips
+                        .iter()
+                        .all(|id| state.project.clip(*id).is_some())
             })
             && !self.edit_pending()
             && device_panel::finalize_controls(self, cx)
         {
+            if preview {
+                self.open_silence_preview(target, window, cx);
+                return;
+            }
             let config = self.settings.silence_removal.active_scan_config();
             self.focus.focus(window);
             self.enqueue(Request::RemoveClipSilence {
                 action: hex_session::remove_silence::SilenceAction::Direct,
-                project_generation: generation,
-                revision,
-                clips,
-                time_range,
+                project_generation: target.generation,
+                revision: target.revision,
+                clips: target.clips,
+                time_range: target.time_range,
                 config,
             });
             cx.notify();

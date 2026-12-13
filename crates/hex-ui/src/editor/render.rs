@@ -136,6 +136,8 @@ impl Render for EditorView {
         });
         let key_context = if self.update_preparing() {
             "hex_update_preparing"
+        } else if self.settings.silence_removal.preview.is_some() {
+            "hex_silence_preview"
         } else if device_confirmation_active {
             "hex_device_confirmation"
         } else if super::device_panel::source_naming(self) {
@@ -303,10 +305,15 @@ impl Render for EditorView {
             .children({
                 let picker = super::device_panel::picker_overlay(self, window, cx);
                 // VST editors float in separate processes, above every in-window layer.
-                window.set_modal_panel_level(picker.is_some() || device_confirmation_active);
+                window.set_modal_panel_level(
+                    picker.is_some()
+                        || device_confirmation_active
+                        || self.settings.silence_removal.preview.is_some(),
+                );
                 picker
             })
             .children(super::device_panel::source_name_overlay(self, cx))
+            .children(self.silence_preview_overlay(window, cx))
             .children(self.device_insert_confirmation_overlay(window, cx))
             .when_some(update_preparing_focus, |root, update_focus| {
                 root.child(

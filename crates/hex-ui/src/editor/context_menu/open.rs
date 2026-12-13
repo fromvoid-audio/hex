@@ -295,17 +295,13 @@ impl EditorView {
             if let Some((silence_clips, time_range)) = silence_target
                 && let Some(menu) = &mut self.interaction.context_menu
             {
-                menu.items.push(MenuItem {
-                    label: "remove silence",
-                    swatch: None,
-                    checked: false,
-                    action: EditorContextAction::RemoveClipSilence {
+                menu.items
+                    .extend(crate::editor::context_menu::silence_items(
                         generation,
                         revision,
-                        clips: silence_clips,
+                        silence_clips,
                         time_range,
-                    },
-                });
+                    ));
             }
         }
         if let Some(track) = after_track {
@@ -523,17 +519,13 @@ impl EditorView {
                 if let Some((silence_clips, time_range)) = silence_target
                     && let Some(menu) = &mut self.interaction.context_menu
                 {
-                    menu.items.push(MenuItem {
-                        label: "remove silence",
-                        swatch: None,
-                        checked: false,
-                        action: EditorContextAction::RemoveClipSilence {
+                    menu.items
+                        .extend(crate::editor::context_menu::silence_items(
                             generation,
                             revision,
-                            clips: silence_clips,
+                            silence_clips,
                             time_range,
-                        },
-                    });
+                        ));
                 }
             }
         }
