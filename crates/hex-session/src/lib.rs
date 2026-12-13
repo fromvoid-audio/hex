@@ -66,6 +66,7 @@ mod device_snapshot;
 pub mod drum_rack_drop;
 mod export_error;
 pub mod export_recovery;
+pub mod matched_audition;
 pub use export_recovery::{ExportRecoveryJournal, ExportRecoveryKind, ExportRecoveryNotice};
 pub use hex_storage::factory_library;
 pub mod import_batch;
