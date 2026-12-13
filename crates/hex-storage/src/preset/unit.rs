@@ -17,6 +17,9 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 pub const UNIT_PRESET_SCHEMA: u32 = 3;
+/// Schema 4 adds the remaining root classes. Schemas 1–3 are never
+/// interpreted as chains and retain their original encoding.
+pub const CHAIN_PRESET_SCHEMA: u32 = 4;
 /// Compact byte arrays need up to four bytes per payload byte. The additional
 /// space covers the bounded device, asset, source and route metadata.
 pub const MAX_UNIT_PRESET_BYTES: usize =
@@ -44,6 +47,12 @@ struct Envelope {
     format: String,
     schema: u32,
     class: DeviceClass,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "following"
+    )]
+    following: Option<Vec<DeviceClass>>,
     #[serde(deserialize_with = "nodes")]
     nodes: Vec<Node>,
     #[serde(deserialize_with = "assets")]
@@ -76,6 +85,12 @@ struct Asset {
     source_frames: u64,
     law_version: u32,
     content_digest: [u8; 32],
+}
+
+fn following<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<Vec<DeviceClass>>, D::Error> {
+    bounded(decoder, MAX_PORTABLE_DEVICE_UNIT_NODES - 1).map(Some)
 }
 
 fn nodes<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Vec<Node>, D::Error> {
@@ -196,7 +211,18 @@ impl TryFrom<Asset> for PortableDeviceAsset {
 pub fn encode_unit(unit: &PortableDeviceUnit) -> Result<Vec<u8>, Error> {
     let envelope = Envelope {
         format: PRESET_FORMAT.into(),
-        schema: UNIT_PRESET_SCHEMA,
+        schema: if unit.roots().len() > 1 {
+            CHAIN_PRESET_SCHEMA
+        } else {
+            UNIT_PRESET_SCHEMA
+        },
+        following: (unit.roots().len() > 1).then(|| {
+            unit.roots()[1..]
+                .iter()
+                .copied()
+                .map(DeviceClass::from)
+                .collect()
+        }),
         class: unit.class().into(),
         nodes: unit
             .nodes()
@@ -222,11 +248,11 @@ pub fn decode_contents(bytes: &[u8]) -> Result<PresetContents, Error> {
     if header.format != PRESET_FORMAT {
         return Err(Error::Invalid("not a hex device preset file"));
     }
-    if header.schema != UNIT_PRESET_SCHEMA {
+    if !matches!(header.schema, UNIT_PRESET_SCHEMA | CHAIN_PRESET_SCHEMA) {
         return decode(bytes).map(|state| PresetContents::State(Box::new(state)));
     }
     let envelope: Envelope = serde_json::from_slice(bytes)?;
-    let class = match envelope.class {
+    let class = |value| match value {
         DeviceClass::MidiProcessor => DeviceUnitClass::MidiProcessor,
         DeviceClass::Instrument => DeviceUnitClass::Instrument,
         DeviceClass::Effect => DeviceUnitClass::Effect,
@@ -241,9 +267,19 @@ pub fn decode_contents(bytes: &[u8]) -> Result<PresetContents, Error> {
         .into_iter()
         .map(PortableDeviceAsset::try_from)
         .collect::<Result<_, _>>()?;
-    PortableDeviceUnit::new(class, nodes, assets)
-        .map(PresetContents::Unit)
-        .map_err(|error| Error::Invalid(error.0))
+    match (header.schema, envelope.following) {
+        (UNIT_PRESET_SCHEMA, None) => PortableDeviceUnit::new(class(envelope.class), nodes, assets),
+        (CHAIN_PRESET_SCHEMA, Some(following)) => {
+            let roots = std::iter::once(envelope.class)
+                .chain(following)
+                .map(class)
+                .collect();
+            PortableDeviceUnit::new_chain(roots, nodes, assets)
+        }
+        _ => return Err(Error::Invalid("preset root list does not match schema")),
+    }
+    .map(PresetContents::Unit)
+    .map_err(|error| Error::Invalid(error.0))
 }
 
 pub fn load_contents(path: &Path) -> Result<PresetContents, Error> {
