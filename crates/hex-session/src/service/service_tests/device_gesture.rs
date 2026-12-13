@@ -1920,3 +1920,151 @@ fn tuning_gesture_event_keeps_preview_separate_and_commit_undoes_once() {
     assert_eq!(undone.state.project.tuning(), canonical);
     assert_eq!(undone.state.revision, committed.state.revision + 1);
 }
+
+#[test]
+fn filter_curve_changes_held_audio_before_release_on_track_and_pad() {
+    use crate::device_gesture::{GestureKey, GestureRequest, GestureTarget, ParameterPairValue};
+    use hex_devices::{drum_rack_drop as rack, filter};
+    use hex_engine::playback::PlaybackCommand;
+    use hex_lattice_contract::ParameterValue::Float;
+    use hex_project::{BeatTime, MidiCommand, TrackCommand, TrackDeviceSlot};
+    use std::num::NonZeroU64;
+    for nested in [true, false] {
+        let service = Service::new(48000, 16, 8_000_000).unwrap();
+        next_event(&service);
+        let run = |request| {
+            service.submit(request).unwrap();
+            let event = next_event(&service);
+            assert!(event.error.is_none(), "{:?}", event.error);
+            event
+        };
+        let pad = NonZeroU64::MIN;
+        let synth = hex_devices::subtractive::SUBTRACTIVE_TYPE_ID;
+        let state = if nested {
+            let empty = rack::default_drum_rack_with_empty_pads(pad, 60, 1).unwrap();
+            let rack = rack::build_pad_instrument_state(&empty, pad, synth, None).unwrap();
+            rack::insert_effect(
+                &rack,
+                pad,
+                hex_engine::default_native_device_state(filter::TYPE_ID).unwrap(),
+                0,
+            )
+            .unwrap()
+        } else {
+            hex_engine::default_native_device_state_for_class(
+                hex_engine::NativeDeviceClass::Instrument,
+                synth,
+            )
+            .unwrap()
+        };
+        let added = run(Request::Edit(Command::from(
+            TrackCommand::InsertTrackWithDevice {
+                name: "held filter".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state,
+            },
+        )));
+        let track = added.state.project.tracks()[0].id();
+        let target = if nested {
+            GestureTarget::PadFilter {
+                device: added.state.project.tracks()[0].instrument().unwrap().id(),
+                pad,
+                slot: 1,
+            }
+        } else {
+            let fx = run(Request::AddNativeDevice {
+                track,
+                class: hex_engine::NativeDeviceClass::Effect,
+                type_id: Box::new(filter::TYPE_ID),
+                before: None,
+            });
+            GestureTarget::DeviceParameterPair {
+                device: fx.state.project.tracks()[0]
+                    .devices()
+                    .iter()
+                    .find(|d| d.state().type_id() == filter::TYPE_ID)
+                    .unwrap()
+                    .id(),
+                first: filter::parameter::CUTOFF,
+                second: filter::parameter::RESONANCE,
+            }
+        };
+        let beat = BeatTime::from_raw(1 << 32);
+        let clip = run(Request::Edit(Command::from(MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: beat,
+        })))
+        .state
+        .project
+        .tracks()[0]
+            .midi_clips()[0]
+            .id();
+        let before = run(Request::Edit(Command::from(MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: beat,
+            pitch: 60,
+            channel: 0,
+            velocity: 120,
+        })));
+        let mut active = before.playback.unwrap();
+        let mut baseline =
+            Playback::try_from_prepared_with_session(active.prepared_revision().unwrap().clone())
+                .unwrap();
+        let render = |pb: &mut Playback| {
+            let mut out = [[0.; 2]; 512];
+            pb.render(&mut out).unwrap();
+            out
+        };
+        for pb in [&mut active, &mut baseline] {
+            pb.apply(PlaybackCommand::Play);
+            render(pb);
+        }
+        let key = GestureKey {
+            generation: 0,
+            token: 1,
+        };
+        run(Request::device_gesture(GestureRequest::Begin {
+            key,
+            target,
+        }));
+        let value = ParameterPairValue {
+            first: Float(70.),
+            second: Float(20.),
+        };
+        let change = run(Request::device_gesture(GestureRequest::ChangePair {
+            key,
+            sequence: 1,
+            value,
+        }));
+        assert_eq!(change.state.project, before.state.project);
+        let mut preview = change.playback.expect("audible preview before mouse up");
+        preview
+            .try_inherit_runtime_from(&mut active)
+            .expect("held filter handoff");
+        assert!(preview.playing());
+        let changed = render(&mut preview);
+        let unchanged = render(&mut baseline);
+        assert!(changed.iter().flatten().any(|v| v.abs() > 1e-6));
+        assert!(
+            changed
+                .iter()
+                .zip(unchanged)
+                .any(|(a, b)| (a[0] - b[0]).abs() > 1e-4),
+            "held audio did not change, nested={nested}"
+        );
+        let commit = run(Request::device_gesture(GestureRequest::CommitPair {
+            key,
+            sequence: 2,
+            value,
+            manual_edit: true,
+        }));
+        assert_eq!(
+            commit.state.project,
+            change.device_preview.unwrap().state.project
+        );
+        assert_eq!(run(Request::Undo).state.project, before.state.project);
+    }
+}

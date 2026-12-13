@@ -1,5 +1,6 @@
 //! Filter panel using shared parameter controls and the provider's wet response.
 
+mod drag;
 mod graph;
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,
@@ -90,7 +91,31 @@ fn response(
         return None;
     };
     let identity = hex_engine::PostNodeIdentity::new(owner, device.id().value(), metadata.type_id);
-    let graph = cx.new(|_| graph::Graph::new(identity, sample_rate, cutoff, points));
+    let ParameterValue::Float(resonance) = values[3] else {
+        return None;
+    };
+    let editor = cx.entity().downgrade();
+    let graph = if let Some(old) = view.device_panel.filter_previews.get(&device.id())
+        && old.graph.read(cx).identity == identity
+    {
+        old.graph.update(cx, |graph, cx| {
+            graph.set_response(sample_rate, cutoff, resonance, points);
+            cx.notify();
+        });
+        old.graph.clone()
+    } else {
+        cx.new(|_| {
+            graph::Graph::new(
+                editor,
+                device.id(),
+                identity,
+                sample_rate,
+                cutoff,
+                resonance,
+                points,
+            )
+        })
+    };
     view.device_panel.filter_previews.insert(
         device.id(),
         Preview {
@@ -268,6 +293,7 @@ pub(super) fn render_body(
         .flex_1()
         .min_h_0()
         .w_full()
+        .relative()
         .children(preview);
     let upper_khz = 20.0_f32.min(sample_rate as f32 * 0.00045);
     let main = device_composition::rail_column()

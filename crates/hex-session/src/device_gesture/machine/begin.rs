@@ -156,6 +156,15 @@ impl GestureMachine {
                     None,
                 )
             }
+            GestureTarget::PadFilter { device, pad, slot } => {
+                use hex_devices::filter::parameter::{CUTOFF, RESONANCE};
+                let child = preparation::pad_filter(session.project(), device, pad, slot)?;
+                (
+                    ActiveKind::PadFilter,
+                    hex_engine::native_device_parameter(&child, CUTOFF)?,
+                    Some(hex_engine::native_device_parameter(&child, RESONANCE)?),
+                )
+            }
             GestureTarget::DeviceParameterPair {
                 device,
                 first,

@@ -1081,6 +1081,27 @@ mod tests {
             })
         };
         let before = cutoff(&visual);
+        let point = visual
+            .debug_bounds(format!("filter-point-{fx_id}").leak())
+            .expect("visible pad filter handle")
+            .center();
+        let dest = point + gpui::point(px(36.), px(-20.));
+        visual.simulate_mouse_down(point, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(dest, Some(MouseButton::Left), Modifiers::default());
+        visual.run_until_parked();
+        pump_until(&editor, &mut visual, |view| {
+            view.worker_requests_pending == 0
+                && view.device_panel.gesture.snapshot().is_some_and(|s| {
+                    matches!(s.target, GestureTarget::PadFilter { .. }) && s.sequence > 0
+                })
+        });
+        assert_eq!(cutoff(&visual), before);
+        visual.simulate_mouse_up(dest, MouseButton::Left, Modifiers::default());
+        settled(&mut visual);
+        assert_ne!(cutoff(&visual), before);
+        editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+        settled(&mut visual);
+        assert_eq!(cutoff(&visual), before);
         drag_control(&mut visual, format!("device-{fx_id}-parameter-3-knob"));
         assert_ne!(cutoff(&visual), before);
         click(&mut visual, format!("drum-title-{id}-0"));

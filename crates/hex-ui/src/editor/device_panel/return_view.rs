@@ -64,7 +64,8 @@ pub(super) fn render(
     super::snapshot::retire_invalid_owner(view, &alive);
     let stale_target_has_work = active_target.is_some_and(|target| match target {
         GestureTarget::DeviceParameter { device, .. } => !alive.contains(&device),
-        GestureTarget::DeviceParameterPair { device, .. } => !alive.contains(&device),
+        GestureTarget::PadFilter { device, .. }
+        | GestureTarget::DeviceParameterPair { device, .. } => !alive.contains(&device),
         GestureTarget::DeviceParameterSnapshot { device }
         | GestureTarget::PluginParameter { device, .. }
         | GestureTarget::EqNodeCreation { device } => !alive.contains(&device),

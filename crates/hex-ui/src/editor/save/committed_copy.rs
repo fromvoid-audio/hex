@@ -21,6 +21,7 @@ impl Intent {
                 active.target,
                 GestureTarget::DeviceParameter { .. }
                     | GestureTarget::DeviceParameterPair { .. }
+                    | GestureTarget::PadFilter { .. }
                     | GestureTarget::DeviceParameterSnapshot { .. }
             )
         {

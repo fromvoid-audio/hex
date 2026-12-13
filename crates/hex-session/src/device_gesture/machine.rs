@@ -74,6 +74,7 @@ pub(super) struct Active {
 
 #[derive(Clone, Copy)]
 pub(super) enum ActiveKind {
+    PadFilter,
     Plugin {
         recording: bool,
     },

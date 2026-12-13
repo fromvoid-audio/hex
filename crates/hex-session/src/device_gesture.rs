@@ -63,6 +63,11 @@ pub enum GestureTarget {
         device: DeviceId,
         parameter: ParameterId,
     },
+    PadFilter {
+        device: DeviceId,
+        pad: std::num::NonZeroU64,
+        slot: u8,
+    },
     DeviceParameterPair {
         device: DeviceId,
         first: ParameterId,

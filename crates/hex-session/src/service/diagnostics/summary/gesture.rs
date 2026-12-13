@@ -127,6 +127,9 @@ pub(in super::super) fn gesture_target(
         crate::device_gesture::GestureTarget::DeviceParameter { device, parameter } => {
             describe!("device_parameter"; ["device" => device.value(), "parameter" => parameter.value()]; omitted="")
         }
+        crate::device_gesture::GestureTarget::PadFilter { device, pad, slot } => {
+            describe!("pad_filter"; ["device" => device.value(), "pad" => pad.get(), "slot" => slot]; omitted="")
+        }
         crate::device_gesture::GestureTarget::DeviceParameterPair {
             device,
             first,

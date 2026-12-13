@@ -22,6 +22,7 @@ impl GestureMachine {
         let result = self.checked_active(session, active.key).and_then(|_| {
             if active.track_gains.is_some()
                 || active.creation.is_some()
+                || matches!(active.target, GestureTarget::PadFilter { .. })
                 || active.manual_edit
                     && matches!(
                         active.target,

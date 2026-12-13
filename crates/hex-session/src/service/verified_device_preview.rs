@@ -30,6 +30,7 @@ impl VerifiedDeviceParameterSource {
         };
         if let Some(active) = event.active_device_gesture
             && let GestureTarget::DeviceParameter { device, .. }
+            | GestureTarget::PadFilter { device, .. }
             | GestureTarget::DeviceParameterPair { device, .. }
             | GestureTarget::DeviceParameterSnapshot { device } = active.target
         {
@@ -53,8 +54,10 @@ impl VerifiedDeviceParameterSource {
                 ));
             }
             let original = canonical.project_metadata();
-            if Session::native_device_class_for_project(original, device)?
-                != hex_engine::NativeDeviceClass::Effect
+            let pad_filter = matches!(active.target, GestureTarget::PadFilter { .. });
+            if !pad_filter
+                && Session::native_device_class_for_project(original, device)?
+                    != hex_engine::NativeDeviceClass::Effect
             {
                 return Err(SessionError::Invalid(
                     "live parameter preview is unavailable for this device",
@@ -63,7 +66,17 @@ impl VerifiedDeviceParameterSource {
             let before = original
                 .device(device)
                 .ok_or(SessionError::Invalid("device no longer exists"))?;
-            if !matches!(active.target, GestureTarget::DeviceParameter { .. })
+            let filter_pair = matches!(
+                active.target,
+                GestureTarget::DeviceParameterPair {
+                    first: hex_devices::filter::parameter::CUTOFF,
+                    second: hex_devices::filter::parameter::RESONANCE,
+                    ..
+                }
+            ) && before.state().type_id() == hex_devices::filter::TYPE_ID;
+            if !pad_filter
+                && !filter_pair
+                && !matches!(active.target, GestureTarget::DeviceParameter { .. })
                 && before.state().type_id() != hex_devices::eq::EQ_TYPE_ID
             {
                 return Err(SessionError::Invalid(

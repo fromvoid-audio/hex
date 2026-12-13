@@ -111,6 +111,32 @@ impl GestureClient {
         second: ParameterId,
         initial: ParameterPairValue,
     ) -> Result<GestureKey, &'static str> {
+        self.begin_pair_target(
+            generation,
+            GestureTarget::DeviceParameterPair {
+                device,
+                first,
+                second,
+            },
+            initial,
+        )
+    }
+
+    pub fn begin_pair_target(
+        &mut self,
+        generation: u64,
+        target: GestureTarget,
+        initial: ParameterPairValue,
+    ) -> Result<GestureKey, &'static str> {
+        match target {
+            GestureTarget::DeviceParameterPair { first, second, .. } => {
+                if first == second {
+                    return Err("paired device gesture needs distinct parameters");
+                }
+            }
+            GestureTarget::PadFilter { slot, .. } if slot != 0 => {}
+            _ => return Err("invalid paired device gesture"),
+        }
         if self.recovery_pending {
             if !self.has_pending_terminal() {
                 self.cancel()?;
@@ -120,18 +146,10 @@ impl GestureClient {
         if self.active.is_some() {
             return Err("another device gesture is active");
         }
-        if first == second {
-            return Err("paired device gesture needs distinct parameters");
-        }
         self.next_token = self.next_token.saturating_add(1).max(1);
         let key = GestureKey {
             generation,
             token: self.next_token,
-        };
-        let target = GestureTarget::DeviceParameterPair {
-            device,
-            first,
-            second,
         };
         self.active = Some(GestureSnapshot {
             track_gains: None,
@@ -242,6 +260,7 @@ impl GestureClient {
         if matches!(
             snapshot.target,
             GestureTarget::DeviceParameterPair { .. }
+                | GestureTarget::PadFilter { .. }
                 | GestureTarget::DeviceParameterSnapshot { .. }
                 | GestureTarget::EqNodeCreation { .. }
                 | GestureTarget::PluginParameter { .. }
@@ -268,7 +287,10 @@ impl GestureClient {
         let Some(snapshot) = self.active.as_mut() else {
             return Err("no device gesture is active");
         };
-        if !matches!(snapshot.target, GestureTarget::DeviceParameterPair { .. }) {
+        if !matches!(
+            snapshot.target,
+            GestureTarget::DeviceParameterPair { .. } | GestureTarget::PadFilter { .. }
+        ) {
             return Err("active gesture does not accept paired values");
         }
         let redundant = match self.latest_change {
@@ -310,6 +332,7 @@ impl GestureClient {
         if matches!(
             snapshot.target,
             GestureTarget::DeviceParameterPair { .. }
+                | GestureTarget::PadFilter { .. }
                 | GestureTarget::DeviceParameterSnapshot { .. }
                 | GestureTarget::EqNodeCreation { .. }
                 | GestureTarget::PluginParameter { .. }
@@ -338,7 +361,10 @@ impl GestureClient {
         let Some(snapshot) = self.active.as_mut() else {
             return Err("no device gesture is active");
         };
-        if !matches!(snapshot.target, GestureTarget::DeviceParameterPair { .. }) {
+        if !matches!(
+            snapshot.target,
+            GestureTarget::DeviceParameterPair { .. } | GestureTarget::PadFilter { .. }
+        ) {
             return Err("active gesture does not accept paired values");
         }
         snapshot.manual_edit |=

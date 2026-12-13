@@ -58,6 +58,14 @@ pub(in crate::editor::device_panel) fn draft(
 }
 
 impl Address {
+    pub(in crate::editor::device_panel) fn filter_target(self) -> GestureTarget {
+        GestureTarget::PadFilter {
+            device: self.target.device,
+            pad: self.target.pad,
+            slot: self.slot,
+        }
+    }
+
     pub(in crate::editor::device_panel) fn rack_id(self) -> DeviceId {
         self.target.device
     }

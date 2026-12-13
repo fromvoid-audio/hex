@@ -205,6 +205,8 @@ pub(super) fn pinned(view: &EditorView, key: ParameterKey, window: &Window, cx: 
                 GestureTarget::DeviceParameter { device, parameter } => {
                     device == key.device && parameter == key.parameter
                 }
+                GestureTarget::PadFilter { .. } => drum_panel::voice::address(view, key.device)
+                    .is_some_and(|a| a.filter_target() == snapshot.target),
                 GestureTarget::DeviceParameterPair {
                     device,
                     first,
