@@ -69,6 +69,7 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::PasteInPlace { .. }
         | Request::PasteTimeRangeInto(_)
         | Request::InsertTimeRange { .. }
+        | Request::ReplaceClipSampleFile { .. }
         | Request::InsertProjectSample { .. }
         | Request::BindUnassignedNativeSource { .. }
         | Request::AppendSourceUtility { .. }
@@ -269,7 +270,12 @@ pub(super) fn request_is_current_for_recovery(
     context: AudioSourceContext,
 ) -> bool {
     match request {
-        Request::InsertProjectSample {
+        Request::ReplaceClipSampleFile {
+            project_generation,
+            revision,
+            ..
+        }
+        | Request::InsertProjectSample {
             project_generation,
             revision,
             ..

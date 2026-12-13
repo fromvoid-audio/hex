@@ -59,6 +59,7 @@ impl WorkerLoop {
             && matches!(
                 &request,
                 Request::AssignSampler { .. }
+                    | Request::ReplaceClipSampleFile { .. }
                     | Request::InsertProjectSample { .. }
                     | Request::LoadFirstSampler { .. }
                     | Request::Edit(_)
@@ -278,6 +279,7 @@ impl WorkerLoop {
                 | Request::ImportToSession { .. }
                 | Request::ImportToTrack { .. }
                 | Request::ImportToTrackWithOverwrite { .. }
+                | Request::ReplaceClipSampleFile { .. }
                 | Request::InsertProjectSample { .. }
                 | Request::InsertTimeRange { .. }
                 | Request::MoveExistingClips { .. }

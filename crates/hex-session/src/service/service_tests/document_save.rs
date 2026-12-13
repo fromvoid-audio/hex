@@ -1372,3 +1372,52 @@ fn sample_replacement_is_one_edit_and_reopens_with_the_chosen_media() {
     assert_eq!(fs::read(original).unwrap(), dry);
     assert_eq!(fs::read(alternative).unwrap(), wet);
 }
+
+#[test]
+fn replacing_from_a_file_rejects_stale_and_broken_choices_and_reopens() {
+    let dir = TestDir::new();
+    let first = dir.0.join("original.wav");
+    let other = dir.0.join("candidate.wav");
+    let path = dir.0.join("choice.hex");
+    fs::write(&first, wav_mono(&[1200; 64])).unwrap();
+    fs::write(&other, b"invalid").unwrap();
+    let service = Service::new(48_000, 16, 1024).unwrap();
+    next_event(&service);
+    let run = |request| {
+        service.submit(request).unwrap();
+        next_event(&service)
+    };
+    let before = run(Request::Import(first)).state;
+    let clip = &before.project.tracks()[0].clips()[0];
+    let choice = |revision| Request::ReplaceClipSampleFile {
+        project_generation: 0,
+        revision,
+        clip: clip.id(),
+        expected_asset: clip.asset(),
+        path: other.clone(),
+    };
+    let broken = run(choice(before.revision));
+    assert!(broken.error.is_some());
+    assert_eq!(broken.state.project, before.project);
+    fs::write(&other, wav_mono(&[-500; 128])).unwrap();
+    let stale = run(choice(before.revision + 1));
+    assert!(stale.error.is_some());
+    assert_eq!(stale.state.revision, before.revision);
+    let changed = run(choice(before.revision));
+    assert!(changed.error.is_none(), "{:?}", changed.error);
+    let project = &changed.state.project;
+    assert_eq!(changed.state.revision, before.revision + 1);
+    let new_asset = project.clip(clip.id()).unwrap().asset();
+    assert_eq!(project.asset(new_asset).unwrap().path(), other);
+    assert_eq!(project.tracks().len(), 1);
+    assert_eq!(project.tracks()[0].clips().len(), 1);
+    assert_eq!(
+        run(Request::Undo).state.project.clip(clip.id()).unwrap(),
+        clip
+    );
+    assert_eq!(run(Request::Redo).state.project, *project);
+    assert!(run(Request::SaveNew(path.clone())).error.is_none());
+    let opened = run(Request::Open(path));
+    assert!(opened.error.is_none(), "{:?}", opened.error);
+    assert_eq!(opened.state.project, *project);
+}

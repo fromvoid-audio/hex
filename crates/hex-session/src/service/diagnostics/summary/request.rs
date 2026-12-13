@@ -145,6 +145,15 @@ pub(in super::super) fn request(value: &Request) -> Description {
             description.nested("action", self::track_clipboard(action));
             description
         }
+        Request::ReplaceClipSampleFile {
+            project_generation,
+            revision,
+            clip,
+            expected_asset,
+            ..
+        } => {
+            describe!("replace_clip_sample_file"; ["project_generation" => project_generation, "revision" => revision, "clip" => clip.value(), "expected_asset" => expected_asset.value()]; omitted="path")
+        }
         Request::InsertProjectSample {
             project_generation,
             revision,

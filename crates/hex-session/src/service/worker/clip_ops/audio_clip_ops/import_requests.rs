@@ -13,6 +13,16 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             ctx.outcome.error = Some("audio event grouping target was not resolved".into());
         }
 
+        Request::ReplaceClipSampleFile {
+            clip,
+            expected_asset,
+            path,
+            ..
+        } => {
+            if let Err(error) = replace_file(ctx, clip, expected_asset, path) {
+                ctx.outcome.error = Some(error);
+            }
+        }
         Request::InsertProjectSample {
             project_generation: _,
             revision: _,
@@ -592,4 +602,99 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
     }
     ControlFlow::Continue(())
+}
+
+fn replace_file(
+    ctx: &mut WorkerDispatch<'_>,
+    clip: hex_project::ClipId,
+    expected_asset: hex_project::AssetId,
+    path: PathBuf,
+) -> Result<(), String> {
+    let worker = &mut ctx.worker;
+    let session = &mut worker.doc.session;
+    if session.audio_mode() != DocumentAudioMode::Resident {
+        return Err("file replacement requires resident audio".into());
+    }
+    if session
+        .project()
+        .clip(clip)
+        .is_none_or(|source| source.asset() != expected_asset)
+    {
+        return Err("clip media changed since selection".into());
+    }
+    let cancellation = RequestCancellation::new(
+        Arc::clone(&session.shutdown),
+        Arc::clone(&worker.doc.document_intent),
+        ctx.meta.request_document_intent,
+    );
+    let mut admit = || {
+        if cancellation.is_cancelled() {
+            Err(SessionError::Invalid(
+                "sample replacement canceled · project changed",
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    let path = absolute_document_path(&path)?;
+    let display = |e: SessionError| hex_storage::text::lowercase_outside_verbatim(&e.to_string());
+    admit().map_err(display)?;
+    let prepared = match session.unchanged_resident_import(&path) {
+        Some(member) => member,
+        None => decode_resident_member(session, path, worker.import_decode)?,
+    };
+    admit().map_err(display)?;
+    let admission = worker.io.export_lane.admission_with_resident_owners(
+        worker.media.compiled.as_ref().map(|(_, prepared)| {
+            hex_engine::native_device_resources::ControlSamplerSelection {
+                sources: worker.media.current_sources.as_ref(),
+                prepared: Some(prepared),
+            }
+        }),
+        worker.media.resident_seek.as_ref(),
+        worker.media.resident_preview.as_ref(),
+    );
+    admission
+        .check_legacy_stage(session, std::slice::from_ref(&prepared))
+        .map_err(display)?;
+    let previous = worker.media.compiled.as_ref().map(|(_, p)| p.as_ref());
+    let mut resident = None;
+    let (_, revision) = session
+        .replace_prepared_audio_clip_with(prepared, clip, expected_asset, previous, |input| {
+            if let Some(sink) = worker.io.events.resident_audio() {
+                let context = hex_engine::AudioSourceContext {
+                    project_generation: worker.doc.project_generation,
+                    editor_revision: worker.doc.revision.checked_add(1).ok_or(
+                        SessionError::Invalid("sample replacement revision exhausted"),
+                    )?,
+                };
+                let snapshot = resident_audio::prepare_import_playback(
+                    input,
+                    context,
+                    sink,
+                    admission,
+                    worker.media.resident_snapshot.as_ref(),
+                    resident_audio::ImportPlayback::Samples {
+                        audition: None,
+                        cancellation: &cancellation,
+                    },
+                    &mut admit,
+                )?;
+                let revision = Arc::clone(&snapshot.prepared);
+                resident = Some(snapshot);
+                Ok(revision)
+            } else {
+                let revision = crate::import_reuse::prepare_resident_revision(input)?;
+                admit()?;
+                Ok(revision)
+            }
+        })
+        .map_err(display)?;
+    if let Some(snapshot) = resident {
+        worker.media.resident_snapshot = Some(snapshot);
+    }
+    worker.doc.unsaved = true;
+    ctx.outcome.canonical.replacement_revision = Some(revision);
+    ctx.outcome.status = Some("clip sample replaced".into());
+    Ok(())
 }

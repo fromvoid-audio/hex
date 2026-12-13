@@ -5,14 +5,9 @@ use crate::service::import_reuse_tests::DecodeCount;
 use crate::service::service_tests::{TestDir, wav_mono};
 use std::fs;
 
-#[test]
-fn resident_publication_reuses_an_unchanged_file_and_decodes_a_changed_one() {
-    let directory = TestDir::new();
-    let path = directory.0.join("hit.wav");
-    let decodes = DecodeCount::new(&path);
-    fs::write(&path, wav_mono(&[2_000, -2_000, 4_000])).unwrap();
+fn import_service() -> Service {
     let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 2;
-    let service = Service::with_audio_sink_and_native_reservation(
+    Service::with_audio_sink_and_native_reservation(
         16,
         8_000_000,
         None,
@@ -29,7 +24,16 @@ fn resident_publication_reuses_an_unchanged_file_and_decodes_a_changed_one() {
             max_scan_frames: 1024,
         },
     )
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn resident_publication_reuses_an_unchanged_file_and_decodes_a_changed_one() {
+    let directory = TestDir::new();
+    let path = directory.0.join("hit.wav");
+    let decodes = DecodeCount::new(&path);
+    fs::write(&path, wav_mono(&[2_000, -2_000, 4_000])).unwrap();
+    let service = import_service();
     let run = |request| {
         service.submit(request).unwrap();
         let event = service
@@ -87,25 +91,7 @@ fn resident_publication_captures_new_track_gain_and_reuses_media() {
     let path = directory.0.join("gain.wav");
     let decodes = DecodeCount::new(&path);
     fs::write(&path, wav_mono(&[2000, -2000, 4000])).unwrap();
-    let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 2;
-    let service = Service::with_audio_sink_and_native_reservation(
-        16,
-        8_000_000,
-        None,
-        fixture_sink(),
-        crate::ResidentNativeReservation {
-            storage: hex_engine::AudioStorageLedgerReservation {
-                data_rows: 512,
-                handle_rows: 64,
-                root_rows: 64,
-                max_retained_bytes: retained,
-                max_construction_peak_bytes: retained
-                    + hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
-            },
-            max_scan_frames: 1024,
-        },
-    )
-    .unwrap();
+    let service = import_service();
     let _ = service
         .events
         .recv_timeout(crate::test_wait::HANG_BOUND)
@@ -140,4 +126,39 @@ fn resident_publication_captures_new_track_gain_and_reuses_media() {
         .unwrap();
     assert!(undone.error.is_none(), "{:?}", undone.error);
     assert_eq!(undone.state.project.tracks(), first.state.project.tracks());
+}
+
+#[test]
+fn resident_replacement_reuses_the_original_after_importing_a_new_file() {
+    use crate::service::service_tests::next_event;
+    let service = import_service();
+    next_event(&service);
+    let dir = TestDir::new();
+    let first = dir.0.join("original.wav");
+    let other = dir.0.join("alternate.wav");
+    fs::write(&first, wav_mono(&[500; 64])).unwrap();
+    fs::write(&other, wav_mono(&[-200; 128])).unwrap();
+    let decodes = DecodeCount::new(&first);
+    let run = |request| {
+        service.submit(request).unwrap();
+        let event = next_event(&service);
+        assert!(event.error.is_none(), "{:?}", event.error);
+        event.state
+    };
+    let initial = run(Request::Import(first.clone()));
+    let source = &initial.project.tracks()[0].clips()[0];
+    let choice = |revision, expected_asset, path| Request::ReplaceClipSampleFile {
+        project_generation: 0,
+        revision,
+        clip: source.id(),
+        expected_asset,
+        path,
+    };
+    let changed = run(choice(initial.revision, source.asset(), other));
+    let asset = changed.project.clip(source.id()).unwrap().asset();
+    assert_ne!(asset, source.asset());
+    let restored = run(choice(changed.revision, asset, first));
+    assert_eq!(restored.project.clip(source.id()).unwrap(), source);
+    assert_eq!(restored.project.assets().count(), 2);
+    assert_eq!(decodes.get(), 1);
 }

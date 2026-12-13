@@ -64,18 +64,23 @@ impl WorkerLoop {
         // Reject stale comparison ownership before a barrier could commit an
         // unrelated live draft. Valid requests still use the existing barrier.
         let mut barrier_failure = resolution_failure.or_else(|| match &request {
-            Request::InsertProjectSample {
+            Request::ReplaceClipSampleFile {
+                project_generation: captured,
+                revision: captured_revision,
+                ..
+            }
+            | Request::InsertProjectSample {
                 project_generation: captured,
                 revision: captured_revision,
                 ..
             } => {
                 if *captured != project_generation || *captured_revision != revision {
-                    Some("sample insertion canceled · project changed".into())
+                    Some("sample edit canceled · project changed".into())
                 } else if pending_sampler_parameter.is_some()
                     || device_gesture.snapshot().is_some()
                     || tuning_gesture.snapshot().is_some()
                 {
-                    Some("finish or cancel the active gesture before inserting a sample".into())
+                    Some("finish or cancel the active gesture before editing samples".into())
                 } else {
                     None
                 }

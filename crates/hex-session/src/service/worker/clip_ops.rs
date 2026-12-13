@@ -12,6 +12,7 @@ pub(crate) use audio_clip_ops::import;
 pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
     match request {
         Request::GroupAudioEvents { .. }
+        | Request::ReplaceClipSampleFile { .. }
         | Request::InsertProjectSample { .. }
         | Request::ImportAudioBatch { .. }
         | Request::Import(_)

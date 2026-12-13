@@ -305,6 +305,7 @@ pub(crate) fn import_to_session(
 pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
     match request {
         Request::GroupAudioEvents { .. }
+        | Request::ReplaceClipSampleFile { .. }
         | Request::InsertProjectSample { .. }
         | Request::ImportAudioBatch { .. }
         | Request::Import(_)
