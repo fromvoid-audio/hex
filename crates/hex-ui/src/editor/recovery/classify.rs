@@ -95,6 +95,7 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::GroupClips { .. }
         | Request::GroupTimeRange { .. }
         | Request::GroupAudioEvents { .. }
+        | Request::AppendChainPreset { .. }
         | Request::LoadDevicePreset { .. }
         | Request::InsertBrowserInstrumentTrack { .. }
         | Request::InsertPluginEffect(_)
@@ -156,6 +157,7 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::SaveDefaultTemplate
         | Request::ResetDefaultTemplate
         | Request::SaveDevicePreset { .. }
+        | Request::SaveChainPreset { .. }
         | Request::SaveDeviceUnitPreset { .. }
         | Request::SaveDeviceUnitDefault { .. }
         | Request::SaveDeviceDefault { .. }
@@ -271,6 +273,16 @@ pub(super) fn request_is_current_for_recovery(
     context: AudioSourceContext,
 ) -> bool {
     match request {
+        Request::AppendChainPreset {
+            project_generation,
+            revision,
+            track,
+            ..
+        } => {
+            *project_generation == context.project_generation
+                && *revision == context.editor_revision
+                && state.project.track(*track).is_some()
+        }
         Request::ReplaceClipSampleFile {
             project_generation,
             revision,
@@ -566,4 +578,61 @@ pub(super) fn request_is_current_for_recovery(
         },
         _ => true,
     }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[test]
+fn chain_save_is_control_only_and_deferred_append_needs_the_same_project() {
+    let (_service, state, track, device) =
+        crate::editor::device_panel::tests::actor_native_effect_fixture(
+            hex_devices::utility::UTILITY_TYPE_ID,
+        );
+    let context = AudioSourceContext {
+        project_generation: 9,
+        editor_revision: state.revision,
+    };
+    let path = std::path::PathBuf::from("chain.hexchain");
+    let load = Request::AppendChainPreset {
+        project_generation: 9,
+        revision: state.revision,
+        track,
+        path: path.clone(),
+    };
+    let selected = hex_project::DeviceSelectionIds::new(&[
+        device,
+        state
+            .project
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id(),
+    ])
+    .unwrap();
+    let save = Request::SaveChainPreset {
+        project_generation: 9,
+        revision: state.revision,
+        track,
+        path,
+        selected,
+    };
+    assert!(!is_graph_republishing_edit(&save));
+    assert!(is_graph_republishing_edit(&load));
+    assert!(request_is_current_for_recovery(&load, &state, context));
+    assert!(!request_is_current_for_recovery(
+        &load,
+        &state,
+        AudioSourceContext {
+            project_generation: 10,
+            ..context
+        }
+    ));
+    assert!(!request_is_current_for_recovery(
+        &load,
+        &state,
+        AudioSourceContext {
+            editor_revision: state.revision + 1,
+            ..context
+        }
+    ));
 }

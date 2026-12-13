@@ -185,6 +185,23 @@ impl WorkerLoop {
                 *expected,
             )
             .err(),
+            Request::SaveChainPreset {
+                project_generation: g,
+                revision: r,
+                track,
+                ..
+            }
+            | Request::AppendChainPreset {
+                project_generation: g,
+                revision: r,
+                track,
+                ..
+            } if *g != project_generation
+                || *r != revision
+                || session.project().track(*track).is_none() =>
+            {
+                Some("chain preset target changed".into())
+            }
             Request::SaveDevicePreset { owner, .. }
             | Request::LoadDevicePreset { owner, .. }
             | Request::SaveDeviceDefault { owner, .. }

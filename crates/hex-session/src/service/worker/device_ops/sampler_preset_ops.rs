@@ -642,6 +642,58 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             }
         }
 
+        Request::SaveChainPreset {
+            project_generation,
+            revision,
+            track,
+            selected,
+            path,
+        } => {
+            if project_generation != ctx.worker.doc.project_generation
+                || super::reconcile_barrier_revision(
+                    revision,
+                    ctx.meta.revision_before_request,
+                    ctx.worker.doc.revision,
+                ) != ctx.worker.doc.revision
+            {
+                ctx.outcome.error = Some("chain preset source changed".into());
+            } else {
+                match preset::save_chain(
+                    &ctx.worker.doc.session,
+                    track,
+                    &selected,
+                    &path,
+                    ctx.worker.defaults_root,
+                ) {
+                    Ok(()) => ctx.outcome.status = Some("device chain saved".into()),
+                    Err(reason) => ctx.outcome.error = Some(reason),
+                }
+            }
+        }
+        Request::AppendChainPreset {
+            project_generation,
+            revision,
+            track,
+            path,
+        } => {
+            if project_generation != ctx.worker.doc.project_generation
+                || super::reconcile_barrier_revision(
+                    revision,
+                    ctx.meta.revision_before_request,
+                    ctx.worker.doc.revision,
+                ) != ctx.worker.doc.revision
+            {
+                ctx.outcome.error = Some("chain preset destination changed".into());
+            } else {
+                let candidate = preset::append_chain(
+                    &ctx.worker.doc.session,
+                    track,
+                    &path,
+                    ctx.worker.defaults_root,
+                );
+                install_preset(ctx, candidate);
+            }
+        }
         Request::LoadDevicePreset { mut owner, path } => {
             owner.revision = super::reconcile_barrier_revision(
                 owner.revision,
@@ -656,53 +708,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 &path,
                 ctx.worker.defaults_root,
             );
-            match candidate {
-                Ok(prepared_cmd) => {
-                    let before = ctx.worker.doc.session.project_arc();
-                    match resident_audio::execute_command_with_originals(
-                        &mut ctx.worker.doc.session,
-                        prepared_cmd.command,
-                        prepared_cmd.originals,
-                        ctx.worker
-                            .media
-                            .compiled
-                            .as_ref()
-                            .map(|(_, artifact)| artifact.as_ref()),
-                        hex_engine::AudioSourceContext {
-                            project_generation: ctx.worker.doc.project_generation,
-                            editor_revision: ctx.worker.doc.revision.saturating_add(1),
-                        },
-                        resident_audio::ResidentWorkerContext {
-                            events: ctx.worker.io.events,
-                            admission: ctx.worker.io.export_lane.admission_with_resident_owners(
-                                ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
-                                    hex_engine::native_device_resources::ControlSamplerSelection {
-                                        sources: ctx.worker.media.current_sources.as_ref(),
-                                        prepared: Some(prepared),
-                                    }
-                                }),
-                                ctx.worker.media.resident_seek.as_ref(),
-                                ctx.worker.media.resident_preview.as_ref(),
-                            ),
-                        },
-                        &mut ctx.worker.media.resident_snapshot,
-                    ) {
-                        Ok((_, prepared))
-                            if ctx.worker.doc.session.project_changed_since(&before) =>
-                        {
-                            ctx.worker.doc.unsaved = true;
-                            ctx.outcome.canonical.replacement_revision = Some(prepared);
-                            ctx.outcome.status =
-                                Some("device preset loaded · undo restores previous state".into());
-                        }
-                        Ok(_) => ctx.outcome.status = Some("device preset already matches".into()),
-                        Err(reason) => {
-                            ctx.outcome.error = Some(format!("device preset refused · {reason}"))
-                        }
-                    }
-                }
-                Err(reason) => ctx.outcome.error = Some(reason),
-            }
+            install_preset(ctx, candidate);
         }
 
         _ => {
@@ -710,6 +716,57 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
     }
     ControlFlow::Continue(())
+}
+
+fn install_preset(
+    ctx: &mut WorkerDispatch<'_>,
+    candidate: Result<preset::PreparedCommand, String>,
+) {
+    match candidate {
+        Ok(prepared_cmd) => {
+            let before = ctx.worker.doc.session.project_arc();
+            match resident_audio::execute_command_with_originals(
+                &mut ctx.worker.doc.session,
+                prepared_cmd.command,
+                prepared_cmd.originals,
+                ctx.worker
+                    .media
+                    .compiled
+                    .as_ref()
+                    .map(|(_, artifact)| artifact.as_ref()),
+                hex_engine::AudioSourceContext {
+                    project_generation: ctx.worker.doc.project_generation,
+                    editor_revision: ctx.worker.doc.revision.saturating_add(1),
+                },
+                resident_audio::ResidentWorkerContext {
+                    events: ctx.worker.io.events,
+                    admission: ctx.worker.io.export_lane.admission_with_resident_owners(
+                        ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
+                            hex_engine::native_device_resources::ControlSamplerSelection {
+                                sources: ctx.worker.media.current_sources.as_ref(),
+                                prepared: Some(prepared),
+                            }
+                        }),
+                        ctx.worker.media.resident_seek.as_ref(),
+                        ctx.worker.media.resident_preview.as_ref(),
+                    ),
+                },
+                &mut ctx.worker.media.resident_snapshot,
+            ) {
+                Ok((_, prepared)) if ctx.worker.doc.session.project_changed_since(&before) => {
+                    ctx.worker.doc.unsaved = true;
+                    ctx.outcome.canonical.replacement_revision = Some(prepared);
+                    ctx.outcome.status =
+                        Some("device preset loaded · undo restores previous state".into());
+                }
+                Ok(_) => ctx.outcome.status = Some("device preset already matches".into()),
+                Err(reason) => {
+                    ctx.outcome.error = Some(format!("device preset refused · {reason}"))
+                }
+            }
+        }
+        Err(reason) => ctx.outcome.error = Some(reason),
+    }
 }
 
 #[cfg(test)]

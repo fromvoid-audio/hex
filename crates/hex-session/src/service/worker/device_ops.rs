@@ -163,8 +163,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         | Request::ContinueSamplerEdit
         | Request::SaveDevicePreset { .. }
         | Request::SaveDeviceDefault { .. }
+        | Request::SaveChainPreset { .. }
         | Request::SaveDeviceUnitPreset { .. }
         | Request::SaveDeviceUnitDefault { .. }
+        | Request::AppendChainPreset { .. }
         | Request::LoadDevicePreset { .. } => sampler_preset_ops::handle(ctx, request),
 
         Request::MoveTrackDevices { .. }

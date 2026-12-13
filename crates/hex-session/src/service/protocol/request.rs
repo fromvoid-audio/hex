@@ -260,6 +260,19 @@ pub enum Request {
         track: hex_project::TrackId,
         input: Arc<hex_live_input::ComputerKeyboardInput>,
     },
+    SaveChainPreset {
+        project_generation: u64,
+        revision: u64,
+        track: hex_project::TrackId,
+        selected: hex_project::DeviceSelectionIds,
+        path: PathBuf,
+    },
+    AppendChainPreset {
+        project_generation: u64,
+        revision: u64,
+        track: hex_project::TrackId,
+        path: PathBuf,
+    },
     SaveDevicePreset {
         owner: preset::Owner,
         path: PathBuf,

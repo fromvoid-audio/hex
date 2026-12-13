@@ -173,6 +173,7 @@ impl EditorView {
                 | Request::LoadTrackCatalogDevice { .. }
                 | Request::InsertPluginEffect(_)
                 | Request::CompareDevice { .. }
+                | Request::AppendChainPreset { .. }
                 | Request::LoadDevicePreset { .. }
                 | Request::SetDeviceParameter { .. }
                 | Request::BounceArrangement { .. }
@@ -616,6 +617,7 @@ impl EditorView {
                 | Request::AddNativeDevice { .. }
                 | Request::ReplaceNativeDevice { .. }
                 | Request::CompareDevice { .. }
+                | Request::AppendChainPreset { .. }
                 | Request::LoadDevicePreset { .. }
                 | Request::SetDeviceParameter { .. }
                 | Request::InsertProjectSample { .. }

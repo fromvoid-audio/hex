@@ -341,6 +341,7 @@ impl WorkerLoop {
                 | Request::InsertNestedCatalogDevice { .. }
                 | Request::InsertPluginEffect(..)
                 | Request::InspectSealedAutomationRecovery { .. }
+                | Request::AppendChainPreset { .. }
                 | Request::LoadDevicePreset { .. }
                 | Request::LoadFirstSampler { .. }
                 | Request::LoadTrackCatalogDevice { .. }
@@ -363,6 +364,7 @@ impl WorkerLoop {
                 | Request::SaveDeviceDefault { .. }
                 | Request::SaveDevicePreset { .. }
                 | Request::SaveDeviceUnitDefault { .. }
+                | Request::SaveChainPreset { .. }
                 | Request::SaveDeviceUnitPreset { .. }
                 | Request::SetDeviceParameter { .. }
                 | Request::StartPluginEditorRecording { .. }
