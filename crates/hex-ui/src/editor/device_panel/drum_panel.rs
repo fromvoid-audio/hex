@@ -10,13 +10,15 @@ use theme::PaletteRole as Role;
 mod cards;
 mod chain;
 pub(super) use cards::ChainState;
+mod gesture;
 pub(super) mod grid;
 pub(super) mod organize;
 pub(super) mod sample;
 pub(super) mod voice;
 pub(super) use chain::{chain_width, width};
+pub(in crate::editor) use gesture::pump;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Target {
     generation: u64,
     revision: u64,
@@ -32,6 +34,7 @@ enum Edit {
     Group(u128, rack::PadGroupEdit),
     Load(DeviceTypeId),
     Insert(NativeDeviceState, usize),
+    Update(u8, NativeDeviceState),
     Copy(DeviceId),
     Sample(hex_project::AssetId),
     Playback(u8, bool),
@@ -60,6 +63,8 @@ fn command(
         Edit::Rename(name) => rack::rename_pad(old, target.pad, &name),
         Edit::Transfer(from, copy) => rack::transfer_pad(old, from, target.pad, copy),
         Edit::Group(notes, change) => rack::edit_group(old, notes, change),
+        Edit::Update(0, child) => rack::replace_pad(old, target.pad, Some(child), None),
+        Edit::Update(slot, child) => rack::replace_effect(old, target.pad, slot, child),
         Edit::Insert(effect, index) => rack::insert_effect(old, target.pad, effect, index),
         Edit::Load(id) => rack::build_pad_instrument_state(old, target.pad, id, Some(name(id))),
         Edit::Copy(source) => {
@@ -153,9 +158,8 @@ impl Target {
         self.apply(view, edit, cx);
     }
 
-    pub(super) fn sampler(self, view: &EditorView) -> Option<&NativeDeviceState> {
+    fn current_rack(self, view: &EditorView) -> Option<DeviceId> {
         let state = view.state.as_ref()?;
-        let controls = view.device_panel.drum_sample.as_ref()?;
         let rack = match view.device_panel.owner? {
             DevicePanelOwner::Track(id) if view.selected_track == Some(id) => {
                 state.project.track(id)?.instrument()?
@@ -165,14 +169,18 @@ impl Target {
             }
             _ => return None,
         };
-        (rack.id() == self.device
-            && state.revision == self.revision
+        (state.revision == self.revision
             && view.project_generation == self.generation
             && view
                 .device_panel
                 .drum_pad
-                .is_none_or(|(id, pad)| id != self.device || pad == self.pad)
-            && controls.target == self)
+                .is_none_or(|(id, pad)| id != self.device || pad == self.pad))
+        .then_some(rack.id())
+    }
+
+    pub(super) fn sampler(self, view: &EditorView) -> Option<&NativeDeviceState> {
+        let controls = view.device_panel.drum_sample.as_ref()?;
+        (self.current_rack(view) == Some(self.device) && controls.target == self)
             .then_some(&controls.voice.child)
     }
 
@@ -478,6 +486,7 @@ pub(super) fn render_body(
             }));
     let voice = voice::current(
         view,
+        cx,
         target,
         device.state(),
         selected.occupied_type.is_some(),
@@ -912,7 +921,22 @@ mod tests {
                 .is_some()
         );
         assert_eq!(second[15].name, "fm4");
-        click(&mut visual, format!("drum-{id}-param-2-down"));
+        let child = editor.read_with(&visual, |v, _| {
+            voice::device_id(v, device, second[15].pad_id, 0)
+                .unwrap()
+                .value()
+        });
+        let drag_control = |visual: &mut VisualTestContext, selector: String| {
+            let bounds = visual.debug_bounds(selector.leak()).unwrap();
+            let start = bounds.center();
+            let end = start - gpui::point(px(24.), px(-24.));
+            visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+            visual.run_until_parked();
+            visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+            settled(visual)
+        };
+        drag_control(&mut visual, format!("device-{child}-parameter-2"));
         click(&mut visual, format!("drum-{id}-choke"));
         click(&mut visual, format!("drum-{id}-level-down"));
         click(&mut visual, format!("drum-pad-{id}-36"));
@@ -939,7 +963,7 @@ mod tests {
         assert_eq!(replaced[15].name, "subtractive");
         let soloed = click(&mut visual, format!("drum-{id}-solo"));
         assert!(soloed[15].soloed);
-        let coloured = click(&mut visual, format!("drum-{id}-colour"));
+        let coloured = click(&mut visual, format!("drum-{id}-colour-1"));
         assert_eq!(coloured[15].color, 1);
         let muted = click(&mut visual, format!("drum-{id}-mute"));
         assert!(muted[15].muted);
@@ -983,6 +1007,58 @@ mod tests {
             [1]
         );
         assert!(filtered[0].effect_ids.is_empty());
+        let pitch = filtered
+            .iter()
+            .find(|p| p.receive_note == 127)
+            .unwrap()
+            .pad_id;
+        let fx_id = editor.read_with(&visual, |v, _| {
+            voice::device_id(v, device, pitch, 1).unwrap().value()
+        });
+        let response = visual
+            .debug_bounds(format!("filter-response-{fx_id}").leak())
+            .unwrap();
+        assert!(response.size.width >= px(100.) && response.size.height >= px(80.));
+        let color = click(&mut visual, format!("drum-{id}-colour-6"));
+        assert_eq!(color.last().unwrap().color, 6);
+        assert_eq!(color[0].color, 0);
+        let accent: gpui::Hsla = editor.read_with(&visual, |_, cx| {
+            rgb(organize::accent(theme::ActiveTheme::get(cx), 6)).into()
+        });
+        for slot in [0, 1] {
+            let (paint, border, _) = visual
+                .rendered_border(format!("drum-nested-{id}-{slot}").leak())
+                .unwrap();
+            assert_eq!(paint, accent);
+            assert_eq!(border.left, gpui::ScaledPixels::from(0.));
+            assert!(
+                border.right > border.left
+                    && border.top == border.right
+                    && border.bottom == border.right
+            );
+        }
+        let cutoff = |visual: &VisualTestContext| {
+            editor.read_with(visual, |v, _| {
+                let state = v
+                    .state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .device(device)
+                    .unwrap()
+                    .state();
+                rack::pad_editor(state, pitch).unwrap().effects[0]
+                    .device
+                    .parameters
+                    .iter()
+                    .find(|p| p.descriptor.id == hex_devices::filter::parameter::CUTOFF)
+                    .unwrap()
+                    .value
+            })
+        };
+        let before = cutoff(&visual);
+        drag_control(&mut visual, format!("device-{fx_id}-parameter-3-knob"));
+        assert_ne!(cutoff(&visual), before);
         click(&mut visual, format!("drum-title-{id}-0"));
         visual.simulate_keystrokes("right");
         visual.run_until_parked();
@@ -992,6 +1068,27 @@ mod tests {
         visual.simulate_keystrokes("d");
         let duplicated = settled(&mut visual);
         assert_eq!(duplicated.last().unwrap().effect_ids, [1, 2]);
+        let original = cutoff(&visual);
+        editor.update(&mut visual, |v, _| {
+            use hex_devices::filter::parameter::{CUTOFF, RESONANCE};
+            use hex_session::device_gesture::ParameterPairValue;
+            let fx = voice::device_id(v, device, pitch, 2).unwrap();
+            let state = voice::model(v, fx).unwrap().state();
+            let initial = ParameterPairValue {
+                first: original,
+                second: hex_engine::native_device_parameter(state, RESONANCE).unwrap(),
+            };
+            v.begin_device_pair_gesture(fx, CUTOFF, RESONANCE, initial)
+                .unwrap();
+            let changed = ParameterPairValue {
+                first: ParameterValue::Float(750.),
+                second: initial.second,
+            };
+            v.change_device_pair_gesture(changed).unwrap();
+            v.finish_device_pair_gesture(changed).unwrap();
+        });
+        settled(&mut visual);
+        assert_eq!(cutoff(&visual), original);
         let start = visual
             .debug_bounds(format!("drum-title-{id}-1").leak())
             .unwrap()
@@ -1010,6 +1107,7 @@ mod tests {
         visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
         visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
         assert_eq!(settled(&mut visual).last().unwrap().effect_ids, [2, 1]);
+        assert_eq!(cutoff(&visual), ParameterValue::Float(750.));
         click(&mut visual, format!("drum-title-{id}-1"));
         visual.simulate_keystrokes("backspace");
         assert_eq!(settled(&mut visual).last().unwrap().effect_ids, [2]);

@@ -1,72 +1,97 @@
-//! Selected pad voice controls use the same validated state as the rack grid.
+//! Pad mix controls and the selected pad's detached editor models.
 use super::*;
-use hex_lattice_contract::{
-    NativeDeviceState, ParameterKind, ParameterNormalization, ParameterStepping, ParameterValue,
-};
+use hex_lattice_contract::{NativeDeviceState, ParameterId, ParameterValue};
 use rack::PadEdit;
+use std::rc::Rc;
 
 pub(in crate::editor::device_panel) struct CachedVoice {
     state: NativeDeviceState,
     target: Target,
-    controls:
-        HashMap<(u8, hex_lattice_contract::ParameterId), (Entity<NumericControl>, Subscription)>,
-    result: Result<std::rc::Rc<rack::PadEditor>, rack::DrumRackDropError>,
+    devices: Vec<(u8, Rc<hex_project::Device>)>,
+    result: Voice,
+    draft: Option<(ParameterKey, ParameterValue)>,
 }
 
-fn step(p: &NativeDeviceParameterView, direction: i32, fine: bool) -> Option<ParameterValue> {
-    let descriptor = p.descriptor;
-    match (descriptor.kind, p.value) {
-        (ParameterKind::Bool, ParameterValue::Bool(b)) => Some(ParameterValue::Bool(!b)),
-        (ParameterKind::Choice { labels }, ParameterValue::Choice(i)) => {
-            let next = i.checked_add_signed(direction)?;
-            labels
-                .get(next as usize)
-                .map(|_| ParameterValue::Choice(next))
-        }
-        (ParameterKind::Float { min, max, .. }, ParameterValue::Float(v)) => {
-            if let Some(ParameterStepping::Increment(step)) = p.semantics.map(|s| s.stepping) {
-                return Some(ParameterValue::Float(
-                    (v + direction as f32 * step).clamp(min, max),
-                ));
-            }
-            let scale = match p.semantics.map(|s| s.normalization) {
-                Some(ParameterNormalization::PositiveLogarithmic) => {
-                    ParameterNormalization::PositiveLogarithmic
-                }
-                _ => ParameterNormalization::Linear,
-            };
-            let pos = scale.normalize(descriptor, p.value).ok()?;
-            scale
-                .denormalize(
-                    descriptor,
-                    (pos + direction as f32 * if fine { 0.001 } else { 0.01 }).clamp(0., 1.),
-                )
-                .ok()
-        }
-        _ => None,
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::editor::device_panel) struct Address {
+    pub(super) target: Target,
+    pub(super) slot: u8,
+}
+
+pub(in crate::editor::device_panel) fn address(
+    view: &EditorView,
+    device: DeviceId,
+) -> Option<Address> {
+    let cache = view.device_panel.drum_voice.as_ref()?;
+    let (slot, _) = cache
+        .devices
+        .iter()
+        .find(|(_, model)| model.id() == device)?;
+    Some(Address {
+        target: cache.target,
+        slot: *slot,
+    })
+}
+
+pub(in crate::editor::device_panel) fn model(
+    view: &EditorView,
+    device: DeviceId,
+) -> Option<&hex_project::Device> {
+    let cache = view.device_panel.drum_voice.as_ref()?;
+    cache
+        .devices
+        .iter()
+        .find(|(_, m)| m.id() == device)
+        .map(|(_, m)| m.as_ref())
+}
+
+pub(in crate::editor::device_panel) fn draft(
+    view: &EditorView,
+    key: ParameterKey,
+) -> Option<ParameterValue> {
+    view.device_panel
+        .drum_voice
+        .as_ref()?
+        .draft
+        .filter(|(k, _)| *k == key)
+        .map(|(_, v)| v)
+}
+
+impl Address {
+    pub(in crate::editor::device_panel) fn current(
+        self,
+        view: &EditorView,
+        device: DeviceId,
+    ) -> bool {
+        address(view, device) == Some(self)
+            && self.target.current_rack(view) == Some(self.target.device)
     }
-}
 
-fn display(p: &NativeDeviceParameterView) -> String {
-    match (p.descriptor.kind, p.value) {
-        (ParameterKind::Bool, ParameterValue::Bool(v)) => if v { "on" } else { "off" }.into(),
-        (ParameterKind::Choice { labels }, ParameterValue::Choice(i)) => {
-            labels.get(i as usize).copied().unwrap_or("—").into()
+    pub(in crate::editor::device_panel) fn change(
+        self,
+        view: &mut EditorView,
+        key: ParameterKey,
+        value: ParameterValue,
+        phase: NumericEventPhase,
+        cx: &mut Context<EditorView>,
+    ) {
+        if let Err(reason) = view.check_device_gesture_admission() {
+            view.error = Some(reason.into());
+            cx.notify();
+            return;
         }
-        (ParameterKind::Float { unit, .. }, ParameterValue::Float(v)) => {
-            if p.descriptor.presentation
-                == hex_lattice_contract::ParameterPresentation::LinearAmplitudeDecibels
-            {
-                return db(v);
-            }
-            let value = format!("{v:.4}");
-            format!(
-                "{} {}",
-                value.trim_end_matches('0').trim_end_matches('.'),
-                unit.unwrap_or("")
-            )
+        if let Some(cache) = view.device_panel.drum_voice.as_mut() {
+            cache.draft = matches!(phase, NumericEventPhase::Begin | NumericEventPhase::Change)
+                .then_some((key, value));
         }
-        _ => "—".into(),
+        if phase == NumericEventPhase::Commit && !view.edit_pending() {
+            self.target.apply(
+                view,
+                Ok(Edit::Voice(parameter(self.slot, key.parameter, value))),
+                cx,
+            );
+        }
+        cx.notify();
     }
 }
 
@@ -108,7 +133,7 @@ fn action(
     }))
 }
 
-fn parameter(slot: u8, key: hex_lattice_contract::ParameterId, value: ParameterValue) -> PadEdit {
+fn parameter(slot: u8, key: ParameterId, value: ParameterValue) -> PadEdit {
     if slot == 0 {
         PadEdit::Parameter(key, value)
     } else {
@@ -116,129 +141,66 @@ fn parameter(slot: u8, key: hex_lattice_contract::ParameterId, value: ParameterV
     }
 }
 
-fn parameter_row(
-    slot: u8,
-    view: &mut EditorView,
-    cx: &mut Context<EditorView>,
-    target: Target,
-    p: NativeDeviceParameterView,
-) -> Div {
-    let key = p.descriptor.id;
-    let prefix = if slot == 0 {
-        String::new()
-    } else {
-        format!("fx-{slot}-")
-    };
-    if p.enabled
-        && let ParameterValue::Float(value) = p.value
-        && let Some(cache) = view
-            .device_panel
-            .drum_voice
-            .as_mut()
-            .filter(|c| c.target == target)
-        && let Some(widget) = cache.slider(cx, slot, p, value)
-    {
-        return div()
-            .w_full()
-            .h(px(26.))
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(action(
-                cx,
-                target,
-                format!("{prefix}param-{}-down", key.value()),
-                "−",
-                move |fine| step(&p, -1, fine).map(|v| parameter(slot, key, v)),
-            ))
-            .child(div().w(px(136.)).h(px(26.)).child(widget))
-            .child(action(
-                cx,
-                target,
-                format!("{prefix}param-{}-up", key.value()),
-                "+",
-                move |fine| step(&p, 1, fine).map(|v| parameter(slot, key, v)),
-            ));
-    }
-    let mut row = div()
-        .flex()
-        .gap(px(3.))
-        .items_center()
-        .w_full()
-        .h(px(25.))
-        .flex_shrink_0()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(theme::text(p.descriptor.label)),
-        );
-    if !p.enabled {
-        return row.opacity(0.5).child(theme::text(display(&p)));
-    }
-    let is_toggle = matches!(p.value, ParameterValue::Bool(_));
-    if !is_toggle {
-        row = row.child(action(
-            cx,
-            target,
-            format!("{prefix}param-{}-down", key.value()),
-            "−",
-            move |fine| step(&p, -1, fine).map(|v| parameter(slot, key, v)),
-        ));
-    }
-    row = row.child(
-        action(
-            cx,
-            target,
-            format!("{prefix}param-{}-value", key.value()),
-            &display(&p),
-            move |_| {
-                let v = if is_toggle {
-                    step(&p, 1, false)?
-                } else {
-                    p.descriptor.default
-                };
-                Some(parameter(slot, key, v))
-            },
-        )
-        .w(px(92.))
-        .overflow_hidden()
-        .whitespace_nowrap(),
-    );
-    if !is_toggle {
-        row = row.child(action(
-            cx,
-            target,
-            format!("{prefix}param-{}-up", key.value()),
-            "+",
-            move |fine| step(&p, 1, fine).map(|v| parameter(slot, key, v)),
-        ));
-    }
-    row
-}
-
-pub(super) type Voice = Result<std::rc::Rc<rack::PadEditor>, rack::DrumRackDropError>;
+pub(super) type Voice = Result<Rc<rack::PadEditor>, rack::DrumRackDropError>;
 pub(super) fn current(
     view: &mut EditorView,
+    cx: &mut Context<EditorView>,
     target: Target,
     state: &NativeDeviceState,
     occupied: bool,
 ) -> Option<Voice> {
-    if !occupied {
+    if let Some(old) = view.device_panel.drum_voice.as_ref()
+        && (!occupied || old.target != target || old.state != *state)
+    {
+        let retired: Vec<_> = old.devices.iter().map(|(_, m)| m.id()).collect();
         view.device_panel.drum_voice = None;
+        view.device_panel
+            .views
+            .retain(|id, _| !retired.contains(id));
+        let keys: Vec<_> = view
+            .device_panel
+            .controls
+            .keys()
+            .copied()
+            .filter(|key| retired.contains(&key.device))
+            .collect();
+        for key in keys {
+            if let Some(mut control) = view.device_panel.controls.remove(&key) {
+                bindings::cancel_control(view, cx, key, &mut control);
+            }
+        }
+        for id in retired {
+            view.device_panel.filter_previews.remove(&id);
+        }
+    }
+    if !occupied {
         return None;
     }
     let cache = &mut view.device_panel.drum_voice;
-    if cache
-        .as_ref()
-        .is_none_or(|c| c.target != target || c.state != *state)
-    {
+    if cache.is_none() {
+        let result = rack::pad_editor(state, target.pad).map(Rc::new);
+        let mut devices = Vec::new();
+        if let Ok(voice) = &result {
+            let project = &view.state.as_ref()?.project;
+            for (slot, child) in std::iter::once((0, &voice.child))
+                .chain(voice.effects.iter().map(|fx| (fx.id, &fx.state)))
+            {
+                let Some(model) =
+                    project.preview_pad_device(target.receive_note, slot, child.clone())
+                else {
+                    return Some(Err(rack::DrumRackDropError(
+                        "pad editor identity unavailable",
+                    )));
+                };
+                devices.push((slot, Rc::new(model)));
+            }
+        }
         *cache = Some(CachedVoice {
             state: state.clone(),
             target,
-            controls: HashMap::new(),
-            result: rack::pad_editor(state, target.pad).map(std::rc::Rc::new),
+            devices,
+            result,
+            draft: None,
         });
     }
     cache.as_ref().map(|c| c.result.clone())
@@ -310,107 +272,119 @@ pub(super) fn mix(cx: &mut Context<EditorView>, target: Target, v: &rack::PadEdi
         )
 }
 
-pub(super) fn device(
-    slot: u8,
+pub(super) fn body(
+    view: &mut EditorView,
     cx: &mut Context<EditorView>,
-    target: Target,
-    device: &NativeDeviceView,
+    slot: u8,
+    metadata: &NativeDeviceView,
 ) -> Div {
-    let col = div().size_full().flex().flex_col().p(px(5.)).gap(px(3.));
-    if device.parameters.is_empty() {
-        return col
-            .items_center()
-            .justify_center()
-            .child(theme::text(device.name.clone()));
+    let Some(model) = view
+        .device_panel
+        .drum_voice
+        .as_ref()
+        .and_then(|c| c.devices.iter().find(|(id, _)| *id == slot))
+        .map(|(_, m)| Rc::clone(m))
+    else {
+        return div();
+    };
+    let class = if slot == 0 {
+        NativeDeviceClass::Instrument
+    } else {
+        NativeDeviceClass::Effect
+    };
+    if view
+        .device_panel
+        .views
+        .get(&model.id())
+        .is_none_or(|(_, old, _)| old != model.state())
+    {
+        view.device_panel.views.insert(
+            model.id(),
+            (class, model.state().clone(), Ok(metadata.clone())),
+        );
     }
-    let parameters = device.parameters.clone();
-    let list = gpui::uniform_list(
-        ElementId::Name(
-            format!(
-                "drum-voice-{slot}-{}-{}-{}",
-                target.device.value(),
-                target.pad,
-                device.name
-            )
-            .into(),
-        ),
-        parameters.len().div_ceil(2),
-        cx.processor(move |view, range: std::ops::Range<usize>, _, cx| {
-            range
-                .map(|index| {
-                    let mut row = div().flex().gap(px(12.)).h(px(26.));
-                    for p in parameters.iter().skip(index * 2).take(2) {
-                        row = row.child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(parameter_row(slot, view, cx, target, *p)),
-                        );
-                    }
-                    row
-                })
-                .collect()
-        }),
-    )
-    .w_full()
-    .flex_1()
-    .min_h_0();
-    col.child(list)
+    let operator = metadata.type_id.as_str() == Ok("hex.instrument.operator");
+    let panel = if slot != 0 {
+        let owner = match view.device_panel.owner {
+            Some(DevicePanelOwner::Track(id)) => hex_engine::ProcessorChainOwner::Track(id.value()),
+            Some(DevicePanelOwner::Source(id)) => {
+                hex_engine::ProcessorChainOwner::Source(id.value())
+            }
+            _ => return div(),
+        };
+        chain_render::effect_body(view, None, cx, &model, metadata, owner)
+    } else if operator {
+        operator_panel::render_body(view, cx, model.id(), metadata)
+    } else {
+        parameter_rows::body(
+            view,
+            None,
+            cx,
+            model.id(),
+            DeviceControlIdentity {
+                class: NativeDeviceClass::Instrument,
+                type_id: metadata.type_id,
+            },
+            metadata,
+        )
+    };
+    div().size_full().child(panel)
+}
+
+pub(super) fn device_id(
+    view: &EditorView,
+    rack: DeviceId,
+    pad: NonZeroU64,
+    slot: u8,
+) -> Option<DeviceId> {
+    let cache = view.device_panel.drum_voice.as_ref()?;
+    if (cache.target.device, cache.target.pad) != (rack, pad) {
+        return None;
+    }
+    cache
+        .devices
+        .iter()
+        .find(|(id, _)| *id == slot)
+        .map(|(_, m)| m.id())
+}
+
+pub(in crate::editor::device_panel) fn editor_device(
+    view: &EditorView,
+    id: DeviceId,
+) -> Option<&hex_project::Device> {
+    model(view, id).or_else(|| view.state.as_ref()?.project.device(id))
+}
+
+pub(in crate::editor::device_panel) fn submit_state(
+    view: &mut EditorView,
+    id: DeviceId,
+    state: NativeDeviceState,
+) -> bool {
+    let Some(address) = address(view, id) else {
+        return false;
+    };
+    if !address.current(view, id) {
+        return false;
+    }
+    let Some(project) = view.state.as_ref().map(|s| &s.project) else {
+        return false;
+    };
+    match command(project, address.target, Edit::Update(address.slot, state)) {
+        Ok(cmd) => view.enqueue_device_barrier(Request::Edit(cmd)),
+        Err(reason) => {
+            view.error = Some(reason.into());
+            false
+        }
+    }
 }
 
 impl CachedVoice {
-    fn slider(
-        &mut self,
-        cx: &mut Context<EditorView>,
-        slot: u8,
-        p: NativeDeviceParameterView,
-        value: f32,
-    ) -> Option<Entity<NumericControl>> {
-        let target = self.target;
-        let key = p.descriptor.id;
-        if let std::collections::hash_map::Entry::Vacant(entry) = self.controls.entry((slot, key)) {
-            let config = NumericControlConfig::new(
-                format!(
-                    "drum-{}-{}-{slot}-parameter-{}",
-                    target.device.value(),
-                    target.pad,
-                    key.value()
-                ),
-                theme::text(p.descriptor.label),
-                NumericControlPresentation::HorizontalSlider,
-                bindings::numeric_spec(p.descriptor, ControlPresentation::Standard)?,
-                f64::from(value),
-                theme::device_style(&*cx, theme::DeviceStyleRole::Control),
-            )
-            .ok()?
-            .with_device_gestures();
-            let entity = cx.new(|cx| NumericControl::from_config(cx, config));
-            let sub = cx.subscribe(&entity, move |view, _, e: &NumericControlEvent, cx| {
-                if matches!(e.phase, NumericEventPhase::Commit)
-                    && view
-                        .device_panel
-                        .drum_voice
-                        .as_ref()
-                        .is_some_and(|c| c.target == target)
-                    && !view.edit_pending()
-                {
-                    target.apply(
-                        view,
-                        Ok(Edit::Voice(parameter(
-                            slot,
-                            key,
-                            ParameterValue::Float(e.value as f32),
-                        ))),
-                        cx,
-                    );
-                }
-            });
-            entry.insert((entity, sub));
-        }
-        let entity = self.controls.get(&(slot, key))?.0.clone();
-        entity.update(cx, |control, cx| {
-            let _ = control.set_external_value(f64::from(value), cx);
-        });
-        Some(entity)
+    pub(in crate::editor::device_panel) fn operator_id(&self) -> Option<DeviceId> {
+        self.devices
+            .first()
+            .filter(|(_, device)| {
+                device.state().type_id().as_str() == Ok("hex.instrument.operator")
+            })
+            .map(|(_, device)| device.id())
     }
 }

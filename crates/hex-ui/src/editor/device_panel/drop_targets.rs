@@ -3,6 +3,7 @@ use super::*;
 
 mod effect_bus_drop;
 mod geometry;
+pub(super) use geometry::native_frame_width;
 mod render;
 mod selection;
 #[cfg(test)]

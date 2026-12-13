@@ -6,6 +6,7 @@ use hex_project::{DeviceId, SourceId, TrackId};
 
 #[derive(Clone, Copy, Debug)]
 enum InstrumentOwner {
+    Pad(super::super::drum_panel::voice::Address),
     Track(TrackId),
     Source(SourceId),
 }
@@ -23,6 +24,13 @@ impl Owner {
         device: DeviceId,
     ) -> Option<Self> {
         let state = view.state.as_ref()?;
+        if let Some(address) = super::super::drum_panel::voice::address(view, device) {
+            return Some(Self {
+                generation: view.project_generation,
+                owner: InstrumentOwner::Pad(address),
+                device,
+            });
+        }
         if let Some(DevicePanelOwner::Source(source)) = view.device_panel.owner {
             let definition = state.project.native_source(source)?;
             let instrument = definition.instrument();
@@ -61,6 +69,10 @@ impl Owner {
                 .state
                 .as_ref()
                 .and_then(|state| match self.owner {
+                    InstrumentOwner::Pad(address) if address.current(view, self.device) => {
+                        super::super::drum_panel::voice::model(view, self.device)
+                    }
+                    InstrumentOwner::Pad(_) => None,
                     InstrumentOwner::Track(track) => state.project.track(track)?.instrument(),
                     InstrumentOwner::Source(source) => {
                         if state
@@ -83,6 +95,7 @@ impl Owner {
     pub(super) fn is_current(self, view: &EditorView) -> bool {
         self.is_alive(view)
             && match self.owner {
+                InstrumentOwner::Pad(address) => address.current(view, self.device),
                 InstrumentOwner::Track(track) => {
                     view.selected_track == Some(track)
                         && view.session_grid.focused_return.is_none()
@@ -118,6 +131,9 @@ impl Owner {
         }
         let project = &view.state.as_ref()?.project;
         Some(match self.owner {
+            InstrumentOwner::Pad(_) => {
+                super::super::drum_panel::voice::model(view, self.device)?.state()
+            }
             InstrumentOwner::Track(track) => project.track(track)?.instrument()?.state(),
             InstrumentOwner::Source(source) => project.native_source(source)?.instrument().state(),
         })

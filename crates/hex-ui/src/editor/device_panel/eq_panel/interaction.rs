@@ -187,9 +187,9 @@ pub(super) fn reconcile_creation(
                         && panel.selected == Some(creation.id)
                         && view.state.as_ref().is_some_and(|state| {
                             state.project.next_identity() == creation.next_id
-                                && state.project.device(device).is_some_and(|entry| {
-                                    entry.active_variant() == creation.expected_variant
-                                })
+                                && drum_panel::voice::editor_device(view, device).is_some_and(
+                                    |entry| entry.active_variant() == creation.expected_variant,
+                                )
                         })
                         && creation
                             .state
@@ -256,9 +256,8 @@ pub(super) fn begin_creation(
         return;
     };
     let next_id = project.next_identity();
-    let Some(expected_variant) = project
-        .device(device)
-        .map(hex_project::Device::active_variant)
+    let Some(expected_variant) =
+        drum_panel::voice::editor_device(view, device).map(hex_project::Device::active_variant)
     else {
         return;
     };

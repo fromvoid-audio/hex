@@ -12,7 +12,7 @@ use super::*;
 use std::{cell::Cell, rc::Rc};
 
 mod controls;
-pub(super) use controls::{cancel_control, fence_finished_delivery, numeric_spec};
+pub(super) use controls::{cancel_control, fence_finished_delivery};
 use controls::{create_parameter_control, unsupported_parameter};
 pub(super) struct BindingPolicy {
     pub(super) tab_navigation: bool,
@@ -39,6 +39,7 @@ pub(super) struct BindingPresentation {
 
 #[derive(Clone, Copy)]
 pub(super) struct CapturedBinding {
+    pub(super) pad: Option<drum_panel::voice::Address>,
     generation: u64,
     owner: Option<DevicePanelOwner>,
     key: ParameterKey,
@@ -80,6 +81,11 @@ impl CapturedBinding {
     pub(super) fn current(self, view: &EditorView, require_enabled: bool) -> bool {
         if self.generation != view.project_generation || self.owner != view.device_panel.owner {
             return false;
+        }
+        if let Some(pad) = self.pad {
+            return pad.current(view, self.key.device)
+                && drum_panel::voice::model(view, self.key.device)
+                    .is_some_and(|model| model.state().type_id() == self.identity.type_id);
         }
         let Some(state) = view.state.as_ref() else {
             return false;
@@ -231,7 +237,8 @@ pub(crate) fn effective_parameter_value(
     key: ParameterKey,
     canonical_value: ParameterValue,
 ) -> ParameterValue {
-    parameter_display_override(view, key)
+    drum_panel::voice::draft(view, key)
+        .or_else(|| parameter_display_override(view, key))
         .or_else(|| view.device_panel.playback_values.native(key))
         .unwrap_or(canonical_value)
 }
@@ -358,10 +365,12 @@ pub(super) fn render_parameter(
         }
         return unsupported_parameter(active_theme, descriptor.label.as_str());
     }
+    let pad = drum_panel::voice::address(view, device);
     let current_package_sha256 = current_device_package_sha256(view, key, identity);
     let matching = view.device_panel.controls.get(&key).is_some_and(|control| {
         let binding = control.binding();
-        binding.generation == view.project_generation
+        binding.pad == pad
+            && binding.generation == view.project_generation
             && binding.owner == view.device_panel.owner
             && binding.identity.class == identity.class
             && binding.identity.type_id == identity.type_id
@@ -592,7 +601,11 @@ pub(super) fn render_parameter(
         }
         None => unsupported_parameter(active_theme, descriptor.label.as_str()),
     };
+    if pad.is_some() {
+        return rendered;
+    }
     let pointer_binding = CapturedBinding {
+        pad,
         generation,
         owner: view.device_panel.owner,
         key,

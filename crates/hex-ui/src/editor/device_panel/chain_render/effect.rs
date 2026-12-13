@@ -207,101 +207,14 @@ pub(in crate::editor) fn render_effect(
             )
         }
         Ok(device_view) => {
-            let body = if device_view.type_id.as_str() == Ok("hex.utility") {
-                utility_panel::render_body(view, cx, device_id, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.limiter") {
-                limiter_panel::render_body(view, cx, device, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.compressor") {
-                compressor_panel::render_body(view, cx, device, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.saturator") {
-                saturator_panel::render_body(view, cx, device_id, device.state(), device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.reverb") {
-                reverb_panel::render_body(view, cx, device_id, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.delay") {
-                delay_panel::render_body(view, cx, device_id, device.state(), device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.kiln") {
-                kiln_panel::render_body(view, cx, device_id, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.overdrive") {
-                overdrive_panel::render_body(view, cx, device_id, device.state(), device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.rattle") {
-                rattle_panel::render_body(view, cx, device, device_view)
-            } else if peak_panel::supports(device_view.type_id) {
-                peak_panel::render_body(view, cx, device.id(), device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.filter") {
-                filter_panel::render_body(
-                    view,
-                    cx,
-                    device,
-                    device_view,
-                    hex_engine::ProcessorChainOwner::Track(track.value()),
-                )
-            } else if device_view.type_id.as_str() == Ok("hex.gate") {
-                gate_panel::render_body(view, cx, device, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.auto-pan") {
-                auto_pan_panel::render_body(view, cx, device_id, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.chorus") {
-                chorus_panel::render_body(view, cx, device_id, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.shifter") {
-                shifter_panel::render_body(view, cx, device_id, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.eq") {
-                let sample_rate = view
-                    .state
-                    .as_ref()
-                    .map_or(48000, |state| state.project.sample_rate());
-                eq_panel::render_body(
-                    view,
-                    cx,
-                    device_id,
-                    hex_engine::ProcessorChainOwner::Track(track.value()),
-                    device.state(),
-                    device_view,
-                    sample_rate,
-                )
-            } else if device_view.type_id.as_str() == Ok("hex.eq8") {
-                let sample_rate = view
-                    .state
-                    .as_ref()
-                    .map_or(48_000, |state| state.project.sample_rate());
-                eq8_panel::render_body(
-                    view,
-                    cx,
-                    device_id,
-                    hex_engine::ProcessorChainOwner::Track(track.value()),
-                    device.state(),
-                    device_view,
-                    sample_rate,
-                )
-            } else if let Some(schema) = view.device_panel.package_schemas.get(&device_id).cloned()
-            {
-                let snapshot = view.device_panel.package_snapshots.get(&device_id).cloned();
-                package_panel::render_body(
-                    view,
-                    window,
-                    cx,
-                    package_panel::PackageRenderInput {
-                        device: device_id,
-                        identity: DeviceControlIdentity {
-                            class: NativeDeviceClass::Effect,
-                            type_id: device_view.type_id,
-                        },
-                        device_view,
-                        schema: schema.as_ref().map_err(String::as_str),
-                        snapshot: snapshot.as_ref(),
-                    },
-                )
-            } else {
-                parameter_rows::body(
-                    view,
-                    window,
-                    cx,
-                    device_id,
-                    DeviceControlIdentity {
-                        class: NativeDeviceClass::Effect,
-                        type_id: device_view.type_id,
-                    },
-                    device_view,
-                )
-            };
+            let body = effect_body(
+                view,
+                window,
+                cx,
+                device,
+                device_view,
+                hex_engine::ProcessorChainOwner::Track(track.value()),
+            );
             hex_widgets::device_frame_with_panels(
                 device_drag_title(
                     view,
@@ -431,4 +344,104 @@ pub(in crate::editor) fn render_automation_trim(
             .child(theme::text(descriptor.label))
             .child(control),
     )
+}
+
+/// Track and pad hosts share all native layouts and display laws.
+pub(in crate::editor::device_panel) fn effect_body(
+    view: &mut EditorView,
+    window: Option<&Window>,
+    cx: &mut Context<EditorView>,
+    device: &hex_project::Device,
+    device_view: &NativeDeviceView,
+    owner: hex_engine::ProcessorChainOwner,
+) -> Stateful<Div> {
+    let device_id = device.id();
+    if device_view.type_id.as_str() == Ok("hex.utility") {
+        utility_panel::render_body(view, cx, device_id, device_view)
+    } else if device_view.type_id.as_str() == Ok("hex.limiter") {
+        limiter_panel::render_body(view, cx, device, device_view)
+    } else if device_view.type_id.as_str() == Ok("hex.compressor") {
+        compressor_panel::render_body(view, cx, device, device_view)
+    } else if device_view.type_id.as_str() == Ok("hex.saturator") {
+        saturator_panel::render_body(view, cx, device_id, device.state(), device_view)
+    } else if device_view.type_id.as_str() == Ok("hex.reverb") {
+        reverb_panel::render_body(view, cx, device_id, device_view)
+    } else if device_view.type_id.as_str() == Ok("hex.delay") {
+        delay_panel::render_body(view, cx, device_id, device.state(), device_view)
+    } else if device_view.type_id.as_str() == Ok("hex.kiln") {
+        kiln_panel::render_body(view, cx, device_id, device_view)
+    } else if device_view.type_id.as_str() == Ok("hex.overdrive") {
+        overdrive_panel::render_body(view, cx, device_id, device.state(), device_view)
+    } else if device_view.type_id.as_str() == Ok("hex.rattle") {
+        rattle_panel::render_body(view, cx, device, device_view)
+    } else if peak_panel::supports(device_view.type_id) {
+        peak_panel::render_body(view, cx, device.id(), device_view)
+    } else if device_view.type_id.as_str() == Ok("hex.filter") {
+        filter_panel::render_body(view, cx, device, device_view, owner)
+    } else if device_view.type_id.as_str() == Ok("hex.gate") {
+        gate_panel::render_body(view, cx, device, device_view)
+    } else if device_view.type_id.as_str() == Ok("hex.auto-pan") {
+        auto_pan_panel::render_body(view, cx, device_id, device_view)
+    } else if device_view.type_id.as_str() == Ok("hex.chorus") {
+        chorus_panel::render_body(view, cx, device_id, device_view)
+    } else if device_view.type_id.as_str() == Ok("hex.shifter") {
+        shifter_panel::render_body(view, cx, device_id, device_view)
+    } else if device_view.type_id.as_str() == Ok("hex.eq") {
+        let sample_rate = view
+            .state
+            .as_ref()
+            .map_or(48000, |state| state.project.sample_rate());
+        eq_panel::render_body(
+            view,
+            cx,
+            device_id,
+            owner,
+            device.state(),
+            device_view,
+            sample_rate,
+        )
+    } else if device_view.type_id.as_str() == Ok("hex.eq8") {
+        let sample_rate = view
+            .state
+            .as_ref()
+            .map_or(48_000, |state| state.project.sample_rate());
+        eq8_panel::render_body(
+            view,
+            cx,
+            device_id,
+            owner,
+            device.state(),
+            device_view,
+            sample_rate,
+        )
+    } else if let Some(schema) = view.device_panel.package_schemas.get(&device_id).cloned() {
+        let snapshot = view.device_panel.package_snapshots.get(&device_id).cloned();
+        package_panel::render_body(
+            view,
+            window,
+            cx,
+            package_panel::PackageRenderInput {
+                device: device_id,
+                identity: DeviceControlIdentity {
+                    class: NativeDeviceClass::Effect,
+                    type_id: device_view.type_id,
+                },
+                device_view,
+                schema: schema.as_ref().map_err(String::as_str),
+                snapshot: snapshot.as_ref(),
+            },
+        )
+    } else {
+        parameter_rows::body(
+            view,
+            window,
+            cx,
+            device_id,
+            DeviceControlIdentity {
+                class: NativeDeviceClass::Effect,
+                type_id: device_view.type_id,
+            },
+            device_view,
+        )
+    }
 }

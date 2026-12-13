@@ -317,11 +317,9 @@ fn handle_threshold_snapshot_event(
         {
             return;
         }
-        let Some(state) = view
-            .state
-            .as_ref()
-            .and_then(|s| s.project.device(device))
-            .map(|dev| dev.state().clone())
+        let Some(state) =
+            crate::editor::device_panel::drum_panel::voice::editor_device(view, device)
+                .map(|dev| dev.state().clone())
         else {
             return;
         };
@@ -372,11 +370,9 @@ fn handle_threshold_snapshot_event(
         if view.device_panel.gesture.snapshot().is_some() {
             return;
         }
-        let Some(state) = view
-            .state
-            .as_ref()
-            .and_then(|s| s.project.device(device))
-            .map(|dev| dev.state().clone())
+        let Some(state) =
+            crate::editor::device_panel::drum_panel::voice::editor_device(view, device)
+                .map(|dev| dev.state().clone())
         else {
             return;
         };
@@ -480,11 +476,9 @@ fn handle_single_param_event(
         {
             return;
         }
-        let Some(canonical) = view
-            .state
-            .as_ref()
-            .and_then(|s| s.project.device(device))
-            .and_then(|dev| hex_engine::native_device_parameter(dev.state(), parameter).ok())
+        let Some(canonical) =
+            crate::editor::device_panel::drum_panel::voice::editor_device(view, device)
+                .and_then(|dev| hex_engine::native_device_parameter(dev.state(), parameter).ok())
         else {
             return;
         };
@@ -517,11 +511,9 @@ fn handle_single_param_event(
         if view.device_panel.gesture.snapshot().is_some() {
             return;
         }
-        let Some(canonical) = view
-            .state
-            .as_ref()
-            .and_then(|s| s.project.device(device))
-            .and_then(|dev| hex_engine::native_device_parameter(dev.state(), parameter).ok())
+        let Some(canonical) =
+            crate::editor::device_panel::drum_panel::voice::editor_device(view, device)
+                .and_then(|dev| hex_engine::native_device_parameter(dev.state(), parameter).ok())
         else {
             return;
         };

@@ -142,13 +142,15 @@ pub(super) fn reconcile(view: &mut EditorView, cx: &mut Context<EditorView>) {
             .controls
             .iter()
             .filter_map(|(key, control)| {
-                if trim.is_some_and(|trim| {
-                    trim.device == key.device
-                        && trim.kind
-                            == super::super::native_automation_recording::automation_target(
-                                key.parameter,
-                            )
-                }) {
+                if control.binding().pad.is_some()
+                    || trim.is_some_and(|trim| {
+                        trim.device == key.device
+                            && trim.kind
+                                == super::super::native_automation_recording::automation_target(
+                                    key.parameter,
+                                )
+                    })
+                {
                     return (!control.binding().current(view, true)).then_some(*key);
                 }
                 let (old_class, old_type, old_descriptor) = control.metadata();

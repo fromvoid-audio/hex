@@ -217,7 +217,15 @@ pub(in crate::editor) fn render_track(
         view.device_panel.pending_values.retain(|key, _| {
             alive.contains(&key.device) && !changed_device_ids.contains(&key.device)
         });
+        let pad_operator = view
+            .device_panel
+            .drum_voice
+            .as_ref()
+            .and_then(|voice| voice.operator_id());
         view.device_panel.operator_pages.retain(|device, _| {
+            if Some(*device) == pad_operator {
+                return true;
+            }
             identities.get(device).is_some_and(|identity| {
                 identity.class == NativeDeviceClass::Instrument
                     && identity.type_id.as_str().ok() == Some("hex.instrument.operator")

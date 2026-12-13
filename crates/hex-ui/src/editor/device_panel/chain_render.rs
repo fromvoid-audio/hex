@@ -8,6 +8,7 @@ mod vst3;
 
 use super::*;
 
+pub(super) use effect::effect_body;
 pub(in crate::editor) use effect::{render_automation_trim, render_effect, render_midi_processor};
 pub(in crate::editor) use instrument::render_instrument;
 pub(in crate::editor) use source::{finish_source_housing, render_source, source_summary_card};

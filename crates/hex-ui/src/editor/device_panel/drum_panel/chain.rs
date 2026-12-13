@@ -31,23 +31,9 @@ fn chooser(view: &EditorView, cx: &mut Context<EditorView>, target: Target) -> S
 
 const PICKER_WIDTH: f32 = 210.;
 const SLOT_WIDTH: f32 = 34.;
-const VOICE_WIDTH: f32 = 586.;
-
 pub(super) fn dimensions(loaded: Option<DeviceTypeId>, picker: bool) -> (f32, f32) {
     let rack = if loaded.is_some() { 566. } else { 446. };
-    let body = if picker {
-        PICKER_WIDTH
-    } else {
-        match loaded {
-            None => 0.,
-            Some(id) if id.as_str() == Ok("hex.instrument.sampler") => {
-                crate::device_composition::SAMPLER_FRAME_WIDTH
-            }
-            Some(id) if id == hex_devices::SINE_INSTRUMENT_TYPE_ID => 110.,
-            Some(_) => VOICE_WIDTH,
-        }
-    };
-    (rack, SLOT_WIDTH + body)
+    (rack, SLOT_WIDTH + if picker { PICKER_WIDTH } else { 0. })
 }
 
 fn card_width(view: &EditorView, id: DeviceId, pad: &rack::DrumRackPadSummary, slot: u8) -> f32 {
@@ -57,12 +43,29 @@ fn card_width(view: &EditorView, id: DeviceId, pad: &rack::DrumRackPadSummary, s
         .collapsed
         .contains(&(id, pad.pad_id, slot))
     {
-        hex_widgets::DEVICE_FRAME_HEADER_WIDTH + 2. * hex_widgets::DEVICE_FRAME_BORDER_WIDTH
-    } else if slot == 0 {
-        dimensions(pad.occupied_type, false).1 - SLOT_WIDTH
-    } else {
-        VOICE_WIDTH
+        return hex_widgets::DEVICE_FRAME_HEADER_WIDTH
+            + 2. * hex_widgets::DEVICE_FRAME_BORDER_WIDTH;
     }
+    let (class, ty) = if slot == 0 {
+        (NativeDeviceClass::Instrument, pad.occupied_type)
+    } else {
+        (
+            NativeDeviceClass::Effect,
+            pad.effect_ids
+                .iter()
+                .position(|&n| n == slot)
+                .and_then(|i| pad.effect_types.get(i))
+                .copied(),
+        )
+    };
+    ty.map_or(0., |ty| {
+        drop_targets::native_frame_width(
+            view,
+            class,
+            voice::device_id(view, id, pad.pad_id, slot).unwrap_or(id),
+            ty,
+        )
+    })
 }
 
 pub(super) fn reveal(view: &EditorView, target: Target, slot: u8) {
@@ -184,9 +187,9 @@ pub(super) fn render(
         .items_center()
         .justify_center()
         .gap(px(6.))
-        .child(hex_widgets::device_identity_marker(
-            active.color(Role::Primary),
-        ))
+        .child(hex_widgets::device_identity_marker(organize::accent(
+            active, pad.color,
+        )))
         .when(copy_available, |slot| {
             slot.debug_selector(move || format!("drum-insert-{id}"))
                 .cursor_pointer()
@@ -238,9 +241,9 @@ pub(super) fn render(
                     .flex()
                     .justify_center()
                     .items_center()
-                    .child(hex_widgets::device_identity_marker(
-                        active.color(Role::Primary),
-                    ));
+                    .child(hex_widgets::device_identity_marker(organize::accent(
+                        active, pad.color,
+                    )));
                 slot = slot.child(cards::destination(end, target, v.effects.len(), cx));
             }
         }

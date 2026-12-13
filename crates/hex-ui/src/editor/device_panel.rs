@@ -33,6 +33,7 @@ mod bypass;
 mod chorus_panel;
 mod delay_panel;
 mod drum_panel;
+pub(super) use drum_panel::pump as pump_pad_gesture;
 mod kiln_panel;
 mod overdrive_panel;
 mod rattle_panel;

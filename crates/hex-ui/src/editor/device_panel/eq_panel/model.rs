@@ -3,7 +3,11 @@
 use super::*;
 
 pub(super) fn current(view: &EditorView, device: DeviceId) -> Option<NativeDeviceState> {
-    Some(view.state.as_ref()?.project.device(device)?.state().clone())
+    Some(
+        drum_panel::voice::editor_device(view, device)?
+            .state()
+            .clone(),
+    )
 }
 pub(super) fn ready(view: &mut EditorView, cx: &mut Context<EditorView>) -> bool {
     ready_with_excluded_graph(view, cx, None)
@@ -49,6 +53,12 @@ pub(super) fn submit(
     let Some(project) = view.state.as_ref().map(|s| &s.project) else {
         return;
     };
+    if let Some(model) = drum_panel::voice::model(view, device) {
+        if model.state() == &expected {
+            drum_panel::voice::submit_state(view, device, state);
+        }
+        return;
+    }
     let next = project.next_identity();
     let Some(expected_variant) = project
         .device(device)
