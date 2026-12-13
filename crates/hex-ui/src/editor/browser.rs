@@ -17,6 +17,7 @@ pub(in crate::editor) mod insertion;
 mod place_icons;
 mod plugins;
 mod random;
+mod replacement;
 mod resize;
 mod samples;
 mod scrollbar;
@@ -317,6 +318,7 @@ pub(super) struct BrowserState {
     results_focused: bool,
     selected_index: usize,
     project_sample_selection: Option<BrowserItemKey>,
+    replacement: Option<replacement::Target>,
     /// Randomly auditioned sample awaiting automatic ancestor folder expansion
     /// (`Cmd+R`), or retained as fallback if expansion hits tree limits; cleared
     /// once the file is focused or on any selection, navigation, filter, or
@@ -428,6 +430,7 @@ impl BrowserState {
             results_focused: false,
             selected_index: 0,
             project_sample_selection: None,
+            replacement: None,
             random_context_sample: None,
             scroll: gpui::UniformListScrollHandle::new(),
             scrollbar: scrollbar::State::default(),

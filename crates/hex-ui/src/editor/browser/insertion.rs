@@ -253,7 +253,7 @@ impl EditorView {
         }
     }
 
-    fn browser_insertion_hard_busy(&self, cx: &gpui::App) -> bool {
+    pub(super) fn browser_insertion_hard_busy(&self, cx: &gpui::App) -> bool {
         // A sole deferred request can be the Enter insertion we are queuing
         // behind. Other editor requests still keep their ordering barrier.
         let unrelated_request = self.pending_requests.front().is_some_and(|request| {

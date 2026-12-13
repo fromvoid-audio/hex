@@ -203,7 +203,11 @@ impl EditorView {
                     .focus_handle()
                     .is_focused(window)
             {
-                self.insert_browser_project_sample(generation, revision, asset, cx);
+                if self.browser.replacement.is_some() {
+                    self.commit_replacement(cx);
+                } else {
+                    self.insert_browser_project_sample(generation, revision, asset, cx);
+                }
             }
             cx.notify();
             return;
@@ -316,7 +320,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.browser.remap.take().is_some() {
+        if self.cancel_replacement() || self.browser.remap.take().is_some() {
             cx.notify();
             return;
         }
@@ -390,6 +394,10 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         self.browser.project_sample_selection = key.clone();
+        if self.browser.replacement.is_some() {
+            self.preview_replacement();
+            return;
+        }
         if let Some(key) = key
             && self.browser.auto_audition
         {

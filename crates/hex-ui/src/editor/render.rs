@@ -85,6 +85,7 @@ impl Render for EditorView {
         self.reconcile_fade_gesture();
         self.reconcile_clip_gain();
         self.reconcile_gain_audition();
+        self.reconcile_replacement(window);
         if self.audio_detail.clip_view_open
             && self.tracks.gain_lane.track.is_some()
             && !self.tracks.automation_view.enabled
