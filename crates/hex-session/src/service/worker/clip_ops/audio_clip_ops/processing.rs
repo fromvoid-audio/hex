@@ -1,5 +1,6 @@
 //! Audio clip bounce, conversion, silence removal, gain-lane, and arrangement-section request handling.
 use super::*;
+use crate::remove_silence::SilenceAction;
 use std::ops::ControlFlow;
 
 pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
@@ -292,29 +293,59 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             clips,
             time_range,
             config,
+            action,
         } => {
-            if expected_generation != ctx.worker.doc.project_generation
-                || super::super::reconcile_barrier_revision(
+            // Only direct removal may follow a gesture finalized by this
+            // request. Preview and Apply must see the exact displayed revision.
+            let revision = if matches!(action, SilenceAction::Direct) {
+                super::super::reconcile_barrier_revision(
                     expected_revision,
                     ctx.meta.revision_before_request,
                     ctx.worker.doc.revision,
-                ) != ctx.worker.doc.revision
+                )
+            } else {
+                expected_revision
+            };
+            let planned = if expected_generation != ctx.worker.doc.project_generation
+                || revision != ctx.worker.doc.revision
             {
-                ctx.outcome.error = Some("remove silence cancelled · project changed".into());
+                Err("remove silence cancelled · project changed".to_owned())
             } else {
                 let cancellation = RequestCancellation::new(
                     Arc::clone(&ctx.worker.doc.session.shutdown),
                     Arc::clone(&ctx.worker.doc.document_intent),
                     ctx.meta.request_document_intent,
                 );
-                let planned = ctx.worker.doc.session.plan_remove_clip_silence(
-                    &clips,
-                    time_range,
-                    config,
-                    || cancellation.is_cancelled(),
-                );
+                let preview_cancel = match &action {
+                    SilenceAction::Preview { cancel, .. } => Some(cancel),
+                    _ => None,
+                };
+                ctx.worker
+                    .doc
+                    .session
+                    .plan_remove_clip_silence(&clips, time_range, config, || {
+                        cancellation.is_cancelled()
+                            || preview_cancel
+                                .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
+                    })
+                    .map_err(|error| error.to_string())
+            };
+            if let SilenceAction::Preview { reply, .. } = action {
+                let _ = reply.try_send(planned);
+            } else {
                 match planned {
                     Ok(plans) => {
+                        let fade_ms = match action {
+                            SilenceAction::Apply { expected, fade_ms } if plans == expected => {
+                                fade_ms
+                            }
+                            SilenceAction::Direct => None,
+                            _ => {
+                                ctx.outcome.error =
+                                    Some("silence ranges changed · preview again".into());
+                                return ControlFlow::Continue(());
+                            }
+                        };
                         let summary = crate::remove_silence::summarize_plans(
                             ctx.worker.doc.session.project(),
                             &plans,
@@ -326,7 +357,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             match resident_audio::execute_command(
                                 &mut ctx.worker.doc.session,
                                 Command::from(hex_project::ClipCommand::RemoveClipSilence {
-                fade_ms: None,
+                                    fade_ms,
                                     clips: plans,
                                 }),
                                 ctx.worker
@@ -362,7 +393,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             }
                         }
                     }
-                    Err(reason) => ctx.outcome.error = Some(reason.to_string()),
+                    Err(reason) => ctx.outcome.error = Some(reason),
                 }
             }
         }

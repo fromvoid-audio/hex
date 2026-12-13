@@ -64,6 +64,10 @@ impl Request {
                 | Self::QueryDeviceAutomationCloseSafety { .. }
                 | Self::PreparePluginEditorClose { .. }
                 | Self::PreparePausedInputMonitor { .. }
+                | Self::RemoveClipSilence {
+                    action: crate::remove_silence::SilenceAction::Preview { .. },
+                    ..
+                }
         )
     }
     /// The canonical `ExportRange` parts of an export request; `Export` is its
@@ -134,7 +138,11 @@ impl Request {
                 | Request::BounceArrangement { .. }
                 | Request::PasteBounce { .. }
                 | Request::ConvertClip { .. }
-                | Request::RemoveClipSilence { .. }
+                | Request::RemoveClipSilence {
+                    action: crate::remove_silence::SilenceAction::Apply { .. }
+                        | crate::remove_silence::SilenceAction::Direct,
+                    ..
+                }
                 | Request::TuningLibrary {
                     operation: crate::tuning_gesture::TuningLibraryOperation::Save { .. }
                         | crate::tuning_gesture::TuningLibraryOperation::Load { .. }

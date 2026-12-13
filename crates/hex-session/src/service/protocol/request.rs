@@ -648,6 +648,7 @@ pub enum Request {
         clips: Vec<hex_project::ClipId>,
         time_range: Option<(u64, u64)>,
         config: crate::remove_silence::SilenceScanConfig,
+        action: crate::remove_silence::SilenceAction,
     },
     CopyTimeRange(hex_project::TimeRange),
     CopyClips(Vec<hex_project::ClipId>),

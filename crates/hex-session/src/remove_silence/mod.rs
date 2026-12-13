@@ -24,6 +24,23 @@ pub const DEFAULT_TRAIL_PAD_MS: u64 = 40;
 const SCAN_CHUNK_FRAMES: usize = 4096;
 const MAX_NESTED_ASSET_VISITS: usize = 4096;
 
+/// A preview never edits the document. Its single result is delivered on
+/// a caller-supplied capacity-one channel. Dropping the receiver or setting
+/// the cancellation flag cannot promote the scan to an edit.
+#[derive(Debug)]
+pub enum SilenceAction {
+    Direct,
+    Preview {
+        reply: std::sync::mpsc::SyncSender<Result<Vec<ClipSilencePlan>, String>>,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    },
+    /// Compare a fresh scan with the displayed ranges before publishing.
+    Apply {
+        expected: Vec<ClipSilencePlan>,
+        fade_ms: Option<u16>,
+    },
+}
+
 /// Parameters controlling audible silence detection.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SilenceScanConfig {
@@ -888,6 +905,7 @@ mod tests {
         // 1. Stale revision refuses cleanly without mutating state.
         service
             .submit(Request::RemoveClipSilence {
+                action: SilenceAction::Direct,
                 project_generation: generation,
                 revision: revision.saturating_sub(1),
                 clips: vec![silent_clip],
@@ -908,6 +926,7 @@ mod tests {
         // 2. Running on an all-audible clip is a clean no-op with informative status.
         service
             .submit(Request::RemoveClipSilence {
+                action: SilenceAction::Direct,
                 project_generation: generation,
                 revision,
                 clips: vec![loud_clip],
@@ -923,16 +942,46 @@ mod tests {
             Some("no silence found in selected audio clips")
         );
 
-        // 3. Multi-clip remove silence deletes silent clip, splits gapped clip, leaves loud clip untouched.
-        service
-            .submit(Request::RemoveClipSilence {
-                project_generation: generation,
-                revision,
-                clips: vec![silent_clip, gapped_clip],
-                time_range: None,
-                config: SilenceScanConfig::default(),
+        let scan = |action| Request::RemoveClipSilence {
+            project_generation: generation,
+            revision,
+            clips: vec![silent_clip, gapped_clip],
+            time_range: None,
+            config: SilenceScanConfig::default(),
+            action,
+        };
+        let preview = |cancelled| {
+            let (reply, rx) = std::sync::mpsc::sync_channel(1);
+            let request = scan(SilenceAction::Preview {
+                reply,
+                cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(cancelled)),
+            });
+            assert!(request.is_read_only_observation());
+            assert!(!request.finalizes_parameter_gesture());
+            service.submit(request).unwrap();
+            rx.recv_timeout(crate::test_wait::HANG_BOUND).unwrap()
+        };
+        assert!(preview(true).unwrap_err().contains("cancel"));
+        let plans = preview(false).unwrap();
+        assert_eq!(plans.len(), 2);
+        assert!(plans[0].keep.is_empty());
+        assert_eq!(plans[1].keep, [(0, 11520), (23520, 33600)]);
+        let apply = |expected| {
+            scan(SilenceAction::Apply {
+                expected,
+                fade_ms: Some(5),
             })
-            .unwrap();
+        };
+        service.submit(apply(vec![])).unwrap();
+        let mismatched = loop {
+            let event = next(&service);
+            assert_eq!(event.state.revision, revision);
+            if event.error.is_some() {
+                break event;
+            }
+        };
+        assert!(mismatched.error.unwrap().contains("ranges changed"));
+        service.submit(apply(plans)).unwrap();
         let done = next(&service);
         assert!(done.error.is_none(), "{:?}", done.error);
         assert!(
@@ -945,6 +994,21 @@ mod tests {
         assert!(done.state.project.tracks()[0].clips().is_empty());
         assert_eq!(done.state.project.tracks()[1].clips().len(), 2);
         assert_eq!(done.state.project.tracks()[2].clips().len(), 1);
+        let edges = done.state.project.tracks()[1].clips();
+        assert_eq!(
+            edges[0]
+                .visible_corner_fade(done.state.project.tempo_map())
+                .unwrap()
+                .fade_out(),
+            240
+        );
+        assert_eq!(
+            edges[1]
+                .visible_corner_fade(done.state.project.tempo_map())
+                .unwrap()
+                .fade_in(),
+            240
+        );
 
         // 4. Single undo restores all original clips.
         service.submit(Request::Undo).unwrap();
