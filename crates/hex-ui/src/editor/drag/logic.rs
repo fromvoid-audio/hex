@@ -13,6 +13,7 @@ use std::{
 
 #[derive(Default, Debug)]
 pub(crate) struct ClipDragGroup {
+    pub(super) landmarks: super::landmarks::Landmarks,
     pub(crate) selection_epoch: Option<u64>,
     pub(crate) ids: Vec<ClipId>,
     pub(super) capture: Option<hex_project::ClipGroupMovePreview>,
@@ -108,6 +109,11 @@ impl ClipDrag {
     }
 
     pub(crate) fn retire(&self) {
+        self.group
+            .borrow()
+            .landmarks
+            .cancel
+            .store(true, std::sync::atomic::Ordering::Release);
         self.preview.set(None);
         self.group.borrow_mut().capture = None;
         self.destination.set(None);
@@ -279,7 +285,9 @@ pub(super) fn candidate_position(
             if !bypass && near_original_anchor(anchor, original_anchor, viewport, lane.width) {
                 return Some(drag.position);
             }
-            let anchor = grid.snap_frame(project, anchor, viewport, lane.width)?;
+            let anchor = drag
+                .aligned_frame(anchor, lane.width)
+                .or_else(|| grid.snap_frame(project, anchor, viewport, lane.width))?;
             let start = match edge {
                 ClipSnapEdge::Leading => anchor,
                 ClipSnapEdge::Trailing => anchor.saturating_sub(duration),
@@ -328,7 +336,13 @@ pub(super) fn candidate_position(
                 // subframe original even when the pointer has not moved.
                 return Some(drag.position);
             }
-            let anchor = grid.snap_beat(project, anchor, viewport, lane.width)?;
+            let anchor = project
+                .tempo_map()
+                .beat_to_frame(anchor)
+                .ok()
+                .and_then(|frame| drag.aligned_frame(frame, lane.width))
+                .and_then(|frame| project.tempo_map().frame_to_beat(frame).ok())
+                .or_else(|| grid.snap_beat(project, anchor, viewport, lane.width))?;
             let start = match edge {
                 ClipSnapEdge::Leading => anchor,
                 ClipSnapEdge::Trailing => {
@@ -861,6 +875,53 @@ mod tests {
             Some(790.0)
         );
         assert!(pending.is_none());
+    }
+
+    #[test]
+    fn landmarks_follow_the_snapped_edge_and_respect_zoom_bypass_and_retirement() {
+        let (editor, source, target, clip) = fixture();
+        let mut payload = drag(source, clip);
+        payload.viewport_length = 48_000;
+        payload.grab_offset.set(Some(0));
+        payload.snap_grid = SnapGrid::Quarter;
+        payload
+            .group
+            .borrow_mut()
+            .landmarks
+            .extend([15_321, 15_321, 15_800]);
+        let lane = LaneBounds {
+            left: 0.,
+            width: 480.,
+            top: 0.,
+            height: 44.,
+        };
+        let project = editor.project();
+        for edge in [super::ClipSnapEdge::Leading, super::ClipSnapEdge::Trailing] {
+            payload.snap_edge.set(Some(edge));
+            let pos = candidate_position(project, &payload, Some(target), 150., lane).unwrap();
+            let preview = preview_for(project, target, pos).unwrap();
+            assert_eq!(preview.end_frame - preview.start_frame, 100);
+            payload.preview.set(Some(preview));
+            payload
+                .destination
+                .set(Some(super::ClipDropDestination::ExistingTrack(target)));
+            assert_eq!(payload.alignment_guide(project), Some(15_321));
+            assert_eq!(payload.aligned_frame(15_000, 960.), None);
+            payload.snap_modifier.set(true);
+            assert_eq!(payload.alignment_guide(project), None);
+            assert_eq!(
+                candidate_position(project, &payload, Some(target), 150., lane),
+                Some(ClipPosition::Audio {
+                    start: 15_000,
+                    duration: 100
+                })
+            );
+            payload.snap_modifier.set(false);
+        }
+        payload.retire();
+        assert_eq!(payload.alignment_guide(project), None);
+        payload.snap_grid = SnapGrid::Off;
+        assert_eq!(payload.aligned_frame(15_321, 480.), None);
     }
 
     #[test]

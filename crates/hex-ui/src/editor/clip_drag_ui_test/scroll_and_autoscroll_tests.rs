@@ -1403,3 +1403,57 @@ fn typed_drag_factory_uses_original_press_and_refuses_gaps(cx: &mut TestAppConte
         visual.run_until_parked();
     }
 }
+
+#[gpui::test]
+fn locator_alignment_matches_the_rendered_guide_and_commit(cx: &mut TestAppContext) {
+    let (_files, handle, editor) = upper_rail_owned_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+    visual.run_until_parked();
+    let frame = 43121;
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(hex_session::service::Request::Edit(Command::from(
+            hex_project::SectionCommand::AddArrangementLocator { frame }
+        ))))
+    });
+    pump_move(&editor, &mut visual);
+    editor.update(&mut visual, |v, cx| {
+        v.viewport = Some(crate::editor::viewport::Viewport::fit(192000));
+        v.timeline_nav.snap_grid = crate::editor::musical_time::SnapGrid::Quarter;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let (clip, width) = editor.read_with(&visual, |v, _| {
+        let track = &v.state.as_ref().unwrap().project.tracks()[0];
+        (
+            track.clips()[0].id(),
+            v.timeline_caches.drag_lanes[&track.id()].width,
+        )
+    });
+    let (_, end) = drag_source_to_target(
+        cx,
+        &mut visual,
+        &editor,
+        clip,
+        1,
+        width * frame as f32 / 192000. + 1.0,
+    );
+    let guide = visual.debug_bounds("clip-alignment-guide").unwrap();
+    let cursor = visual.debug_bounds("clip-move-guide-line").unwrap();
+    assert!((guide.left() - cursor.left()).abs() < px(1.));
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    pump_move(&editor, &mut visual);
+    assert!(visual.debug_bounds("clip-alignment-guide").is_none());
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .clip(clip)
+                .unwrap()
+                .start(),
+            frame
+        )
+    });
+}
