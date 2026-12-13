@@ -6,6 +6,7 @@ pub(in crate::editor::device_panel) struct Grid {
         NativeDeviceState,
         std::rc::Rc<Vec<rack::DrumRackPadSummary>>,
     )>,
+    pub(super) selection: u128,
     pub(super) start: usize,
     pub(super) expanded: bool,
     follow: bool,
@@ -16,6 +17,7 @@ impl Default for Grid {
     fn default() -> Self {
         Self {
             cache: None,
+            selection: 0,
             start: 36,
             expanded: false,
             follow: false,
@@ -93,6 +95,7 @@ impl EditorView {
                 .filter(|(i, v)| **v != 0 && grid.velocity[*i] != **v)
                 .max_by_key(|(_, v)| **v)
         {
+            grid.selection = 0;
             grid.reveal(pitch);
             if let Some(pad) = grid
                 .cache

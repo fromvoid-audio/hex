@@ -4,6 +4,11 @@ use crate::versions::*;
 use crate::{StorageError, schema};
 use hex_project::Project;
 
+pub(crate) fn contains_drum_pad_flags(project: &Project) -> bool {
+    schema::device_assets::authored_states(project)
+        .any(|s| s.type_id() == hex_lattice_contract::DRUM_RACK_TYPE_ID && s.state_version() >= 4)
+}
+
 pub(crate) fn contains_full_drum_grid(project: &Project) -> bool {
     schema::device_assets::authored_states(project)
         .any(|s| s.type_id() == hex_lattice_contract::DRUM_RACK_TYPE_ID && s.state_version() >= 3)
@@ -58,6 +63,9 @@ pub(super) fn validate_decoded_schema(
 ) -> Result<(), StorageError> {
     use schema::long_granular::{self, LongWarpSchema};
 
+    if version < DRUM_PAD_FLAGS_SCHEMA_VERSION && contains_drum_pad_flags(project) {
+        return Err(StorageError::Invalid("drum rack v4 requires schema 153"));
+    }
     if version < FULL_DRUM_GRID_SCHEMA_VERSION && contains_full_drum_grid(project) {
         return Err(StorageError::Invalid("drum rack v3 requires schema 152"));
     }

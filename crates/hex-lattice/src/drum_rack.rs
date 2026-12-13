@@ -77,7 +77,9 @@ pub const DRUM_RACK_STATE_VERSION_V1: u32 = 1;
 /// v2 introduced output ports. v3 preserves the same fields, lifting the
 /// historical sixteen-slot admission bound to the complete MIDI note range.
 pub const DRUM_RACK_STATE_VERSION_V2: u32 = 2;
-pub const DRUM_RACK_STATE_VERSION: u32 = 3;
+pub const DRUM_RACK_STATE_VERSION_V3: u32 = 3;
+/// v4 adds per-pad solo and a palette index. Older pads start uncoloured and unsoloed.
+pub const DRUM_RACK_STATE_VERSION: u32 = 4;
 pub const DRUM_RACK_RUNTIME_VERSION: u32 = 2;
 pub const DRUM_RACK_MAX_PADS: usize = 128;
 pub const DRUM_RACK_MAX_CHOKE_GROUPS: u8 = 16;
@@ -114,6 +116,8 @@ pub struct DrumRackPadSpec {
     pub choke_group: Option<NonZeroU8>,
     pub gain: f32,
     pub muted: bool,
+    pub soloed: bool,
+    pub color: u8,
     /// Explicit native output port (`MAIN_STEREO` or `AUX_STEREO`).
     pub output_port: NativeOutputPortId,
     /// `None` represents an empty or cleared pad slot.

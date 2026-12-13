@@ -250,6 +250,8 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
             gain: 1.0,
             pads: vec![
                 DrumRackPadSpec {
+                    soloed: false,
+                    color: 0,
                     pad_id: id(1),
                     device_id: id(101),
                     name: "kick-sampler".into(),
@@ -262,6 +264,8 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
                     state: Some(sampler_pad_state(asset)),
                 },
                 DrumRackPadSpec {
+                    soloed: false,
+                    color: 0,
                     pad_id: id(2),
                     device_id: id(102),
                     name: "snare-synth".into(),
@@ -415,6 +419,8 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(1),
                 device_id: id(101),
                 name: "kick-sampler".into(),
@@ -427,6 +433,8 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
                 state: Some(sampler_pad_state(asset)),
             },
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(2),
                 device_id: id(102),
                 name: "snare-synth".into(),
@@ -488,6 +496,8 @@ fn live_drum_rack_pad_rename_remap_removal_undo_redo_and_snapshot_roundtrip() {
                 gain: 1.0,
                 pads: vec![
                     DrumRackPadSpec {
+                        soloed: false,
+                        color: 0,
                         pad_id: id(1),
                         device_id: id(201),
                         name: "kick".into(),
@@ -500,6 +510,8 @@ fn live_drum_rack_pad_rename_remap_removal_undo_redo_and_snapshot_roundtrip() {
                         state: Some(sampler_pad_state(asset)),
                     },
                     DrumRackPadSpec {
+                        soloed: false,
+                        color: 0,
                         pad_id: id(2),
                         device_id: id(202),
                         name: "snare".into(),
@@ -653,6 +665,8 @@ fn two_pad_multi_output_drum_rack_sampler_main_and_subtractive_aux_oracle_choke_
                 gain: 1.0,
                 pads: vec![
                     DrumRackPadSpec {
+                        soloed: false,
+                        color: 0,
                         pad_id: id(1),
                         device_id: id(301),
                         name: "kick-main".into(),
@@ -665,6 +679,8 @@ fn two_pad_multi_output_drum_rack_sampler_main_and_subtractive_aux_oracle_choke_
                         state: Some(sampler_pad_state(asset)),
                     },
                     DrumRackPadSpec {
+                        soloed: false,
+                        color: 0,
                         pad_id: id(2),
                         device_id: id(302),
                         name: "snare-aux".into(),

@@ -562,6 +562,45 @@ fn make_resource_view<'a>(
 }
 
 #[test]
+fn pad_solo_isolates_a_sound_without_losing_mute_or_color() {
+    let children = child_registry();
+    let def = DrumRackDefinition::new(&children).unwrap();
+    let mut spec = DrumRackSpec::empty_grid(id(1), 36, 2).unwrap();
+    for pad in &mut spec.pads {
+        pad.state = Some(synth_state(1., 0));
+    }
+    let old = spec
+        .encode_state_version(DRUM_RACK_STATE_VERSION_V3)
+        .unwrap();
+    assert_eq!(DrumRackSpec::decode_and_migrate_state(&old).unwrap(), spec);
+    spec.pads[1].soloed = true;
+    spec.pads[1].color = 8;
+    assert!(spec.encode_state_v1().is_err());
+    for (muted, expected) in [(false, 0.6), (true, 0.)] {
+        spec.pads[1].muted = muted;
+        let encoded = spec.encode_state().unwrap();
+        assert_eq!(DrumRackSpec::decode_state(&encoded).unwrap(), spec);
+        let prepared = def
+            .prepare_instrument(&encoded, &context(&EMPTY_DEVICE_RESOURCES))
+            .unwrap();
+        let mut rt = prepared
+            .prepare_mutable_runtime()
+            .unwrap()
+            .unwrap()
+            .create_runtime();
+        let events = [36u8, 37].map(|pitch| NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: u64::from(pitch),
+            pitch,
+            velocity: 127,
+        });
+        let mut frames = [[0.0; 2]; 4];
+        rt.process_block(&events, &mut frames, &EMPTY_DEVICE_RESOURCES);
+        assert!((frames[0][0] - expected).abs() < 1e-6);
+    }
+}
+
+#[test]
 fn two_pad_routing_play_note_velocity_same_pitch_overlap_and_unmapped_notes() {
     let children = child_registry();
     let rack_def = DrumRackDefinition::new(&children).unwrap();
@@ -571,6 +610,8 @@ fn two_pad_routing_play_note_velocity_same_pitch_overlap_and_unmapped_notes() {
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(1),
                 device_id: id(101),
                 name: "kick".into(),
@@ -583,6 +624,8 @@ fn two_pad_routing_play_note_velocity_same_pitch_overlap_and_unmapped_notes() {
                 state: Some(synth_state(0.5, 0)),
             },
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(2),
                 device_id: id(102),
                 name: "snare".into(),
@@ -595,6 +638,8 @@ fn two_pad_routing_play_note_velocity_same_pitch_overlap_and_unmapped_notes() {
                 state: Some(synth_state(1.0, 0)),
             },
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(3),
                 device_id: id(103),
                 name: "muted-hat".into(),
@@ -607,6 +652,8 @@ fn two_pad_routing_play_note_velocity_same_pitch_overlap_and_unmapped_notes() {
                 state: Some(synth_state(1.0, 0)),
             },
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(4),
                 device_id: id(104),
                 name: "empty-pad".into(),
@@ -722,6 +769,8 @@ fn choke_group_cuts_other_pad_at_exact_frame_without_orphaned_note_off() {
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(1),
                 device_id: id(101),
                 name: "open-hat".into(),
@@ -734,6 +783,8 @@ fn choke_group_cuts_other_pad_at_exact_frame_without_orphaned_note_off() {
                 state: Some(synth_state(0.5, 0)),
             },
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(2),
                 device_id: id(102),
                 name: "closed-hat".into(),
@@ -746,6 +797,8 @@ fn choke_group_cuts_other_pad_at_exact_frame_without_orphaned_note_off() {
                 state: Some(synth_state(0.25, 0)),
             },
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(3),
                 device_id: id(103),
                 name: "kick".into(),
@@ -821,6 +874,8 @@ fn two_sample_backed_pads_remap_distinct_assets_and_refuse_missing_asset() {
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(1),
                 device_id: id(201),
                 name: "sample-a".into(),
@@ -833,6 +888,8 @@ fn two_sample_backed_pads_remap_distinct_assets_and_refuse_missing_asset() {
                 state: Some(sample_pad_state(1001)),
             },
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(2),
                 device_id: id(202),
                 name: "sample-b".into(),
@@ -907,6 +964,8 @@ fn live_pad_rename_remap_and_idle_removal_retarget_without_stuck_notes() {
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(1),
                 device_id: id(301),
                 name: "kick".into(),
@@ -919,6 +978,8 @@ fn live_pad_rename_remap_and_idle_removal_retarget_without_stuck_notes() {
                 state: Some(synth_state(0.5, 0)),
             },
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(2),
                 device_id: id(302),
                 name: "snare".into(),
@@ -1019,6 +1080,8 @@ fn pdc_alignment_validation_and_malformed_state_refusals() {
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(1),
                 device_id: id(401),
                 name: "dry".into(),
@@ -1031,6 +1094,8 @@ fn pdc_alignment_validation_and_malformed_state_refusals() {
                 state: Some(synth_state(0.5, 0)),
             },
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(2),
                 device_id: id(402),
                 name: "delayed".into(),
@@ -1161,6 +1226,8 @@ fn two_pad_multi_output_routing_pdc_choke_isolation_and_stop_quiescence() {
         rack_id: id(50),
         gain: 1.0,
         pads: vec![DrumRackPadSpec {
+            soloed: false,
+            color: 0,
             pad_id: id(1),
             device_id: id(501),
             name: "kick".into(),
@@ -1196,6 +1263,8 @@ fn two_pad_multi_output_routing_pdc_choke_isolation_and_stop_quiescence() {
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(1),
                 device_id: id(511),
                 name: "open-hat".into(),
@@ -1208,6 +1277,8 @@ fn two_pad_multi_output_routing_pdc_choke_isolation_and_stop_quiescence() {
                 state: Some(synth_state(0.6, 0)),
             },
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(2),
                 device_id: id(512),
                 name: "closed-hat".into(),
@@ -1220,6 +1291,8 @@ fn two_pad_multi_output_routing_pdc_choke_isolation_and_stop_quiescence() {
                 state: Some(synth_state(0.4, 6)),
             },
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(3),
                 device_id: id(513),
                 name: "muted-aux".into(),
@@ -1232,6 +1305,8 @@ fn two_pad_multi_output_routing_pdc_choke_isolation_and_stop_quiescence() {
                 state: Some(synth_state(0.9, 0)),
             },
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(4),
                 device_id: id(514),
                 name: "empty-aux".into(),
@@ -1442,6 +1517,8 @@ fn multi_output_route_removal_failed_stale_publication_history_and_v1_to_v2_migr
         rack_id: id(60),
         gain: 0.8,
         pads: vec![DrumRackPadSpec {
+            soloed: false,
+            color: 0,
             pad_id: id(1),
             device_id: id(601),
             name: "legacy-kick".into(),
@@ -1497,6 +1574,8 @@ fn multi_output_route_removal_failed_stale_publication_history_and_v1_to_v2_migr
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(1),
                 device_id: id(611),
                 name: "kick".into(),
@@ -1509,6 +1588,8 @@ fn multi_output_route_removal_failed_stale_publication_history_and_v1_to_v2_migr
                 state: Some(synth_state(0.5, 0)),
             },
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(2),
                 device_id: id(612),
                 name: "snare".into(),
@@ -1651,6 +1732,8 @@ fn drum_rack_scratch_dirty_len_prevents_stale_tail_leak_and_choke_preflight_over
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(1),
                 device_id: id(771),
                 name: "kick".into(),
@@ -1663,6 +1746,8 @@ fn drum_rack_scratch_dirty_len_prevents_stale_tail_leak_and_choke_preflight_over
                 state: Some(synth_state(0.5, 0)),
             },
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(2),
                 device_id: id(772),
                 name: "hat".into(),
@@ -1922,6 +2007,8 @@ fn drum_rack_evicts_released_entries_without_occurrence_ids_and_guards_quiescent
         rack_id: id(88),
         gain: 1.0,
         pads: vec![DrumRackPadSpec {
+            soloed: false,
+            color: 0,
             pad_id: id(1),
             device_id: id(881),
             name: "pad".into(),
@@ -1971,6 +2058,8 @@ fn drum_rack_evicts_released_entries_without_occurrence_ids_and_guards_quiescent
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(1),
                 device_id: id(891),
                 name: "quiet_writer".into(),
@@ -1983,6 +2072,8 @@ fn drum_rack_evicts_released_entries_without_occurrence_ids_and_guards_quiescent
                 state: Some(opaque_state(true)),
             },
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(2),
                 device_id: id(892),
                 name: "clean_pad".into(),
@@ -2086,7 +2177,9 @@ fn large_drum_rack_roundtrips_children_and_bindings() {
 #[test]
 fn full_grid_migrates_v2_and_refuses_excess_slots_in_old_states() {
     let old = DrumRackSpec::empty_grid(id(1), 36, 16).unwrap();
-    let data = old.encode_state().unwrap();
+    let data = old
+        .encode_state_version(DRUM_RACK_STATE_VERSION_V2)
+        .unwrap();
     // v2 carries the same output field and fixed-width count as v3.
     let historic = NativeDeviceState::new(DRUM_RACK_TYPE_ID, 2, data.payload().to_vec()).unwrap();
     assert_eq!(

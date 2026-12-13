@@ -39,7 +39,9 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = FULL_DRUM_GRID_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = DRUM_PAD_FLAGS_SCHEMA_VERSION;
+/// Drum rack v4 retains solo and colour. v1-v3 have no flags.
+pub const DRUM_PAD_FLAGS_SCHEMA_VERSION: u32 = 153;
 /// Drum rack v3 admits all MIDI notes. Existing v1 and v2 racks retain
 /// their original slot identities until an explicit edit.
 pub const FULL_DRUM_GRID_SCHEMA_VERSION: u32 = 152;

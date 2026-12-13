@@ -794,6 +794,8 @@ scroll the 4×4 grid vertically or choose a bank from the overview to reach all 
 
 click a pad to select and audition it. choose a built-in instrument, use **copy from…** to take an independent copy from another track, or drag a sample onto a pad. change the play note beside **mute** to tune the triggered note independently of the incoming midi key.
 
+drag a sound to move it. drop it on another sound to swap them. option-drag to an empty pad to make an independent copy. shift-click loaded pads to build a selection for **mute**, **solo** or **colour**. click a single pad to clear the group. use **name** to rename the selected sound. the small waveform uses the sample’s original peak overview when available.
+
 the selected pad’s level, choke group and output sit above its instrument parameters. use **−** and **+** to adjust values, hold shift for fine adjustments and click a numeric value to reset it. click a switch to toggle it. scroll the parameter list for more controls.
 
 for open and closed hats, click **choke** on both pads until they show the same number. shift-click steps backwards. playing one sends a note-off to the other. choose **aux** only when the rack’s auxiliary output is routed. **main** restores the normal output.

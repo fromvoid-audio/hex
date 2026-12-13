@@ -304,6 +304,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         "older schema cannot save newer native device states",
         crate::schema::sampler_crossfade::contains_newer_states,
     ),
+    SchemaFeature::manifest(
+        "drum_pad_flags",
+        crate::DRUM_PAD_FLAGS_SCHEMA_VERSION,
+        "older schema cannot save drum pad flags",
+        crate::decode::validation::contains_drum_pad_flags,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 153 cannot carry drum rack v4",
+        },
+    ),
     SchemaFeature::post_112(
         "event_warp_sources",
         crate::EVENT_WARP_SOURCE_SCHEMA_VERSION,
