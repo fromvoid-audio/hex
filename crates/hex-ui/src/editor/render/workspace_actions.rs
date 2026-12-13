@@ -557,6 +557,7 @@ impl EditorView {
             && !device_drag_stopped
             && !pan_canceled
             && !merge_hold_canceled
+            && !self.exit_comparison()
             && !self.exit_transition()
         {
             self.stop_from_escape();

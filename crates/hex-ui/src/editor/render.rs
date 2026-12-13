@@ -282,6 +282,7 @@ impl Render for EditorView {
             .child(workspace)
             .child(self.status_bar(window, cx))
             .children(self.transition_control(cx))
+            .children(self.comparison_control(cx))
             .children(self.import_progress_panel(cx))
             .children(self.return_send_menu_overlay(window, cx))
             .children(self.track_io_menu_overlay(window, cx))

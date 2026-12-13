@@ -329,6 +329,7 @@ impl EditorView {
         });
         actual_playing
             || self.transition.is_some()
+            || self.matched.as_ref().is_some_and(|c| c.busy())
             || self
                 .timeline_caches
                 .waveform_geometry_cache

@@ -786,6 +786,7 @@ impl EditorView {
             pending_requests: VecDeque::new(),
             worker_requests_pending: 0,
             transition: None,
+            matched: None,
             project_search: None,
             viewport: None,
             status,
