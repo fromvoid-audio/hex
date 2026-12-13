@@ -24,6 +24,13 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     return Err(SessionError::Invalid("sampler load target changed"));
                 }
                 validate_sampler_load_target(ctx.worker.doc.session.project(), &target)?;
+                if matches!(target, SamplerLoadTarget::Slices { .. })
+                    && !ctx.worker.io.events.resident_publication_enabled()
+                {
+                    return Err(SessionError::Invalid(
+                        "slicing requires resident sampler playback and history",
+                    ));
+                }
                 // The legacy export-only sidecar can bind a top-level sampler only.
                 // Rack assets require the ordinary staged device-resource graph.
                 if matches!(
@@ -65,6 +72,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 });
                 let frames = decoded.audio().frames().len();
                 let destination = match target {
+                    SamplerLoadTarget::Slices { clip } => {
+                        super::slice::destination(&ctx.worker.doc.session, clip, &decoded, &cancel)?
+                    }
                     SamplerLoadTarget::Track {
                         slot:
                             SamplerLoadSlot::DrumPad {

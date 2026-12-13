@@ -11,6 +11,8 @@ pub struct SamplerLoadCompletion {
 /// A captured existing instrument slot or an ordered insertion in the project.
 #[derive(Clone, Debug)]
 pub enum SamplerLoadTarget {
+    /// Bind an original matching a plain arrangement clip and generate its pattern.
+    Slices { clip: hex_project::ClipId },
     Track {
         track: hex_project::TrackId,
         slot: SamplerLoadSlot,
@@ -25,7 +27,7 @@ impl SamplerLoadTarget {
     pub fn track(&self) -> Option<hex_project::TrackId> {
         match self {
             Self::Track { track, .. } => Some(*track),
-            Self::NewTrack { .. } => None,
+            Self::NewTrack { .. } | Self::Slices { .. } => None,
         }
     }
 }
@@ -52,6 +54,21 @@ pub(in crate::service) fn validate_sampler_load_target(
     target: &SamplerLoadTarget,
 ) -> Result<(), SessionError> {
     let (track, slot) = match target {
+        SamplerLoadTarget::Slices { clip } => {
+            let source = project
+                .clip(*clip)
+                .ok_or(SessionError::Invalid("source clip changed"))?;
+            if source.audio_edit().is_some()
+                || source.looping()
+                || source.source_phase() != 0
+                || project.asset_offline(source.asset())
+            {
+                return Err(SessionError::Invalid(
+                    "slicing needs plain online audio · bounce the clip first",
+                ));
+            }
+            return Ok(());
+        }
         SamplerLoadTarget::Track { track, slot } => (*track, slot),
         SamplerLoadTarget::NewTrack { before_track } => {
             return if before_track.is_none_or(|anchor| project.track(anchor).is_some()) {
