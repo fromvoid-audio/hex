@@ -24,6 +24,7 @@ impl EditorView {
             EditorContextAction::Automation(action) => {
                 self.automation_menu_action(action, window, cx)
             }
+            EditorContextAction::Groove(action) => self.groove_action(action, cx),
             EditorContextAction::ClipAlias(target) => {
                 if !self.clip_alias_menu_current(&target) || self.edit_pending() {
                     return;
@@ -540,6 +541,7 @@ impl EditorView {
                                     .any(|track| s.project.track(*track).is_none())
                         })
                 }
+                EditorContextAction::Groove(action) => !action.current(self),
                 EditorContextAction::RemoveClipSilence {
                     generation,
                     revision,
