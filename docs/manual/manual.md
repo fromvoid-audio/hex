@@ -254,6 +254,8 @@ press `tab` (or click the top header switcher) to switch between **arrangement v
 
 the **scope bar** at the top of the arranger and in each clip editor defines a time span called the **scope**. the bar highlights when you hover over it.
 
+in the arrangement audio editor, click `seam` to repeat up to 200 ms on either side of the scope join, with a short pause between listens. move either edge or the whole scope to hear the new join. click `stop` in the same toolbar to finish. this uses the sample preview output and its volume, leaving the transport untouched. it requires a forward resident source at the output rate and replaces any browser preview.
+
 - with the computer midi keyboard off, press `w` in arrangement to frame selected clips, a time selection, or selected scenes and enable looping. press `w` again on identical bounds to toggle looping while keeping the scope in place.
 - press `command+l` or `command+w` to toggle the existing transport loop while keeping its bounds.
 - `space` starts at the time-selection start or edit cursor. starting before the scope plays into it and loops, while starting after its end plays on. moving or resizing the scope during playback follows the same rule.

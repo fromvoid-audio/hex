@@ -151,6 +151,21 @@ pub(super) fn event_controls(
         .flex()
         .items_center()
         .gap(px(2.0))
+        .child(
+            waveform::button(
+                active_theme,
+                if view.seam_active() { "stop" } else { "seam" },
+                "repeat scope end into scope start",
+                ("audio-seam", 0),
+            )
+            .rounded(px(2.))
+            .w(px(42.))
+            .debug_selector(|| "audio-seam".into())
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.audio_detail.focus.focus(window);
+                view.toggle_seam(cx);
+            })),
+        )
         .children(retained_controls)
         .when(has_retained, |row| {
             row.child(clip_chrome::divider(active_theme))
