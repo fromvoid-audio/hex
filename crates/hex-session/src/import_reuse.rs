@@ -167,6 +167,20 @@ impl Session {
         auto_color_group_tracks: bool,
         prepare: impl FnOnce(Preparation<'_>) -> Result<T, SessionError>,
     ) -> Result<(Created, T), SessionError> {
+        self.prepare_existing_media_edit(
+            Command::from(hex_project::ClipCommand::ImportExistingAudio { asset, placement })
+                .with_auto_group_color(auto_color_group_tracks),
+            previous,
+            prepare,
+        )
+    }
+
+    pub(super) fn prepare_existing_media_edit<T>(
+        &mut self,
+        command: Command,
+        previous: Option<&hex_engine::PreparedRevision>,
+        prepare: impl FnOnce(Preparation<'_>) -> Result<T, SessionError>,
+    ) -> Result<(Created, T), SessionError> {
         let media = self.media_bank();
         let sine_table = self.sine_table();
         let legacy = self
@@ -174,27 +188,23 @@ impl Session {
             .values()
             .flat_map(|resident| [&resident.source_audio, &resident.audio])
             .collect::<Vec<_>>();
-        self.editor.execute_prepared(
-            Command::from(hex_project::ClipCommand::ImportExistingAudio { asset, placement })
-                .with_auto_group_color(auto_color_group_tracks),
-            |candidate| {
-                prepare(Preparation {
-                    project: candidate,
-                    media: &media,
-                    native: &self.native_assets,
-                    table: sine_table,
-                    transforms: &self.audio_transforms,
-                    waveforms: &self.audio_clip_waveforms,
-                    legacy: &legacy,
-                    automation_record_tracks: &self.automation_record_tracks,
-                    limits: self.native_reservation,
-                    max_frames: self.max_resident_frames,
-                    shutdown: &self.shutdown,
-                    wake: &self.wake_signal,
-                    previous,
-                })
-            },
-        )
+        self.editor.execute_prepared(command, |candidate| {
+            prepare(Preparation {
+                project: candidate,
+                media: &media,
+                native: &self.native_assets,
+                table: sine_table,
+                transforms: &self.audio_transforms,
+                waveforms: &self.audio_clip_waveforms,
+                legacy: &legacy,
+                automation_record_tracks: &self.automation_record_tracks,
+                limits: self.native_reservation,
+                max_frames: self.max_resident_frames,
+                shutdown: &self.shutdown,
+                wake: &self.wake_signal,
+                previous,
+            })
+        })
     }
 }
 
