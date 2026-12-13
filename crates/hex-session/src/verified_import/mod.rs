@@ -499,7 +499,7 @@ impl Session {
             _ => None,
         };
         let command = verified_import_command(&source, destination, || {
-            self.project().next_default_track_name(0)
+            crate::sample_track_name(self.project(), Some(source.path()))
         })
         .with_auto_group_color(auto_color_group_tracks);
         let commands = vec![command];

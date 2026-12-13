@@ -18,9 +18,9 @@ fn test_reservation() -> SourcePlanReservation {
 }
 
 #[test]
-fn verified_import_names_only_stacked_tracks_after_their_files() {
+fn verified_import_names_single_and_stacked_tracks_after_their_files() {
     let dir = crate::test_temp::TempDir::new("verified-import-name");
-    let a = dir.path().join("alpha.wav");
+    let a = dir.path().join("01_alpha.wav");
     let b = dir.path().join("beta.wav");
     let c = dir.path().join("gamma.wav");
     crate::write_mono_pcm16_wav(&a, 48_000, 16);
@@ -50,7 +50,7 @@ fn verified_import_names_only_stacked_tracks_after_their_files() {
     else {
         panic!("expected verified single import");
     };
-    assert_eq!(session.project().track(t1).unwrap().name(), "track 1");
+    assert_eq!(session.project().track(t1).unwrap().name(), "alpha");
 
     let src_b = session.verify_import(b).unwrap();
     let src_c = session

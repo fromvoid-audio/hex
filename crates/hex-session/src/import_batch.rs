@@ -14,8 +14,6 @@ pub struct AudioImportOptions {
     pub overwrite: bool,
     /// With a new-track destination, concatenate onto the first created track.
     pub sequence_on_new_track: bool,
-    /// One separately submitted member of a multi-file, one-track-per-file drop.
-    pub stacked_part: bool,
     /// First service revision of a progressive drop, scoped to this editor.
     pub history_group: Option<u64>,
     /// Captured linear gain for newly created Arrangement or Console tracks.
@@ -38,7 +36,6 @@ impl Default for AudioImportOptions {
             warp: hex_project::AudioImportWarp::Off,
             overwrite: true,
             sequence_on_new_track: false,
-            stacked_part: false,
             history_group: None,
             new_track_gain: None,
             auto_color_group_tracks: false,
@@ -56,10 +53,10 @@ impl AudioImportOptions {
         path: &std::path::Path,
         count: usize,
     ) -> String {
-        if self.stacked_part || self.new_tracks(count) > 1 {
-            crate::imported_clip_name(path)
-        } else {
+        if self.sequence_on_new_track && count > 1 {
             project.next_default_track_name(0)
+        } else {
+            crate::sample_track_name(project, Some(path))
         }
     }
 
@@ -205,12 +202,12 @@ impl Session {
             .ok_or(SessionError::Invalid("project sample no longer exists"))?
             .path();
         let clip_name = crate::imported_clip_name(path);
-        let console_track_name = crate::console_import_track_name(self.project(), Some(path));
+        let track_name = crate::sample_track_name(self.project(), Some(path));
         let (mut commands, cell) = console::prefix(
             self.project(),
             destination,
             1,
-            &console_track_name,
+            &track_name,
             new_track_gain,
             auto_color_group_tracks,
         )?;
@@ -224,7 +221,7 @@ impl Session {
                 before_track,
                 start,
             } => ExistingAudioPlacement::NewTrack {
-                name: self.project().next_default_track_name(0),
+                name: track_name,
                 before_track,
                 start,
             },
@@ -387,7 +384,7 @@ impl Session {
                 }
             }
         }
-        let track_name = crate::console_import_track_name(
+        let track_name = crate::sample_track_name(
             self.project(),
             prepared.first().map(|member| member.path.as_path()),
         );

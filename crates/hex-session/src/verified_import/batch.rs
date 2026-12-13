@@ -138,10 +138,8 @@ impl Session {
                 ));
             }
         }
-        let track_name = crate::console_import_track_name(
-            self.project(),
-            sources.first().map(|source| source.path()),
-        );
+        let track_name =
+            crate::sample_track_name(self.project(), sources.first().map(|source| source.path()));
         let (mut commands, console_cell) = crate::import_batch::console::prefix(
             self.project(),
             destination,
