@@ -207,6 +207,7 @@ fn check_verified_group_entry(scenario: EntryScenario) {
             (Request::Redo, after, "Redo"),
         ] {
             let pending = h.run(request);
+            assert!(pending.history_feedback.is_none());
             assert!(!pending.request_complete, "{label} completed before audio");
             assert_eq!(
                 pending.status.as_deref(),
@@ -221,6 +222,12 @@ fn check_verified_group_entry(scenario: EntryScenario) {
             assert!(committed.error.is_none(), "{:?}", committed.error);
             assert!(committed.request_complete);
             assert_eq!(committed.status.as_deref(), Some("history committed"));
+            assert!(
+                committed
+                    .history_feedback
+                    .as_deref()
+                    .is_some_and(|text| text.starts_with(&label.to_lowercase()))
+            );
             assert_eq!(committed.state.project, expected);
             assert_eq!(committed.state.revision, current.state.revision + 1);
             let receipt = committed.device_insert_complete.as_ref().unwrap();

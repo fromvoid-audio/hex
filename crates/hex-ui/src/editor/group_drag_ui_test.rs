@@ -280,12 +280,26 @@ fn dragging_nonprimary_selected_header_moves_all_three_clips_with_gaps_and_one_u
     visual.simulate_keystrokes("cmd-z");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.history_feedback.as_ref().map(|(text, _)| text.as_str()),
+            Some("undo · move 3 clips")
+        );
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before)
     });
     visual.simulate_keystrokes("cmd-shift-z");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.history_feedback.as_ref().map(|(text, _)| text.as_str()),
+            Some("redo · move 3 clips")
+        );
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), after)
+    });
+    editor.update(&mut visual, |view, cx| {
+        let (_, shown) = view.history_feedback.as_mut().unwrap();
+        *shown -= std::time::Duration::from_secs(3);
+        assert!(view.tick(cx));
+        assert!(view.history_feedback.is_none());
     });
 }
 

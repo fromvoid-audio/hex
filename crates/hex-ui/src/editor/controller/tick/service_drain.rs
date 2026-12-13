@@ -50,6 +50,7 @@ impl EditorView {
             && !event.open_complete
             && event.playback.is_none()
             && event.status.is_none()
+            && event.history_feedback.is_none()
             && event.error.is_none()
             && event.resident_edit_source_unavailable.is_none()
             && event.audio_batch_failure.is_none()

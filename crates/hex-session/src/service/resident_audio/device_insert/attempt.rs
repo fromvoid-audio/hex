@@ -150,6 +150,15 @@ pub(in crate::service) struct Pending {
     pub(in crate::service) publish_created: bool,
 }
 
+impl Pending {
+    pub(in crate::service) fn history_direction(&self) -> Option<bool> {
+        match &self.edit {
+            StagedChange::History(edge) => Some(edge.is_redo()),
+            StagedChange::Command(_) => None,
+        }
+    }
+}
+
 pub(super) enum StagedChange {
     Command(hex_project::StagedProjectEdit),
     History(hex_project::StagedProjectHistory),

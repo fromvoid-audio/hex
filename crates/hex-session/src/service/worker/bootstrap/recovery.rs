@@ -40,6 +40,7 @@ impl WorkerLoop {
             playback: None,
             status,
             error,
+            history_feedback: None,
             resident_edit_source_unavailable: None,
             recovery_failure: core.doc.recovery_tracker.failure(),
             audio_batch_failure: None,

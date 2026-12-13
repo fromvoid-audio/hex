@@ -167,12 +167,20 @@ impl EditorView {
             let device_message = (self.audio_detail.clip_view_open && self.device_panel.active)
                 .then_some(self.device_panel.message.as_deref())
                 .flatten();
-            let status = plugin_status.or(device_message).unwrap_or(&self.status);
-            let status_color = if plugin_status.is_none() && device_message.is_some() {
-                theme::PaletteRole::Primary
-            } else {
-                theme::PaletteRole::Muted
-            };
+            let history = self
+                .history_feedback
+                .as_ref()
+                .map(|(message, _)| message.as_str());
+            let status = plugin_status
+                .or(history)
+                .or(device_message)
+                .unwrap_or(&self.status);
+            let status_color =
+                if plugin_status.is_none() && (history.is_some() || device_message.is_some()) {
+                    theme::PaletteRole::Primary
+                } else {
+                    theme::PaletteRole::Muted
+                };
             let feedback_paint = self
                 .device_panel
                 .pending_plugin_effect

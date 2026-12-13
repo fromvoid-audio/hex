@@ -3,6 +3,11 @@
 use super::*;
 
 pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
+    let history_direction = match &request {
+        Request::Undo => Some(false),
+        Request::Redo => Some(true),
+        _ => None,
+    };
     match request {
         Request::ContinueRecovery => {}
 
@@ -79,6 +84,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                         ctx.outcome.canonical.project_replaced = true;
                         ctx.outcome.canonical.replacement_revision = Some(prepared.prepared);
                         ctx.outcome.canonical.replacement_sources = Some(prepared.sources);
+                        ctx.outcome.canonical.committed_redo = history_direction;
                         ctx.outcome.status = Some("project sample rate updated".into());
                     }
                     Ok(None) => {
@@ -242,6 +248,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                 Ok(Some(prepared)) => {
                     ctx.worker.doc.unsaved = true;
                     ctx.outcome.canonical.replacement_revision = Some(prepared);
+                    ctx.outcome.canonical.committed_redo = history_direction;
                     ctx.outcome.status = Some("bounce history committed".into());
                 }
                 Ok(None) => ctx.outcome.status = Some("no history change".into()),
@@ -284,6 +291,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                 Ok(Some(prepared)) => {
                     ctx.worker.doc.unsaved = true;
                     ctx.outcome.canonical.replacement_revision = Some(prepared);
+                    ctx.outcome.canonical.committed_redo = history_direction;
                     ctx.outcome.status = Some("section history committed".into());
                 }
                 Ok(None) => ctx.outcome.status = Some("no history change".into()),
@@ -326,6 +334,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                 Ok(Some(prepared)) => {
                     ctx.worker.doc.unsaved = true;
                     ctx.outcome.canonical.replacement_revision = Some(prepared);
+                    ctx.outcome.canonical.committed_redo = history_direction;
                     ctx.outcome.status = Some("section history committed".into());
                 }
                 Ok(None) => ctx.outcome.status = Some("no history change".into()),
@@ -389,6 +398,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                     ctx.outcome.canonical.replacement_revision =
                         Some(Arc::clone(&snapshot.prepared));
                     ctx.worker.media.resident_snapshot = Some(snapshot);
+                    ctx.outcome.canonical.committed_redo = history_direction;
                     ctx.outcome.status = Some("history committed".into());
                 }
                 Ok(None) if pending_history.is_some() => {
@@ -528,6 +538,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                             }
                             ctx.outcome.playback.tuning_input_publication =
                                 outcome.completed.flatten();
+                            ctx.outcome.canonical.committed_redo = history_direction;
                             ctx.outcome.status = Some(
                                 if redo {
                                     "redo committed"

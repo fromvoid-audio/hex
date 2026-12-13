@@ -15,6 +15,14 @@ impl EditorView {
             .worker_requests_pending
             .saturating_add(self.pending_requests.len());
         let mut visible_change = self.poll_audio_recovery() || logging_changed;
+        if self
+            .history_feedback
+            .as_ref()
+            .is_some_and(|(_, shown)| shown.elapsed() >= std::time::Duration::from_secs(2))
+        {
+            self.history_feedback = None;
+            visible_change = true;
+        }
         visible_change |= self.tick_automation_close(cx);
         visible_change |= self.tick_project_open(cx);
         visible_change |= self.poll_project_open_progress();
