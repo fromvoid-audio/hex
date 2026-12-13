@@ -132,6 +132,7 @@ fn project(count: usize, wav: &Path, audio_only: bool) -> Result<Project, Box<dy
         arrangement_sections: Vec::new(),
         auto_first_section: Default::default(),
         target_gain_db: None,
+        track_sounds: Vec::new(),
         arrangement_locators: Vec::new(),
         main_devices: Vec::new(),
         tuning: Default::default(),

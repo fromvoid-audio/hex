@@ -43,7 +43,7 @@ impl PresetContents {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Envelope {
+pub(crate) struct Envelope {
     format: String,
     schema: u32,
     class: DeviceClass,
@@ -209,7 +209,16 @@ impl TryFrom<Asset> for PortableDeviceAsset {
 }
 
 pub fn encode_unit(unit: &PortableDeviceUnit) -> Result<Vec<u8>, Error> {
-    let envelope = Envelope {
+    let envelope = envelope_for(unit)?;
+    let bytes = serde_json::to_vec(&envelope)?;
+    if bytes.len() > MAX_UNIT_PRESET_BYTES {
+        return Err(Error::Invalid("portable device preset exceeds byte limit"));
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn envelope_for(unit: &PortableDeviceUnit) -> Result<Envelope, Error> {
+    Ok(Envelope {
         format: PRESET_FORMAT.into(),
         schema: if unit.roots().len() > 1 {
             CHAIN_PRESET_SCHEMA
@@ -230,12 +239,7 @@ pub fn encode_unit(unit: &PortableDeviceUnit) -> Result<Vec<u8>, Error> {
             .map(Node::from_model)
             .collect::<Result<_, _>>()?,
         assets: unit.assets().iter().map(Asset::from).collect(),
-    };
-    let bytes = serde_json::to_vec(&envelope)?;
-    if bytes.len() > MAX_UNIT_PRESET_BYTES {
-        return Err(Error::Invalid("portable device preset exceeds byte limit"));
-    }
-    Ok(bytes)
+    })
 }
 
 /// Read both historical state-only presets and current complete units. The
@@ -251,7 +255,13 @@ pub fn decode_contents(bytes: &[u8]) -> Result<PresetContents, Error> {
     if !matches!(header.schema, UNIT_PRESET_SCHEMA | CHAIN_PRESET_SCHEMA) {
         return decode(bytes).map(|state| PresetContents::State(Box::new(state)));
     }
-    let envelope: Envelope = serde_json::from_slice(bytes)?;
+    unit_from(serde_json::from_slice(bytes)?).map(PresetContents::Unit)
+}
+
+pub(crate) fn unit_from(envelope: Envelope) -> Result<PortableDeviceUnit, Error> {
+    if envelope.format != PRESET_FORMAT {
+        return Err(Error::Invalid("invalid device unit format"));
+    }
     let class = |value| match value {
         DeviceClass::MidiProcessor => DeviceUnitClass::MidiProcessor,
         DeviceClass::Instrument => DeviceUnitClass::Instrument,
@@ -267,7 +277,7 @@ pub fn decode_contents(bytes: &[u8]) -> Result<PresetContents, Error> {
         .into_iter()
         .map(PortableDeviceAsset::try_from)
         .collect::<Result<_, _>>()?;
-    match (header.schema, envelope.following) {
+    match (envelope.schema, envelope.following) {
         (UNIT_PRESET_SCHEMA, None) => PortableDeviceUnit::new(class(envelope.class), nodes, assets),
         (CHAIN_PRESET_SCHEMA, Some(following)) => {
             let roots = std::iter::once(envelope.class)
@@ -278,7 +288,6 @@ pub fn decode_contents(bytes: &[u8]) -> Result<PresetContents, Error> {
         }
         _ => return Err(Error::Invalid("preset root list does not match schema")),
     }
-    .map(PresetContents::Unit)
     .map_err(|error| Error::Invalid(error.0))
 }
 

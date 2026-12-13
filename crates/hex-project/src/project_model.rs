@@ -23,6 +23,7 @@ pub fn validate_target_gain_db(target_db: f32) -> Result<f32, Invalid> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Project {
+    pub(crate) track_sounds: Arc<Vec<crate::TrackSound>>,
     pub(crate) aliases: Arc<clip_alias::ClipAliases>,
     pub(crate) native_sources: CowContent<Vec<NativeSource>>,
     pub(crate) arrangement_sections: CowContent<Vec<ArrangementSection>>,
@@ -73,6 +74,7 @@ impl Project {
             native_sources: CowContent::default(),
             arrangement_sections: Default::default(),
             auto_first_section: AutoFirstSection::Manual,
+            track_sounds: Default::default(),
             arrangement_locators: Default::default(),
             mark_types: Default::default(),
             tuning: hex_tuning::ProjectTuning::default(),
@@ -114,6 +116,7 @@ impl Project {
             native_sources,
             arrangement_sections,
             auto_first_section,
+            track_sounds,
             arrangement_locators,
             mark_types,
             tuning: _,
@@ -145,6 +148,7 @@ impl Project {
             && native_sources == &other.native_sources
             && arrangement_sections == &other.arrangement_sections
             && auto_first_section == &other.auto_first_section
+            && track_sounds == &other.track_sounds
             && arrangement_locators == &other.arrangement_locators
             && mark_types == &other.mark_types
             && routing == &other.routing

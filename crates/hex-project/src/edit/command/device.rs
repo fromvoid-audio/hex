@@ -5,6 +5,11 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub enum DeviceCommand {
+    CaptureTrackSound {
+        track: TrackId,
+        slot: crate::DeviceVariant,
+        overwrite: bool,
+    },
     /// Initialize active and A/B state as one edit through existing constructors.
     InitializeDevice(Box<crate::DeviceInitialization>),
     /// Register an independent, currently unassigned native source chain.

@@ -68,6 +68,9 @@ pub(super) fn validate_decoded_schema(
 ) -> Result<(), StorageError> {
     use schema::long_granular::{self, LongWarpSchema};
 
+    if version < TRACK_SOUND_SCHEMA_VERSION && !project.track_sounds().is_empty() {
+        return Err(StorageError::Invalid("track sounds require schema 155"));
+    }
     if version < LOCATOR_REVIEW_SCHEMA_VERSION && contains_locator_review(project) {
         return Err(StorageError::Invalid("locator reviews require schema 154"));
     }

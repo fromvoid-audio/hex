@@ -679,6 +679,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
             present: |project| !project.solo_locked_tracks.is_empty(),
         },
     ),
+    SchemaFeature::manifest(
+        "sound_banks",
+        crate::TRACK_SOUND_SCHEMA_VERSION,
+        "older schema cannot save track sounds",
+        |project| !project.track_sounds().is_empty(),
+        ManifestGate::Dto {
+            refusal: "schemas before 155 cannot carry track sounds",
+            present: |project| !project.track_sounds.is_empty(),
+        },
+    ),
     SchemaFeature::legacy(
         "steps_modulator",
         crate::STEPS_MODULATOR_SCHEMA_VERSION,

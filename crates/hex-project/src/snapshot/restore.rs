@@ -570,6 +570,8 @@ impl Project {
         }
         project.validate_arrangement_occupancy()?;
         project.validate_midi_volumes()?;
+        project.track_sounds = Arc::new(snapshot.track_sounds);
+        project.validate_track_sounds()?;
         Ok(project)
     }
 }

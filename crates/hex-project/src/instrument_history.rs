@@ -69,6 +69,7 @@ impl Project {
             native_sources,
             arrangement_sections,
             auto_first_section,
+            track_sounds,
             arrangement_locators,
             mark_types,
             tuning,
@@ -101,6 +102,7 @@ impl Project {
             || native_sources.len() != target.native_sources.len()
             || arrangement_sections != &target.arrangement_sections
             || auto_first_section != &target.auto_first_section
+            || track_sounds != &target.track_sounds
             || arrangement_locators != &target.arrangement_locators
             || mark_types != &target.mark_types
             || tuning != &target.tuning

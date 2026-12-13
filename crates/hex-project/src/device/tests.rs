@@ -1019,3 +1019,43 @@ fn bypass_preview_preserves_other_track_payloads() {
         );
     }
 }
+
+#[test]
+fn track_sound_banks_retain_identity_bypass_and_restore_on_undo() {
+    use crate::{DeviceCommand as D, DeviceVariant as V};
+    let mut editor = crate::Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let track = track_id(&mut editor, "keys");
+    let device = device_id(&mut editor, track);
+    let capture = |slot| {
+        Command::from(D::CaptureTrackSound {
+            track,
+            slot,
+            overwrite: false,
+        })
+    };
+    editor.execute(capture(V::A)).unwrap();
+    assert!(editor.execute(capture(V::A)).is_err());
+    editor
+        .execute(
+            D::SetDeviceBypass {
+                device,
+                bypassed: true,
+            }
+            .into(),
+        )
+        .unwrap();
+    editor.execute(capture(V::B)).unwrap();
+    let p = editor.project().clone();
+    assert!(!p.track_sound(track, V::A).unwrap().unit.nodes()[1].bypassed);
+    assert!(p.track_sound(track, V::B).unwrap().unit.nodes()[1].bypassed);
+    assert_eq!(Project::from_snapshot(p.snapshot()).unwrap(), p);
+    let mut bad = p.snapshot();
+    bad.track_sounds[0].devices[1] = device.value() + 100;
+    assert!(Project::from_snapshot(bad).is_err());
+    editor
+        .execute(crate::TrackCommand::RemoveTrack(track).into())
+        .unwrap();
+    assert!(editor.project().track_sounds().is_empty());
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &p);
+}

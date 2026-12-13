@@ -818,6 +818,7 @@ impl BounceLock {
                 }
                 None
             }
+            hex_project::DeviceCommand::CaptureTrackSound { track, .. } => Some(*track),
             hex_project::DeviceCommand::ReorderDevices { owner, .. }
             | hex_project::DeviceCommand::InsertDeviceInSection { owner, .. }
             | hex_project::DeviceCommand::ReorderDevicesInSection { owner, .. }

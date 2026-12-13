@@ -184,6 +184,8 @@ pub use device_clipboard::{
     DeviceChainOwner, DeviceChainSection, DeviceClipboard, DeviceSelectionIds,
 };
 mod device_comparison;
+mod sound_bank;
+pub use sound_bank::TrackSound;
 mod device_initialization;
 pub use device_initialization::{
     DeviceInitialization, RegisterUnitOriginal, ReservedUnitOriginal, UnitAssetResolution,
