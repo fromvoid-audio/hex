@@ -36,40 +36,33 @@ pub(in crate::editor) fn render_source(
         device.id(),
         (identity.class, device.state().clone(), Ok(metadata.clone())),
     );
-    let sampler_source = metadata.type_id.as_str() == Ok("hex.instrument.sampler");
+    let type_name = metadata.type_id.as_str();
+    let sampler_source = type_name == Ok("hex.instrument.sampler");
     let body = if sampler_source {
-        if hex_engine::is_empty_sampler_state_on_control(device.state()) {
-            div()
-                .id("source-sampler-empty")
-                .debug_selector(|| "source-sampler-empty".into())
-                .p(px(8.0))
-                .child(theme::text("empty sampler · drop a browser sample here"))
-        } else {
-            let owner = hex_session::service::SamplerParameterOwner::Source(source);
-            div()
-                .id("source-sampler-scroll")
-                .debug_selector(|| "source-sampler-scroll".into())
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .overflow_x_scroll()
-                .overflow_y_hidden()
-                .child(
-                    div()
-                        .w(px(crate::device_composition::SAMPLER_FRAME_WIDTH))
-                        .h(px(DEVICE_PANEL_HEIGHT - DEVICE_PANEL_HEADER_HEIGHT))
-                        .flex_shrink_0()
-                        .child(super::sampler::panel(
-                            view,
-                            owner,
-                            device,
-                            None,
-                            "drop a browser sample here to replace",
-                            cx,
-                        )),
-                )
-        }
-    } else if metadata.type_id.as_str() == Ok("hex.rack.drum") {
+        let owner = hex_session::service::SamplerParameterOwner::Source(source);
+        div()
+            .id("source-sampler-scroll")
+            .debug_selector(|| "source-sampler-scroll".into())
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_x_scroll()
+            .overflow_y_hidden()
+            .child(
+                div()
+                    .w(px(crate::device_composition::SAMPLER_FRAME_WIDTH))
+                    .h(px(DEVICE_PANEL_HEIGHT - DEVICE_PANEL_HEADER_HEIGHT))
+                    .flex_shrink_0()
+                    .child(super::sampler::panel(
+                        view,
+                        owner,
+                        device,
+                        None,
+                        "drop a browser sample here to replace",
+                        cx,
+                    )),
+            )
+    } else if type_name == Ok("hex.rack.drum") {
         div()
             .id("source-drum-scroll")
             .flex_1()
@@ -77,7 +70,7 @@ pub(in crate::editor) fn render_source(
             .w_full()
             .overflow_x_scroll()
             .child(drum_panel::render_body(view, cx, device, &metadata, None))
-    } else if metadata.type_id.as_str() == Ok("hex.instrument.operator") {
+    } else if type_name == Ok("hex.instrument.operator") {
         let body = operator_panel::render_body(view, cx, device.id(), &metadata);
         let width = operator_panel::frame_width(
             view.device_panel

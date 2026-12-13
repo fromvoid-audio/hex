@@ -4604,7 +4604,11 @@ fn unassigned_empty_sampler_load_cancellation_keeps_source_custody(cx: &mut Test
     visual.simulate_resize(size(px(1200.0), px(700.0)));
     visual.run_until_parked();
     open_unassigned_source(&mut visual, &editor, "empty sampler · 0 midi");
-    assert!(visual.debug_bounds("source-sampler-empty").is_some());
+    let empty = visual.debug_bounds("source-sampler-empty").unwrap();
+    let controls = visual.debug_bounds("sampler-controls").unwrap();
+    assert!(empty.bottom() <= controls.top() && empty.size.width == controls.size.width);
+    assert!(empty.size.height >= px(96.));
+    assert!(visual.debug_bounds("sampler-node-a").is_none());
     editor.read_with(&visual, |view, _| {
         assert_eq!(
             view.device_panel.owner,

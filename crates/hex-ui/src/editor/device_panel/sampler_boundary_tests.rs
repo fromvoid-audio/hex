@@ -631,3 +631,66 @@ fn unrelated_pending_edit_keeps_sampler_paint_and_blocks_new_controls(cx: &mut T
 
 #[path = "sampler_boundary_capture_tests.rs"]
 mod capture_tests;
+
+#[gpui::test]
+fn envelope_nodes_preview_cancel_and_transfer_one_parameter_to_the_receipt(
+    cx: &mut TestAppContext,
+) {
+    use SamplerParameter::{AttackMs, DecayMs, ReleaseMs, SustainPercent};
+    for (selector, parameter, dx, dy) in [
+        ("sampler-node-a", AttackMs, 45., 0.),
+        ("sampler-node-d", DecayMs, 45., 0.),
+        ("sampler-node-s", SustainPercent, 0., 18.),
+        ("sampler-node-r", ReleaseMs, -45., 0.),
+    ] {
+        let mut app = cx.new_app();
+        app.update(crate::editor::bind_editor_keys);
+        let (mut visual, editor) = classic(&mut app);
+        visual.simulate_resize(gpui::size(px(1600.), px(700.)));
+        visual.run_until_parked();
+        let down = visual.debug_bounds(selector).unwrap().center();
+        let moved = down + point(px(dx), px(dy));
+        for cancel in [true, false] {
+            visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_move(moved, MouseButton::Left, Modifiers::default());
+            visual.run_until_parked();
+            let preview = visual.debug_bounds(selector).unwrap().center();
+            assert!(
+                (preview.x - moved.x).abs() <= px(1.) && (preview.y - moved.y).abs() <= px(1.),
+                "{selector}: {down:?} -> {preview:?}, wanted {moved:?}"
+            );
+            let value = editor.read_with(&visual, |view, cx| {
+                assert!(!view.sampler_parameter_pending());
+                crate::editor::sampler_parameter::tests::rendered_control_value(view, parameter, cx)
+                    .unwrap()
+            });
+            if cancel {
+                visual.simulate_keystrokes("escape");
+                visual.run_until_parked();
+            }
+            visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+            visual.run_until_parked();
+            if cancel {
+                assert_eq!(visual.debug_bounds(selector).unwrap().center(), down);
+                editor.read_with(&visual, |view, _| {
+                    assert!(!view.sampler_parameter_pending())
+                });
+                continue;
+            }
+            let request = submitted_request(&editor, &mut visual);
+            assert_eq!(request.parameter, parameter);
+            assert!((request.value - value).abs() < 0.001);
+            for _ in 0..2 {
+                editor.update(&mut visual, |_, cx| cx.notify());
+                visual.run_until_parked();
+                assert_eq!(visual.debug_bounds(selector).unwrap().center(), preview);
+            }
+            editor.update(&mut visual, |view, cx| {
+                view.receive(terminal(view, &request, false));
+                cx.notify();
+            });
+            visual.run_until_parked();
+            assert_eq!(visual.debug_bounds(selector).unwrap().center(), down);
+        }
+    }
+}
