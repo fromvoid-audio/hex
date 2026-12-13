@@ -215,6 +215,36 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Div {
         let active_theme = theme::ActiveTheme::get(cx);
+        let replacing = self.browser.replacement.is_some();
+        let replace = self.replacement_target().map(|_| {
+            self.audition_control(
+                "browser-replace-sample",
+                "r",
+                "replace clip sample · enter to apply · escape to cancel",
+                replacing,
+                Self::toggle_replacement,
+                cx,
+            )
+        });
+        let row = div()
+            .h(px(AUDITION_ROW_HEIGHT))
+            .w_full()
+            .min_w_0()
+            .flex_shrink_0()
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .gap(px(2.0))
+            .debug_selector(|| "browser-audition-row".to_owned())
+            .children(replace);
+        if replacing {
+            return row.child(
+                div()
+                    .text_xs()
+                    .whitespace_nowrap()
+                    .child(theme::text("replace · enter / esc")),
+            );
+        }
         let entry = self.browser_audition_entry(cx);
         let fallback = entry.as_ref().map_or_else(
             || self.browser_selected_label(cx),
@@ -429,17 +459,7 @@ impl EditorView {
             .absolute()
             .inset_0(),
         );
-        div()
-            .h(px(AUDITION_ROW_HEIGHT))
-            .w_full()
-            .min_w_0()
-            .flex_shrink_0()
-            .overflow_hidden()
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .debug_selector(|| "browser-audition-row".to_owned())
-            .child(audition)
+        row.child(audition)
             .child(control)
             .child(waveform)
             .children(volume)

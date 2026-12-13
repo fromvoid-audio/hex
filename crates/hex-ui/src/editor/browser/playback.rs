@@ -215,6 +215,10 @@ impl EditorView {
         fraction: f64,
         cx: &mut Context<Self>,
     ) {
+        // A keyboard preview must not layer a dry audition over the track.
+        if self.browser.replacement.is_some() {
+            return;
+        }
         if self.browser.section != BrowserSection::ProjectSamples {
             return;
         }

@@ -1906,3 +1906,74 @@ fn queued_file_and_project_sample_keep_each_enter_taps_warp_setting(cx: &mut Tes
         assert_eq!(state.revision, revision + 4);
     });
 }
+
+#[gpui::test]
+fn project_sample_replacement_cancels_then_commits_one_edit(cx: &mut TestAppContext) {
+    let (handle, editor, _directory, first) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1400.0), px(900.0)));
+    let second = first.with_file_name("second.wav");
+    std::fs::copy(&first, &second).unwrap();
+    let track = select_sample(&editor, visual);
+    for (offset, path) in [(0, first), (5000, second)] {
+        editor.update(visual, |view, cx| {
+            view.audio_pub.offline_cursor = offset;
+            view.insert_browser_audio(path, cx);
+        });
+        receive_worker(&editor, visual, false);
+    }
+    let (original, other, revision) = editor.update(visual, |view, cx| {
+        let state = view.state.as_ref().unwrap();
+        let clips = state.project.track(track).unwrap().clips();
+        assert_eq!(clips.len(), 2);
+        let pair = (clips[0].clone(), clips[1].clone(), state.revision);
+        view.selected_clip = Some(pair.0.id());
+        view.select_browser_source(BrowserSection::ProjectSamples, cx);
+        cx.notify();
+        pair
+    });
+    let click = |visual: &mut VisualTestContext, id: &'static str| {
+        visual.run_until_parked();
+        let row = visual.debug_bounds(id).unwrap();
+        visual.simulate_click(row.center(), Modifiers::default());
+    };
+    click(visual, "browser-replace-sample");
+    click(visual, "browser-project-sample-0");
+    visual.simulate_keystrokes("down");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("browser-audition-transport").is_none());
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            let generation = view.browser.playback_generation;
+            view.browser_preview_selected(window, cx);
+            assert_eq!(view.browser.playback_generation, generation);
+        });
+    });
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("browser-audition-transport").is_some());
+    editor.read_with(visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().revision, revision);
+    });
+    click(visual, "browser-replace-sample");
+    click(visual, "browser-project-sample-1");
+    visual.simulate_keystrokes("enter");
+    receive_worker(&editor, visual, false);
+    editor.update(visual, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        assert_eq!(state.revision, revision + 1, "{:?}", view.error);
+        assert_eq!(
+            state.project.clip(original.id()).unwrap().asset(),
+            other.asset()
+        );
+        assert_eq!(state.project.clip(other.id()), Some(&other));
+        assert!(view.enqueue(Request::Undo));
+    });
+    receive_worker(&editor, visual, false);
+    editor.read_with(visual, |view, _| {
+        assert_eq!(
+            view.state.as_ref().unwrap().project.clip(original.id()),
+            Some(&original)
+        );
+    });
+}

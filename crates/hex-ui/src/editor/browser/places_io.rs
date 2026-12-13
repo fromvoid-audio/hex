@@ -305,6 +305,7 @@ impl EditorView {
     }
 
     pub(super) fn reset_browser_results(&mut self) {
+        self.cancel_replacement();
         self.browser.pending_selection = None;
         if self.browser.playback_output.is_some() {
             self.cancel_browser_sample_playback();
