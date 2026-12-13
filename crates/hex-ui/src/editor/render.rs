@@ -136,6 +136,8 @@ impl Render for EditorView {
         });
         let key_context = if self.update_preparing() {
             "hex_update_preparing"
+        } else if self.variation.is_some() {
+            "hex_variations"
         } else if self.project_search.is_some() {
             "hex_project_search hex_text_editing"
         } else if self.settings.silence_removal.preview.is_some() {
@@ -320,6 +322,7 @@ impl Render for EditorView {
             .children(super::device_panel::source_name_overlay(self, cx))
             .children(self.project_search_overlay(cx))
             .children(self.silence_preview_overlay(window, cx))
+            .children(self.variation_overlay(window, cx))
             .children(self.device_insert_confirmation_overlay(window, cx))
             .when_some(update_preparing_focus, |root, update_focus| {
                 root.child(

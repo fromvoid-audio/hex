@@ -187,10 +187,14 @@ fn clip_right_click_toggles_flavor_without_track_insertion(cx: &mut TestAppConte
                     .collect::<Vec<_>>(),
                 ["copy groove"]
             );
+            assert!(menu.items.iter().any(
+                |item| matches!(item.action,EditorContextAction::Variations{clip:id,..} if id==clip)
+            ));
             assert!(menu.items.iter().all(|item| matches!(
                 &item.action,
                 EditorContextAction::ClipFlavor { .. }
                     | EditorContextAction::Groove(_)
+                    | EditorContextAction::Variations { .. }
                     | EditorContextAction::ClipAlias(_)
                     | EditorContextAction::AdaptiveGrid { .. }
                     | EditorContextAction::WaveformDecibels { .. }

@@ -64,6 +64,11 @@ pub(super) enum EditorContextAction {
     Tags(super::track_tags::Action),
     Automation(super::device_automation::Action),
     Groove(super::midi::groove::Action),
+    Variations {
+        generation: u64,
+        revision: u64,
+        clip: hex_project::ClipId,
+    },
     SliceSampler {
         generation: u64,
         revision: u64,

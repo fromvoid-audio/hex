@@ -787,6 +787,7 @@ impl EditorView {
             worker_requests_pending: 0,
             transition: None,
             matched: None,
+            variation: None,
             project_search: None,
             viewport: None,
             status,
