@@ -588,6 +588,7 @@ impl EditorView {
                     cx.notify();
                 }
                 view.interaction.time_selection_key_held = false;
+                view.interaction.gain_brush = Default::default();
                 view.timeline_nav.section_loop_key = Default::default();
                 if view.timeline_nav.locators.clear_review_key() {
                     cx.notify();

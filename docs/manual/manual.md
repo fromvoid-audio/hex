@@ -389,6 +389,9 @@ the arrangement view displays hybrid tracks vertically and musical time horizont
 drag inside an arrangement clip to select the same time in its audio editor or piano roll. the clip editor follows the drag and zooms to the range on release. if a loop wraps across two separate source ranges, the editor shows the whole source without selecting the gap.
 
 - **momentary time-selection tool (`2`)**: hold `2` anywhere over arrange clips, audio events, piano-roll notes, or velocity bars (even with draw mode on) to force an i-beam time selection; release `2` to return to normal editing.
+- **paint gain or velocity.** in arrangement, hold `3` and drag a straight ramp or hold `4` and draw freehand. start just before the first snare hit and finish past the last one. drag up for louder hits. the brush stays on the starting track and crosses clip boundaries. release the mouse to apply, press `escape` during the drag to cancel, or use `command+z` to undo the whole stroke.
+  - audio uses source gain, from silence at the bottom through unity at the center to +6 db at the top. refine the points in **automation**. the clip’s overall gain stays separate.
+  - midi changes the velocity of notes that start under the stroke, from 1 to 127. loops share their source, so edits repeat. paint one linked instance at a time. consolidate event or directed audio first.
 - **power-of-two indicator**: a dark dot follows a time selection's dragged corner whenever its musical length is a power of two (such as 2 or 4 beats).
 - **paste while playing.** copy clips or a time range with `command+c`. tap [plain `v`](#play-the-clipboard-with-v) to place each copy as the playhead moves.
 - **paste into a destination.** press `command+v` at an edit cursor for one copy, or [fill a time selection](#fill-a-time-selection-with-a-pattern) with repeats up to its right edge.

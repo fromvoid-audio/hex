@@ -218,6 +218,12 @@ impl EditorView {
                             {
                                 return false;
                             }
+                            if view.interaction.gain_brush.armed.is_some()
+                                && view.visible_lane_at(x, y).is_some()
+                            {
+                                view.begin_gain_brush(x, y, window, cx);
+                                return true;
+                            }
                             if view.is_mark_brush_mode() {
                                 if view.begin_focal_brush(x, y, event.modifiers, &*cx) {
                                     view.focus.focus(window);
@@ -634,6 +640,10 @@ impl EditorView {
             );
         }
         body.children(
+            self.gain_brush_layer(cx)
+                .map(|layer| layer.right(px(header_width))),
+        )
+        .children(
             self.time_selection_cursor_layer()
                 .map(|layer| layer.right(px(header_width))),
         )

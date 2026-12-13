@@ -573,6 +573,7 @@ pub(in crate::editor) struct ArrangementInteractionState {
     pub(in crate::editor) fade_key_held: bool,
     /// Option held: the right clip header edge offers repeat-extend.
     pub(in crate::editor) option_held: bool,
+    pub(in crate::editor) gain_brush: super::gain_brush::State,
     pub(in crate::editor) time_selection_key_held: bool,
     pub(in crate::editor) active_fade_drag: Option<super::fade_handles::FadeDrag>,
     pub(in crate::editor) pending_fade: Option<super::fade_handles::PendingFade>,
@@ -653,6 +654,7 @@ impl ArrangementInteractionState {
             pending_trim: None,
             fade_key_held: false,
             option_held: false,
+            gain_brush: Default::default(),
             time_selection_key_held: false,
             active_fade_drag: None,
             pending_fade: None,

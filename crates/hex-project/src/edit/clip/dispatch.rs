@@ -64,6 +64,9 @@ impl Project {
         command: ClipCommand,
     ) -> Result<Created, Invalid> {
         match command {
+            ClipCommand::PaintClipDynamics { audio, velocities } => {
+                self.paint_clip_dynamics(audio, velocities)
+            }
             ClipCommand::ReplaceAudioClipAsset {
                 clip,
                 expected_asset,

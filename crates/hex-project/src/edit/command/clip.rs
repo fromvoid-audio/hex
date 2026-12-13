@@ -495,6 +495,11 @@ pub enum ClipCommand {
         clip: ClipId,
         settings: Option<crate::WarpSettings>,
     },
+    /// One arrangement stroke. Only source gain and MIDI velocity writes are allowed.
+    PaintClipDynamics {
+        audio: Vec<(ClipId, Vec<crate::SourceGainPoint>)>,
+        velocities: Vec<(ClipId, Vec<(crate::NoteId, u8)>)>,
+    },
     SetAudioClipSourceGain {
         clip: ClipId,
         points: Vec<crate::SourceGainPoint>,

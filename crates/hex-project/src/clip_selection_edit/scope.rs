@@ -143,6 +143,7 @@ impl Command {
                 ClipCommand::PromoteTakeRange { .. }
                 | ClipCommand::SetTimeRangeActive { .. }
                 | ClipCommand::ClearMutedClips { .. }
+                | ClipCommand::PaintClipDynamics { .. }
                 | ClipCommand::EditClips { .. }
                 | ClipCommand::DeleteTimeRange { .. }
                 | ClipCommand::PasteTimeRange { .. }
