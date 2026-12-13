@@ -24,6 +24,45 @@ fn apply_inherited_group_color(
 }
 
 impl Project {
+    pub(super) fn replace_audio_clip_asset(
+        &mut self,
+        id: ClipId,
+        expected_asset: AssetId,
+        asset: AssetId,
+    ) -> Result<Created, Invalid> {
+        let mut clip = self
+            .clip(id)
+            .cloned()
+            .ok_or(Invalid("clip no longer exists"))?;
+        if clip.asset != expected_asset {
+            return Err(Invalid("clip media changed since selection"));
+        }
+        if asset == expected_asset {
+            return Err(Invalid("clip already uses this sample"));
+        }
+        if self.clip_alias(id).is_some() {
+            return Err(Invalid("make the clip unique before replacing its sample"));
+        }
+        if clip.has_retained_audio_roots() {
+            return Err(Invalid("ungroup the clip before replacing its sample"));
+        }
+        self.existing_import_frames(asset)?;
+        let media = self
+            .asset(asset)
+            .ok_or(Invalid("replacement sample is missing"))?;
+        interval_valid(
+            clip.start,
+            clip.duration,
+            clip.source_offset,
+            clip.source_length,
+            media,
+        )?;
+        clip.asset = asset;
+        crate::audio_edit::validate_clip(self, &clip)?;
+        *self.clip_mut(id)? = clip;
+        Ok(Created::None)
+    }
+
     /// Build assets/tracks privately, then resolve all imported footprints against
     /// the original rows together. The Editor owns preparation and history.
     pub(crate) fn apply_audio_imports(
