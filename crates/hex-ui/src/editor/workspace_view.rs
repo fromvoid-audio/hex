@@ -186,6 +186,7 @@ impl EditorView {
             || self.device_panel.navigation.is_active()
             || self.clip_paint_held()
             || self.focal_brush_held()
+            || self.interaction.gain_brush.held()
             || self.device_panel.active_native_drag.is_some()
             || self.interaction.active_trim_drag.is_some()
             || self.midi_editor.active_trim_drag.is_some()

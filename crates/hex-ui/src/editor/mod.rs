@@ -159,6 +159,7 @@ mod fade_handle_geometry;
 mod fade_handles;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod fades;
+mod gain_brush;
 mod gain_lane;
 mod gain_recording;
 mod header;

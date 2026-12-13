@@ -410,6 +410,9 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         ClipCommand::SetAudioClipWarp { clip, settings } => {
             describe!("set_audio_clip_warp"; ["clip" => clip.value(), "settings_present" => settings.is_some()]; omitted="")
         }
+        ClipCommand::PaintClipDynamics { audio, velocities } => {
+            describe!("paint_clip_dynamics"; ["audio_count" => audio.len(), "midi_count" => velocities.len()]; omitted="")
+        }
         ClipCommand::SetAudioClipSourceGain { clip, points } => {
             describe!("set_audio_clip_source_gain"; ["clip" => clip.value(), "points_count" => points.len()]; omitted="")
         }

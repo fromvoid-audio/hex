@@ -493,6 +493,12 @@ impl BounceLock {
         command: &ClipCommand,
     ) -> Option<&'static str> {
         match command {
+            ClipCommand::PaintClipDynamics { audio, velocities } => audio
+                .iter()
+                .map(|p| p.0)
+                .chain(velocities.iter().map(|p| p.0))
+                .any(|id| self.locks_clip(id))
+                .then_some(BOUNCE_LOCKED_CLIP_ERROR),
             ClipCommand::RemoveClip(id)
             | ClipCommand::TrimClipEdge { clip: id, .. }
             | ClipCommand::TrimClipFadeEdge { clip: id, .. }

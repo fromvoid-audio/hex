@@ -206,7 +206,7 @@ fn audio_top_edge_gain_changes_only_gain_and_releases_one_command(cx: &mut TestA
     assert!(!canonical.undo());
 }
 
-fn pump(editor: &gpui::Entity<EditorView>, visual: &mut VisualTestContext) {
+pub(super) fn pump(editor: &gpui::Entity<EditorView>, visual: &mut VisualTestContext) {
     let until = crate::test_wait::hang_deadline();
     loop {
         let ready = editor.update(&mut *visual, |v, cx| {
@@ -240,7 +240,7 @@ fn terminal(
         std::thread::yield_now();
     }
 }
-fn render(view: &EditorView, clip: ClipId) -> Vec<hex_engine::Frame> {
+pub(super) fn render(view: &EditorView, clip: ClipId) -> Vec<hex_engine::Frame> {
     let pending = view.audio_pub.pending_playback.as_ref().unwrap();
     let prepared = pending
         .prepared_revision

@@ -1,4 +1,4 @@
-//! Momentary input routing only. Holding unmodified 2 overrides new pointer
+//! Momentary input routing only. Holding unmodified 2, 3 or 4 overrides new pointer
 //! starts, not persisted draw/pan modes or a gesture already in custody. Each
 //! canvas retains its existing range model, snap and capture/release contract.
 use super::EditorView;
@@ -35,9 +35,20 @@ impl EditorView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if event.keystroke.key != "2"
+        let key = event.keystroke.key.as_str();
+        if key == "escape" && self.interaction.gain_brush.cancel() {
+            cx.notify();
+            cx.stop_propagation();
+            return true;
+        }
+        let brush = &self.interaction.gain_brush;
+        if !matches!(key, "2" | "3" | "4")
+            || (key != "2"
+                && (self.mode != super::EditorMode::Arrangement
+                    || self.interaction.time_selection_key_held))
+            || (key == "2" && brush.armed.is_some())
             || event.keystroke.modifiers.modified()
-            || (event.is_held && !self.interaction.time_selection_key_held)
+            || (event.is_held && !self.interaction.time_selection_key_held && brush.armed.is_none())
             || !self.time_selection_tool_has_focus(window)
             || self.interaction.clip_name_edit.is_some()
             || self.tracks.name.is_editing()
@@ -53,7 +64,16 @@ impl EditorView {
         {
             return false;
         }
-        if !self.interaction.time_selection_key_held {
+        if key != "2" {
+            if !event.is_held && brush.armed.is_none() {
+                self.interaction.gain_brush.armed = Some(if key == "3" {
+                    super::gain_brush::Tool::Line
+                } else {
+                    super::gain_brush::Tool::Free
+                });
+                cx.notify();
+            }
+        } else if !self.interaction.time_selection_key_held {
             self.interaction.time_selection_key_held = true;
             cx.notify();
         }
@@ -68,6 +88,23 @@ impl EditorView {
         event: &KeyUpEvent,
         cx: &mut Context<Self>,
     ) -> bool {
+        if let Some(tool) = self.interaction.gain_brush.armed {
+            let digit = tool.digit();
+            let key = event.keystroke.key.as_str();
+            let alias = cx
+                .keyboard_mapper()
+                .get_key_equivalents()
+                .and_then(|map| map.get(&digit))
+                .copied();
+            if key.chars().eq([digit])
+                || alias.is_some_and(|c| key.chars().eq([c]))
+                || matches!((digit, key), ('3', "#" | "£") | ('4', "$"))
+            {
+                self.interaction.gain_brush.armed = None;
+                cx.notify();
+                return true;
+            }
+        }
         if !self.interaction.time_selection_key_held {
             return false;
         }
@@ -92,7 +129,10 @@ impl EditorView {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        if self.interaction.time_selection_key_held && !self.time_selection_tool_has_focus(window) {
+        if (self.interaction.time_selection_key_held || self.interaction.gain_brush.armed.is_some())
+            && !self.time_selection_tool_has_focus(window)
+        {
+            self.interaction.gain_brush = Default::default();
             self.interaction.time_selection_key_held = false;
             cx.notify();
             // Focus listeners run after frame swap. Retire the hover overlay

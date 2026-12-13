@@ -1,6 +1,7 @@
 //! Clip, audio-import, time-range and asset edit helpers and dispatch.
 
 mod dispatch;
+mod dynamics;
 mod geometry;
 mod import;
 #[cfg(test)]
