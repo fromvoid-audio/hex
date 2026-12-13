@@ -835,6 +835,18 @@ fn command_h_overview_roundtrip_preserves_distinct_heights_and_pinned_return_mai
         drag(&mut visual, edge, point(edge.x, edge.y + px(delta)));
     }
     assert_heights(&mut visual, &tracks, &[88.0, 132.0]);
+    let knob = format!(
+        "return-send-{}-{}-knob",
+        tracks[0].value(),
+        return_track.value()
+    )
+    .leak();
+    let header = bounds(&mut visual, "arrangement-track-header", tracks[0]);
+    let dial = visual
+        .debug_bounds(knob)
+        .expect("expanded header send knob");
+    assert!(header.contains(&dial.center()));
+    assert!(dial.top() >= bounds(&mut visual, "track-controls", tracks[0]).bottom());
     focus_workspace(&mut visual, &editor);
     for key in ["ctrl-h", "alt-h", "shift-h"] {
         visual.simulate_keystrokes(key);
@@ -856,6 +868,7 @@ fn command_h_overview_roundtrip_preserves_distinct_heights_and_pinned_return_mai
     });
     visual.simulate_keystrokes("cmd-h");
     assert_heights(&mut visual, &tracks, &[22.0, 22.0]);
+    assert!(visual.debug_bounds(knob).is_none());
     visual.simulate_event(KeyDownEvent {
         keystroke: Keystroke::parse("cmd-h").unwrap(),
         is_held: true,

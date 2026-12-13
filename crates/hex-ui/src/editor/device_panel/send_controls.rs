@@ -87,6 +87,49 @@ pub fn console_return_send_dial(
     )
 }
 
+/// The popup and the header share one numeric entity per send. While the
+/// popup is open it alone owns the field, its focus and the pending edit.
+pub(in crate::editor) fn header_send_bank(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    track: &hex_project::Track,
+    returns: &[hex_project::ReturnTrack],
+) -> Stateful<Div> {
+    let mut row = div()
+        .id(("header-send-bank", track.id().value()))
+        .absolute()
+        .top(px(41.0))
+        .left(px(4.0))
+        .right(px(24.0))
+        .h(px(hex_widgets::MICRO_DIAL_HEIGHT))
+        .flex()
+        .gap(px(2.0))
+        .overflow_x_scroll()
+        .on_click(|_, _, cx| cx.stop_propagation());
+    for (index, bus) in returns.iter().enumerate() {
+        let gain = track
+            .sends()
+            .iter()
+            .find(|s| s.return_track() == bus.id())
+            .map_or(0.0, hex_project::SendLevel::gain);
+        let letter = char::from(b'a' + index as u8);
+        let label = format!(
+            "{letter} {}",
+            hex_session::service::text::verbatim(bus.name())
+        );
+        row = row.child(return_send_control_with_presentation(
+            view,
+            cx,
+            track.id(),
+            bus.id(),
+            gain,
+            NumericControlPresentation::MicroDial,
+            Some(label),
+        ));
+    }
+    row
+}
+
 fn return_send_control_with_presentation(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
@@ -228,11 +271,9 @@ fn return_send_control_with_presentation(
         });
     control.entity.update(cx, |numeric, cx| {
         numeric.set_presentation(presentation, cx);
-        if presentation == NumericControlPresentation::MixerSendDial {
+        if let Some(label) = dial_label {
             numeric.set_dial_layout(hex_widgets::DialLayout::BottomGap, cx);
-            if let Some(label) = dial_label {
-                numeric.set_label(theme::text(label), cx);
-            }
+            numeric.set_label(theme::text(label), cx);
         }
         let live_auto = view.can_record_unarmed_mixer_control(track, target);
         numeric.set_enabled(
@@ -260,7 +301,13 @@ fn return_send_control_with_presentation(
         )
         .into(),
     ));
-    if presentation == NumericControlPresentation::MixerSendDial {
+    if presentation == NumericControlPresentation::MicroDial {
+        container
+            .flex_shrink_0()
+            .w(px(hex_widgets::MICRO_DIAL_WIDTH))
+            .h(px(hex_widgets::MICRO_DIAL_HEIGHT))
+            .child(control.entity.clone())
+    } else if presentation == NumericControlPresentation::MixerSendDial {
         container
             .w(px(64.0))
             .h(px(48.0))
