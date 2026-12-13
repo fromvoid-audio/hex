@@ -6,6 +6,17 @@ impl Playback {
         self.prepared_revision.as_ref()
     }
 
+    /// Map an arrangement content frame through the installed revision's
+    /// tempo map. Callers supply the wrapped content position, not a monotonic
+    /// performance cursor. Legacy graphs without a prepared clock return None.
+    pub fn arrangement_beat_at(&self, frame: u64) -> Option<hex_project::BeatTime> {
+        self.prepared_revision()?
+            .session()
+            .timing()
+            .frame_to_beat(frame)
+            .ok()
+    }
+
     /// Borrow the actual prepared foreign nodes on control. These immutable
     /// facts grant no native source or endpoint custody: publication must match
     /// them to the host's retained instances and protect their graph lifetime.

@@ -39,6 +39,11 @@ impl ClaimedAudioCandidateRuntime {
         }
         self.inner.runtime.as_deref_mut()
     }
+    /// Read one arrangement beat only while this runtime is current. No
+    /// reference to the clock or its prepared revision leaves the runtime.
+    pub fn arrangement_beat_at(&self, frame: u64) -> Option<hex_project::BeatTime> {
+        self.current_playback()?.arrangement_beat_at(frame)
+    }
     pub fn status(&self) -> Option<AudioCandidateRuntimeStatus> {
         let playback = self.current_playback()?;
         Some(AudioCandidateRuntimeStatus {
