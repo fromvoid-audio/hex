@@ -24,6 +24,20 @@ impl EditorView {
             EditorContextAction::Automation(action) => {
                 self.automation_menu_action(action, window, cx)
             }
+            EditorContextAction::ExplainTrack {
+                track,
+                generation,
+                revision,
+            } => {
+                if generation == self.project_generation
+                    && self
+                        .state
+                        .as_ref()
+                        .is_some_and(|s| s.revision == revision && s.project.track(track).is_some())
+                {
+                    self.explain_track(track, window, cx);
+                }
+            }
             EditorContextAction::Groove(action) => self.groove_action(action, cx),
             EditorContextAction::ClipAlias(target) => {
                 if !self.clip_alias_menu_current(&target) || self.edit_pending() {
@@ -539,6 +553,16 @@ impl EditorView {
                                     .ids()
                                     .iter()
                                     .any(|track| s.project.track(*track).is_none())
+                        })
+                }
+                EditorContextAction::ExplainTrack {
+                    track,
+                    generation,
+                    revision,
+                } => {
+                    *generation != self.project_generation
+                        || self.state.as_ref().is_none_or(|s| {
+                            s.revision != *revision || s.project.track(*track).is_none()
                         })
                 }
                 EditorContextAction::Groove(action) => !action.current(self),

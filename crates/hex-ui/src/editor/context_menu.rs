@@ -51,6 +51,11 @@ pub(super) struct ClipAliasAction {
 
 #[derive(Clone)]
 pub(super) enum EditorContextAction {
+    ExplainTrack {
+        track: TrackId,
+        generation: u64,
+        revision: u64,
+    },
     RestartAudioEngine,
     SourcePicker(device_panel::SourcePickerChoice),
     SourceManager(device_panel::SourceManagerAction),

@@ -302,7 +302,7 @@ fn resolved_highlighted_row<'a>(
 }
 
 impl EditorView {
-    pub(super) fn toggle_track_io_menu(
+    pub(in crate::editor) fn toggle_track_io_menu(
         &mut self,
         next: TrackIoMenu,
         window: &mut gpui::Window,
