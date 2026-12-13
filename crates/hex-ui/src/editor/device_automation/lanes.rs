@@ -5,6 +5,11 @@ use super::*;
 #[derive(Clone)]
 pub(in crate::editor) enum Action {
     Show(Box<Entry>, bool),
+    RecallParameter {
+        target: Target,
+        slot: hex_project::DeviceVariant,
+        revision: u64,
+    },
     Pick {
         generation: u64,
         owner: Owner,

@@ -74,7 +74,9 @@ fn sidebar_menu_keyboard_saves_default_to_configured_disk_and_retires_when_hidde
                 "load preset",
                 "save preset",
                 "save as default",
-                "capture loudness reference"
+                "capture loudness reference",
+                "capture sound a",
+                "capture sound b",
             ]
         )
     });
@@ -833,4 +835,103 @@ fn multi_selection_saves_a_browser_chain_and_loads_it_on_an_empty_track(cx: &mut
         expected.next_id = p.snapshot().next_id;
         assert_eq!(p.snapshot(), expected);
     });
+}
+
+#[gpui::test]
+fn sound_menus_restore_one_parameter_then_the_whole_bank(cx: &mut TestAppContext) {
+    let (service, state, track, device, parameter, original) = actor_utility_fixture();
+    let (handle, editor) = actor_editor_window(cx, service, state.clone(), track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|w, _| w.activate_window());
+    visual.run_until_parked();
+    let settle = |cx: &mut TestAppContext| {
+        pump_until(&editor, cx, |v| {
+            v.worker_requests_pending == 0 && v.pending_requests.is_empty()
+        });
+        editor.read_with(cx, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            v.state.as_ref().unwrap().clone()
+        })
+    };
+    let choose = |visual: &mut VisualTestContext, cx: &mut TestAppContext, label: &str| {
+        if label.starts_with("value") {
+            visual.update(|w, c| {
+                editor.update(c, |v, c| {
+                    assert!(v.open_parameter_automation_menu(
+                        point(px(270.), px(190.)),
+                        device,
+                        hex_lattice_contract::DeviceAutomationTarget::Parameter(parameter),
+                        w,
+                        c
+                    ));
+                })
+            });
+        } else {
+            let button = save_button(visual, device);
+            visual.simulate_click(button.center(), Modifiers::default());
+        }
+        visual.run_until_parked();
+        let index = editor.read_with(cx, |v, _| {
+            v.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .position(|i| i.label == label)
+                .unwrap()
+        });
+        for _ in 0..index {
+            visual.simulate_keystrokes("down");
+        }
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        let next = settle(cx);
+        visual.run_until_parked();
+        next
+    };
+    let a = choose(&mut visual, cx, "capture sound a");
+    assert!(
+        a.project
+            .track_sound(track, hex_project::DeviceVariant::A)
+            .is_some()
+    );
+    editor.update(cx, |v, _| {
+        assert!(v.enqueue(Request::SetDeviceParameter {
+            device,
+            parameter,
+            value: ParameterValue::Bool(!original)
+        }))
+    });
+    settle(cx);
+    let gain = hex_lattice_contract::ParameterId::from_static(1);
+    editor.update(cx, |v, _| {
+        assert!(v.enqueue(Request::SetDeviceParameter {
+            device,
+            parameter: gain,
+            value: ParameterValue::Float(0.42)
+        }))
+    });
+    settle(cx);
+    visual.run_until_parked();
+    let b = choose(&mut visual, cx, "capture sound b");
+    assert_eq!(
+        hex_storage::decode(&hex_storage::encode(&b.project).unwrap()).unwrap(),
+        *b.project
+    );
+    let one = choose(&mut visual, cx, "value from sound a");
+    assert_eq!(
+        parameter_value(&one, track, device, parameter),
+        ParameterValue::Bool(original)
+    );
+    assert_eq!(
+        parameter_value(&one, track, device, gain),
+        parameter_value(&b, track, device, gain)
+    );
+    let all = choose(&mut visual, cx, "recall sound a");
+    assert_eq!(all.project.device(device), state.project.device(device));
+    let device_only = choose(&mut visual, cx, "device from sound b");
+    assert_eq!(device_only.project.device(device), b.project.device(device));
+    editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+    assert_eq!(settle(cx).project, all.project);
 }

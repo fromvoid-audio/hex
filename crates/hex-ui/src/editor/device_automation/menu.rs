@@ -44,6 +44,26 @@ impl EditorView {
             actions.push(("re-enable automation", Action::Reenable(entry.target)));
         }
         actions.extend(self.native_automation_arm_action(&entry));
+        if let Owner::Track(track) = owner
+            && kind.provider_parameter().is_some()
+            && let Some(state) = &self.state
+        {
+            for (slot, label) in [
+                (hex_project::DeviceVariant::A, "value from sound a"),
+                (hex_project::DeviceVariant::B, "value from sound b"),
+            ] {
+                if state.project.track_sound(track, slot).is_some() {
+                    actions.push((
+                        label,
+                        Action::RecallParameter {
+                            target: entry.target,
+                            slot,
+                            revision: state.revision,
+                        },
+                    ));
+                }
+            }
+        }
         self.open_automation_menu(position, actions, window, cx);
         if utility_mode {
             self.append_utility_mode_choice(
@@ -247,7 +267,10 @@ impl EditorView {
                     .identity_current(&state.project, self.project_generation)
                     .is_none()
             }),
-            Action::ToggleVst3Arm { target, revision }
+            Action::RecallParameter {
+                target, revision, ..
+            }
+            | Action::ToggleVst3Arm { target, revision }
             | Action::ToggleVst3EditorArm { target, revision }
             | Action::ToggleVst3EditorGroupMember { target, revision }
             | Action::ToggleVst3EditorGroupArm { target, revision } => {
@@ -486,6 +509,55 @@ impl EditorView {
                 hex_project::AutomationReadSelection::Base,
                 cx,
             ),
+            Action::RecallParameter { target, slot, .. } => {
+                let Owner::Track(track) = target.owner else {
+                    return;
+                };
+                let Some(parameter) = target.kind.provider_parameter() else {
+                    return;
+                };
+                if self.edit_pending()
+                    || self.any_recording_blocks_edits()
+                    || self.device_gesture_pending()
+                {
+                    self.error = Some("finish the current edit before recalling a value".into());
+                    return;
+                }
+                let Some(state) = self.state.as_ref() else {
+                    return;
+                };
+                let value = state
+                    .project
+                    .compatible_track_sound(track, slot)
+                    .and_then(|sound| {
+                        let node = sound
+                            .devices
+                            .iter()
+                            .position(|&id| id == target.device.value())
+                            .and_then(|i| sound.unit.nodes().get(i))
+                            .ok_or(hex_project::Invalid("device is outside this track sound"))?;
+                        hex_engine::native_device_parameter_for_class(
+                            target.class,
+                            &node.state,
+                            parameter,
+                        )
+                        .map_err(|_| hex_project::Invalid("parameter is unavailable in this sound"))
+                    });
+                match value {
+                    Ok(value) => {
+                        if self.enqueue_device_barrier(
+                            hex_session::service::Request::SetDeviceParameter {
+                                device: target.device,
+                                parameter,
+                                value,
+                            },
+                        ) {
+                            self.error = None;
+                        }
+                    }
+                    Err(error) => self.error = Some(error.0.into()),
+                }
+            }
             Action::ToggleNativeArm(target) => {
                 self.toggle_native_automation_arm(target.device, target.kind);
             }

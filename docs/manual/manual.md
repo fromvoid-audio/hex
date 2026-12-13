@@ -760,6 +760,24 @@ this preview starts with fresh effects, requires fully resident audio,
 native devices and output at the project rate. it rejects silence or
 passages that cannot be matched reliably.
 
+## track sounds
+
+open a device’s preset menu on an unfrozen track. choose **capture sound a**,
+edit the sound, then **capture sound b**. use **recall sound a** and
+**recall sound b** to compare while playing. to update a filled slot,
+choose its **overwrite** command. the two slots travel with the project.
+
+**device from sound a** restores just the device that opened the menu.
+right-click a native parameter and choose **value from sound a** to take
+only that value. the same choices are available for b. undo reverses a recall.
+automation can still control what you hear.
+
+a sound holds device settings, bypass and modulation. it leaves clips,
+routing, automation and the individual device comparison slots in place.
+use the original devices in the same order. capture a new sound after
+changing the chain. use native devices without external media. the combined
+project limit for snapshot state payloads is 8 mib.
+
 ## user presets and `.hexdevice` packages
 
 - every native device supports saving/loading **user presets** (`.hexpreset`, with legacy `.hex-device-preset.json` support) and **save as default**, preserving both a/b comparison slots and nested device units.
