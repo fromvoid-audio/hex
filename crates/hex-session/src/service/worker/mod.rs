@@ -87,6 +87,8 @@ pub(super) struct WorkerState<'a> {
 /// shared by any mutating request family.
 #[derive(Default)]
 pub(super) struct CanonicalOutcome {
+    /// Direction of an installed history edge, including asynchronous graph installs.
+    pub(super) committed_redo: Option<bool>,
     pub(super) replacement_revision: Option<Arc<PreparedRevision>>,
     pub(super) replacement_sources:
         Option<Option<hex_engine::native_device_resources::ControlSamplerSources>>,

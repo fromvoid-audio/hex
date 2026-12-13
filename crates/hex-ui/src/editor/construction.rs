@@ -787,6 +787,7 @@ impl EditorView {
             worker_requests_pending: 0,
             viewport: None,
             status,
+            history_feedback: None,
             error: device_defaults_error.map(Into::into),
             focus,
             project_generation: 0,

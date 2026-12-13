@@ -672,6 +672,7 @@ pub(super) struct EditorView {
     worker_requests_pending: usize,
     viewport: Option<Viewport>,
     status: String,
+    history_feedback: Option<(String, std::time::Instant)>,
     pub(in crate::editor) error: Option<display_error::DisplayError>,
     focus: FocusHandle,
     pub(in crate::editor) project_generation: u64,

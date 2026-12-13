@@ -57,6 +57,7 @@ pub(super) fn completed_event(state: &ViewState) -> Event {
         playback: None,
         status: None,
         error: None,
+        history_feedback: None,
         resident_edit_source_unavailable: None,
         recovery_failure: None,
         request_complete: true,

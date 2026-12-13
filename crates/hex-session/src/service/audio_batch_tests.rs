@@ -250,10 +250,21 @@ fn worker_batch_publishes_one_revision_playable_ordered_pcm_and_one_undo() {
     s.submit(Request::Undo).unwrap();
     let undone = event(&s);
     assert!(undone.state.project.tracks().is_empty());
+    assert_eq!(
+        undone.history_feedback.as_deref(),
+        Some("undo · import audio")
+    );
     assert!(!undone.state.can_undo);
+    s.submit(Request::Undo).unwrap();
+    let empty = event(&s);
+    assert!(empty.history_feedback.is_none());
     assert!(undone.state.can_redo);
     s.submit(Request::Redo).unwrap();
     let redone = event(&s);
+    assert_eq!(
+        redone.history_feedback.as_deref(),
+        Some("redo · import audio")
+    );
     assert_eq!(redone.state.project, imported.state.project);
     assert_eq!(redone.state.waveforms.len(), 2);
 }

@@ -130,6 +130,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>) -> ControlFlow<()> {
         .with_device_insert(|insert| insert.proposal = proposal);
     let outcome = match terminal {
         DeviceInsertAudioState::Installed => {
+            let history_direction = pending.history_direction();
             let cut_devices = pending.cut_devices.take();
             let cut_tracks = pending.cut_tracks.take();
             match pending.commit(
@@ -150,6 +151,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>) -> ControlFlow<()> {
                     }
                     ctx.outcome.canonical.cut_device_clipboard = cut_devices;
                     ctx.outcome.canonical.cut_clipboard = cut_tracks;
+                    ctx.outcome.canonical.committed_redo = history_direction;
                     ctx.outcome.status = Some(operation.installed_status().into());
                     DeviceInsertOutcome::Installed
                 }

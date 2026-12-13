@@ -55,6 +55,7 @@ impl WorkerLoop {
                     cut_clipboard: _,
                     cut_device_clipboard: _,
                     failed_plugin_publication_confirmed,
+                    committed_redo,
                     resident_edit_source_unavailable,
                 },
             playback:
@@ -584,7 +585,15 @@ impl WorkerLoop {
         let recovery_failure = recovery_tracker.failure();
         let active_device_gesture = device_gesture.snapshot();
         let active_tuning_gesture = tuning_gesture.snapshot();
+        // The inverse stack now owns the exact operation, including for
+        // graph changes that completed on a later audio acknowledgement.
+        let history_feedback = committed_redo.filter(|_| error.is_none()).and_then(|redo| {
+            let action = session.editor.next_history_description(!redo)?;
+            let direction = if redo { "redo" } else { "undo" };
+            Some(format!("{direction} · {action}"))
+        });
         let mut event = Event {
+            history_feedback,
             state: Arc::clone(state),
             playback,
             status,
@@ -644,6 +653,7 @@ impl WorkerLoop {
                     playback: None,
                     status: None,
                     error: None,
+                    history_feedback: None,
                     resident_edit_source_unavailable: None,
                     recovery_failure: recovery_failure.clone(),
                     request_complete: false,

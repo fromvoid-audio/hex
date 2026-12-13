@@ -31,6 +31,9 @@ pub struct SaveCorrelation {
 pub struct Event {
     pub state: Arc<ViewState>,
     pub playback: Option<Playback>,
+    /// Brief action description only after the history transition commits.
+    /// Pending installs, empty stacks and refusals do not produce feedback.
+    pub history_feedback: Option<String>,
     pub status: Option<String>,
     pub error: Option<String>,
     /// This range copy or audio clip view resize was refused before canonical commit because

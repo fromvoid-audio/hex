@@ -271,6 +271,7 @@ hex supports both in-memory resident audio and **verified file-backed streaming*
 all native instruments, effects, and midi processors run through hex's unified lattice host architecture.
 
 - when you reorder tracks visually, audio routing and live sound remain untouched.
+- after a successful undo or redo, the status bar briefly names the edit. for example, moving three clips together gives `undo · move 3 clips`.
 - when you change routing, insert/move devices across tracks, or undo/redo a structural audio edit during playback, hex prepares the new graph off the audio thread and swaps at a clean boundary with a brief de-click fade. if an insertion could interrupt continuous playback, hex prompts you to **cancel** or **proceed**.
 - an edit becomes active in the editor only after the audio engine confirms installation of its exact graph; pending state is shown visually so controls never snap back to stale positions on mouse release.
 

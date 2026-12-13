@@ -734,6 +734,15 @@ impl EditorView {
             );
             self.audio_pub.pending_playback = Some(pending);
         }
+        if event.request_complete
+            || event.project_replaced
+            || event.error.is_some()
+            || event.history_feedback.is_some()
+        {
+            self.history_feedback = event
+                .history_feedback
+                .map(|message| (message, std::time::Instant::now()));
+        }
         if let Some(status) = event.status {
             self.status = status;
             self.error = None;
