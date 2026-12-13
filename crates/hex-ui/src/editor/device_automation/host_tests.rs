@@ -3392,7 +3392,9 @@ fn transformation_box_scales_ramps_stretches_holds_pending_receipt_and_undoes(
         AutomationPoint {
             beat: beat(2),
             value: val(0.8),
-            outgoing: AutomationInterpolation::Linear,
+            outgoing: AutomationInterpolation::Curve(
+                hex_project::CurveTension::from_millis(600).unwrap(),
+            ),
         },
         AutomationPoint {
             beat: beat(4),
@@ -3479,9 +3481,23 @@ fn transformation_box_scales_ramps_stretches_holds_pending_receipt_and_undoes(
     let mid_y = rect[1] + 4.0 + 0.5 * (rect[3] - 8.0);
     let top_drag = point(top_center.x, px(mid_y));
     visual.simulate_mouse_down(top_center, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        point(top_drag.x, px(mid_y - 8.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    let original = visual
+        .debug_bounds("automation-original-curve")
+        .expect("captured curve painted");
+    assert!(original.size.height > px(0.));
     visual.simulate_mouse_move(top_drag, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
 
+    assert_eq!(
+        visual.debug_bounds("automation-original-curve"),
+        Some(original)
+    );
     let live_scaled = editor.read_with(&visual, |view, _| {
         let draft = view
             .tracks
@@ -3517,6 +3533,7 @@ fn transformation_box_scales_ramps_stretches_holds_pending_receipt_and_undoes(
     // Release and repaint BEFORE draining worker ACK: pending receipt holds transformed curve.
     visual.simulate_mouse_up(top_drag, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
+    assert!(visual.debug_bounds("automation-original-curve").is_none());
     editor.read_with(&visual, |view, _| {
         assert!(
             view.tracks
@@ -3567,6 +3584,11 @@ fn transformation_box_scales_ramps_stretches_holds_pending_receipt_and_undoes(
     let compress_target = point(top_center.x, right_center.y);
     visual.simulate_mouse_down(right_center, MouseButton::Left, CMD);
     visual.simulate_mouse_move(compress_target, MouseButton::Left, CMD);
+    visual.run_until_parked();
+    assert_eq!(
+        visual.debug_bounds("automation-original-curve"),
+        Some(original)
+    );
     visual.simulate_mouse_up(compress_target, MouseButton::Left, CMD);
     pump(&mut visual, &editor);
     editor.read_with(&visual, |view, _| {
