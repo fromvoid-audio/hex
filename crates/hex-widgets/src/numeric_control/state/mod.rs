@@ -2,6 +2,7 @@
 mod accessibility;
 mod deferred;
 mod pointer;
+mod wheel;
 
 use super::*;
 use crate::text_edit_core::{TextEditCore, TextEditPolicy};
@@ -80,6 +81,8 @@ pub struct NumericControl {
     pub(crate) last_layout: Option<ShapedLine>,
     pub(crate) last_bounds: Option<Bounds<Pixels>>,
     pub(crate) last_origin_x: Option<Pixels>,
+    pub(in crate::numeric_control) device_gestures: bool,
+    pub(in crate::numeric_control) wheel: Option<wheel::Wheel>,
     pub(in crate::numeric_control) press: Option<Press>,
     pub(in crate::numeric_control) pending_busy_press: Option<PendingBusyPress>,
     pub(in crate::numeric_control) active_gesture: Option<NumericGestureId>,
@@ -139,6 +142,7 @@ impl NumericControl {
             command_fine_steps,
             value_drag_steps,
             slider_center_mark,
+            device_gestures,
             reset_on_value_double_click,
             strict_numeric_text,
             revert_invalid_on_blur,
@@ -169,6 +173,8 @@ impl NumericControl {
             last_origin_x: None,
             press: None,
             pending_busy_press: None,
+            device_gestures,
+            wheel: None,
             active_gesture: None,
             text_mouse: None,
             text_click: crate::TextClickSelection::default(),
@@ -297,7 +303,7 @@ impl NumericControl {
     }
 
     pub fn is_interacting(&self) -> bool {
-        self.press.is_some() || self.editing.is_editing()
+        self.wheel.is_some() || self.press.is_some() || self.editing.is_editing()
     }
 
     pub fn is_editing(&self) -> bool {
@@ -379,8 +385,23 @@ impl NumericControl {
         cx.notify();
     }
 
+    fn preview_change(&mut self, next: f64, cx: &mut Context<Self>) {
+        self.draft = next;
+        self.value = next;
+        self.edit
+            .set_plain_text(self.spec.format(next).unwrap_or_default());
+        self.invalid_text = false;
+        cx.emit(NumericControlEvent {
+            phase: NumericEventPhase::Change,
+            value: next,
+            gesture: self.active_gesture.clone(),
+        });
+        cx.notify();
+    }
+
     /// Call before removing an active control so its caller can cancel the edit.
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.finish_wheel(true, cx);
         self.invalidate_pending_text();
         self.pending_busy_press = None;
         self.text_mouse = None;
@@ -408,6 +429,7 @@ impl NumericControl {
     }
 
     pub(in crate::numeric_control) fn reset(&mut self, cx: &mut Context<Self>) {
+        self.finish_wheel(false, cx);
         self.invalidate_pending_text();
         self.pending_busy_press = None;
         self.text_mouse = None;

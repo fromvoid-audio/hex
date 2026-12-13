@@ -1270,3 +1270,119 @@ fn numeric_control_ignores_keyboard_steps_during_active_pointer_drag(cx: &mut Te
         1
     );
 }
+
+#[gpui::test]
+fn native_device_wheel_bursts_fine_cancel_and_owner_finalization(cx: &mut TestAppContext) {
+    use gpui::{ScrollDelta, ScrollWheelEvent, TouchPhase};
+    cx.update(bind_numeric_control_keys);
+    let handle = *cx.add_window(|_, _| Empty);
+    let control = cx
+        .update_window(handle, |_, window, cx| {
+            let config = NumericControlConfig::new(
+                "native-slider",
+                "depth",
+                NumericControlPresentation::FilledSlider,
+                NumericSpec::new(0., 1., 0.5, crate::NumericScale::Linear, 3, None::<&str>)
+                    .unwrap(),
+                0.5,
+                STYLE,
+            )
+            .unwrap()
+            .with_device_gestures();
+            let control = cx.new(|cx| NumericControl::from_config(cx, config));
+            window.replace_root(cx, |_, _| Root {
+                control: control.clone(),
+                width: 108.,
+            });
+            control
+        })
+        .unwrap();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = events.clone();
+    let _subscription = cx.update(|app| {
+        app.subscribe(&control, move |_, event, _| {
+            log.borrow_mut().push(event.clone())
+        })
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(400.), px(140.)));
+    let position = visual.debug_bounds("native-slider-value").unwrap().center();
+    visual.simulate_mouse_move(position, None, Modifiers::default());
+    let wheel = |visual: &mut VisualTestContext, y, shift, is_momentum, touch_phase| {
+        visual.simulate_event(ScrollWheelEvent {
+            position,
+            delta: ScrollDelta::Lines(point(0., y)),
+            modifiers: Modifiers {
+                shift,
+                ..Default::default()
+            },
+            is_momentum,
+            touch_phase,
+            ..Default::default()
+        });
+        visual.run_until_parked();
+    };
+    wheel(&mut visual, 1., false, false, TouchPhase::Started);
+    wheel(&mut visual, 1., true, false, TouchPhase::Moved);
+    wheel(&mut visual, 0., false, false, TouchPhase::Ended);
+    wheel(&mut visual, 5., false, true, TouchPhase::Moved);
+    assert!((control.read_with(cx, |c, _| c.value()) - 0.511).abs() < 1e-10);
+    assert_eq!(
+        events.borrow().iter().map(|e| e.phase).collect::<Vec<_>>(),
+        [
+            NumericEventPhase::Begin,
+            NumericEventPhase::Change,
+            NumericEventPhase::Change,
+            NumericEventPhase::Commit
+        ]
+    );
+    let first = events.borrow()[0].gesture.clone().unwrap();
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .all(|e| e.gesture.as_ref() == Some(&first))
+    );
+    wheel(&mut visual, -1., false, false, TouchPhase::Moved);
+    visual.simulate_keystrokes("escape");
+    assert_eq!(
+        events.borrow().last().unwrap().phase,
+        NumericEventPhase::Cancel
+    );
+    assert!((control.read_with(cx, |c, _| c.value()) - 0.511).abs() < 1e-10);
+    wheel(&mut visual, -1., false, false, TouchPhase::Moved);
+    let count = events.borrow().len();
+    control.update(cx, |c, cx| {
+        let draft = c.prepare_finish_edit_for_owner(cx).unwrap().unwrap();
+        assert_ne!(draft.gesture, Some(first));
+        c.accept_finish_edit_for_owner(draft, cx);
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    visual.run_until_parked();
+    assert_eq!(events.borrow().len(), count);
+    wheel(&mut visual, -1., false, false, TouchPhase::Moved);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    visual.run_until_parked();
+    assert_eq!(
+        events.borrow().last().unwrap().phase,
+        NumericEventPhase::Commit
+    );
+    visual.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position,
+        click_count: 2,
+        ..Default::default()
+    });
+    visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    assert_eq!(control.read_with(cx, |c, _| c.value()), 0.5);
+    visual.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    visual.simulate_input("0.8");
+    let count = events.borrow().len();
+    wheel(&mut visual, 1., false, false, TouchPhase::Moved);
+    visual.simulate_keystrokes("escape");
+    assert_eq!(events.borrow().len(), count);
+    assert_eq!(control.read_with(cx, |c, _| c.value()), 0.5);
+}

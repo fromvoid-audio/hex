@@ -88,6 +88,7 @@ impl NumericControl {
     /// owner hides or removes the control. Provisional IME text and invalid
     /// drafts stay editable so the owner can refuse that lifecycle change.
     pub fn finish_edit(&mut self, cx: &mut Context<Self>) -> Result<(), NumericError> {
+        self.finish_wheel(false, cx);
         self.text_mouse = None;
         self.text_click.clear();
         self.pending_busy_press = None;
@@ -164,6 +165,15 @@ impl NumericControl {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Result<Option<NumericControlFinalValue>, NumericError> {
+        if let Some(wheel) = &self.wheel {
+            return Ok(Some(NumericControlFinalValue {
+                explicit_edit: true,
+                previous: wheel.previous,
+                value: self.draft,
+                gesture: self.active_gesture.clone(),
+                formatted: self.spec.format(self.draft)?,
+            }));
+        }
         if let Some(press) = self.press {
             if press.dragging {
                 return Ok(Some(NumericControlFinalValue {
@@ -239,6 +249,14 @@ impl NumericControl {
     ) {
         self.text_mouse = None;
         self.text_click.clear();
+        if self.wheel.take().is_some() {
+            self.active_gesture = None;
+            self.value = finalized.value;
+            self.draft = finalized.value;
+            self.edit.set_plain_text(finalized.formatted);
+            cx.notify();
+            return;
+        }
         if let Some(press) = self.press.take() {
             if press.dragging {
                 self.value = finalized.value;
@@ -277,7 +295,7 @@ impl NumericControl {
         self.invalidate_pending_text();
         self.text_mouse = None;
         self.text_click.clear();
-        if self.press.is_some() || self.pending_busy_press.is_some() {
+        if self.wheel.is_some() || self.press.is_some() || self.pending_busy_press.is_some() {
             self.cancel(cx);
         } else if self.editing.is_editing() {
             self.end_text_edit();
