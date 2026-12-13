@@ -4,6 +4,17 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub enum ClipCommand {
+    /// Register a decoded source and replace one independent arrangement
+    /// clip in a single candidate. Returns the new asset, never a new clip.
+    ImportAudioClipReplacement {
+        clip: ClipId,
+        expected_asset: AssetId,
+        path: PathBuf,
+        source_sample_rate: u32,
+        source_frames: u64,
+        playback_frames: u64,
+        conversion_version: u32,
+    },
     /// Change one independent Arrangement clip's media without changing its
     /// source interval, processing, placement or other users of either asset.
     ReplaceAudioClipAsset {

@@ -326,6 +326,7 @@ impl Project {
                 self.apply(Command::from(ClipCommand::MoveClip { clip, track, start }))
             }
             cmd @ (ClipCommand::ImportAudioTrack { .. }
+            | ClipCommand::ImportAudioClipReplacement { .. }
             | ClipCommand::ImportPreparedAudioTrack { .. }
             | ClipCommand::ImportPreparedAudioTrackAt { .. }
             | ClipCommand::ImportPreparedAudioClip { .. }

@@ -372,6 +372,13 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         ClipCommand::SetClipFadeEnvelope { clip, .. } => {
             describe!("set_clip_fade_envelope"; ["clip" => clip.value()]; omitted="fade")
         }
+        ClipCommand::ImportAudioClipReplacement {
+            clip,
+            expected_asset,
+            ..
+        } => {
+            describe!("import_audio_clip_replacement"; ["clip" => clip.value(), "expected_asset" => expected_asset.value()]; omitted="path,media")
+        }
         ClipCommand::ReplaceAudioClipAsset {
             clip,
             expected_asset,

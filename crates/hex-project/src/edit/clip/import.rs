@@ -333,6 +333,25 @@ impl Project {
         command: ClipCommand,
     ) -> Result<Created, Invalid> {
         match command {
+            ClipCommand::ImportAudioClipReplacement {
+                clip,
+                expected_asset,
+                path,
+                source_sample_rate,
+                source_frames,
+                playback_frames,
+                conversion_version,
+            } => {
+                let asset = self.add_prepared_asset(
+                    path,
+                    source_sample_rate,
+                    source_frames,
+                    playback_frames,
+                    conversion_version,
+                )?;
+                self.replace_audio_clip_asset(clip, expected_asset, asset)?;
+                Ok(Created::Asset(asset))
+            }
             ClipCommand::ImportAudioTrack {
                 name,
                 path,
