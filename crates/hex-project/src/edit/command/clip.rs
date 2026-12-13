@@ -4,6 +4,10 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub enum ClipCommand {
+    ExchangeSectionAlternative {
+        section: crate::SectionId,
+        scene: crate::SceneId,
+    },
     CaptureSectionAlternative(crate::SectionId),
     /// Register a decoded source and replace one independent arrangement
     /// clip in a single candidate. Returns the new asset, never a new clip.

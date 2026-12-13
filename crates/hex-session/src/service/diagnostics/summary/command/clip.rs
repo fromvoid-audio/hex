@@ -481,6 +481,9 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         } => {
             describe!("copy_time_range_to_console"; ["start" => range.start(), "end" => range.end(), "tracks" => range.tracks().len(), "track" => track.value(), "scene" => scene.value()]; omitted="")
         }
+        ClipCommand::ExchangeSectionAlternative { section, scene } => {
+            describe!("exchange_section_alternative";["section"=>section.value(),"scene"=>scene.value()];omitted="")
+        }
         ClipCommand::CaptureSectionAlternative(section) => {
             describe!("capture_section_alternative";["section"=>section.value()];omitted="")
         }

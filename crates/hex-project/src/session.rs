@@ -428,6 +428,9 @@ pub(crate) fn apply(
             track,
             scene,
         } => scene_capture::copy_range(project, &range, track, scene),
+        ClipCommand::ExchangeSectionAlternative { section, scene } => {
+            scene_capture::exchange(project, section, scene)
+        }
         ClipCommand::CaptureSectionAlternative(section) => {
             scene_capture::capture_alternative(project, section)
         }

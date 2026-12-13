@@ -97,6 +97,7 @@ impl Project {
             | ClipCommand::CreateSessionMidiClip { .. }
             | ClipCommand::CreateSessionAudioClip { .. }
             | ClipCommand::CopyTimeRangeToConsole { .. }
+            | ClipCommand::ExchangeSectionAlternative { .. }
             | ClipCommand::CaptureSectionAlternative(_)
             | ClipCommand::CopyArrangementSceneToConsole { .. }
             | ClipCommand::CopyArrangementClipToConsoleCell { .. }
