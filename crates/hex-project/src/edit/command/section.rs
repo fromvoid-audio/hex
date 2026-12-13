@@ -185,6 +185,13 @@ pub enum SectionCommand {
         section: crate::SectionId,
         after: crate::SectionId,
     },
+    /// Attach to the exact locator at frame, or create one when expected is absent.
+    /// Clearing a review retains its locator and any independent name.
+    SetLocatorReview {
+        frame: u64,
+        expected: Option<crate::LocatorId>,
+        review: Option<crate::LocatorReview>,
+    },
     AddArrangementLocator {
         frame: u64,
     },

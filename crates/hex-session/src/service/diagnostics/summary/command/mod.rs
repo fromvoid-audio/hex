@@ -30,6 +30,19 @@ mod tests {
 
     #[test]
     fn command_projection_dispatches_and_redacts_across_submodules() {
+        let review = command(&Command::from(
+            hex_project::SectionCommand::SetLocatorReview {
+                frame: 42,
+                expected: None,
+                review: Some(hex_project::LocatorReview {
+                    text: "secret note".into(),
+                    resolved: false,
+                }),
+            },
+        ));
+        assert_eq!(review.name, "set_locator_review");
+        assert!(!review.details.text.contains("secret note"));
+
         let track = command(&Command::from(TrackCommand::AddTrack {
             name: "secret track".into(),
         }));

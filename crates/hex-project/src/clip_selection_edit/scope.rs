@@ -253,6 +253,7 @@ impl Command {
             Self::Section(c) => match c.as_ref() {
                 SectionCommand::AddArrangementLocator { .. }
                 | SectionCommand::MoveArrangementLocator { .. }
+                | SectionCommand::SetLocatorReview { .. }
                 | SectionCommand::RenameArrangementLocator { .. }
                 | SectionCommand::RemoveArrangementLocator(_)
                 | SectionCommand::AddArrangementSection { .. }

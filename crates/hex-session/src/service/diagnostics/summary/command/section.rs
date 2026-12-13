@@ -11,6 +11,9 @@ pub(super) fn section_command(value: &SectionCommand) -> Description {
         SectionCommand::MoveArrangementLocator { locator, frame } => {
             describe!("move_arrangement_locator"; ["locator" => locator.value(), "frame" => frame]; omitted="")
         }
+        SectionCommand::SetLocatorReview { frame, .. } => {
+            describe!("set_locator_review"; ["frame"=>frame]; omitted="expected,review")
+        }
         SectionCommand::RenameArrangementLocator { locator, name } => {
             describe!("rename_arrangement_locator"; ["locator" => locator.value(), "name_redacted_bytes" => name.as_deref().map_or(0, str::len)]; omitted="")
         }

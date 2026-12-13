@@ -60,7 +60,7 @@ pub struct SectionClipboard {
     meter_points: Vec<(BeatTime, Meter, bool)>,
     assets: Vec<(AssetId, Asset)>,
     tracks: Vec<CapturedTrack>,
-    locators: Vec<(u64, Option<String>)>,
+    locators: Vec<(u64, crate::ArrangementLocator)>,
     device_automation: crate::device_automation::arrangement::CapturedDeviceAutomation,
 }
 
@@ -327,10 +327,7 @@ pub(super) fn capture_interval(
             locators
                 .try_reserve(1)
                 .map_err(|_| Invalid("could not reserve section locator capture"))?;
-            locators.push((
-                locator.frame() - start_frame,
-                locator.name().map(str::to_owned),
-            ));
+            locators.push((locator.frame() - start_frame, locator.clone()));
         }
     }
 

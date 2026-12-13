@@ -54,7 +54,7 @@ pub use focal_points::{
 mod arrangement_locators;
 mod arrangement_occupancy;
 pub use arrangement_locators::{
-    ArrangementLocator, ArrangementLocatorAppearance, ArrangementLocatorSnapshot,
+    ArrangementLocator, ArrangementLocatorAppearance, ArrangementLocatorSnapshot, LocatorReview,
     MAX_ARRANGEMENT_LOCATORS,
 };
 mod arrangement_sections;

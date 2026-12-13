@@ -419,6 +419,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
             },
         },
     ),
+    SchemaFeature::manifest(
+        "locator_review",
+        crate::LOCATOR_REVIEW_SCHEMA_VERSION,
+        "older schema cannot save locator reviews",
+        crate::decode::validation::contains_locator_review,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 154 cannot carry locator reviews",
+        },
+    ),
     SchemaFeature::post_112(
         "long_granular",
         crate::LONG_GRANULAR_SCHEMA_VERSION,
