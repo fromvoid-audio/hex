@@ -467,7 +467,7 @@ where
     .map_err(|_| Invalid("could not remap portable device assets"))
 }
 
-fn relative_modulation(bank: &DeviceModulation) -> Result<DeviceModulation, Invalid> {
+pub(crate) fn relative_modulation(bank: &DeviceModulation) -> Result<DeviceModulation, Invalid> {
     let source_key = |index: usize| {
         ModulationSourceId::new(index as u64 + 1)
             .map_err(|_| Invalid("portable modulator identity is out of bounds"))

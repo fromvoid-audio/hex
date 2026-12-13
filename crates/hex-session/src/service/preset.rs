@@ -126,6 +126,18 @@ pub(super) enum CompleteDestination<'a> {
     Default(&'a Path),
 }
 
+pub(super) fn validate_track_recall(
+    session: &Session,
+    track: hex_project::TrackId,
+    slot: hex_project::DeviceVariant,
+) -> Result<(), String> {
+    let sound = session
+        .project()
+        .compatible_track_sound(track, slot)
+        .map_err(|e| e.0.to_owned())?;
+    validate_unit(native_class(sound.unit.class()), &sound.unit)
+}
+
 fn validate_unit(class: NativeDeviceClass, unit: &PortableDeviceUnit) -> Result<(), String> {
     if DeviceClass::from(unit.class()) != storage_class(class) {
         return Err("complete preset does not match the device slot".into());

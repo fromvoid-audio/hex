@@ -148,6 +148,9 @@ pub(super) fn device_command(value: &DeviceCommand) -> Description {
         DeviceCommand::ToggleDeviceBypass { device } => {
             describe!("toggle_device_bypass"; ["device" => device.value()]; omitted="")
         }
+        DeviceCommand::RecallTrackSound { track, .. } => {
+            describe!("recall_track_sound"; ["track" => track.value()]; omitted="slot,only")
+        }
         DeviceCommand::CaptureTrackSound { track, .. } => {
             describe!("capture_track_sound"; ["track" => track.value()]; omitted="slot,overwrite")
         }

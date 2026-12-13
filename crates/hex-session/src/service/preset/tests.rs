@@ -1723,3 +1723,85 @@ fn chain_worker_rejects_stale_and_unavailable_then_appends_with_one_undo() {
     expected.next_id = loaded.state.project.snapshot().next_id;
     assert_eq!(restored.state.project.snapshot(), expected);
 }
+
+#[test]
+fn track_sound_service_prepares_selected_and_complete_recall_with_one_undo() {
+    use hex_project::{DeviceCommand as D, DeviceVariant as V};
+    let (service, initial, device) = fixture(NativeDeviceClass::Effect, "hex.utility");
+    let track = initial.state.project.tracks()[0].id();
+    let instrument = initial
+        .state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let edit = |command: D| {
+        service.submit(Request::Edit(command.into())).unwrap();
+        let event = event(&service);
+        assert!(event.error.is_none(), "{:?}", event.error);
+        event.state
+    };
+    edit(D::SetDeviceBypass {
+        device,
+        bypassed: false,
+    });
+    edit(D::CaptureTrackSound {
+        track,
+        slot: V::A,
+        overwrite: false,
+    });
+    edit(D::SetDeviceBypass {
+        device,
+        bypassed: true,
+    });
+    edit(D::SetDeviceBypass {
+        device: instrument,
+        bypassed: true,
+    });
+    let before = edit(D::CaptureTrackSound {
+        track,
+        slot: V::B,
+        overwrite: false,
+    });
+    let selected = edit(D::RecallTrackSound {
+        track,
+        slot: V::A,
+        only: Some(device),
+    });
+    assert!(selected.project.device(instrument).unwrap().bypassed());
+    assert!(!selected.project.device(device).unwrap().bypassed());
+    service.submit(Request::Undo).unwrap();
+    assert_eq!(event(&service).state.project, before.project);
+    let all = edit(D::RecallTrackSound {
+        track,
+        slot: V::A,
+        only: None,
+    });
+    assert!(!all.project.device(instrument).unwrap().bypassed());
+    assert!(!all.project.device(device).unwrap().bypassed());
+    assert_eq!(
+        edit(D::RecallTrackSound {
+            track,
+            slot: V::B,
+            only: None
+        })
+        .project,
+        before.project
+    );
+    let changed = edit(D::RemoveDevice(device));
+    service
+        .submit(Request::Edit(
+            D::RecallTrackSound {
+                track,
+                slot: V::A,
+                only: None,
+            }
+            .into(),
+        ))
+        .unwrap();
+    let refused = event(&service);
+    assert!(refused.error.is_some());
+    assert_eq!(refused.state.project, changed.project);
+}

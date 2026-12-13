@@ -855,3 +855,90 @@ fn chain_capture_keeps_order_and_nested_state_and_is_atomic() {
     assert!(editor.redo());
     assert_eq!(editor.project(), &after);
 }
+
+#[test]
+fn track_sound_recall_remaps_modulation_and_preserves_provider_comparison() {
+    use crate::DeviceCommand as D;
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let track = add_track(&mut editor, "keys");
+    let device = run_device(
+        &mut editor,
+        D::InsertDevice {
+            track,
+            before: None,
+            state: effect(9),
+        }
+        .into(),
+    );
+    let modulation = remap::remap_bank(
+        &root_with_media().modulation,
+        editor.project().next_identity(),
+    )
+    .unwrap();
+    editor
+        .execute(
+            D::ReplaceDeviceModulation {
+                device,
+                modulation: modulation.clone(),
+            }
+            .into(),
+        )
+        .unwrap();
+    let slot = DeviceVariant::A;
+    editor
+        .execute(
+            D::CaptureTrackSound {
+                track,
+                slot,
+                overwrite: false,
+            }
+            .into(),
+        )
+        .unwrap();
+    editor
+        .execute(
+            D::ReplaceDeviceModulation {
+                device,
+                modulation: DeviceModulation::default(),
+            }
+            .into(),
+        )
+        .unwrap();
+    editor
+        .execute(
+            D::ReplaceDeviceComparison {
+                device,
+                state: effect(3),
+                comparison: Some(DeviceComparison::new(DeviceVariant::B, effect(7))),
+            }
+            .into(),
+        )
+        .unwrap();
+    let before = editor.project().clone();
+    let recall = || {
+        Command::from(D::RecallTrackSound {
+            track,
+            slot,
+            only: Some(device),
+        })
+    };
+    editor.execute(recall()).unwrap();
+    let new = editor.project().device(device).unwrap();
+    assert_eq!(new.state(), &effect(9));
+    assert_eq!(new.active_variant(), DeviceVariant::B);
+    assert_eq!(new.comparison().unwrap().inactive(), &effect(7));
+    assert_ne!(new.modulation().sources()[0].id, modulation.sources()[0].id);
+    assert_eq!(
+        new.modulation().routes()[0].source,
+        new.modulation().sources()[0].id
+    );
+    let restored = editor.project().clone();
+    assert_eq!(
+        Project::from_snapshot(restored.snapshot()).unwrap(),
+        restored
+    );
+    editor.execute(recall()).unwrap();
+    assert_eq!(editor.project(), &restored);
+    assert!(editor.undo());
+    assert_eq!(editor.project().device(device), before.device(device));
+}

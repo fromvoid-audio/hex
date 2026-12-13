@@ -5,6 +5,11 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub enum DeviceCommand {
+    RecallTrackSound {
+        track: TrackId,
+        slot: crate::DeviceVariant,
+        only: Option<DeviceId>,
+    },
     CaptureTrackSound {
         track: TrackId,
         slot: crate::DeviceVariant,

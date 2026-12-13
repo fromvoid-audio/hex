@@ -97,3 +97,89 @@ impl Project {
         Ok(Created::None)
     }
 }
+
+impl Project {
+    /// Require the saved identities, parents, classes and provider types.
+    /// No snapshot can recreate removed devices or silently target replacements.
+    pub fn compatible_track_sound(
+        &self,
+        track: TrackId,
+        slot: DeviceVariant,
+    ) -> Result<&TrackSound, Invalid> {
+        let row = self.track(track).ok_or(Invalid("missing sound track"))?;
+        if row.is_group() || row.is_frozen() {
+            return Err(Invalid("choose an unfrozen device track"));
+        }
+        let sound = self
+            .track_sound(track, slot)
+            .ok_or(Invalid("capture this track sound first"))?;
+        let mut roots = sound.unit.roots().iter();
+        let mut chain = row.ordered_device_chain();
+        let stale = || Invalid("track devices changed · capture a new sound");
+        for (&id, node) in sound.devices.iter().zip(sound.unit.nodes()) {
+            use crate::DeviceUnitClass as C;
+            let (live, class) = match chain.next().ok_or_else(stale)? {
+                TrackDeviceRef::Instrument(d) => (d, C::Instrument),
+                TrackDeviceRef::MidiProcessor(d) => (d, C::MidiProcessor),
+                TrackDeviceRef::Effect(d) => (d, C::Effect),
+            };
+            if live.id().value() != id
+                || live.state().type_id() != node.state.type_id()
+                || live.parent().map(|p| p.value())
+                    != node
+                        .parent
+                        .and_then(|index| sound.devices.get(index).copied())
+                || (node.parent.is_none() && roots.next() != Some(&class))
+                || (node.parent.is_some() && class != C::Effect)
+            {
+                return Err(stale());
+            }
+        }
+        if chain.next().is_some() || roots.next().is_some() {
+            return Err(stale());
+        }
+        Ok(sound)
+    }
+
+    pub(crate) fn recall_track_sound(
+        &mut self,
+        track: TrackId,
+        slot: DeviceVariant,
+        only: Option<crate::DeviceId>,
+    ) -> Result<Created, Invalid> {
+        let sound = self.compatible_track_sound(track, slot)?;
+        if only.is_some_and(|id| !sound.devices.contains(&id.value())) {
+            return Err(Invalid("device is outside this track sound"));
+        }
+        let unit = sound.unit.clone();
+        let ids = self
+            .track(track)
+            .ok_or(Invalid("missing sound track"))?
+            .ordered_device_chain()
+            .map(|entry| match entry {
+                TrackDeviceRef::Instrument(d)
+                | TrackDeviceRef::MidiProcessor(d)
+                | TrackDeviceRef::Effect(d) => d.id(),
+            })
+            .collect::<Vec<_>>();
+        for (device, node) in ids.into_iter().zip(unit.nodes()) {
+            if only.is_some_and(|id| id != device) {
+                continue;
+            }
+            let replace = crate::device_unit_template::relative_modulation(
+                self.device(device)
+                    .ok_or(Invalid("missing track device"))?
+                    .modulation(),
+            )? != node.modulation;
+            self.edit_device(device, |entry| {
+                entry.replace_state(node.state.clone())?;
+                entry.bypassed = node.bypassed;
+                Ok(())
+            })?;
+            if replace {
+                self.install_sound_modulation(device, &node.modulation)?;
+            }
+        }
+        Ok(Created::None)
+    }
+}

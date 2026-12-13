@@ -38,6 +38,16 @@ impl WorkerLoop {
             .as_deref()
             .map(PathBuf::as_path);
         match request {
+            Request::Edit(command) => {
+                let hex_project::DeviceCommand::RecallTrackSound { track, slot, .. } =
+                    command.as_device()?
+                else {
+                    return None;
+                };
+                crate::service::preset::validate_track_recall(session, *track, *slot)
+                    .err()
+                    .map(Err)
+            }
             Request::MoveTrackDevices {
                 project_generation: generation,
                 revision: source_revision,
