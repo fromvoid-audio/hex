@@ -24,6 +24,12 @@ pub(in super::super) struct SpectrumSelection {
     pub(in super::super) test_now: Option<std::time::Instant>,
 }
 impl SpectrumSelection {
+    // Detached pad keys are local to the displayed rack. Track entries
+    // use their own canonical ID and survive changing the displayed owner.
+    pub(in crate::editor::device_panel) fn retire_pad_keys(&mut self) {
+        self.off.retain(|key, id| *key == id.value());
+    }
+
     fn enabled_raw(&self, device: u64) -> bool {
         !self.off.contains_key(&device)
     }
@@ -187,11 +193,12 @@ pub(in crate::editor) fn reconcile(view: &mut EditorView) -> bool {
     if let Some(state) = view.state.as_ref()
         && view.device_panel.eq_spectrum.revision != Some(state.revision)
     {
-        view.device_panel.eq_spectrum.off.retain(|_, id| {
-            state
-                .project
-                .device(*id)
-                .is_some_and(|device| supports_spectrum(device.state().type_id()))
+        view.device_panel.eq_spectrum.off.retain(|key, id| {
+            state.project.device(*id).is_some_and(|device| {
+                supports_spectrum(device.state().type_id())
+                    || (*key != id.value()
+                        && device.state().type_id().as_str() == Ok("hex.rack.drum"))
+            })
         });
         view.device_panel.eq_spectrum.revision = Some(state.revision);
     }
@@ -383,7 +390,11 @@ pub(in crate::editor) fn toggle(
         &*cx,
         format!("eq8-spectrum-{}", device.value()),
         "spectrum",
-        "show live output spectrum while audio is available",
+        if kind == hex_devices::filter::TYPE_ID {
+            "show live input and output spectra"
+        } else {
+            "show live output spectrum while audio is available"
+        },
         theme::DeviceActionRole::Normal,
         enabled,
     )
@@ -398,10 +409,12 @@ pub(in crate::editor) fn toggle(
             return;
         }
         if view.device_panel.eq_spectrum.enabled(device) {
+            let canonical =
+                drum_panel::voice::address(view, device).map_or(device, |addr| addr.rack_id());
             view.device_panel
                 .eq_spectrum
                 .off
-                .insert(device.value(), device);
+                .insert(device.value(), canonical);
             clear_status(view);
         } else {
             view.device_panel.eq_spectrum.off.remove(&device.value());

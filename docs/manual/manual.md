@@ -759,7 +759,7 @@ select a track and press backtick (`` ` ``) to open its device chain in the lowe
 
 - hover over the stereo meter beside a device to inspect recent peaks. transient shaper, clipper, declick, channel eq, eq three, redux, erosion and phaser-flanger show the history directly on the card. the line shows input and the columns show output. the readouts show the loudest peaks in the last two seconds. the top grid line is 0 dbfs. output above it uses the overload color. these are meter peaks, so individual sample shapes and phase are not shown.
 - on **transient shaper**, adjust attack or sustain to see how the detector shapes a 128 ms reference hit. the preview works while stopped. on **clipper**, the curve shows the static clipping stage and the knee shows the input level at which clipping starts.
-- on **filter**, the cutoff marker follows the static wet response before lfo and envelope modulation. the center line represents 0 db of gain. toggle **spectrum** to see the measured output and held peaks on the same logarithmic frequency axis. the spectrum uses its own −96 to 0 dbfs scale and clears when fresh audio is unavailable.
+- on **filter**, the cutoff marker follows the static wet response before lfo and envelope modulation. the center line represents 0 db of gain. toggle **spectrum** to see the incoming trace, filled output and filter curve on the same logarithmic frequency axis. inside a drum rack these signals come from that insert on the selected pad, before the pads are mixed. the spectrum uses its own −96 to 0 dbfs scale and clears when fresh audio is unavailable.
 
 ## universal a/b compare
 

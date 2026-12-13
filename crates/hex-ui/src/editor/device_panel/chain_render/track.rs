@@ -584,7 +584,9 @@ pub(in crate::editor) fn render_track(
                 render_midi_processor(view, window.as_deref(), cx, device)
             }
             NativeDeviceClass::Instrument => {
-                render_instrument(view, window.as_deref(), cx, track_id, device)
+                let card = render_instrument(view, window.as_deref(), cx, track_id, device);
+                spectrum_identities.extend(drum_panel::voice::visible_filters(view));
+                card
             }
             NativeDeviceClass::Effect => {
                 render_effect(view, window.as_deref(), cx, track_id, device)

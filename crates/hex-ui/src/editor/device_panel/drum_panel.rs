@@ -997,6 +997,9 @@ mod tests {
         assert_eq!(high[0], first[0]);
         visual.simulate_resize(size(px(3000.), px(800.)));
         visual.run_until_parked();
+        let mut callback = editor.update(&mut visual, |view, _| {
+            super::super::install_spectrum_test_channel(view)
+        });
         let filtered = load(&mut visual, hex_devices::filter::TYPE_ID);
         assert_eq!(
             filtered
@@ -1018,8 +1021,29 @@ mod tests {
         let response = visual
             .debug_bounds(format!("filter-response-{fx_id}").leak())
             .unwrap();
-        assert!(response.size.width >= px(100.) && response.size.height >= px(80.));
+        assert!(response.size.width >= px(340.) && response.size.height >= px(80.));
+        callback.begin_block();
+        let target = callback.current().expect("mounted pad filter");
+        assert_eq!(target.identity.device_id, fx_id);
+        assert_eq!(
+            target.identity.pad_filter_target(),
+            Some((hex_engine::ProcessorChainOwner::Track(track.value()), 127))
+        );
+        let toggle = visual
+            .debug_bounds(format!("eq8-spectrum-{fx_id}").leak())
+            .unwrap();
+        visual.simulate_click(toggle.center(), Modifiers::default());
+        visual.run_until_parked();
         let color = click(&mut visual, format!("drum-{id}-colour-6"));
+        callback.begin_block();
+        assert!(
+            callback.current().is_none(),
+            "spectrum stays off across pad edits"
+        );
+        visual.simulate_click(toggle.center(), Modifiers::default());
+        visual.run_until_parked();
+        callback.begin_block();
+        assert_eq!(callback.current().unwrap().identity, target.identity);
         assert_eq!(color.last().unwrap().color, 6);
         assert_eq!(color[0].color, 0);
         let accent: gpui::Hsla = editor.read_with(&visual, |_, cx| {

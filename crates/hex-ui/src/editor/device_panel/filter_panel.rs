@@ -12,7 +12,7 @@ use hex_engine::{NativeDeviceClass, NativeDeviceView};
 use hex_lattice_contract::{NativeDeviceState, ParameterId, ParameterValue};
 use hex_project::Device;
 
-pub(super) const FRAME_WIDTH: f32 = 540.0;
+pub(super) const FRAME_WIDTH: f32 = 760.0;
 const DIAL_GAP: f32 = 3.0;
 const DIAL_PAIR_WIDTH: f32 = 2.0 * hex_widgets::MICRO_DIAL_WIDTH + DIAL_GAP;
 const MORPH_MODES: [ParameterValue; 4] = [

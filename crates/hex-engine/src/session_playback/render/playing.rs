@@ -68,6 +68,7 @@ impl SessionPlayback {
         for runtime in self.mutable_instruments.iter_mut().flatten() {
             runtime.begin_block();
         }
+        let pad_capture = self.begin_pad_capture(observer.as_deref());
         let tail_limit = self.tails.group_limit;
         for tail in self.tails.mutable_instruments[..tail_limit]
             .iter_mut()
@@ -738,6 +739,7 @@ impl SessionPlayback {
             output_offset = chunk_end;
         }
 
+        self.finish_pad_capture(pad_capture, observer, output.len());
         self.commit_playing_block(routing::PlayingBlockCommit {
             output,
             output_offset,

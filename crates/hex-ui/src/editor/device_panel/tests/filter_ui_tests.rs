@@ -38,7 +38,7 @@ fn filter_panel_exposes_controls_and_wet_response(cx: &mut TestAppContext) {
             format!("device-body-{}", device.value()).into_boxed_str(),
         ))
         .unwrap();
-    assert!(response.size.width >= px(100.0));
+    assert!(response.size.width >= px(340.0));
     assert!(response.size.height >= px(80.0));
     for parameter in [
         1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 21,
@@ -75,6 +75,7 @@ fn filter_panel_exposes_controls_and_wet_response(cx: &mut TestAppContext) {
     });
     visual.run_until_parked();
     assert!(visual.debug_bounds(selector("filter-spectrum")).is_some());
+    assert!(visual.debug_bounds(selector("filter-input")).is_some());
     let button = visual.debug_bounds(selector("eq8-spectrum")).unwrap();
     assert!(button.right() <= response.right() + px(6.));
     visual.simulate_click(button.center(), Modifiers::default());

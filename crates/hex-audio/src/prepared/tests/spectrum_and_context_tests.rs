@@ -654,3 +654,108 @@ fn selected_target_is_rejected_when_project_switches_at_block_boundary() {
     ));
     shutdown_spectrum_test_channel(control, callback, reaper);
 }
+
+#[test]
+fn pad_filter_publishes_paired_spectra_from_a_real_track() {
+    use hex_lattice::drum_rack::{DrumRackSpec, PadEffect};
+    use hex_project::{
+        BeatTime, Command, Created, Editor, MidiCommand, Project, TrackCommand, TrackDeviceSlot,
+    };
+    use std::num::{NonZeroU8, NonZeroU64};
+    let mut rack = DrumRackSpec::empty_grid(NonZeroU64::MIN, 36, 1).unwrap();
+    rack.pads[0].state = Some(
+        hex_engine::default_native_device_state_for_class(
+            hex_engine::NativeDeviceClass::Instrument,
+            hex_devices::subtractive::SUBTRACTIVE_TYPE_ID,
+        )
+        .unwrap(),
+    );
+    let filter = hex_devices::filter::TYPE_ID;
+    rack.pads[0].effects.push(PadEffect {
+        id: NonZeroU8::MIN,
+        bypassed: false,
+        state: hex_engine::default_native_device_state(filter).unwrap(),
+    });
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(TrackCommand::InsertTrackWithDevice {
+            name: "kit".into(),
+            before_track: None,
+            slot: TrackDeviceSlot::Instrument,
+            state: rack.encode_state().unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let beat = BeatTime::from_raw(1 << 32);
+    let Created::Clip(clip) = editor
+        .execute(Command::from(MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: beat,
+        }))
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    editor
+        .execute(Command::from(MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: beat,
+            pitch: 36,
+            channel: 0,
+            velocity: 120,
+        }))
+        .unwrap();
+    let revision = hex_engine::PreparedRevision::prepare(
+        editor.project(),
+        &Default::default(),
+        Arc::new(hex_devices::SineTable::new()),
+        None,
+    )
+    .unwrap();
+    let mut playback = Playback::try_from_prepared_with_session(Arc::new(revision)).unwrap();
+    playback.apply(PlaybackCommand::Play);
+    let (mut control, mut callback, mut reader, reaper) = spectrum_test_channel();
+    let revision = control.publish(playback).unwrap();
+    let identity = PostNodeIdentity::new(
+        hex_engine::ProcessorChainOwner::Track(track.value()),
+        Project::pad_device_key(36, 1),
+        filter,
+    );
+    control
+        .spectrum_target
+        .select(identity, 0, revision, 48000)
+        .unwrap();
+    let at = Instant::now();
+    for _ in 0..16 {
+        let mut output = [[0.; 2]; 256];
+        let mut render = || {
+            callback.begin_block();
+            callback.render(&mut output).unwrap();
+        };
+        #[cfg(feature = "allocation-probe")]
+        assert_eq!(allocation_counter::measure(&mut render).count_total, 0);
+        #[cfg(not(feature = "allocation-probe"))]
+        render();
+        let stage = callback.capture.spectrum_stages().get(0).unwrap();
+        assert!(stage.complete());
+        assert_ne!(stage.input_frames, stage.frames);
+        assert!(matches!(
+            callback.finish_spectrum_block(at, true),
+            Some(crate::spectrum_worker::CaptureOutcome::Queued { .. })
+        ));
+    }
+    let deadline = Instant::now() + std::time::Duration::from_millis(500);
+    let pair = loop {
+        if let Some(pair) = reader.try_latest_pair_at(at) {
+            break pair;
+        }
+        assert!(Instant::now() < deadline, "no pad FFT");
+        std::thread::yield_now();
+    };
+    assert_ne!(pair.input.unwrap().bins_dbfs, pair.output.frame.bins_dbfs);
+    shutdown_spectrum_test_channel(control, callback, reaper);
+}

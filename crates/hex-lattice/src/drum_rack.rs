@@ -42,6 +42,8 @@ mod effects;
 pub use effects::validate_pad_effect;
 mod multi_output;
 mod runtime;
+mod signals;
+pub use signals::PadSignals;
 mod spec;
 #[cfg(test)]
 mod tests;

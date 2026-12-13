@@ -196,6 +196,12 @@ pub struct PostNodeIdentity {
 }
 
 impl PostNodeIdentity {
+    pub fn pad_filter_target(self) -> Option<(ProcessorChainOwner, u8)> {
+        let [pitch, slot] = u16::try_from(u64::MAX - self.device_id).ok()?.to_be_bytes();
+        (pitch < 128 && slot != 0 && self.device_type.as_str() == Ok("hex.filter"))
+            .then_some((self.owner, pitch))
+    }
+
     pub const fn new(
         owner: ProcessorChainOwner,
         device_id: u64,
@@ -229,6 +235,11 @@ pub use hex_lattice::NodeSignalPhase;
 /// until the full render and caller's final output validation succeed.
 /// Real-time observers must not allocate, block or retain either sample borrow.
 pub trait NodeSignalSink {
+    /// The mounted rack editor displays a single pad at a time.
+    fn pad_target(&self) -> Option<(ProcessorChainOwner, u8)> {
+        None
+    }
+
     fn observe_signal(
         &mut self,
         identity: PostNodeIdentity,
@@ -292,6 +303,7 @@ impl NodeSignalOwnerFilter for Option<ProcessorChainOwner> {
 pub struct FilteredNodeSignalObserver<F, P> {
     filter: P,
     observe: F,
+    pad: Option<(ProcessorChainOwner, u8)>,
 }
 
 impl<F, P> FilteredNodeSignalObserver<F, P>
@@ -300,7 +312,16 @@ where
     P: NodeSignalOwnerFilter,
 {
     pub const fn new(filter: P, observe: F) -> Self {
-        Self { filter, observe }
+        Self {
+            filter,
+            observe,
+            pad: None,
+        }
+    }
+
+    pub fn with_pad_target(mut self, pad: Option<(ProcessorChainOwner, u8)>) -> Self {
+        self.pad = pad;
+        self
     }
 }
 
@@ -326,6 +347,10 @@ where
         frames: &[Frame],
     ) {
         (self.observe)(identity, phase, offset, frames);
+    }
+
+    fn pad_target(&self) -> Option<(ProcessorChainOwner, u8)> {
+        self.pad
     }
 
     fn observes_owner(&self, owner: ProcessorChainOwner) -> bool {
@@ -356,6 +381,10 @@ impl NodeSignalSink for ShiftedNodeSignalObserver<'_, '_> {
     ) {
         self.inner
             .observe_signal(identity, phase, self.offset.saturating_add(at), frames);
+    }
+
+    fn pad_target(&self) -> Option<(ProcessorChainOwner, u8)> {
+        self.inner.pad_target()
     }
 
     fn observes_owner(&self, owner: ProcessorChainOwner) -> bool {

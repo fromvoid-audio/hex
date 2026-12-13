@@ -16,6 +16,61 @@ pub(super) struct PlayingBlockCommit<'a, 'cap, 'p, P: MediaPages + ?Sized> {
 }
 
 impl SessionPlayback {
+    fn pad_runtime_index(&self, owner: crate::ProcessorChainOwner) -> Option<usize> {
+        use crate::ProcessorChainOwner::*;
+        self.revision
+            .arrangement()
+            .tracks()
+            .iter()
+            .position(|track| match owner {
+                Track(id) => track.canonical_track_id().is_some_and(|t| t.value() == id),
+                Source(id) => {
+                    track.receives_source_audio()
+                        && track.source_id().is_some_and(|source| source.value() == id)
+                }
+                _ => false,
+            })
+    }
+
+    pub(in crate::session_playback::render) fn begin_pad_capture(
+        &mut self,
+        observer: Option<&crate::NodeSignalObserver<'_>>,
+    ) -> Option<(usize, crate::ProcessorChainOwner)> {
+        let (owner, note) = observer?.pad_target()?;
+        let index = self.pad_runtime_index(owner)?;
+        self.mutable_instruments
+            .get_mut(index)?
+            .as_mut()?
+            .pad_signals()?
+            .begin(Some(note));
+        Some((index, owner))
+    }
+
+    pub(in crate::session_playback::render) fn finish_pad_capture(
+        &mut self,
+        capture: Option<(usize, crate::ProcessorChainOwner)>,
+        observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
+        frames: usize,
+    ) {
+        let (Some((index, owner)), Some(sink)) = (capture, observer.as_mut()) else {
+            return;
+        };
+        if let Some(signals) = self.mutable_instruments[index]
+            .as_mut()
+            .and_then(|r| r.pad_signals())
+        {
+            signals.visit(frames, |note, slot, kind, input, output| {
+                let identity = crate::PostNodeIdentity::new(
+                    owner,
+                    hex_project::Project::pad_device_key(note, slot),
+                    kind,
+                );
+                sink.observe_signal(identity, crate::NodeSignalPhase::Input, 0, input);
+                sink.observe_signal(identity, crate::NodeSignalPhase::Output, 0, output);
+            });
+        }
+    }
+
     pub(in crate::session_playback::render) fn commit_instruments(&mut self) {
         let tracks = self.revision.arrangement().tracks();
         for (index, runtime) in self.mutable_instruments.iter_mut().enumerate() {

@@ -3,6 +3,10 @@
 use super::*;
 
 impl MutableInstrumentRuntime for DrumRackRuntime {
+    fn pad_signals(&mut self) -> Option<&mut PadSignals> {
+        Some(&mut self.signals)
+    }
+
     fn sample_playhead(&self) -> Option<crate::SamplePlayhead> {
         self.pads
             .iter()
@@ -348,7 +352,8 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
                     &pad_resources,
                 );
                 pad.event_len = 0;
-                pad.process_effects(scratch, chunk_clock_ref);
+                self.signals
+                    .process(pad.receive_note, &mut pad.effects, scratch, chunk_clock_ref);
                 if let Some(delay) = &mut pad.delay {
                     delay.process(scratch);
                 }
@@ -540,6 +545,7 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
 
     fn fixed_storage_bytes(&self) -> usize {
         let mut total = std::mem::size_of::<Self>()
+            .saturating_add(self.signals.storage())
             .saturating_add(
                 self.pads
                     .capacity()

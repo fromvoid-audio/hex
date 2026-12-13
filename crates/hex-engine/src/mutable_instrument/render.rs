@@ -110,7 +110,14 @@ impl MutableInstrumentTrackRuntime {
         width.max(1) as usize
     }
 
+    pub(crate) fn pad_signals(&mut self) -> Option<&mut hex_lattice::drum_rack::PadSignals> {
+        self.pair.pad_signals()
+    }
+
     pub(crate) fn begin_block(&mut self) {
+        if let Some(signals) = self.pair.pad_signals() {
+            signals.begin(None);
+        }
         self.pair.begin_block();
         if let Some(stage) = &mut self.midi_processor {
             stage.begin_block();

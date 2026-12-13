@@ -14,7 +14,12 @@ pub(super) struct Graph {
     rate: u32,
     cutoff: f32,
     response: Option<[[f32; 2]; 129]>,
-    spectrum: Option<spectrum_display::SpectrumCurves>,
+    spectrum: Option<Traces>,
+}
+
+struct Traces {
+    input: Option<Vec<[f32; 2]>>,
+    output: Vec<[f32; 2]>,
 }
 
 impl Preview {
@@ -30,7 +35,13 @@ impl Preview {
                 return false;
             }
             graph.spectrum = result.map(|published| {
-                spectrum_display::curves(&published.output.frame, |hz| position(hz, graph.rate))
+                let levels = |frame: &hex_audio::spectrum::SpectrumFrame| {
+                    spectrum_display::levels(frame, |hz| position(hz, graph.rate))
+                };
+                Traces {
+                    input: published.input.as_ref().map(levels),
+                    output: levels(&published.output.frame),
+                }
             });
             cx.notify();
             true
@@ -65,7 +76,8 @@ impl gpui::Render for Graph {
         let spectrum = self
             .spectrum
             .as_ref()
-            .map(|s| (s.level.clone(), s.peak.clone()));
+            .map(|s| (s.output.clone(), s.input.clone()));
+        let paired = spectrum.as_ref().is_some_and(|(_, input)| input.is_some());
         let live = spectrum.is_some();
         let db = points.map(|points| {
             let at = x * 128.;
@@ -109,7 +121,14 @@ impl gpui::Render for Graph {
                                 }
                             }
                         };
-                        if let Some((levels, peaks)) = spectrum {
+                        if let Some((levels, input)) = spectrum {
+                            if let Some(input) = input {
+                                let mut before = PathBuilder::stroke(px(1.25));
+                                trace(&mut before, &input);
+                                if let Ok(path) = before.build() {
+                                    window.paint_path(path, rgb(style.muted));
+                                }
+                            }
                             let mut fill = PathBuilder::fill();
                             trace(&mut fill, &levels);
                             fill.line_to(pos(1., 0.));
@@ -118,17 +137,17 @@ impl gpui::Render for Graph {
                             if let Ok(path) = fill.build() {
                                 window.paint_path(
                                     path,
-                                    gpui::Hsla::from(rgb(style.accent)).opacity(0.24),
+                                    gpui::Hsla::from(rgb(style.text)).opacity(0.16),
                                 );
                             }
-                            let mut hold = PathBuilder::stroke(px(0.8));
-                            trace(&mut hold, &peaks);
-                            if let Ok(path) = hold.build() {
-                                window.paint_path(path, rgb(style.muted));
+                            let mut after = PathBuilder::stroke(px(1.));
+                            trace(&mut after, &levels);
+                            if let Ok(path) = after.build() {
+                                window.paint_path(path, rgb(style.text));
                             }
                         }
                         if let (Some(points), Some((y, _))) = (points, db) {
-                            let mut path = PathBuilder::stroke(px(1.5));
+                            let mut path = PathBuilder::stroke(px(1.8));
                             trace(&mut path, &points);
                             if let Ok(path) = path.build() {
                                 window.paint_path(path, rgb(style.accent));
@@ -175,7 +194,24 @@ impl gpui::Render for Graph {
                         .right(px(3.))
                         .debug_selector(move || format!("filter-spectrum-{id}"))
                         .text_color(rgb(style.text))
-                        .child(theme::text("out −96…0 dbfs")),
+                        .flex()
+                        .gap(px(6.))
+                        .bg(rgb(style.background))
+                        .px(px(3.))
+                        .when(paired, |el| {
+                            el.child(
+                                div()
+                                    .debug_selector(move || format!("filter-input-{id}"))
+                                    .text_color(rgb(style.muted))
+                                    .child(theme::text("in")),
+                            )
+                        })
+                        .child(theme::text("out −96…0 dbfs"))
+                        .child(
+                            div()
+                                .text_color(rgb(style.accent))
+                                .child(theme::text("curve")),
+                        ),
                 )
             })
     }

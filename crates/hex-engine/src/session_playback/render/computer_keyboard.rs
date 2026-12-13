@@ -125,6 +125,7 @@ impl SessionPlayback {
         for runtime in self.mutable_instruments.iter_mut().flatten() {
             runtime.begin_block();
         }
+        let pad_capture = self.begin_pad_capture(observer.as_deref());
         self.scratch.releases.clear();
         self.scratch.releases.extend(
             self.route_state
@@ -613,6 +614,7 @@ impl SessionPlayback {
                 }
             }
         }
+        self.finish_pad_capture(pad_capture, observer, output.len());
         self.commit_instruments();
         for tail in self.tails.mutable_instruments[..tail_limit]
             .iter_mut()

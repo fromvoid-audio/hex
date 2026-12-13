@@ -58,6 +58,10 @@ pub(in crate::editor::device_panel) fn draft(
 }
 
 impl Address {
+    pub(in crate::editor::device_panel) fn rack_id(self) -> DeviceId {
+        self.target.device
+    }
+
     pub(in crate::editor::device_panel) fn current(
         self,
         view: &EditorView,
@@ -387,4 +391,36 @@ impl CachedVoice {
             })
             .map(|(_, device)| device.id())
     }
+}
+
+pub(in crate::editor::device_panel) fn visible_filters(
+    view: &EditorView,
+) -> impl Iterator<Item = hex_engine::PostNodeIdentity> + '_ {
+    let panel = &view.device_panel;
+    panel.drum_voice.iter().flat_map(move |cache| {
+        let t = cache.target;
+        cache.devices.iter().filter_map(move |(slot, model)| {
+            if model.state().type_id() != hex_devices::filter::TYPE_ID
+                || panel.collapsed.contains(&t.device)
+                || panel
+                    .drum_chain
+                    .collapsed
+                    .contains(&(t.device, t.pad, *slot))
+                || panel.drum_picker == Some((t.device, t.pad))
+                || t.current_rack(view) != Some(t.device)
+            {
+                return None;
+            }
+            let owner = match panel.owner? {
+                DevicePanelOwner::Track(id) => hex_engine::ProcessorChainOwner::Track(id.value()),
+                DevicePanelOwner::Source(id) => hex_engine::ProcessorChainOwner::Source(id.value()),
+                _ => return None,
+            };
+            Some(hex_engine::PostNodeIdentity::new(
+                owner,
+                model.id().value(),
+                model.state().type_id(),
+            ))
+        })
+    })
 }

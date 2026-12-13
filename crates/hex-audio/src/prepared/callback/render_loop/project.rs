@@ -114,7 +114,11 @@ impl Callback {
                       frames: &[Frame]| {
                     stages.observe_signal(paused_targets, identity, phase, offset, frames)
                 },
-            );
+            )
+            .with_pad_target(paused_targets.and_then(|set| {
+                set.iter()
+                    .find_map(|(_, target)| target.identity.pad_filter_target())
+            }));
             let observer: Option<&mut hex_engine::NodeSignalObserver<'_>> =
                 node_observed.then_some(&mut observe);
             let rolling_track = rolling_recorder.track_target();
@@ -275,7 +279,11 @@ impl Callback {
                   frames: &[Frame]| {
                 spectrum_stages.observe_signal(targets, identity, phase, offset, frames)
             },
-        );
+        )
+        .with_pad_target(targets.and_then(|set| {
+            set.iter()
+                .find_map(|(_, target)| target.identity.pad_filter_target())
+        }));
         let mut project_capture = spectrum_capture.as_mut().and_then(|c| c.project.as_mut());
         let selection = project_capture
             .as_ref()

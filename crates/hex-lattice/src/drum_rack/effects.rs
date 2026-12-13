@@ -16,6 +16,10 @@ pub(super) struct PreparedEffect {
 }
 
 impl PreparedEffect {
+    pub(super) fn is_filter(&self) -> bool {
+        self.id.1.as_str() == Ok("hex.filter")
+    }
+
     pub fn prepare(
         registry: NativeDeviceRegistry<'_>,
         effect: &PadEffect,
@@ -80,7 +84,7 @@ impl PreparedEffect {
 }
 
 pub(super) struct Effect {
-    id: (NonZeroU8, DeviceTypeId),
+    pub(super) id: (NonZeroU8, DeviceTypeId),
     gains: [f32; 2],
     matrix: crate::StereoMatrix,
     processor: Option<Box<dyn NativeProcessorRuntime>>,

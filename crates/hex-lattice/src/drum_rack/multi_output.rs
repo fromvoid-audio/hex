@@ -239,7 +239,8 @@ impl MultiOutputInstrumentRuntime for DrumRackRuntime {
                     &pad_resources,
                 );
                 pad.event_len = 0;
-                pad.process_effects(scratch, chunk_clock_ref);
+                self.signals
+                    .process(pad.receive_note, &mut pad.effects, scratch, chunk_clock_ref);
                 if let Some(delay) = &mut pad.delay {
                     delay.process(scratch);
                 }
