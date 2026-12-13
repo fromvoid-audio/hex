@@ -528,6 +528,19 @@ impl EditorView {
                         .flex_shrink_0()
                 }]),
         )
+        .children(
+            (header_height >= 2.0 * TRACK_ROW_HEIGHT
+                && !state.project.return_tracks().is_empty()
+                && self.session_grid.send_menu_track != Some(track_id))
+            .then(|| {
+                crate::editor::device_panel::header_send_bank(
+                    self,
+                    cx,
+                    track,
+                    state.project.return_tracks(),
+                )
+            }),
+        )
         .children(self.track_resize_handles(track_id, cx))
         .on_mouse_down(
             MouseButton::Right,
