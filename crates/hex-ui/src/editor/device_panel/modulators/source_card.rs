@@ -367,7 +367,7 @@ pub(in crate::editor) fn source_effect_card(
         .as_ref()
         .map_or(0, |state| nested::depth(&state.project, id));
     let marker = nested::membership_marker(active_theme, device, nest_depth);
-    let output = device_meter::render(view, device, cx);
+    let output = device_meter::render(view, device, cx, false);
     let title = device_comparison::source_title(id, metadata.name, cx);
     let rendered = hex_widgets::device_frame_with_modulators(
         with_device_drag(view, cx, device, class, title),

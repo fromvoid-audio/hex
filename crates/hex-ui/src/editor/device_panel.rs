@@ -109,7 +109,7 @@ pub(in crate::editor) fn sync_target_gain(view: &EditorView, cx: &mut Context<Ed
     gate_panel::display::sync_target_gain(view, cx);
 }
 
-/// Push live EQ / EQ8 analyzer traces directly into mounted `ResponseGraph`
+/// Push live analyzer traces directly into mounted graph
 /// entities without forcing a root `EditorView::render`. Returns
 /// `(any_graph_updated, needs_root_redraw)`.
 pub(in crate::editor) fn push_live_spectra(
@@ -123,10 +123,14 @@ pub(in crate::editor) fn push_live_spectra(
     for (&device, control) in &view.device_panel.eq8_graphs {
         updated |= eq8_panel::push_live_spectrum(view, device, control, cx);
     }
+    for preview in view.device_panel.filter_previews.values() {
+        updated |= preview.push_spectrum(view, cx);
+    }
     let needs_root = view.audio_detail.clip_view_open
         && view.device_panel.active
         && view.device_panel.eq_panels.is_empty()
-        && view.device_panel.eq8_graphs.is_empty();
+        && view.device_panel.eq8_graphs.is_empty()
+        && view.device_panel.filter_previews.is_empty();
     (updated, needs_root)
 }
 mod filter_panel;
@@ -135,6 +139,7 @@ mod gate_panel;
 mod keyboard;
 mod navigation;
 mod nested;
+mod peak_panel;
 mod reverb_panel;
 pub(super) use keyboard::{bind_keys as bind_keyboard_keys, key_up as selection_key_up};
 mod numeric_display;

@@ -203,10 +203,58 @@ impl NativeProcessorRuntime for TransientShaperRuntime {
     }
 }
 
+/// Normalized output envelope for a reference hit at 48 kHz, sampled every
+/// millisecond. Use the actual detector to derive the two independent gain
+/// contributions once. The runtime combines those terms linearly before applying its gain floor.
+pub fn reference_hit(attack: f32, sustain: f32) -> [[f32; 2]; 128] {
+    static HIT: std::sync::OnceLock<[[f32; 3]; 128]> = std::sync::OnceLock::new();
+    let hit = HIT.get_or_init(|| {
+        let prepare = |settings| {
+            PreparedTransientShaper::prepare(settings, 48_000)
+                .expect("fixed reference hit settings are valid")
+                .create_inline_runtime()
+        };
+        let mut onset = prepare([100., 0.]);
+        let mut tail = prepare([0., 100.]);
+        std::array::from_fn(|i| {
+            let input = 0.5 * (-(i as f32) / 55.).exp();
+            let frame = [input; 2];
+            let mut a = 0.;
+            let mut b = 0.;
+            for _ in 0..48 {
+                a = onset.gain(frame);
+                b = tail.gain(frame);
+            }
+            [input, (a - 1.) as f32, (b - 1.) as f32]
+        })
+    });
+    std::array::from_fn(|i| {
+        let [input, onset, tail] = hit[i];
+        let gain = (1. + (attack * onset + sustain * tail) / 100.).max(0.1);
+        [i as f32 / 127., input * gain]
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use hex_lattice::EMPTY_DEVICE_RESOURCES;
+
+    #[test]
+    fn reference_hit_matches_the_processor_at_mixed_settings() {
+        let settings = [72., -81.];
+        let mut runtime = PreparedTransientShaper::prepare(settings, 48_000)
+            .unwrap()
+            .create_inline_runtime();
+        for (i, [_, level]) in reference_hit(settings[0], settings[1])
+            .into_iter()
+            .enumerate()
+        {
+            let mut frames = [[0.5 * (-(i as f32) / 55.).exp(); 2]; 48];
+            runtime.process_block(&mut frames, &EMPTY_DEVICE_RESOURCES);
+            assert!((level - frames[47][0]).abs() < 1e-6);
+        }
+    }
 
     #[test]
     fn shapes_the_attack_and_tail_independently_and_keeps_stereo_linked() {

@@ -18,11 +18,12 @@ fn filter_panel_exposes_controls_and_wet_response(cx: &mut TestAppContext) {
         controller.project().clone(),
         Arc::default(),
     );
-    editor.update(cx, |view, cx| {
+    let mut callback = editor.update(cx, |view, cx| {
         view.selected_track = Some(track);
         view.device_panel.active = true;
         view.audio_detail.clip_view_open = true;
         cx.notify();
+        install_spectrum_test_channel(view)
     });
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1280.0), px(800.0)));
@@ -51,5 +52,108 @@ fn filter_panel_exposes_controls_and_wet_response(cx: &mut TestAppContext) {
         assert!(control.origin.x + control.size.width <= body.origin.x + body.size.width);
         assert!(control.origin.y >= body.origin.y);
         assert!(control.origin.y + control.size.height <= body.origin.y + body.size.height);
+    }
+
+    let selector = |prefix: &str| -> &'static str {
+        Box::leak(format!("{prefix}-{}", device.value()).into_boxed_str())
+    };
+    assert!(visual.debug_bounds(selector("filter-cutoff")).is_some());
+    assert!(visual.debug_bounds(selector("filter-spectrum")).is_none());
+    callback.begin_block();
+    let target = callback
+        .current()
+        .expect("mounted filter requests a real output tap");
+    assert_eq!(target.identity.device_type, type_id);
+    let at = std::time::Instant::now();
+    let pair = eq_ui_tests::graph_layout_tests::analyzed_tone(target, 1000., 0.25, at);
+    editor.update(cx, |view, cx| {
+        view.device_panel.eq_spectrum.test_now = Some(at);
+        view.device_panel
+            .spectrum_results
+            .insert(target.token, pair);
+        assert_eq!(push_live_spectra(view, cx), (true, false));
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(selector("filter-spectrum")).is_some());
+    let button = visual.debug_bounds(selector("eq8-spectrum")).unwrap();
+    assert!(button.right() <= response.right() + px(6.));
+    visual.simulate_click(button.center(), Modifiers::default());
+    visual.run_until_parked();
+    callback.begin_block();
+    assert!(callback.current().is_none());
+    assert!(visual.debug_bounds(selector("filter-spectrum")).is_none());
+    assert!(visual.debug_bounds(selector("filter-cutoff")).is_some());
+}
+
+#[gpui::test]
+fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppContext) {
+    for name in [
+        "hex.transient-shaper",
+        "hex.clipper",
+        "hex.declick",
+        "hex.channel_eq",
+        "hex.eq_three",
+        "hex.redux",
+        "hex.erosion",
+        "hex.phaser_flanger",
+    ] {
+        let (project, track, _, _) = crate::editor::clip_drag_ui_test::midi_project();
+        let kind = hex_lattice_contract::DeviceTypeId::from_static(name);
+        let state = hex_engine::default_native_device_state(kind).unwrap();
+        let metadata =
+            hex_engine::native_device_view_for_class(NativeDeviceClass::Effect, &state).unwrap();
+        let mut controller = Editor::new(project, 8).unwrap();
+        controller
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state,
+            }))
+            .unwrap();
+        let device = controller.project().track(track).unwrap().devices()[0]
+            .id()
+            .value();
+        let (handle, editor) = crate::editor::clip_drag_ui_test::editor_window(
+            cx,
+            controller.project().clone(),
+            Arc::default(),
+        );
+        editor.update(cx, |view, cx| {
+            view.selected_track = Some(track);
+            view.device_panel.active = true;
+            view.audio_detail.clip_view_open = true;
+            cx.notify();
+        });
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1280.), px(800.)));
+        visual.run_until_parked();
+        let mut bounds = |s: String| {
+            visual
+                .debug_bounds(Box::leak(s.clone().into_boxed_str()))
+                .unwrap_or_else(|| panic!("{name} missing {s}"))
+        };
+        let body = bounds(format!("device-body-{device}"));
+        let scope = bounds(format!("device-{device}-peak-history"));
+        let contained = |b: Bounds<Pixels>| {
+            b.left() >= body.left()
+                && b.right() <= body.right()
+                && b.top() >= body.top()
+                && b.bottom() <= body.bottom()
+        };
+        assert!(contained(scope), "{name} {scope:?} outside {body:?}");
+        if matches!(name, "hex.transient-shaper" | "hex.clipper") {
+            let curve = bounds(format!("device-{device}-characteristic"));
+            assert!(contained(curve) && curve.bottom() <= scope.top());
+        }
+        for p in metadata.parameters {
+            let b = bounds(format!(
+                "device-{device}-parameter-{}",
+                p.descriptor.id.value()
+            ));
+            assert!(
+                contained(b) && !b.intersects(&scope),
+                "{name} control {b:?} vs {scope:?} in {body:?}"
+            );
+        }
     }
 }

@@ -42,8 +42,7 @@ mod spectrum;
 pub(super) use spectrum::SpectrumSelection;
 pub(in crate::editor) use spectrum::reconcile as reconcile_spectrum;
 pub(super) use spectrum::{
-    is_eq as is_spectrum_eq, result as spectrum_result, sync_visible as sync_visible_spectra,
-    toggle as spectrum_toggle,
+    result as spectrum_result, sync_visible as sync_visible_spectra, toggle as spectrum_toggle,
 };
 
 mod actions;

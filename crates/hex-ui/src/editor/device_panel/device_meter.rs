@@ -1,6 +1,7 @@
 //! Post-device output metering: stereo peaks and the dynamics readings that
 //! device panels draw themselves.
 mod logic;
+mod scope;
 
 use super::*;
 pub(super) use logic::MeterState;
@@ -232,6 +233,8 @@ pub(in crate::editor) fn tick_hovered(view: &EditorView, cx: &gpui::App) -> bool
 /// hover dBFS tooltip. Updating this entity on tick repaints only the hovered
 /// meter tooltip without re-executing `EditorView::render`.
 pub(in super::super) struct DeviceMeterView {
+    scope: Entity<scope::Scope>,
+    inline: bool,
     device: DeviceId,
     hover_id: ElementId,
     meter_id: gpui::SharedString,
@@ -246,6 +249,8 @@ pub(in super::super) struct DeviceMeterView {
 }
 
 struct DeviceMeterSpec {
+    scope: Entity<scope::Scope>,
+    inline: bool,
     device: DeviceId,
     levels: [f32; 2],
     held: [f32; 2],
@@ -268,6 +273,8 @@ impl DeviceMeterView {
     fn new(spec: DeviceMeterSpec) -> Self {
         let raw = spec.device.value();
         Self {
+            scope: spec.scope,
+            inline: spec.inline,
             device: spec.device,
             hover_id: ElementId::Name(format!("device-{raw}-output-meter-hover").into()),
             meter_id: format!("device-{raw}-output-meter").into(),
@@ -358,7 +365,7 @@ impl gpui::Render for DeviceMeterView {
             .flex_1()
             .h_full()
             .min_h_0()
-            .child(hex_widgets::stereo_peak_meter(
+            .child(hex_widgets::stereo_peak_meter_with_inspector(
                 self.meter_id.clone(),
                 hex_widgets::StereoPeakMeter {
                     levels: self.levels,
@@ -368,6 +375,7 @@ impl gpui::Render for DeviceMeterView {
                     target: self.target,
                 },
                 self.style,
+                (!self.inline).then(|| self.scope.clone().into()),
             ))
     }
 }
@@ -406,12 +414,13 @@ pub(in crate::editor) fn tick_hovered_isolated(
                 .load(std::sync::atomic::Ordering::Acquire)
     });
     let any_active_or_decaying = playing
-        || view.device_panel.meter_views.keys().any(|id| {
+        || view.device_panel.meter_views.iter().any(|(id, meter)| {
             view.device_panel.meter_states.get(id).is_some_and(|state| {
                 state.input_level > 0.0
                     || state.levels[0] > 0.0
                     || state.levels[1] > 0.0
                     || state.is_decaying()
+                    || meter.read(cx).scope.read(cx).running()
             })
         });
     if !any_active_or_decaying {
@@ -444,7 +453,8 @@ pub(in crate::editor) fn tick_hovered_isolated(
         else {
             continue;
         };
-        let (levels, held, tooltip_peaks) = sample_levels(view, meta.id, meta.type_id);
+        let scope = entity.read(cx).scope.clone();
+        let (levels, held, tooltip_peaks) = sample_levels(view, meta.id, meta.type_id, &scope, cx);
         let tooltip_key =
             TooltipKey::new(tooltip_peaks, held, meta.input_gain_db, meta.output_gain_db);
         let changed = entity.update(cx, |meter, cx| {
@@ -481,20 +491,23 @@ fn sample_levels(
     view: &mut EditorView,
     id: DeviceId,
     type_id: hex_lattice_contract::DeviceTypeId,
+    scope: &Entity<scope::Scope>,
+    cx: &mut Context<EditorView>,
 ) -> ([f32; 2], [f32; 2], [f32; 2]) {
     // Follow the audible device through pending edits; never read a candidate or export.
     let source = audible_meter(view, id, type_id);
-    let healthy = view.audio_status().is_some_and(|status| {
+    let status = view.audio_status();
+    let healthy = status.is_some_and(|status| {
         !status
             .render_fault
             .load(std::sync::atomic::Ordering::Relaxed)
-    });
-    let playing = view.audio_status().is_some_and(|status| {
-        status.playing.load(std::sync::atomic::Ordering::Relaxed)
             && !status
-                .render_fault
+                .device_fault
                 .load(std::sync::atomic::Ordering::Relaxed)
+            && !status.shutdown_complete.load(Acquire)
     });
+    let playing = healthy
+        && status.is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Relaxed));
     // Borrow only while reading peaks: caching an individual endpoint would outlive the
     // charged observation that owns it, especially when this panel is no longer visible.
     let has_source = source.is_some() || preserves_handoff_source(view, id, type_id);
@@ -504,9 +517,33 @@ fn sample_levels(
     let now = Instant::now();
     let elapsed = now.saturating_duration_since(state.updated).as_secs_f32();
     state.updated = now;
+    scope.update(cx, |scope, cx| {
+        if scope.record(
+            now,
+            type_id,
+            has_source && healthy,
+            playing,
+            peaks.input,
+            peaks.output,
+        ) {
+            cx.notify();
+        }
+    });
     state.record_input(peaks.input, playing, elapsed);
     state.record(peaks.output, playing, healthy, elapsed);
     (state.levels, state.held, state.tooltip_peaks)
+}
+
+pub(super) fn scope_view(view: &EditorView, id: DeviceId, cx: &App) -> Option<gpui::AnyView> {
+    Some(
+        view.device_panel
+            .meter_views
+            .get(&id)?
+            .read(cx)
+            .scope
+            .clone()
+            .into(),
+    )
 }
 
 /// Push the active project target gain into all mounted device meters immediately,
@@ -550,9 +587,16 @@ pub(super) fn render(
     view: &mut EditorView,
     device: &hex_project::Device,
     cx: &mut Context<EditorView>,
+    inline: bool,
 ) -> Stateful<Div> {
     let meta = DeviceMeterMeta::from_device(device);
-    let (levels, held, tooltip_peaks) = sample_levels(view, meta.id, meta.type_id);
+    let scope = view
+        .device_panel
+        .meter_views
+        .get(&meta.id)
+        .map(|meter| meter.read(cx).scope.clone())
+        .unwrap_or_else(|| cx.new(|_| scope::Scope::new(meta.id.value())));
+    let (levels, held, tooltip_peaks) = sample_levels(view, meta.id, meta.type_id, &scope, cx);
     let tooltip_key = TooltipKey::new(tooltip_peaks, held, meta.input_gain_db, meta.output_gain_db);
     let active_theme = theme::ActiveTheme::get(cx);
     let colors = theme::meter_colors(active_theme);
@@ -573,6 +617,8 @@ pub(super) fn render(
             ));
             cx.new(|_| {
                 DeviceMeterView::new(DeviceMeterSpec {
+                    scope,
+                    inline,
                     device: id,
                     levels,
                     held,
@@ -587,6 +633,8 @@ pub(super) fn render(
         })
         .clone();
     meter_entity.update(cx, |meter, cx| {
+        let changed = meter.inline != inline;
+        meter.inline = inline;
         if meter.sync_with_lazy_tooltip(
             levels,
             held,
@@ -604,7 +652,8 @@ pub(super) fn render(
                 target,
                 style,
             },
-        ) {
+        ) || changed
+        {
             cx.notify();
         }
     });

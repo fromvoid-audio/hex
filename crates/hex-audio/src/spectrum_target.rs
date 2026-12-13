@@ -1,4 +1,4 @@
-//! Bounded atomic control-to-callback membership for visible EQ post-node taps.
+//! Bounded atomic control-to-callback membership for visible analyzer post-node taps.
 mod targets;
 use crate::spectrum_worker::SpectrumTargetId;
 use hex_engine::{PostNodeIdentity, ProcessorChainOwner};
@@ -11,6 +11,11 @@ use std::sync::{
     },
 };
 pub use targets::{MAX_SPECTRUM_TARGETS, SpectrumTargetRequest, SpectrumTargets};
+
+/// Only processors with a mounted frequency display can request an FFT tap.
+pub fn supports_spectrum(kind: hex_engine::DeviceTypeId) -> bool {
+    matches!(kind.as_str(), Ok("hex.eq" | "hex.eq8" | "hex.filter"))
+}
 
 pub const TARGET_COMMAND_CAPACITY: usize = 8;
 pub const MAX_TARGET_COMMANDS_PER_BLOCK: usize = 8;

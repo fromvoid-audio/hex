@@ -5,6 +5,15 @@ use crate::spectrum_worker::{CaptureOutcome, SpectrumTargetId, spawn_native_spec
 
 #[test]
 fn simultaneous_eq_taps_preserve_pcm_and_validate_every_owner_without_callback_allocation() {
+    check_taps(false);
+}
+
+#[test]
+fn filter_and_eq_taps_share_the_worker_without_changing_pcm_or_allocating() {
+    check_taps(true);
+}
+
+fn check_taps(filter_main: bool) {
     let initial = SpectrumStamp {
         target: SpectrumTargetId(0),
         generation: 0,
@@ -13,8 +22,8 @@ fn simultaneous_eq_taps_preserve_pcm_and_validate_every_owner_without_callback_a
     };
     let (capture, mut reader, reaper) = spawn_native_spectrum_worker(initial).unwrap();
     let (mut control, mut callback) = channel_with_spectrum(48_000, Some(capture)).unwrap();
-    let (playback, identities) = super::tests::spectrum_bus_graph();
-    let (mut oracle, _) = super::tests::spectrum_bus_graph();
+    let (playback, identities) = super::tests::spectrum_bus_graph(filter_main);
+    let (mut oracle, _) = super::tests::spectrum_bus_graph(filter_main);
     let revision = control
         .publish_with_policy_and_context_generation(
             playback,

@@ -277,5 +277,5 @@ pub(in crate::editor) fn render_instrument(
             cx,
         ))
         .child(rendered)
-        .child(device_meter::render(view, device, cx))
+        .child(device_meter::render(view, device, cx, false))
 }

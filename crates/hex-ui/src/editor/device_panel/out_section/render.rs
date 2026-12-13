@@ -60,7 +60,7 @@ fn prepare_out_rail<'a>(
     let window_ref = window.as_deref();
     for device in &visible_devices {
         if !view.device_panel.collapsed.contains(&device.id())
-            && eq_panel::is_spectrum_eq(device.state().type_id())
+            && hex_audio::spectrum_target::supports_spectrum(device.state().type_id())
             && chain_window::must_mount_in(
                 view,
                 &view.device_panel.out_section.chain_window,

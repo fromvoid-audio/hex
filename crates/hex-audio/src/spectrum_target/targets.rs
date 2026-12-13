@@ -33,7 +33,7 @@ impl SpectrumTargetRequest {
         ) {
             return Err(TargetError::InvalidOwner);
         }
-        if !matches!(self.identity.device_type.as_str(), Ok("hex.eq8" | "hex.eq")) {
+        if !super::supports_spectrum(self.identity.device_type) {
             return Err(TargetError::WrongDeviceType);
         }
         if self.activation_floor == 0 {
