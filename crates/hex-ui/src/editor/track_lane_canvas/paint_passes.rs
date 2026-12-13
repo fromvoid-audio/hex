@@ -26,7 +26,6 @@ pub(super) struct ClipContentsPassOutput {
     pub(super) title_cache_rc:
         Rc<std::cell::RefCell<super::super::clip_title_cache::ClipTitleCache>>,
     pub(super) missing_labels: Vec<(&'static str, Bounds<Pixels>)>,
-    pub(super) alias_flags: Vec<bool>,
 }
 
 pub(super) struct TitlesAndSelectionPassArgs<'a> {
@@ -84,11 +83,6 @@ impl TrackLaneCanvas {
         } = args;
         let title_cache_rc = Rc::clone(&view.timeline_caches.clip_title_cache);
         let mut missing_labels: Vec<(&'static str, Bounds<Pixels>)> = Vec::new();
-        let mut alias_flags: Vec<bool> = Vec::with_capacity(wide_clips.len());
-        for clip in wide_clips {
-            alias_flags.push(view.clip_has_alias(clip.id));
-        }
-
         // PASS 3: Audio waveforms, MIDI notes/tiles, and non-raised fade overlays.
         // Build the waveform sampling grid directly from live lane bounds so it
         // shares the exact coordinate origin and width as PASS 2 musical grid lines.
@@ -436,7 +430,6 @@ impl TrackLaneCanvas {
         ClipContentsPassOutput {
             title_cache_rc,
             missing_labels,
-            alias_flags,
         }
     }
 
@@ -476,7 +469,6 @@ impl TrackLaneCanvas {
                 ClipContentsPassOutput {
                     title_cache_rc,
                     missing_labels,
-                    alias_flags,
                 },
         } = args;
         // PASS 4: Cached shaped clip titles, missing-media notices & alias badges in ONE paint_layer.
@@ -499,8 +491,28 @@ impl TrackLaneCanvas {
                         );
                     }
                 }
-                for (clip, &has_alias) in wide_clips.iter().zip(alias_flags.iter()) {
-                    if has_alias && clip.pixel_width >= 14.0 {
+                for clip in wide_clips {
+                    if clip.linked {
+                        let stripe = Bounds::new(
+                            point(
+                                clip.bounds.left(),
+                                clip.bounds.top() + px(super::super::clip_name::CLIP_NAME_HEIGHT)
+                                    - px(2.0),
+                            ),
+                            size(clip.bounds.size.width, px(2.0)),
+                        )
+                        .intersect(&clip.bounds);
+                        window.paint_quad(fill(
+                            stripe,
+                            rgb(theme::color_in(active_theme, theme::PaletteRole::Primary)),
+                        ));
+                        #[cfg(feature = "ui-test-support")]
+                        window.record_debug_bounds(
+                            format!("linked-stripe-{}", clip.id.value()),
+                            stripe,
+                        );
+                    }
+                    if clip.has_alias && clip.pixel_width >= 14.0 {
                         paint_alias_badge(
                             clip.id,
                             clip.bounds,
@@ -529,7 +541,7 @@ impl TrackLaneCanvas {
                         continue;
                     };
                     let pad_left = 4.0 + if clip.border { stroke } else { 0.0 };
-                    let pad_right = if has_alias {
+                    let pad_right = if clip.has_alias {
                         if clip.notched { 20.0 } else { 15.0 }
                     } else if clip.notched {
                         6.0

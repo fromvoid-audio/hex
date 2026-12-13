@@ -614,8 +614,9 @@ fn confirmed_new_project_cancels_repeats_without_stranding_future_duplication(
             assert_eq!(v.interaction.duplicate_intent.queued.len(), 0);
         })
     });
-    pump(&editor, &mut visual);
-    visual.run_until_parked();
+    // The edit terminal can precede the frame that submits the new-project
+    // safety request. Drive the worker and window until the prompt arrives.
+    crate::editor::close::wait_for_close_prompt(&editor, cx);
     assert!(cx.has_pending_prompt());
     cx.simulate_prompt_answer("don't save");
     visual.run_until_parked();
@@ -716,6 +717,22 @@ fn alias_and_independent_intentions_keep_order_through_delayed_terminals(cx: &mu
     let header = visual.debug_bounds(header).unwrap();
     assert!(icon.origin.x >= header.origin.x && icon.right() <= header.right());
     assert!(icon.origin.y >= header.origin.y && icon.bottom() <= header.bottom());
+    let (peer, unrelated) = editor.read_with(&visual, |v, _| {
+        let clips = v.state.as_ref().unwrap().project.tracks()[0].clips();
+        let at = |start| clips.iter().find(|c| c.start() == start).unwrap().id();
+        (at(96_000), at(72_000))
+    });
+    let stripe = |id: ClipId| -> &'static str {
+        Box::leak(format!("linked-stripe-{}", id.value()).into_boxed_str())
+    };
+    visual.simulate_mouse_move(icon.center(), None, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(stripe(peer)).is_some());
+    assert!(visual.debug_bounds(stripe(selected)).is_some());
+    assert!(visual.debug_bounds(stripe(unrelated)).is_none());
+    visual.simulate_mouse_move(header.center(), None, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(stripe(peer)).is_none());
     visual.simulate_keystrokes("shift-i");
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {

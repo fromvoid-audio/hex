@@ -2,6 +2,22 @@
 use super::*;
 
 impl EditorView {
+    fn over_alias_badge(&self, track: TrackId, hit: &LaneHit, pointer: Point<Pixels>) -> bool {
+        if hit.clip_width < 14.0 || !self.clip_has_alias(hit.clip_id) {
+            return false;
+        }
+        let Some(lane) = self.timeline_caches.drag_lanes.get(&track) else {
+            return false;
+        };
+        let bounds = Bounds::new(
+            point(px(hit.clip_left), px(lane.top)),
+            size(px(hit.clip_width), px(lane.height)),
+        );
+        let notched = hit.visible_end == hit.clip_end
+            && hex_widgets::rectangle_border_width(hit.clip_width) > 0.0;
+        alias_badge_bounds(bounds, notched).is_some_and(|badge| badge.contains(&pointer))
+    }
+
     /// Analytically hit-test resting clips on `track_id` in `O(log N)` using
     /// the revision-cached `ArrangementClipIndex`.
     pub(in crate::editor) fn hit_test_lane_clip(
@@ -297,6 +313,7 @@ impl EditorView {
                     generation,
                     track: track_id,
                     clip: h.clip_id,
+                    over_alias: view.over_alias_badge(track_id, &h, event.position),
                     zone: h.zone,
                     repeat_available: h.repeat_available,
                     cursor: h.cursor,

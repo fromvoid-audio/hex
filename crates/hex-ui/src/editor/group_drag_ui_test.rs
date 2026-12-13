@@ -2005,7 +2005,7 @@ fn alias_drag_to_new_track_keeps_insertion_preview_and_selects_birth(cx: &mut Te
     });
     assert!(visual.debug_bounds("track-insert-preview").is_some());
     pump(&editor, &mut visual);
-    editor.read_with(&visual, |v, _| {
+    let linked = editor.read_with(&visual, |v, _| {
         assert!(v.error.is_none(), "{:?}", v.error);
         let p = &v.state.as_ref().unwrap().project;
         let ids = v.selected_clip_ids();
@@ -2015,7 +2015,17 @@ fn alias_drag_to_new_track_keeps_insertion_preview_and_selects_birth(cx: &mut Te
         assert_eq!(p.clip_alias(clips[0]), p.clip_alias(ids[0]));
         assert_eq!(p.tracks().len(), 3);
         assert!(p.tracks()[1].clips().iter().any(|c| c.id() == ids[0]));
+        ids[0]
     });
+    let badge = Box::leak(format!("clip-alias-{}", clips[0].value()).into_boxed_str());
+    let stripe = Box::leak(format!("linked-stripe-{}", linked.value()).into_boxed_str());
+    let point = visual.debug_bounds(badge).unwrap().center();
+    visual.simulate_mouse_move(point, None, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(stripe).is_some());
+    visual.simulate_mouse_move(down, None, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(stripe).is_none());
 }
 
 #[gpui::test]

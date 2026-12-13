@@ -444,7 +444,8 @@ impl EditorView {
                 })
                 .map(|(_, clip)| clip),
             hovered_arrangement_clip: self.interaction.hovered_arrangement_clip.filter(|hover| {
-                hover.generation == self.project_generation && hover.track == track.id()
+                hover.generation == self.project_generation
+                    && (hover.track == track.id() || hover.over_alias)
             }),
             option_held: self.interaction.option_held,
             time_selection_key_held: self.interaction.time_selection_key_held,
