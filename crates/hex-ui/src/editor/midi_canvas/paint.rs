@@ -11,6 +11,7 @@ mod roll_events;
 mod roll_paint;
 
 pub(super) struct RollPaintInput {
+    references: Option<std::sync::Arc<[crate::editor::midi_scene::InsertGeometry]>>,
     selection_edges: crate::editor::selection_edges::Edges,
     pub(super) entity: gpui::Entity<EditorView>,
     pub(super) clip_id: hex_project::ClipId,
@@ -166,6 +167,7 @@ impl EditorView {
             pitch,
         };
         let scene = self.midi_editor.scene_cache.get_or_build(key, notes).0;
+        let references = self.midi_editor.references.visible(&state.project, &scene);
         let draw_overwrite = match self.midi_overwrite_preview() {
             Ok(preview) => preview,
             Err(error) => {
@@ -323,6 +325,7 @@ impl EditorView {
         let playhead_slots = std::rc::Rc::clone(&self.audio_pub.playback_subviews.slots);
         let playhead_raw_span = beat_span.raw();
         let paint_input = RollPaintInput {
+            references,
             selection_edges: self.note_selection_edges(key, notes),
             entity: entity.clone(),
             clip_id,
@@ -419,6 +422,7 @@ impl EditorView {
             self.midi_source_column(target, source_values, arrangement.is_some(), cx);
         let toolbar = self.midi_editor_toolbar(
             chrome::MidiToolbarState {
+                arrangement: arrangement.is_some(),
                 target,
                 selection_epoch,
                 grid,

@@ -555,6 +555,8 @@ linked audio aliases share their events, pitch, and warp edits; linked midi alia
 
 ![bass a in the demo. the horizontal blocks show pitch and duration. the stems below show velocity. the grid selector reads 1/16.](images/midi.png){width=100%}
 
+click **refs** in an arrangement piano roll to see faint notes from other tracks. they follow the first pass of the open clip up to its first loop seam. click or draw over them to edit only the open clip. click **refs** again to hide them. the view shows up to 8,192 reference notes at a time.
+
 **tighten one entrance.** use plain `q` here. `command+q` requests quit. click in the piano roll, select just the early notes and choose a subdivision that matches the phrase. press `q`. compare the left edges with the grid and listen to the unchanged notes around them. if the result feels too rigid, undo and try a smaller selection. an empty selection affects the entire clip.
 
 press `command+shift+t` to add a track and `command+shift+m` to create a midi clip, then select the clip to open the lower piano roll.

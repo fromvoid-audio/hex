@@ -13,6 +13,7 @@ pub(super) struct MidiClipTarget {
 }
 
 pub(super) struct MidiToolbarState {
+    pub arrangement: bool,
     pub target: MidiClipTarget,
     pub selection_epoch: u64,
     pub grid: crate::editor::midi_drag::MidiGrid,
@@ -147,6 +148,7 @@ impl EditorView {
             selection_epoch,
             grid,
             selected,
+            arrangement,
             group_selected,
             status,
         } = toolbar;
@@ -156,6 +158,17 @@ impl EditorView {
         let label = |text| clip_chrome::label(active_theme, text);
         let toolbar = clip_chrome::toolbar("midi-editor-toolbar", MIDI_TOOLBAR_HEIGHT)
             .px_1()
+            .children(arrangement.then(|| self.midi_button_with_id(
+                mode(self.midi_editor.references.enabled),
+                "midi-refs",
+                "refs",
+                "show other tracks’ notes during the first pass",
+                cx.listener(|v, _, _, cx| {
+                    let refs = &mut v.midi_editor.references;
+                    refs.enabled = !refs.enabled;
+                    cx.notify();
+                }),
+            )))
             .child(label("grid"))
             .child(self.midi_button(
                 action,
