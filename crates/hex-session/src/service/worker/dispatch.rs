@@ -251,6 +251,25 @@ impl WorkerLoop {
                 outcome,
             };
             let flow = match request {
+                Request::PreviewArrangementRange {
+                    project_generation,
+                    revision,
+                    start,
+                    end,
+                    cancel,
+                    reply,
+                } => {
+                    let result = range_preview::render(
+                        &mut ctx.worker,
+                        project_generation,
+                        revision,
+                        start,
+                        end,
+                        &cancel,
+                    );
+                    let _ = reply.try_send(result);
+                    ControlFlow::Continue(())
+                }
                 req @ (Request::ArmGainRecording { .. }
                 | Request::BounceArrangement { .. }
                 | Request::CollectBouncedSamples { .. }
@@ -522,6 +541,9 @@ pub(super) fn refuse_request(
     if let Request::SaveCommittedParameterCopy { reply, .. } = request {
         let _ = reply.try_send(Err(reason.clone()));
     }
+    if let Request::PreviewArrangementRange { reply, .. } = request {
+        let _ = reply.try_send(Err(reason.clone()));
+    }
     if let Request::RemoveClipSilence {
         action: crate::remove_silence::SilenceAction::Preview { reply, .. },
         ..
@@ -691,6 +713,26 @@ mod tests {
             copy_rx.try_recv().unwrap(),
             Err("save target changed".to_string())
         );
+
+        let (reply, rx) = std::sync::mpsc::sync_channel(1);
+        let req = Request::PreviewArrangementRange {
+            project_generation: 1,
+            revision: 7,
+            start: 0,
+            end: 256,
+            cancel: Default::default(),
+            reply,
+        };
+        refuse_request(
+            &req,
+            "stale range".into(),
+            RefusalKind::Error,
+            7,
+            &device_gesture,
+            &tuning_gesture,
+            &mut out,
+        );
+        assert!(matches!(rx.try_recv(),Ok(Err(e)) if e=="stale range"));
 
         let (reply, rx) = std::sync::mpsc::sync_channel(1);
         let req = Request::RemoveClipSilence {

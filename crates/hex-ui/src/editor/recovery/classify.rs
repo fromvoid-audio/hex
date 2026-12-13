@@ -200,6 +200,7 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::ArmGainRecording { .. }
         | Request::Export(_)
         | Request::CollectBouncedSamples { .. }
+        | Request::PreviewArrangementRange { .. }
         | Request::ExportRange { .. } => false,
     }
 }

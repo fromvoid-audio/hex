@@ -64,6 +64,7 @@ impl Request {
                 | Self::QueryDeviceAutomationCloseSafety { .. }
                 | Self::PreparePluginEditorClose { .. }
                 | Self::PreparePausedInputMonitor { .. }
+                | Self::PreviewArrangementRange { .. }
                 | Self::RemoveClipSilence {
                     action: crate::remove_silence::SilenceAction::Preview { .. },
                     ..

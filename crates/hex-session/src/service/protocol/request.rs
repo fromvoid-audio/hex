@@ -638,6 +638,16 @@ pub enum Request {
         clip: hex_project::ClipId,
         to_audio: bool,
     },
+    /// Read one short Arrangement pass through a private runtime. The caller
+    /// owns a capacity-one response channel and cancels superseded requests.
+    PreviewArrangementRange {
+        project_generation: u64,
+        revision: u64,
+        start: u64,
+        end: u64,
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+        reply: std::sync::mpsc::SyncSender<Result<hex_engine::Audio, String>>,
+    },
     /// Scan selected Arrangement audio clips for audible silence and remove
     /// silent regions/clips in one atomic, undoable edit. Stale targets refuse.
     /// When `time_range` is `Some((start, end))`, only each clip's overlap with
