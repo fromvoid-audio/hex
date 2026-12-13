@@ -346,6 +346,16 @@ mod tests {
         let compiled = compile::project(editor.project(), &media).unwrap();
         let mut renderer = Renderer::new(&compiled);
         renderer.play();
+        let inspection = crate::MixInspection::new(editor.project());
+        let boundary = editor.project().tempo_map().beat_to_frame(q(3)).unwrap();
+        assert_eq!(
+            inspection.at(track, boundary - 1).unwrap().automated_mute,
+            Some(false)
+        );
+        assert_eq!(
+            inspection.at(track, boundary).unwrap().automated_mute,
+            Some(true)
+        );
         let mut out = vec![[0.0_f32; 2]; 96_000];
         renderer.render(&mut out).unwrap();
 

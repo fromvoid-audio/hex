@@ -3338,12 +3338,24 @@ fn input_monitoring_in_auto_off_transition_matrix_pcm_oracle() {
 
     // In: suppresses clip at 64..128 and passes live input everywhere.
     let mode_in = render_mode(&mut editor, InputMonitoring::In);
+    assert!(
+        crate::MixInspection::new(editor.project())
+            .at(track, 64)
+            .unwrap()
+            .monitoring_suppresses_clips
+    );
     for frame in &mode_in {
         assert!((frame[0] - 0.5).abs() < 1e-5 && (frame[1] - 0.5).abs() < 1e-5);
     }
 
     // Auto: passes live input in empty gap 0..64, inhibits live input while clip plays 64..128.
     let mode_auto = render_mode(&mut editor, InputMonitoring::Auto);
+    assert!(
+        !crate::MixInspection::new(editor.project())
+            .at(track, 64)
+            .unwrap()
+            .monitoring_suppresses_clips
+    );
     for frame in &mode_auto[..64] {
         assert!((frame[0] - 0.5).abs() < 1e-5 && (frame[1] - 0.5).abs() < 1e-5);
     }

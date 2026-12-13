@@ -274,6 +274,40 @@ impl TrackSoloSelection {
         let overrides_mute = self.overrides_mute(index)?;
         Ok(!overrides_mute && (track.muted() || (self.any && !selected)))
     }
+    pub(crate) fn gates(
+        &self,
+        project: &hex_project::Project,
+        index: usize,
+        track: &hex_project::Track,
+    ) -> Result<TrackGates, Invalid> {
+        let input_muted = self.muted(index, track)?;
+        let shared_source = track.source_id().filter(|source| {
+            project.source_contributors(*source).count() > 1
+                || project
+                    .native_source(*source)
+                    .and_then(|s| s.receiver())
+                    .and_then(|id| project.track(id))
+                    .is_some_and(hex_project::Track::retained_source_path)
+        });
+        let excluded_by_solo = if track.receives_source_audio()
+            && let Some(source) = shared_source
+        {
+            self.any && !self.source_selected(project, source)?
+        } else {
+            self.any && !self.selected(index)? && !self.overrides_mute(index)?
+        };
+        let explicit_mute = track.muted() && !self.overrides_mute(index)?;
+        let key_only = (explicit_mute || excluded_by_solo) && self.sidechain_key_only(index)?;
+        let plays_clips = crate::monitoring_plays_clips(track.input_monitoring());
+        Ok(TrackGates {
+            explicit_mute,
+            excluded_by_solo,
+            key_only,
+            plays_clips,
+            local_content_enabled: (shared_source.is_none() || !input_muted || key_only)
+                && plays_clips,
+        })
+    }
     pub(crate) fn source_selected(
         &self,
         project: &hex_project::Project,
@@ -285,6 +319,83 @@ impl TrackSoloSelection {
             }
         }
         Ok(false)
+    }
+}
+
+/// Static gates shared by full compilation, mixer-only revisions and inspection.
+pub(crate) struct TrackGates {
+    explicit_mute: bool,
+    excluded_by_solo: bool,
+    pub(crate) key_only: bool,
+    pub(crate) plays_clips: bool,
+    pub(crate) local_content_enabled: bool,
+}
+impl TrackGates {
+    pub(crate) fn muted(&self) -> bool {
+        self.explicit_mute || self.excluded_by_solo
+    }
+}
+
+/// Control-side inspection of a single immutable project's authored mixer.
+/// Build once per query and reuse along a route. Does not read live meters,
+/// transient overrides or hosted device state. Never run on the audio thread.
+pub struct MixInspection<'a> {
+    project: &'a hex_project::Project,
+    solo: TrackSoloSelection,
+}
+
+/// Independent causes can be active together. A soloed shared instrument can
+/// reach the receiver even when that receiver's own clips are suppressed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackMixFacts {
+    pub explicit_mute: bool,
+    pub excluded_by_solo: bool,
+    pub key_only: bool,
+    pub monitoring_suppresses_clips: bool,
+    pub receiver_content_suppressed: bool,
+    pub automated_mute: Option<bool>,
+    pub automated_gain: Option<f32>,
+}
+impl<'a> MixInspection<'a> {
+    pub fn new(project: &'a hex_project::Project) -> Self {
+        Self {
+            project,
+            solo: TrackSoloSelection::prepare(project),
+        }
+    }
+    /// Evaluate only this track's prepared envelopes at the requested
+    /// arrangement frame. Absence of a lane means its static control applies.
+    pub fn at(&self, id: hex_project::TrackId, frame: u64) -> Result<TrackMixFacts, Invalid> {
+        let (index, track) = self
+            .project
+            .tracks()
+            .iter()
+            .enumerate()
+            .find(|(_, t)| t.id() == id)
+            .ok_or(Invalid("mixer track is missing"))?;
+        let gates = self.solo.gates(self.project, index, track)?;
+        let tempo = self.project.tempo_map();
+        let automated_mute =
+            crate::mixer_envelope::PreparedMixerLane::prepare(track.mute_lane(), tempo)?
+                .map(|e| e.value_at(frame) >= 0.5);
+        let automated_gain = crate::gain_envelope::PreparedGainEnvelope::prepare(
+            track.gain_lane(),
+            tempo,
+            PreparedTrackMix::new(1.0, 0.0, false)?,
+            track.gain(),
+        )?
+        .map(|e| e.value_at(frame));
+        Ok(TrackMixFacts {
+            explicit_mute: gates.explicit_mute,
+            excluded_by_solo: gates.excluded_by_solo,
+            key_only: gates.key_only,
+            monitoring_suppresses_clips: !gates.plays_clips,
+            receiver_content_suppressed: gates.plays_clips
+                && !gates.local_content_enabled
+                && !gates.muted(),
+            automated_mute,
+            automated_gain,
+        })
     }
 }
 
@@ -847,6 +958,10 @@ mod tests {
         assert!(is_audible(&editor, sub));
         assert!(is_audible(&editor, kick));
         assert!(!is_audible(&editor, muted_bass));
+        let inspection = MixInspection::new(editor.project());
+        assert!(!inspection.at(motion, 0).unwrap().explicit_mute);
+        assert!(inspection.at(motion_b, 0).unwrap().excluded_by_solo);
+        assert!(inspection.at(muted_bass, 0).unwrap().explicit_mute);
         assert!(is_audible(&editor, motion));
         assert!(is_audible(&editor, motion_a));
         assert!(!is_audible(&editor, motion_b));

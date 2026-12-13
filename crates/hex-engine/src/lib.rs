@@ -405,7 +405,7 @@ pub(crate) use streamed_span::{
     StreamedPageSpan, render_streamed_page_span, render_streamed_page_span_captured,
 };
 pub(crate) use track::{CompiledSend, InstrumentTrack, ReturnBus, TrackSoloSelection};
-pub use track::{PreparedTrackMix, Track};
+pub use track::{MixInspection, PreparedTrackMix, Track, TrackMixFacts};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invalid(pub &'static str);
