@@ -391,6 +391,10 @@ pub struct AnalyticInstrumentHistory<'a> {
 /// reset must be infallible,
 /// allocation-free and bounded by the declared event and occurrence limits.
 pub trait MutableInstrumentRuntime: Any + Send {
+    fn pad_signals(&mut self) -> Option<&mut crate::drum_rack::PadSignals> {
+        None
+    }
+
     /// Bounded, allocation-free observation. No PCM or voice ownership escapes.
     fn sample_playhead(&self) -> Option<SamplePlayhead> {
         None

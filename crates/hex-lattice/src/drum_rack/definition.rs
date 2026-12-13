@@ -272,7 +272,8 @@ impl<'a> DrumRackDefinition<'a> {
             .checked_mul(std::mem::size_of::<NativeInstrumentEvent>())
             .ok_or(DeviceContractError::RuntimeBudgetExceeded)?;
         let mut twin_bytes = std::mem::size_of::<DrumRackRuntime>()
-            .checked_add(pads_vec_bytes)
+            .checked_add(PadSignals::bytes(signal_capacity(&prepared_pads)))
+            .and_then(|n| n.checked_add(pads_vec_bytes))
             .and_then(|sum| sum.checked_add(chunk_events_bytes))
             .ok_or(DeviceContractError::RuntimeBudgetExceeded)?;
 
@@ -496,6 +497,13 @@ struct PreparedDrumRack {
     pads: Arc<Vec<PreparedPadFactory>>,
 }
 
+fn signal_capacity(pads: &[PreparedPadFactory]) -> usize {
+    pads.iter()
+        .map(|pad| pad.effects.iter().filter(|fx| fx.is_filter()).count())
+        .max()
+        .unwrap_or(0)
+}
+
 impl PreparedDrumRack {
     fn create_runtime_inner(&self) -> DrumRackRuntime {
         let mut pads = Vec::with_capacity(self.pads.len());
@@ -556,6 +564,7 @@ impl PreparedDrumRack {
         ];
 
         DrumRackRuntime {
+            signals: PadSignals::new(signal_capacity(&self.pads)),
             rack_id: self.rack_id,
             gain: self.gain,
             sample_rate: self.sample_rate,

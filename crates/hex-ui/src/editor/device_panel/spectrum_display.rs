@@ -17,22 +17,28 @@ pub(in crate::editor) struct SpectrumCurves {
 /// Convert a frame to normalized curves. `x` maps a point's center frequency,
 /// in Hz, to the owner's horizontal axis; results are clamped to 0..=1.
 pub(in crate::editor) fn curves(frame: &SpectrumFrame, x: impl Fn(f32) -> f32) -> SpectrumCurves {
-    let curve = |values: &[f32]| {
-        values
-            .iter()
-            .enumerate()
-            .filter_map(|(index, dbfs)| {
-                let position = x(band_center_hz(frame.sample_rate_hz, index)?);
-                position
-                    .is_finite()
-                    .then(|| [position.clamp(0.0, 1.0), level(*dbfs)])
-            })
-            .collect()
-    };
     SpectrumCurves {
-        level: curve(&frame.bins_dbfs),
-        peak: curve(&frame.peak_dbfs),
+        level: curve(frame.sample_rate_hz, &frame.bins_dbfs, &x),
+        peak: curve(frame.sample_rate_hz, &frame.peak_dbfs, &x),
     }
+}
+
+/// Instantaneous spectrum only, for displays comparing two live signals.
+pub(super) fn levels(frame: &SpectrumFrame, x: impl Fn(f32) -> f32) -> Vec<[f32; 2]> {
+    curve(frame.sample_rate_hz, &frame.bins_dbfs, x)
+}
+
+fn curve(rate: u32, values: &[f32], x: impl Fn(f32) -> f32) -> Vec<[f32; 2]> {
+    values
+        .iter()
+        .enumerate()
+        .filter_map(|(index, dbfs)| {
+            let position = x(band_center_hz(rate, index)?);
+            position
+                .is_finite()
+                .then(|| [position.clamp(0.0, 1.0), level(*dbfs)])
+        })
+        .collect()
 }
 
 #[cfg(all(test, feature = "ui-unit-tier"))]

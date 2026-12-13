@@ -148,6 +148,11 @@ impl Device {
 }
 
 impl Project {
+    /// Local editor and analyzer identity, scoped to the owning chain.
+    pub const fn pad_device_key(pitch: u8, slot: u8) -> u64 {
+        u64::MAX - u16::from_be_bytes([pitch, slot]) as u64
+    }
+
     /// Detached model for a device editor embedded in the current rack.
     /// The ID is only a widget/cache key. It is outside this project's allocated
     /// range and cannot target a project edit. Persist changes via the rack.
@@ -157,7 +162,7 @@ impl Project {
         slot: u8,
         state: NativeDeviceState,
     ) -> Option<Device> {
-        let key = u64::MAX - u64::from(u16::from_be_bytes([pitch, slot]));
+        let key = Self::pad_device_key(pitch, slot);
         (key > self.next_identity()).then(|| Device::fresh_serial_leaf(DeviceId(key), state))
     }
 

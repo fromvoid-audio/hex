@@ -135,6 +135,13 @@ pub(in crate::editor) fn push_live_spectra(
         && view.device_panel.filter_previews.is_empty();
     (updated, needs_root)
 }
+pub(in crate::editor) fn visible_pad_filter(
+    view: &EditorView,
+    identity: hex_engine::PostNodeIdentity,
+) -> bool {
+    identity.pad_filter_target().is_some()
+        && drum_panel::voice::visible_filters(view).any(|id| id == identity)
+}
 mod filter_panel;
 mod fold;
 mod gate_panel;

@@ -22,6 +22,10 @@ pub struct NativeInstrumentRuntimePair {
 }
 
 impl NativeInstrumentRuntimePair {
+    pub fn pad_signals(&mut self) -> Option<&mut crate::drum_rack::PadSignals> {
+        self.active_runtime_mut().pad_signals()
+    }
+
     /// Validate declarations against explicit caller ceilings before asking
     /// the implementation to allocate either committed/scratch twin.
     pub fn new(

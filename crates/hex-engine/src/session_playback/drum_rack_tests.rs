@@ -1024,3 +1024,75 @@ fn filter_insertion_after_loading_an_empty_sampler_pad_inherits_the_stopped_rack
     pad_filtered.try_inherit_state_from(&mut next).unwrap();
     pad_filtered.render(&mut [[0.; 2]; 128]).unwrap();
 }
+
+#[test]
+fn pad_filter_observer_taps_both_sides_before_summing() {
+    let (mut editor, store, _, source, track_a, _) = build_shared_drum_project(|asset| {
+        let mut rack = DrumRackSpec::empty_grid(id(10), 36, 2).unwrap();
+        for pad in &mut rack.pads {
+            pad.state = Some(sampler_pad_state(asset));
+            pad.play_note = 60;
+            pad.effects.push(hex_lattice::drum_rack::PadEffect {
+                id: NonZeroU8::MIN,
+                bypassed: false,
+                state: crate::default_native_device_state(hex_devices::filter::TYPE_ID).unwrap(),
+            });
+        }
+        rack.encode_state().unwrap()
+    });
+    let Created::Clip(clip_a) = editor
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: track_a,
+            start: BeatTime::ZERO,
+            length: beat(2),
+        }))
+        .unwrap()
+    else {
+        panic!("clip a");
+    };
+    editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+            clip: clip_a,
+            start: BeatTime::ZERO,
+            duration: beat_frac(1, 8),
+            pitch: 36,
+            channel: 0,
+            velocity: 110,
+        }))
+        .unwrap();
+
+    let (rev, resources) = prepare_with_drum_rack(editor.project(), &store).unwrap();
+    let owner = crate::ProcessorChainOwner::Source(source.value());
+    let mut reference = None;
+    for pitch in [36, 37] {
+        let mut pb = SessionPlayback::new_with_device_resources(rev.clone(), &resources).unwrap();
+        pb.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut taps = Vec::new();
+        let mut output = [[0.; 2]; 256];
+        let mut observer = crate::FilteredNodeSignalObserver::for_owner(
+            owner,
+            |identity, phase, offset, frames: &[Frame]| {
+                assert_eq!(identity.pad_filter_target(), Some((owner, pitch)));
+                assert_eq!(offset, 0);
+                taps.push((phase, frames.to_vec()));
+            },
+        )
+        .with_pad_target(Some((owner, pitch)));
+        pb.render_with_node_signal_observer(&mut output, Some(&mut observer))
+            .unwrap();
+        assert_eq!(taps.len(), 2);
+        assert_eq!(taps[0].0, crate::NodeSignalPhase::Input);
+        assert_eq!(taps[1].0, crate::NodeSignalPhase::Output);
+        if pitch == 36 {
+            assert!(taps[0].1.iter().flatten().any(|v| v.abs() > 0.01));
+            assert_ne!(taps[0].1, taps[1].1);
+            reference = Some(output);
+        } else {
+            assert!(
+                taps.iter()
+                    .all(|(_, frames)| frames.iter().all(|f| *f == [0.; 2]))
+            );
+            assert_eq!(reference, Some(output));
+        }
+    }
+}

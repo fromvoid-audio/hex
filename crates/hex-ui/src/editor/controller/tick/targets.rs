@@ -68,6 +68,7 @@ impl EditorView {
         let focused_owner = crate::editor::device_panel::displayed_owner(self)
             .or_else(|| crate::editor::device_panel::selected_owner(self, state));
         owner_has_matching_device(state, focused_owner, identity)
+            || crate::editor::device_panel::visible_pad_filter(self, identity)
     }
 
     pub(in crate::editor::controller) fn retire_stale_spectrum_target(&mut self) -> bool {

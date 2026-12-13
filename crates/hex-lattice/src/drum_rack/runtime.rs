@@ -55,21 +55,13 @@ impl PadRuntime {
             }
         }
     }
-    pub(super) fn process_effects(
-        &mut self,
-        frames: &mut [StereoFrame],
-        clock: Option<&dyn NativeInstrumentClock>,
-    ) {
-        for effect in &mut self.effects {
-            effect.process(frames, clock);
-        }
-    }
 }
 
 /// Real-time Drum Rack runtime implementing both `MutableInstrumentRuntime`
 /// (single stereo sum) and `MultiOutputInstrumentRuntime` (distinct `MAIN_STEREO`
 /// and optional `AUX_STEREO` pad outputs without silent duplication).
 pub struct DrumRackRuntime {
+    pub(super) signals: PadSignals,
     pub(super) rack_id: NonZeroU64,
     pub(super) gain: f32,
     pub(super) sample_rate: u32,
