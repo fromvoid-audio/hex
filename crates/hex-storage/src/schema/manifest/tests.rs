@@ -3090,6 +3090,7 @@ fn schema151_large_drum_rack_is_gated_and_roundtrips() {
         (2, MAX_NATIVE_DEVICE_STATE_BYTES + 1),
         (3, 256),
         (4, 256),
+        (5, 256),
     ] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         editor
@@ -3111,7 +3112,7 @@ fn schema151_large_drum_rack_is_gated_and_roundtrips() {
         if bytes == MAX_NATIVE_DEVICE_STATE_BYTES {
             assert_ne!(doc["version"], 151);
         } else {
-            let expected = version + 149;
+            let expected = if version == 5 { 157 } else { version + 149 };
             assert_eq!(doc["version"], expected);
             doc["version"] = serde_json::json!(expected - 1);
             doc["capabilities"] = serde_json::json!([]);

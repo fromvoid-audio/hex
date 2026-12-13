@@ -106,6 +106,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_allocates_nothing_on_callback() {
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(1),
@@ -120,6 +121,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_allocates_nothing_on_callback() {
                 state: Some(sampler_state),
             },
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(2),
@@ -403,6 +405,7 @@ fn two_pad_multi_output_drum_rack_sampler_and_subtractive_allocates_nothing_on_c
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(1),
@@ -417,6 +420,7 @@ fn two_pad_multi_output_drum_rack_sampler_and_subtractive_allocates_nothing_on_c
                 state: Some(sampler_state),
             },
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(2),
@@ -792,4 +796,80 @@ fn analytic_pad_releases_overlapping_notes_independently_without_callback_alloca
         &resources,
     );
     assert!(runtime.is_quiescent());
+}
+
+#[test]
+fn pad_filter_processes_only_its_voice_before_summing_without_allocating() {
+    use hex_devices::drum_rack_drop as pad;
+    use hex_lattice::{EMPTY_DEVICE_RESOURCES as resources, NativeInstrumentEvent as Event};
+    let catalog = hex_devices::native_instrument_registry().unwrap();
+    let mut dry = catalog
+        .default_state(hex_lattice::drum_rack::DRUM_RACK_TYPE_ID)
+        .unwrap();
+    for slot in [1, 2] {
+        dry = pad::build_pad_instrument_state(
+            &dry,
+            id(slot),
+            hex_devices::SINE_INSTRUMENT_TYPE_ID,
+            None,
+        )
+        .unwrap();
+    }
+    let filter = hex_devices::native_registry()
+        .unwrap()
+        .default_state(hex_devices::filter::TYPE_ID)
+        .unwrap();
+    let wet = pad::insert_effect(&dry, id(1), filter, 0).unwrap();
+    let render = |state, pitches: &[u8]| {
+        let factory = catalog
+            .prepare_instrument(
+                state,
+                &hex_lattice::DevicePreparationContext {
+                    sample_rate: RATE,
+                    tuning: hex_lattice::TuningTable::neutral(),
+                    resources: &resources,
+                },
+            )
+            .unwrap()
+            .prepare_mutable_runtime()
+            .unwrap()
+            .unwrap();
+        let mut runtime = factory.create_runtime();
+        assert_eq!(runtime.fixed_storage_bytes(), factory.declared_twin_bytes());
+        let events: Vec<_> = pitches
+            .iter()
+            .map(|&pitch| Event::NoteOn {
+                frame_offset: 0,
+                occurrence_id: pitch.into(),
+                pitch,
+                velocity: 85,
+            })
+            .collect();
+        let mut frames = [[0.; 2]; 512];
+        let counts = measure(|| {
+            runtime
+                .preflight_events(&events, frames.len(), &resources)
+                .unwrap();
+            runtime.process_block(&events, &mut frames, &resources);
+        });
+        assert_eq!(
+            (
+                counts.count_total,
+                counts.bytes_total,
+                counts.count_current,
+                counts.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+        frames
+    };
+    let reference = render(&dry, &[36]);
+    let filtered = render(&wet, &[36]);
+    assert!(filtered.iter().any(|f| f[0] != 0.));
+    assert_ne!(reference, filtered);
+    assert_eq!(reference, render(&wet, &[37]));
+    let mix = render(&wet, &[36, 37]);
+    for ((a, b), out) in reference.iter().zip(filtered).zip(mix) {
+        assert_eq!(out, [a[0] + b[0], a[1] + b[1]]);
+    }
 }

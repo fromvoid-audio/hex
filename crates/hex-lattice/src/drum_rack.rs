@@ -38,6 +38,8 @@
 mod analytic;
 mod definition;
 mod delay;
+mod effects;
+pub use effects::validate_pad_effect;
 mod multi_output;
 mod runtime;
 mod spec;
@@ -79,7 +81,10 @@ pub const DRUM_RACK_STATE_VERSION_V1: u32 = 1;
 pub const DRUM_RACK_STATE_VERSION_V2: u32 = 2;
 pub const DRUM_RACK_STATE_VERSION_V3: u32 = 3;
 /// v4 adds per-pad solo and a palette index. Older pads start uncoloured and unsoloed.
-pub const DRUM_RACK_STATE_VERSION: u32 = 4;
+pub const DRUM_RACK_STATE_VERSION_V4: u32 = 4;
+/// Version 5 appends an ordered stereo effect chain to each pad.
+pub const DRUM_RACK_STATE_VERSION: u32 = 5;
+pub const MAX_PAD_EFFECTS: usize = 8;
 pub const DRUM_RACK_RUNTIME_VERSION: u32 = 2;
 pub const DRUM_RACK_MAX_PADS: usize = 128;
 pub const DRUM_RACK_MAX_CHOKE_GROUPS: u8 = 16;
@@ -105,7 +110,15 @@ const DESCRIPTORS: [ParameterDescriptor; 1] = [ParameterDescriptor {
     presentation: ParameterPresentation::Linear,
 }];
 
-/// Authored specification for one pad in a bounded Drum Rack.
+/// One stereo insert after the pad instrument.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PadEffect {
+    /// Local to a single pad, retained across parameter edits and moves.
+    pub id: NonZeroU8,
+    pub bypassed: bool,
+    pub state: NativeDeviceState,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrumRackPadSpec {
     pub pad_id: NonZeroU64,
@@ -122,6 +135,7 @@ pub struct DrumRackPadSpec {
     pub output_port: NativeOutputPortId,
     /// `None` represents an empty or cleared pad slot.
     pub state: Option<NativeDeviceState>,
+    pub effects: Vec<PadEffect>,
 }
 
 /// Authored specification for a bounded Drum Rack.

@@ -914,6 +914,8 @@ scroll the 4×4 grid vertically or choose a bank from the overview to reach all 
 
 click a pad to select and audition it. drop a sample or built-in instrument on the pad or its chain to the right. when another track has a compatible instrument, click **+** on the chain to copy its sound. selecting another pad shows its own instrument. change the play note beside **mute** to tune the triggered note independently of the incoming midi key.
 
+drop **filter** or another supported stereo effect after the instrument to process only that pad. drag an effect by its title to reorder it. each pad holds up to eight effects. click a device title to select it, then use left and right to move the selection. double-click the title to collapse or expand the device. **−** collapses and **+** expands. **d** duplicates a selected effect and backspace removes it. removing the instrument clears the pad and its effects.
+
 drag a sound to move it. drop it on another sound to swap them. option-drag to an empty pad to make an independent copy. shift-click loaded pads to build a selection for **mute**, **solo** or **colour**. click a single pad to clear the group. use **name** to rename the selected sound. the small waveform uses the sample’s original peak overview when available.
 
 the **gain** dial sets the whole rack’s level. the controls below it set the selected pad’s level, choke group and output. a loaded sampler shows the source waveform, trim controls and amp envelope. use **−** and **+** to adjust values, hold shift for fine adjustments and double-click a slider to reset it. click a switch to toggle it. scroll the parameter list for more controls.

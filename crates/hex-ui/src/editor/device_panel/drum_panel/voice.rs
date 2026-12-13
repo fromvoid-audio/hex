@@ -8,7 +8,8 @@ use rack::PadEdit;
 pub(in crate::editor::device_panel) struct CachedVoice {
     state: NativeDeviceState,
     target: Target,
-    controls: HashMap<hex_lattice_contract::ParameterId, (Entity<NumericControl>, Subscription)>,
+    controls:
+        HashMap<(u8, hex_lattice_contract::ParameterId), (Entity<NumericControl>, Subscription)>,
     result: Result<std::rc::Rc<rack::PadEditor>, rack::DrumRackDropError>,
 }
 
@@ -107,13 +108,27 @@ fn action(
     }))
 }
 
+fn parameter(slot: u8, key: hex_lattice_contract::ParameterId, value: ParameterValue) -> PadEdit {
+    if slot == 0 {
+        PadEdit::Parameter(key, value)
+    } else {
+        PadEdit::Effect(slot, rack::EffectEdit::Parameter(key, value))
+    }
+}
+
 fn parameter_row(
+    slot: u8,
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
     target: Target,
     p: NativeDeviceParameterView,
 ) -> Div {
     let key = p.descriptor.id;
+    let prefix = if slot == 0 {
+        String::new()
+    } else {
+        format!("fx-{slot}-")
+    };
     if p.enabled
         && let ParameterValue::Float(value) = p.value
         && let Some(cache) = view
@@ -121,7 +136,7 @@ fn parameter_row(
             .drum_voice
             .as_mut()
             .filter(|c| c.target == target)
-        && let Some(widget) = cache.slider(cx, p, value)
+        && let Some(widget) = cache.slider(cx, slot, p, value)
     {
         return div()
             .w_full()
@@ -132,17 +147,17 @@ fn parameter_row(
             .child(action(
                 cx,
                 target,
-                format!("param-{}-down", key.value()),
+                format!("{prefix}param-{}-down", key.value()),
                 "−",
-                move |fine| step(&p, -1, fine).map(|v| PadEdit::Parameter(key, v)),
+                move |fine| step(&p, -1, fine).map(|v| parameter(slot, key, v)),
             ))
             .child(div().w(px(136.)).h(px(26.)).child(widget))
             .child(action(
                 cx,
                 target,
-                format!("param-{}-up", key.value()),
+                format!("{prefix}param-{}-up", key.value()),
                 "+",
-                move |fine| step(&p, 1, fine).map(|v| PadEdit::Parameter(key, v)),
+                move |fine| step(&p, 1, fine).map(|v| parameter(slot, key, v)),
             ));
     }
     let mut row = div()
@@ -167,16 +182,16 @@ fn parameter_row(
         row = row.child(action(
             cx,
             target,
-            format!("param-{}-down", key.value()),
+            format!("{prefix}param-{}-down", key.value()),
             "−",
-            move |fine| step(&p, -1, fine).map(|v| PadEdit::Parameter(key, v)),
+            move |fine| step(&p, -1, fine).map(|v| parameter(slot, key, v)),
         ));
     }
     row = row.child(
         action(
             cx,
             target,
-            format!("param-{}-value", key.value()),
+            format!("{prefix}param-{}-value", key.value()),
             &display(&p),
             move |_| {
                 let v = if is_toggle {
@@ -184,7 +199,7 @@ fn parameter_row(
                 } else {
                     p.descriptor.default
                 };
-                Some(PadEdit::Parameter(key, v))
+                Some(parameter(slot, key, v))
             },
         )
         .w(px(92.))
@@ -195,9 +210,9 @@ fn parameter_row(
         row = row.child(action(
             cx,
             target,
-            format!("param-{}-up", key.value()),
+            format!("{prefix}param-{}-up", key.value()),
             "+",
-            move |fine| step(&p, 1, fine).map(|v| PadEdit::Parameter(key, v)),
+            move |fine| step(&p, 1, fine).map(|v| parameter(slot, key, v)),
         ));
     }
     row
@@ -295,40 +310,41 @@ pub(super) fn mix(cx: &mut Context<EditorView>, target: Target, v: &rack::PadEdi
         )
 }
 
-pub(super) fn instrument(
+pub(super) fn device(
+    slot: u8,
     cx: &mut Context<EditorView>,
     target: Target,
-    v: &std::rc::Rc<rack::PadEditor>,
+    device: &NativeDeviceView,
 ) -> Div {
     let col = div().size_full().flex().flex_col().p(px(5.)).gap(px(3.));
-    if v.instrument.parameters.is_empty() {
+    if device.parameters.is_empty() {
         return col
             .items_center()
             .justify_center()
-            .child(theme::text(v.instrument.name.clone()));
+            .child(theme::text(device.name.clone()));
     }
-    let voice = std::rc::Rc::clone(v);
+    let parameters = device.parameters.clone();
     let list = gpui::uniform_list(
         ElementId::Name(
             format!(
-                "drum-voice-{}-{}-{}",
+                "drum-voice-{slot}-{}-{}-{}",
                 target.device.value(),
                 target.pad,
-                voice.instrument.name
+                device.name
             )
             .into(),
         ),
-        voice.instrument.parameters.len().div_ceil(2),
+        parameters.len().div_ceil(2),
         cx.processor(move |view, range: std::ops::Range<usize>, _, cx| {
             range
                 .map(|index| {
                     let mut row = div().flex().gap(px(12.)).h(px(26.));
-                    for p in voice.instrument.parameters.iter().skip(index * 2).take(2) {
+                    for p in parameters.iter().skip(index * 2).take(2) {
                         row = row.child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(parameter_row(view, cx, target, *p)),
+                                .child(parameter_row(slot, view, cx, target, *p)),
                         );
                     }
                     row
@@ -346,15 +362,16 @@ impl CachedVoice {
     fn slider(
         &mut self,
         cx: &mut Context<EditorView>,
+        slot: u8,
         p: NativeDeviceParameterView,
         value: f32,
     ) -> Option<Entity<NumericControl>> {
         let target = self.target;
         let key = p.descriptor.id;
-        if let std::collections::hash_map::Entry::Vacant(entry) = self.controls.entry(key) {
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.controls.entry((slot, key)) {
             let config = NumericControlConfig::new(
                 format!(
-                    "drum-{}-{}-parameter-{}",
+                    "drum-{}-{}-{slot}-parameter-{}",
                     target.device.value(),
                     target.pad,
                     key.value()
@@ -379,7 +396,8 @@ impl CachedVoice {
                 {
                     target.apply(
                         view,
-                        Ok(Edit::Voice(PadEdit::Parameter(
+                        Ok(Edit::Voice(parameter(
+                            slot,
                             key,
                             ParameterValue::Float(e.value as f32),
                         ))),
@@ -389,7 +407,7 @@ impl CachedVoice {
             });
             entry.insert((entity, sub));
         }
-        let entity = self.controls.get(&key)?.0.clone();
+        let entity = self.controls.get(&(slot, key))?.0.clone();
         entity.update(cx, |control, cx| {
             let _ = control.set_external_value(f64::from(value), cx);
         });

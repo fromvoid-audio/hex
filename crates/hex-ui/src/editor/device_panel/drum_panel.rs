@@ -7,7 +7,9 @@ use modulators::note_snapshot_capture::note_name;
 use std::num::NonZeroU64;
 use theme::PaletteRole as Role;
 
+mod cards;
 mod chain;
+pub(super) use cards::ChainState;
 pub(super) mod grid;
 pub(super) mod organize;
 pub(super) mod sample;
@@ -29,6 +31,7 @@ enum Edit {
     Transfer(NonZeroU64, bool),
     Group(u128, rack::PadGroupEdit),
     Load(DeviceTypeId),
+    Insert(NativeDeviceState, usize),
     Copy(DeviceId),
     Sample(hex_project::AssetId),
     Playback(u8, bool),
@@ -57,6 +60,7 @@ fn command(
         Edit::Rename(name) => rack::rename_pad(old, target.pad, &name),
         Edit::Transfer(from, copy) => rack::transfer_pad(old, from, target.pad, copy),
         Edit::Group(notes, change) => rack::edit_group(old, notes, change),
+        Edit::Insert(effect, index) => rack::insert_effect(old, target.pad, effect, index),
         Edit::Load(id) => rack::build_pad_instrument_state(old, target.pad, id, Some(name(id))),
         Edit::Copy(source) => {
             let child = project
@@ -99,10 +103,11 @@ fn command(
 }
 
 impl Target {
-    fn drop_instrument(
+    fn drop_device(
         self,
         view: &mut EditorView,
         payload: &drag::NativeDeviceDrag,
+        index: usize,
         cx: &mut Context<EditorView>,
     ) {
         let edit = if view.native_device_drag_is_current(payload)
@@ -122,10 +127,27 @@ impl Target {
                     device,
                     ..
                 } => Ok(Edit::Copy(device)),
-                _ => Err("this pad accepts built-in instruments only"),
+                drag::NativeDeviceDragSource::Browser {
+                    class: NativeDeviceClass::Effect,
+                    type_id,
+                } => hex_devices::native_registry()
+                    .and_then(|r| r.default_state(type_id))
+                    .map(|s| Edit::Insert(s, index))
+                    .map_err(|_| "cannot load this pad effect"),
+                drag::NativeDeviceDragSource::Existing {
+                    class: NativeDeviceClass::Effect,
+                    device,
+                    ..
+                } => view
+                    .state
+                    .as_ref()
+                    .and_then(|s| s.project.device(device))
+                    .map(|d| Edit::Insert(d.state().clone(), index))
+                    .ok_or("effect no longer exists"),
+                _ => Err("this pad accepts built-in instruments and audio effects"),
             }
         } else {
-            Err("instrument drop canceled · project changed")
+            Err("device drop canceled · project changed")
         };
         view.clear_native_device_drag(payload);
         self.apply(view, edit, cx);
@@ -261,6 +283,28 @@ pub(super) fn render_body(
     else {
         return (panel, div());
     };
+    let chain = &mut view.device_panel.drum_chain;
+    let live = |slot: u8| {
+        if slot == 0 {
+            selected.occupied_type.is_some()
+        } else {
+            selected.effect_ids.contains(&slot)
+        }
+    };
+    chain
+        .collapsed
+        .retain(|&(rack, pad, slot)| rack != id || pad != selected.pad_id || live(slot));
+    if let Some((rack, pad, slot)) = chain.selected
+        && rack == id
+        && (pad != selected.pad_id || !live(slot))
+    {
+        chain.selected = if pad == selected.pad_id && selected.occupied_type.is_some() {
+            Some((id, pad, 0))
+        } else {
+            None
+        };
+    }
+
     let target = Target {
         generation: view.project_generation,
         revision: view.state.as_ref().map_or(0, |s| s.revision),
@@ -510,7 +554,7 @@ fn drop_target(
         cx.listener(move |view, payload: &drag::NativeDeviceDrag, window, cx| {
             cx.stop_propagation();
             cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
-            slot.drop_instrument(view, payload, cx);
+            slot.drop_device(view, payload, usize::MAX, cx);
         }),
     )
     .on_drop(
@@ -669,6 +713,22 @@ mod tests {
         assert!(visual.debug_bounds("sampler-controls").is_none());
         click(&mut visual, 36);
         assert!(visual.debug_bounds("sampler-controls").is_some());
+        let title = visual
+            .debug_bounds(format!("drum-title-{}-0", device.value()).leak())
+            .unwrap()
+            .center();
+        visual.simulate_click(title, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.device_panel.drum_chain.selected, Some((device, id, 0)));
+            assert!(!v.device_panel.is_selected(device));
+        });
+        visual.simulate_keystrokes("-");
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("sampler-controls").is_none());
+        visual.simulate_keystrokes("+");
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("sampler-controls").is_some());
         let node = visual.debug_bounds("sampler-node-a").unwrap().center();
         let moved = node + gpui::point(px(36.), px(0.));
         visual.simulate_mouse_down(node, MouseButton::Left, Modifiers::default());
@@ -790,7 +850,11 @@ mod tests {
                     project_generation: v.project_generation,
                     revision,
                     source: drag::NativeDeviceDragSource::Browser {
-                        class: NativeDeviceClass::Instrument,
+                        class: if type_id == hex_devices::filter::TYPE_ID {
+                            NativeDeviceClass::Effect
+                        } else {
+                            NativeDeviceClass::Instrument
+                        },
                         type_id,
                     },
                     destination: Default::default(),
@@ -809,7 +873,7 @@ mod tests {
                     pad: selected.pad_id,
                 };
                 v.begin_native_device_drag(&payload);
-                slot.drop_instrument(v, &payload, cx);
+                slot.drop_device(v, &payload, usize::MAX, cx);
             });
             settled(visual)
         };
@@ -907,5 +971,47 @@ mod tests {
                 .any(|p| p.receive_note == 127 && p.occupied_type.is_some())
         );
         assert_eq!(high[0], first[0]);
+        visual.simulate_resize(size(px(3000.), px(800.)));
+        visual.run_until_parked();
+        let filtered = load(&mut visual, hex_devices::filter::TYPE_ID);
+        assert_eq!(
+            filtered
+                .iter()
+                .find(|p| p.receive_note == 127)
+                .unwrap()
+                .effect_ids,
+            [1]
+        );
+        assert!(filtered[0].effect_ids.is_empty());
+        click(&mut visual, format!("drum-title-{id}-0"));
+        visual.simulate_keystrokes("right");
+        visual.run_until_parked();
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.device_panel.drum_chain.selected.unwrap().2, 1)
+        });
+        visual.simulate_keystrokes("d");
+        let duplicated = settled(&mut visual);
+        assert_eq!(duplicated.last().unwrap().effect_ids, [1, 2]);
+        let start = visual
+            .debug_bounds(format!("drum-title-{id}-1").leak())
+            .unwrap()
+            .center();
+        let end = visual
+            .debug_bounds(format!("drum-title-{id}-2").leak())
+            .unwrap()
+            .center();
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(
+            start + gpui::point(px(12.), px(0.)),
+            Some(MouseButton::Left),
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        assert_eq!(settled(&mut visual).last().unwrap().effect_ids, [2, 1]);
+        click(&mut visual, format!("drum-title-{id}-1"));
+        visual.simulate_keystrokes("backspace");
+        assert_eq!(settled(&mut visual).last().unwrap().effect_ids, [2]);
     }
 }

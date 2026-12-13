@@ -182,6 +182,16 @@ impl ChainWindow {
         let Some(&(_, left, width)) = self.cards.iter().find(|card| card.0 == device) else {
             return;
         };
+        self.reveal_range(left, width);
+    }
+
+    pub(super) fn reveal_child(&self, device: DeviceId, relative_left: f32, width: f32) {
+        if let Some(&(_, left, _)) = self.cards.iter().find(|card| card.0 == device) {
+            self.reveal_range(left + relative_left, width);
+        }
+    }
+
+    fn reveal_range(&self, left: f32, width: f32) {
         if let Some(offset) = reveal_offset(
             left,
             width,

@@ -10,6 +10,8 @@ use hex_lattice::{
 use hex_lattice_contract::{
     DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot, DeviceTypeId, NativeDeviceState,
 };
+mod effects;
+pub use effects::{EffectEdit, effect_state, insert_effect};
 use std::fmt;
 use std::num::NonZeroU64;
 
@@ -43,6 +45,7 @@ pub struct DrumRackPadSummary {
     pub color: u8,
     pub sample_key: Option<u64>,
     pub occupied_type: Option<DeviceTypeId>,
+    pub effect_ids: Vec<u8>,
     pub has_sample_asset: bool,
 }
 
@@ -266,6 +269,7 @@ pub fn rename_pad(
 /// A single, atomic edit to an existing pad. The outer rack retains asset custody.
 #[derive(Clone, Copy, Debug)]
 pub enum PadEdit {
+    Effect(u8, EffectEdit),
     Sampler(crate::device_view::SamplerParameter, f64),
     Gain(f32),
     Choke(u8),
@@ -276,8 +280,15 @@ pub enum PadEdit {
     ),
 }
 
+pub struct EffectEditor {
+    pub id: u8,
+    pub bypassed: bool,
+    pub device: crate::device_view::NativeDeviceView,
+}
+
 /// Selected pad controls, including state-dependent instrument descriptors.
 pub struct PadEditor {
+    pub effects: Vec<EffectEditor>,
     pub child: NativeDeviceState,
     pub gain: f32,
     pub choke: u8,
@@ -302,7 +313,24 @@ pub fn pad_editor(
         child,
     )
     .map_err(|_| DrumRackDropError("cannot read pad instrument"))?;
+    let effects = pad
+        .effects
+        .iter()
+        .map(|fx| {
+            let device = crate::device_view::native_device_view_for_class(
+                crate::device_view::NativeDeviceClass::Effect,
+                &fx.state,
+            )
+            .map_err(|_| DrumRackDropError("cannot read pad effect"))?;
+            Ok(EffectEditor {
+                id: fx.id.get(),
+                bypassed: fx.bypassed,
+                device,
+            })
+        })
+        .collect::<Result<_, DrumRackDropError>>()?;
     Ok(PadEditor {
+        effects,
         child: child.clone(),
         gain: pad.gain,
         choke: pad.choke_group.map_or(0, std::num::NonZeroU8::get),
@@ -328,6 +356,7 @@ pub fn edit_pad(
         .as_mut()
         .ok_or(DrumRackDropError("empty drum pad"))?;
     match edit {
+        PadEdit::Effect(slot, edit) => effects::edit(&mut pad.effects, slot, edit)?,
         PadEdit::Sampler(parameter, value) => {
             *child =
                 crate::device_view::patch_sampler_parameter_on_control(parameter, child, value)
@@ -411,6 +440,7 @@ fn summaries(spec: &DrumRackSpec) -> Vec<DrumRackPadSummary> {
                 .and_then(|s| s.asset_references().first())
                 .map(|r| r.asset.value()),
             occupied_type: pad.state.as_ref().map(NativeDeviceState::type_id),
+            effect_ids: pad.effects.iter().map(|fx| fx.id.get()).collect(),
             has_sample_asset: pad
                 .state
                 .as_ref()

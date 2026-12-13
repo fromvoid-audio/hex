@@ -210,7 +210,8 @@ pub fn native_instrument_registry()
         existing
     } else {
         let leaf = native_leaf_instrument_registry()?;
-        let created = hex_lattice::drum_rack::DrumRackDefinition::new(leaf)?;
+        let created =
+            hex_lattice::drum_rack::DrumRackDefinition::new(leaf)?.with_effects(native_registry()?);
         let _ = BUILTIN_DRUM_RACK_DEFINITION.set(created);
         BUILTIN_DRUM_RACK_DEFINITION
             .get()

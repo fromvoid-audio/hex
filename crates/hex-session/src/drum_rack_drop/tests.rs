@@ -424,6 +424,33 @@ fn drop_sample_and_instrument_onto_drum_rack_pads_renders_distinct_audible_pads_
     assert_eq!(*session.project(), snapshot_before_refusals);
     assert_eq!(session.project().assets().count(), asset_count_before);
 
+    // A sampler insert is a separate undo step and retains the imported asset.
+    let rack = session.project().device(device).unwrap();
+    let filter = hex_devices::native_registry()
+        .unwrap()
+        .default_state(hex_devices::filter::TYPE_ID)
+        .unwrap();
+    let state =
+        hex_devices::drum_rack_drop::insert_effect(rack.state(), NonZeroU64::MIN, filter, 0)
+            .unwrap();
+    let command = hex_project::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+        automation: None,
+        device,
+        expected_state: rack.state().clone(),
+        expected_variant: rack.active_variant(),
+        state,
+        expected_next_id: session.project().next_identity(),
+        reserved_ids: 0,
+    };
+    session.editor.execute(Command::from(command)).unwrap();
+    let pads = hex_engine::drum_rack_drop::pad_summaries(
+        session.project().device(device).unwrap().state(),
+    )
+    .unwrap();
+    assert!(pads[0].has_sample_asset);
+    assert_eq!(pads[0].effect_ids, [1]);
+    assert_eq!(pads[1], summaries[1]);
+
     // 5. Save/reopen snapshot roundtrip preserves both dropped pads and asset bindings!
     let reopened = Project::from_snapshot(session.project().snapshot()).unwrap();
     assert_eq!(reopened, *session.project());
@@ -432,6 +459,11 @@ fn drop_sample_and_instrument_onto_drum_rack_pads_renders_distinct_audible_pads_
         Some(track_a)
     );
 
+    assert!(session.editor.undo());
+    assert_eq!(*session.project(), snapshot_before_refusals);
+    assert!(session.editor.redo());
+    assert_eq!(*session.project(), reopened);
+    assert!(session.editor.undo());
     // 6. Canonical single-step Undo/Redo reverts instrument drop, then reverts sample drop + asset!
     assert!(session.editor.undo());
     let after_undo_inst = hex_engine::drum_rack_drop::pad_summaries(
