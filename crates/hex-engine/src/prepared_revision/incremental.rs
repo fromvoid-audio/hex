@@ -395,7 +395,6 @@ fn prepare_mixer_only(
         PreparedMasterGain::with_mono(project.master_gain(), project.main_mono())?;
 
     let solo = TrackSoloSelection::prepare(project);
-    let any_soloed = solo.any;
     let upstream_routing = arrangement
         .signal_graph
         .as_ref()
@@ -408,27 +407,10 @@ fn prepare_mixer_only(
         .enumerate()
     {
         let compiled = &mut arrangement.tracks[track_index];
-        let input_muted = solo.muted(track_index, track)?;
-        let shared_source = track.source_id().filter(|source| {
-            project.source_contributors(*source).count() > 1
-                || project
-                    .native_source(*source)
-                    .and_then(|definition| definition.receiver())
-                    .and_then(|receiver| project.track(receiver))
-                    .is_some_and(hex_project::Track::retained_source_path)
-        });
-        let muted = if track.receives_source_audio()
-            && let Some(source) = shared_source
-        {
-            (track.muted() && !solo.overrides_mute(track_index)?)
-                || (any_soloed && !solo.source_selected(project, source)?)
-        } else {
-            input_muted
-        };
-        let solo_muted_key_source = muted && solo.sidechain_key_only(track_index)?;
-        let plays_clips = crate::monitoring_plays_clips(track.input_monitoring());
-        let local_content_enabled =
-            (shared_source.is_none() || !input_muted || solo_muted_key_source) && plays_clips;
+        let gates = solo.gates(project, track_index, track)?;
+        let muted = gates.muted();
+        let solo_muted_key_source = gates.key_only;
+        let local_content_enabled = gates.local_content_enabled;
 
         let mix_effects = compiled.mix.effects;
         let mix =
@@ -1069,6 +1051,11 @@ mod tests {
                 inc.arrangement().tracks()[0].source_mix(),
                 full.arrangement().tracks()[0].source_mix()
             );
+            if step == 0 {
+                let inspection = crate::MixInspection::new(&next_project);
+                assert_eq!(inspection.at(track_a, 0).unwrap().automated_gain, Some(0.2));
+                assert_eq!(inspection.at(track_b, 0).unwrap().automated_gain, None);
+            }
             let inc_pcm = render_revision(Arc::clone(&inc), 2_048);
             let full_pcm = render_revision(full, 2_048);
             assert_eq!(inc_pcm, full_pcm, "step {step} PCM must match full compile");

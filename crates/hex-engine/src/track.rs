@@ -6,8 +6,8 @@ mod render_audio;
 mod render_instrument;
 
 pub(crate) use config::TrackBuildConfig;
-pub use mix::PreparedTrackMix;
 pub(crate) use mix::TrackSoloSelection;
+pub use mix::{MixInspection, PreparedTrackMix, TrackMixFacts};
 pub(crate) use render_audio::AudioRangeMix;
 pub(crate) use render_instrument::{MidiPaste, TrackInstrumentContext};
 

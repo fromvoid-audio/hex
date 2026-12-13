@@ -108,7 +108,6 @@ pub(super) fn compile_project_inner<'a>(
     // for unfaded candidates across the entire revision, including repeats.
     let mut neutral_peak_budget = hex_project::MAX_AUDIO_DOMAIN_FRAMES;
     let solo = crate::TrackSoloSelection::prepare(snapshot);
-    let any_soloed = solo.any;
     let mut tracks = Vec::new();
     tracks
         .try_reserve_exact(snapshot.tracks().len())
@@ -206,27 +205,11 @@ pub(super) fn compile_project_inner<'a>(
                 resolve_source: &mut resolve_source,
             },
         )?;
-        let input_muted = solo.muted(track_index, track)?;
-        let shared_source = track.source_id().filter(|source| {
-            snapshot.source_contributors(*source).count() > 1
-                || snapshot
-                    .native_source(*source)
-                    .and_then(|definition| definition.receiver())
-                    .and_then(|receiver| snapshot.track(receiver))
-                    .is_some_and(hex_project::Track::retained_source_path)
-        });
-        let muted = if track.receives_source_audio()
-            && let Some(source) = shared_source
-        {
-            (track.muted() && !solo.overrides_mute(track_index)?)
-                || (any_soloed && !solo.source_selected(snapshot, source)?)
-        } else {
-            input_muted
-        };
-        let solo_muted_key_source = muted && solo.sidechain_key_only(track_index)?;
-        let plays_clips = crate::monitoring_plays_clips(track.input_monitoring());
-        let local_content_enabled =
-            (shared_source.is_none() || !input_muted || solo_muted_key_source) && plays_clips;
+        let gates = solo.gates(snapshot, track_index, track)?;
+        let muted = gates.muted();
+        let solo_muted_key_source = gates.key_only;
+        let local_content_enabled = gates.local_content_enabled;
+        let plays_clips = gates.plays_clips;
         if source_index != track_index && previews.is_some() && !track.midi_clips().is_empty() {
             // Authored preview remains on its canonical owner even when that owner's
             // instrument listens to a different root.

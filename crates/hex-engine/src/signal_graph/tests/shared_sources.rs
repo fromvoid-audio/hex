@@ -555,6 +555,10 @@ fn solo_contributor_keeps_receiver_audible_without_receiver_local_content() {
     let compiled = compile(&f);
     let receiver = &compiled.tracks[0];
     let contributor = &compiled.tracks[1];
+    let inspection = crate::MixInspection::new(f.editor.project());
+    let facts = inspection.at(f.tracks[0], 0).unwrap();
+    assert!(facts.receiver_content_suppressed);
+    assert!(!facts.excluded_by_solo);
     assert!(!receiver.mix.muted);
     assert!(!receiver.source_input_enabled());
     assert!(!receiver.audio_content_enabled());
