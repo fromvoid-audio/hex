@@ -1,8 +1,49 @@
 //! Piano-roll keyboard strip, audition toggle and toolbar button elements.
 use super::*;
 
+pub(in crate::editor) struct DrumKeys {
+    state: hex_lattice_contract::NativeDeviceState,
+    pads: Box<[Option<hex_devices::drum_rack_drop::DrumRackPadSummary>; 128]>,
+}
+
 impl EditorView {
-    pub(super) fn piano_keys(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    // Resolve the retained clip, which may belong to a different track than the selection.
+    pub(super) fn refresh_drum_keys(&mut self) -> f32 {
+        let rack = self
+            .detail_midi_clip_owner_track()
+            .and_then(|id| self.state.as_ref()?.project.track(id)?.instrument())
+            .map(|device| device.state())
+            .filter(|state| state.type_id() == hex_lattice_contract::DRUM_RACK_TYPE_ID);
+        let Some(state) = rack else {
+            self.midi_editor.drum_keys = None;
+            return 38.;
+        };
+        if self
+            .midi_editor
+            .drum_keys
+            .as_ref()
+            .is_none_or(|keys| &keys.state != state)
+        {
+            self.midi_editor.drum_keys = hex_devices::drum_rack_drop::pad_summaries(state)
+                .ok()
+                .map(|pads| {
+                    let mut loaded = Box::new(std::array::from_fn(|_| None));
+                    for pad in pads {
+                        if pad.occupied_type.is_some() {
+                            let note = usize::from(pad.receive_note);
+                            loaded[note] = Some(pad);
+                        }
+                    }
+                    DrumKeys {
+                        state: state.clone(),
+                        pads: loaded,
+                    }
+                });
+        }
+        106.
+    }
+
+    pub(super) fn piano_keys(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let active_theme = theme::ActiveTheme::get(cx);
         let viewport = self.midi_editor.piano_pitch;
         let held = self.midi_live_pitches();
@@ -18,7 +59,7 @@ impl EditorView {
                 ),
             )
             .relative()
-            .w(px(38.))
+            .w(px(width))
             .mt(px(NOTE_GRID_BORDER))
             .h(px(self.piano_grid_height()))
             .flex_shrink_0();
@@ -28,7 +69,17 @@ impl EditorView {
             };
             let black = matches!(pitch % 12, 1 | 3 | 6 | 8 | 10);
             let is_c = pitch % 12 == 0;
-            let label = if is_c {
+            let drum = self
+                .midi_editor
+                .drum_keys
+                .as_ref()
+                .and_then(|keys| keys.pads[usize::from(pitch)].as_ref());
+            let marker = drum
+                .and_then(|pad| pad.color.checked_sub(1))
+                .and_then(|index| hex_project::ElementColor::TRACK_CHOICES.get(usize::from(index)));
+            let label = if let Some(pad) = drum {
+                format!("{pitch}  {}", pad.name)
+            } else if is_c {
                 format!("c{} {}", i16::from(pitch) / 12 - 2, pitch)
             } else {
                 pitch.to_string()
@@ -43,10 +94,14 @@ impl EditorView {
                     .flex()
                     .items_center()
                     .pl(px(2.0))
-                    .text_size(px(7.0))
+                    .text_size(px(if drum.is_some() { 9. } else { 7. }))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
                     .debug_selector(move || format!("midi-piano-key-{pitch}"))
                     .text_color(rgb(if held[usize::from(pitch)] {
                         active_theme.color(theme::PaletteRole::Background)
+                    } else if drum.is_some() {
+                        active_theme.color(theme::PaletteRole::Primary)
                     } else if black {
                         active_theme.color(theme::PaletteRole::Muted)
                     } else {
@@ -61,6 +116,15 @@ impl EditorView {
                     }))
                     .border_b_1()
                     .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+                    .when_some(marker, |key, colour| {
+                        key.child(
+                            hex_widgets::device_identity_marker(
+                                theme::element_colors(active_theme, *colour).accent,
+                            )
+                            .mr(px(3.))
+                            .flex_shrink_0(),
+                        )
+                    })
                     .child(theme::text(label)),
             );
         }
@@ -186,5 +250,68 @@ impl EditorView {
         #[cfg(feature = "ui-test-support")]
         let button = button.debug_selector(move || tooltip.into());
         button
+    }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+mod tests {
+    use crate::editor::midi_canvas::creation_tests::{fixture, pump};
+    use gpui::{TestAppContext, px};
+    use hex_session::service::Request;
+    use std::num::NonZeroU64;
+
+    #[gpui::test]
+    fn drum_keys_follow_clip_instrument_and_history(cx: &mut TestAppContext) {
+        let (mut visual, editor, _env, _) = fixture(cx);
+        let width = visual.debug_bounds("midi-piano-keys").unwrap().size.width;
+        let id = NonZeroU64::MIN;
+        let rack =
+            hex_devices::drum_rack_drop::default_drum_rack_with_empty_pads(id, 60, 2).unwrap();
+        let state = hex_devices::drum_rack_drop::build_pad_instrument_state(
+            &rack,
+            id,
+            hex_devices::SINE_INSTRUMENT_TYPE_ID,
+            Some("bell"),
+        )
+        .unwrap();
+        let state = hex_devices::drum_rack_drop::edit_group(
+            &state,
+            1u128 << 60,
+            hex_devices::drum_rack_drop::PadGroupEdit::Color(3),
+        )
+        .unwrap();
+        editor.update(&mut visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(hex_project::Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: view.selected_track.unwrap(),
+                    state,
+                }
+            ))));
+        });
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            let keys = view.midi_editor.drum_keys.as_ref().unwrap();
+            let bell = keys.pads[60].as_ref().unwrap();
+            assert_eq!(bell.name, "bell");
+            assert_eq!(bell.color, 3);
+            assert!(keys.pads[61].is_none());
+        });
+        let keys = visual.debug_bounds("midi-piano-keys").unwrap();
+        let roll = visual.debug_bounds("midi-note-roll").unwrap();
+        let ruler = visual.debug_bounds("midi-source-ruler").unwrap();
+        let lane = visual.debug_bounds("midi-velocity-lane").unwrap();
+        assert_eq!(lane.left(), roll.left());
+        assert_eq!(lane.size.width, roll.size.width);
+        assert!(keys.size.width > width);
+        assert!((ruler.left() - roll.left()).abs() <= px(1.));
+        editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+        pump(&editor, &mut visual);
+        assert_eq!(
+            visual.debug_bounds("midi-piano-keys").unwrap().size.width,
+            width
+        );
+        editor.read_with(&visual, |view, _| {
+            assert!(view.midi_editor.drum_keys.is_none())
+        });
     }
 }

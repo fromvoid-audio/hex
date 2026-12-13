@@ -69,7 +69,7 @@ impl EditorView {
                 .child(step(field.plus_id(), "+", plus_hint, 1))
         };
         let looping = source_values.looping;
-        let source = div().id("midi-source-controls").w(px(218.)).flex_shrink_0().overflow_y_scroll()
+        let source = div().id("midi-source-controls").w(px(crate::editor::midi_canvas::MIDI_SOURCE_COLUMN_WIDTH)).flex_shrink_0().overflow_y_scroll()
             .flex().flex_col().gap(px(3.)).p(px(6.))
             .border_r_1().border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
             .bg(rgb(active_theme.color(theme::PaletteRole::Raised)))

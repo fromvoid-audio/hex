@@ -60,6 +60,7 @@ pub(in crate::editor) struct MidiEditorState {
     pub(in crate::editor) piano_pitch_scroll_accum: f32,
     pub(in crate::editor) piano_beat_start: i128,
     pub(in crate::editor) piano_beat_span: hex_project::BeatTime,
+    pub(in crate::editor) drum_keys: Option<super::midi_canvas::DrumKeys>,
     pub(in crate::editor) piano_pitch: PitchViewport,
     pub(in crate::editor) piano_pitch_zoom: Option<midi_pitch_zoom::Zoom>,
     pub(in crate::editor) piano_pitch_grid_height: f32,
@@ -104,6 +105,7 @@ impl MidiEditorState {
             piano_beat_start: 0,
             piano_beat_span: hex_project::BeatTime::from_quarters(4)
                 .unwrap_or(hex_project::BeatTime::ONE),
+            drum_keys: None,
             piano_pitch: PitchViewport::DEFAULT,
             piano_pitch_zoom: None,
             piano_pitch_grid_height: 0.0,

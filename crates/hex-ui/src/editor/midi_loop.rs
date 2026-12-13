@@ -111,6 +111,7 @@ impl EditorView {
     pub(super) fn midi_loop_ruler(
         &mut self,
         window: &gpui::Window,
+        key_width: f32,
         cx: &mut ViewContext<Self>,
     ) -> Div {
         let placeholder = CanvasBounds {
@@ -332,7 +333,7 @@ impl EditorView {
                 div()
                     .id("midi-loop-ruler-toggle")
                     .debug_selector(|| "midi-loop-ruler-toggle".into())
-                    .w(px(38.0))
+                    .w(px(key_width))
                     .h_full()
                     .flex_shrink_0()
                     .flex()
