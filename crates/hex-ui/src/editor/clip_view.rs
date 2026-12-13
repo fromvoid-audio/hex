@@ -69,6 +69,7 @@ impl EditorView {
                 .child(theme::text("clip"))
                 .on_click(cx.listener(|view, _, window, cx| {
                     if view.focus_clip_details(window, cx) {
+                        view.audio_detail.automation = None;
                         view.audio_detail.clip_view_open = true;
                     }
                     cx.notify();
@@ -297,6 +298,7 @@ impl EditorView {
         self.reconcile_midi_ruler();
         self.reconcile_audio_loop();
         let open = self.audio_detail.clip_view_open;
+        self.reconcile_clip_automation();
         let selected_midi = self.state.as_ref().is_some_and(|state| {
             self.detail_clip_id()
                 .is_some_and(|clip| state.project.midi_source(clip).is_some())
@@ -397,6 +399,8 @@ impl EditorView {
                     super::device_panel::view(self, hovered, Some(window), cx)
                         .map(|element| div().child(element)),
                 )
+            } else if let Some(lane) = self.clip_automation_panel(cx) {
+                Some(lane)
             } else if plan.has_session_audio {
                 super::session_audio_panel::view(self, cx).map(|element| div().child(element))
             } else if plan.selected_midi {

@@ -150,7 +150,7 @@ pub(super) fn event_controls(
         .flex_shrink_0()
         .flex()
         .items_center()
-        .gap(px(3.0))
+        .gap(px(2.0))
         .children(retained_controls)
         .when(has_retained, |row| {
             row.child(clip_chrome::divider(active_theme))
@@ -227,7 +227,6 @@ pub(super) fn event_controls(
             500,
         ))
         .child(div().flex_grow().min_w(px(6.)))
-        .child(clip_chrome::label(active_theme, "grid"))
         .child(
             waveform::button(
                 active_theme,
