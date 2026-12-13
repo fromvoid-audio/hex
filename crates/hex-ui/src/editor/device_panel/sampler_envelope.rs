@@ -1,0 +1,201 @@
+//! Logarithmic stage lengths keep short attacks editable. The hold is illustrative:
+//! note-off is unknown. Reserve a gap even for zero times and full sustain.
+use super::*;
+use gpui::{PathBuilder, Point, point, relative};
+use hex_engine::SamplerParameter::{self, AttackMs, DecayMs, ReleaseMs, SustainPercent};
+
+const TIME_SPAN: f64 = 0.26;
+const GAP: f64 = 0.04;
+// Keep the loop readout and edge lane clear of the node hit areas.
+const TOP: f32 = 25.;
+const BOTTOM: f32 = LOOP_LANE + 9.;
+
+fn time(ms: f64) -> f64 {
+    ms.ln_1p() / AttackMs.bounds().1.ln_1p()
+}
+
+pub(super) struct Drag {
+    pub(super) parameter: SamplerParameter,
+    pub(super) original: f64,
+    down: Point<Pixels>,
+    extent: f64,
+}
+
+impl Drag {
+    pub(super) fn vertical(&self) -> bool {
+        self.parameter == SustainPercent
+    }
+
+    pub(super) fn value(&self, position: Point<Pixels>) -> Option<f64> {
+        let delta = position - self.down;
+        let pixels = f64::from(f32::from(if self.vertical() { delta.y } else { delta.x }));
+        if !pixels.is_finite() || !self.extent.is_finite() || self.extent == 0. {
+            return None;
+        }
+        if pixels.abs() < f64::from(hex_widgets::REGION_DRAG_DEADZONE_PX) {
+            return Some(self.original);
+        }
+        let offset = pixels / self.extent;
+        let (min, max) = self.parameter.bounds();
+        let value = if self.vertical() {
+            self.original - offset * 100.
+        } else {
+            ((time(self.original) + offset).clamp(0., 1.) * max.ln_1p()).exp_m1()
+        };
+        Some(value.clamp(min, max))
+    }
+}
+
+pub(super) fn overlay(
+    view: &EditorView,
+    source: SourceTarget,
+    device: &hex_project::Device,
+    span: hex_widgets::RegionSpan,
+    reverse: bool,
+    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    cx: &Context<EditorView>,
+) -> Option<Div> {
+    let [Ok(a), Ok(d), Ok(s), Ok(r)] = [AttackMs, DecayMs, SustainPercent, ReleaseMs]
+        .map(|p| view.sampler_display_value(source.owner, device, p, cx))
+    else {
+        return None;
+    };
+    let gated = hex_engine::sampler_parameter_active_on_control(ReleaseMs, device.state()).ok()?;
+    // Expand very narrow trims just enough to separate the four hit targets.
+    let width = span.width().max(0.45);
+    let left = ((span.start() + span.end() - width) * 0.5).clamp(0., 1. - width);
+    let x = |v: f64| (left + width * if reverse { 1. - v } else { v }) as f32;
+    let attack = GAP + TIME_SPAN * time(a);
+    let decay = attack + GAP + TIME_SPAN * time(d);
+    let release = if gated {
+        1. - GAP - TIME_SPAN * time(r)
+    } else {
+        1.
+    };
+    let level = 1. - s as f32 / 100.;
+    let points = [
+        (x(0.), 1.),
+        (x(attack), 0.),
+        (x(decay), level),
+        (x(release), level),
+        (x(1.), if gated { 1. } else { level }),
+    ];
+    let accent = theme::color_in(&**cx, theme::PaletteRole::Primary);
+    let ink = rgb(accent);
+    let bg = rgb(theme::color_in(&**cx, theme::PaletteRole::WaveBackground));
+    let disabled = view.edit_pending();
+    let mut surface = div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top(px(TOP))
+        .bottom(px(RULER_HEIGHT + BOTTOM))
+        .debug_selector(|| "sampler-envelope".into())
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |area, _, window, _| {
+                    let positions = points.map(|(x, y)| {
+                        point(
+                            area.left() + area.size.width * x,
+                            area.top() + area.size.height * y,
+                        )
+                    });
+                    let mut fill = PathBuilder::fill();
+                    fill.move_to(positions[0]);
+                    for pos in &positions[1..] {
+                        fill.line_to(*pos);
+                    }
+                    fill.line_to(point(positions[4].x, positions[0].y));
+                    fill.close();
+                    if let Ok(path) = fill.build() {
+                        window.paint_path(path, gpui::Hsla::from(ink).opacity(0.14));
+                    }
+                    for (weight, color) in [(3.5, bg), (1.5, ink)] {
+                        let mut line = PathBuilder::stroke(px(weight));
+                        line.move_to(positions[0]);
+                        for pos in &positions[1..] {
+                            line.line_to(*pos);
+                        }
+                        if let Ok(path) = line.build() {
+                            window.paint_path(path, color);
+                        }
+                    }
+                },
+            )
+            .size_full(),
+        );
+    for (parameter, original, label, (x, y)) in [
+        (AttackMs, a, "a", points[1]),
+        (DecayMs, d, "d", points[2]),
+        (SustainPercent, s, "s", (x((decay + release) * 0.5), level)),
+        (ReleaseMs, r, "r", points[3]),
+    ] {
+        if parameter == ReleaseMs && !gated {
+            continue;
+        }
+        let bounds = Rc::clone(&bounds);
+        let vertical = parameter == SustainPercent;
+        surface = surface.child(
+            div()
+                .absolute()
+                .left(relative(x))
+                .top(relative(y))
+                .ml(px(-8.))
+                .mt(px(-8.))
+                .size(px(16.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(ink)
+                .border_1()
+                .border_color(bg)
+                .text_color(rgb(theme::readable_text(accent, 0)))
+                .text_size(px(10.))
+                .line_height(px(14.))
+                .debug_selector(move || format!("sampler-node-{label}"))
+                .child(theme::text(label))
+                .when(!disabled, |node| {
+                    if vertical {
+                        node.cursor_row_resize()
+                    } else {
+                        node.cursor_col_resize()
+                    }
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                        let Some(bounds) = bounds.get() else { return };
+                        let extent = if vertical {
+                            f64::from(f32::from(bounds.size.height)) - f64::from(TOP + BOTTOM)
+                        } else {
+                            let sign = if reverse == (parameter == ReleaseMs) {
+                                1.
+                            } else {
+                                -1.
+                            };
+                            sign * width * TIME_SPAN * f64::from(f32::from(bounds.size.width))
+                        };
+                        view.focus.focus(window);
+                        boundary::begin_envelope(
+                            view,
+                            source,
+                            bounds,
+                            Drag {
+                                parameter,
+                                original,
+                                down: event.position,
+                                extent,
+                            },
+                            window,
+                            cx,
+                        );
+                    }),
+                ),
+        );
+    }
+    Some(surface)
+}

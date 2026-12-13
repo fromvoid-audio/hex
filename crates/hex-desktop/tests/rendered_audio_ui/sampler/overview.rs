@@ -374,10 +374,11 @@ fn bounds(
     );
     assert!(grid.right() <= frame.right() && grid.bottom() <= frame.bottom());
     let envelope = visual.debug_bounds("sampler-envelope").unwrap();
-    assert!(waveform.right() <= envelope.left() && envelope.right() <= grid.right());
-    assert!(envelope.bottom() <= grid.top() && envelope.size.height == waveform.size.height);
+    assert_eq!(waveform.left(), envelope.left());
+    assert_eq!(waveform.right(), envelope.right());
+    assert!(envelope.top() >= waveform.top() && envelope.bottom() <= waveform.bottom());
     assert!(f32::from(waveform.size.width) >= 640.0);
-    assert!(f32::from(envelope.size.width) >= 320.0);
+    assert!(visual.debug_bounds("sampler-node-a").is_some());
     assert!(f32::from(waveform.size.height) >= 96.0);
     assert!(grid.size.height <= gpui::px(40.0));
     for (selector, value) in [

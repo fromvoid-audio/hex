@@ -59,24 +59,6 @@ pub(in crate::editor) fn render_instrument(
             header_actions,
             vst3_status_body(view, device, cx),
         )
-    } else if hex_engine::is_empty_sampler_state_on_control(device.state()) {
-        device_frame(
-            device_drag_title(
-                view,
-                cx,
-                device,
-                NativeDeviceClass::Instrument,
-                theme::text("sampler"),
-            ),
-            theme::device_frame_style(active_theme, selected),
-            leading,
-            header_actions,
-            crate::device_composition::body(active_theme)
-                .p(px(8.0))
-                .child(theme::text(
-                    "empty sampler · choose a wav in the sample browser and load into sampler",
-                )),
-        )
     } else if is_sampler {
         let readiness = if view.sampler_parameter_pending() {
             "preparing sampler edit · waiting for audio"

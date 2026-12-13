@@ -1,4 +1,4 @@
-//! Original-frame pointer drafts. Release transfers the value to the existing
+//! Original-frame and envelope pointer drafts. Release transfers the value to the existing
 //! sampler parameter serial; input cancellation never cancels an admitted edit.
 //! The Window lease owns only the held handle, independently of that serial.
 use super::*;
@@ -24,10 +24,24 @@ pub(super) struct Gesture {
     target: crate::editor::sampler_parameter::Target,
     parameter: SamplerParameter,
     bounds: Bounds<Pixels>,
-    original: u64,
-    frame: u64,
+    original: f64,
+    value: f64,
     invalid: bool,
-    draft: hex_widgets::RegionDragDraft<()>,
+    draft: Draft,
+}
+
+enum Draft {
+    Frame(hex_widgets::RegionDragDraft<()>),
+    Envelope(super::envelope::Drag),
+}
+
+impl Draft {
+    fn cursor(&self) -> gpui::CursorStyle {
+        match self {
+            Self::Envelope(drag) if drag.vertical() => gpui::CursorStyle::ResizeRow,
+            _ => gpui::CursorStyle::ResizeColumn,
+        }
+    }
 }
 
 pub(in crate::editor) fn cancel(view: &mut EditorView) -> bool {
@@ -51,7 +65,7 @@ pub(in crate::editor) fn preview(
     owner: hex_session::service::SamplerParameterOwner,
     device: DeviceId,
     parameter: SamplerParameter,
-) -> Option<u64> {
+) -> Option<f64> {
     view.device_panel
         .sampler_cursor
         .boundary
@@ -62,7 +76,7 @@ pub(in crate::editor) fn preview(
                 && g.parameter == parameter
                 && g.target.current(view)
         })
-        .map(|g| g.frame)
+        .map(|g| g.value)
 }
 
 pub(super) fn begin(
@@ -145,12 +159,83 @@ pub(super) fn begin(
     let Some(target) = view.sampler_boundary_target(source.owner, source.device, parameter) else {
         return true;
     };
+    capture(
+        view,
+        Gesture {
+            source,
+            target,
+            parameter,
+            bounds,
+            original: value,
+            value,
+            invalid: false,
+            draft: Draft::Frame(draft),
+        },
+        window,
+        cx,
+    )
+}
+
+pub(super) fn begin_envelope(
+    view: &mut EditorView,
+    source: SourceTarget,
+    bounds: Bounds<Pixels>,
+    drag: super::envelope::Drag,
+    window: &mut Window,
+    cx: &mut Context<EditorView>,
+) {
+    if view.edit_pending()
+        || !source.current(view)
+        || view.tracks.gain_lane.draft.is_some()
+        || view.tracks.gain_lane.numeric_draft_active()
+    {
+        return;
+    }
+    let Some(state) = &view.state else { return };
+    let parameter = drag.parameter;
+    let target = crate::editor::sampler_parameter::Target::new(
+        source.generation,
+        state.revision,
+        source.owner,
+        source.device,
+        parameter,
+    );
+    let value = drag.original;
+    capture(
+        view,
+        Gesture {
+            source,
+            target,
+            parameter,
+            bounds,
+            original: value,
+            value,
+            invalid: false,
+            draft: Draft::Envelope(drag),
+        },
+        window,
+        cx,
+    );
+}
+
+fn capture(
+    view: &mut EditorView,
+    gesture: Gesture,
+    window: &mut Window,
+    cx: &mut Context<EditorView>,
+) -> bool {
+    let Gesture {
+        source,
+        target,
+        bounds,
+        ..
+    } = gesture;
     let owner = cx.entity().downgrade();
     let cancelled = owner.clone();
     if !window.capture_pointer(
         cx.entity_id(),
         MouseButton::Left,
-        gpui::CursorStyle::ResizeColumn,
+        gesture.draft.cursor(),
         move |event, window, cx| {
             let moved = event.downcast_ref::<gpui::MouseMoveEvent>();
             let released = event
@@ -190,16 +275,7 @@ pub(super) fn begin(
         // cursor or construct a draft after refused admission.
         return true;
     }
-    view.device_panel.sampler_cursor.boundary = Some(Gesture {
-        source,
-        target,
-        parameter,
-        bounds,
-        original: value as u64,
-        frame: value as u64,
-        invalid: false,
-        draft,
-    });
+    view.device_panel.sampler_cursor.boundary = Some(gesture);
     cx.notify();
     true
 }
@@ -226,19 +302,13 @@ pub(super) fn renew(
     if view.audio_detail.clip_view_open
         && view.device_panel.active
         && view.focus.is_focused(window)
-        && view
-            .device_panel
-            .sampler_cursor
-            .boundary
-            .as_ref()
-            .is_some_and(|g| {
-                g.bounds == bounds
-                    && g.source.current(view)
-                    && g.target.current(view)
-                    && !view.edit_pending()
-            })
+        && let Some(g) = view.device_panel.sampler_cursor.boundary.as_ref()
+        && g.bounds == bounds
+        && g.source.current(view)
+        && g.target.current(view)
+        && !view.edit_pending()
     {
-        window.renew_pointer_capture(owner, gpui::CursorStyle::ResizeColumn);
+        window.renew_pointer_capture(owner, g.draft.cursor());
     }
 }
 
@@ -259,7 +329,17 @@ fn update(view: &mut EditorView, bounds: Bounds<Pixels>, position: gpui::Point<P
         view.error = Some("sampler boundary geometry is unavailable".into());
         return true;
     }
-    let fraction = match gesture.draft.update((), f32::from(position.x), width) {
+    let draft = match &mut gesture.draft {
+        Draft::Envelope(drag) => {
+            if let Some(value) = drag.value(position) {
+                gesture.value = value;
+                view.device_panel.sampler_cursor.boundary = Some(gesture);
+            }
+            return true;
+        }
+        Draft::Frame(draft) => draft,
+    };
+    let fraction = match draft.update((), f32::from(position.x), width) {
         Ok(hex_widgets::RegionDragUpdate::WithinDeadzone) => {
             view.device_panel.sampler_cursor.boundary = Some(gesture);
             return true;
@@ -274,7 +354,7 @@ fn update(view: &mut EditorView, bounds: Bounds<Pixels>, position: gpui::Point<P
         ((fraction * gesture.source.frames as f64).round() as u64).min(gesture.source.frames);
     match view.validate_sampler_boundary(gesture.target, frame) {
         Ok(()) => {
-            gesture.frame = frame;
+            gesture.value = frame as f64;
             gesture.invalid = false;
         }
         Err(error) => {
@@ -311,10 +391,14 @@ pub(super) fn release(
         return false;
     }
     if let Some(gesture) = view.device_panel.sampler_cursor.boundary.take() {
-        if !gesture.invalid && gesture.frame != gesture.original {
-            view.submit_sampler_boundary(gesture.target, gesture.frame);
+        if matches!(gesture.draft, Draft::Envelope(_)) {
+            if gesture.value != gesture.original {
+                view.submit_sampler_parameter(gesture.target, gesture.value);
+            }
+        } else if !gesture.invalid && gesture.value != gesture.original {
+            view.submit_sampler_boundary(gesture.target, gesture.value as u64);
         } else if !gesture.invalid {
-            view.device_panel.sampler_cursor.cursor = Some((gesture.source, gesture.frame));
+            view.device_panel.sampler_cursor.cursor = Some((gesture.source, gesture.value as u64));
         }
     }
     true

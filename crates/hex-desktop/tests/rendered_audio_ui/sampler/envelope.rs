@@ -432,6 +432,8 @@ pub(super) fn trigger_release(
     let center = visual.debug_bounds(target).unwrap().center();
     visual.simulate_click(center, Modifiers::default());
     visual.run_until_parked();
+    assert!(visual.debug_bounds("sampler-node-d").is_some());
+    assert!(visual.debug_bounds("sampler-node-r").is_none());
     let field =
         Box::leak(format!("sampler-release-{}-value", device.id().value()).into_boxed_str());
     let center = visual

@@ -9,6 +9,8 @@ const LOOP_LANE: f32 = 16.;
 const RULER_HEIGHT: f32 = 14.0;
 #[path = "sampler_boundary.rs"]
 mod boundary;
+#[path = "sampler_envelope.rs"]
+mod envelope;
 pub(in crate::editor) use boundary::{
     cancel as cancel_sampler_boundary, preview as sampler_boundary_preview,
 };
@@ -102,6 +104,7 @@ pub(super) fn render(
     owner: hex_session::service::SamplerParameterOwner,
     device: &hex_project::Device,
     name: &str,
+    reverse: bool,
     cx: &mut Context<EditorView>,
 ) -> Div {
     let shell = div()
@@ -168,6 +171,17 @@ pub(super) fn render(
     let measured_bounds = Rc::clone(&hit_bounds);
     let active_theme = theme::ActiveTheme::get(cx);
     let pointer_entity = cx.entity();
+    let overlay = target.and_then(|source| {
+        envelope::overlay(
+            view,
+            source,
+            device,
+            region_span,
+            reverse,
+            Rc::clone(&hit_bounds),
+            cx,
+        )
+    });
     let waveform = div()
         .relative()
         .w_full()
@@ -268,8 +282,6 @@ pub(super) fn render(
             theme::PaletteRole::Muted
         };
         let ink = theme::color_in(active_theme, color);
-        let reverse = hex_devices::sampler::state::SamplerState::from_native(device.state())
-            .is_ok_and(|s| s.reverse);
         let fade_ms = parameter(hex_engine::SamplerParameter::LoopCrossfadeMs).unwrap_or_default();
         let fade = seam_range(
             start..end,
@@ -371,6 +383,7 @@ pub(super) fn render(
         waveform
     };
     let waveform = waveform
+        .children(overlay)
         .when_some(cursor, |waveform, frame| {
             waveform.child(source_marker(
                 active_theme,
@@ -417,6 +430,7 @@ pub(super) fn render(
                     theme::PaletteRole::WaveBackground,
                 )))
                 .child(theme::text(duration))
+                .child(theme::text("amp · log time"))
                 .child(
                     div()
                         .flex_1()

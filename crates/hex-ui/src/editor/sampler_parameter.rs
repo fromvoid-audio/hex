@@ -257,11 +257,10 @@ impl EditorView {
         parameter: SamplerParameter,
         cx: &gpui::App,
     ) -> Result<f64, hex_engine::Invalid> {
-        if parameter.is_source_frame()
-            && let Some(value) =
-                super::device_panel::sampler_boundary_preview(self, owner, device.id(), parameter)
+        if let Some(value) =
+            super::device_panel::sampler_boundary_preview(self, owner, device.id(), parameter)
         {
-            return Ok(value as f64);
+            return Ok(value);
         }
         if let Some(pending) = self.device_panel.sampler_parameter.pending.as_ref()
             && let PendingTarget::Parameter(target) = pending.target
@@ -390,7 +389,7 @@ impl EditorView {
             self.device_panel.sampler_parameter.pending = None;
         }
     }
-    fn submit_sampler_parameter(&mut self, target: Target, value: f64) {
+    pub(super) fn submit_sampler_parameter(&mut self, target: Target, value: f64) {
         if !target.current(self) || self.edit_pending() {
             self.error = Some("sampler edit target changed or another edit is pending".into());
             return;
