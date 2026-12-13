@@ -19,6 +19,7 @@ pub struct ClipSilencePlan {
 pub(crate) fn apply(
     project: &mut Project,
     plans: Vec<ClipSilencePlan>,
+    fade_ms: Option<u16>,
 ) -> Result<Created, Invalid> {
     if plans.is_empty() || plans.len() > MAX_CLIPS {
         return Err(Invalid(
@@ -26,6 +27,9 @@ pub(crate) fn apply(
         ));
     }
 
+    let fade = fade_ms
+        .map(|ms| crate::clip_fade_split::milliseconds_to_frames(ms, project.sample_rate()))
+        .transpose()?;
     let mut unique_ids = BTreeSet::new();
     let mut plan_map = BTreeMap::new();
     for plan in plans {
@@ -159,6 +163,15 @@ pub(crate) fn apply(
                 if seg_end < clip_end {
                     part = crate::clip_fade_split::split(&part, seg_end, target_id, &tempo)?.0;
                 }
+                if let Some(frames) = fade {
+                    part = crate::clip_fade_split::fade_cut_edges(
+                        part,
+                        seg_start > clip_start,
+                        seg_end < clip_end,
+                        frames,
+                        &tempo,
+                    )?;
+                }
                 next_clips.push(part);
             }
         }
@@ -251,6 +264,7 @@ mod tests {
         let before = editor.project().snapshot();
         editor
             .execute(Command::from(ClipCommand::RemoveClipSilence {
+                fade_ms: None,
                 clips: vec![
                     ClipSilencePlan {
                         clip: silent_clip,
@@ -302,6 +316,60 @@ mod tests {
     }
 
     #[test]
+    fn new_fades_share_short_segments_and_leave_uncut_edges_untouched() {
+        let (mut editor, track, asset) = audio_fixture();
+        let Created::Clip(clip) = editor
+            .execute(Command::from(ClipCommand::PlaceClip {
+                track,
+                asset,
+                start: 0,
+                duration: 4800,
+                source_offset: 0,
+                source_length: 4800,
+                looping: false,
+            }))
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        let command = |ms| {
+            Command::from(ClipCommand::RemoveClipSilence {
+                clips: vec![ClipSilencePlan {
+                    clip,
+                    keep: vec![(0, 1200), (1500, 1600), (3200, 4800)],
+                }],
+                fade_ms: Some(ms),
+            })
+        };
+        let before = editor.project().snapshot();
+        for invalid in [0, 101] {
+            assert!(editor.execute(command(invalid)).is_err());
+            assert_eq!(editor.project().snapshot(), before);
+        }
+        editor.execute(command(10)).unwrap();
+        let clips = editor.project().track(track).unwrap().clips();
+        let edges: Vec<_> = clips
+            .iter()
+            .map(|clip| {
+                let fade = clip
+                    .visible_corner_fade(editor.project().tempo_map())
+                    .unwrap();
+                (fade.fade_in(), fade.fade_out())
+            })
+            .collect();
+        assert_eq!(edges, [(0, 480), (50, 50), (480, 0)]);
+        let after = editor.project().snapshot();
+        assert_eq!(
+            Project::from_snapshot(after.clone()).unwrap(),
+            *editor.project()
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.project().track(track).unwrap().clips().len(), 1);
+        assert!(editor.redo());
+        assert_eq!(editor.project().snapshot(), after);
+    }
+
+    #[test]
     fn preserves_looped_reversed_and_alias_invariants() {
         let (mut editor, track, asset) = audio_fixture();
         let Created::Clip(clip) = editor
@@ -332,6 +400,7 @@ mod tests {
 
         editor
             .execute(Command::from(ClipCommand::RemoveClipSilence {
+                fade_ms: None,
                 clips: vec![
                     ClipSilencePlan {
                         clip,
@@ -418,6 +487,7 @@ mod tests {
             assert!(
                 editor
                     .execute(Command::from(ClipCommand::RemoveClipSilence {
+                        fade_ms: None,
                         clips: plans,
                     }))
                     .is_err()
@@ -452,6 +522,7 @@ mod tests {
             .collect();
         let err = editor
             .execute(Command::from(ClipCommand::RemoveClipSilence {
+                fade_ms: None,
                 clips: vec![ClipSilencePlan {
                     clip,
                     keep: too_many,

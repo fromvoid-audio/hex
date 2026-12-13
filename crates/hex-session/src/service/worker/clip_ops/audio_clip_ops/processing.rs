@@ -326,6 +326,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             match resident_audio::execute_command(
                                 &mut ctx.worker.doc.session,
                                 Command::from(hex_project::ClipCommand::RemoveClipSilence {
+                fade_ms: None,
                                     clips: plans,
                                 }),
                                 ctx.worker

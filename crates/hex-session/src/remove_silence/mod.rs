@@ -740,6 +740,7 @@ mod tests {
 
         session
             .command(Command::from(ClipCommand::RemoveClipSilence {
+                fade_ms: None,
                 clips: plans,
             }))
             .unwrap();
@@ -1077,6 +1078,7 @@ mod tests {
 
         session
             .command(Command::from(ClipCommand::RemoveClipSilence {
+                fade_ms: None,
                 clips: plans,
             }))
             .unwrap();

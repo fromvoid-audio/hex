@@ -565,7 +565,7 @@ impl BounceLock {
                 .iter()
                 .any(|id| self.locks_clip(*id))
                 .then_some(BOUNCE_LOCKED_CLIP_ERROR),
-            ClipCommand::RemoveClipSilence { clips } => clips
+            ClipCommand::RemoveClipSilence { clips, .. } => clips
                 .iter()
                 .any(|plan| self.locks_clip(plan.clip))
                 .then_some(BOUNCE_LOCKED_CLIP_ERROR),

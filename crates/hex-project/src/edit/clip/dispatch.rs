@@ -263,7 +263,9 @@ impl Project {
                 crate::clip_reverse::apply_range(self, &range)
             }
             ClipCommand::ReverseClips(clips) => crate::clip_reverse::apply(self, clips),
-            ClipCommand::RemoveClipSilence { clips } => crate::clip_silence::apply(self, clips),
+            ClipCommand::RemoveClipSilence { clips, fade_ms } => {
+                crate::clip_silence::apply(self, clips, fade_ms)
+            }
             ClipCommand::DuplicateClip(clip) => {
                 let original = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
                 let start = original

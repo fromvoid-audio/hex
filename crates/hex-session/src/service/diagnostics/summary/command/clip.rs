@@ -568,8 +568,8 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         ClipCommand::RenameSessionMidiClip { clip, name } => {
             describe!("rename_session_midi_clip"; ["clip" => clip.value(), "name_redacted_bytes" => name.len()]; omitted="")
         }
-        ClipCommand::RemoveClipSilence { clips } => {
-            describe!("remove_clip_silence"; ["clips_count" => clips.len()]; omitted="")
+        ClipCommand::RemoveClipSilence { clips, fade_ms } => {
+            describe!("remove_clip_silence"; ["clips_count" => clips.len(), "fade_ms" => fade_ms.unwrap_or_default()]; omitted="")
         }
     }
 }
