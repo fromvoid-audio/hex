@@ -80,6 +80,7 @@ impl EditorView {
         visible_change |= self.poll_background_import(cx);
         visible_change |= self.poll_audio_batch();
         visible_change |= self.drain_service_events_for_tick(cx);
+        visible_change |= self.poll_transition(cx);
         // Preset publication is a worker barrier. Coalesce folder refreshes
         // until it has drained, including when a gesture deferred the save.
         if self.device_panel.refresh_presets_after_save

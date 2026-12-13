@@ -328,6 +328,7 @@ impl EditorView {
                 .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Acquire))
         });
         actual_playing
+            || self.transition.is_some()
             || self
                 .timeline_caches
                 .waveform_geometry_cache

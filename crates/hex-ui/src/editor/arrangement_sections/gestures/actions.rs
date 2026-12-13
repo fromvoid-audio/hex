@@ -555,6 +555,19 @@ impl EditorView {
                 action: make(MenuKind::AddToConsole),
             },
         ];
+        if let Some(pair) = state
+            .project
+            .arrangement_sections()
+            .windows(2)
+            .find(|p| p[0].id() == id && p[0].end() == p[1].start())
+        {
+            items.push(MenuItem {
+                label: "audition transition to next scene",
+                swatch: None,
+                checked: false,
+                action: make(MenuKind::Transition(pair[1].id())),
+            });
+        }
         if let Some(scene_id) = linked_scene {
             items.insert(
                 0,
@@ -726,6 +739,12 @@ impl EditorView {
         }
         match a.kind {
             MenuKind::EditSceneInConsole(_) => {}
+            MenuKind::Transition(right) => {
+                self.focus.focus(window);
+                if let Some(left) = a.section {
+                    self.start_transition(left, right, cx);
+                }
+            }
             MenuKind::AddToConsole => {
                 self.focus.focus(window);
                 if let Some(section) = a.section

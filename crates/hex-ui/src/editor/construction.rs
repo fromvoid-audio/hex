@@ -785,6 +785,7 @@ impl EditorView {
             surfaces: surface_views::EditorSurfaces::new(cx.entity().downgrade(), cx),
             pending_requests: VecDeque::new(),
             worker_requests_pending: 0,
+            transition: None,
             project_search: None,
             viewport: None,
             status,
