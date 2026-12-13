@@ -12,11 +12,8 @@ impl Editor {
             project.retain_gain_touch_epochs_from(&self.project);
         }
         self.redo.push(HistoryEntry {
-            track_import: previous.track_import,
             project: std::mem::replace(&mut self.project, previous.project),
-            midi_effect: previous.midi_effect,
-            section_publication: previous.section_publication,
-            stopped_bounce: previous.stopped_bounce,
+            ..previous
         });
         self.advance_history_revision();
         true
@@ -60,11 +57,8 @@ impl Editor {
             self.undo.pop_front();
         }
         self.undo.push_back(HistoryEntry {
-            track_import: next.track_import,
             project: std::mem::replace(&mut self.project, next.project),
-            midi_effect: next.midi_effect,
-            section_publication: next.section_publication,
-            stopped_bounce: next.stopped_bounce,
+            ..next
         });
         self.advance_history_revision();
         true

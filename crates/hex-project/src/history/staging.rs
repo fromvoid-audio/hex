@@ -123,6 +123,7 @@ impl Editor {
                 edit.midi_effect,
                 edit.section_publication,
                 edit.stopped_bounce,
+                edit.action,
             );
         }
         Ok(edit.created)
@@ -157,12 +158,14 @@ impl Editor {
         require_midi: bool,
     ) -> Result<StagedProjectEdit, Invalid> {
         let scope = command_validation_scope(&self.project, &command);
+        let action = Action::command(&command);
         if !require_midi
             && scope == CommandValidationScope::PureMixer
             && is_pure_mixer_noop(&self.project, &command)
         {
             self.renew_history_identity_if_exhausted();
             return Ok(StagedProjectEdit {
+                action,
                 editor_identity: Arc::clone(&self.identity),
                 history_revision: self.history_revision,
                 project: Arc::clone(&self.project),
@@ -212,6 +215,7 @@ impl Editor {
             Arc::clone(&self.project)
         };
         Ok(StagedProjectEdit {
+            action,
             editor_identity: Arc::clone(&self.identity),
             history_revision: self.history_revision,
             project,
