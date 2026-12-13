@@ -1314,3 +1314,61 @@ fn prepared_revision_tracks_session_inventory_history_open_restore_and_refusals(
         .expect("retained artifact after failed open");
     assert!(Arc::ptr_eq(&accepted_artifact, restored_open_artifact));
 }
+
+#[test]
+fn sample_replacement_is_one_edit_and_reopens_with_the_chosen_media() {
+    let dir = TestDir::new();
+    let original = dir.0.join("original.wav");
+    let alternative = dir.0.join("alternative.wav");
+    let path = dir.0.join("replacement.hex");
+    let dry = wav_mono(&[1200; 128]);
+    let wet = wav_mono(&[-4000; 256]);
+    fs::write(&original, &dry).unwrap();
+    fs::write(&alternative, &wet).unwrap();
+    let service = Service::new(48_000, 16, 1024).unwrap();
+    next_event(&service);
+    let submit = |request| {
+        service.submit(request).unwrap();
+        let event = next_event(&service);
+        assert!(event.error.is_none(), "{:?}", event.error);
+        event.state
+    };
+    let first = submit(Request::Import(original.clone()));
+    let source = &first.project.tracks()[0].clips()[0];
+    let clip = source.id();
+    let second = submit(Request::Import(alternative.clone()));
+    let asset = second.project.tracks()[1].clips()[0].asset();
+    let before = submit(Request::Edit(Command::from(
+        hex_project::ClipCommand::SetAudioClipGain {
+            clip,
+            millidb: -3000,
+        },
+    )));
+    let choice = ArrangementSampleAudition {
+        context: hex_engine::AudioSourceContext {
+            project_generation: 0,
+            editor_revision: before.revision,
+        },
+        clip,
+        expected_asset: source.asset(),
+        asset,
+    };
+    let after = submit(Request::Edit(choice.command()));
+    assert_eq!(after.revision, before.revision + 1);
+    let replaced = after.project.clip(clip).unwrap();
+    assert_eq!(replaced.asset(), asset);
+    assert_eq!(replaced.duration(), source.duration());
+    assert_eq!(replaced.gain().millidb(), -3000);
+
+    service.submit(Request::Edit(choice.command())).unwrap();
+    let stale = next_event(&service);
+    assert!(stale.error.is_some());
+    assert_eq!(stale.state.revision, after.revision);
+    assert_eq!(stale.state.project, after.project);
+    assert_eq!(submit(Request::Undo).project, before.project);
+    assert_eq!(submit(Request::Redo).project, after.project);
+    submit(Request::SaveNew(path.clone()));
+    assert_eq!(submit(Request::Open(path)).project, after.project);
+    assert_eq!(fs::read(original).unwrap(), dry);
+    assert_eq!(fs::read(alternative).unwrap(), wet);
+}
