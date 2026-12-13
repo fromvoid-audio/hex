@@ -343,6 +343,45 @@ impl EditorView {
         let source = state.project.clip(clip)?;
         Some((clip, source.audio_event_root(), state.revision))
     }
+    pub(super) fn held_audio_edge_delta(&self) -> Option<i128> {
+        let gesture = self.audio_detail.event.gesture.as_ref()?;
+        let position = match gesture.kind {
+            Kind::PlayStart { position, .. } | Kind::ClipEnd { position } => position,
+            _ => return None,
+        };
+        if !gesture.moved {
+            return None;
+        }
+        let project = &self.state.as_ref()?.project;
+        let clip = project.clip(self.detail_clip_id()?)?;
+        let frame = |pos: u64| match clip.audio_edit() {
+            Some(edit) => edit
+                .signed_root_frame_at(i128::from(pos), project.tempo_map())
+                .ok(),
+            None => Some(i128::from(pos)),
+        };
+        frame(position)?.checked_sub(frame(gesture.anchor)?)
+    }
+
+    pub(super) fn held_event_gain_delta(&self) -> Option<i32> {
+        let gesture = self
+            .audio_detail
+            .event
+            .gesture
+            .as_ref()
+            .filter(|g| g.moved)?;
+        let Kind::Gain { event, .. } = &gesture.kind else {
+            return None;
+        };
+        match &gesture.operation {
+            Some(
+                AudioEventEdit::SetGain { gain, .. } | AudioEventEdit::SetRetainedGain { gain, .. },
+            ) => Some(gain.millidb() - event.gain.millidb()),
+            None => Some(0),
+            _ => None,
+        }
+    }
+
     pub(super) fn held_audio_play_start_audition(
         &self,
     ) -> Option<hex_session::service::ArrangementPlayStartAudition> {

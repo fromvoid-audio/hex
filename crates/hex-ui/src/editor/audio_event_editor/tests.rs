@@ -2451,6 +2451,9 @@ fn option_drag_vertically_from_gain_strip_bottom_edge_stays_locked_under_horizon
         visual.rendered_cursor_style(),
         Some(gpui::CursorStyle::ResizeUpDown)
     );
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.precision_text().as_deref(), Some("-2.000 db"))
+    });
     // Subsequent horizontal pointer drift must not switch an active gain drag
     // into a duplicate-drag.
     visual.simulate_mouse_move(drifted, MouseButton::Left, option);
