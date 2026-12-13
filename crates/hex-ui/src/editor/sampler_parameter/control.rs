@@ -9,6 +9,10 @@ impl EditorView {
         parameter: SamplerParameter,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let rotary = matches!(
+            parameter,
+            SamplerParameter::Gain | SamplerParameter::Transpose
+        );
         let value = match self.sampler_display_value(owner, device, parameter, cx) {
             Ok(value) => value,
             Err(error) => {
@@ -156,7 +160,11 @@ impl EditorView {
                     crate::theme::control_style(&*cx),
                 )
                 .and_then(|config| {
-                    let config = config.with_presentation(NumericControlPresentation::InlineValue);
+                    let config = config.with_presentation(if rotary {
+                        NumericControlPresentation::WideMicroDial
+                    } else {
+                        NumericControlPresentation::InlineValue
+                    });
                     if parameter.is_envelope() {
                         config.with_value_drag_steps(1.0, 0.1)
                     } else {
@@ -243,7 +251,7 @@ impl EditorView {
             let _ = widget.set_inline_value_width(SAMPLER_INLINE_VALUE_WIDTH, cx);
             widget.set_availability(availability, cx);
         });
-        div()
+        let root = div()
             .id((
                 match parameter {
                     SamplerParameter::AttackMs => "sampler-attack-control",
@@ -262,25 +270,56 @@ impl EditorView {
                 device.id().value(),
             ))
             .debug_selector(move || format!("sampler-{}-control", parameter.key()))
-            .w_full()
-            .min_w_0()
-            .h(gpui::px(28.0))
-            .flex_shrink_0()
+            .flex_shrink_0();
+        if rotary {
+            return root.child(entity).into_any_element();
+        }
+        let label = if parameter == SamplerParameter::LoopEnabled {
+            let enabled = active && !busy;
+            let mut style = theme::action_style(&*cx);
+            if value == 1. {
+                style.background = theme::color_in(&*cx, theme::PaletteRole::Secondary);
+                style.text = theme::readable_text(style.background, style.text);
+            }
+            hex_widgets::toggle_action(theme::text("loop"), style)
+                .id(("sampler-loop-toggle", device.id().value()))
+                .debug_selector(|| "sampler-loop-toggle".into())
+                .w_full()
+                .h(gpui::px(16.))
+                .text_size(gpui::px(10.))
+                .when(!enabled, |b| b.opacity(0.5).cursor_default())
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |view, _, window, cx| {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                        if enabled && target.current(view) && !view.edit_pending() {
+                            view.focus.focus(window);
+                            view.submit_sampler_parameter(target, 1. - value);
+                            cx.notify();
+                        }
+                    }),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .h(gpui::px(16.))
+                .text_size(gpui::px(10.))
+                .line_height(gpui::px(16.))
+                .child(theme::text(
+                    if parameter == SamplerParameter::ReleaseMs && !active {
+                        "release off"
+                    } else {
+                        parameter.label()
+                    },
+                ))
+                .into_any_element()
+        };
+        root.w(gpui::px(SAMPLER_INLINE_VALUE_WIDTH))
             .flex()
             .flex_col()
-            .items_start()
-            .child(
-                div()
-                    .h(gpui::px(12.0))
-                    .text_size(gpui::px(10.0))
-                    .line_height(gpui::px(12.0))
-                    .child(theme::text(if active {
-                        parameter.label()
-                    } else {
-                        "release*"
-                    })),
-            )
-            .child(div().w_full().h(gpui::px(16.0)).child(entity.clone()))
+            .child(label)
+            .child(div().w_full().h(gpui::px(16.)).child(entity))
             .into_any_element()
     }
 }

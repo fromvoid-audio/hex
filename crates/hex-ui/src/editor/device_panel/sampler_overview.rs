@@ -5,6 +5,7 @@ use super::*;
 use gpui::{MouseDownEvent, canvas};
 use std::{cell::Cell, rc::Rc};
 
+const LOOP_LANE: f32 = 16.;
 const RULER_HEIGHT: f32 = 14.0;
 #[path = "sampler_boundary.rs"]
 mod boundary;
@@ -147,6 +148,8 @@ pub(super) fn render(
     let Some(region_span) = hex_widgets::RegionSpan::from_frames(start, end, frames) else {
         return shell.child(theme::text("source region exceeds overview"));
     };
+    let rate = f64::from(overview.sample_rate());
+    let duration = format!("region {:.3} s", (end - start) / rate);
     let facts = format!(
         "{frames} frames · {} hz · {:.3} s",
         overview.sample_rate(),
@@ -256,29 +259,114 @@ pub(super) fn render(
         parameter(hex_engine::SamplerParameter::LoopEnabled),
         parameter(hex_engine::SamplerParameter::LoopStartFrame),
         parameter(hex_engine::SamplerParameter::LoopEndFrame),
-    ) {
-        if loop_start >= 0.0 && loop_start < loop_end && loop_end <= frames as f64 {
-            let color = if enabled == 1.0 {
-                theme::PaletteRole::Secondary
-            } else {
-                theme::PaletteRole::Muted
-            };
-            waveform
-                .child(source_marker(
-                    active_theme,
-                    "sampler-source-loop-start",
-                    loop_start / frames as f64,
-                    color,
-                ))
-                .child(source_marker(
-                    active_theme,
-                    "sampler-source-loop-end",
-                    loop_end / frames as f64,
-                    color,
-                ))
+    ) && let Some(span) =
+        hex_widgets::RegionSpan::from_frames(loop_start, loop_end, frames)
+    {
+        let color = if enabled == 1. {
+            theme::PaletteRole::Secondary
         } else {
-            waveform
+            theme::PaletteRole::Muted
+        };
+        let ink = theme::color_in(active_theme, color);
+        let reverse = hex_devices::sampler::state::SamplerState::from_native(device.state())
+            .is_ok_and(|s| s.reverse);
+        let fade_ms = parameter(hex_engine::SamplerParameter::LoopCrossfadeMs).unwrap_or_default();
+        let fade = seam_range(
+            start..end,
+            loop_start..loop_end,
+            fade_ms * rate / 1000.,
+            reverse,
+        );
+        let mut lane = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px(RULER_HEIGHT))
+            .h(px(LOOP_LANE))
+            .debug_selector(|| "sampler-loop-lane".into())
+            .child(
+                hex_widgets::region_active_band("sampler-loop-band", span, 0., ink).opacity(0.18),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(gpui::relative(span.start() as f32))
+                    .w(gpui::relative(span.width() as f32))
+                    .h(px(2.))
+                    .bg(rgb(ink)),
+            );
+        for (selector, position) in [
+            ("sampler-loop-in", span.start()),
+            ("sampler-loop-out", span.end()),
+        ] {
+            lane = lane.child(
+                hex_widgets::region_edge_handle(
+                    selector,
+                    position,
+                    0.,
+                    hex_widgets::REGION_EDGE_HIT_TOLERANCE_PX * 2.,
+                    !view.edit_pending(),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px(hex_widgets::REGION_EDGE_HIT_TOLERANCE_PX - 3.))
+                        .w(px(6.))
+                        .h(px(10.))
+                        .bg(rgb(ink)),
+                ),
+            );
         }
+        let label = if enabled == 0. {
+            "loop off".to_owned()
+        } else {
+            format!(
+                "loop {:.3} s · fade {:.2} ms",
+                (loop_end - loop_start) / rate,
+                (fade.end - fade.start) * 1000. / rate
+            )
+        };
+        let fade_span = hex_widgets::RegionSpan::from_frames(fade.start, fade.end, frames);
+        waveform
+            .when_some(fade_span.filter(|_| enabled == 1.), |waveform, span| {
+                waveform.child(
+                    hex_widgets::region_active_band(
+                        "sampler-loop-fade",
+                        span,
+                        RULER_HEIGHT + LOOP_LANE,
+                        ink,
+                    )
+                    .opacity(0.24),
+                )
+            })
+            .child(source_marker(
+                active_theme,
+                "sampler-source-loop-start",
+                span.start(),
+                color,
+            ))
+            .child(source_marker(
+                active_theme,
+                "sampler-source-loop-end",
+                span.end(),
+                color,
+            ))
+            .child(lane)
+            .child(
+                div()
+                    .absolute()
+                    .top(px(3.))
+                    .left(px(6.))
+                    .px(px(4.))
+                    .text_size(px(10.))
+                    .line_height(px(14.))
+                    .bg(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::WaveBackground,
+                    )))
+                    .child(theme::text(label)),
+            )
     } else {
         waveform
     };
@@ -328,7 +416,7 @@ pub(super) fn render(
                     active_theme,
                     theme::PaletteRole::WaveBackground,
                 )))
-                .child(theme::text("0 s"))
+                .child(theme::text(duration))
                 .child(
                     div()
                         .flex_1()
@@ -380,3 +468,28 @@ fn source_marker(
 #[cfg(test)]
 #[path = "sampler_cursor_tests.rs"]
 mod tests;
+
+// The seam blends pre-roll into the end of the loop in playback order.
+// Match the prepared sampler's whole-source-frame rounding and limits.
+fn seam_range(
+    region: std::ops::Range<f64>,
+    looping: std::ops::Range<f64>,
+    requested: f64,
+    reverse: bool,
+) -> std::ops::Range<f64> {
+    let available = if reverse {
+        region.end - looping.end
+    } else {
+        looping.start - region.start
+    };
+    let length = requested
+        .round()
+        .min(looping.end - looping.start)
+        .min(available)
+        .max(0.);
+    if reverse {
+        looping.start..looping.start + length
+    } else {
+        looping.end - length..looping.end
+    }
+}

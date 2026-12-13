@@ -450,7 +450,8 @@ fn source_hints_and_paint_require_same_view_source_facts_and_context(cx: &mut Te
                 let controls = visual.debug_bounds("sampler-controls").unwrap();
                 let panel = visual.debug_bounds("device-panel").unwrap();
                 assert!(
-                    waveform.size.width >= gpui::px(900.0),
+                    waveform.size.width >= gpui::px(640.0)
+                        && waveform.size.width >= controls.size.width * 0.63,
                     "source must dominate the wide sampler, not remain a thumbnail: {waveform:?}"
                 );
                 assert!(
@@ -462,7 +463,7 @@ fn source_hints_and_paint_require_same_view_source_facts_and_context(cx: &mut Te
                     "controls belong below the sample"
                 );
                 assert!(
-                    controls.size.height <= gpui::px(30.0),
+                    controls.size.height <= gpui::px(40.0),
                     "compact controls must preserve sample space: {controls:?}"
                 );
                 assert_eq!(
