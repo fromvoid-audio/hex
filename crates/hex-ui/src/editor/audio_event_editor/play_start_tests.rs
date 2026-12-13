@@ -75,6 +75,13 @@ fn audio_start_drag_submits_held_marker_and_escape_cancels(cx: &mut TestAppConte
     visual.simulate_mouse_move(moved, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.precision_text(),
+            Some(format!(
+                "+{} samples",
+                v.audio_play_start_position().unwrap()
+            ))
+        );
         let target = v
             .service
             .held_arrangement_play_start_audition_for_test()
@@ -100,6 +107,7 @@ fn audio_start_drag_submits_held_marker_and_escape_cancels(cx: &mut TestAppConte
         );
         assert_eq!(v.state.as_ref().unwrap().revision, original);
     });
+    assert!(visual.debug_bounds("precision-delta").is_none());
     assert!(marker_fraction(&mut visual).abs() < 0.002);
 }
 
@@ -888,6 +896,13 @@ fn live_musical_start_keeps_grabbed_marker_visible_through_ack_and_history(
     let up = point(down.x + body.size.width * 0.9, down.y);
     visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(up, MouseButton::Left, Modifiers::default());
+    editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        let root = project.clip(clip).unwrap().audio_event_root();
+        let position = v.audio_play_start_position().unwrap();
+        let frames = root.root_frame_at(position, project.tempo_map()).unwrap();
+        assert_eq!(v.precision_text(), Some(format!("+{frames} samples")));
+    });
     visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
     let event = terminal(&mut visual, &editor);
     assert!(event.error.is_none(), "{:?}", event.error);

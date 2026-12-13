@@ -173,6 +173,7 @@ fn audio_top_edge_gain_changes_only_gain_and_releases_one_command(cx: &mut TestA
     visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
+        assert_eq!(v.precision_text().as_deref(), Some("-6.000 db"));
         assert!(
             v.interaction.clip_gain.held(),
             "gain pointer survives repaint"
@@ -184,6 +185,7 @@ fn audio_top_edge_gain_changes_only_gain_and_releases_one_command(cx: &mut TestA
     });
     visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
     let command = editor.read_with(&visual, |v, _| {
+        assert!(v.precision_text().is_none());
         v.test_probes.last_enqueued_edit.clone().unwrap()
     });
     assert!(

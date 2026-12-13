@@ -216,6 +216,12 @@ impl EditorView {
         }
         false
     }
+    pub(super) fn held_gain_delta(&self) -> Option<i32> {
+        let drag = self.interaction.clip_gain.held.as_ref()?;
+        drag.moved
+            .then(|| drag.preview.millidb() - drag.clip.gain().millidb())
+    }
+
     pub(super) fn displayed_clip_gain(&self, clip: ClipId) -> Option<ClipGain> {
         self.interaction
             .clip_gain

@@ -144,6 +144,7 @@ fn note_move_edges_group_and_copy_own_input_then_release_to_receipt(cx: &mut Tes
         assert_eq!(visual.rendered_cursor_style(), Some(cursor(copy, edge)));
         visual.simulate_mouse_move(end, MouseButton::Left, mods);
         repaint(&editor, &mut visual);
+        assert!(visual.debug_bounds("precision-delta").is_some());
         let held = bodies(&editor, &mut visual);
         visual.simulate_mouse_up(end, MouseButton::Left, mods);
         visual.simulate_mouse_up(outside, MouseButton::Right, mods);
@@ -151,6 +152,7 @@ fn note_move_edges_group_and_copy_own_input_then_release_to_receipt(cx: &mut Tes
         assert!(reply.error.is_none());
         for _ in 0..3 {
             repaint(&editor, &mut visual);
+            assert!(visual.debug_bounds("precision-delta").is_none());
             assert_eq!(bodies(&editor, &mut visual), held);
             assert!(!visual.update(|w, _| w.is_pointer_dragging()));
             editor.read_with(&visual, |v, _| {

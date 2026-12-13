@@ -3,6 +3,7 @@
 
 mod edit_actions;
 mod pointer_events;
+mod precision;
 mod status_bar;
 mod timeline_actions;
 mod workspace_actions;
@@ -288,6 +289,7 @@ impl Render for EditorView {
                 },
             )
             .children(self.floating_clip_drag_ghost(active_theme, window.scale_factor()))
+            .children(self.precision_label(window, cx))
             .children(self.context_menu_overlay(window, cx))
             .children(self.focal_mark_menu_overlay(window, cx))
             .children(self.focal_mark_editor_overlay(cx))

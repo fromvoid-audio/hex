@@ -399,6 +399,8 @@ drag inside an arrangement clip to select the same time in its audio editor or p
 
 **what gets replaced?** a single track can fill any one destination track. for a multitrack pattern, select the original tracks at the new time. only rows shared by the copy and the destination change. the paste replaces the selected span on those rows, including rests.
 
+while dragging arrangement clip or audio event gain, the audio editor’s play start or clip end, or piano roll notes, a label beside the pointer shows the signed change in db, samples or beats. the value follows the snapped or limited preview and disappears on release or cancellation.
+
 ## fades and crossfades
 
 - hold `f` (with computer midi keyboard off) to reveal momentary fade handles on audio clips; edited fades stay visible.
