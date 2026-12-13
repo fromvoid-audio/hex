@@ -16,11 +16,21 @@ use hex_project::DeviceId;
 use hex_session::service::{Request, preset::Owner};
 use std::path::{Path, PathBuf};
 
+pub(super) enum PresetSave {
+    Unit(Owner),
+    Chain {
+        owner: Owner,
+        track: hex_project::TrackId,
+        selected: hex_project::DeviceSelectionIds,
+    },
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Action {
     Load,
     Save,
     SaveDefault,
+    SaveChain,
     CaptureReference,
 }
 #[derive(Clone, Copy)]
@@ -55,6 +65,7 @@ pub(super) fn actions(
         cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
             cx.stop_propagation();
             if target.current(view) {
+                view.device_panel.restore_preset_selection(target.owner);
                 view.device_panel.focus_action_card(device, window, cx);
             }
             view.open_device_preset_menu(target, event.position, window, cx);
@@ -165,7 +176,11 @@ impl EditorView {
             .device_panel
             .comparison_return_focus(target.owner.device, window, cx)
             .or_else(|| window.focused(cx));
-        self.device_panel.select_only(Some(target.owner.device));
+        let multi = self.device_panel.is_selected(target.owner.device)
+            && self.device_panel.chain_selection().is_some();
+        if !multi {
+            self.device_panel.select_only(Some(target.owner.device));
+        }
         let focus = cx.focus_handle();
         focus.focus(window);
         self.interaction.context_menu = Some(PopupMenu {
@@ -182,6 +197,7 @@ impl EditorView {
                 (Action::CaptureReference, "capture loudness reference"),
             ]
             .into_iter()
+            .chain(multi.then_some((Action::SaveChain, "save selected chain")))
             .map(|(action, label)| MenuItem {
                 label,
                 swatch: None,
@@ -211,6 +227,28 @@ impl EditorView {
             Action::Save => {
                 let directory = self.browser.directory.clone();
                 self.save_device_preset_in(owner, &directory, window, cx);
+            }
+            Action::SaveChain => {
+                let Some((track, selected)) = self.device_panel.chain_selection() else {
+                    self.error = Some("select multiple devices in one track".into());
+                    return;
+                };
+                if !selected.ids().contains(&owner.device) {
+                    self.error = Some("device selection changed".into());
+                    return;
+                }
+                let directory = self.browser.directory.clone();
+                self.begin_preset_name(
+                    PresetSave::Chain {
+                        owner,
+                        track,
+                        selected,
+                    },
+                    &directory,
+                    "chain",
+                    window,
+                    cx,
+                );
             }
             Action::CaptureReference => {
                 if let Err(e) = self.capture_reference(owner.device) {
@@ -263,6 +301,49 @@ impl EditorView {
     }
 
     pub(super) fn load_browser_device_preset(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("hexchain"))
+        {
+            let Some(track) = self.selected_track.filter(|_| {
+                self.session_grid.focused_return.is_none()
+                    && !matches!(
+                        self.device_panel.owner,
+                        Some(super::device_panel::DevicePanelOwner::Source(_))
+                    )
+            }) else {
+                self.error = Some("select a destination track for the chain".into());
+                return;
+            };
+            if !super::device_panel::finalize_controls(self, cx) {
+                return;
+            }
+            if self.edit_pending()
+                || self.any_recording_blocks_edits()
+                || self.persistence.opening_project
+                || self.persistence.close_prompt_open
+            {
+                self.error = Some("finish the current edit before inserting a chain".into());
+                return;
+            }
+            let Some(state) = self
+                .state
+                .as_ref()
+                .filter(|s| s.project.track(track).is_some())
+            else {
+                return;
+            };
+            if self.enqueue_device_barrier(Request::AppendChainPreset {
+                project_generation: self.project_generation,
+                revision: state.revision,
+                track,
+                path,
+            }) {
+                self.error = None;
+                self.status = "loading device chain".into();
+            }
+            return;
+        }
         let selected = self.device_panel.selected_device.and_then(|device| {
             let class = device_class_in_panel(
                 self.device_panel.owner?,
@@ -298,7 +379,7 @@ impl EditorView {
             .map(|entry| entry.name.as_str())
             .unwrap_or("untitled");
         let name = name.replace(['/', ':'], "-");
-        self.begin_preset_name(owner, directory, &name, window, cx);
+        self.begin_preset_name(PresetSave::Unit(owner), directory, &name, window, cx);
     }
 
     fn load_device_preset_dialog(&mut self, owner: Owner, cx: &mut Context<Self>) {

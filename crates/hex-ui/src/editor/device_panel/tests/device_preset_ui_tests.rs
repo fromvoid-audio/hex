@@ -729,3 +729,108 @@ fn chain_title_drop_names_a_preset_in_the_browser_without_moving_the_device(
         assert_eq!(view.state.as_ref().unwrap().project, original);
     });
 }
+
+#[gpui::test]
+fn multi_selection_saves_a_browser_chain_and_loads_it_on_an_empty_track(cx: &mut TestAppContext) {
+    let (service, state, track, device, _, _) = actor_utility_fixture();
+    let instrument = state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    service
+        .submit(Request::Edit(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "receiver".into(),
+            }
+            .into(),
+        ))
+        .unwrap();
+    let before = receive_service_event(&service).state;
+    let receiver = before.project.tracks().last().unwrap().id();
+    assert_ne!(receiver, track);
+    let directory = crate::test_temp::TestTempDir::new("chain-preset-ui");
+    let path = directory.join("keys.hexchain");
+    let (handle, editor) = actor_editor_window(cx, service, before.clone(), track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|w, _| w.activate_window());
+    visual.run_until_parked();
+    editor.update(cx, |v, cx| {
+        v.browser.directory = directory.path().to_owned();
+        v.browser.places.push(directory.path().to_owned());
+        v.device_panel.select_only(Some(instrument));
+        v.device_panel.select_click(
+            device,
+            &[instrument, device],
+            Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+        );
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let button = save_button(&mut visual, device);
+    visual.simulate_click(button.center(), Modifiers::default());
+    visual.run_until_parked();
+    let index = editor.read_with(cx, |v, _| {
+        v.interaction
+            .context_menu
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .position(|i| i.label == "save selected chain")
+            .unwrap()
+    });
+    for _ in 0..index {
+        visual.simulate_keystrokes("down");
+    }
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("browser-preset-draft").is_some());
+    visual.simulate_input("keys");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    pump_until(&editor, cx, |v| {
+        v.worker_requests_pending == 0 && v.pending_requests.is_empty()
+    });
+    editor.read_with(cx, |v, _| {
+        assert!(path.exists(), "{:?}", v.error);
+        assert_eq!(v.state.as_ref().unwrap().project, before.project);
+    });
+    editor.update(cx, |v, cx| {
+        v.selected_track = Some(receiver);
+        v.device_panel.select_only(None);
+        v.load_browser_device_preset(path, cx);
+    });
+    pump_until(&editor, cx, |v| {
+        v.worker_requests_pending == 0 && v.pending_requests.is_empty()
+    });
+    editor.read_with(cx, |v, _| {
+        assert!(v.error.is_none(), "{:?}", v.error);
+        let p = &v.state.as_ref().unwrap().project;
+        let new = p.track(receiver).unwrap();
+        assert_eq!(
+            new.instrument().unwrap().state(),
+            before.project.device(instrument).unwrap().state()
+        );
+        assert_eq!(
+            new.devices()[0].state(),
+            before.project.device(device).unwrap().state()
+        );
+        assert_ne!(new.devices()[0].id(), device);
+    });
+    editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |v| {
+        v.worker_requests_pending == 0 && v.pending_requests.is_empty()
+    });
+    editor.read_with(cx, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        let mut expected = before.project.snapshot();
+        expected.next_id = p.snapshot().next_id;
+        assert_eq!(p.snapshot(), expected);
+    });
+}

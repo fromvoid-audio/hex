@@ -390,6 +390,50 @@ impl DevicePanelState {
         order.get(index).copied()
     }
 
+    // Card capture selects the clicked device before the nested preset button
+    // receives mouse-down. Restore the group from this same pointer event.
+    pub(in crate::editor) fn restore_preset_selection(
+        &mut self,
+        owner: hex_session::service::preset::Owner,
+    ) {
+        let Some(group) = self.drag_selection.take() else {
+            return;
+        };
+        if group.device == owner.device
+            && group.generation == owner.project_generation
+            && group.revision == owner.revision
+            && Some(group.owner) == self.owner
+            && matches!(group.owner, DevicePanelOwner::Track(_))
+            && group.selected.ids().len() > 1
+        {
+            self.select_only(Some(owner.device));
+            self.selected_others.extend(
+                group
+                    .selected
+                    .ids()
+                    .iter()
+                    .copied()
+                    .filter(|id| *id != owner.device),
+            );
+        }
+    }
+
+    pub(in crate::editor) fn chain_selection(
+        &self,
+    ) -> Option<(TrackId, hex_project::DeviceSelectionIds)> {
+        let DevicePanelOwner::Track(track) = self.owner? else {
+            return None;
+        };
+        if self.selected_others.is_empty() {
+            return None;
+        }
+        let mut ids = Vec::with_capacity(self.selected_others.len() + 1);
+        ids.push(self.selected_device?);
+        ids.extend(self.selected_others.iter().copied());
+        ids.sort_unstable();
+        Some((track, hex_project::DeviceSelectionIds::new(&ids).ok()?))
+    }
+
     pub(in crate::editor) fn is_selected(&self, device: DeviceId) -> bool {
         self.selected_device == Some(device) || self.selected_others.contains(&device)
     }

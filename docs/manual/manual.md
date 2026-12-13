@@ -762,7 +762,10 @@ passages that cannot be matched reliably.
 
 ## user presets and `.hexdevice` packages
 
-- every native device supports saving/loading **user presets** (`.hex-device-preset.json`) and **save as default**, preserving both a/b comparison slots and nested device units.
+- every native device supports saving/loading **user presets** (`.hexpreset`, with legacy `.hex-device-preset.json` support) and **save as default**, preserving both a/b comparison slots and nested device units.
+- select multiple device titles on one track, open the preset menu on a selected device and choose **save selected chain**. name the `.hexchain` file in the browser and press enter.
+- select a destination track and double-click the chain in the browser. hex restores devices in signal order, with midi processing before the instrument and effects appended after existing effects. occupied instrument slots and incompatible tracks are refused. undo removes the insertion in one step.
+- chains keep nested units and a/b settings. keep the referenced original media available in the local store and install the required device providers before loading a chain on another machine.
 - **factory library note**: hex does not yet ship a bundled factory preset library in the app bundle.
 - **`.hexdevice` packages**: hex includes an internal native device package abi, validator, and installer architecture, though all currently shipped devices run from the built-in rust registries.
 
