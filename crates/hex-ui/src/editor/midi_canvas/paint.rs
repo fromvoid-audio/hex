@@ -426,13 +426,14 @@ impl EditorView {
             },
             cx,
         );
+        let key_width = self.refresh_drum_keys();
         let roll_area = div()
             .flex_1()
             .min_h_0()
             .flex()
-            .children([self.piano_keys(cx)])
+            .children([self.piano_keys(key_width, cx)])
             .children([roll.children(self.time_selection_cursor_layer())]);
-        let source_ruler = self.midi_source_ruler(window, cx);
+        let source_ruler = self.midi_source_ruler(window, key_width, cx);
         panel = panel.child(source_column).child(
             div()
                 .flex_1()
@@ -444,7 +445,7 @@ impl EditorView {
                 .children([source_ruler])
                 .child(roll_area),
         );
-        let velocity = self.velocity_lane(cx);
+        let velocity = self.velocity_lane(key_width, cx);
         Some(
             div()
                 .flex()

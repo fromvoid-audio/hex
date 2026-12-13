@@ -381,6 +381,7 @@ impl EditorView {
     pub(super) fn midi_source_ruler(
         &mut self,
         window: &gpui::Window,
+        key_width: f32,
         cx: &mut ViewContext<Self>,
     ) -> Div {
         let start = self.midi_editor.piano_beat_start;
@@ -658,14 +659,14 @@ impl EditorView {
             .size_full(),
         );
         let source_row=div().h(px(super::timeline_strip::RULER_HEIGHT)).flex_shrink_0().flex()
-            .child(div().id("midi-source-ruler-label").w(px(38.0)).flex_shrink_0().text_size(px(8.0)).child(theme::text("start"))
+            .child(div().id("midi-source-ruler-label").w(px(key_width)).flex_shrink_0().text_size(px(8.0)).child(theme::text("start"))
                 .tooltip(|_,cx|cx.new(|_|super::transport::MiniTooltip { kind: crate::tooltips::Kind::control("clip start"), description:"drag start marker · drag blank ruler to select time · cmd+d duplicate · hold cmd/control to invert snap · no seek".into() }).into()))
             .children([ruler]);
         div()
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .children([self.midi_loop_ruler(window, cx), source_row])
+            .children([self.midi_loop_ruler(window, key_width, cx), source_row])
     }
 }
 

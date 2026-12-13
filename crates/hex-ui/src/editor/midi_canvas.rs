@@ -31,6 +31,7 @@ fn gesture_bounds_from(bounds: Bounds<gpui::Pixels>) -> [f32; 4] {
     ]
 }
 
+pub(super) const MIDI_SOURCE_COLUMN_WIDTH: f32 = 218.;
 const MIDI_TOOLBAR_HEIGHT: f32 = 28.0;
 const PANEL_TOP_BORDER: f32 = 1.0;
 const NOTE_GRID_BORDER: f32 = 1.0;
@@ -39,6 +40,7 @@ const NOTE_CORNER_RADIUS: f32 = 6.0;
 
 mod gestures;
 mod keys_bar;
+pub(super) use keys_bar::DrumKeys;
 mod paint;
 
 #[cfg(all(test, feature = "ui-test-support"))]

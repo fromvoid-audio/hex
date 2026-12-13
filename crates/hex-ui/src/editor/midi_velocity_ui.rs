@@ -125,7 +125,11 @@ impl EditorView {
             && self.velocity_marquee_context(captured.bounds) == Some(captured))
         .then(|| marquee.highlighted())
     }
-    pub(super) fn velocity_lane(&mut self, cx: &mut ViewContext<Self>) -> Option<Div> {
+    pub(super) fn velocity_lane(
+        &mut self,
+        key_width: f32,
+        cx: &mut ViewContext<Self>,
+    ) -> Option<Div> {
         let state = Arc::clone(self.state.as_ref()?);
         let clip = self.detail_midi_clip_data()?;
         let source = state.project.midi_source(clip)?;
@@ -324,7 +328,7 @@ impl EditorView {
                 )
             });
         let left = div()
-            .w(px(228.0))
+            .w(px(super::midi_canvas::MIDI_SOURCE_COLUMN_WIDTH + key_width))
             .flex_shrink_0()
             .flex()
             .flex_col()
