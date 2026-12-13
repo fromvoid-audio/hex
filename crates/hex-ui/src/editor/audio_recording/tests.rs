@@ -1040,3 +1040,152 @@ fn recorded_take_commits_at_captured_frame_without_import_auto_warp(cx: &mut Tes
     });
     assert!(path.exists());
 }
+
+#[gpui::test]
+fn recording_lanes_comp_three_committed_passes_and_undo(cx: &mut TestAppContext) {
+    use crate::editor::{
+        EditorMode,
+        arrangement_sections::tests::next,
+        device_panel::tests::{actor_editor_window, pump_until},
+        external_audio_drop_ui_test::BatchFiles,
+        time_selection::TimeSelection,
+    };
+    use hex_session::service::Service;
+    cx.update(crate::editor::bind_editor_keys);
+    let files = BatchFiles::new();
+    let service = Service::new(48_000, 32, 8_000_000).unwrap();
+    next(&service);
+    service
+        .submit(Request::Edit(
+            hex_project::TrackCommand::AddTrack {
+                name: "vocal".into(),
+            }
+            .into(),
+        ))
+        .unwrap();
+    let state = next(&service).state;
+    let target = state.project.tracks()[0].id();
+    let (handle, editor) = actor_editor_window(cx, service, state, target);
+    editor.update(cx, |v, _| v.mode = EditorMode::Arrangement);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|w, _| w.activate_window());
+    visual.run_until_parked();
+    let settle = |cx: &mut TestAppContext| {
+        pump_until(&editor, cx, |v| {
+            v.worker_requests_pending == 0
+                && v.pending_requests.is_empty()
+                && v.persistence.audio_batch.is_none()
+        });
+        editor.read_with(cx, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            v.state.as_ref().unwrap().clone()
+        })
+    };
+    let choose = |visual: &mut VisualTestContext, cx: &mut TestAppContext, label: &str| {
+        visual.run_until_parked();
+        let index = editor.read_with(cx, |v, _| {
+            let items = &v.interaction.context_menu.as_ref().unwrap().items;
+            items
+                .iter()
+                .position(|i| i.label == label)
+                .unwrap_or_else(|| panic!("missing {label}"))
+        });
+        for _ in 0..index {
+            visual.simulate_keystrokes("down");
+        }
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        settle(cx)
+    };
+    let mut takes = Vec::new();
+    for n in 0..3 {
+        visual.update(|w, c| {
+            editor.update(c, |v, c| {
+                v.open_track_context_menu(w.mouse_position(), Some(target), w, c)
+            })
+        });
+        let state = choose(&mut visual, cx, "add take lane");
+        let lane = state.project.tracks()[n].id();
+        assert_ne!(lane, target);
+        assert!(state.project.track(lane).unwrap().muted());
+        let path = files.wav(&format!("take{n}.wav"), 48_000, 48_000);
+        let mut bytes = std::fs::read(&path).unwrap();
+        for sample in bytes[44..].chunks_exact_mut(2) {
+            sample.copy_from_slice(&(1000 * (n as i16 + 1)).to_le_bytes());
+        }
+        std::fs::write(&path, bytes).unwrap();
+        editor.update(cx, |v, _| {
+            v.toggle_track_arm(lane, v.project_generation, false);
+            assert!(v.recording.audio.is_audio_armed(v.project_generation, lane));
+            let context = AudioBatchContext {
+                project_generation: v.project_generation,
+                revision: state.revision,
+                active_gesture: false,
+            };
+            let binding = Binding {
+                source: AppliedAudioSource {
+                    context: hex_engine::AudioSourceContext {
+                        project_generation: context.project_generation,
+                        editor_revision: context.revision,
+                    },
+                    audio_revision: 1,
+                    output_identity: 2,
+                },
+                track: lane,
+                context,
+            };
+            v.commit_audio_take(binding, path, 128);
+            assert!(v.persistence.audio_batch.is_some());
+        });
+        let recorded = settle(cx);
+        let take = &recorded.project.track(lane).unwrap().clips()[0];
+        takes.push((lane, take.id(), take.asset()));
+    }
+    let mut before_last = None;
+    for (n, &(lane, clip, _)) in takes.iter().enumerate() {
+        visual.update(|w, c| {
+            editor.update(c, |v, c| {
+                v.interaction.time_selection_project_scope = false;
+                v.interaction.time_selection = (n > 0).then_some(TimeSelection {
+                    anchor_track: Some(lane),
+                    end_track: Some(lane),
+                    anchor_frame: 128 + 16_000 * n as u64,
+                    end_frame: 128 + 16_000 * (n as u64 + 1),
+                });
+                v.open_clip_context_menu(w.mouse_position(), lane, clip, w, c);
+            })
+        });
+        let state = choose(
+            &mut visual,
+            cx,
+            if n == 0 {
+                "comp whole take"
+            } else {
+                "comp selected range"
+            },
+        );
+        if n == 1 {
+            before_last = Some(state.project.clone());
+        }
+    }
+    let state = settle(cx);
+    let clips = state.project.track(target).unwrap().clips();
+    assert_eq!(clips.len(), 3);
+    for (i, &(lane, id, asset)) in takes.iter().enumerate() {
+        assert_eq!(state.project.track(lane).unwrap().clips()[0].id(), id);
+        assert_eq!(clips[i].asset(), asset);
+        assert_eq!(clips[i].start(), 128 + 16_000 * i as u64);
+    }
+    assert_eq!(
+        hex_storage::decode(&hex_storage::encode(&state.project).unwrap()).unwrap(),
+        *state.project
+    );
+    editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
+    // Undo retains the ID high-water mark to prevent reuse of the new clip ID.
+    let restored = settle(cx);
+    let previous = before_last.unwrap();
+    assert_eq!(restored.project.tracks(), previous.tracks());
+    assert!(restored.project.assets().eq(previous.assets()));
+    editor.update(cx, |v, _| assert!(v.enqueue(Request::Redo)));
+    assert_eq!(settle(cx).project, state.project);
+}

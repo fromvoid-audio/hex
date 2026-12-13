@@ -24,6 +24,38 @@ impl EditorView {
             EditorContextAction::Automation(action) => {
                 self.automation_menu_action(action, window, cx)
             }
+            EditorContextAction::TakeLane {
+                track,
+                generation,
+                revision,
+                promotion,
+            } => {
+                if self.mode != super::super::EditorMode::Arrangement
+                    || self.project_generation != generation
+                    || self.state.as_ref().is_none_or(|s| s.revision != revision)
+                    || self.edit_pending()
+                {
+                    self.error = Some("finish the current edit and reopen the take menu".into());
+                } else {
+                    let command = match promotion {
+                        None => {
+                            Command::from(hex_project::TrackCommand::AddTakeLane { target: track })
+                        }
+                        Some((target, start, end)) => {
+                            Command::from(hex_project::ClipCommand::PromoteTakeRange {
+                                lane: track,
+                                target,
+                                start,
+                                end,
+                            })
+                        }
+                    };
+                    if self.enqueue(Request::Edit(command)) {
+                        self.error = None;
+                    }
+                }
+                cx.notify();
+            }
             EditorContextAction::ExplainTrack {
                 track,
                 generation,
@@ -570,7 +602,13 @@ impl EditorView {
                                     .any(|track| s.project.track(*track).is_none())
                         })
                 }
-                EditorContextAction::ExplainTrack {
+                EditorContextAction::TakeLane {
+                    track,
+                    generation,
+                    revision,
+                    ..
+                }
+                | EditorContextAction::ExplainTrack {
                     track,
                     generation,
                     revision,
