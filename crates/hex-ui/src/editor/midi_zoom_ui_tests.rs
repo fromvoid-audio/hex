@@ -894,3 +894,85 @@ fn selected_notes_beyond_the_roll_follow_time_pitch_and_clear(cx: &mut TestAppCo
     assert!(visual.debug_bounds("notes-selection-below").is_none());
     assert!(visual.debug_bounds("notes-selection-left").is_none());
 }
+
+#[gpui::test]
+fn reference_notes_allow_foreground_creation(cx: &mut TestAppContext) {
+    use hex_project::MidiCommand;
+    let (mut visual, editor, _env, clip) = fixture(cx);
+    let submit = |visual: &mut gpui::VisualTestContext, command: MidiCommand| {
+        editor.update(&mut *visual, |v, _| {
+            assert!(v.enqueue(Request::Edit(Command::from(command))))
+        });
+        pump(&editor, visual);
+    };
+    submit(
+        &mut visual,
+        MidiCommand::AddMidiTrack {
+            name: "reference".into(),
+        },
+    );
+    let track = editor.read_with(&visual, |v, _| {
+        v.state.as_ref().unwrap().project.tracks()[1].id()
+    });
+    submit(
+        &mut visual,
+        MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ONE,
+            length: BeatTime::ONE,
+        },
+    );
+    let other = editor.read_with(&visual, |v, _| {
+        v.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .midi_clips()[0]
+            .id()
+    });
+    submit(
+        &mut visual,
+        MidiCommand::AddMidiNote {
+            clip: other,
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 60,
+            channel: 0,
+            velocity: 90,
+        },
+    );
+    editor.update(&mut visual, |v, cx| {
+        v.selected_clip = Some(clip);
+        v.selected_track = Some(v.state.as_ref().unwrap().project.tracks()[0].id());
+        v.midi_editor.piano_pitch = crate::editor::PitchViewport::DEFAULT;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("midi-reference-note").is_none());
+    let toggle = visual
+        .debug_bounds("show other tracks’ notes during the first pass")
+        .unwrap()
+        .center();
+    visual.simulate_click(toggle, Default::default());
+    visual.run_until_parked();
+    let at = visual.debug_bounds("midi-reference-note").unwrap().center();
+    let roll = visual.debug_bounds("midi-note-roll").unwrap();
+    assert!((f32::from(at.x - roll.origin.x) / f32::from(roll.size.width) - 0.375).abs() < 0.01);
+    super::creation_tests::double_down(&mut visual, at, Default::default());
+    visual.simulate_mouse_up(at, gpui::MouseButton::Left, Default::default());
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        let notes = project.midi_clip(clip).unwrap().notes();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].pitch(), 60);
+        let reference = project.midi_clip(other).unwrap().notes();
+        assert_eq!(reference.len(), 1);
+        assert_eq!(reference[0].duration(), BeatTime::ONE);
+    });
+    visual.simulate_click(toggle, Default::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("midi-reference-note").is_none());
+}

@@ -10,6 +10,7 @@ pub(super) fn paint_roll_content(
     cx: &mut App,
 ) -> Option<(crate::editor::midi_stroke::StrokeContext, BeatTime)> {
     let RollPaintInput {
+        references,
         selection_edges,
         entity,
         clip_id,
@@ -263,6 +264,25 @@ pub(super) fn paint_roll_content(
             (top + inset, visible - 2.0 * inset)
         }
     };
+    if let Some(references) = references {
+        let color =
+            gpui::Hsla::from(rgb(active_theme.color(theme::PaletteRole::Text))).opacity(0.18);
+        for rect in references.iter() {
+            let (y, h) = note_band(rect.y);
+            if let Some(body) = note_quad(
+                rect.x * width,
+                y,
+                rect.width * width,
+                h,
+                (true, true),
+                color,
+            ) {
+                #[cfg(all(test, feature = "ui-test-support"))]
+                window.record_debug_bounds("midi-reference-note", body.bounds);
+                window.paint_quad(body);
+            }
+        }
+    }
     for note in canvas_scene.notes() {
         if draw_selected.binary_search(&note.id).is_ok()
             || draw_stroke

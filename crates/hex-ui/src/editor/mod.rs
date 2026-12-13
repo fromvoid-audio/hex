@@ -208,6 +208,7 @@ mod midi_loop_notes;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod midi_loop_profile;
 mod midi_pitch_viewport;
+mod midi_references;
 mod midi_ruler;
 mod midi_scene;
 mod track_header_cache;

@@ -52,6 +52,7 @@ pub(in crate::editor) struct MidiEditorState {
     pub(in crate::editor) pending_created_note_selection: Option<midi_created_selection::Pending>,
     pub(in crate::editor) marquee: Option<midi_selection::Marquee>,
     pub(in crate::editor) selection_extent: super::selection_edges::Cache,
+    pub(in crate::editor) references: super::midi_references::References,
     pub(in crate::editor) scene_cache: midi_scene::MidiSceneCache,
     pub(in crate::editor) hit_cycle: Option<midi_scene::HitCycle>,
     /// Only suppresses redundant pointer invalidations; paint resolves current geometry.
@@ -98,6 +99,7 @@ impl MidiEditorState {
             pending_created_note_selection: None,
             marquee: None,
             selection_extent: Default::default(),
+            references: Default::default(),
             scene_cache: midi_scene::MidiSceneCache::default(),
             hit_cycle: None,
             hover: None,
