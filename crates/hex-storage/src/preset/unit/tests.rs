@@ -228,3 +228,66 @@ fn large_project_only_states_refuse_portable_export_in_either_variant() {
         ));
     }
 }
+
+#[test]
+fn chain_schema_preserves_root_order_and_rejects_mismatched_lists() {
+    let single = fixture();
+    let mut nodes = single.nodes().to_vec();
+    let mut effect = nodes[1].clone();
+    effect.parent = None;
+    nodes.push(effect);
+    let chain = PortableDeviceUnit::new_chain(
+        vec![DeviceUnitClass::Instrument, DeviceUnitClass::Effect],
+        nodes,
+        single.assets().to_vec(),
+    )
+    .unwrap();
+    let bytes = encode_unit(&chain).unwrap();
+    let document: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(document["schema"], 4);
+    assert_eq!(document["following"], json!(["effect"]));
+    assert_eq!(
+        decode_contents(&bytes).unwrap(),
+        PresetContents::Unit(chain.clone())
+    );
+    assert!(preset::decode(&bytes).is_err());
+    let folder = crate::test_temp::TempDir::new("chain-preset");
+    let path = folder.join("kit.chain.hexpreset");
+    save_unit_new(&path, &chain).unwrap();
+    assert_eq!(
+        load_contents(&path).unwrap(),
+        PresetContents::Unit(chain.clone())
+    );
+    assert!(matches!(
+        preset::defaults::save_unit(folder.path(), &chain),
+        Err(Error::Invalid(_))
+    ));
+    let class = chain.class().into();
+    let provider = chain.nodes()[0].state.type_id();
+    let default = preset::defaults::path(folder.path(), class, provider).unwrap();
+    std::fs::create_dir_all(default.parent().unwrap()).unwrap();
+    std::fs::write(&default, &bytes).unwrap();
+    assert!(preset::defaults::load_contents(folder.path(), class, provider).is_err());
+    assert!(preset::defaults::save_unit(folder.path(), &single).is_err());
+    assert_eq!(std::fs::read(default).unwrap(), bytes);
+    for (field, bad) in [
+        ("schema", json!(3)),
+        ("following", json!(null)),
+        ("following", json!([])),
+        ("following", json!(["instrument"])),
+        ("following", json!(["effect", "effect"])),
+        (
+            "following",
+            json!(vec!["effect"; MAX_PORTABLE_DEVICE_UNIT_NODES]),
+        ),
+    ] {
+        let mut malformed = document.clone();
+        malformed[field] = bad;
+        assert!(decode_contents(&serde_json::to_vec(&malformed).unwrap()).is_err());
+    }
+    let legacy = encode_unit(&single).unwrap();
+    let mut doc: Value = serde_json::from_slice(&legacy).unwrap();
+    assert!(doc.get("following").is_none());
+    doc["following"] = json!([]);
+    assert!(decode_contents(&serde_json::to_vec(&doc).unwrap()).is_err());
+}

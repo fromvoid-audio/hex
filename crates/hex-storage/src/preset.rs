@@ -4,8 +4,8 @@ pub mod defaults;
 mod unit;
 
 pub use unit::{
-    MAX_UNIT_PRESET_BYTES, PresetContents, UNIT_PRESET_SCHEMA, decode_contents, encode_unit,
-    load_contents, save_unit_new,
+    CHAIN_PRESET_SCHEMA, MAX_UNIT_PRESET_BYTES, PresetContents, UNIT_PRESET_SCHEMA,
+    decode_contents, encode_unit, load_contents, save_unit_new,
 };
 
 use hex_lattice_contract::{
@@ -233,7 +233,7 @@ pub fn decode(bytes: &[u8]) -> Result<Preset, Error> {
     let envelope: Envelope = match header.schema {
         1 => serde_json::from_slice::<EnvelopeV1>(bytes)?.into(),
         PRESET_SCHEMA => serde_json::from_slice(bytes)?,
-        UNIT_PRESET_SCHEMA => {
+        UNIT_PRESET_SCHEMA | CHAIN_PRESET_SCHEMA => {
             return Err(Error::Invalid(
                 "complete device preset requires a unit load",
             ));

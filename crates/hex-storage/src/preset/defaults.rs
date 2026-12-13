@@ -70,6 +70,9 @@ pub fn load_contents(
         Err(Error::Io(error)) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
+    if matches!(&contents,PresetContents::Unit(unit) if unit.roots().len()!=1) {
+        return Err(Error::Invalid("a chain cannot be a single device default"));
+    }
     if contents.identity() != (class, provider) {
         return Err(Error::Invalid(
             "device default class or provider does not match",
@@ -81,6 +84,9 @@ pub fn load_contents(
 /// Publish an authored whole-unit default at its root's class/provider key.
 /// Existing malformed or unsupported defaults are preserved.
 pub fn save_unit(root: &Path, unit: &PortableDeviceUnit) -> Result<(), Error> {
+    if unit.roots().len() != 1 {
+        return Err(Error::Invalid("a chain cannot be a single device default"));
+    }
     let class = DeviceClass::from(unit.class());
     let provider = unit.nodes()[0].state.type_id();
     let path = path(root, class, provider)?;
