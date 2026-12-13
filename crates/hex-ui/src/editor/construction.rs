@@ -525,6 +525,9 @@ impl EditorView {
         });
         let focus = cx.focus_handle();
         let scrub_focus_blur = cx.on_blur(&focus, window, |view, window, cx| {
+            if view.interaction.momentary_zoom.take().is_some() {
+                cx.defer_in(window, |_, _, cx| cx.notify());
+            }
             view.clear_time_selection_key_on_blur(window, cx);
             if !view.focus.is_focused(window) {
                 view.cancel_fade_gesture(cx);
@@ -581,6 +584,9 @@ impl EditorView {
         });
         let window_activation = cx.observe_window_activation(window, |view, window, cx| {
             if !window.is_window_active() {
+                if view.interaction.momentary_zoom.take().is_some() {
+                    cx.notify();
+                }
                 view.interaction.time_selection_key_held = false;
                 view.timeline_nav.section_loop_key = Default::default();
                 if view.timeline_nav.locators.clear_review_key() {

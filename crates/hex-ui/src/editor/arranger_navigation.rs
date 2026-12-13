@@ -61,6 +61,8 @@ impl EditorView {
         if !replaced && self.timeline_nav.arranger_navigation.owner == Some(owner) {
             return;
         }
+        // Never retain the temporary zoom as the viewport of an incoming revision.
+        self.interaction.momentary_zoom = None;
         let retained = self.timeline_nav.arranger_navigation.retained;
         let prior = (!replaced && !resize_owns_viewport)
             .then(|| {

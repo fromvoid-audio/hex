@@ -526,7 +526,9 @@ impl EditorView {
             if super::super::device_panel::picker_is_open(view) {
                 return;
             }
-            if view.review_marker_key_down(event, window, cx) {
+            if view.momentary_zoom_down(event, window, cx)
+                || view.review_marker_key_down(event, window, cx)
+            {
                 cx.stop_propagation();
                 return;
             }
@@ -577,6 +579,11 @@ impl EditorView {
             }
         }))
         .capture_key_up(cx.listener(|view, event: &gpui::KeyUpEvent, window, cx| {
+            if event.keystroke.key == "z" && view.interaction.momentary_zoom.take().is_some() {
+                cx.notify();
+                cx.stop_propagation();
+                return;
+            }
             if view.review_marker_key_up(event, cx) {
                 cx.stop_propagation();
                 return;

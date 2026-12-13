@@ -550,6 +550,7 @@ pub(in crate::editor) struct ArrangementInteractionState {
     pub(in crate::editor) loop_rail_hovered: bool,
     pub(in crate::editor) arrangement_pan: Option<super::ArrangementPan>,
     pub(in crate::editor) scrub: super::scrub::ScrubState,
+    pub(in crate::editor) momentary_zoom: Option<super::viewport::Viewport>,
     pub(in crate::editor) zoom_wheel_accum: f32,
     pub(in crate::editor) hovered_arrangement_clip:
         Option<super::track_lane_canvas::HoveredArrangementClip>,
@@ -631,6 +632,7 @@ impl ArrangementInteractionState {
             loop_rail_hovered: false,
             arrangement_pan: None,
             scrub: super::scrub::ScrubState::default(),
+            momentary_zoom: None,
             zoom_wheel_accum: 0.0,
             hovered_arrangement_clip: None,
             external_audio_hover: None,

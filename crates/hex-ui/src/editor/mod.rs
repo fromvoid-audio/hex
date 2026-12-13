@@ -263,6 +263,7 @@ pub(crate) use device_panel::operator_focus_fixture::exercise as operator_focus_
 pub(crate) use sample_recorder::layout_fixture::exercise as sample_recorder_layout_fixture;
 mod construction;
 mod keybindings;
+mod momentary_zoom;
 #[cfg(feature = "ui-test-support")]
 mod sampler_fixtures;
 mod sampler_load;

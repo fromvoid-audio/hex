@@ -730,7 +730,9 @@ impl EditorView {
 
     pub(super) fn visible_viewport(&self, horizon: u64) -> Viewport {
         let horizon = self.viewport_horizon(horizon);
-        self.viewport
+        self.interaction
+            .momentary_zoom
+            .or(self.viewport)
             .unwrap_or_else(|| Viewport::fit(horizon))
             .clamp(horizon)
     }
