@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 pub(in crate::editor::device_panel) struct Controls {
     pub(super) target: Target,
-    pub(super) child: NativeDeviceState,
+    pub(super) voice: std::rc::Rc<rack::PadEditor>,
     fields: BTreeMap<SamplerParameter, (Entity<NumericControl>, Subscription)>,
 }
 
@@ -16,15 +16,19 @@ impl Controls {
     fn field(
         &mut self,
         cx: &mut Context<EditorView>,
-        child: &NativeDeviceState,
+        preview: Option<(SamplerParameter, f64)>,
         p: SamplerParameter,
         frames: u64,
         busy: bool,
     ) -> gpui::AnyElement {
         let target = self.target;
+        let child = &self.voice.child;
         let Ok(value) = hex_engine::sampler_parameter_value_on_control(p, child) else {
             return div().child(theme::text("unavailable")).into_any_element();
         };
+        let value = preview
+            .filter(|(parameter, _)| *parameter == p)
+            .map_or(value, |(_, v)| v);
         let active = hex_engine::sampler_parameter_active_on_control(p, child).unwrap_or(false);
         let id = format!(
             "drum-sampler-{}-{}-{}",
@@ -87,8 +91,9 @@ pub(super) fn render(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
     target: Target,
-    child: &NativeDeviceState,
+    voice: &std::rc::Rc<rack::PadEditor>,
 ) -> Div {
+    let child = &voice.child;
     let active = theme::ActiveTheme::get(cx);
     let body = crate::device_composition::body(active);
     if hex_engine::is_empty_sampler_state_on_control(child) {
@@ -129,27 +134,23 @@ pub(super) fn render(
         AuthoredMode::Slice { .. } => "slice",
     };
     let busy = view.edit_pending();
+    let overview = sampler_overview::render_pad(view, target, child, &name, authored.reverse, cx);
+    let preview = sampler_overview::pad_preview(view, target);
     let controls = view
         .device_panel
         .drum_sample
         .get_or_insert_with(|| Controls {
             target,
-            child: child.clone(),
+            voice: std::rc::Rc::clone(voice),
             fields: BTreeMap::new(),
         });
     if controls.target != target {
         controls.target = target;
-        controls.child = child.clone();
+        controls.voice = std::rc::Rc::clone(voice);
         controls.fields.clear();
     }
-    let overview = sampler_overview::render_pad(view, target, child, &name, authored.reverse, cx);
-    let controls = view
-        .device_panel
-        .drum_sample
-        .as_mut()
-        .expect("sampler just mounted");
     let fields = chain_render::sampler::controls(
-        |p| controls.field(cx, child, p, frames, busy),
+        |p| controls.field(cx, preview, p, frames, busy),
         classic,
         None,
     );

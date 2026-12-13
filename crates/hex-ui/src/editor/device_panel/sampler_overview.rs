@@ -155,7 +155,9 @@ pub(super) fn render_pad(
         name,
         reverse,
         |p| {
-            pad_preview(view, pad, p)
+            pad_preview(view, pad)
+                .filter(|(parameter, _)| *parameter == p)
+                .map(|(_, value)| value)
                 .or_else(|| hex_engine::sampler_parameter_value_on_control(p, child).ok())
         },
         cx,
@@ -165,9 +167,8 @@ pub(super) fn render_pad(
 pub(super) fn pad_preview(
     view: &EditorView,
     pad: drum_panel::Target,
-    p: hex_engine::SamplerParameter,
-) -> Option<f64> {
-    boundary::preview_for(view, Destination::Pad(pad), p)
+) -> Option<(hex_engine::SamplerParameter, f64)> {
+    boundary::preview_for(view, Destination::Pad(pad))
 }
 
 fn render_source(

@@ -98,6 +98,7 @@ pub(super) fn panel(
     };
     compose(controls, overview, voice_info, status)
 }
+
 pub(in crate::editor::device_panel) fn empty_field(
     parameter: hex_engine::SamplerParameter,
 ) -> gpui::AnyElement {
@@ -111,6 +112,7 @@ pub(in crate::editor::device_panel) fn empty_field(
         .child(div().child(theme::text("—")))
         .into_any_element()
 }
+
 pub(in crate::editor::device_panel) fn controls(
     mut field: impl FnMut(hex_engine::SamplerParameter) -> gpui::AnyElement,
     classic: bool,
@@ -145,6 +147,7 @@ pub(in crate::editor::device_panel) fn controls(
         )
         .child(amp)
 }
+
 pub(in crate::editor::device_panel) fn compose(
     controls: Div,
     overview: Div,

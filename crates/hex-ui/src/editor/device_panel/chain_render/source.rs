@@ -65,6 +65,7 @@ pub(in crate::editor) fn render_source(
     } else if type_name == Ok("hex.rack.drum") {
         let (body, chain) = drum_panel::render_body(view, cx, device, &metadata, None);
         div()
+            .flex()
             .id("source-drum-scroll")
             .flex_1()
             .min_h_0()

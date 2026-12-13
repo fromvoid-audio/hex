@@ -159,7 +159,7 @@ pub(super) fn render(
             Err(e) => slot = slot.child(theme::text(e.message())),
             Ok(v) => {
                 let body = if v.child.type_id().as_str() == Ok("hex.instrument.sampler") {
-                    super::sample::render(view, cx, target, &v.child)
+                    super::sample::render(view, cx, target, &v)
                 } else {
                     voice::instrument(cx, target, &v)
                 };

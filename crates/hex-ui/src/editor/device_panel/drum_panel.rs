@@ -116,10 +116,11 @@ impl Target {
             && view
                 .device_panel
                 .drum_pad
-                .is_none_or(|key| key == (self.device, self.pad))
+                .is_none_or(|(id, pad)| id != self.device || pad == self.pad)
             && controls.target == self)
-            .then_some(&controls.child)
+            .then_some(&controls.voice.child)
     }
+
     pub(super) fn submit(
         self,
         view: &mut EditorView,
@@ -619,6 +620,21 @@ mod tests {
         assert!(visual.debug_bounds("sampler-controls").is_none());
         click(&mut visual, 36);
         assert!(visual.debug_bounds("sampler-controls").is_some());
+        let node = visual.debug_bounds("sampler-node-a").unwrap().center();
+        let moved = node + gpui::point(px(36.), px(0.));
+        visual.simulate_mouse_down(node, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
+        visual.run_until_parked();
+        assert!(
+            (visual.debug_bounds("sampler-node-a").unwrap().center().x - moved.x).abs() < px(1.)
+        );
+        visual.simulate_keystrokes("escape");
+        visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(
+            visual.debug_bounds("sampler-node-a").unwrap().center(),
+            node
+        );
         let attack = visual
             .debug_bounds(format!("pad-{}-1-attack-value", device.value()).leak())
             .unwrap()

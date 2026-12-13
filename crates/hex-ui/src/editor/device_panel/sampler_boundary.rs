@@ -1,5 +1,5 @@
 //! Original-frame and envelope pointer drafts. Release transfers the value to the existing
-//! sampler parameter serial; input cancellation never cancels an admitted edit.
+//! sampler parameter serial or the selected pad’s rack edit barrier; input cancellation never cancels an admitted edit.
 //! The Window lease owns only the held handle, independently of that serial.
 use super::*;
 use hex_engine::SamplerParameter;
@@ -24,6 +24,7 @@ enum EditTarget {
     Direct(crate::editor::sampler_parameter::Target),
     Pad(drum_panel::Target, SamplerParameter),
 }
+
 impl EditTarget {
     fn current(self, view: &EditorView) -> bool {
         match self {
@@ -39,6 +40,7 @@ impl EditTarget {
         }
     }
 }
+
 impl SourceTarget {
     fn frame_target(self, view: &mut EditorView, p: SamplerParameter) -> Option<EditTarget> {
         match self.destination {
@@ -97,24 +99,21 @@ pub(in crate::editor) fn preview(
     device: DeviceId,
     parameter: SamplerParameter,
 ) -> Option<f64> {
-    preview_for(view, Destination::Direct(owner, device), parameter)
+    preview_for(view, Destination::Direct(owner, device))
+        .filter(|(p, _)| *p == parameter)
+        .map(|(_, value)| value)
 }
 
 pub(super) fn preview_for(
     view: &EditorView,
     destination: Destination,
-    parameter: SamplerParameter,
-) -> Option<f64> {
+) -> Option<(SamplerParameter, f64)> {
     view.device_panel
         .sampler_cursor
         .boundary
         .as_ref()
-        .filter(|g| {
-            g.source.destination == destination
-                && g.parameter == parameter
-                && g.target.current(view)
-        })
-        .map(|g| g.value)
+        .filter(|g| g.source.destination == destination && g.target.current(view))
+        .map(|g| (g.parameter, g.value))
 }
 
 pub(super) fn begin(
@@ -469,7 +468,7 @@ pub(super) fn cursor_action(
     };
     hex_widgets::action(
         theme::text(if start { "[←" } else { "→]" }),
-        theme::action_style(&*cx),
+        theme::action_style(cx),
     )
     .id(selector)
     .debug_selector(move || selector.into())
