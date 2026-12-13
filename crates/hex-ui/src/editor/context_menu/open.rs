@@ -503,6 +503,15 @@ impl EditorView {
                     }));
             }
             if self.mode == super::super::EditorMode::Arrangement {
+                if let Some(menu) = &mut self.interaction.context_menu {
+                    super::super::midi::groove::append(
+                        &mut menu.items,
+                        state,
+                        &self.midi_editor.groove,
+                        generation,
+                        clip,
+                    );
+                }
                 let silence_target = self
                     .normalized_time_selection()
                     .filter(|range| clip_overlaps_time_range(&state.project, track, clip, range))

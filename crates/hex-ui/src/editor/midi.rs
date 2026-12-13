@@ -1,5 +1,6 @@
 //! Canonical MIDI clip authoring commands and note parameter edits.
 mod editing;
+pub(super) mod groove;
 mod quantize;
 use super::EditorView;
 pub(super) use editing::NoteField;

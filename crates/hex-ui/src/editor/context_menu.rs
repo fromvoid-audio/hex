@@ -58,6 +58,7 @@ pub(super) enum EditorContextAction {
     NoteChase(super::history_playback::NoteChaseAction),
     Tags(super::track_tags::Action),
     Automation(super::device_automation::Action),
+    Groove(super::midi::groove::Action),
     ClipAlias(ClipAliasAction),
     Section(super::arrangement_sections::MenuAction),
     BounceTracks {

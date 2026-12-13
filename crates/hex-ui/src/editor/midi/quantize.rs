@@ -143,7 +143,7 @@ fn arrangement_updates(
 
 // One authored note can play many times. Use its first real onset, skipping
 // a gate chased at the trim boundary, without expanding repeated clips.
-fn first_onset(
+pub(super) fn first_onset(
     playback: MidiSourcePlayback,
     start: BeatTime,
     duration: BeatTime,
@@ -155,7 +155,7 @@ fn first_onset(
         .find(|hit| !hit.starts_inside_gate()))
 }
 
-fn shifted_note_start(
+pub(super) fn shifted_note_start(
     playback: MidiSourcePlayback,
     note: &MidiNote,
     onset: MidiNoteOccurrence,
@@ -208,6 +208,18 @@ fn quantized_updates(
             });
         }
     }
+    preserve_gates(
+        source,
+        updates,
+        "quantizing would overlap notes on the same pitch",
+    )
+}
+
+pub(super) fn preserve_gates(
+    source: &MidiSource,
+    updates: Vec<MidiNoteUpdate>,
+    conflict: &'static str,
+) -> Result<Vec<MidiNoteUpdate>, Invalid> {
     if updates.is_empty() {
         return Ok(updates);
     }
@@ -243,7 +255,7 @@ fn quantized_updates(
             moved.binary_search(&note.id()).is_err() && preview.existing_change(note.id()).is_some()
         })
     {
-        return Err(Invalid("quantizing would overlap notes on the same pitch"));
+        return Err(Invalid(conflict));
     }
     Ok(updates)
 }
