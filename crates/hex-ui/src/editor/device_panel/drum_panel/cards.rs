@@ -9,7 +9,7 @@ type Key = (DeviceId, NonZeroU64, u8);
 pub(in crate::editor::device_panel) struct ChainState {
     pub(in crate::editor::device_panel) selected: Option<Key>,
     pub(super) collapsed: std::collections::HashSet<Key>,
-    focus: Option<FocusHandle>,
+    focus: HashMap<Key, FocusHandle>,
     clipboard: Option<NativeDeviceState>,
 }
 
@@ -89,7 +89,8 @@ impl Card {
         state.selected = Some(self.key());
         state
             .focus
-            .get_or_insert_with(|| cx.focus_handle())
+            .entry(self.key())
+            .or_insert_with(|| cx.focus_handle())
             .focus(window);
         cx.notify();
     }
@@ -113,7 +114,11 @@ impl Card {
         let state = &mut view.device_panel.drum_chain;
         let selected = state.selected == Some(self.key());
         let collapsed = state.collapsed.contains(&self.key());
-        let focus = state.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        let focus = state
+            .focus
+            .entry(self.key())
+            .or_insert_with(|| cx.focus_handle())
+            .clone();
         let (device, bypassed, bypass) = if slot == 0 {
             (
                 &voice.instrument,
@@ -137,7 +142,9 @@ impl Card {
             )))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |view, event: &gpui::MouseDownEvent, _, cx| {
+                cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    self.select(view, window, cx);
                     if event.click_count == 2 {
                         self.fold(view, !collapsed, cx);
                     }
@@ -232,7 +239,7 @@ impl Card {
                     );
                 }),
             );
-        let tile = destination(tile, target, index, cx);
+        let tile = destination(tile, target, index, cx).track_focus(&focus);
         if !selected {
             return tile;
         }
@@ -255,7 +262,10 @@ impl Card {
                           cx: &mut Context<EditorView>| {
                         let state = &v.device_panel.drum_chain;
                         if state.selected == Some(self.key())
-                            && state.focus.as_ref().is_some_and(|f| f.is_focused(w))
+                            && state
+                                .focus
+                                .get(&self.key())
+                                .is_some_and(|f| f.is_focused(w))
                         {
                             cx.stop_propagation();
                             ($handler)(v, w, cx);
@@ -266,22 +276,21 @@ impl Card {
                 )
             };
         }
-        tile.track_focus(&focus)
-            .key_context("hex_device_selection")
+        tile.key_context("hex_device_selection")
             .on_action(action!(RemoveSelectedDevice, |v, _, cx| self.remove(v, cx)))
             .on_action(action!(RemoveSelectedDeviceX, |v, _, cx| self.remove(v, cx)))
             .on_action(action!(CollapseSelectedDevices, |v, _, cx| self.fold(v, true, cx)))
             .on_action(action!(ExpandSelectedDevices, |v, _, cx| self.fold(v, false, cx)))
             .on_action(action!(
                 SelectNextDevice,
-                |v, w, cx| if let Some(slot) = next {
+                |v: &mut EditorView, w, cx| if let Some(slot) = next {
                     Self { slot, ..self }.select(v, w, cx);
                     chain::reveal(v, target, slot);
                 }
             ))
             .on_action(action!(
                 SelectPreviousDevice,
-                |v, w, cx| if let Some(slot) = prev {
+                |v: &mut EditorView, w, cx| if let Some(slot) = prev {
                     Self { slot, ..self }.select(v, w, cx);
                     chain::reveal(v, target, slot);
                 }
