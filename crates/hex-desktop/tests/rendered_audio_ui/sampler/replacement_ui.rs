@@ -249,11 +249,12 @@ pub(super) fn exercise(
     loop {
         pulse(visual);
         let stored = hex_storage::load(saved).unwrap();
-        if stored.assets().count() == 2
+        if stored.asset(changed.asset).is_some()
             && cx
                 .update(|cx| hex_ui::sampler_midi_test_ready(window, cx))
                 .unwrap()
         {
+            assert_eq!(stored.assets().count(), 1);
             let state = stored.device(device).unwrap().state();
             assert_eq!(
                 state.asset_references()[0].asset.value(),
@@ -310,7 +311,7 @@ pub(super) fn exercise(
     }
     let reopened = view();
     assert_eq!(reopened.asset, changed.asset);
-    assert_eq!(reopened.overviews.len(), 2);
+    assert_eq!(reopened.overviews.len(), 1);
     assert!(reopened.original_source.is_some());
     let play = visual.debug_bounds(PLAY_BUTTON).unwrap().center();
     visual.simulate_click(play, Modifiers::default());

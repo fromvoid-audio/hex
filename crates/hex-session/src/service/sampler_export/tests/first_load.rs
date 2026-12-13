@@ -497,24 +497,18 @@ fn first_load_save_projects_actual_original_catalog_without_history_or_owner_esc
                     .unwrap()
                     .state()
             );
-            for asset in project.assets() {
-                let facts = asset
-                    .original_source()
-                    .expect("all actual native assets, including unassigned");
-                assert_eq!(facts.law_version(), 1);
-                assert_eq!(
-                    facts.content_digest(),
-                    if asset.id() == first && stereo {
-                        stereo_digest
-                    } else {
-                        mono
-                    }
-                );
-                assert_eq!(
-                    (asset.source_sample_rate(), asset.source_frames()),
-                    (8000, 4)
-                );
-            }
+            assert_eq!(project.assets().count(), 1);
+            let asset = project.asset(first).unwrap();
+            let facts = asset.original_source().expect("assigned original");
+            assert_eq!(facts.law_version(), 1);
+            assert_eq!(
+                facts.content_digest(),
+                if stereo { stereo_digest } else { mono }
+            );
+            assert_eq!(
+                (asset.source_sample_rate(), asset.source_frames()),
+                (8000, 4)
+            );
         }
         // Retain the ordinary conflict-checked save law with a private sampler.
         fs::write(&saved, b"external writer").unwrap();

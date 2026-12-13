@@ -225,8 +225,7 @@ fn assert_literal(actual: &[[f32; 2]; 64]) {
     }
 }
 #[test]
-fn sampler_replacement_commits_one_new_original_preserves_controls_resets_bounds_and_reopens_both()
-{
+fn sampler_replacement_preserves_controls_and_reopens_without_old_media() {
     let _serial = NATIVE_FIXTURE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -382,14 +381,19 @@ fn sampler_replacement_commits_one_new_original_preserves_controls_resets_bounds
     gain::unchanged(&restored, &refused);
     assert_eq!(h.observation.lock().unwrap().gain_cells.len(), cells);
     assert_literal(&rendered(&mut h));
-    // The original fixture deliberately unlinked old media. Restore identical
-    // bytes so both retained canonical originals can be verified on real Open.
-    wav(&files, true);
+    // The old recording stays absent. Only the replacement should be needed on Open.
+    assert!(!old_path.exists());
     let saved = files.0.join("replaced.hex");
     h.run(Request::SaveNew(saved.clone()));
     let stored = hex_storage::load(&saved).unwrap();
-    assert_eq!(stored.assets().count(), 2);
-    assert!(stored.assets().all(|a| a.original_source().is_some()));
+    assert_eq!(stored.assets().count(), 1);
+    assert!(
+        stored
+            .asset(asset.id())
+            .unwrap()
+            .original_source()
+            .is_some()
+    );
     let new = h.run(Request::NewWithAudioMode {
         mode: DocumentAudioMode::Resident,
         reservation: None,

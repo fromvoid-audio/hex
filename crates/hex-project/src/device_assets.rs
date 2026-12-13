@@ -1,11 +1,33 @@
 //! Control-side catalog resolution for neutral device asset references.
 use crate::{AssetId, Invalid, Project};
+use std::collections::BTreeSet;
 
 impl Project {
-    /// Resolve identities only; this performs no file access or PCM admission.
-    pub fn validate_device_asset_references(&self) -> Result<(), Invalid> {
-        for asset in self
+    /// Build a document image without media left behind by removed content.
+    /// Keep every authored dependency, including inactive device states and
+    /// frozen originals. Never remove source files or recycle allocated IDs.
+    pub fn without_unused_assets(mut self) -> Self {
+        if self.assets.is_empty() {
+            return self;
+        }
+        let frozen = self
             .tracks()
+            .iter()
+            .filter_map(|track| track.frozen().map(|f| f.asset));
+        let used: BTreeSet<_> = self
+            .clip_asset_ids()
+            .chain(self.device_asset_ids())
+            .chain(frozen)
+            .collect();
+        if used.len() < self.assets.len() {
+            self.assets.retain(|id, _| used.contains(id));
+            self.offline_assets.retain(|id| used.contains(id));
+        }
+        self
+    }
+
+    fn clip_asset_ids(&self) -> impl Iterator<Item = AssetId> + '_ {
+        self.tracks()
             .iter()
             .flat_map(|t| t.clips())
             .flat_map(|c| c.referenced_assets())
@@ -17,7 +39,11 @@ impl Project {
                         _ => None,
                     }),
             )
-        {
+    }
+
+    /// Resolve identities only; this performs no file access or PCM admission.
+    pub fn validate_device_asset_references(&self) -> Result<(), Invalid> {
+        for asset in self.clip_asset_ids() {
             if self
                 .asset(asset)
                 .is_some_and(|a| a.original_source().is_some())
@@ -36,7 +62,7 @@ impl Project {
     /// Editing and loading must agree about which missing sources can play silence.
     pub(crate) fn validate_offline_references(
         &self,
-        missing: &std::collections::BTreeSet<AssetId>,
+        missing: &BTreeSet<AssetId>,
     ) -> Result<(), Invalid> {
         if missing.is_empty() {
             return Ok(());
@@ -69,6 +95,84 @@ mod tests {
     use super::*;
     use crate::{Command, Created, Editor};
     use hex_lattice_contract::{DeviceAssetSlot, DeviceTypeId, NativeDeviceState};
+    #[test]
+    fn save_keeps_console_freeze_and_offline_clip_media_without_orphans() {
+        use crate::{ClipCommand, TrackCommand};
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Imported {
+            track,
+            asset: arrangement,
+            ..
+        } = editor
+            .execute(Command::from(ClipCommand::ImportAudioTrack {
+                name: "source".into(),
+                path: "source.wav".into(),
+                sample_rate: 48_000,
+                frames: 128,
+            }))
+            .unwrap()
+        else {
+            panic!("import")
+        };
+        let mut add = |name: &str| {
+            let Created::Asset(id) = editor
+                .execute(Command::from(ClipCommand::AddAsset {
+                    path: name.into(),
+                    sample_rate: 48_000,
+                    frames: 128,
+                }))
+                .unwrap()
+            else {
+                panic!("asset")
+            };
+            id
+        };
+        let console = add("console.wav");
+        let unused = add("unused.wav");
+        let Created::Scene(scene) = editor
+            .execute(Command::from(ClipCommand::AddScene {
+                name: "scene".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("scene")
+        };
+        editor
+            .execute(Command::from(ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "cell".into(),
+                asset: console,
+                source_start: 0,
+                source_end: 128,
+            }))
+            .unwrap();
+        let Created::Asset(frozen) = editor
+            .execute(Command::from(TrackCommand::FreezeTrack {
+                track,
+                path: "freeze.wav".into(),
+                start: 0,
+                duration: 128,
+                frames: 128,
+            }))
+            .unwrap()
+        else {
+            panic!("freeze")
+        };
+        let saved = editor
+            .project()
+            .clone()
+            .with_offline_assets([arrangement, unused])
+            .unwrap()
+            .without_unused_assets();
+        assert_eq!(
+            saved.assets().map(|asset| asset.id()).collect::<Vec<_>>(),
+            [arrangement, console, frozen]
+        );
+        assert_eq!(saved.offline_assets().collect::<Vec<_>>(), [arrangement]);
+        Project::from_snapshot(saved.snapshot()).unwrap();
+    }
+
     #[test]
     fn instrument_pattern_is_one_validated_asset_and_note_edit() {
         use crate::{BeatTime as Beat, MidiNoteInsert};
@@ -384,6 +488,9 @@ mod replacement_tests {
         let after = editor.project().clone();
         let device = after.device(id).unwrap();
         assert_eq!(after.assets().count(), 2);
+        let saved = after.clone().without_unused_assets();
+        assert_eq!(saved.assets().map(|a| a.id()).collect::<Vec<_>>(), [new]);
+        assert_eq!(Project::from_snapshot(saved.snapshot()).unwrap(), saved);
         assert_eq!(device.state().payload(), &[9]);
         assert_eq!(
             (
