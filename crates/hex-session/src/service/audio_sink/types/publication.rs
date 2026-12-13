@@ -16,6 +16,7 @@ pub enum ResidentSourceOrigin {
     ClipPlayStartPreview,
     ClipGainPreview,
     ClipSamplePreview,
+    ClipVariationPreview,
 }
 
 /// Scalar identity for one worker-private ordinary resident graph. Neither preview correlation

@@ -83,6 +83,9 @@ impl Identity {
             Self::Clip(clip_audition::Target::Sample(_) | clip_audition::Target::File(_)) => {
                 ResidentSourceOrigin::ClipSamplePreview
             }
+            Self::Clip(clip_audition::Target::Variation(_)) => {
+                ResidentSourceOrigin::ClipVariationPreview
+            }
             Self::Clip(clip_audition::Target::Gain(_)) => ResidentSourceOrigin::ClipGainPreview,
         }
     }

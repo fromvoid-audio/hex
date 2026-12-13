@@ -4,6 +4,7 @@ use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::service) enum Target {
+    Variation(ArrangementVariationAudition),
     Sample(ArrangementSampleAudition),
     File(ArrangementFileAudition),
     Stretch(ArrangementStretchAudition),
@@ -14,6 +15,7 @@ pub(in crate::service) enum Target {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::service) enum Kind {
+    Variation,
     Sample,
     Stretch,
     PlayStart,
@@ -24,6 +26,7 @@ pub(in crate::service) enum Kind {
 impl Target {
     pub(super) fn kind(&self) -> Kind {
         match self {
+            Self::Variation(_) => Kind::Variation,
             Self::Sample(_) | Self::File(_) => Kind::Sample,
             Self::Stretch(_) => Kind::Stretch,
             Self::PlayStart(_) => Kind::PlayStart,
@@ -34,6 +37,7 @@ impl Target {
 
     pub(in crate::service) fn context(&self) -> hex_engine::AudioSourceContext {
         match self {
+            Self::Variation(target) => target.context,
             Self::Sample(target) => target.context,
             Self::File(target) => target.context,
             Self::Stretch(target) => target.context,
@@ -53,6 +57,7 @@ impl Target {
     pub(in crate::service) fn edit(&self) -> resident_preview::Edit {
         resident_preview::Edit::Command(match self {
             Self::File(target) => return resident_preview::Edit::File(target.clone()),
+            Self::Variation(target) => target.command(),
             Self::Sample(target) => target.command(),
             Self::Stretch(target) => {
                 Command::from(hex_project::ClipCommand::StretchAudioClipEdge {
@@ -72,6 +77,7 @@ impl Target {
             return false;
         }
         match (self, other) {
+            (Self::Variation(a), Self::Variation(b)) => a == b,
             (Self::Sample(a), Self::Sample(b)) => a == b,
             (Self::File(a), Self::File(b)) => a == b,
             (Self::Stretch(a), Self::Stretch(b)) => a.clip == b.clip && a.edge == b.edge,
@@ -152,6 +158,7 @@ impl Target {
             return false;
         };
         match self {
+            Self::Variation(target) => target.matches(command),
             Self::Sample(target) => matches!(
                 command.as_clip(),
                 Some(hex_project::ClipCommand::ReplaceAudioClipAsset {clip, expected_asset, asset})
@@ -173,6 +180,11 @@ impl Target {
 
     pub(in crate::service) fn retained_bytes(&self) -> usize {
         match self {
+            Self::Variation(target) => match &target.edit {
+                ClipVariation::Midi(notes) => std::mem::size_of_val(notes.as_ref())
+                    .saturating_add(2 * std::mem::size_of::<usize>()),
+                ClipVariation::Audio { .. } => 0,
+            },
             Self::File(file) => file.path.capacity(),
             Self::Gain(target) => target.edit.retained_bytes(),
             Self::Move(target) => target

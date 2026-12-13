@@ -1,4 +1,4 @@
-//! Arrangement clip stretch, play-start, move, and gain audition edit types.
+//! Arrangement clip audition proposals and their canonical edit commands.
 
 use super::*;
 
@@ -509,6 +509,54 @@ impl PlayStartEdit {
                 looping,
                 length,
             }),
+        }
+    }
+}
+
+/// Only the two variation shapes can cross into resident audition. The
+/// preview and commit derive from the same immutable proposal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArrangementVariationAudition {
+    pub context: hex_engine::AudioSourceContext,
+    pub clip: ClipId,
+    pub edit: ClipVariation,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClipVariation {
+    Audio { cents: i16, millidb: i32 },
+    Midi(std::sync::Arc<[hex_project::MidiNoteUpdate]>),
+}
+
+impl ArrangementVariationAudition {
+    pub const MAX_NOTES: usize = 4096;
+
+    pub fn command(&self) -> Command {
+        match &self.edit {
+            ClipVariation::Audio { cents, millidb } => hex_project::ClipCommand::EditClips {
+                clips: vec![self.clip],
+                edit: hex_project::ClipEdit::PitchAndGain {
+                    cents: *cents,
+                    millidb: *millidb,
+                },
+            }
+            .into(),
+            ClipVariation::Midi(notes) => hex_project::MidiCommand::UpdateMidiNotes {
+                clip: self.clip,
+                notes: notes.to_vec(),
+            }
+            .into(),
+        }
+    }
+
+    pub(super) fn matches(&self, command: &Command) -> bool {
+        match &self.edit {
+            ClipVariation::Audio { cents, millidb } => {
+                matches!(command.as_clip(),Some(hex_project::ClipCommand::EditClips{clips,edit:hex_project::ClipEdit::PitchAndGain{cents:c,millidb:g}}) if clips.as_slice()==[self.clip] && c==cents && g==millidb)
+            }
+            ClipVariation::Midi(expected) => {
+                matches!(command.as_midi(),Some(hex_project::MidiCommand::UpdateMidiNotes{clip,notes}) if *clip==self.clip && notes.as_slice()==expected.as_ref())
+            }
         }
     }
 }

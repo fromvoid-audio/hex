@@ -7397,3 +7397,81 @@ fn arrangement_range_preview_renders_without_replacing_the_applied_graph() {
         applied
     );
 }
+
+#[test]
+fn held_variation_retargets_and_restores_the_original_mix() {
+    use hex_project::{Command, TrackCommand};
+    use hex_session::service::{ArrangementVariationAudition, ClipVariation, ResidentSourceOrigin};
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = ResidentHarness::with_frame_limit(524_288);
+    assert!(h.next().error.is_none());
+    let (applied, _) = h.applied(0);
+    let imported = h.run(Request::Import(files.constant_wav(
+        "vary.wav",
+        48000,
+        96000,
+        &[8192],
+    )));
+    assert!(imported.error.is_none());
+    let (applied, _) = h.applied(applied);
+    let original = h.run(Request::Edit(Command::from(TrackCommand::SetLoopRegion {
+        start: 0,
+        end: 8192,
+        enabled: true,
+    })));
+    let (applied, metadata) = h.applied(applied);
+    let candidate = |millidb| ArrangementVariationAudition {
+        context: metadata.context,
+        clip: original.state.project.tracks()[0].clips()[0].id(),
+        edit: ClipVariation::Audio {
+            cents: -100,
+            millidb,
+        },
+    };
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    assert_loop_pcm(&h, 0.25);
+    let mut last = applied;
+    for db in [-6000, -12000] {
+        assert!(h.service.audition_variation(Some(candidate(db))));
+        let (preview, report) = h.applied(last);
+        last = preview;
+        assert_eq!(
+            report.source_origin,
+            ResidentSourceOrigin::ClipVariationPreview
+        );
+        assert_loop_pcm(&h, 0.25 * 10_f32.powf(db as f32 / 20000.));
+    }
+    let query = h.run(Request::QueryDeviceAutomationCloseSafety { request_id: 1 });
+    assert_eq!(query.state.project, original.state.project);
+    assert_eq!(query.state.revision, original.state.revision);
+    h.service.audition_variation(None);
+    let (restored, _) = h.applied(last);
+    assert_loop_pcm(&h, 0.25);
+    assert!(!h.service.holds_variation(&candidate(-12000)));
+    assert!(
+        !h.service
+            .audition_variation(Some(ArrangementVariationAudition {
+                edit: ClipVariation::Midi(Vec::new().into()),
+                ..candidate(0)
+            }))
+    );
+    let final_choice = candidate(-3000);
+    assert!(h.service.audition_variation(Some(final_choice.clone())));
+    let (preview, _) = h.applied(restored);
+    assert!(h.service.holds_variation(&final_choice));
+    h.service.finish_variation_audition();
+    let changed = h.run(Request::Edit(final_choice.command()));
+    assert!(changed.error.is_none(), "{:?}", changed.error);
+    h.service.audition_variation(None);
+    let (committed, _) = h.applied(preview);
+    assert_loop_pcm(&h, 0.25 * 10_f32.powf(-0.15));
+    assert_eq!(h.run(Request::Undo).state.project, original.state.project);
+    h.applied(committed);
+    assert_loop_pcm(&h, 0.25);
+}
