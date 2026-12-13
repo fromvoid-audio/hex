@@ -84,7 +84,7 @@ impl Session {
             return self.import_existing_revision_with_auto_group_color_using(
                 asset,
                 hex_project::ExistingAudioPlacement::NewTrack {
-                    name: self.project().next_default_track_name(0),
+                    name: sample_track_name(self.project(), Some(&prepared.path)),
                     before_track,
                     start,
                 },
@@ -137,7 +137,7 @@ impl Session {
         let staged_audio = prepared.audio.clone();
         let staged_asset = prepared.audio.clone();
         let sine_table = self.sine_table();
-        let track_name = self.project().next_default_track_name(0);
+        let track_name = sample_track_name(self.project(), Some(&prepared.path));
         let (result, (asset_id, revision)) = self.editor.execute_prepared(
             Command::from(hex_project::ClipCommand::ImportPreparedAudioTrackAt {
                 name: track_name,
@@ -537,7 +537,7 @@ mod tests {
     }
 
     #[test]
-    fn new_and_reused_audio_track_imports_use_default_track_n_names() {
+    fn new_and_reused_imports_allocate_unique_track_names_and_keep_clip_labels() {
         let dir = crate::test_temp::TempDir::new("session-import-name");
         let path = dir.path().join("take.wav");
         crate::write_mono_pcm16_wav(&path, 48_000, 8);
@@ -549,7 +549,7 @@ mod tests {
         else {
             panic!("expected first track import");
         };
-        assert_eq!(session.project().track(first).unwrap().name(), "track 1");
+        assert_eq!(session.project().track(first).unwrap().name(), "take");
 
         let (Created::Imported { track: second, .. }, _) = session
             .import_prepared_audio_track_at_revision(prepared(&path), None, 0, None)
@@ -557,7 +557,7 @@ mod tests {
         else {
             panic!("expected reused track import");
         };
-        assert_eq!(session.project().track(second).unwrap().name(), "track 2");
+        assert_eq!(session.project().track(second).unwrap().name(), "take 2");
         assert_eq!(session.project().assets().count(), 1);
         for track in [first, second] {
             assert_eq!(

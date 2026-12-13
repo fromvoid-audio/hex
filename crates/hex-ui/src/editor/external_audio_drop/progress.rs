@@ -180,7 +180,6 @@ impl EditorView {
         else {
             return;
         };
-        options.stacked_part = true;
         options.history_group = Some(context.revision);
         display.parts = Some(Parts {
             paths: paths.into_iter(),

@@ -328,6 +328,7 @@ press `command+option+b` to toggle the left-hand browser. press `command+f` to f
 - **moving files on disk**: drag a file result onto a named place or folder row on the same volume to move it on disk (collisions leave both files untouched).
 - **background indexing and analysis**: adding a folder scans sizes, audio metadata, and content fingerprints in the background (read-only). hex may write small `.hex-analysis` sidecars beside imported `.wav` files and keep prepared audio in its local cache; both are safe to delete and regenerate automatically.
 - **previewing vs. inserting**: audition samples with the preview bar and waveform scrubber before inserting. dragging `.wav` files from finder onto the arranger places them sequentially on one track, or hold `option` during the drop to place each file on its own track.
+- **sample track names**: dropping one file per new track turns `003 - Kick_Drum_01.wav` into `Kick Drum` on the track. the clip keeps the full filename stem. an existing track keeps its name, and a sequence of files on one new arrangement track gets a numbered track name.
 - **device catalog note**: the left browser currently lists **instruments** and **audio effects** (plus scanned vst3 plug-ins). native **midi effects** are currently insertable via the device panel `+` picker rather than the left browser.
 
 - **collect bounced samples**: drag selected arrangement audio clips onto a browser folder or named place to render independent wav files there. the arrangement clips remain unchanged. existing destination files are not overwritten.

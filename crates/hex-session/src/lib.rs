@@ -281,10 +281,34 @@ impl PreparedImport {
     }
 }
 
-/// New Console track name for an audio drop: the sanitized stem, else `track N`.
-fn console_import_track_name(project: &Project, path: Option<&std::path::Path>) -> String {
-    path.and_then(hex_project::audio_file_stem)
-        .unwrap_or_else(|| project.next_default_track_name(0))
+/// Keep the filename on the clip. For a new track omit padded library
+/// indices, preserving model numbers, note names and unpadded tempo values.
+fn sample_track_name(project: &Project, path: Option<&std::path::Path>) -> String {
+    let Some(stem) = path.and_then(hex_project::audio_file_stem) else {
+        return project.next_default_track_name(0);
+    };
+    let separator = [' ', '_', '-'];
+    let index = |part: &str| {
+        part.len() >= 2 && part.starts_with('0') && part.bytes().all(|b| b.is_ascii_digit())
+    };
+    let mut name = stem.as_str();
+    if let Some((prefix, rest)) = name.split_once(separator)
+        && index(prefix)
+    {
+        name = rest.trim_start_matches(separator);
+    }
+    if let Some((rest, suffix)) = name.rsplit_once([' ', '_'])
+        && index(suffix)
+    {
+        name = rest.trim_end_matches(separator);
+    }
+    let label = name
+        .split('_')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if label.trim().is_empty() { stem } else { label }
 }
 
 struct ResidentAsset {
@@ -610,7 +634,7 @@ mod import_naming_tests {
     use std::path::Path;
 
     #[test]
-    fn clip_and_console_track_names_sanitize_stems_without_imported_audio_label() {
+    fn clip_and_track_names_sanitize_stems_without_imported_audio_label() {
         let project = Project::new(48_000).unwrap();
         assert_eq!(
             imported_clip_name(Path::new("/tmp/Kick Drum.WAV")),
@@ -624,15 +648,25 @@ mod import_naming_tests {
         assert_eq!(imported_clip_name(Path::new("/")), "clip");
 
         assert_eq!(
-            console_import_track_name(&project, Some(Path::new("/tmp/Column.WAV"))),
+            sample_track_name(&project, Some(Path::new("/tmp/Column.WAV"))),
             "Column"
         );
         assert_eq!(
-            console_import_track_name(&project, Some(Path::new("/tmp/   .wav"))),
+            sample_track_name(&project, Some(Path::new("/tmp/   .wav"))),
             "track 1"
         );
-        assert_eq!(console_import_track_name(&project, None), "track 1");
+        assert_eq!(sample_track_name(&project, None), "track 1");
 
+        for (file, label) in [
+            ("003 - Kick_Drum_01.wav", "Kick Drum"),
+            ("TR-808_C4_120.wav", "TR-808 C4 120"),
+            ("TR-08 _ rim.wav", "TR-08 rim"),
+            ("01_声_02.wav", "声"),
+            ("01.wav", "01"),
+            ("___ .wav", "___"),
+        ] {
+            assert_eq!(sample_track_name(&project, Some(Path::new(file))), label);
+        }
         let long_stem = "é".repeat(hex_project::MAX_NAME_BYTES);
         let long_path = std::path::PathBuf::from(format!("/tmp/{long_stem}.wav"));
         let bounded = imported_clip_name(&long_path);

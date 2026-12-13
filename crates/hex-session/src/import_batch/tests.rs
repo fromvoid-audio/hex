@@ -874,10 +874,10 @@ fn stacked_import_names_tracks_and_clips_from_files_and_leaves_other_tracks_alon
         panic!("expected second import");
     };
     assert_eq!(s.project().track(existing).unwrap().name(), "target");
-    for (id, name) in [(first, "Kick 01"), (second, "Bass.DI")] {
+    for (id, name, clip_name) in [(first, "Kick", "Kick 01"), (second, "Bass.DI", "Bass.DI")] {
         let track = s.project().track(id).unwrap();
         assert_eq!(track.name(), name);
-        assert_eq!(track.clips()[0].name(), name);
+        assert_eq!(track.clips()[0].name(), clip_name);
     }
 
     let (placed, _) = s
@@ -897,5 +897,5 @@ fn stacked_import_names_tracks_and_clips_from_files_and_leaves_other_tracks_alon
     let Created::Imported { track: third, .. } = placed else {
         panic!("expected existing-asset placement");
     };
-    assert_eq!(s.project().track(third).unwrap().name(), "track 4");
+    assert_eq!(s.project().track(third).unwrap().name(), "Kick 2");
 }
