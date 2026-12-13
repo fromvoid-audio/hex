@@ -335,7 +335,7 @@ impl DevicePanelState {
         }
     }
 
-    pub(super) fn reveal_after_prepare_device(&mut self, device: DeviceId) {
+    pub(in crate::editor) fn reveal_after_prepare_device(&mut self, device: DeviceId) {
         if self.out_section.chain_window.contains(device) {
             self.out_section.chain_window.reveal_after_prepare(device);
         } else {

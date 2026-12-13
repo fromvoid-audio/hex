@@ -20,6 +20,12 @@ impl EditorView {
             }),
         )
         .capture_action(
+            cx.trace(|view, _: &super::super::SearchProject, window, cx| {
+                view.open_project_search(window, cx);
+                cx.stop_propagation();
+            }),
+        )
+        .capture_action(
             cx.trace(|view, _: &super::super::SearchBrowser, window, cx| {
                 if view.has_strict_blocking_modal() {
                     cx.stop_propagation();

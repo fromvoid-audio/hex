@@ -44,7 +44,8 @@ use lanes::{Pending, PointKey, RangeSelection, SnapState, SnapTarget};
 #[cfg(all(test, feature = "ui-test-support"))]
 use model::TargetKey;
 pub(super) use model::{Entry, Target};
-use model::{EntryMetadata, automation_extent, devices, owner_exists};
+use model::{EntryMetadata, automation_extent, owner_exists};
+pub(super) use model::{device_display_name, devices};
 pub(super) use paint::{
     SNAP_HOVER_RADIUS, overlay, paint_snap_feedback, reconcile_visible_windows, rows,
 };

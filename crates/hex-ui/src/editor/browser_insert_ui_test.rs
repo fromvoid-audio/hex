@@ -2035,3 +2035,36 @@ fn file_replacement_with_auto_audition_off_cancels_then_commits_on_the_same_clip
         )
     });
 }
+
+#[gpui::test]
+fn project_search_jumps_to_sample_without_inserting_it(cx: &mut TestAppContext) {
+    let (handle, editor, _directory, path) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    select_sample(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.insert_browser_audio(path.clone(), cx)
+    });
+    receive_worker(&editor, visual, false);
+    let before = editor.read_with(visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
+    visual.simulate_keystrokes("cmd-shift-f");
+    visual.run_until_parked();
+    visual.simulate_input("sample loop.wav");
+    visual.simulate_keystrokes("enter");
+    editor.read_with(visual, |v, cx| {
+        assert_eq!(v.browser.section, BrowserSection::ProjectSamples);
+        let key = v.browser.project_sample_selection.as_ref().unwrap();
+        assert!(v.project_sample_current(key));
+        assert_eq!(
+            v.browser_item_at(v.browser.selected_index, cx).as_ref(),
+            Some(key)
+        );
+        let BrowserItemKey::ProjectSample(_, _, id) = key else {
+            panic!("expected a project sample")
+        };
+        assert_eq!(
+            v.state.as_ref().unwrap().project.asset(*id).unwrap().path(),
+            path
+        );
+        assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+    });
+}

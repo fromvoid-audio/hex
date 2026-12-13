@@ -82,6 +82,7 @@ pub(super) use source_manager::{name_overlay as source_name_overlay, naming as s
 pub(super) use source_picker::Choice as SourcePickerChoice;
 pub(super) use source_picker::bind_keys as bind_source_picker_keys;
 pub(super) use source_picker::focus_from_workspace as focus_source_picker_from_workspace;
+pub(super) use source_picker::navigate_to_track;
 pub(in crate::editor) use state::finalize_or_cancel_controls;
 mod device_meter;
 #[cfg(all(test, feature = "ui-test-support"))]

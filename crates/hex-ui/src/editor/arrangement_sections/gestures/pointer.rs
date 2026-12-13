@@ -488,10 +488,7 @@ impl EditorView {
                 .and_then(|audio| audio.control.status())
                 .is_some_and(|status| status.stopped_edit_pending())
     }
-    pub(in crate::editor::arrangement_sections) fn select_section_metadata(
-        &mut self,
-        id: Option<SectionId>,
-    ) {
+    pub(in crate::editor) fn select_section_metadata(&mut self, id: Option<SectionId>) {
         self.advance_selection_intent();
         self.interaction.duplicate_intent.cancel_chain();
         self.timeline_nav.sections.selected = id;

@@ -6,6 +6,7 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::editor) enum ActiveOverlayKind {
     ContextMenu,
+    ProjectSearch,
     SilencePreview,
     TrackIoMenu,
     SendMenu,
@@ -28,7 +29,9 @@ impl EditorView {
     /// Single source of truth for any active modal or popover overlay covering
     /// the workspace, including `self.tracks.io.menu`.
     pub(in crate::editor) fn active_overlay_kind(&self) -> Option<ActiveOverlayKind> {
-        if self.settings.silence_removal.preview.is_some() {
+        if self.project_search.is_some() {
+            Some(ActiveOverlayKind::ProjectSearch)
+        } else if self.settings.silence_removal.preview.is_some() {
             Some(ActiveOverlayKind::SilencePreview)
         } else if self.interaction.context_menu.is_some() {
             Some(ActiveOverlayKind::ContextMenu)
@@ -86,7 +89,8 @@ impl EditorView {
     /// Hard modals that must be resolved before global workspace/panel actions
     /// may open sibling panels, toggle the browser, or steal focus.
     pub(in crate::editor) fn has_strict_blocking_modal(&self) -> bool {
-        self.settings.silence_removal.preview.is_some()
+        self.project_search.is_some()
+            || self.settings.silence_removal.preview.is_some()
             || self.device_panel.insert_confirmation.is_some()
             || self.settings.missing_media.is_some()
             || self.persistence.close_prompt_open

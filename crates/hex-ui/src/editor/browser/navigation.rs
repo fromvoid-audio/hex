@@ -422,6 +422,33 @@ impl EditorView {
             .map(|entry| entry.path)
     }
 
+    pub(in crate::editor) fn jump_project_sample(
+        &mut self,
+        asset: hex_project::AssetId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(revision) = self.state.as_ref().map(|state| state.revision) else {
+            return;
+        };
+        self.checkpoint_browser_history(cx);
+        self.browser.open = true;
+        self.browser
+            .search
+            .update(cx, |input, cx| input.set_text("", cx));
+        self.apply_browser_source(BrowserSection::ProjectSamples, cx);
+        self.restore_browser_selection(
+            Some(BrowserItemKey::ProjectSample(
+                self.project_generation,
+                revision,
+                asset,
+            )),
+            cx,
+        );
+        self.record_browser_location(cx);
+        self.browser.results_focus.focus(window);
+    }
+
     /// Reveal only the same stable sample painted by the control. A replacement
     /// result or selection cannot turn an old pointer event into a new selection.
     /// This view-only action must not enter the selection/audition request path.
