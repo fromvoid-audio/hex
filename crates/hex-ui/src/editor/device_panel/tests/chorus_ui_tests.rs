@@ -109,43 +109,62 @@ fn chorus_panel_fits_track_and_return_and_drag_commits_one_undoable_edit(cx: &mu
         ))
         .expect("rate knob");
     let start = rate_knob.center();
-    let moved = point(start.x, start.y - px(25.0));
-    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
-    visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
-    pump_until(&editor, cx, |view| {
-        view.worker_requests_pending == 0
-            && view.pending_requests.is_empty()
-            && view.device_panel.gesture.snapshot().is_none()
-            && view.device_panel.gesture_barriers.is_empty()
-    });
-    editor.read_with(cx, |view, _| {
-        assert_ne!(
-            view.state
-                .as_ref()
-                .expect("state")
-                .project
-                .device(device)
-                .expect("chorus")
-                .state(),
-            &original
-        );
-    });
-    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
-    pump_until(&editor, cx, |view| {
-        view.worker_requests_pending == 0 && view.pending_requests.is_empty()
-    });
-    editor.read_with(cx, |view, _| {
-        assert_eq!(
-            view.state
-                .as_ref()
-                .expect("state")
-                .project
-                .device(device)
-                .expect("chorus")
-                .state(),
-            &original,
-            "one undo restores the entire chorus drag"
-        );
-    });
+    for wheel in [false, true] {
+        if wheel {
+            visual.simulate_mouse_move(start, None, Modifiers::default());
+            for (phase, units) in [
+                (gpui::TouchPhase::Started, 1.),
+                (gpui::TouchPhase::Moved, 1.),
+                (gpui::TouchPhase::Ended, 0.),
+            ] {
+                visual.simulate_event(gpui::ScrollWheelEvent {
+                    position: start,
+                    touch_phase: phase,
+                    delta: gpui::ScrollDelta::Lines(point(0., units)),
+                    ..Default::default()
+                });
+                visual.run_until_parked();
+            }
+        } else {
+            let moved = point(start.x, start.y - px(25.0));
+            visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
+            visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+        }
+        pump_until(&editor, cx, |view| {
+            view.worker_requests_pending == 0
+                && view.pending_requests.is_empty()
+                && view.device_panel.gesture.snapshot().is_none()
+                && view.device_panel.gesture_barriers.is_empty()
+        });
+        editor.read_with(cx, |view, _| {
+            assert_ne!(
+                view.state
+                    .as_ref()
+                    .expect("state")
+                    .project
+                    .device(device)
+                    .expect("chorus")
+                    .state(),
+                &original
+            );
+        });
+        editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+        pump_until(&editor, cx, |view| {
+            view.worker_requests_pending == 0 && view.pending_requests.is_empty()
+        });
+        editor.read_with(cx, |view, _| {
+            assert_eq!(
+                view.state
+                    .as_ref()
+                    .expect("state")
+                    .project
+                    .device(device)
+                    .expect("chorus")
+                    .state(),
+                &original,
+                "one undo restores the entire chorus gesture, wheel={wheel}"
+            );
+        });
+    }
 }

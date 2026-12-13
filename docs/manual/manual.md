@@ -700,6 +700,7 @@ select a track and press backtick (`` ` ``) to open its device chain in the lowe
 - drag a device header onto another track to move it, or hold `option` while dropping to copy it.
 - press `/` with device headers selected to toggle bypass together in one edit. latency-bearing native effects keep dry audio aligned when bypassed.
 - double-click a title or press `-` or `+` with the device focused to collapse or expand it while processing stays active.
+- on native device numeric controls, drag vertically or turn the wheel to adjust. hold `shift` for fine adjustment. double-click the control or readout to reset to the parameter default. click an editable readout to type a value, then press `enter` to apply or `escape` to cancel. a continuous wheel gesture takes one undo step.
 
 ## reading device displays
 

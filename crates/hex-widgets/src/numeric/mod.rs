@@ -309,6 +309,26 @@ impl NumericSpec {
         })
     }
 
+    /// Honor explicit display-unit increments. Otherwise move a percentage
+    /// of the control travel, including on logarithmic device parameters.
+    pub(crate) fn wheel_adjust(
+        &self,
+        value: f64,
+        ticks: f64,
+        fine: bool,
+    ) -> Result<f64, NumericError> {
+        if self.integer_values() {
+            self.step(value, ticks.signum(), false)
+        } else if self.keyboard_steps.is_some()
+            || self.keyboard_stepper.is_some()
+            || self.scale == NumericScale::LinearAmplitudeDecibels
+        {
+            self.step(value, ticks, fine)
+        } else {
+            self.adjust(value, ticks / if fine { 1000. } else { 100. })
+        }
+    }
+
     /// Apply a normalized drag delta. Shift/fine adjustment is selected by the caller.
     pub fn adjust(&self, value: f64, normalized_delta: f64) -> Result<f64, NumericError> {
         if !normalized_delta.is_finite() {

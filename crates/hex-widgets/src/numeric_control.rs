@@ -216,7 +216,7 @@ pub enum NumericEventPhase {
     Cancel,
 }
 
-/// Identity of one pointer drag, unique while any queued event or owner holds it.
+/// Identity of one pointer drag or device wheel gesture, unique while any queued event or owner holds it.
 /// Clones share the same identity. No counter or rollover is involved.
 #[derive(Debug, Clone)]
 pub struct NumericGestureId(Rc<()>);
@@ -232,7 +232,7 @@ impl Eq for NumericGestureId {}
 pub struct NumericControlEvent {
     pub phase: NumericEventPhase,
     pub value: f64,
-    /// Present for pointer drags; other edit paths do not promise an identity.
+    /// Present for pointer drags and device wheel gestures; other edit paths do not promise an identity.
     pub gesture: Option<NumericGestureId>,
 }
 
@@ -283,12 +283,20 @@ pub struct NumericControlConfig {
     command_fine_steps: bool,
     value_drag_steps: bool,
     slider_center_mark: bool,
+    device_gestures: bool,
     reset_on_value_double_click: bool,
     strict_numeric_text: bool,
     revert_invalid_on_blur: bool,
 }
 
 impl NumericControlConfig {
+    /// Enable native parameter wheel gestures and double-click reset on both
+    /// the control and its readout. Other numeric fields keep normal scrolling.
+    pub fn with_device_gestures(mut self) -> Self {
+        self.device_gestures = true;
+        self.with_double_click_reset()
+    }
+
     pub fn new(
         id: impl Into<SharedString>,
         label: impl Into<SharedString>,
@@ -314,6 +322,7 @@ impl NumericControlConfig {
             command_fine_steps: false,
             value_drag_steps: false,
             slider_center_mark: true,
+            device_gestures: false,
             reset_on_value_double_click: false,
             strict_numeric_text: false,
             revert_invalid_on_blur: false,

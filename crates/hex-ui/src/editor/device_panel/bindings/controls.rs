@@ -99,6 +99,7 @@ pub(super) fn create_parameter_control(
                 style,
             )
             .ok()?
+            .with_device_gestures()
             .with_dial_layout(
                 if matches!(
                     display_codec,

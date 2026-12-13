@@ -188,11 +188,13 @@ impl gpui::Render for NumericControl {
             self.window_activation =
                 Some(cx.observe_window_activation(window, |control, window, cx| {
                     if !window.is_window_active()
-                        && (control.press.is_some_and(|press| {
-                            matches!(press.target, PressTarget::Value | PressTarget::Fader)
-                        }) || control.pending_busy_press.is_some_and(|press| {
-                            matches!(press.target, PressTarget::Value | PressTarget::Fader)
-                        }))
+                        && (control.wheel.is_some()
+                            || control.press.is_some_and(|press| {
+                                matches!(press.target, PressTarget::Value | PressTarget::Fader)
+                            })
+                            || control.pending_busy_press.is_some_and(|press| {
+                                matches!(press.target, PressTarget::Value | PressTarget::Fader)
+                            }))
                     {
                         control.cancel(cx);
                     }
@@ -584,6 +586,9 @@ impl gpui::Render for NumericControl {
                 CursorStyle::PointingHand
             } else {
                 CursorStyle::Arrow
+            })
+            .when(self.device_gestures, |root| {
+                root.on_scroll_wheel(cx.listener(Self::wheel_input))
             })
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))

@@ -60,8 +60,12 @@ impl NumericControl {
             return;
         }
         self.pending_busy_press = None;
-        if ((matches!(self.kind, NumericControlKind::Knob)
-            && matches!(target, PressTarget::Control))
+        self.finish_wheel(false, cx);
+        if ((self.device_gestures
+            && !event.modifiers.shift
+            && !matches!(target, PressTarget::Value))
+            || (matches!(self.kind, NumericControlKind::Knob)
+                && matches!(target, PressTarget::Control))
             || (self.appearance == NumericControlAppearance::MixerFader
                 && matches!(target, PressTarget::Fader)))
             && event.click_count >= 2
@@ -102,6 +106,7 @@ impl NumericControl {
             }
             return;
         }
+        self.finish_wheel(false, cx);
         if self.reset_on_value_double_click
             && event.click_count >= 2
             && !event.modifiers.shift
@@ -363,17 +368,7 @@ impl NumericControl {
         if next != self.draft {
             press.value_changed = true;
             self.press = Some(press);
-            self.draft = next;
-            self.value = next;
-            self.edit
-                .set_plain_text(self.spec.format(next).unwrap_or_default());
-            self.invalid_text = false;
-            cx.emit(NumericControlEvent {
-                phase: NumericEventPhase::Change,
-                value: next,
-                gesture: self.active_gesture.clone(),
-            });
-            cx.notify();
+            self.preview_change(next, cx);
             (true, true)
         } else {
             (true, false)

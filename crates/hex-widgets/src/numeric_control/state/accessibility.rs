@@ -41,7 +41,8 @@ impl NumericControl {
         fine: bool,
         cx: &mut Context<Self>,
     ) {
-        if !self.availability.interactive()
+        if self.wheel.is_some()
+            || !self.availability.interactive()
             || self.press.is_some()
             || self.pending_busy_press.is_some()
         {
