@@ -221,7 +221,9 @@ impl Sender {
                 | Request::InsertNestedCatalogDevice { .. }
                 | Request::LoadTrackCatalogDevice { .. }
                 | Request::DropBrowserDeviceOnArrangement { .. }
+                | Request::SaveChainPreset { .. }
                 | Request::SaveDeviceUnitPreset { .. }
+                | Request::AppendChainPreset { .. }
                 | Request::LoadDevicePreset { .. }
                 | Request::DropNativeDevice {
                     source: NativeDeviceDropSource::Browser { .. },

@@ -130,16 +130,77 @@ fn validate_unit(class: NativeDeviceClass, unit: &PortableDeviceUnit) -> Result<
     if DeviceClass::from(unit.class()) != storage_class(class) {
         return Err("complete preset does not match the device slot".into());
     }
-    for (index, node) in unit.nodes().iter().enumerate() {
-        let class = if index == 0 {
-            class
-        } else {
+    let mut roots = unit.roots().iter();
+    for node in unit.nodes() {
+        let class = if node.parent.is_some() {
             NativeDeviceClass::Effect
+        } else {
+            native_class(*roots.next().ok_or("missing device root class")?)
         };
         crate::device_comparison::validate_states(class, &node.state, node.comparison.as_ref())
             .map_err(|error| format!("complete device preset refused · {error}"))?;
     }
     Ok(())
+}
+
+fn native_class(class: hex_project::DeviceUnitClass) -> NativeDeviceClass {
+    match class {
+        hex_project::DeviceUnitClass::MidiProcessor => NativeDeviceClass::MidiProcessor,
+        hex_project::DeviceUnitClass::Instrument => NativeDeviceClass::Instrument,
+        hex_project::DeviceUnitClass::Effect => NativeDeviceClass::Effect,
+    }
+}
+
+pub(super) fn save_chain(
+    session: &Session,
+    track: hex_project::TrackId,
+    selected: &hex_project::DeviceSelectionIds,
+    path: &Path,
+    defaults_root: Option<&Path>,
+) -> Result<(), String> {
+    let unit = session
+        .project()
+        .capture_portable_chain(track, selected, |asset| {
+            session
+                .native_assets
+                .original_source_facts_on_control(asset)
+                .ok()
+        })
+        .map_err(|e| e.to_string())?;
+    validate_unit(native_class(unit.class()), &unit)?;
+    publish_unit(
+        session,
+        unit,
+        CompleteDestination::Preset(path),
+        defaults_root,
+    )
+}
+
+pub(super) fn append_chain(
+    session: &Session,
+    track: hex_project::TrackId,
+    path: &Path,
+    defaults_root: Option<&Path>,
+) -> Result<PreparedCommand, String> {
+    if path.as_os_str().len() > 4096 || session.project().track(track).is_none() {
+        return Err("invalid device chain destination or path".into());
+    }
+    let PresetContents::Unit(unit) =
+        hex_storage::preset::load_contents(path).map_err(|e| e.to_string())?
+    else {
+        return Err("choose a chain preset".into());
+    };
+    if unit.roots().len() < 2 {
+        return Err("choose a chain preset".into());
+    }
+    validate_unit(native_class(unit.class()), &unit)?;
+    prepare_unit_command(
+        session,
+        unit.append_command(track),
+        unit,
+        false,
+        defaults_root,
+    )
 }
 
 pub(super) fn save_complete(
@@ -159,6 +220,15 @@ pub(super) fn save_complete(
         // Understand the previously saved provider state before retaining media or replacing it.
         load_default_contents(root, owner.class, owner.type_id)?;
     }
+    publish_unit(session, unit, destination, defaults_root)
+}
+
+fn publish_unit(
+    session: &Session,
+    unit: PortableDeviceUnit,
+    destination: CompleteDestination<'_>,
+    defaults_root: Option<&Path>,
+) -> Result<(), String> {
     if !unit.assets().is_empty() {
         let store_root = match destination {
             CompleteDestination::Default(root) => Some(root),
@@ -359,6 +429,9 @@ pub(super) fn load_command(
     let preset = match contents {
         PresetContents::State(preset) => preset,
         PresetContents::Unit(unit) => {
+            if unit.roots().len() > 1 {
+                return Err("load chain presets from the browser onto a track".into());
+            }
             validate_unit(owner.class, &unit)?;
             return prepare_unit_command(
                 session,

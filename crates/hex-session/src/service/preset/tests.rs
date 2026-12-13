@@ -1656,3 +1656,70 @@ fn full_unit_preset_and_fresh_default_live_playback_undo_redo_and_malformed_refu
     ));
     assert!(nested_cmd.originals.is_empty());
 }
+
+#[test]
+fn chain_worker_rejects_stale_and_unavailable_then_appends_with_one_undo() {
+    let dir = Directory::new();
+    let path = dir.0.join("pair.chain.hexpreset");
+    let (service, source, device) = fixture(NativeDeviceClass::Effect, "hex.utility");
+    let track = &source.state.project.tracks()[0];
+    let last = track.devices().last().unwrap().id();
+    assert_ne!(device, last);
+    let save = |revision| Request::SaveChainPreset {
+        project_generation: 0,
+        revision,
+        track: track.id(),
+        selected: hex_project::DeviceSelectionIds::new(&[last, device]).unwrap(),
+        path: path.clone(),
+    };
+    service.submit(save(source.state.revision - 1)).unwrap();
+    assert!(event(&service).error.is_some());
+    assert!(!path.exists());
+    service.submit(save(source.state.revision)).unwrap();
+    let saved = event(&service);
+    assert!(saved.error.is_none(), "{:?}", saved.error);
+    assert_eq!(saved.state.revision, source.state.revision);
+    service
+        .submit(Request::Edit(
+            hex_project::TrackCommand::AddTrack {
+                name: "receiver".into(),
+            }
+            .into(),
+        ))
+        .unwrap();
+    let before = event(&service);
+    let receiver = before.state.project.tracks().last().unwrap().id();
+    let load = |revision| Request::AppendChainPreset {
+        project_generation: 0,
+        revision,
+        track: receiver,
+        path: path.clone(),
+    };
+    service.submit(load(source.state.revision)).unwrap();
+    assert!(event(&service).error.is_some());
+    let bytes = fs::read(&path).unwrap();
+    let mut invalid: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    invalid["nodes"][1]["type_id"] = serde_json::json!("unavailable.provider");
+    fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();
+    service.submit(load(before.state.revision)).unwrap();
+    let refused = event(&service);
+    assert!(refused.error.is_some());
+    assert_eq!(refused.state.project, before.state.project);
+    fs::write(&path, bytes).unwrap();
+    service.submit(load(before.state.revision)).unwrap();
+    let loaded = event(&service);
+    assert!(loaded.error.is_none(), "{:?}", loaded.error);
+    let installed = loaded.state.project.track(receiver).unwrap().devices();
+    assert_eq!(installed.len(), 2);
+    for (new, old) in installed.iter().zip([device, last]) {
+        let prior = source.state.project.device(old).unwrap();
+        assert_ne!(new.id(), old);
+        assert_eq!(new.state(), prior.state());
+        assert_eq!(new.bypassed(), prior.bypassed());
+    }
+    service.submit(Request::Undo).unwrap();
+    let restored = event(&service);
+    let mut expected = before.state.project.snapshot();
+    expected.next_id = loaded.state.project.snapshot().next_id;
+    assert_eq!(restored.state.project.snapshot(), expected);
+}

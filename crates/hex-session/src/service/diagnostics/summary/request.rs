@@ -276,6 +276,12 @@ pub(in super::super) fn request(value: &Request) -> Description {
         Request::SaveDeviceDefault { root, .. } => {
             describe!("save_device_default"; ["root_redacted_bytes" => root.as_os_str().len()]; omitted="owner")
         }
+        Request::SaveChainPreset { path, selected, .. } => {
+            describe!("save_chain_preset"; ["selected" => selected.ids().len(),"path_redacted_bytes" => path.as_os_str().len()]; omitted="owner")
+        }
+        Request::AppendChainPreset { path, .. } => {
+            describe!("append_chain_preset";["path_redacted_bytes"=>path.as_os_str().len()];omitted="owner")
+        }
         Request::SaveDeviceUnitPreset { path, .. } => {
             describe!("save_device_unit_preset"; ["path_redacted_bytes" => path.as_os_str().len()]; omitted="owner")
         }

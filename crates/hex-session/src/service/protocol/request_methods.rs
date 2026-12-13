@@ -130,8 +130,10 @@ impl Request {
                 | Request::SaveDefaultTemplate
                 | Request::SaveDevicePreset { .. }
                 | Request::SaveDeviceDefault { .. }
+                | Request::SaveChainPreset { .. }
                 | Request::SaveDeviceUnitPreset { .. }
                 | Request::SaveDeviceUnitDefault { .. }
+                | Request::AppendChainPreset { .. }
                 | Request::LoadDevicePreset { .. }
                 | Request::CompareDevice { .. }
                 | Request::Export(_)
