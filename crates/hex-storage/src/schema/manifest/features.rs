@@ -337,6 +337,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         "older schema cannot save free lfo rate modulation routes",
         has_free_lfo_rate_route,
     ),
+    SchemaFeature::manifest(
+        "full_drum_grid",
+        crate::FULL_DRUM_GRID_SCHEMA_VERSION,
+        "older schema cannot save full drum grids",
+        crate::decode::validation::contains_full_drum_grid,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 152 cannot carry drum rack v3",
+        },
+    ),
     SchemaFeature::legacy(
         "group_output_mute",
         crate::GROUP_OUTPUT_MUTE_SCHEMA_VERSION,

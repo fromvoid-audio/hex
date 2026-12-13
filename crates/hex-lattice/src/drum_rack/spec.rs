@@ -1,4 +1,4 @@
-//! Drum Rack specification validation, binary state codec (v1/v2), and asset aggregation.
+//! Drum Rack specification validation, binary state codec (v1/v2/v3), and asset aggregation.
 
 use super::*;
 
@@ -232,7 +232,7 @@ impl DrumRackSpec {
         })
     }
 
-    /// Encode this validated Drum Rack into a current v2 `NativeDeviceState`,
+    /// Encode this validated Drum Rack into a current v3 `NativeDeviceState`,
     /// aggregating child asset references onto the outer state envelope.
     pub fn encode_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
         self.encode_state_version(DRUM_RACK_STATE_VERSION)
@@ -253,6 +253,9 @@ impl DrumRackSpec {
 
     fn encode_state_version(&self, version: u32) -> Result<NativeDeviceState, DeviceContractError> {
         self.validate()?;
+        if version < DRUM_RACK_STATE_VERSION && self.pads.len() > 16 {
+            return Err(DeviceContractError::RuntimeBudgetExceeded);
+        }
         let bindings = self.compute_asset_bindings()?;
         let mut bytes = Vec::with_capacity(128);
         bytes.extend_from_slice(DRUM_RACK_STATE_MAGIC);
@@ -275,7 +278,7 @@ impl DrumRackSpec {
             bytes.push(pad.choke_group.map_or(0, NonZeroU8::get));
             bytes.extend_from_slice(&pad.gain.to_le_bytes());
             bytes.push(u8::from(pad.muted));
-            if version >= DRUM_RACK_STATE_VERSION {
+            if version >= DRUM_RACK_STATE_VERSION_V2 {
                 bytes.extend_from_slice(&pad.output_port.get().to_le_bytes());
             }
 
@@ -317,12 +320,12 @@ impl DrumRackSpec {
         state.with_asset_references(bindings.outer_refs)
     }
 
-    /// Strictly decode and validate a current v2 Drum Rack `NativeDeviceState`.
+    /// Strictly decode and validate a current v3 Drum Rack `NativeDeviceState`.
     pub fn decode_state(state: &NativeDeviceState) -> Result<Self, DeviceContractError> {
         Self::decode_state_raw(state, false)
     }
 
-    /// Decode and migrate a supported v1 or v2 Drum Rack `NativeDeviceState`
+    /// Decode and migrate a supported v1, v2 or v3 Drum Rack `NativeDeviceState`
     /// into the current canonical `DrumRackSpec`.
     pub fn decode_and_migrate_state(
         state: &NativeDeviceState,
@@ -332,14 +335,18 @@ impl DrumRackSpec {
 
     fn decode_state_raw(
         state: &NativeDeviceState,
-        allow_v1: bool,
+        allow_legacy: bool,
     ) -> Result<Self, DeviceContractError> {
         if state.type_id() != DRUM_RACK_TYPE_ID {
             return Err(DeviceContractError::WrongDeviceType);
         }
         let version = state.state_version();
         let valid_version = version == DRUM_RACK_STATE_VERSION
-            || (allow_v1 && version == DRUM_RACK_STATE_VERSION_V1);
+            || (allow_legacy
+                && matches!(
+                    version,
+                    DRUM_RACK_STATE_VERSION_V1 | DRUM_RACK_STATE_VERSION_V2
+                ));
         if !valid_version {
             return Err(DeviceContractError::UnsupportedStateVersion);
         }
@@ -353,7 +360,7 @@ impl DrumRackSpec {
             NonZeroU64::new(read_u64(bytes, &mut cursor)?).ok_or(DeviceContractError::InvalidId)?;
         let gain = f32::from_le_bytes(read_array::<4>(bytes, &mut cursor)?);
         let pad_count = usize::from(read_u8(bytes, &mut cursor)?);
-        if pad_count > DRUM_RACK_MAX_PADS {
+        if pad_count > DRUM_RACK_MAX_PADS || (version < DRUM_RACK_STATE_VERSION && pad_count > 16) {
             return Err(DeviceContractError::RuntimeBudgetExceeded);
         }
 
@@ -381,7 +388,7 @@ impl DrumRackSpec {
                 1 => true,
                 _ => return Err(DeviceContractError::MalformedState),
             };
-            let output_port = if version >= DRUM_RACK_STATE_VERSION {
+            let output_port = if version >= DRUM_RACK_STATE_VERSION_V2 {
                 let raw_port = read_u32(bytes, &mut cursor)?;
                 let nz = std::num::NonZeroU32::new(raw_port)
                     .ok_or(DeviceContractError::InvalidParameterValue)?;

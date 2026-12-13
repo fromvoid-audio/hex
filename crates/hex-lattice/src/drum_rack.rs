@@ -74,10 +74,12 @@ use std::{
 pub use hex_lattice_contract::DRUM_RACK_TYPE_ID;
 /// Prior v1 wire format (single main output per pad) migrated cleanly to v2.
 pub const DRUM_RACK_STATE_VERSION_V1: u32 = 1;
-/// Current v2 wire format adding explicit per-pad native output port (`HXDR`).
-pub const DRUM_RACK_STATE_VERSION: u32 = 2;
+/// v2 introduced output ports. v3 preserves the same fields, lifting the
+/// historical sixteen-slot admission bound to the complete MIDI note range.
+pub const DRUM_RACK_STATE_VERSION_V2: u32 = 2;
+pub const DRUM_RACK_STATE_VERSION: u32 = 3;
 pub const DRUM_RACK_RUNTIME_VERSION: u32 = 2;
-pub const DRUM_RACK_MAX_PADS: usize = 16;
+pub const DRUM_RACK_MAX_PADS: usize = 128;
 pub const DRUM_RACK_MAX_CHOKE_GROUPS: u8 = 16;
 pub const DRUM_RACK_MAX_PAD_NAME_BYTES: usize = 48;
 pub const DRUM_RACK_MAX_PAD_GAIN: f32 = 4.0;

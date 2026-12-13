@@ -554,9 +554,28 @@ impl PreparedMidiActivity {
         cursors: (u64, u64),
         spans: &mut MidiSpanBuffer,
     ) -> Result<[u64; 2], Invalid> {
+        Ok(self
+            .gate_activity(track, owner, origin, clock_anchor, cursors, spans)?
+            .0)
+    }
+
+    /// The gate mask and greatest sounding velocity at each pitch for the
+    /// same applied cursor. Release tails are excluded.
+    pub fn gate_activity(
+        &self,
+        track: TrackId,
+        owner: SessionPlaybackOwner,
+        origin: Option<SessionMidiOrigin>,
+        clock_anchor: Option<SessionClockAnchor>,
+        cursors: (u64, u64),
+        spans: &mut MidiSpanBuffer,
+    ) -> Result<([u64; 2], [u8; 128]), Invalid> {
         let mut keys = [0; 2];
-        let mut mark = |pitch: u8| {
-            keys[usize::from(pitch) / 64] |= 1u64 << (pitch % 64);
+        let mut velocities = [0u8; 128];
+        let mut mark = |pitch: u8, velocity: u8| {
+            let index = usize::from(pitch);
+            keys[index / 64] |= 1u64 << (pitch % 64);
+            velocities[index] = velocities[index].max(velocity);
         };
         match owner {
             SessionPlaybackOwner::Arrangement => {
@@ -566,7 +585,7 @@ impl PreparedMidiActivity {
                     .find(|source| source.track == track)
                     .ok_or(Invalid("midi activity track is unavailable"))?;
                 if !source.has_instrument {
-                    return Ok(keys);
+                    return Ok((keys, velocities));
                 }
                 let end = cursors
                     .0
@@ -581,7 +600,7 @@ impl PreparedMidiActivity {
                     None,
                     |span| {
                         if span.start <= cursors.0 && cursors.0 < span.gate_end {
-                            mark(span.pitch);
+                            mark(span.pitch, span.velocity);
                         }
                     },
                 );
@@ -608,14 +627,14 @@ impl PreparedMidiActivity {
                         .map_err(|_| Invalid("midi activity query was refused"))?;
                     for span in spans.spans() {
                         if span.start_frame <= cursors.1 && cursors.1 < span.gate_end_frame {
-                            mark(span.pitch);
+                            mark(span.pitch, span.velocity);
                         }
                     }
                 }
             }
             SessionPlaybackOwner::Silence => {}
         }
-        Ok(keys)
+        Ok((keys, velocities))
     }
 }
 fn meter_backing_bytes() -> usize {

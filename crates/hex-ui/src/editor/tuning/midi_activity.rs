@@ -29,7 +29,7 @@ impl ActivitySource<'_> {
                 .map(|candidate| candidate.id),
         }
     }
-    fn gate_keys(
+    fn gate_activity(
         &self,
         track: TrackId,
         owner: SessionPlaybackOwner,
@@ -37,13 +37,13 @@ impl ActivitySource<'_> {
         clock_anchor: Option<hex_engine::SessionClockAnchor>,
         cursors: (u64, u64),
         spans: &mut hex_engine::MidiSpanBuffer,
-    ) -> Result<[u64; 2], hex_engine::Invalid> {
+    ) -> Result<([u64; 2], [u8; 128]), hex_engine::Invalid> {
         match self {
             Self::Projected(activity) => {
-                activity.gate_keys(track, owner, origin, clock_anchor, cursors, spans)
+                activity.gate_activity(track, owner, origin, clock_anchor, cursors, spans)
             }
             Self::Prepared(prepared) => {
-                prepared.midi_gate_keys(track, owner, origin, clock_anchor, cursors, spans)
+                prepared.gate_activity(track, owner, origin, clock_anchor, cursors, spans)
             }
         }
     }
@@ -64,84 +64,9 @@ impl EditorView {
             return false;
         }
         self.settings.tuning.midi_last_query = Some(now);
-        let keys = (|| {
-            let audio = self.audio.as_ref()?;
-            let status = audio.control.status()?;
-            if !status.playing.load(Acquire)
-                || status.device_fault.load(Acquire)
-                || status.render_fault.load(Acquire)
-                || status.shutdown_complete.load(Acquire)
-            {
-                return None;
-            }
-            let audible = self.audio_pub.audible_playback.as_ref()?;
-            if audible.project_generation != self.project_generation
-                || status.applied_revision.load(Acquire) != audible.audio_revision
-            {
-                return None;
-            }
-            let activity = match &audible.observation {
-                Some(observation) => ActivitySource::Projected(observation.activity()),
-                None => ActivitySource::Prepared(audible.prepared_revision.as_ref()?),
-            };
-            let identity = audio.control.output_identity()?;
-            self.session_grid.routes.poll(identity, status);
-            let snapshot = self.session_grid.routes.matching_snapshot(
-                identity,
-                Some((
-                    audible.audio_revision,
-                    audible.state.revision,
-                    audible.project_generation,
-                )),
-                audible.state.revision,
-                audible.project_generation,
-            )?;
-            if !self.session_grid.routes.routes_available(
-                snapshot,
-                &audible.state.project,
-                audible.state.revision,
-                audible.project_generation,
-            ) {
-                return None;
-            }
-            let frame = status.position.load(Acquire);
-            let performance = status.performance_frame.load(Acquire);
-            let spans = self.settings.tuning.midi_spans.as_mut()?;
-            let mut keys = [0; 2];
-            for track in audible.state.project.tracks() {
-                let route_track = activity.route_track(track.id()).ok()?;
-                let route = self.session_grid.routes.entry_for_track(
-                    snapshot,
-                    true,
-                    route_track.value(),
-                )?;
-                let owner = match route.owner {
-                    SessionRouteOwner::Arrangement => SessionPlaybackOwner::Arrangement,
-                    SessionRouteOwner::Silence => continue,
-                    SessionRouteOwner::Session { clip_id } => {
-                        // Audio Session cells carry no MIDI gates.
-                        let Some(clip) = activity.session_midi_clip(route_track, clip_id) else {
-                            continue;
-                        };
-                        SessionPlaybackOwner::Session { clip }
-                    }
-                };
-                let active_keys = activity
-                    .gate_keys(
-                        track.id(),
-                        owner,
-                        route.active_origin,
-                        snapshot.clock_anchor,
-                        (frame, performance),
-                        spans,
-                    )
-                    .ok()?;
-                keys[0] |= active_keys[0];
-                keys[1] |= active_keys[1];
-            }
-            (status.applied_revision.load(Acquire) == audible.audio_revision).then_some(keys)
-        })()
-        .unwrap_or([0; 2]);
+        let keys = self
+            .applied_note_activity(None)
+            .map_or([0; 2], |activity| activity.0);
         let mut changed = self.settings.tuning.midi_keys != keys;
         self.settings.tuning.midi_keys = keys;
         for key in 0..128 {
@@ -157,5 +82,98 @@ impl EditorView {
             }
         }
         changed
+    }
+    pub(in crate::editor) fn applied_note_activity(
+        &mut self,
+        only: Option<TrackId>,
+    ) -> Option<([u64; 2], [u8; 128])> {
+        let audio = self.audio.as_ref()?;
+        let status = audio.control.status()?;
+        if !status.playing.load(Acquire)
+            || status.device_fault.load(Acquire)
+            || status.render_fault.load(Acquire)
+            || status.shutdown_complete.load(Acquire)
+        {
+            return None;
+        }
+        let audible = self.audio_pub.audible_playback.as_ref()?;
+        if audible.project_generation != self.project_generation
+            || status.applied_revision.load(Acquire) != audible.audio_revision
+        {
+            return None;
+        }
+        let activity = match &audible.observation {
+            Some(observation) => ActivitySource::Projected(observation.activity()),
+            None => ActivitySource::Prepared(audible.prepared_revision.as_ref()?),
+        };
+        let identity = audio.control.output_identity()?;
+        self.session_grid.routes.poll(identity, status);
+        let snapshot = self.session_grid.routes.matching_snapshot(
+            identity,
+            Some((
+                audible.audio_revision,
+                audible.state.revision,
+                audible.project_generation,
+            )),
+            audible.state.revision,
+            audible.project_generation,
+        )?;
+        if !self.session_grid.routes.routes_available(
+            snapshot,
+            &audible.state.project,
+            audible.state.revision,
+            audible.project_generation,
+        ) {
+            return None;
+        }
+        let frame = status.position.load(Acquire);
+        let performance = status.performance_frame.load(Acquire);
+        let spans = self
+            .settings
+            .tuning
+            .midi_spans
+            .get_or_insert_with(|| Box::new(hex_engine::MidiSpanBuffer::default()));
+        let mut keys = [0; 2];
+        let mut velocities = [0; 128];
+        let project = &audible.state.project;
+        let tracks = match only {
+            Some(id) => std::slice::from_ref(project.track(id)?),
+            None => project.tracks(),
+        };
+        for track in tracks {
+            let route_track = activity.route_track(track.id()).ok()?;
+            let route =
+                self.session_grid
+                    .routes
+                    .entry_for_track(snapshot, true, route_track.value())?;
+            let owner = match route.owner {
+                SessionRouteOwner::Arrangement => SessionPlaybackOwner::Arrangement,
+                SessionRouteOwner::Silence => continue,
+                SessionRouteOwner::Session { clip_id } => {
+                    // Audio Session cells carry no MIDI gates.
+                    let Some(clip) = activity.session_midi_clip(route_track, clip_id) else {
+                        continue;
+                    };
+                    SessionPlaybackOwner::Session { clip }
+                }
+            };
+            let (active_keys, velocity) = activity
+                .gate_activity(
+                    track.id(),
+                    owner,
+                    route.active_origin,
+                    snapshot.clock_anchor,
+                    (frame, performance),
+                    spans,
+                )
+                .ok()?;
+            if only.is_some() {
+                velocities = velocity;
+            }
+            keys[0] |= active_keys[0];
+            keys[1] |= active_keys[1];
+        }
+        (status.applied_revision.load(Acquire) == audible.audio_revision)
+            .then_some((keys, velocities))
     }
 }

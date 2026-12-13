@@ -3085,9 +3085,10 @@ fn schema151_large_drum_rack_is_gated_and_roundtrips() {
         NativeDeviceState::new(DRUM_RACK_TYPE_ID, 2, vec![0; MAX_DRUM_RACK_STATE_BYTES + 1])
             .is_err()
     );
-    for bytes in [
-        MAX_NATIVE_DEVICE_STATE_BYTES,
-        MAX_NATIVE_DEVICE_STATE_BYTES + 1,
+    for (version, bytes) in [
+        (2, MAX_NATIVE_DEVICE_STATE_BYTES),
+        (2, MAX_NATIVE_DEVICE_STATE_BYTES + 1),
+        (3, 256),
     ] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         editor
@@ -3096,7 +3097,8 @@ fn schema151_large_drum_rack_is_gated_and_roundtrips() {
                     name: "kit".into(),
                     before_track: None,
                     slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: NativeDeviceState::new(DRUM_RACK_TYPE_ID, 2, vec![123; bytes]).unwrap(),
+                    state: NativeDeviceState::new(DRUM_RACK_TYPE_ID, version, vec![123; bytes])
+                        .unwrap(),
                 },
             ))
             .unwrap();
@@ -3108,8 +3110,9 @@ fn schema151_large_drum_rack_is_gated_and_roundtrips() {
         if bytes == MAX_NATIVE_DEVICE_STATE_BYTES {
             assert_ne!(doc["version"], 151);
         } else {
-            assert_eq!(doc["version"], 151);
-            doc["version"] = serde_json::json!(150);
+            let expected = if version == 3 { 152 } else { 151 };
+            assert_eq!(doc["version"], expected);
+            doc["version"] = serde_json::json!(expected - 1);
             doc["capabilities"] = serde_json::json!([]);
             assert!(crate::decode(&serde_json::to_vec(&doc).unwrap()).is_err());
         }

@@ -25,6 +25,11 @@ pub fn pad_summaries(rack_state: &NativeDeviceState) -> Result<Vec<DrumRackPadSu
     hex_devices::drum_rack_drop::pad_summaries(rack_state).map_err(|error| Invalid(error.message()))
 }
 
+/// All assignable slots, including unmaterialized keys beyond a legacy kit.
+pub fn full_grid(rack_state: &NativeDeviceState) -> Result<Vec<DrumRackPadSummary>, Invalid> {
+    hex_devices::drum_rack_drop::full_grid(rack_state).map_err(|error| Invalid(error.message()))
+}
+
 pub fn build_pad_instrument_state(
     rack_state: &NativeDeviceState,
     pad_id: NonZeroU64,

@@ -215,6 +215,18 @@ fn routed_session_templates_use_destination_instruments_and_keep_source_occurren
         let owner = crate::SessionPlaybackOwner::Session { clip: source_clip };
         let origin = Some(crate::SessionMidiOrigin::launch(BeatTime::ZERO));
         let mut spans = MidiSpanBuffer::default();
+        let projected = activity
+            .gate_activity(track, owner, origin, None, (1, 1), &mut spans)
+            .unwrap();
+        assert_eq!(
+            projected,
+            revision
+                .gate_activity(track, owner, origin, None, (1, 1), &mut spans)
+                .unwrap()
+        );
+        if track == a || track == b {
+            assert_eq!(projected.1[60], 100);
+        }
         assert_eq!(
             activity
                 .gate_keys(track, owner, origin, None, (1, 1), &mut spans)
