@@ -70,6 +70,84 @@ mod tests {
     use crate::{Command, Created, Editor};
     use hex_lattice_contract::{DeviceAssetSlot, DeviceTypeId, NativeDeviceState};
     #[test]
+    fn instrument_pattern_is_one_validated_asset_and_note_edit() {
+        use crate::{BeatTime as Beat, MidiNoteInsert};
+        let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
+        let original = editor.project().clone();
+        let note = MidiNoteInsert {
+            active: true,
+            start: Beat::ZERO,
+            duration: Beat::ONE,
+            pitch: 36,
+            channel: 0,
+            velocity: 127,
+        };
+        let create = |notes| {
+            Command::from(crate::DeviceCommand::ImportDeviceAssetIntoNewInstrument {
+                destination: crate::InstrumentLoadDestination::PatternTrack {
+                    start: Beat::ONE,
+                    length: Beat::from_quarters(2).unwrap(),
+                    notes,
+                },
+                path: "break.wav".into(),
+                sample_rate: 48000,
+                frames: 48000,
+                state: NativeDeviceState::new(
+                    DeviceTypeId::new("test.instrument.resource").unwrap(),
+                    1,
+                    vec![],
+                )
+                .unwrap(),
+                source_slot: DeviceAssetSlot::new(1).unwrap(),
+            })
+        };
+        for bad in [
+            vec![],
+            vec![note; 129],
+            vec![MidiNoteInsert {
+                duration: Beat::ZERO,
+                ..note
+            }],
+        ] {
+            assert!(editor.execute(create(bad)).is_err());
+            assert_eq!(editor.project(), &original);
+        }
+        let Created::Asset(asset) = editor
+            .execute(create(vec![
+                note,
+                MidiNoteInsert {
+                    start: Beat::ONE,
+                    pitch: 37,
+                    ..note
+                },
+            ]))
+            .unwrap()
+        else {
+            panic!("missing original")
+        };
+        let after = editor.project().clone();
+        let track = &after.tracks()[0];
+        assert_eq!(
+            track.instrument().unwrap().state().asset_references()[0]
+                .asset
+                .value(),
+            asset.value()
+        );
+        let clip = &track.midi_clips()[0];
+        assert_eq!(clip.start(), Beat::ONE);
+        assert_eq!(clip.notes().len(), 2);
+        assert_eq!(clip.notes()[1].pitch(), 37);
+        assert_eq!(Project::from_snapshot(after.snapshot()).unwrap(), after);
+        assert!(editor.undo());
+        // History keeps allocated identities reserved even after undo.
+        let mut restored = original.snapshot();
+        restored.next_id = after.snapshot().next_id;
+        assert_eq!(editor.project().snapshot(), restored);
+        assert!(editor.redo());
+        assert_eq!(editor.project(), &after);
+    }
+
+    #[test]
     fn prepared_source_and_empty_instrument_binding_share_one_commit_and_undo() {
         let mut editor = Editor::new(Project::new(16000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor

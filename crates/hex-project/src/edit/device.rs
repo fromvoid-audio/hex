@@ -241,17 +241,37 @@ impl Project {
                     }])
                     .map_err(|_| Invalid("invalid device source binding"))?;
                 // Asset, instrument and any new track belong to one private candidate.
+                let insert_sampler = |before_track, state| {
+                    Command::from(crate::TrackCommand::InsertDefaultTrackWithDevice {
+                        before_track,
+                        slot: TrackDeviceSlot::Instrument,
+                        state,
+                        device_name: "sampler".into(),
+                    })
+                };
                 let (track, placement) = match destination {
                     InstrumentLoadDestination::Track { track, placement } => (track, placement),
                     InstrumentLoadDestination::NewTrack { before_track } => {
-                        self.apply(Command::from(
-                            crate::TrackCommand::InsertDefaultTrackWithDevice {
-                                before_track,
-                                slot: TrackDeviceSlot::Instrument,
-                                state,
-                                device_name: "sampler".into(),
-                            },
-                        ))?;
+                        self.apply(insert_sampler(before_track, state))?;
+                        return Ok(Created::Asset(asset));
+                    }
+                    InstrumentLoadDestination::PatternTrack {
+                        start,
+                        length,
+                        notes,
+                    } => {
+                        if notes.is_empty() || notes.len() > 128 {
+                            return Err(Invalid("sampler needs between 1 and 128 triggers"));
+                        }
+                        let Created::Track(track) = self.apply(insert_sampler(None, state))? else {
+                            return Err(Invalid("missing sampler track"));
+                        };
+                        self.apply(Command::from(crate::MidiCommand::PlaceMidiClipWithNotes {
+                            track,
+                            start,
+                            length,
+                            notes,
+                        }))?;
                         return Ok(Created::Asset(asset));
                     }
                 };

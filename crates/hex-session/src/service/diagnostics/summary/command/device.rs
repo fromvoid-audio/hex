@@ -219,6 +219,11 @@ pub(super) fn device_command(value: &DeviceCommand) -> Description {
             state,
             ..
         } => {
+            let destination = match destination {
+                hex_project::InstrumentLoadDestination::Track { .. } => "track",
+                hex_project::InstrumentLoadDestination::NewTrack { .. } => "new_track",
+                hex_project::InstrumentLoadDestination::PatternTrack { .. } => "pattern_track",
+            };
             describe!("import_device_asset_into_new_instrument"; ["destination" => destination, "path_redacted_bytes" => path.as_os_str().len(), "sample_rate" => sample_rate, "frames" => frames, "state_type" => state.type_id().as_str(), "state_state_version" => state.state_version(), "state_payload_bytes" => state.payload().len()]; omitted="source_slot")
         }
         DeviceCommand::ImportDeviceAssetReplacingInstrument {
