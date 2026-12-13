@@ -5,6 +5,7 @@ use crate::{
 };
 use std::sync::Arc;
 mod automation;
+pub(crate) mod comp;
 mod fill;
 mod insert;
 mod midi_expression;

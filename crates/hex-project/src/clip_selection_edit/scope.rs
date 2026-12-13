@@ -140,7 +140,8 @@ impl Command {
                 | ClipCommand::ExchangeSectionAlternative { .. }
                 | ClipCommand::CaptureSectionAlternative(_)
                 | ClipCommand::CopyArrangementSceneToConsole { .. } => ClipCommandScope::Unrelated,
-                ClipCommand::SetTimeRangeActive { .. }
+                ClipCommand::PromoteTakeRange { .. }
+                | ClipCommand::SetTimeRangeActive { .. }
                 | ClipCommand::ClearMutedClips { .. }
                 | ClipCommand::EditClips { .. }
                 | ClipCommand::DeleteTimeRange { .. }
@@ -383,6 +384,7 @@ impl Command {
                 | TrackCommand::SetReturnSend { .. }
                 | TrackCommand::PasteTracks { .. }
                 | TrackCommand::AddTrack { .. }
+                | TrackCommand::AddTakeLane { .. }
                 | TrackCommand::InsertTrack { .. }
                 | TrackCommand::InsertDefaultTrack { .. }
                 | TrackCommand::InsertDefaultTrackWithGain { .. }

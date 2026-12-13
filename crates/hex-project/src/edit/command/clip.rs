@@ -4,6 +4,14 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub enum ClipCommand {
+    /// Copy one active take over the half-open destination frame interval.
+    /// The muted lane must still feed this target. Track automation stays put.
+    PromoteTakeRange {
+        lane: TrackId,
+        target: TrackId,
+        start: u64,
+        end: u64,
+    },
     ExchangeSectionAlternative {
         section: crate::SectionId,
         scene: crate::SceneId,

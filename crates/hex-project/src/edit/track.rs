@@ -328,6 +328,31 @@ impl Project {
                 self.track_mut(track)?.gain = gain;
                 Ok(Created::Track(track))
             }
+            TrackCommand::AddTakeLane { target } => {
+                let row = self
+                    .track(target)
+                    .ok_or(Invalid("comp track no longer exists"))?;
+                if row.is_group() || row.is_frozen() {
+                    return Err(Invalid("choose an unfrozen comp track"));
+                }
+                let destination = crate::TrackOutputDestination::Track(target);
+                let number = self
+                    .tracks()
+                    .iter()
+                    .filter(|t| t.output_destination() == destination)
+                    .count()
+                    + 1;
+                let name = format!("{} · take {}", row.name(), number);
+                let name = if name_valid(&name).is_ok() {
+                    name
+                } else {
+                    format!("take {number}")
+                };
+                let id = insert_track_before(self, name, Some(target))?;
+                self.track_mut(id)?.muted = true;
+                self.set_track_output(id, destination)?;
+                Ok(Created::Track(id))
+            }
             TrackCommand::AddTrack { name } => {
                 Ok(Created::Track(insert_track_before(self, name, None)?))
             }
