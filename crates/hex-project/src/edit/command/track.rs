@@ -133,6 +133,10 @@ pub enum TrackCommand {
         return_track: ReturnId,
         gain: f32,
     },
+    SetReturnPreFader {
+        return_track: ReturnId,
+        pre_fader: bool,
+    },
     ReturnMute {
         return_track: ReturnId,
         muted: bool,

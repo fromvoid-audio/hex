@@ -104,6 +104,17 @@ impl TrackFader {
         self.removing
     }
 
+    /// Tap the same post-effect, mute/solo-gated frame as Main, before gain
+    /// and balance. Preview the next mute coefficient without advancing it.
+    pub(super) fn pre_fader(self, mix: crate::PreparedTrackMix, source: Frame) -> Frame {
+        let scale = if self.mute_active() {
+            self.mute_scale_ramp().next()
+        } else {
+            1.0
+        };
+        mix.with_channel_gain([scale; 2]).apply_frame(source)
+    }
+
     pub(super) fn mute_active(self) -> bool {
         self.muting || self.mute_remaining != 0
     }

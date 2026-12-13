@@ -28,6 +28,7 @@ pub struct ReturnTrack {
     pub(crate) name: String,
     pub(crate) gain: f32,
     pub(crate) muted: bool,
+    pub(crate) pre_fader: bool,
     pub(crate) devices: CowContent<Vec<Device>>,
     /// Number of trailing effects assigned to the far-right `out` section.
     pub(crate) out_device_count: usize,
@@ -41,6 +42,11 @@ impl ReturnTrack {
     }
     pub fn gain(&self) -> f32 {
         self.gain
+    }
+    /// Incoming track sends tap the post-effect signal before gain and pan.
+    /// Direct outputs and return-to-return feeds keep their normal routing.
+    pub fn pre_fader(&self) -> bool {
+        self.pre_fader
     }
     pub fn muted(&self) -> bool {
         self.muted
@@ -109,6 +115,13 @@ pub(crate) fn apply_track(
         TrackCommand::ReturnGain { return_track, gain } => {
             validate_gain(gain)?;
             find_mut(project, return_track)?.gain = gain;
+            Ok(crate::Created::None)
+        }
+        TrackCommand::SetReturnPreFader {
+            return_track,
+            pre_fader,
+        } => {
+            find_mut(project, return_track)?.pre_fader = pre_fader;
             Ok(crate::Created::None)
         }
         TrackCommand::ReturnMute {
@@ -366,6 +379,7 @@ fn add_return(project: &mut Project, name: String, gain: f32) -> Result<crate::C
         name,
         gain,
         muted: false,
+        pre_fader: false,
         devices: CowContent::default(),
         out_device_count: 0,
     });

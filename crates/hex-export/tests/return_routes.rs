@@ -35,17 +35,22 @@ impl Drop for TestDir {
 
 #[test]
 fn prepared_export_renders_effectful_return_before_master_once() {
-    assert_return_export(false, false);
+    assert_return_export(false, false, false);
 }
 #[test]
 fn prepared_export_includes_authored_additive_return_feed_before_master_once() {
-    assert_return_export(true, false);
+    assert_return_export(true, false, false);
 }
 #[test]
 fn prepared_export_applies_gain_automation_with_return_feed_and_zero_base_once() {
-    assert_return_export(true, true);
+    assert_return_export(true, true, false);
 }
-fn assert_return_export(authored_feed: bool, automation: bool) {
+#[test]
+fn prepared_export_taps_pre_fader_without_changing_the_dry_stem() {
+    assert_return_export(false, false, true);
+}
+
+fn assert_return_export(authored_feed: bool, automation: bool, pre_fader: bool) {
     let samples = [[0.25, -0.5]];
     let mut editor = Editor::new(Project::new(RATE).expect("project"), 16).expect("editor");
     let asset = match editor
@@ -124,6 +129,16 @@ fn assert_return_export(authored_feed: bool, automation: bool) {
         ))
         .expect("return effect");
 
+    if pre_fader {
+        editor
+            .execute(Command::from(
+                hex_project::TrackCommand::SetReturnPreFader {
+                    return_track,
+                    pre_fader,
+                },
+            ))
+            .unwrap();
+    }
     if authored_feed {
         let Created::ReturnTrack(destination) = editor
             .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
@@ -175,7 +190,9 @@ fn assert_return_export(authored_feed: bool, automation: bool) {
     let bytes = fs::read(path).expect("read export");
     let left = i16::from_le_bytes([bytes[44], bytes[45]]);
     let right = i16::from_le_bytes([bytes[46], bytes[47]]);
-    let expected = if automation {
+    let expected = if pre_fader {
+        [0.125, 0.0]
+    } else if automation {
         [0.21875_f32, -0.0625_f32]
     } else if authored_feed {
         [0.109375_f32, -0.03125_f32]
@@ -196,8 +213,8 @@ fn assert_return_export(authored_feed: bool, automation: bool) {
     } else {
         [0.125_f32, -0.25]
     };
-    // The post-fader send is halved; Utility inverts the right channel.
-    let return_output = if automation {
+    // The selected send signal is halved; Utility inverts the right channel.
+    let return_output = if automation || pre_fader {
         [0.125_f32, 0.25]
     } else {
         [0.0625_f32, 0.125]

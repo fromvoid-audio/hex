@@ -26,6 +26,7 @@ fn automated_track_capture_and_return_feed_capture_match_post_fader_pcm() {
         snapshot.tracks[0].gain = 0.0; // The envelope is an absolute fader.
         snapshot.tracks[0].gain_envelope = ramp();
         snapshot.return_tracks.push(ReturnTrackSnapshot {
+            pre_fader: false,
             id: 24,
             name: "downstream".into(),
             gain: 0.5,

@@ -1648,6 +1648,11 @@ fn schema149_builtin_mute_roundtrips_without_a_catalog_and_refuses_downgrade() {
             mark_type: FocalMarkTarget::Existing(MarkTypeId::MUTE),
         }))
         .unwrap();
+    editor
+        .execute(Command::from(TrackCommand::AddReturnTrack {
+            name: "fx".into(),
+        }))
+        .unwrap();
     let encoded = crate::encode(editor.project()).unwrap();
     assert_eq!(crate::decode(&encoded).unwrap(), *editor.project());
     let mut json: Value = serde_json::from_slice(&encoded).unwrap();
@@ -3032,4 +3037,39 @@ fn bench_memory_unified_schema126() {
         let decoded = crate::decode(&bytes).unwrap();
         std::hint::black_box(decoded);
     }
+}
+
+#[test]
+fn schema150_return_tap_migrates_roundtrips_and_rejects_downgrade() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "fx".into(),
+        }))
+        .unwrap();
+    let id = editor.project().return_tracks()[0].id();
+    let old = crate::encode(editor.project()).unwrap();
+    assert!(!crate::decode(&old).unwrap().return_tracks()[0].pre_fader());
+    editor
+        .execute(Command::from(
+            hex_project::TrackCommand::SetReturnPreFader {
+                return_track: id,
+                pre_fader: true,
+            },
+        ))
+        .unwrap();
+    let bytes = crate::encode(editor.project()).unwrap();
+    assert_eq!(
+        crate::decode(&bytes).unwrap().snapshot(),
+        editor.project().snapshot()
+    );
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], 150);
+    doc["version"] = serde_json::json!(149);
+    doc["capabilities"] = serde_json::json!([]);
+    assert!(crate::decode(&serde_json::to_vec(&doc).unwrap()).is_err());
+    assert!(editor.undo());
+    assert_eq!(crate::encode(editor.project()).unwrap(), old);
+    assert!(editor.redo());
+    assert_eq!(crate::encode(editor.project()).unwrap(), bytes);
 }

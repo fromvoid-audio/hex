@@ -272,6 +272,7 @@ fn spectrum_eq_graph_with_params(
             },
         }],
         return_tracks: vec![ReturnTrackSnapshot {
+            pre_fader: false,
             id: 3,
             name: "return fixture".into(),
             gain: 1.0,
@@ -460,6 +461,7 @@ fn native_effect_track_and_return_graph(
             }],
         }],
         return_tracks: vec![ReturnTrackSnapshot {
+            pre_fader: false,
             id: RETURN_ID,
             name: "saturator return fixture".into(),
             gain: 0.75,
@@ -621,6 +623,7 @@ fn compressor_track_and_return_graph(threshold_db: f32) -> Playback {
             }],
         }],
         return_tracks: vec![ReturnTrackSnapshot {
+            pre_fader: false,
             id: RETURN_ID,
             name: "compressor return fixture".into(),
             gain: 0.75,
@@ -805,6 +808,7 @@ fn native_track_and_return_graph(
             }],
         }],
         return_tracks: vec![ReturnTrackSnapshot {
+            pre_fader: false,
             id: RETURN_ID,
             name: "gate return fixture".into(),
             gain: 0.75,

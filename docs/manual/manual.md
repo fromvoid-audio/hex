@@ -648,6 +648,8 @@ with the arrangement timeline focused (and computer midi keyboard off):
 ## groups, return buses, multi-output, and sidechain routing
 
 - right-click a track header or empty track area for **insert track** or **insert return track**. return buses stay pinned above **main** in arrangement.
+- in console, show **sends** and turn the lettered knob for the return you want. in arrangement, drag the bottom of a track header down to reveal the knobs. scroll sideways for more returns, or click **↗** for the full list at any height.
+- click **post** on a return to switch all its incoming track sends to **pre**. **post** follows each source track’s volume and pan. **pre** takes the signal after track effects and before volume and pan. for example, lower a vocal fader to silence and a pre-fader reverb still receives the vocal. muting the track stops new signal in both modes.
 - tracks can be grouped into hierarchical submix buses with shared group devices, mixer controls, and sends.
 - **multi-output routing**: multi-output instruments and drum racks can expose distinct output buses to separate mixer paths.
 - **sidechain**: `compressor`, `gate`, `filter`, and compatible vst3 effects accept external stereo sidechain keys with dedicated sidechain gain, mix, and eq filtering.

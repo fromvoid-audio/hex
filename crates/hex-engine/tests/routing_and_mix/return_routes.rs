@@ -1084,3 +1084,55 @@ fn main_observer_none_pause_empty_and_overflow_keep_existing_render_law() {
     assert_eq!(output, original);
     assert_eq!(renderer.position(), u64::MAX);
 }
+
+#[test]
+fn pre_fader_return_ignores_gain_and_pan_but_keeps_mute_and_post_siblings() {
+    let source = [[0.25, -0.5]; 513];
+    let mut f = fixture(&source, 0.0, 0.5, 1.0);
+    let post = extra_return(&mut f);
+    let track = f.editor.project().tracks()[0].id();
+    for edit in [
+        hex_project::TrackCommand::SetReturnPreFader {
+            return_track: f.return_track,
+            pre_fader: true,
+        },
+        hex_project::TrackCommand::SetReturnSend {
+            track,
+            return_track: post,
+            gain: 1.0,
+        },
+        hex_project::TrackCommand::Balance {
+            track,
+            balance: 1.0,
+        },
+    ] {
+        f.editor.execute(Command::from(edit)).unwrap();
+    }
+    for (edit, expected) in [
+        (None, [0.125, -0.25]),
+        (
+            Some(hex_project::TrackCommand::Gain { track, gain: 0.5 }),
+            [0.125, -0.75],
+        ),
+        (
+            Some(hex_project::TrackCommand::Mute { track, muted: true }),
+            [0.0; 2],
+        ),
+    ] {
+        if let Some(cmd) = edit {
+            f.editor.execute(Command::from(cmd)).unwrap();
+        }
+        let check = |frames: &[[f32; 2]]| {
+            for (i, sample) in frames.iter().enumerate() {
+                assert_eq!(*sample, expected, "frame {i}");
+            }
+        };
+        check(&arrangement_pcm(&f, &source));
+        let mut playback = session(&f, &source);
+        let mut out = vec![[0.0; 2]; source.len()];
+        for chunk in out.chunks_mut(127) {
+            playback.render(chunk).unwrap();
+        }
+        check(&out);
+    }
+}

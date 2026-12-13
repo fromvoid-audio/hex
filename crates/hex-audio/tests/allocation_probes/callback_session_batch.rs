@@ -14,43 +14,53 @@ use std::{collections::BTreeMap, error::Error, sync::Arc};
 
 #[test]
 fn compensated_session_audio_batches_without_callback_allocations() -> Result<(), Box<dyn Error>> {
-    check_compensated_audio_batch(true, false, false)
+    check_compensated_audio_batch(true, false, false, false)
 }
 
 #[test]
 fn compensated_dry_arrangement_tracks_batch_without_callback_allocations()
 -> Result<(), Box<dyn Error>> {
-    check_compensated_audio_batch(false, false, false)
+    check_compensated_audio_batch(false, false, false, false)
 }
 
 #[test]
 fn compensated_resident_return_sends_batch_without_callback_allocations()
 -> Result<(), Box<dyn Error>> {
-    check_compensated_audio_batch(false, true, false)
+    check_compensated_audio_batch(false, true, false, false)
 }
 
 #[test]
 fn compensated_session_return_sends_batch_without_callback_allocations()
 -> Result<(), Box<dyn Error>> {
-    check_compensated_audio_batch(true, true, false)
+    check_compensated_audio_batch(true, true, false, false)
 }
 
 #[test]
 fn compensated_nonunity_session_return_sends_batch_without_callback_allocations()
 -> Result<(), Box<dyn Error>> {
-    check_compensated_audio_batch(true, true, true)
+    check_compensated_audio_batch(true, true, true, false)
 }
 
 #[test]
 fn compensated_nonunity_return_sends_batch_without_callback_allocations()
 -> Result<(), Box<dyn Error>> {
-    check_compensated_audio_batch(false, true, true)
+    check_compensated_audio_batch(false, true, true, false)
+}
+
+#[test]
+fn compensated_pre_fader_return_sends_batch_without_callback_allocations()
+-> Result<(), Box<dyn Error>> {
+    for session in [false, true] {
+        check_compensated_audio_batch(session, true, true, true)?;
+    }
+    Ok(())
 }
 
 fn check_compensated_audio_batch(
     session: bool,
     return_latency: bool,
     nonunity: bool,
+    pre_fader: bool,
 ) -> Result<(), Box<dyn Error>> {
     const RATE: u32 = 48_000;
     const SOURCE: [f32; 2] = [0.01, -0.02];
@@ -76,6 +86,14 @@ fn check_compensated_audio_batch(
                 state: limiter,
             },
         ))?;
+        if pre_fader {
+            editor.execute(Command::from(
+                hex_project::TrackCommand::SetReturnPreFader {
+                    return_track: bus,
+                    pre_fader,
+                },
+            ))?;
+        }
         Some(bus)
     } else {
         None
@@ -182,7 +200,9 @@ fn check_compensated_audio_batch(
                 } else {
                     SOURCE.map(|sample| {
                         sample
-                            * if nonunity {
+                            * if pre_fader {
+                                3.0
+                            } else if nonunity {
                                 2.5
                             } else if return_latency {
                                 5.0

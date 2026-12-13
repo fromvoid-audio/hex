@@ -423,6 +423,7 @@ fn project_fixture(
     snapshot.next_id = next_id;
     snapshot.tracks = tracks;
     snapshot.return_tracks = vec![ReturnTrackSnapshot {
+        pre_fader: false,
         id: return_id,
         name: "stack probe return".to_owned(),
         gain: 1.0,

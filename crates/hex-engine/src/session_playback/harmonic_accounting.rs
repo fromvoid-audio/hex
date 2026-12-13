@@ -148,6 +148,7 @@ fn inventory_shape(
         snapshot
             .return_tracks
             .push(hex_project::ReturnTrackSnapshot {
+                pre_fader: false,
                 id,
                 name: "layout return".into(),
                 gain: 1.0,

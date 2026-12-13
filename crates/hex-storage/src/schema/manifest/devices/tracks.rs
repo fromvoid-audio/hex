@@ -415,6 +415,8 @@ impl TrackDe<'_> {
 
 #[derive(Serialize)]
 pub(in super::super) struct ReturnTrackSer<'a> {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pre_fader: bool,
     id: u64,
     name: &'a str,
     gain: f32,
@@ -425,6 +427,8 @@ pub(in super::super) struct ReturnTrackSer<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in super::super) struct ReturnTrackDe<'a> {
+    #[serde(default, deserialize_with = "read_pre_fader")]
+    pub(in super::super) pre_fader: bool,
     id: u64,
     #[serde(borrow)]
     name: Cow<'a, str>,
@@ -434,9 +438,19 @@ pub(in super::super) struct ReturnTrackDe<'a> {
     devices: Vec<DeviceDe<'a>>,
 }
 
+// The only valid explicit marker is true. Omission is the historical post tap.
+fn read_pre_fader<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    if bool::deserialize(d)? {
+        Ok(true)
+    } else {
+        Err(serde::de::Error::custom("invalid pre-fader marker"))
+    }
+}
+
 impl<'a> ReturnTrackSer<'a> {
     pub(in super::super) fn from_model(track: &'a ReturnTrack) -> Result<Self, StorageError> {
         Ok(Self {
+            pre_fader: track.pre_fader(),
             id: track.id().value(),
             name: track.name(),
             gain: track.gain(),
@@ -453,6 +467,7 @@ impl<'a> ReturnTrackSer<'a> {
 impl ReturnTrackDe<'_> {
     pub(in super::super) fn into_snapshot(self) -> Result<ReturnTrackSnapshot, StorageError> {
         Ok(ReturnTrackSnapshot {
+            pre_fader: self.pre_fader,
             id: self.id,
             name: self.name.into_owned(),
             gain: self.gain,

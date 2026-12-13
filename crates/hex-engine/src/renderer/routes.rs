@@ -103,14 +103,16 @@ impl RendererRuntime {
                     )?;
                 }
                 for (frame_index, source) in rendered.iter().copied().enumerate() {
-                    let mixed = if track.has_gain_automation() {
-                        track.mix_at(start + frame_index as u64).apply_frame(source)
-                    } else {
-                        track.mix.apply_frame(source)
-                    };
+                    let mix = track.mix_at(start + frame_index as u64);
+                    let mixed = mix.apply_frame(source);
                     output_chunk[frame_index][0] += mixed[0];
                     output_chunk[frame_index][1] += mixed[1];
                     for (send_index, send) in track.sends.iter().enumerate() {
+                        let mixed = if project.return_buses[send.return_index].pre_fader {
+                            mix.with_channel_gain([1.0; 2]).apply_frame(source)
+                        } else {
+                            mixed
+                        };
                         let send_gain = track.send_gain_at(send_index, start + frame_index as u64);
                         let target = self
                             .return_scratch

@@ -39,7 +39,10 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = TRACK_MUTE_MARKS_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = PRE_FADER_RETURNS_SCHEMA_VERSION;
+
+/// Older returns migrate as post-fader. Only a pre-fader return requires schema 150.
+pub const PRE_FADER_RETURNS_SCHEMA_VERSION: u32 = 150;
 
 /// Schema 149 reserves mark reference zero for output mute intervals. Older
 /// schemas only allow nonzero authored mark IDs and migrate unchanged with no

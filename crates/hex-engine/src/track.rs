@@ -73,6 +73,7 @@ pub(crate) struct CompiledSend {
 
 #[derive(Clone, Debug)]
 pub(crate) struct ReturnBus {
+    pub pre_fader: bool,
     pub id: hex_project::ReturnId,
     pub gain: f32,
     pub muted: bool,

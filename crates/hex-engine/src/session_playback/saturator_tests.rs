@@ -52,6 +52,7 @@ fn project_with_saturators_bypassed(
         gain: 0.5,
     });
     snapshot.return_tracks.push(ReturnTrackSnapshot {
+        pre_fader: false,
         id: return_track,
         name: "return".into(),
         gain: 0.75,

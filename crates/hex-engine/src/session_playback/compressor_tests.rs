@@ -40,6 +40,7 @@ fn project_with_compressors(
         gain: 0.5,
     });
     snapshot.return_tracks.push(ReturnTrackSnapshot {
+        pre_fader: false,
         id: return_track,
         name: "compressor return".into(),
         gain: 0.75,
@@ -102,6 +103,7 @@ fn compressor_renders_on_track_and_return_in_send_order_and_bypass_is_transparen
         gain: 0.5,
     });
     route_snapshot.return_tracks.push(ReturnTrackSnapshot {
+        pre_fader: false,
         id: return_track,
         name: "compressor return".into(),
         gain: 0.75,

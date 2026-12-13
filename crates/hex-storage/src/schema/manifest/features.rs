@@ -527,6 +527,21 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         crate::schema::outer_clip_fades::contains,
     ),
     SchemaFeature::manifest(
+        "pre_fader_returns",
+        crate::PRE_FADER_RETURNS_SCHEMA_VERSION,
+        "older schema cannot save pre-fader return sends",
+        |project| {
+            project
+                .return_tracks()
+                .iter()
+                .any(hex_project::ReturnTrack::pre_fader)
+        },
+        ManifestGate::Dto {
+            refusal: "schemas before 150 cannot carry pre-fader return sends",
+            present: |project| project.return_tracks.iter().any(|bus| bus.pre_fader),
+        },
+    ),
+    SchemaFeature::manifest(
         "processing_bypass",
         crate::PROCESSING_BYPASS_SCHEMA_VERSION,
         "older schema cannot save track or main processing bypass",

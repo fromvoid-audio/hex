@@ -87,6 +87,7 @@ fn live_track_gain_automation_edit_ramps_smoothly_without_step_click() {
             .unwrap_or_default();
         if with_return {
             snapshot.return_tracks.push(ReturnTrackSnapshot {
+                pre_fader: false,
                 id: 20,
                 name: "ret".into(),
                 gain: 1.0,

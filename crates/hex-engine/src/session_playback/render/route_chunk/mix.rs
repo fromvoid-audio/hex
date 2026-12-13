@@ -208,6 +208,7 @@ impl SessionPlayback {
             } else {
                 track.mix()
             };
+            let tap_fader = self.scratch.track_faders[index];
             let mix = if live_gain.is_some() || live_mixer.has_mix_override() {
                 self.scratch.track_faders[index].follow(mix.channel_gain());
                 if self.scratch.track_faders[index].mute_active() {
@@ -251,6 +252,7 @@ impl SessionPlayback {
                 output[frame_index][0] += contribution[0];
                 output[frame_index][1] += contribution[1];
                 for (send_index, send) in track.sends().iter().enumerate() {
+                    let return_index = send.return_index;
                     let send_gain = live_mixer
                         .send
                         .filter(|&(idx, _)| idx == send_index)
@@ -258,6 +260,11 @@ impl SessionPlayback {
                             || track.send_gain_at(send_index, content_frame),
                             |(_, gain)| gain,
                         );
+                    let contribution = if return_buses[return_index].pre_fader {
+                        tap_fader.pre_fader(mix, *source)
+                    } else {
+                        contribution
+                    };
                     let target = self
                         .scratch
                         .returns
@@ -267,6 +274,11 @@ impl SessionPlayback {
                     target[frame_index][1] += contribution[1] * send_gain;
                 }
                 if let Some((return_index, send_gain)) = live_mixer.extra_send {
+                    let contribution = if return_buses[return_index].pre_fader {
+                        tap_fader.pre_fader(mix, *source)
+                    } else {
+                        contribution
+                    };
                     let target = self
                         .scratch
                         .returns

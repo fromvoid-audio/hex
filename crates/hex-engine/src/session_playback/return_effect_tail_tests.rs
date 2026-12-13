@@ -269,6 +269,7 @@ fn prepared_return_project_with_bus(
                 gain: 1.0,
             });
         snapshot.return_tracks.push(ReturnTrackSnapshot {
+            pre_fader: false,
             id: return_id,
             name: "return".into(),
             gain: return_gain,
@@ -347,6 +348,7 @@ fn eq8_return_project(gain_db: f32, q: f32, kind: u32) -> Project {
             .unwrap();
     }
     snapshot.return_tracks.push(ReturnTrackSnapshot {
+        pre_fader: false,
         id: return_id,
         name: "eq8 return".into(),
         gain: 1.0,
@@ -1213,17 +1215,18 @@ fn compensated_return_tail_matches_scalar_through_completion() {
 
 #[test]
 fn flat_detached_track_tail_keeps_compensated_blocks_and_its_original_track_capture() {
-    check_compensated_track_tail(None);
+    check_compensated_track_tail(None, false);
 }
 
 #[test]
 fn grouped_detached_track_tail_enters_only_proven_sends_and_drains_in_blocks() {
     for include_send in [false, true] {
-        check_compensated_track_tail(Some(include_send));
+        check_compensated_track_tail(Some(include_send), false);
+        check_compensated_track_tail(Some(include_send), true);
     }
 }
 
-fn check_compensated_track_tail(group_send: Option<bool>) {
+fn check_compensated_track_tail(group_send: Option<bool>, pre: bool) {
     use crate::signal_graph::tests::{fixture, prepare};
     use hex_project::{Command, Created};
 
@@ -1249,6 +1252,16 @@ fn check_compensated_track_tail(group_send: Option<bool>) {
             gain: 0.5,
         }))
         .unwrap();
+    if pre {
+        f.editor
+            .execute(Command::from(
+                hex_project::TrackCommand::SetReturnPreFader {
+                    return_track: bus,
+                    pre_fader: true,
+                },
+            ))
+            .unwrap();
+    }
     if group_send.is_some() {
         f.editor
             .execute(Command::from(hex_project::TrackCommand::GroupTracks {
@@ -1261,7 +1274,7 @@ fn check_compensated_track_tail(group_send: Option<bool>) {
     let render = |scalar| {
         let mut playback = SessionPlayback::new(Arc::clone(&revision)).unwrap();
         let expected_windows = if group_send.is_some() {
-            2 * playback.scratch.routes.len()
+            (2 + usize::from(pre)) * playback.scratch.routes.len()
         } else {
             0
         };
@@ -1318,7 +1331,13 @@ fn check_compensated_track_tail(group_send: Option<bool>) {
         assert!(track_tap[..2].iter().all(|f| *f != [0.0; 2]));
         assert!(track_tap[2..].iter().all(|f| *f == [0.0; 2]));
         let expected_return = if group_send == Some(true) {
-            track_tap.map(|f| f.map(|sample| sample * 0.5))
+            if pre {
+                let mut wet = [[0.0; 2]; 257];
+                wet[..2].fill([0.125, -0.25]);
+                wet
+            } else {
+                track_tap.map(|f| f.map(|sample| sample * 0.5))
+            }
         } else {
             [[0.0; 2]; 257]
         };
@@ -1784,6 +1803,7 @@ fn feed_capture_includes_retired_return_tail_once_without_refeeding_it() {
     let feed_id = target_id + 1;
     snapshot.next_id += 2;
     snapshot.return_tracks.push(ReturnTrackSnapshot {
+        pre_fader: false,
         id: target_id,
         name: "downstream".into(),
         gain: 1.0,
@@ -2849,6 +2869,7 @@ fn main_only_latency_preserves_real_return_reverb_and_captures() {
     let feed = target + 1;
     routed_snapshot.next_id += 2;
     routed_snapshot.return_tracks.push(ReturnTrackSnapshot {
+        pre_fader: false,
         id: target,
         name: "downstream".into(),
         gain: 1.0,

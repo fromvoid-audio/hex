@@ -124,11 +124,13 @@ pub(super) struct ForeignRenderStage<'a> {
 pub(super) struct DetachedTailRouting<'a> {
     pub(super) routed: Option<&'a mut [Frame]>,
     pub(super) routed_sends: Option<&'a mut [Frame]>,
+    pub(super) routed_pre: Option<&'a mut [Frame]>,
 }
 
 impl DetachedTailRouting<'_> {
     pub(super) const UNROUTED: Self = Self {
         routed: None,
         routed_sends: None,
+        routed_pre: None,
     };
 }

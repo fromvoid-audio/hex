@@ -461,9 +461,9 @@ impl SessionPlayback {
         }
         // Resident Arrangement and eligible Session audio share this window.
         // Generic streamed providers retain their original per-frame lookups.
-        let grouped_windows = compensation
-            .as_ref()
-            .map_or(0, |runtime| runtime.graph.grouped_tail_windows());
+        let grouped_windows = compensation.as_ref().map_or(0, |runtime| {
+            runtime.graph.grouped_tail_windows(return_buses)
+        });
         let mut grouped_tail_scratch = Vec::new();
         grouped_tail_scratch
             .try_reserve_exact(grouped_windows)
