@@ -16,10 +16,15 @@ pub(in crate::editor) use boundary::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum Destination {
+    Direct(hex_session::service::SamplerParameterOwner, DeviceId),
+    Pad(drum_panel::Target),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct SourceTarget {
     generation: u64,
-    owner: hex_session::service::SamplerParameterOwner,
-    device: DeviceId,
+    destination: Destination,
     asset: hex_project::AssetId,
     content: hex_project::OriginalSourceFacts,
     frames: u64,
@@ -52,7 +57,16 @@ impl SourceTarget {
         {
             return None;
         }
-        let references = instrument.state().asset_references();
+        Self::from_state(view, Destination::Direct(owner, device), instrument.state())
+    }
+
+    fn from_state(
+        view: &EditorView,
+        destination: Destination,
+        instrument: &NativeDeviceState,
+    ) -> Option<Self> {
+        let state = view.state.as_ref()?;
+        let references = instrument.asset_references();
         if references.len() != 1 {
             return None;
         }
@@ -63,8 +77,7 @@ impl SourceTarget {
         let overview = view.sampler_source_overview(asset)?;
         (overview.source_frames() > 0 && overview.sample_rate() > 0).then_some(Self {
             generation: view.project_generation,
-            owner,
-            device,
+            destination,
             asset: asset.id(),
             content: overview.content(),
             frames: overview.source_frames(),
@@ -73,7 +86,14 @@ impl SourceTarget {
     }
 
     fn current(self, view: &EditorView) -> bool {
-        Self::resolve(view, self.owner, self.device) == Some(self)
+        match self.destination {
+            Destination::Direct(owner, device) => Self::resolve(view, owner, device) == Some(self),
+            Destination::Pad(pad) => {
+                pad.sampler(view)
+                    .and_then(|state| Self::from_state(view, self.destination, state))
+                    == Some(self)
+            }
+        }
     }
 }
 
@@ -107,6 +127,58 @@ pub(super) fn render(
     reverse: bool,
     cx: &mut Context<EditorView>,
 ) -> Div {
+    let target = SourceTarget::resolve(view, owner, device.id());
+    render_source(
+        view,
+        device.state(),
+        target,
+        name,
+        reverse,
+        |p| view.sampler_display_value(owner, device, p, cx).ok(),
+        cx,
+    )
+}
+
+pub(super) fn render_pad(
+    view: &EditorView,
+    pad: drum_panel::Target,
+    child: &NativeDeviceState,
+    name: &str,
+    reverse: bool,
+    cx: &Context<EditorView>,
+) -> Div {
+    let target = SourceTarget::from_state(view, Destination::Pad(pad), child);
+    render_source(
+        view,
+        child,
+        target,
+        name,
+        reverse,
+        |p| {
+            pad_preview(view, pad, p)
+                .or_else(|| hex_engine::sampler_parameter_value_on_control(p, child).ok())
+        },
+        cx,
+    )
+}
+
+pub(super) fn pad_preview(
+    view: &EditorView,
+    pad: drum_panel::Target,
+    p: hex_engine::SamplerParameter,
+) -> Option<f64> {
+    boundary::preview_for(view, Destination::Pad(pad), p)
+}
+
+fn render_source(
+    view: &EditorView,
+    device: &NativeDeviceState,
+    target: Option<SourceTarget>,
+    name: &str,
+    reverse: bool,
+    parameter: impl Fn(hex_engine::SamplerParameter) -> Option<f64>,
+    cx: &Context<EditorView>,
+) -> Div {
     let shell = div()
         .w_full()
         .min_w_0()
@@ -120,10 +192,9 @@ pub(super) fn render(
         return shell.child(theme::text("source overview unavailable"));
     };
     let Some(reference) = device
-        .state()
         .asset_references()
         .first()
-        .filter(|_| device.state().asset_references().len() == 1)
+        .filter(|_| device.asset_references().len() == 1)
     else {
         return shell.child(theme::text("source overview unavailable"));
     };
@@ -141,7 +212,7 @@ pub(super) fn render(
     if frames == 0 {
         return shell.child(theme::text("source overview extent unavailable"));
     }
-    let parameter = |p| view.sampler_display_value(owner, device, p, cx).ok();
+
     let Some(start) = parameter(hex_engine::SamplerParameter::StartFrame) else {
         return shell.child(theme::text("source region unavailable"));
     };
@@ -160,7 +231,7 @@ pub(super) fn render(
     );
     let table = state.source_overviews.clone();
     let asset_id = asset.id();
-    let target = SourceTarget::resolve(view, owner, device.id());
+
     let cursor = view
         .device_panel
         .sampler_cursor
@@ -175,7 +246,7 @@ pub(super) fn render(
         envelope::overlay(
             view,
             source,
-            device,
+            (device, &parameter),
             region_span,
             reverse,
             Rc::clone(&hit_bounds),
@@ -481,7 +552,7 @@ fn source_marker(
 
 #[cfg(test)]
 #[path = "sampler_cursor_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 // The seam blends pre-roll into the end of the loop in playback order.
 // Match the prepared sampler's whole-source-frame rounding and limits.

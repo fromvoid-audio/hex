@@ -20,33 +20,17 @@ pub(super) fn panel(
     } else {
         return div().child(theme::text("sampler state unavailable"));
     };
-    let mut field = |parameter: hex_engine::SamplerParameter| {
+    let field = |parameter: hex_engine::SamplerParameter| {
         if authored.is_none() {
-            div()
-                .w(px(SAMPLER_INLINE_VALUE_WIDTH))
-                .h(px(32.))
-                .opacity(0.5)
-                .text_size(px(10.))
-                .line_height(px(16.))
-                .child(div().child(theme::text(parameter.label())))
-                .child(div().child(theme::text("—")))
-                .into_any_element()
+            empty_field(parameter)
         } else {
             view.sampler_parameter_control(owner, device, parameter, cx)
         }
     };
-    let gain = div().relative().child(field(Gain)).children(gain_overlay);
-    let group = || div().flex().items_center().gap(px(4.)).flex_shrink_0();
-    let voice = group().child(gain).child(field(Transpose));
-    let trim = group().child(field(StartFrame)).child(field(EndFrame));
     let classic = authored
         .as_ref()
         .is_none_or(|s| matches!(s.mode, AuthoredMode::Classic { .. }));
-    let looping = classic.then(|| {
-        group()
-            .children([LoopEnabled, LoopStartFrame, LoopEndFrame, LoopCrossfadeMs].map(&mut field))
-    });
-    let amp = group().children([AttackMs, DecayMs, SustainPercent, ReleaseMs].map(field));
+    let controls = controls(field, classic, gain_overlay);
     let (overview, voice_info, status) = if let Some(authored) = authored {
         let name = view
             .state
@@ -112,7 +96,36 @@ pub(super) fn panel(
             "drag from the sample browser",
         )
     };
-    let controls = div()
+    compose(controls, overview, voice_info, status)
+}
+pub(in crate::editor::device_panel) fn empty_field(
+    parameter: hex_engine::SamplerParameter,
+) -> gpui::AnyElement {
+    div()
+        .w(px(SAMPLER_INLINE_VALUE_WIDTH))
+        .h(px(32.))
+        .opacity(0.5)
+        .text_size(px(10.))
+        .line_height(px(16.))
+        .child(div().child(theme::text(parameter.label())))
+        .child(div().child(theme::text("—")))
+        .into_any_element()
+}
+pub(in crate::editor::device_panel) fn controls(
+    mut field: impl FnMut(hex_engine::SamplerParameter) -> gpui::AnyElement,
+    classic: bool,
+    gain_overlay: Option<gpui::AnyElement>,
+) -> Div {
+    let gain = div().relative().child(field(Gain)).children(gain_overlay);
+    let group = || div().flex().items_center().gap(px(4.)).flex_shrink_0();
+    let voice = group().child(gain).child(field(Transpose));
+    let trim = group().child(field(StartFrame)).child(field(EndFrame));
+    let looping = classic.then(|| {
+        group()
+            .children([LoopEnabled, LoopStartFrame, LoopEndFrame, LoopCrossfadeMs].map(&mut field))
+    });
+    let amp = group().children([AttackMs, DecayMs, SustainPercent, ReleaseMs].map(field));
+    div()
         .debug_selector(|| "sampler-controls".into())
         .w_full()
         .flex()
@@ -130,7 +143,14 @@ pub(super) fn panel(
                 .child(trim)
                 .children(looping),
         )
-        .child(amp);
+        .child(amp)
+}
+pub(in crate::editor::device_panel) fn compose(
+    controls: Div,
+    overview: Div,
+    voice_info: String,
+    status: &str,
+) -> Div {
     div()
         .size_full()
         .flex()

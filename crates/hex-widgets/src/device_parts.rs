@@ -4,6 +4,14 @@ use gpui::{Div, SharedString, Stateful, div, prelude::*, px, rgb};
 
 pub const DEVICE_HEADER_ACTION_SIZE: f32 = 12.0;
 
+/// A rounded trigger pad. Its owner supplies the border for selection and activity.
+pub fn device_pad(style: ActionStyle, border: u32, compact: bool) -> Div {
+    crate::action_surface(style)
+        .rounded(px(if compact { 4.0 } else { 6.0 }))
+        .border_1()
+        .border_color(rgb(border))
+}
+
 /// Compact momentary action; header consumers retain this shared twelve-pixel size.
 /// Non-header compositions may supply their own width/height without style forks.
 pub fn device_action(label: SharedString, style: ActionStyle) -> Div {

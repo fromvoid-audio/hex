@@ -63,13 +63,15 @@ pub(in crate::editor) fn render_source(
                     )),
             )
     } else if type_name == Ok("hex.rack.drum") {
+        let (body, chain) = drum_panel::render_body(view, cx, device, &metadata, None);
         div()
             .id("source-drum-scroll")
             .flex_1()
             .min_h_0()
             .w_full()
             .overflow_x_scroll()
-            .child(drum_panel::render_body(view, cx, device, &metadata, None))
+            .child(body)
+            .child(chain)
     } else if type_name == Ok("hex.instrument.operator") {
         let body = operator_panel::render_body(view, cx, device.id(), &metadata);
         let width = operator_panel::frame_width(

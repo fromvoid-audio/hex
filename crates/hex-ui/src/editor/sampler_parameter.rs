@@ -13,6 +13,7 @@ use std::{
 };
 
 mod control;
+pub(super) use control::sampler_config;
 pub(super) const SAMPLER_INLINE_VALUE_WIDTH: f32 = 80.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

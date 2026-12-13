@@ -48,34 +48,8 @@ pub(super) fn create_parameter_control(
         key.parameter.value()
     );
     match (descriptor.kind, value) {
-        (ParameterKind::Float { min, max, unit }, ParameterValue::Float(value)) if min < max => {
-            let default = match descriptor.default {
-                ParameterValue::Float(default) => default,
-                _ => return None,
-            };
-            let scale = match descriptor.presentation {
-                ParameterPresentation::LinearAmplitudeDecibels => {
-                    NumericScale::LinearAmplitudeDecibels
-                }
-                ParameterPresentation::Logarithmic => NumericScale::Logarithmic,
-                ParameterPresentation::Linear
-                    if min < 0.0
-                        && max > 0.0
-                        && presentation != ControlPresentation::FilledSlider =>
-                {
-                    NumericScale::Bipolar
-                }
-                ParameterPresentation::Linear => NumericScale::Linear,
-            };
-            let mut spec = NumericSpec::new_f32(
-                min,
-                max,
-                default,
-                scale,
-                2,
-                unit.map(|unit| std::sync::Arc::<str>::from(theme::text(unit).as_ref())),
-            )
-            .ok()?;
+        (ParameterKind::Float { .. }, ParameterValue::Float(value)) => {
+            let mut spec = numeric_spec(descriptor, presentation)?;
             if let Some(codec) = display_codec {
                 spec = codec.apply(spec);
             }
@@ -473,4 +447,39 @@ pub(super) fn unsupported_parameter(theme: impl theme::ThemeSource, label: &str)
         .text_xs()
         .text_color(rgb(theme::color_in(theme, theme::PaletteRole::Muted)))
         .child(theme::text(format!("{label} · unsupported")))
+}
+
+pub(in crate::editor::device_panel) fn numeric_spec(
+    descriptor: ParameterDescriptor,
+    presentation: ControlPresentation,
+) -> Option<NumericSpec> {
+    let ParameterKind::Float { min, max, unit } = descriptor.kind else {
+        return None;
+    };
+    if min >= max {
+        return None;
+    }
+    let default = match descriptor.default {
+        ParameterValue::Float(default) => default,
+        _ => return None,
+    };
+    let scale = match descriptor.presentation {
+        ParameterPresentation::LinearAmplitudeDecibels => NumericScale::LinearAmplitudeDecibels,
+        ParameterPresentation::Logarithmic => NumericScale::Logarithmic,
+        ParameterPresentation::Linear
+            if min < 0.0 && max > 0.0 && presentation != ControlPresentation::FilledSlider =>
+        {
+            NumericScale::Bipolar
+        }
+        ParameterPresentation::Linear => NumericScale::Linear,
+    };
+    NumericSpec::new_f32(
+        min,
+        max,
+        default,
+        scale,
+        2,
+        unit.map(|unit| std::sync::Arc::<str>::from(theme::text(unit).as_ref())),
+    )
+    .ok()
 }

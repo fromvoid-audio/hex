@@ -46,7 +46,7 @@ pub(in crate::editor) fn device_card_width(
     }
     let type_id = device.state().type_id();
     let frame_width = match (class, type_id.as_str().ok()) {
-        (NativeDeviceClass::Instrument, Some("hex.rack.drum")) => drum_panel::WIDTH,
+        (NativeDeviceClass::Instrument, Some("hex.rack.drum")) => drum_panel::width(view, device),
         (NativeDeviceClass::Instrument, Some("hex.instrument.operator")) => {
             operator_panel::frame_width(
                 view.device_panel

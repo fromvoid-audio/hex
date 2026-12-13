@@ -1,7 +1,7 @@
 //! Device chain owner dispatch and track, source, effect, and instrument rendering.
 mod effect;
 mod instrument;
-mod sampler;
+pub(super) mod sampler;
 mod source;
 mod track;
 mod vst3;

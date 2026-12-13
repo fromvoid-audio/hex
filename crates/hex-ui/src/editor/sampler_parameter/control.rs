@@ -97,81 +97,14 @@ impl EditorView {
                     .retired_focus
                     .push(control.focus);
             }
-            let config = NumericSpec::new(
+            let config = sampler_config(
+                parameter,
                 min,
                 max,
-                if matches!(
-                    parameter,
-                    SamplerParameter::EndFrame | SamplerParameter::LoopEndFrame
-                ) {
-                    max
-                } else {
-                    parameter.default_value()
-                },
-                if min < 0.0 {
-                    NumericScale::Bipolar
-                } else {
-                    NumericScale::Linear
-                },
-                if parameter.is_integer() {
-                    0
-                } else if parameter.is_envelope() {
-                    6
-                } else {
-                    2
-                },
-                parameter.unit().map(Arc::<str>::from),
-            )
-            .and_then(|spec| {
-                if parameter.is_integer() {
-                    spec.with_integer_values()
-                } else if parameter == SamplerParameter::Transpose {
-                    spec.with_keyboard_steps(1.0, 0.1)
-                } else {
-                    Ok(spec)
-                }
-            })
-            .map(|spec| {
-                if parameter == SamplerParameter::LoopEnabled {
-                    spec.with_codec(
-                        |value| theme::text(if value == 1.0 { "on" } else { "off" }).to_string(),
-                        |text| {
-                            let text = text.trim();
-                            if text.eq_ignore_ascii_case("on") || text == "1" {
-                                Some(1.0)
-                            } else if text.eq_ignore_ascii_case("off") || text == "0" {
-                                Some(0.0)
-                            } else {
-                                None
-                            }
-                        },
-                    )
-                } else {
-                    spec
-                }
-            })
-            .and_then(|spec| {
-                NumericControlConfig::new(
-                    format!("sampler-{}-{}", parameter.key(), device.id().value()),
-                    theme::text(parameter.label()),
-                    NumericControlKind::HorizontalSlider,
-                    spec,
-                    value,
-                    crate::theme::control_style(&*cx),
-                )
-                .and_then(|config| {
-                    let config = config.with_presentation(if rotary {
-                        NumericControlPresentation::WideMicroDial
-                    } else {
-                        NumericControlPresentation::InlineValue
-                    });
-                    if parameter.is_envelope() {
-                        config.with_value_drag_steps(1.0, 0.1)
-                    } else {
-                        Ok(config)
-                    }
-                })
-            });
+                value,
+                format!("sampler-{}-{}", parameter.key(), device.id().value()),
+                crate::theme::control_style(&*cx),
+            );
             let config = match config {
                 Ok(config) => config,
                 Err(_) => {
@@ -322,4 +255,93 @@ impl EditorView {
             .child(div().w_full().h(gpui::px(16.)).child(entity))
             .into_any_element()
     }
+}
+
+pub(in crate::editor) fn sampler_config(
+    parameter: SamplerParameter,
+    min: f64,
+    max: f64,
+    value: f64,
+    id: String,
+    style: hex_widgets::ControlStyle,
+) -> Result<NumericControlConfig, hex_widgets::NumericError> {
+    let rotary = matches!(
+        parameter,
+        SamplerParameter::Gain | SamplerParameter::Transpose
+    );
+    NumericSpec::new(
+        min,
+        max,
+        if matches!(
+            parameter,
+            SamplerParameter::EndFrame | SamplerParameter::LoopEndFrame
+        ) {
+            max
+        } else {
+            parameter.default_value()
+        },
+        if min < 0.0 {
+            NumericScale::Bipolar
+        } else {
+            NumericScale::Linear
+        },
+        if parameter.is_integer() {
+            0
+        } else if parameter.is_envelope() {
+            6
+        } else {
+            2
+        },
+        parameter.unit().map(Arc::<str>::from),
+    )
+    .and_then(|spec| {
+        if parameter.is_integer() {
+            spec.with_integer_values()
+        } else if parameter == SamplerParameter::Transpose {
+            spec.with_keyboard_steps(1.0, 0.1)
+        } else {
+            Ok(spec)
+        }
+    })
+    .map(|spec| {
+        if parameter == SamplerParameter::LoopEnabled {
+            spec.with_codec(
+                |value| theme::text(if value == 1.0 { "on" } else { "off" }).to_string(),
+                |text| {
+                    let text = text.trim();
+                    if text.eq_ignore_ascii_case("on") || text == "1" {
+                        Some(1.0)
+                    } else if text.eq_ignore_ascii_case("off") || text == "0" {
+                        Some(0.0)
+                    } else {
+                        None
+                    }
+                },
+            )
+        } else {
+            spec
+        }
+    })
+    .and_then(|spec| {
+        NumericControlConfig::new(
+            id,
+            theme::text(parameter.label()),
+            NumericControlKind::HorizontalSlider,
+            spec,
+            value,
+            style,
+        )
+        .and_then(|config| {
+            let config = config.with_presentation(if rotary {
+                NumericControlPresentation::WideMicroDial
+            } else {
+                NumericControlPresentation::InlineValue
+            });
+            if parameter.is_envelope() {
+                config.with_value_drag_steps(1.0, 0.1)
+            } else {
+                Ok(config)
+            }
+        })
+    })
 }
