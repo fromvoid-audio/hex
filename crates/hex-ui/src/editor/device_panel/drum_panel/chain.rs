@@ -1,4 +1,4 @@
-//! A pad owns one native instrument. Its editor sits between the rack and its output meter.
+//! The selected pad owns its instrument and ordered stereo inserts.
 use super::*;
 
 fn copy_sources(view: &EditorView) -> impl Iterator<Item = &hex_project::NativeSource> {
@@ -50,6 +50,67 @@ pub(super) fn dimensions(loaded: Option<DeviceTypeId>, picker: bool) -> (f32, f3
     (rack, SLOT_WIDTH + body)
 }
 
+fn card_width(view: &EditorView, id: DeviceId, pad: &rack::DrumRackPadSummary, slot: u8) -> f32 {
+    if view
+        .device_panel
+        .drum_chain
+        .collapsed
+        .contains(&(id, pad.pad_id, slot))
+    {
+        hex_widgets::DEVICE_FRAME_HEADER_WIDTH + 2. * hex_widgets::DEVICE_FRAME_BORDER_WIDTH
+    } else if slot == 0 {
+        dimensions(pad.occupied_type, false).1 - SLOT_WIDTH
+    } else {
+        VOICE_WIDTH
+    }
+}
+
+pub(super) fn reveal(view: &EditorView, target: Target, slot: u8) {
+    let Some((_, pads)) = view
+        .device_panel
+        .drum_grids
+        .get(&target.device)
+        .and_then(|grid| grid.cache.as_ref())
+    else {
+        return;
+    };
+    let Some(pad) = pads.iter().find(|p| p.pad_id == target.pad) else {
+        return;
+    };
+    let mut left = dimensions(pad.occupied_type, false).0 + SLOT_WIDTH;
+    for id in std::iter::once(0).chain(pad.effect_ids.iter().copied()) {
+        let width = card_width(view, target.device, pad, id);
+        if id == slot {
+            view.device_panel
+                .chain_window
+                .reveal_child(target.device, left, width);
+            break;
+        }
+        left += width + 4.;
+    }
+}
+
+fn layout(
+    view: &EditorView,
+    id: DeviceId,
+    pad: &rack::DrumRackPadSummary,
+    picker: bool,
+) -> (f32, f32) {
+    let (rack, width) = dimensions(pad.occupied_type, picker);
+    if picker || pad.occupied_type.is_none() {
+        return (rack, width);
+    }
+    let width = SLOT_WIDTH
+        + card_width(view, id, pad, 0)
+        + SLOT_WIDTH
+        + pad
+            .effect_ids
+            .iter()
+            .map(|&slot| 4. + card_width(view, id, pad, slot))
+            .sum::<f32>();
+    (rack, width)
+}
+
 fn sizes(view: &EditorView, device: &hex_project::Device) -> (f32, f32) {
     let id = device.id();
     let selected = view
@@ -62,11 +123,15 @@ fn sizes(view: &EditorView, device: &hex_project::Device) -> (f32, f32) {
             .iter()
             .find(|p| Some(p.pad_id) == selected)
             .or_else(|| pads.iter().find(|p| p.receive_note == 36));
-        dimensions(
-            pad.and_then(|p| p.occupied_type),
-            pad.is_some_and(|p| view.device_panel.drum_picker == Some((id, p.pad_id)))
-                && copy_sources(view).next().is_some(),
-        )
+        pad.map_or(dimensions(None, false), |pad| {
+            layout(
+                view,
+                id,
+                pad,
+                view.device_panel.drum_picker == Some((id, pad.pad_id))
+                    && copy_sources(view).next().is_some(),
+            )
+        })
     };
     if let Some((_, pads)) = view
         .device_panel
@@ -107,7 +172,7 @@ pub(super) fn render(
     let key = (target.device, target.pad);
     let copy_available = copy_sources(view).next().is_some();
     let picker = view.device_panel.drum_picker == Some(key) && copy_available;
-    let (_, width) = dimensions(pad.occupied_type, picker);
+    let (_, width) = layout(view, target.device, pad, picker);
     let id = target.device.value();
     let insert = div()
         .id(("drum-drop", id))
@@ -151,28 +216,32 @@ pub(super) fn render(
         match voice {
             Err(e) => slot = slot.child(theme::text(e.message())),
             Ok(v) => {
-                let body = if v.child.type_id().as_str() == Ok("hex.instrument.sampler") {
-                    super::sample::render(view, cx, target, &v)
-                } else {
-                    voice::instrument(cx, target, &v)
+                let card = |view: &mut EditorView, cx: &mut Context<EditorView>, slot, index| {
+                    cards::Card {
+                        target,
+                        slot,
+                        index,
+                        width: card_width(view, target.device, pad, slot),
+                    }
+                    .render(view, cx, pad, &v)
                 };
-                let title =
-                    div()
-                        .size_full()
-                        .child(hex_widgets::vertical_device_name(theme::text(
-                            v.instrument.name.clone(),
-                        )));
-                let pitch = pad.receive_note;
-                let frame = device_frame(
-                    title,
-                    theme::device_frame_style(active, false),
-                    hex_widgets::device_identity_marker(active.color(Role::Primary)),
-                    div(),
-                    body,
-                )
-                .h_full()
-                .debug_selector(move || format!("drum-child-{id}-{pitch}"));
-                slot = slot.child(frame);
+                slot = slot.child(card(view, cx, 0, 0));
+                for (index, fx) in v.effects.iter().enumerate() {
+                    slot = slot.child(card(view, cx, fx.id, index));
+                }
+                let end = div()
+                    .id(("drum-fx-end", id))
+                    .debug_selector(move || format!("drum-fx-end-{id}"))
+                    .h_full()
+                    .w(px(26.))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .child(hex_widgets::device_identity_marker(
+                        active.color(Role::Primary),
+                    ));
+                slot = slot.child(cards::destination(end, target, v.effects.len(), cx));
             }
         }
     }

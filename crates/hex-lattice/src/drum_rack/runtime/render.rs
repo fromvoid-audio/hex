@@ -91,7 +91,7 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
                         parent: resources,
                         mappings: &pad.asset_slot_map,
                     };
-                    if (touched_mask & (1_u16 << pad_idx)) == 0 {
+                    if (touched_mask & (1_u128 << pad_idx)) == 0 {
                         pad.runtime
                             .preflight_events(&[], frame_count, &pad_resources)?;
                     } else {
@@ -165,7 +165,7 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
             let g_len =
                 Self::filter_gains_for_pad(&sim_routed, sim_len, pad_idx, gains, &mut pad_gains);
             if g_len > 0 {
-                let ev_len = if (touched_mask & (1_u16 << pad_idx)) == 0 {
+                let ev_len = if (touched_mask & (1_u128 << pad_idx)) == 0 {
                     0
                 } else {
                     self.simulate_events_for_pad(pad_idx, events, &mut pad_events)?
@@ -274,7 +274,7 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
                     .as_ref()
                     .is_none_or(DrumCompensationDelay::is_quiet);
 
-                if zero_event_quiescent && delay_quiet {
+                if zero_event_quiescent && delay_quiet && self.pads[pad_idx].effects.is_empty() {
                     if self.scratch_dirty_len > 0 {
                         self.pad_scratch[..self.scratch_dirty_len].fill([0.0; 2]);
                         self.scratch_dirty_len = 0;
@@ -348,6 +348,7 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
                     &pad_resources,
                 );
                 pad.event_len = 0;
+                pad.process_effects(scratch, chunk_clock_ref);
                 if let Some(delay) = &mut pad.delay {
                     delay.process(scratch);
                 }
@@ -368,6 +369,9 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
     fn reset(&mut self) {
         for pad in &mut self.pads {
             pad.runtime.reset();
+            for fx in &mut pad.effects {
+                fx.reset();
+            }
             pad.event_len = 0;
             if let Some(delay) = &mut pad.delay {
                 delay.reset();
@@ -383,6 +387,7 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
     fn is_quiescent(&self) -> bool {
         self.pads.iter().all(|pad| {
             pad.runtime.is_quiescent()
+                && pad.effects.iter().all(|fx| fx.quiet())
                 && pad
                     .delay
                     .as_ref()
@@ -412,6 +417,7 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
                 && a.output_port == b.output_port
                 && a.compensation_delay_frames == b.compensation_delay_frames
                 && a.asset_slot_map == b.asset_slot_map
+                && a.effects_match(b)
                 && a.runtime.can_copy_history_from(b.runtime.as_ref())
         })
     }
@@ -425,6 +431,7 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
         }
         for (dst, src) in self.pads.iter_mut().zip(&other.pads) {
             dst.runtime.copy_history_from(src.runtime.as_ref());
+            dst.inherit_effects(src);
             if let (Some(dst_delay), Some(src_delay)) = (&mut dst.delay, &src.delay) {
                 dst_delay.copy_from(src_delay);
             }
@@ -458,6 +465,7 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
         // identity, latency compensation, asset slot mapping, and child runtime.
         for src in &other.pads {
             let src_quiescent = src.runtime.is_quiescent()
+                && src.effects.iter().all(|fx| fx.quiet())
                 && src
                     .delay
                     .as_ref()
@@ -509,6 +517,7 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
                 && dst.runtime.can_copy_history_from(src.runtime.as_ref())
             {
                 dst.runtime.copy_history_from(src.runtime.as_ref());
+                dst.inherit_effects(src);
                 if let (Some(dst_delay), Some(src_delay)) = (&mut dst.delay, &src.delay) {
                     dst_delay.copy_from(src_delay);
                 }
@@ -542,6 +551,9 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
                     .saturating_mul(std::mem::size_of::<NativeInstrumentEvent>()),
             );
         for pad in &self.pads {
+            for fx in &pad.effects {
+                total = total.saturating_add(fx.bytes);
+            }
             total = total
                 .saturating_add(pad.runtime.fixed_storage_bytes())
                 .saturating_add(

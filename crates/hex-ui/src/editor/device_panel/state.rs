@@ -118,6 +118,7 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) drum_sample: Option<drum_panel::sample::Controls>,
     pub(super) drum_voice: Option<drum_panel::voice::CachedVoice>,
     pub(super) drum_picker: Option<(DeviceId, std::num::NonZeroU64)>,
+    pub(super) drum_chain: drum_panel::ChainState,
     pub(super) drum_pad: Option<(DeviceId, std::num::NonZeroU64)>,
     pub(super) operator_pages: HashMap<DeviceId, operator_panel::OperatorPanelState>,
     pub(super) operator_navigation_focus:
@@ -268,6 +269,7 @@ pub(in crate::editor) enum DevicePanelOwner {
 
 impl DevicePanelState {
     pub(in crate::editor) fn select_only(&mut self, device: Option<DeviceId>) {
+        self.drum_chain.selected = None;
         self.cancel_duplicate_selection_update();
         self.selected_device = device;
         self.selected_others.clear();
@@ -467,6 +469,7 @@ impl DevicePanelState {
         order: &[DeviceId],
         modifiers: gpui::Modifiers,
     ) {
+        self.drum_chain.selected = None;
         if !order.contains(&device) {
             return;
         }

@@ -9,6 +9,11 @@ pub(crate) fn contains_locator_review(p: &Project) -> bool {
         .iter()
         .any(|l| l.review().is_some())
 }
+pub(crate) fn contains_drum_pad_effects(project: &Project) -> bool {
+    schema::device_assets::authored_states(project)
+        .any(|s| s.type_id() == hex_lattice_contract::DRUM_RACK_TYPE_ID && s.state_version() >= 5)
+}
+
 pub(crate) fn contains_drum_pad_flags(project: &Project) -> bool {
     schema::device_assets::authored_states(project)
         .any(|s| s.type_id() == hex_lattice_contract::DRUM_RACK_TYPE_ID && s.state_version() >= 4)
@@ -68,6 +73,9 @@ pub(super) fn validate_decoded_schema(
 ) -> Result<(), StorageError> {
     use schema::long_granular::{self, LongWarpSchema};
 
+    if version < DRUM_PAD_EFFECTS_SCHEMA_VERSION && contains_drum_pad_effects(project) {
+        return Err(StorageError::Invalid("drum rack v5 requires schema 157"));
+    }
     if version < SECTION_ALTERNATIVE_SCHEMA_VERSION
         && project
             .scenes()

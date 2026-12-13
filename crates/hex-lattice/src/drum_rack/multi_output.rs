@@ -200,7 +200,7 @@ impl MultiOutputInstrumentRuntime for DrumRackRuntime {
                     .as_ref()
                     .is_none_or(DrumCompensationDelay::is_quiet);
 
-                if zero_event_quiescent && delay_quiet {
+                if zero_event_quiescent && delay_quiet && pad.effects.is_empty() {
                     if self.scratch_dirty_len > 0 {
                         self.pad_scratch[..self.scratch_dirty_len].fill([0.0; 2]);
                         self.scratch_dirty_len = 0;
@@ -239,6 +239,7 @@ impl MultiOutputInstrumentRuntime for DrumRackRuntime {
                     &pad_resources,
                 );
                 pad.event_len = 0;
+                pad.process_effects(scratch, chunk_clock_ref);
                 if let Some(delay) = &mut pad.delay {
                     delay.process(scratch);
                 }

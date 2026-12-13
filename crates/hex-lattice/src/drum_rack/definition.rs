@@ -1,6 +1,7 @@
 //! Drum Rack device definition, preparation, asset slot remapping, and runtime factory.
 
 use super::delay::DrumCompensationDelay;
+use super::effects::PreparedEffect;
 use super::runtime::{DrumRackRuntime, PadRuntime, RoutedPadOccurrence};
 use super::*;
 
@@ -33,6 +34,7 @@ impl DeviceResources for PadDeviceResources<'_> {
 /// child `NativeInstrumentRegistry`.
 pub struct DrumRackDefinition<'a> {
     children: &'a NativeInstrumentRegistry<'a>,
+    effects: Option<crate::NativeDeviceRegistry<'a>>,
 }
 
 impl<'a> DrumRackDefinition<'a> {
@@ -40,7 +42,15 @@ impl<'a> DrumRackDefinition<'a> {
         if children.definition(DRUM_RACK_TYPE_ID).is_some() {
             return Err(DeviceContractError::DuplicateDeviceType);
         }
-        Ok(Self { children })
+        Ok(Self {
+            children,
+            effects: None,
+        })
+    }
+
+    pub fn with_effects(mut self, effects: crate::NativeDeviceRegistry<'a>) -> Self {
+        self.effects = Some(effects);
+        self
     }
 
     /// Prepare a control-side multi-output Drum Rack factory whose pads are
@@ -86,6 +96,19 @@ impl<'a> DrumRackDefinition<'a> {
             .iter()
             .any(|pad| pad.soloed && pad.state.is_some());
         for (pad, slot_map) in spec.pads.iter().zip(bindings.per_pad_maps) {
+            let effects = pad
+                .effects
+                .iter()
+                .filter(|fx| !fx.bypassed)
+                .map(|state| {
+                    PreparedEffect::prepare(
+                        self.effects
+                            .ok_or(DeviceContractError::UnsupportedProcessingClass)?,
+                        state,
+                        context,
+                    )
+                })
+                .collect::<Result<Box<[_]>, _>>()?;
             if pad.muted || (solo && !pad.soloed) {
                 continue;
             }
@@ -135,6 +158,7 @@ impl<'a> DrumRackDefinition<'a> {
                 compensation_delay_frames: 0,
                 asset_slot_map: slot_map,
                 factory,
+                effects,
             });
         }
 
@@ -219,6 +243,11 @@ impl<'a> DrumRackDefinition<'a> {
                 .max_release_tail_frames()
                 .checked_add(u64::from(pad.compensation_delay_frames))
                 .ok_or(DeviceContractError::RuntimeBudgetExceeded)?;
+            let pad_tail = pad
+                .effects
+                .iter()
+                .try_fold(pad_tail, |sum, fx| sum.checked_add(fx.tail))
+                .ok_or(DeviceContractError::RuntimeBudgetExceeded)?;
             max_tail = max_tail.max(pad_tail);
             supports_gain &= pad.factory.supports_occurrence_gain();
             supports_active_ids &= pad.factory.supports_active_occurrence_ids();
@@ -260,6 +289,11 @@ impl<'a> DrumRackDefinition<'a> {
                 .len()
                 .checked_mul(std::mem::size_of::<(DeviceAssetSlot, DeviceAssetSlot)>())
                 .ok_or(DeviceContractError::RuntimeBudgetExceeded)?;
+            for fx in &pad.effects {
+                twin_bytes = twin_bytes
+                    .checked_add(fx.runtime_bytes())
+                    .ok_or(DeviceContractError::RuntimeBudgetExceeded)?;
+            }
             twin_bytes = twin_bytes
                 .checked_add(pad.factory.declared_twin_bytes())
                 .and_then(|sum| sum.checked_add(delay_bytes))
@@ -334,6 +368,12 @@ impl NativeDeviceMetadata for DrumRackDefinition<'_> {
     ) -> Result<NativeDeviceState, DeviceContractError> {
         let mut spec = DrumRackSpec::decode_and_migrate_state(state)?;
         for pad in &mut spec.pads {
+            for effect in &mut pad.effects {
+                effect.state = self
+                    .effects
+                    .ok_or(DeviceContractError::UnsupportedProcessingClass)?
+                    .migrate_state(&effect.state)?;
+            }
             if let Some(child) = &pad.state {
                 pad.state = Some(self.children.migrate_state(child)?);
             }
@@ -415,6 +455,7 @@ struct PreparedPadFactory {
     compensation_delay_frames: u32,
     asset_slot_map: Vec<(DeviceAssetSlot, DeviceAssetSlot)>,
     factory: Box<dyn PreparedMutableInstrumentRuntime>,
+    effects: Box<[PreparedEffect]>,
 }
 
 /// Control-prepared multi-output Drum Rack factory exposing exact non-decorative
@@ -495,6 +536,11 @@ impl PreparedDrumRack {
                 compensation_delay_frames: prepared.compensation_delay_frames,
                 asset_slot_map,
                 runtime: prepared.factory.create_runtime(),
+                effects: prepared
+                    .effects
+                    .iter()
+                    .map(PreparedEffect::create)
+                    .collect(),
                 delay,
                 event_scratch,
                 event_len: 0,
@@ -616,6 +662,10 @@ impl DrumRackRuntime {
                 DeviceAssetSlot,
             )>(
             ))?)?;
+            bytes = bytes.checked_add(size_of_val(pad.effects.as_ref()))?;
+            for fx in &pad.effects {
+                bytes = bytes.checked_add(fx.factory_bytes)?;
+            }
             let child = pad.factory.as_ref();
             bytes = bytes.checked_add(size_of_val(child))?;
             if let Some(bank) = child.as_any().downcast_ref::<super::analytic::Bank>() {

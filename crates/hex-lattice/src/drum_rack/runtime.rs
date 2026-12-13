@@ -33,9 +33,37 @@ pub(super) struct PadRuntime {
     pub(super) compensation_delay_frames: u32,
     pub(super) asset_slot_map: Vec<(DeviceAssetSlot, DeviceAssetSlot)>,
     pub(super) runtime: Box<dyn MutableInstrumentRuntime>,
+    pub(super) effects: Box<[super::effects::Effect]>,
     pub(super) delay: Option<DrumCompensationDelay>,
     pub(super) event_scratch: Vec<NativeInstrumentEvent>,
     pub(super) event_len: usize,
+}
+
+impl PadRuntime {
+    fn effects_match(&self, old: &Self) -> bool {
+        self.effects.len() == old.effects.len()
+            && self
+                .effects
+                .iter()
+                .zip(&old.effects)
+                .all(|(a, b)| a.compatible(b))
+    }
+    fn inherit_effects(&mut self, old: &Self) {
+        if self.effects_match(old) {
+            for (dst, src) in self.effects.iter_mut().zip(&old.effects) {
+                dst.inherit(src);
+            }
+        }
+    }
+    pub(super) fn process_effects(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+    ) {
+        for effect in &mut self.effects {
+            effect.process(frames, clock);
+        }
+    }
 }
 
 /// Real-time Drum Rack runtime implementing both `MutableInstrumentRuntime`
@@ -122,7 +150,7 @@ impl DrumRackRuntime {
         events: &[NativeInstrumentEvent],
     ) -> Result<
         (
-            u16,
+            u128,
             [RoutedPadOccurrence; DRUM_RACK_MAX_ACTIVE_OCCURRENCES],
             usize,
         ),
@@ -131,11 +159,11 @@ impl DrumRackRuntime {
         let mut sim_routed = [RoutedPadOccurrence::EMPTY; DRUM_RACK_MAX_ACTIVE_OCCURRENCES];
         let mut sim_len = self.routed_len;
         sim_routed[..sim_len].copy_from_slice(&self.routed[..sim_len]);
-        let mut touched_mask = 0_u16;
-        let all_pads_mask = if self.pads.len() >= 16 {
-            u16::MAX
+        let mut touched_mask = 0_u128;
+        let all_pads_mask = if self.pads.len() >= u128::BITS as usize {
+            u128::MAX
         } else {
-            (1_u16 << self.pads.len()) - 1
+            (1_u128 << self.pads.len()) - 1
         };
 
         for &event in events {
@@ -165,7 +193,7 @@ impl DrumRackRuntime {
                                     .is_some_and(|other| other.choke_group == Some(group))
                             {
                                 entry.note_off_sent = true;
-                                touched_mask |= 1_u16 << entry_pad;
+                                touched_mask |= 1_u128 << entry_pad;
                             }
                         }
                     }
@@ -176,14 +204,14 @@ impl DrumRackRuntime {
                         occurrence_id,
                         pad_idx_u8,
                     )?;
-                    touched_mask |= 1_u16 << pad_idx;
+                    touched_mask |= 1_u128 << pad_idx;
                 }
                 NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
                     if let Some(slot) = Self::find_routed(&sim_routed, sim_len, occurrence_id) {
                         let entry = &mut sim_routed[slot];
                         if !entry.note_off_sent {
                             entry.note_off_sent = true;
-                            touched_mask |= 1_u16 << usize::from(entry.pad_index);
+                            touched_mask |= 1_u128 << usize::from(entry.pad_index);
                         }
                     }
                 }
@@ -192,7 +220,7 @@ impl DrumRackRuntime {
                 | NativeInstrumentEvent::NoteTimbre { occurrence_id, .. } => {
                     if let Some(slot) = Self::find_routed(&sim_routed, sim_len, occurrence_id.get())
                     {
-                        touched_mask |= 1_u16 << usize::from(sim_routed[slot].pad_index);
+                        touched_mask |= 1_u128 << usize::from(sim_routed[slot].pad_index);
                     }
                 }
                 NativeInstrumentEvent::Expression { .. }
@@ -358,9 +386,9 @@ impl DrumRackRuntime {
         if self.routed_len == 0 {
             return;
         }
-        let mut pad_mask = 0_u16;
+        let mut pad_mask = 0_u128;
         for entry in &self.routed[..self.routed_len] {
-            pad_mask |= 1_u16 << usize::from(entry.pad_index);
+            pad_mask |= 1_u128 << usize::from(entry.pad_index);
         }
         let mut active_buf = [0_u64; DRUM_RACK_MAX_ACTIVE_OCCURRENCES];
         while pad_mask != 0 {

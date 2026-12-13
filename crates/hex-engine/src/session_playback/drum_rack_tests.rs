@@ -250,6 +250,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
             gain: 1.0,
             pads: vec![
                 DrumRackPadSpec {
+                    effects: Vec::new(),
                     soloed: false,
                     color: 0,
                     pad_id: id(1),
@@ -264,6 +265,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
                     state: Some(sampler_pad_state(asset)),
                 },
                 DrumRackPadSpec {
+                    effects: Vec::new(),
                     soloed: false,
                     color: 0,
                     pad_id: id(2),
@@ -419,6 +421,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(1),
@@ -433,6 +436,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
                 state: Some(sampler_pad_state(asset)),
             },
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(2),
@@ -496,6 +500,7 @@ fn live_drum_rack_pad_rename_remap_removal_undo_redo_and_snapshot_roundtrip() {
                 gain: 1.0,
                 pads: vec![
                     DrumRackPadSpec {
+                        effects: Vec::new(),
                         soloed: false,
                         color: 0,
                         pad_id: id(1),
@@ -510,6 +515,7 @@ fn live_drum_rack_pad_rename_remap_removal_undo_redo_and_snapshot_roundtrip() {
                         state: Some(sampler_pad_state(asset)),
                     },
                     DrumRackPadSpec {
+                        effects: Vec::new(),
                         soloed: false,
                         color: 0,
                         pad_id: id(2),
@@ -665,6 +671,7 @@ fn two_pad_multi_output_drum_rack_sampler_main_and_subtractive_aux_oracle_choke_
                 gain: 1.0,
                 pads: vec![
                     DrumRackPadSpec {
+                        effects: Vec::new(),
                         soloed: false,
                         color: 0,
                         pad_id: id(1),
@@ -679,6 +686,7 @@ fn two_pad_multi_output_drum_rack_sampler_main_and_subtractive_aux_oracle_choke_
                         state: Some(sampler_pad_state(asset)),
                     },
                     DrumRackPadSpec {
+                        effects: Vec::new(),
                         soloed: false,
                         color: 0,
                         pad_id: id(2),
@@ -996,4 +1004,23 @@ fn filter_insertion_after_loading_an_empty_sampler_pad_inherits_the_stopped_rack
     let mut next = prepare(&editor);
     next.try_inherit_state_from(&mut previous).unwrap();
     next.render(&mut [[0.; 2]; 128]).unwrap();
+    let rack = editor.project().track(track).unwrap().instrument().unwrap();
+    let filter = crate::default_native_device_state(hex_devices::filter::TYPE_ID).unwrap();
+    let state = hex_devices::drum_rack_drop::insert_effect(rack.state(), id(1), filter, 0).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+                automation: None,
+                device: rack.id(),
+                expected_state: rack.state().clone(),
+                expected_variant: rack.active_variant(),
+                state,
+                expected_next_id: editor.project().next_identity(),
+                reserved_ids: 0,
+            },
+        ))
+        .unwrap();
+    let mut pad_filtered = prepare(&editor);
+    pad_filtered.try_inherit_state_from(&mut next).unwrap();
+    pad_filtered.render(&mut [[0.; 2]; 128]).unwrap();
 }

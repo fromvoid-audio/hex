@@ -610,6 +610,7 @@ fn two_pad_routing_play_note_velocity_same_pitch_overlap_and_unmapped_notes() {
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(1),
@@ -624,6 +625,7 @@ fn two_pad_routing_play_note_velocity_same_pitch_overlap_and_unmapped_notes() {
                 state: Some(synth_state(0.5, 0)),
             },
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(2),
@@ -638,6 +640,7 @@ fn two_pad_routing_play_note_velocity_same_pitch_overlap_and_unmapped_notes() {
                 state: Some(synth_state(1.0, 0)),
             },
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(3),
@@ -652,6 +655,7 @@ fn two_pad_routing_play_note_velocity_same_pitch_overlap_and_unmapped_notes() {
                 state: Some(synth_state(1.0, 0)),
             },
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(4),
@@ -769,6 +773,7 @@ fn choke_group_cuts_other_pad_at_exact_frame_without_orphaned_note_off() {
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(1),
@@ -783,6 +788,7 @@ fn choke_group_cuts_other_pad_at_exact_frame_without_orphaned_note_off() {
                 state: Some(synth_state(0.5, 0)),
             },
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(2),
@@ -797,6 +803,7 @@ fn choke_group_cuts_other_pad_at_exact_frame_without_orphaned_note_off() {
                 state: Some(synth_state(0.25, 0)),
             },
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(3),
@@ -874,6 +881,7 @@ fn two_sample_backed_pads_remap_distinct_assets_and_refuse_missing_asset() {
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(1),
@@ -888,6 +896,7 @@ fn two_sample_backed_pads_remap_distinct_assets_and_refuse_missing_asset() {
                 state: Some(sample_pad_state(1001)),
             },
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(2),
@@ -964,6 +973,7 @@ fn live_pad_rename_remap_and_idle_removal_retarget_without_stuck_notes() {
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(1),
@@ -978,6 +988,7 @@ fn live_pad_rename_remap_and_idle_removal_retarget_without_stuck_notes() {
                 state: Some(synth_state(0.5, 0)),
             },
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(2),
@@ -1080,6 +1091,7 @@ fn pdc_alignment_validation_and_malformed_state_refusals() {
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(1),
@@ -1094,6 +1106,7 @@ fn pdc_alignment_validation_and_malformed_state_refusals() {
                 state: Some(synth_state(0.5, 0)),
             },
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(2),
@@ -1226,6 +1239,7 @@ fn two_pad_multi_output_routing_pdc_choke_isolation_and_stop_quiescence() {
         rack_id: id(50),
         gain: 1.0,
         pads: vec![DrumRackPadSpec {
+            effects: Vec::new(),
             soloed: false,
             color: 0,
             pad_id: id(1),
@@ -1263,6 +1277,7 @@ fn two_pad_multi_output_routing_pdc_choke_isolation_and_stop_quiescence() {
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(1),
@@ -1277,6 +1292,7 @@ fn two_pad_multi_output_routing_pdc_choke_isolation_and_stop_quiescence() {
                 state: Some(synth_state(0.6, 0)),
             },
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(2),
@@ -1291,6 +1307,7 @@ fn two_pad_multi_output_routing_pdc_choke_isolation_and_stop_quiescence() {
                 state: Some(synth_state(0.4, 6)),
             },
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(3),
@@ -1305,6 +1322,7 @@ fn two_pad_multi_output_routing_pdc_choke_isolation_and_stop_quiescence() {
                 state: Some(synth_state(0.9, 0)),
             },
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(4),
@@ -1517,6 +1535,7 @@ fn multi_output_route_removal_failed_stale_publication_history_and_v1_to_v2_migr
         rack_id: id(60),
         gain: 0.8,
         pads: vec![DrumRackPadSpec {
+            effects: Vec::new(),
             soloed: false,
             color: 0,
             pad_id: id(1),
@@ -1574,6 +1593,7 @@ fn multi_output_route_removal_failed_stale_publication_history_and_v1_to_v2_migr
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(1),
@@ -1588,6 +1608,7 @@ fn multi_output_route_removal_failed_stale_publication_history_and_v1_to_v2_migr
                 state: Some(synth_state(0.5, 0)),
             },
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(2),
@@ -1732,6 +1753,7 @@ fn drum_rack_scratch_dirty_len_prevents_stale_tail_leak_and_choke_preflight_over
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(1),
@@ -1746,6 +1768,7 @@ fn drum_rack_scratch_dirty_len_prevents_stale_tail_leak_and_choke_preflight_over
                 state: Some(synth_state(0.5, 0)),
             },
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(2),
@@ -2007,6 +2030,7 @@ fn drum_rack_evicts_released_entries_without_occurrence_ids_and_guards_quiescent
         rack_id: id(88),
         gain: 1.0,
         pads: vec![DrumRackPadSpec {
+            effects: Vec::new(),
             soloed: false,
             color: 0,
             pad_id: id(1),
@@ -2058,6 +2082,7 @@ fn drum_rack_evicts_released_entries_without_occurrence_ids_and_guards_quiescent
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(1),
@@ -2072,6 +2097,7 @@ fn drum_rack_evicts_released_entries_without_occurrence_ids_and_guards_quiescent
                 state: Some(opaque_state(true)),
             },
             DrumRackPadSpec {
+                effects: Vec::new(),
                 soloed: false,
                 color: 0,
                 pad_id: id(2),
@@ -2192,4 +2218,77 @@ fn full_grid_migrates_v2_and_refuses_excess_slots_in_old_states() {
     let forged = NativeDeviceState::new(DRUM_RACK_TYPE_ID, 2, data.payload().to_vec()).unwrap();
     assert!(DrumRackSpec::decode_and_migrate_state(&forged).is_err());
     assert!(DrumRackSpec::empty_grid(id(1), 0, 129).is_err());
+}
+
+#[test]
+fn pad_effects_preserve_v4_flags_and_refuse_lossy_downgrades() {
+    let mut spec = DrumRackSpec::empty_grid(id(1), 36, 2).unwrap();
+    spec.pads[0].state = Some(synth_state(1., 0));
+    spec.pads[0].soloed = true;
+    spec.pads[0].color = 7;
+    let legacy = spec
+        .encode_state_version(DRUM_RACK_STATE_VERSION_V4)
+        .unwrap();
+    assert_eq!(
+        DrumRackSpec::decode_and_migrate_state(&legacy).unwrap(),
+        spec
+    );
+    let filter =
+        NativeDeviceState::new(DeviceTypeId::from_static("hex.filter"), 1, vec![1, 2, 3]).unwrap();
+    let filter = PadEffect {
+        id: NonZeroU8::MIN,
+        bypassed: true,
+        state: filter,
+    };
+    spec.pads[0].effects.push(filter.clone());
+    assert!(
+        spec.encode_state_version(DRUM_RACK_STATE_VERSION_V4)
+            .is_err()
+    );
+    let encoded = spec.encode_state().unwrap();
+    assert_eq!(DrumRackSpec::decode_state(&encoded).unwrap(), spec);
+    spec.pads[0].effects = vec![filter; MAX_PAD_EFFECTS + 1];
+    assert!(spec.encode_state().is_err());
+    spec.set_pad_state(id(1), None).unwrap();
+    assert!(spec.pads[0].effects.is_empty());
+}
+
+#[test]
+fn pad_preflight_and_release_reach_beyond_the_first_sixteen_loaded_chains() {
+    let children = child_registry();
+    let def = DrumRackDefinition::new(&children).unwrap();
+    let mut spec = DrumRackSpec::empty_grid(id(1), 36, 17).unwrap();
+    for pad in &mut spec.pads {
+        pad.state = Some(synth_state(0.5, 0));
+    }
+    let prepared = def
+        .prepare_instrument(
+            &spec.encode_state().unwrap(),
+            &context(&EMPTY_DEVICE_RESOURCES),
+        )
+        .unwrap();
+    let mut runtime = prepared
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap()
+        .create_runtime();
+    let events = [
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 52,
+            velocity: 127,
+        },
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 3,
+            occurrence_id: 1,
+        },
+    ];
+    let mut frames = [[0.; 2]; 8];
+    runtime
+        .preflight_events(&events, frames.len(), &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    runtime.process_block(&events, &mut frames, &EMPTY_DEVICE_RESOURCES);
+    assert_ne!(frames[0], [0.; 2]);
+    assert_eq!(frames[7], [0.; 2]);
 }
