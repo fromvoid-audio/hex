@@ -1,10 +1,12 @@
 //! Arrangement clip, browser-audio, and native-device drag coordination.
 
+mod alignment;
 mod browser_audio;
 mod clip;
 mod drop;
 mod geometry;
 mod hit_test;
+mod landmarks;
 mod logic;
 mod native_device;
 mod payloads;

@@ -245,22 +245,38 @@ impl EditorView {
         if let Ok(mut slots) = self.audio_pub.playback_subviews.slots.try_borrow_mut() {
             slots.clip_editor_start_active = clip_editor_start.is_some();
         }
-        let guide_line = clip_move_guide
-            .and_then(|frame| viewport.fraction(frame))
-            .map(|position| {
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left_0()
-                    .right(px(self.track_header_width()))
-                    .children([vertical_timeline_guide(
+        let aligned = self
+            .interaction
+            .active_clip_drag
+            .as_ref()
+            .filter(|drag| drag.viewport() == viewport && self.drag_start_is_current(drag))
+            .and_then(|drag| drag.alignment_guide(&state.project))
+            .and_then(|frame| viewport.fraction(frame));
+        let position = clip_move_guide.and_then(|frame| viewport.fraction(frame));
+        let guide_line = (position.is_some() || aligned.is_some()).then(|| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .right(px(self.track_header_width()))
+                .children(position.map(|position| {
+                    vertical_timeline_guide(
                         "clip-move-guide-line",
                         position,
                         theme::time_position_marker_color(active_theme),
                         1.0 / window.scale_factor().max(1.0),
-                    )])
-            });
+                    )
+                }))
+                .children(aligned.map(|x| {
+                    vertical_timeline_guide(
+                        "clip-alignment-guide",
+                        x,
+                        theme::color_in(active_theme, theme::PaletteRole::Primary),
+                        1.0,
+                    )
+                }))
+        });
         let ruler_width =
             (self.workspace_body_width(window) - self.track_header_width() - LEADING_BUFFER_WIDTH)
                 .max(0.0);
