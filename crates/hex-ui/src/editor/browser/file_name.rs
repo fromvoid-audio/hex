@@ -1,7 +1,7 @@
 //! Inline names belong to a specific destination or existing browser file.
 //! Only Enter dispatches the captured operation to its worker.
 use super::*;
-use hex_session::service::preset::Owner;
+use crate::editor::device_preset::PresetSave;
 use std::path::Path;
 
 pub(super) struct Draft {
@@ -11,8 +11,14 @@ pub(super) struct Draft {
 }
 
 enum Target {
-    Preset { directory: PathBuf, owner: Owner },
-    Rename { source: PathBuf, generation: u64 },
+    Preset {
+        directory: PathBuf,
+        source: PresetSave,
+    },
+    Rename {
+        source: PathBuf,
+        generation: u64,
+    },
 }
 
 fn file_name(raw: &str, suffix: &str) -> Option<String> {
@@ -29,7 +35,7 @@ fn file_name(raw: &str, suffix: &str) -> Option<String> {
 impl EditorView {
     pub(in crate::editor) fn begin_preset_name(
         &mut self,
-        owner: Owner,
+        source: PresetSave,
         directory: &Path,
         name: &str,
         window: &mut Window,
@@ -61,10 +67,14 @@ impl EditorView {
         self.record_browser_location(cx);
         self.start_file_name(
             name,
-            ".hexpreset",
+            if matches!(source, PresetSave::Chain { .. }) {
+                ".hexchain"
+            } else {
+                ".hexpreset"
+            },
             Target::Preset {
                 directory: directory.to_owned(),
-                owner,
+                source,
             },
             window,
             cx,
@@ -218,7 +228,50 @@ impl EditorView {
             return Err("a file with that name already exists");
         }
         match &draft.target {
-            Target::Preset { owner, .. } => self.choose_device_preset(*owner, path, true, cx),
+            Target::Preset {
+                source: PresetSave::Unit(owner),
+                ..
+            } => self.choose_device_preset(*owner, path, true, cx),
+            Target::Preset {
+                source:
+                    PresetSave::Chain {
+                        owner,
+                        track,
+                        selected,
+                    },
+                ..
+            } => {
+                if owner.project_generation != self.project_generation
+                    || self
+                        .state
+                        .as_ref()
+                        .is_none_or(|s| s.revision != owner.revision)
+                    || self
+                        .device_panel
+                        .chain_selection()
+                        .as_ref()
+                        .is_none_or(|(t, ids)| t != track || ids != selected)
+                {
+                    return Err("device selection changed · reopen the preset menu");
+                }
+                if !crate::editor::device_panel::finalize_controls(self, cx)
+                    || !self.enqueue_device_barrier(
+                        hex_session::service::Request::SaveChainPreset {
+                            project_generation: owner.project_generation,
+                            revision: owner.revision,
+                            track: *track,
+                            selected: selected.clone(),
+                            path,
+                        },
+                    )
+                {
+                    return Err("could not save the selected devices");
+                }
+                self.device_panel.refresh_presets_after_save = true;
+                self.status = "saving device chain".into();
+                self.error = None;
+            }
+
             Target::Rename { source, generation } => {
                 if self.browser.file_transfer_pending || self.browser.collecting_samples {
                     return Err("wait for the current file operation to finish");

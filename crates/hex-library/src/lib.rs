@@ -123,7 +123,7 @@ impl ScanError {
 /// Enumerates one folder without recursing and returns directories, supported
 /// audio files (`.wav`, `.rf64`, `.bw64`, `.aif`, `.aiff`, `.aifc`, `.flac`),
 /// Hex projects (`.hex`), device packages (`.hexdevice`), and device presets
-/// (`.hexpreset` or legacy `.hex-device-preset.json`).
+/// (`.hexchain`, `.hexpreset` or legacy `.hex-device-preset.json`).
 ///
 /// Hidden entries are excluded. Enumeration stops after [`MAX_ENUMERATED_ENTRIES`];
 /// retained entries are sorted case-insensitively with directories first, then
@@ -167,10 +167,11 @@ pub fn scan_directory(directory: impl AsRef<Path>) -> Result<DirectoryListing, S
         {
             EntryKind::DevicePackage
         } else if file_type.is_file()
-            && (extension.is_some_and(|ext| ext.eq_ignore_ascii_case("hexpreset"))
-                || name
-                    .as_encoded_bytes()
-                    .ends_with(b".hex-device-preset.json"))
+            && (extension.is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("hexpreset") || ext.eq_ignore_ascii_case("hexchain")
+            }) || name
+                .as_encoded_bytes()
+                .ends_with(b".hex-device-preset.json"))
         {
             EntryKind::DevicePreset
         } else {
@@ -367,6 +368,7 @@ mod tests {
         fixture.file("notes.json");
         fixture.file("warm.hex-device-preset.json");
         fixture.file("wide.hexpreset");
+        fixture.file("zoo.HEXCHAIN");
         fixture.file("zz.hexdevice");
         fixture.file("My Set.HEX");
         fixture.file(".hidden.wav");
@@ -386,6 +388,7 @@ mod tests {
                 "My Set.HEX",
                 "warm.hex-device-preset.json",
                 "wide.hexpreset",
+                "zoo.HEXCHAIN",
                 "zz.hexdevice",
             ]
         );
@@ -393,7 +396,8 @@ mod tests {
         assert_eq!(listing.entries[2].kind, EntryKind::WaveAudio);
         assert_eq!(listing.entries[5].kind, EntryKind::DevicePreset);
         assert_eq!(listing.entries[6].kind, EntryKind::DevicePreset);
-        assert_eq!(listing.entries[7].kind, EntryKind::DevicePackage);
+        assert_eq!(listing.entries[7].kind, EntryKind::DevicePreset);
+        assert_eq!(listing.entries[8].kind, EntryKind::DevicePackage);
         assert_eq!(listing.entries[3].path, fixture.0.join("mixB.WAV"));
     }
 
