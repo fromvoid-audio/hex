@@ -28,7 +28,7 @@ pub struct PortableDeviceAsset {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PortableDeviceNode {
-    /// Zero-based index in the same unit. Only the root has no parent.
+    /// Zero-based index in the same unit. Each independent root has no parent.
     pub parent: Option<usize>,
     pub state: NativeDeviceState,
     pub comparison: Option<DeviceComparison>,
@@ -38,7 +38,7 @@ pub struct PortableDeviceNode {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PortableDeviceUnit {
-    class: DeviceUnitClass,
+    roots: Box<[DeviceUnitClass]>,
     nodes: Box<[PortableDeviceNode]>,
     assets: Box<[PortableDeviceAsset]>,
 }
@@ -48,6 +48,27 @@ impl PortableDeviceUnit {
     /// Asset keys are one-based indexes into this unit's asset manifest.
     pub fn new(
         class: DeviceUnitClass,
+        nodes: Vec<PortableDeviceNode>,
+        assets: Vec<PortableDeviceAsset>,
+    ) -> Result<Self, Invalid> {
+        Self::from_roots(vec![class], nodes, assets)
+    }
+
+    /// A chain contains at least two independent roots. Native MIDI and
+    /// instrument slots precede ordinary effect roots and occur at most once.
+    pub fn new_chain(
+        roots: Vec<DeviceUnitClass>,
+        nodes: Vec<PortableDeviceNode>,
+        assets: Vec<PortableDeviceAsset>,
+    ) -> Result<Self, Invalid> {
+        if roots.len() < 2 {
+            return Err(Invalid("select at least two independent devices"));
+        }
+        Self::from_roots(roots, nodes, assets)
+    }
+
+    fn from_roots(
+        roots: Vec<DeviceUnitClass>,
         mut nodes: Vec<PortableDeviceNode>,
         assets: Vec<PortableDeviceAsset>,
     ) -> Result<Self, Invalid> {
@@ -58,6 +79,18 @@ impl PortableDeviceUnit {
             return Err(Invalid(
                 "portable device unit inventory is outside its bounds",
             ));
+        }
+        if roots.is_empty()
+            || roots.len() != nodes.iter().filter(|n| n.parent.is_none()).count()
+            || roots.iter().enumerate().any(|(i, class)| match class {
+                DeviceUnitClass::MidiProcessor => i != 0,
+                DeviceUnitClass::Instrument => {
+                    i != 0 && (i != 1 || roots[0] != DeviceUnitClass::MidiProcessor)
+                }
+                DeviceUnitClass::Effect => false,
+            })
+        {
+            return Err(Invalid("invalid portable device root order or count"));
         }
         for (index, asset) in assets.iter().enumerate() {
             if asset.source_rate == 0
@@ -79,13 +112,12 @@ impl PortableDeviceUnit {
         let mut modulator_bytes = 0usize;
         for (index, node) in nodes.iter().enumerate() {
             let slot = match node.parent {
-                None if index == 0 => 0,
+                None => 0,
                 Some(parent) => stack[..depth]
                     .iter()
                     .position(|&candidate| candidate == parent)
                     .map(|level| level + 1)
                     .ok_or(Invalid("portable device parent is outside its subtree"))?,
-                None => return Err(Invalid("portable device unit has more than one root")),
             };
             *stack
                 .get_mut(slot)
@@ -141,14 +173,18 @@ impl PortableDeviceUnit {
             strip_vst3_approvals(node)?;
         }
         Ok(Self {
-            class,
+            roots: roots.into_boxed_slice(),
             nodes: nodes.into_boxed_slice(),
             assets: assets.into_boxed_slice(),
         })
     }
 
     pub fn class(&self) -> DeviceUnitClass {
-        self.class
+        self.roots[0]
+    }
+
+    pub fn roots(&self) -> &[DeviceUnitClass] {
+        &self.roots
     }
 
     pub fn nodes(&self) -> &[PortableDeviceNode] {
@@ -226,60 +262,113 @@ impl Project {
     pub fn capture_portable_device_unit_with_verified_originals<F>(
         &self,
         root: DeviceId,
+        verified_original: F,
+    ) -> Result<PortableDeviceUnit, Invalid>
+    where
+        F: FnMut(AssetId) -> Option<OriginalSourceFacts>,
+    {
+        self.capture_roots(&[root], verified_original)
+    }
+
+    /// Capture selected track devices in signal order with a shared original
+    /// manifest. A selected descendant of a selected ancestor is included once.
+    pub fn capture_portable_chain<F>(
+        &self,
+        track: crate::TrackId,
+        selected: &crate::DeviceSelectionIds,
+        verified_original: F,
+    ) -> Result<PortableDeviceUnit, Invalid>
+    where
+        F: FnMut(AssetId) -> Option<OriginalSourceFacts>,
+    {
+        use crate::TrackDeviceRef;
+        let track = self.track(track).ok_or(Invalid("missing chain track"))?;
+        let roots: Vec<_> = track
+            .ordered_device_chain()
+            .filter_map(|entry| {
+                let device = match entry {
+                    TrackDeviceRef::MidiProcessor(d)
+                    | TrackDeviceRef::Instrument(d)
+                    | TrackDeviceRef::Effect(d) => d,
+                };
+                selected.ids().contains(&device.id()).then_some(device.id())
+            })
+            .collect();
+        if roots.len() != selected.ids().len() {
+            return Err(Invalid("selection does not belong to this track"));
+        }
+        let chain = self.capture_roots(&roots, verified_original)?;
+        if chain.roots().len() < 2 {
+            return Err(Invalid("select at least two independent devices"));
+        }
+        Ok(chain)
+    }
+
+    fn capture_roots<F>(
+        &self,
+        selection: &[DeviceId],
         mut verified_original: F,
     ) -> Result<PortableDeviceUnit, Invalid>
     where
         F: FnMut(AssetId) -> Option<OriginalSourceFacts>,
     {
-        let class = self
-            .device_location(root)
-            .ok_or(Invalid("device no longer exists"))?
-            .class;
+        let mut roots = Vec::new();
         let mut ids = Vec::new();
         let mut nodes = Vec::new();
         let mut assets = Vec::new();
-        for device in self.devices().skip_while(|device| device.id() != root) {
-            let parent = if nodes.is_empty() {
-                None
-            } else {
-                let Some(parent) = device
-                    .parent()
-                    .and_then(|parent| ids.iter().position(|&id| id == parent))
-                else {
-                    break;
-                };
-                Some(parent)
-            };
-            if nodes.len() == MAX_PORTABLE_DEVICE_UNIT_NODES {
-                return Err(Invalid("portable device unit node limit reached"));
+        for &root in selection {
+            if ids.contains(&root) {
+                continue;
             }
-            let state = portable_state(self, &mut assets, device.state(), &mut verified_original)?;
-            let comparison = device
-                .comparison()
-                .map(|comparison| {
-                    portable_state(
-                        self,
-                        &mut assets,
-                        comparison.inactive(),
-                        &mut verified_original,
-                    )
-                    .map(|inactive| DeviceComparison::new(comparison.active(), inactive))
-                })
-                .transpose()?;
-            let modulation = relative_modulation(device.modulation())?;
-            ids.push(device.id());
-            nodes.push(PortableDeviceNode {
-                parent,
-                state,
-                comparison,
-                modulation,
-                bypassed: device.bypassed(),
-            });
+            let class = self
+                .device_location(root)
+                .ok_or(Invalid("device no longer exists"))?
+                .class;
+            roots.push(class);
+            let first = ids.len();
+            for device in self.devices().skip_while(|device| device.id() != root) {
+                let parent = if device.id() == root {
+                    None
+                } else {
+                    let Some(parent) = device.parent().and_then(|parent| {
+                        ids[first..]
+                            .iter()
+                            .position(|&id| id == parent)
+                            .map(|p| p + first)
+                    }) else {
+                        break;
+                    };
+                    Some(parent)
+                };
+                if nodes.len() == MAX_PORTABLE_DEVICE_UNIT_NODES {
+                    return Err(Invalid("portable device unit node limit reached"));
+                }
+                let state =
+                    portable_state(self, &mut assets, device.state(), &mut verified_original)?;
+                let comparison = device
+                    .comparison()
+                    .map(|comparison| {
+                        portable_state(
+                            self,
+                            &mut assets,
+                            comparison.inactive(),
+                            &mut verified_original,
+                        )
+                        .map(|inactive| DeviceComparison::new(comparison.active(), inactive))
+                    })
+                    .transpose()?;
+                let modulation = relative_modulation(device.modulation())?;
+                ids.push(device.id());
+                nodes.push(PortableDeviceNode {
+                    parent,
+                    state,
+                    comparison,
+                    modulation,
+                    bypassed: device.bypassed(),
+                });
+            }
         }
-        if nodes.is_empty() {
-            return Err(Invalid("device no longer exists"));
-        }
-        PortableDeviceUnit::new(class, nodes, assets)
+        PortableDeviceUnit::from_roots(roots, nodes, assets)
     }
 }
 

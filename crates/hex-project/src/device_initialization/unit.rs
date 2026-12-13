@@ -3,6 +3,7 @@
 
 use super::{ReservedUnitOriginal, UnitAssetResolution, apply_root, replacement, state_mut};
 use crate::{AssetId, Command, Created, DeviceComparison, Invalid, PortableDeviceUnit, Project};
+use crate::{DeviceCommand, TrackId};
 use hex_lattice_contract::NativeDeviceState;
 
 mod remap;
@@ -25,6 +26,29 @@ pub(super) struct CompleteUnit {
     resolved_assets: Box<[AssetId]>,
     reserved_originals: Box<[ReservedUnitOriginal]>,
     policy: ReplacementPolicy,
+}
+
+fn append(track: TrackId, class: crate::DeviceUnitClass, state: NativeDeviceState) -> Command {
+    match class {
+        crate::DeviceUnitClass::MidiProcessor => {
+            DeviceCommand::InsertMidiProcessor { track, state }
+        }
+        crate::DeviceUnitClass::Instrument => DeviceCommand::InsertInstrument { track, state },
+        crate::DeviceUnitClass::Effect => DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state,
+        },
+    }
+    .into()
+}
+
+impl PortableDeviceUnit {
+    /// Start an atomic chain initialization on an ordinary track. Pass this
+    /// command through DeviceInitialization together with this same unit.
+    pub fn append_command(&self, track: TrackId) -> Command {
+        append(track, self.class(), self.nodes()[0].state.clone())
+    }
 }
 
 impl CompleteUnit {
@@ -103,6 +127,26 @@ impl CompleteUnit {
             return Err(Invalid("reserved original asset identity is stale"));
         }
 
+        let track = if self.template.roots().len() > 1 {
+            match command.as_device() {
+                Some(
+                    DeviceCommand::InsertMidiProcessor { track, .. }
+                    | DeviceCommand::InsertInstrument { track, .. }
+                    | DeviceCommand::InsertDevice {
+                        track,
+                        before: None,
+                        ..
+                    },
+                ) => Some(*track),
+                _ => {
+                    return Err(Invalid(
+                        "a device chain needs an ordinary track append destination",
+                    ));
+                }
+            }
+        } else {
+            None
+        };
         let nodes = self.template.nodes();
         let root = &nodes[0];
         if let Some(target) = replacement(&command) {
@@ -145,6 +189,7 @@ impl CompleteUnit {
         }
 
         let mut device_ids = Vec::with_capacity(nodes.len());
+        let mut siblings = self.template.roots().iter().skip(1);
         for node in nodes {
             let device = if let Some(parent) = node.parent {
                 let parent = *device_ids
@@ -160,8 +205,14 @@ impl CompleteUnit {
                     return Err(Invalid("portable unit child was not created"));
                 };
                 child
-            } else {
+            } else if device_ids.is_empty() {
                 root_id
+            } else {
+                let track = track.ok_or(Invalid("missing chain destination"))?;
+                let class = *siblings.next().ok_or(Invalid("missing chain class"))?;
+                let state = remap::map_state(&node.state, &destination)?;
+                let (_, id) = apply_root(project, append(track, class, state))?;
+                id
             };
             device_ids.push(device);
             let comparison = remap::map_comparison(node.comparison.as_ref(), &destination)?;

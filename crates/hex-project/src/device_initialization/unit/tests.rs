@@ -764,3 +764,94 @@ fn refuses_invalid_duplicate_wrong_original_and_stale_reserved_unit_originals() 
     );
     assert_eq!(editor.project().snapshot(), after_track);
 }
+
+#[test]
+fn chain_capture_keeps_order_and_nested_state_and_is_atomic() {
+    use crate::{DeviceCommand, DeviceSelectionIds};
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let source = add_track(&mut editor, "source");
+    let target = add_track(&mut editor, "destination");
+    let instrument = run_device(
+        &mut editor,
+        DeviceCommand::InsertInstrument {
+            track: source,
+            state: default_instrument_state().unwrap(),
+        }
+        .into(),
+    );
+    let insert = |n| {
+        Command::from(DeviceCommand::InsertDevice {
+            track: source,
+            before: None,
+            state: effect(n),
+        })
+    };
+    let first = run_device(&mut editor, insert(1));
+    let child = run_device(
+        &mut editor,
+        DeviceCommand::InsertNestedDevice {
+            parent: first,
+            state: effect(2),
+        }
+        .into(),
+    );
+    let skipped = run_device(&mut editor, insert(3));
+    let last = run_device(&mut editor, insert(4));
+    let selected = DeviceSelectionIds::new(&[last, child, instrument, first]).unwrap();
+    assert!(
+        editor
+            .project()
+            .capture_portable_chain(target, &selected, |_| None)
+            .is_err()
+    );
+    let unit = editor
+        .project()
+        .capture_portable_chain(source, &selected, |_| None)
+        .unwrap();
+    assert_eq!(
+        unit.roots(),
+        &[
+            DeviceUnitClass::Instrument,
+            DeviceUnitClass::Effect,
+            DeviceUnitClass::Effect
+        ]
+    );
+    assert_eq!(unit.nodes().len(), 4);
+    assert_eq!(unit.nodes()[2].parent, Some(1));
+    assert!(PortableDeviceUnit::new(unit.class(), unit.nodes().to_vec(), vec![]).is_err());
+    assert!(
+        PortableDeviceUnit::new_chain(
+            vec![
+                DeviceUnitClass::Effect,
+                DeviceUnitClass::Instrument,
+                DeviceUnitClass::Effect
+            ],
+            unit.nodes().to_vec(),
+            vec![]
+        )
+        .is_err()
+    );
+    let mut original = editor.project().snapshot();
+    let install = || init(unit.append_command(target), unit.clone(), &[]);
+    editor.execute(install()).unwrap();
+    let track = editor.project().track(target).unwrap();
+    let devices = track.devices();
+    assert_eq!(devices.len(), 3);
+    assert_eq!(devices[1].parent(), Some(devices[0].id()));
+    assert_eq!(devices[0].state(), &effect(1));
+    assert_eq!(devices[2].state(), &effect(4));
+    assert_ne!(track.instrument().unwrap().id(), instrument);
+    assert!(
+        !devices
+            .iter()
+            .any(|d| [first, child, skipped, last].contains(&d.id()))
+    );
+    let after = editor.project().clone();
+    assert!(editor.execute(install()).is_err());
+    assert_eq!(editor.project(), &after);
+    assert!(editor.undo());
+    original.next_id = after.snapshot().next_id;
+    assert_eq!(editor.project().snapshot(), original);
+    assert!(editor.redo());
+    assert_eq!(editor.project(), &after);
+}
