@@ -437,6 +437,10 @@ use marks to show where a part matters, even across a gap in its clips. the demo
 
 look beside **main** at the bottom of the arranger. each scene header spans a passage across all tracks. the [demo arrangement](#build-a-song-by-rearranging-scenes) shows four passages. the flags above the tracks are locators.
 
+to check a join, stop playback and right-click the first of two touching scene headers. choose **audition transition to next scene**. hex zooms in and repeats up to one second on each side through the browser preview output. edit the seam or clips as usual. the excerpt refreshes after each committed edit. press escape or click **end transition** to restore your previous view. your edits stay in place and the audition leaves the saved loop alone.
+
+transition audition needs fully resident audio, native devices and an output at the project rate. it starts with fresh device history. starting transport or another preview ends the audition.
+
 ## automatic scene 1
 
 in a new project, adding the first arrangement audio or midi clip automatically creates **scene 1** spanning bar 1 through the latest clip end (rounded to full bars). while automatic, scene 1 grows and shrinks as you edit clips and disappears if all clips are removed. renaming or recoloring keeps auto-sizing active; manually resizing, moving, splitting, adding, duplicating, pasting, or deleting scenes locks the lane to manual control.

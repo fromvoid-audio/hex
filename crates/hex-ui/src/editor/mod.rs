@@ -77,6 +77,7 @@ mod track_hierarchy_indent;
 mod track_latency;
 mod track_meters;
 mod track_performance;
+mod transition;
 mod workspace_view;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod workspace_view_ui_test;
@@ -674,6 +675,7 @@ pub(super) struct EditorView {
     pub(in crate::editor) surfaces: surface_views::EditorSurfaces,
     pending_requests: VecDeque<Request>,
     worker_requests_pending: usize,
+    transition: Option<transition::Focus>,
     project_search: Option<project_search::Search>,
     viewport: Option<Viewport>,
     status: String,

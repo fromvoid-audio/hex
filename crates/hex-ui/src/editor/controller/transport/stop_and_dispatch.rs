@@ -240,6 +240,7 @@ impl EditorView {
     }
 
     pub(in super::super) fn stop_transport(&mut self, stop_output: bool) {
+        self.exit_transition();
         self.settings.playback.pending = None;
         self.recording.mode.disarm_normal_record();
         self.audio_pub.paused_republish = None;
