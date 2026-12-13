@@ -59,6 +59,9 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         ClipCommand::SetClipActive { clip, active } => {
             describe!("set_clip_active"; ["clip" => clip.value(), "active" => active]; omitted="")
         }
+        ClipCommand::PromoteTakeRange { lane, target, .. } => {
+            describe!("promote_take_range"; ["lane" => lane.value(), "target" => target.value()]; omitted="start,end")
+        }
         ClipCommand::SetTimeRangeActive { active, .. } => {
             describe!("set_time_range_active"; ["active" => active]; omitted="range")
         }

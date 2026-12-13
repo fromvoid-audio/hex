@@ -151,6 +151,9 @@ pub(super) fn track_command(value: &TrackCommand) -> Description {
         TrackCommand::InsertDefaultTrackWithGain { before_track, gain } => {
             describe!("insert_default_track_with_gain"; ["before_track" => before_track.map(|id| id.value()), "gain" => gain]; omitted="")
         }
+        TrackCommand::AddTakeLane { target } => {
+            describe!("add_take_lane"; ["target" => target.value()]; omitted="")
+        }
         TrackCommand::InsertTrack { name, before_track } => {
             describe!("insert_track"; ["name_redacted_bytes" => name.len(), "before_track" => before_track.map(|id| id.value())]; omitted="")
         }

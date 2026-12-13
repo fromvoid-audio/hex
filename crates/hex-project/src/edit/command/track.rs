@@ -5,6 +5,10 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub enum TrackCommand {
+    /// Insert a muted recording track routed to the destination above which it sits.
+    AddTakeLane {
+        target: TrackId,
+    },
     /// Apply an edit so any track newly created inside or moved into a group
     /// automatically inherits that group's color in the same history step.
     WithAutoGroupColor(Box<Command>),

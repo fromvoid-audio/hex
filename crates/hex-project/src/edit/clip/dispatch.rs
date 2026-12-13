@@ -182,6 +182,12 @@ impl Project {
             ClipCommand::ConvertMidiClipToAudio { clip, path, frames } => {
                 crate::clip_conversion::midi_to_audio(self, clip, path, frames)
             }
+            ClipCommand::PromoteTakeRange {
+                lane,
+                target,
+                start,
+                end,
+            } => crate::time_range::comp::promote(self, lane, target, start, end),
             ClipCommand::SetClipActive { clip, active } => {
                 crate::clip_activation::set(self, clip, active)
             }
