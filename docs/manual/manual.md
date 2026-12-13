@@ -651,6 +651,17 @@ press **`a`** (or click the toolbar **`a`** button) to toggle **arrangement auto
 
 # bouncing, mixing and routing
 
+right-click a track header and choose **why is this track silent?** to check
+the audible position during playback or the playback start when stopped.
+the time in the heading stays fixed while you read. type to filter the
+findings, use the arrows and enter to visit a control or clip, or press
+escape to close. run the check again after making a change.
+
+the check follows the track's main signal path, including downstream
+channels. it can flag solo, monitoring, automation, offline media and
+confirmed session overrides. it does not measure the signal inside
+plug-ins or trace every send. a monitoring hint applies to live input.
+
 ## fluid bounce workflows
 
 with the arrangement timeline focused (and computer midi keyboard off):

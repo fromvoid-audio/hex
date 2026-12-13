@@ -179,9 +179,18 @@ fn clip_right_click_toggles_flavor_without_track_insertion(cx: &mut TestAppConte
         visual.run_until_parked();
         editor.read_with(cx, |view, _| {
             let menu = view.interaction.context_menu.as_ref().expect("clip menu");
+            assert_eq!(
+                menu.items
+                    .iter()
+                    .filter(|item| matches!(item.action, EditorContextAction::Groove(_)))
+                    .map(|item| item.label)
+                    .collect::<Vec<_>>(),
+                ["copy groove"]
+            );
             assert!(menu.items.iter().all(|item| matches!(
                 &item.action,
                 EditorContextAction::ClipFlavor { .. }
+                    | EditorContextAction::Groove(_)
                     | EditorContextAction::ClipAlias(_)
                     | EditorContextAction::AdaptiveGrid { .. }
                     | EditorContextAction::WaveformDecibels { .. }
@@ -2949,4 +2958,46 @@ fn move_group_to_group_disables_self_and_descendants_and_refuses_stale_or_active
             assert_eq!(view.worker_requests_pending, 0);
         });
     }
+}
+
+#[gpui::test]
+fn track_explanation_navigates_to_the_solo_owner_without_editing(cx: &mut TestAppContext) {
+    use super::super::track_reorder_ui_test::{live_tracks, receive};
+    let (mut visual, editor, ids) = live_tracks(cx, 2, false);
+    editor.update(&mut visual, |v, _| {
+        assert!(
+            v.enqueue(Request::Edit(
+                hex_project::TrackCommand::ToggleSolo {
+                    track: ids[1],
+                    exclusive: false
+                }
+                .into()
+            ))
+        )
+    });
+    receive(&mut visual, &editor);
+    let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
+    visual.update(|w, cx| {
+        editor.update(cx, |v, cx| {
+            v.open_track_context_menu(point(px(120.), px(120.)), Some(ids[0]), w, cx);
+            let item = v
+                .interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|i| i.label == "why is this track silent?")
+                .unwrap();
+            v.select_context_item(item.action.clone(), w, cx);
+        })
+    });
+    visual.run_until_parked();
+    visual.simulate_input("solo track 1");
+    visual.simulate_keystrokes("enter");
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.selected_track, Some(ids[1]));
+        assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+        assert_eq!(v.worker_requests_pending, 0);
+    });
 }

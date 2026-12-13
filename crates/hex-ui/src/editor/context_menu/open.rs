@@ -99,6 +99,20 @@ impl EditorView {
         });
         let revision = state.revision;
         let generation = self.project_generation;
+        if let Some(track) = after_track
+            && let Some(menu) = &mut self.interaction.context_menu
+        {
+            menu.items.push(MenuItem {
+                label: "why is this track silent?",
+                swatch: None,
+                checked: false,
+                action: EditorContextAction::ExplainTrack {
+                    track,
+                    generation,
+                    revision,
+                },
+            });
+        }
         let paste_before = if after_track.is_some_and(|id| self.tracks.selection.contains(id)) {
             self.track_paste_anchor()
         } else {

@@ -1,5 +1,6 @@
 //! A temporary index of one immutable project revision. Navigation never
 //! interprets a row number against a newer document or a different query.
+mod explain;
 use super::{
     EditorMode, EditorView, device_automation,
     device_panel::{self, DevicePanelOwner as Owner},
@@ -19,6 +20,8 @@ use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
+    Gain(TrackId),
+    Output(TrackId),
     Channel(Owner),
     Clip(TrackId, ClipId),
     Device(Owner, DeviceId, Option<Parameter>),
@@ -176,6 +179,7 @@ pub(super) struct Search {
     _lifetime: Arc<()>,
     previous: Option<FocusHandle>,
     input: Entity<TextInput>,
+    explanation: Option<explain::Query>,
     _changed: Subscription,
     stamp: (u64, u64),
     project: std::sync::Weak<Project>,
@@ -198,10 +202,19 @@ impl EditorView {
     fn search_current(&self, s: &Search) -> bool {
         self.state.as_ref().is_some_and(|state| {
             s.stamp == (self.project_generation, state.revision)
+                && s.explanation.is_none_or(|q| q.current(self))
                 && std::ptr::eq(s.project.as_ptr(), Arc::as_ptr(&state.project))
         })
     }
     pub(super) fn open_project_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_jumps(None, window, cx);
+    }
+    fn open_jumps(
+        &mut self,
+        explanation: Option<explain::Query>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.has_blocking_overlay()
             || device_panel::source_sampler_edit_active(self)
             || !device_panel::finalize_controls(self, cx)
@@ -222,7 +235,11 @@ impl EditorView {
                     style: theme::control_style(active),
                     action_style: theme::action_style(active),
                     font_family: theme::FONT_FAMILY.into(),
-                    placeholder: theme::text("search project…"),
+                    placeholder: theme::text(if explanation.is_some() {
+                        "filter explanations…"
+                    } else {
+                        "search project…"
+                    }),
                     clear_name: theme::text("clear search"),
                     clear_glyph: theme::text("×"),
                     max_bytes: 256,
@@ -245,14 +262,18 @@ impl EditorView {
             project: Arc::downgrade(&project),
             input,
             previous,
+            explanation,
             _changed: changed,
             index: None,
             matches: vec![],
             selected: 0,
         });
-        let task = cx
-            .background_executor()
-            .spawn(async move { Index::build(&project, alive) });
+        let task = cx.background_executor().spawn(async move {
+            match explanation {
+                Some(query) => query.build(&project),
+                None => Index::build(&project, alive),
+            }
+        });
         cx.spawn(async move |this, cx| {
             let index = task.await;
             let _ = this.update(cx, |v, cx| {
@@ -316,6 +337,22 @@ impl EditorView {
         self.project_search = None;
         self.focus.focus(w);
         match target {
+            Target::Gain(track) => {
+                self.search_channel(Owner::Track(track), w, cx);
+                self.show_gain_lane(track, w, cx);
+            }
+            Target::Output(track) => {
+                self.search_channel(Owner::Track(track), w, cx);
+                self.toggle_track_io_menu(
+                    super::track_io::TrackIoMenu {
+                        track,
+                        kind: super::track_io::TrackIoMenuKind::Output,
+                        generation: self.project_generation,
+                    },
+                    w,
+                    cx,
+                );
+            }
             Target::Channel(owner) => self.search_channel(owner, w, cx),
             Target::Clip(track, id) => {
                 self.search_channel(Owner::Track(track), w, cx);
@@ -382,10 +419,13 @@ impl EditorView {
             .p_3()
             .gap_1()
             .bg(rgb(active.color(PaletteRole::Raised)))
+            .when_some(s.explanation, |panel, q| {
+                panel.child(div().truncate().child(theme::text(q.title(self))))
+            })
             .child(s.input.clone());
         let count = s.matches.len();
         let status = if stale {
-            "project changed · close and reopen search".into()
+            "source changed · close and reopen".into()
         } else if s.index.is_none() {
             "searching…".into()
         } else if count == 0 {
