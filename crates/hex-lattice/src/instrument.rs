@@ -165,6 +165,19 @@ impl PreparedAnalyticNote {
         self.release_frames
     }
 
+    /// Reusing a voice's age and gate requires the same future sample law.
+    /// The caller checks the surrounding device and resource bindings.
+    pub(crate) fn same_sampler(&self, other: &Self) -> bool {
+        self.release_frames == other.release_frames
+            && std::ptr::fn_addr_eq(self.sample_fn, other.sample_fn)
+            && match (self.continuation, other.continuation) {
+                (Some(a), Some(b)) => std::ptr::eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+            && self.payload == other.payload
+    }
+
     pub const fn with_continuation(mut self, provider: &'static AnalyticNoteContinuation) -> Self {
         self.continuation = Some(provider);
         self

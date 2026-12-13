@@ -73,6 +73,21 @@ struct Player {
     len: usize,
 }
 
+impl Player {
+    fn same_bank(&self, other: &Self) -> bool {
+        // Twins share storage. Rebuilding the graph for a downstream effect
+        // prepares fresh banks. Compare every velocity so compatibility stays
+        // independent of which voices happen to be sounding at the cut.
+        Arc::ptr_eq(&self.notes, &other.notes)
+            || (self.notes.len() == other.notes.len()
+                && self
+                    .notes
+                    .iter()
+                    .zip(other.notes.iter())
+                    .all(|(a, b)| a.same_sampler(b)))
+    }
+}
+
 impl MutableInstrumentRuntime for Player {
     fn supports_active_occurrence_ids(&self) -> bool {
         true
@@ -216,11 +231,11 @@ impl MutableInstrumentRuntime for Player {
         other
             .as_any()
             .downcast_ref::<Self>()
-            .is_some_and(|p| Arc::ptr_eq(&self.notes, &p.notes))
+            .is_some_and(|p| self.same_bank(p))
     }
     fn copy_history_from(&mut self, other: &dyn MutableInstrumentRuntime) {
         if let Some(p) = other.as_any().downcast_ref::<Self>()
-            && Arc::ptr_eq(&self.notes, &p.notes)
+            && self.same_bank(p)
         {
             self.len = p.len;
             self.voices[..self.len].copy_from_slice(&p.voices[..p.len]);
