@@ -42,6 +42,7 @@ struct HeaderKey {
     resident_layout: bool,
     show_track_latency: bool,
     send_menu_open: bool,
+    signal_path: bool,
     io_menu_open: Option<super::track_io::TrackIoMenuKind>,
     displayed_gain_bits: Option<u32>,
 }
@@ -319,6 +320,7 @@ impl EditorView {
                 == hex_session::DocumentAudioMode::Resident,
             show_track_latency: self.diagnostics.show_track_latency,
             send_menu_open: self.session_grid.send_menu_track == Some(track_id),
+            signal_path: self.signal_path_contains(hex_project::RoutingOwner::Track(track_id)),
             io_menu_open: self
                 .tracks
                 .io

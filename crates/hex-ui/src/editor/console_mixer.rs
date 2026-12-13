@@ -124,6 +124,8 @@ impl EditorView {
             .child(
                 div()
                     .id("console-main-header")
+                    .relative()
+                    .children(self.signal_path_marker(hex_project::RoutingOwner::Main, cx))
                     .on_drop(super::sampler_load::track_drop_listener(
                         cx,
                         None,

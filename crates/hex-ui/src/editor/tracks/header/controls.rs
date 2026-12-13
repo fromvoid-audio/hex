@@ -92,6 +92,7 @@ impl EditorView {
                 )
             }))
             .id(("track-name", track_id.value()))
+            .children(self.signal_path_marker(hex_project::RoutingOwner::Track(track_id), cx))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {

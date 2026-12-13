@@ -785,7 +785,11 @@ fn io_menu_item(
         );
     }
     if enabled && let Some(command) = command {
+        let candidate = command.clone();
         item = item
+            .on_hover(cx.listener(move |v, hover: &bool, _, cx| {
+                v.hover_route_candidate(&candidate, *hover, cx)
+            }))
             .cursor_pointer()
             .hover(move |style| style.bg(hover_bg))
             .on_click(cx.listener(move |view, _, window, cx| {
