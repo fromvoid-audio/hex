@@ -8,6 +8,7 @@ use std::num::NonZeroU64;
 use theme::PaletteRole as Role;
 
 pub(super) mod grid;
+pub(super) mod organize;
 pub(super) mod voice;
 pub(super) const WIDTH: f32 = 1022.0;
 
@@ -19,8 +20,11 @@ struct Target {
     pad: NonZeroU64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Edit {
+    Rename(String),
+    Transfer(NonZeroU64, bool),
+    Group(u128, rack::PadGroupEdit),
     Load(DeviceTypeId),
     Copy(DeviceId),
     Sample(hex_project::AssetId),
@@ -47,6 +51,9 @@ fn command(
         .ok_or("drum rack no longer exists")?;
     let old = device.state();
     let state = match edit {
+        Edit::Rename(name) => rack::rename_pad(old, target.pad, &name),
+        Edit::Transfer(from, copy) => rack::transfer_pad(old, from, target.pad, copy),
+        Edit::Group(notes, change) => rack::edit_group(old, notes, change),
         Edit::Load(id) => rack::build_pad_instrument_state(old, target.pad, id, Some(name(id))),
         Edit::Copy(source) => {
             let child = project
@@ -123,7 +130,7 @@ impl Target {
 
 fn button(cx: &mut Context<EditorView>, target: Target, label: &str, edit: Edit) -> Stateful<Div> {
     let active = theme::ActiveTheme::get(cx);
-    let id = match edit {
+    let id = match &edit {
         Edit::Copy(source) => format!("drum-{}-copy-{}", target.device.value(), source.value()),
         _ => format!("drum-{}-{label}", target.device.value()),
     };
@@ -138,7 +145,7 @@ fn button(cx: &mut Context<EditorView>, target: Target, label: &str, edit: Edit)
         .child(theme::text(label))
         .on_click(cx.listener(move |view, _, _, cx| {
             cx.stop_propagation();
-            target.apply(view, Ok(edit), cx);
+            target.apply(view, Ok(edit.clone()), cx);
         }))
 }
 
@@ -195,6 +202,12 @@ pub(super) fn render_body(
     let expanded = window.expanded;
     let start = window.start;
     let navigator = grid::navigator(id, window, selected.receive_note, &pads, cx);
+    let velocities = window.velocity;
+    let selected_note = selected.receive_note;
+    let mask = window.selection | (1u128 << selected_note);
+    let solo = pads
+        .iter()
+        .any(|pad| pad.soloed && pad.occupied_type.is_some());
     let Some(visible) = pads.get(start..start + side * side) else {
         return panel;
     };
@@ -214,9 +227,9 @@ pub(super) fn render_body(
             };
             let pitch = pad.receive_note;
             let occupied = pad.occupied_type.is_some();
-            let audible = occupied && !pad.muted && !device.bypassed();
+            let audible = occupied && !pad.muted && (!solo || pad.soloed) && !device.bypassed();
             let selector = format!("drum-pad-{}-{pitch}", id.value());
-            let velocity = window.velocity[usize::from(pitch)];
+            let velocity = velocities[usize::from(pitch)];
             let tile =
                 hex_widgets::action_surface(theme::device_segment_style(active, velocity != 0))
                     .when(!occupied && selected.pad_id != pad.pad_id, |tile| {
@@ -233,7 +246,7 @@ pub(super) fn render_body(
                     .flex_col()
                     .justify_center()
                     .px(px(if expanded { 2.0 } else { 5.0 }))
-                    .when(selected.pad_id == pad.pad_id, |tile| {
+                    .when(mask & (1u128 << pitch) != 0, |tile| {
                         tile.child(hex_widgets::device_target_outline(
                             active.color(Role::Primary),
                         ))
@@ -250,9 +263,21 @@ pub(super) fn render_body(
                             } else {
                                 Role::SecondaryText
                             }))
+                            .when_some(
+                                pad.color.checked_sub(1).and_then(|i| {
+                                    hex_project::ElementColor::TRACK_CHOICES.get(usize::from(i))
+                                }),
+                                |row, c| {
+                                    row.child(hex_widgets::device_identity_marker(
+                                        theme::element_colors(active, *c).accent,
+                                    ))
+                                },
+                            )
                             .child(theme::text(note_name(pitch)))
                             .child(theme::text(if pad.muted {
                                 if expanded { "m" } else { "mute" }
+                            } else if pad.soloed {
+                                "s"
                             } else if occupied {
                                 "▶"
                             } else {
@@ -276,10 +301,23 @@ pub(super) fn render_body(
                             "empty".into()
                         })))
                     })
-                    .on_click(cx.listener(move |view, _, _, cx| {
+                    .when(!expanded && pad.has_sample_asset, |tile| {
+                        tile.children(organize::waveform(view, pad))
+                    })
+                    .on_click(cx.listener(move |view, e: &gpui::ClickEvent, _, cx| {
                         cx.stop_propagation();
+                        let multi = e.modifiers().shift && occupied;
+                        view.device_panel.drum_name = None;
+                        view.device_panel
+                            .drum_grids
+                            .entry(id)
+                            .or_default()
+                            .selection = if multi { mask | (1u128 << pitch) } else { 0 };
                         view.device_panel.drum_pad = Some((id, slot.pad));
-                        if audible && let Some(track) = track {
+                        if !multi
+                            && audible
+                            && let Some(track) = track
+                        {
                             view.audition_drum_pad(track, id, pitch);
                         }
                         cx.notify();
@@ -339,7 +377,7 @@ pub(super) fn render_body(
                             slot.apply(view, edit, cx);
                         }),
                     );
-            line = line.child(tile);
+            line = line.child(organize::transfer(tile, slot, pad, cx));
         }
         grid = grid.child(line);
     }
@@ -422,6 +460,7 @@ pub(super) fn render_body(
         }
     }
     if selected.occupied_type.is_some() {
+        inspector = inspector.child(organize::controls(view, target, selected, mask, cx));
         let note = selected.play_note;
         inspector = inspector.child(
             div()
@@ -450,7 +489,7 @@ pub(super) fn render_body(
                     cx,
                     target,
                     if selected.muted { "unmute" } else { "mute" },
-                    Edit::Playback(note, !selected.muted),
+                    Edit::Group(mask, rack::PadGroupEdit::Mute(!selected.muted)),
                 ))
                 .child(button(cx, target, "clear", Edit::Clear)),
         );
@@ -608,6 +647,10 @@ mod tests {
         });
         let replaced = click(&mut visual, format!("drum-{id}-subtractive"));
         assert_eq!(replaced[15].name, "subtractive");
+        let soloed = click(&mut visual, format!("drum-{id}-solo"));
+        assert!(soloed[15].soloed);
+        let coloured = click(&mut visual, format!("drum-{id}-colour"));
+        assert_eq!(coloured[15].color, 1);
         let muted = click(&mut visual, format!("drum-{id}-mute"));
         assert!(muted[15].muted);
         let cleared = click(&mut visual, format!("drum-{id}-clear"));

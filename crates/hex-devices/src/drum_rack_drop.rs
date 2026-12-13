@@ -39,6 +39,9 @@ pub struct DrumRackPadSummary {
     pub receive_note: u8,
     pub play_note: u8,
     pub muted: bool,
+    pub soloed: bool,
+    pub color: u8,
+    pub sample_key: Option<u64>,
     pub occupied_type: Option<DeviceTypeId>,
     pub has_sample_asset: bool,
 }
@@ -147,6 +150,8 @@ pub fn replace_pad(
         && let Some(pad) = spec.pads.iter_mut().find(|p| p.pad_id == pad_id)
     {
         pad.muted = false;
+        pad.soloed = false;
+        pad.color = 0;
     }
     spec.set_pad_state(pad_id, child)
         .map_err(|_| DrumRackDropError("invalid drum rack pad or instrument"))?;
@@ -155,6 +160,107 @@ pub fn replace_pad(
             .map_err(|_| DrumRackDropError("invalid drum rack pad name"))?;
     }
     encode_edit(&spec, rack_state)
+}
+
+/// Keep the receiving key and slot identity fixed. Moving onto another
+/// populated pad swaps the complete sound, so nothing is silently lost.
+pub fn transfer_pad(
+    state: &NativeDeviceState,
+    source: NonZeroU64,
+    destination: NonZeroU64,
+    copy: bool,
+) -> Result<NativeDeviceState, DrumRackDropError> {
+    let mut spec = editable_rack(state)?;
+    if spec.pad_by_id(destination).is_none() {
+        fill_grid(&mut spec)?;
+    }
+    let locate = |id| {
+        spec.pads
+            .iter()
+            .position(|p| p.pad_id == id)
+            .ok_or(DrumRackDropError("missing drum pad"))
+    };
+    let from = locate(source)?;
+    let to = locate(destination)?;
+    if from == to || spec.pads[from].state.is_none() {
+        return Err(DrumRackDropError("choose a different, loaded source pad"));
+    }
+    let source_pad = spec.pads[from].clone();
+    let dest = spec.pads[to].clone();
+    if copy && dest.state.is_some() {
+        return Err(DrumRackDropError(
+            "copy to an empty pad or drag without option to swap",
+        ));
+    }
+    spec.pads[to] = hex_lattice::drum_rack::DrumRackPadSpec {
+        pad_id: dest.pad_id,
+        device_id: dest.device_id,
+        receive_note: dest.receive_note,
+        ..source_pad.clone()
+    };
+    if !copy {
+        spec.pads[from] = hex_lattice::drum_rack::DrumRackPadSpec {
+            pad_id: source_pad.pad_id,
+            device_id: source_pad.device_id,
+            receive_note: source_pad.receive_note,
+            name: if dest.state.is_none() {
+                format!("pad {}", from + 1)
+            } else {
+                dest.name
+            },
+            ..dest
+        };
+    }
+    encode_edit(&spec, state)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum PadGroupEdit {
+    Mute(bool),
+    Solo(bool),
+    Color(u8),
+}
+
+/// Apply a selection in one validated history command.
+pub fn edit_group(
+    state: &NativeDeviceState,
+    notes: u128,
+    edit: PadGroupEdit,
+) -> Result<NativeDeviceState, DrumRackDropError> {
+    let mut spec = editable_rack(state)?;
+    let mut changed = false;
+    for pad in &mut spec.pads {
+        if notes & (1u128 << pad.receive_note) == 0 || pad.state.is_none() {
+            continue;
+        }
+        match edit {
+            PadGroupEdit::Mute(value) => pad.muted = value,
+            PadGroupEdit::Solo(value) => pad.soloed = value,
+            PadGroupEdit::Color(value) => pad.color = value,
+        }
+        changed = true;
+    }
+    if !changed {
+        return Err(DrumRackDropError("select a loaded drum pad"));
+    }
+    encode_edit(&spec, state)
+}
+
+pub fn rename_pad(
+    state: &NativeDeviceState,
+    id: NonZeroU64,
+    name: &str,
+) -> Result<NativeDeviceState, DrumRackDropError> {
+    let mut spec = editable_rack(state)?;
+    if name.chars().any(char::is_control)
+        || name.trim().is_empty()
+        || name.len() > hex_lattice::drum_rack::DRUM_RACK_MAX_PAD_NAME_BYTES
+    {
+        return Err(DrumRackDropError("enter a pad name of 1–48 bytes"));
+    }
+    spec.rename_pad(id, name.trim())
+        .map_err(|_| DrumRackDropError("invalid pad name"))?;
+    encode_edit(&spec, state)
 }
 
 /// A single, atomic edit to an existing pad. The outer rack retains asset custody.
@@ -289,6 +395,13 @@ fn summaries(spec: &DrumRackSpec) -> Vec<DrumRackPadSummary> {
             receive_note: pad.receive_note,
             play_note: pad.play_note,
             muted: pad.muted,
+            soloed: pad.soloed,
+            color: pad.color,
+            sample_key: pad
+                .state
+                .as_ref()
+                .and_then(|s| s.asset_references().first())
+                .map(|r| r.asset.value()),
             occupied_type: pad.state.as_ref().map(NativeDeviceState::type_id),
             has_sample_asset: pad
                 .state
@@ -422,6 +535,42 @@ mod tests {
         ] {
             assert!(edit_pad(&edited, id, invalid).is_err());
         }
+    }
+
+    #[test]
+    fn move_swap_copy_and_edit_group_preserve_slots_assets_and_history_source() {
+        let id = NonZeroU64::MIN;
+        let kit = default_drum_rack_with_empty_pads(id, 36, 3).unwrap();
+        let kit = build_pad_sampler_state(&kit, id, 23, 800, Some("kick")).unwrap();
+        let pads = pad_summaries(&kit).unwrap();
+        let second = pads[1].pad_id;
+        let third = pads[2].pad_id;
+        let copied = transfer_pad(&kit, id, second, true).unwrap();
+        assert!(transfer_pad(&copied, id, second, true).is_err());
+        let named = rename_pad(&copied, second, "layer").unwrap();
+        let moved = transfer_pad(&named, second, third, false).unwrap();
+        let swapped = transfer_pad(&moved, id, third, false).unwrap();
+        let mask = (1u128 << 36) | (1u128 << 38);
+        let mut next = swapped;
+        for edit in [
+            PadGroupEdit::Color(3),
+            PadGroupEdit::Mute(true),
+            PadGroupEdit::Solo(true),
+        ] {
+            next = edit_group(&next, mask, edit).unwrap();
+        }
+        let result = pad_summaries(&next).unwrap();
+        assert_eq!(result[0].name, "layer");
+        assert_eq!(result[2].name, "kick");
+        assert_eq!(pads[1], result[1]);
+        for i in [0, 2] {
+            assert_eq!(result[i].pad_id, pads[i].pad_id);
+            assert_eq!(result[i].sample_key, Some(23));
+            assert_eq!(result[i].color, 3);
+            assert!(result[i].muted && result[i].soloed);
+        }
+        assert_eq!(pad_summaries(&kit).unwrap(), pads);
+        assert!(edit_group(&next, mask, PadGroupEdit::Color(9)).is_err());
     }
 
     #[test]

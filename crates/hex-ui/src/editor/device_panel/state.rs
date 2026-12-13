@@ -113,6 +113,7 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) instrument_catalog:
         Option<Result<Vec<hex_engine::NativeDeviceCatalogEntry>, String>>,
     pub(in crate::editor) pending_values: HashMap<ParameterKey, ParameterValue>,
+    pub(super) drum_name: Option<drum_panel::organize::Name>,
     pub(super) drum_grids: HashMap<DeviceId, drum_panel::grid::Grid>,
     pub(super) drum_voice: Option<drum_panel::voice::CachedVoice>,
     pub(super) drum_sources: Option<DeviceId>,

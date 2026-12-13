@@ -106,6 +106,8 @@ fn two_pad_sampler_and_subtractive_drum_rack_allocates_nothing_on_callback() {
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(1),
                 device_id: id(101),
                 name: "kick-sampler".into(),
@@ -118,6 +120,8 @@ fn two_pad_sampler_and_subtractive_drum_rack_allocates_nothing_on_callback() {
                 state: Some(sampler_state),
             },
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(2),
                 device_id: id(102),
                 name: "snare-synth".into(),
@@ -399,6 +403,8 @@ fn two_pad_multi_output_drum_rack_sampler_and_subtractive_allocates_nothing_on_c
         gain: 1.0,
         pads: vec![
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(1),
                 device_id: id(401),
                 name: "kick-main".into(),
@@ -411,6 +417,8 @@ fn two_pad_multi_output_drum_rack_sampler_and_subtractive_allocates_nothing_on_c
                 state: Some(sampler_state),
             },
             DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id: id(2),
                 device_id: id(402),
                 name: "snare-aux".into(),

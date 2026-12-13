@@ -1,4 +1,4 @@
-//! Drum Rack specification validation, binary state codec (v1/v2/v3), and asset aggregation.
+//! Drum Rack specification validation, binary state codec (v1/v2/v3/v4), and asset aggregation.
 
 use super::*;
 
@@ -22,6 +22,8 @@ impl DrumRackSpec {
             let device_id =
                 NonZeroU64::new(100 + (idx as u64) + 1).ok_or(DeviceContractError::InvalidId)?;
             pads.push(DrumRackPadSpec {
+                soloed: false,
+                color: 0,
                 pad_id,
                 device_id,
                 name: format!("pad {}", idx + 1),
@@ -57,7 +59,7 @@ impl DrumRackSpec {
             if pad.name.trim().is_empty() || pad.name.len() > DRUM_RACK_MAX_PAD_NAME_BYTES {
                 return Err(DeviceContractError::InvalidParameterValue);
             }
-            if pad.receive_note > 127 || pad.play_note > 127 {
+            if pad.color > 8 || pad.receive_note > 127 || pad.play_note > 127 {
                 return Err(DeviceContractError::InvalidParameterValue);
             }
             if let Some(group) = pad.choke_group
@@ -232,7 +234,7 @@ impl DrumRackSpec {
         })
     }
 
-    /// Encode this validated Drum Rack into a current v3 `NativeDeviceState`,
+    /// Encode this validated Drum Rack into a current v4 `NativeDeviceState`,
     /// aggregating child asset references onto the outer state envelope.
     pub fn encode_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
         self.encode_state_version(DRUM_RACK_STATE_VERSION)
@@ -251,9 +253,12 @@ impl DrumRackSpec {
         self.encode_state_version(DRUM_RACK_STATE_VERSION_V1)
     }
 
-    fn encode_state_version(&self, version: u32) -> Result<NativeDeviceState, DeviceContractError> {
+    pub(super) fn encode_state_version(
+        &self,
+        version: u32,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
         self.validate()?;
-        if version < DRUM_RACK_STATE_VERSION && self.pads.len() > 16 {
+        if version < DRUM_RACK_STATE_VERSION_V3 && self.pads.len() > 16 {
             return Err(DeviceContractError::RuntimeBudgetExceeded);
         }
         let bindings = self.compute_asset_bindings()?;
@@ -278,6 +283,11 @@ impl DrumRackSpec {
             bytes.push(pad.choke_group.map_or(0, NonZeroU8::get));
             bytes.extend_from_slice(&pad.gain.to_le_bytes());
             bytes.push(u8::from(pad.muted));
+            if version >= DRUM_RACK_STATE_VERSION {
+                bytes.push(pad.color | (u8::from(pad.soloed) << 4));
+            } else if pad.color != 0 || pad.soloed {
+                return Err(DeviceContractError::UnsupportedStateVersion);
+            }
             if version >= DRUM_RACK_STATE_VERSION_V2 {
                 bytes.extend_from_slice(&pad.output_port.get().to_le_bytes());
             }
@@ -320,12 +330,12 @@ impl DrumRackSpec {
         state.with_asset_references(bindings.outer_refs)
     }
 
-    /// Strictly decode and validate a current v3 Drum Rack `NativeDeviceState`.
+    /// Strictly decode and validate a current v4 Drum Rack `NativeDeviceState`.
     pub fn decode_state(state: &NativeDeviceState) -> Result<Self, DeviceContractError> {
         Self::decode_state_raw(state, false)
     }
 
-    /// Decode and migrate a supported v1, v2 or v3 Drum Rack `NativeDeviceState`
+    /// Decode and migrate a supported v1, v2, v3 or v4 Drum Rack `NativeDeviceState`
     /// into the current canonical `DrumRackSpec`.
     pub fn decode_and_migrate_state(
         state: &NativeDeviceState,
@@ -345,7 +355,9 @@ impl DrumRackSpec {
             || (allow_legacy
                 && matches!(
                     version,
-                    DRUM_RACK_STATE_VERSION_V1 | DRUM_RACK_STATE_VERSION_V2
+                    DRUM_RACK_STATE_VERSION_V1
+                        | DRUM_RACK_STATE_VERSION_V2
+                        | DRUM_RACK_STATE_VERSION_V3
                 ));
         if !valid_version {
             return Err(DeviceContractError::UnsupportedStateVersion);
@@ -360,7 +372,9 @@ impl DrumRackSpec {
             NonZeroU64::new(read_u64(bytes, &mut cursor)?).ok_or(DeviceContractError::InvalidId)?;
         let gain = f32::from_le_bytes(read_array::<4>(bytes, &mut cursor)?);
         let pad_count = usize::from(read_u8(bytes, &mut cursor)?);
-        if pad_count > DRUM_RACK_MAX_PADS || (version < DRUM_RACK_STATE_VERSION && pad_count > 16) {
+        if pad_count > DRUM_RACK_MAX_PADS
+            || (version < DRUM_RACK_STATE_VERSION_V3 && pad_count > 16)
+        {
             return Err(DeviceContractError::RuntimeBudgetExceeded);
         }
 
@@ -388,6 +402,14 @@ impl DrumRackSpec {
                 1 => true,
                 _ => return Err(DeviceContractError::MalformedState),
             };
+            let flags = if version >= DRUM_RACK_STATE_VERSION {
+                read_u8(bytes, &mut cursor)?
+            } else {
+                0
+            };
+            if flags & !0x1f != 0 {
+                return Err(DeviceContractError::MalformedState);
+            }
             let output_port = if version >= DRUM_RACK_STATE_VERSION_V2 {
                 let raw_port = read_u32(bytes, &mut cursor)?;
                 let nz = std::num::NonZeroU32::new(raw_port)
@@ -432,6 +454,8 @@ impl DrumRackSpec {
             };
 
             pads.push(DrumRackPadSpec {
+                soloed: flags & 16 != 0,
+                color: flags & 15,
                 pad_id,
                 device_id,
                 name,

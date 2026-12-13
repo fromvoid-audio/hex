@@ -81,8 +81,12 @@ impl<'a> DrumRackDefinition<'a> {
         let mut prepared_pads: Vec<PreparedPadFactory> = Vec::new();
         let mut pad_latencies: Vec<u32> = Vec::new();
 
+        let solo = spec
+            .pads
+            .iter()
+            .any(|pad| pad.soloed && pad.state.is_some());
         for (pad, slot_map) in spec.pads.iter().zip(bindings.per_pad_maps) {
-            if pad.muted {
+            if pad.muted || (solo && !pad.soloed) {
                 continue;
             }
             let Some(child_state) = &pad.state else {

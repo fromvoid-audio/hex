@@ -517,6 +517,8 @@ fn main() {
     // Build 16-pad Drum Rack: pad 0 has 64-frame latency so pads 1..15 have 64-frame compensation delays.
     let pads: Vec<DrumRackPadSpec> = (0..16_u8)
         .map(|i| DrumRackPadSpec {
+            soloed: false,
+            color: 0,
             pad_id: NonZeroU64::new(u64::from(i) + 1).expect("pad id"),
             device_id: NonZeroU64::new(u64::from(i) + 100).expect("device id"),
             name: format!("pad {i}"),
