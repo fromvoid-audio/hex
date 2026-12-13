@@ -89,6 +89,61 @@ impl Callback {
         self.active.is_none() && self.incoming.is_empty()
     }
 
+    pub(crate) fn requires_sync(&self) -> bool {
+        self.active.as_ref().is_some_and(|p| p.sync_beats.is_some())
+    }
+
+    /// Map directly from Q32.32 beats each frame. No accumulated rounding
+    /// across tempo edits, transport seeks or source and arrangement wraps.
+    pub(crate) fn mix_synced(
+        &mut self,
+        output: &mut [Frame],
+        playing: bool,
+        beats: impl Iterator<Item = Option<u64>>,
+    ) {
+        let Some(p) = self.active.as_mut() else {
+            return;
+        };
+        let Some(length) = p.sync_beats else { return };
+        let frames = p.audio.frames();
+        if p.generation != self.generation.load(Acquire) || p.position >= frames.len() {
+            return;
+        }
+        if !playing {
+            p.position = frames.len();
+            self.finished.store(p.generation, Release);
+            return;
+        }
+        let period = u64::from(length.get()) << 32;
+        let gain = f32::from_bits(self.target_gain.load(Acquire));
+        let mut played = false;
+        for (target, beat) in output.iter_mut().zip(beats) {
+            let Some(beat) = beat else { continue };
+            let phase = u128::from(beat % period) * frames.len() as u128;
+            let index = (phase / u128::from(period)) as usize;
+            let fraction = (phase % u128::from(period)) as f32 / period as f32;
+            let (Some(a), Some(b)) = (frames.get(index), frames.get((index + 1) % frames.len()))
+            else {
+                continue;
+            };
+            let delta = gain - self.gain;
+            self.gain = if delta.abs() <= self.gain_step {
+                gain
+            } else {
+                self.gain + self.gain_step.copysign(delta)
+            };
+            for ((out, left), right) in target.iter_mut().zip(a).zip(b) {
+                *out += (left * (1.0 - fraction) + right * fraction) * self.gain;
+            }
+            p.position = index;
+            played = true;
+        }
+        if played {
+            self.position.store(p.position as u64, Release);
+            self.started.store(p.generation, Release);
+        }
+    }
+
     /// Preview is added after the project's master stage. It never moves
     /// project transport and is not captured by project-node spectrum taps.
     pub(crate) fn mix(&mut self, output: &mut [Frame]) {
@@ -97,7 +152,7 @@ impl Callback {
         let Some(preview) = self.active.as_ref() else {
             return;
         };
-        if preview.generation != self.generation.load(Acquire) {
+        if preview.sync_beats.is_some() || preview.generation != self.generation.load(Acquire) {
             return;
         }
         if preview.window.is_none() {

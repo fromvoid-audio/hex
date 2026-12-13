@@ -822,3 +822,45 @@ fn gate_track_and_return_initial_and_edited_callback_render_allocate_nothing() {
     callback.begin_block();
     control.reclaim();
 }
+
+#[test]
+fn synced_preview_tracks_seek_and_wrap_without_callback_allocation() {
+    let (mut control, mut callback) = channel(8_000).unwrap();
+    control.publish(metronome_graph()).unwrap();
+    callback.begin_block();
+    let token = control.sample_preview.request().unwrap();
+    let audio = hex_engine::Audio::new(8_000, vec![[0.0; 2], [0.5; 2]]).unwrap();
+    control
+        .sample_preview
+        .publish_synced(token, audio, 2.try_into().unwrap())
+        .unwrap();
+    control.command(PlaybackCommand::Seek(4_048)).unwrap();
+    control.command(PlaybackCommand::Play).unwrap();
+    let mut output = [[0.0; 2]; 4];
+    let mut run = || {
+        callback.begin_block();
+        callback.render(&mut output).unwrap();
+    };
+    #[cfg(feature = "allocation-probe")]
+    {
+        let a = allocation_counter::measure(&mut run);
+        assert_eq!(
+            (
+                a.count_total,
+                a.bytes_total,
+                a.count_current,
+                a.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+    }
+    #[cfg(not(feature = "allocation-probe"))]
+    run();
+    for (sample, expected) in output.iter().zip([0.494, 0.493875, 0.0, 0.000125]) {
+        assert!((sample[0] - expected).abs() < 0.000001, "{output:?}");
+    }
+    control.sample_preview.cancel();
+    callback.begin_block();
+    callback.render(&mut output).unwrap();
+    assert_eq!(output, [[0.0; 2]; 4]);
+}

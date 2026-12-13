@@ -30,6 +30,7 @@ struct Preview {
     audio: Audio,
     position: usize,
     repeat: bool,
+    sync_beats: Option<std::num::NonZeroU32>,
     window: Option<Window>,
 }
 

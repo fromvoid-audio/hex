@@ -105,6 +105,49 @@ impl AudibleClock {
         self.blocks.get(index).copied()
     }
 
+    /// Walk the retained history once in output order, including loop wraps
+    /// and split blocks. Missing latency pre-roll stays silent.
+    pub(super) fn output_frames(
+        &self,
+        end: u64,
+        frames: usize,
+        latency: u32,
+    ) -> impl Iterator<Item = Option<u64>> + '_ {
+        let first = end
+            .saturating_sub(frames as u64)
+            .saturating_sub(u64::from(latency));
+        let mut remaining = 0;
+        while remaining < self.len {
+            remaining += 1;
+            let index = (self.next + self.blocks.len() - remaining) % self.blocks.len();
+            if self
+                .blocks
+                .get(index)
+                .is_some_and(|block| block.performance <= first)
+            {
+                break;
+            }
+        }
+        (0..frames).map(move |offset| {
+            let at = end
+                .checked_sub((frames - offset) as u64)?
+                .checked_sub(u64::from(latency))?;
+            while remaining != 0 {
+                let index = (self.next + self.blocks.len() - remaining) % self.blocks.len();
+                let block = self.blocks.get(index)?;
+                if at < block.performance_end()? {
+                    return Some(content_frame(
+                        block.position,
+                        at.checked_sub(block.performance)?,
+                        block.region,
+                    ));
+                }
+                remaining -= 1;
+            }
+            None
+        })
+    }
+
     /// Audible Arrangement frame for the current scheduled `position` and
     /// `performance` frame, `latency` output frames behind.
     pub(super) fn audible(&self, position: u64, performance: u64, latency: u32) -> u64 {
@@ -147,6 +190,22 @@ fn content_frame(start: u64, offset: u64, region: Option<LoopFrames>) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn synced_preview_history_keeps_latency_gaps_and_split_loop_runs() {
+        let mut clock = AudibleClock::new();
+        clock.push(9, 100, 3, Some((4, 10)));
+        clock.push(20, 103, 3, None);
+        assert_eq!(
+            clock.output_frames(106, 6, 2).collect::<Vec<_>>(),
+            [None, None, Some(9), Some(4), Some(5), Some(20)]
+        );
+        clock.push(42, 500, 2, None);
+        assert_eq!(
+            clock.output_frames(502, 2, 1).collect::<Vec<_>>(),
+            [None, Some(42)]
+        );
+    }
 
     /// Drive a scheduled cursor through `frames` in blocks, wrapping at the
     /// loop end like the content clock, and return the audible value after
