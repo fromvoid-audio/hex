@@ -279,6 +279,48 @@ mod tests {
     }
 
     #[test]
+    fn document_saves_omit_removed_tracks_media_but_undo_restores_it() {
+        let root = crate::test_temp::TempDir::new("unused-template-media");
+        let template = path_in_app_support(root.path());
+        let service = Service::with_default_template(48_000, 16, 1024, template.clone()).unwrap();
+        next_event(&service);
+        let run = |request| {
+            let event = run_request(&service, request);
+            assert!(event.error.is_none(), "{:?}", event.error);
+            event
+        };
+        let source = root.path().join("removed.wav");
+        let wav = crate::service::service_tests::wav_mono(&[8192; 64]);
+        fs::write(&source, &wav).unwrap();
+        let imported = run(Request::Import(source.clone()));
+        let track = imported.state.project.tracks()[0].id();
+        let song = root.path().join("song.hex");
+        run(Request::SaveNew(song.clone()));
+        assert_eq!(hex_storage::load(&song).unwrap().assets().count(), 1);
+        let removed = run(Request::Edit(Command::from(TrackCommand::RemoveTrack(
+            track,
+        ))));
+        let saved = run(Request::SaveDefaultTemplate);
+        assert_eq!(saved.state.project, removed.state.project);
+        assert!(saved.state.can_undo);
+        assert_eq!(hex_storage::load(&template).unwrap().assets().count(), 0);
+        run(Request::SaveCurrent);
+        assert_eq!(hex_storage::load(&song).unwrap().assets().count(), 0);
+        let copy = run(Request::SaveProjectAs {
+            path: root.path().join("copy.hex"),
+            extension_added: false,
+        });
+        let path = copy.state.document_path.as_ref().unwrap();
+        assert_eq!(hex_storage::load(path).unwrap().assets().count(), 0);
+        run(Request::Undo);
+        run(Request::SaveCurrent);
+        let restored = hex_storage::load(path).unwrap();
+        assert_eq!(restored.track(track).unwrap().clips().len(), 1);
+        assert_eq!(restored.assets().count(), 1);
+        assert_eq!(fs::read(source).unwrap(), wav);
+    }
+
+    #[test]
     fn save_new_startup_overwrite_and_reset_default_template_roundtrip() {
         let root = crate::test_temp::TempDir::new("hex-default-template");
         let template_path = path_in_app_support(root.path());

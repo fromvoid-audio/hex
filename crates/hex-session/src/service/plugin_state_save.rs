@@ -147,10 +147,13 @@ pub(super) fn project_for_save_with_capture(
     if !captures.is_empty() && cancellation.is_cancelled() {
         return Err("project save cancelled".into());
     }
-    if captures.is_empty() {
+    // Only explicit document saves discard orphaned catalog entries. The
+    // session, Undo/Redo and crash recovery retain their exact snapshots.
+    if captures.is_empty() && project.assets().next().is_none() {
         return Ok(project);
     }
-    project_with_captures(Arc::unwrap_or_clone(project), captures).map(Arc::new)
+    let image = project_with_captures(Arc::unwrap_or_clone(project), captures)?;
+    Ok(Arc::new(image.without_unused_assets()))
 }
 
 /// Snapshot current hosted state into an isolated export projection without

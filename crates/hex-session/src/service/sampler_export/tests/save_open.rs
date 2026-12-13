@@ -152,7 +152,11 @@ fn save_new_current_new_open_reconstructs_original_content_state_tuning_and_actu
             assert_eq!(result.state.revision, baseline.state.revision);
         }
         let persisted = hex_storage::load(&saved).unwrap();
-        assert!(persisted.assets().all(|a| a.original_source().is_some()));
+        assert_eq!(baseline.state.project.assets().count(), 2);
+        assert_eq!(persisted.assets().count(), 1);
+        let retained = persisted.assets().next().unwrap();
+        assert_eq!(retained.path(), files.source);
+        assert!(retained.original_source().is_some());
         service
             .submit(Request::NewWithAudioMode {
                 mode: DocumentAudioMode::Resident,
@@ -198,9 +202,8 @@ fn save_new_current_new_open_reconstructs_original_content_state_tuning_and_actu
             export_pcm(&service, files.output.with_file_name("reopened.wav")),
             before_pcm
         );
-        // Both referenced and unassigned originals were actually reconstructed,
-        // not merely left as metadata claims. Save can project their catalogs
-        // without rereading the now absent source files or creating an edit.
+        // The referenced original was reconstructed. Re-saving needs neither
+        // source file and must not create an edit.
         service.submit(Request::SaveCurrent).unwrap();
         let saved_again = event(&service);
         assert!(saved_again.error.is_none(), "{:?}", saved_again.error);
@@ -250,6 +253,29 @@ fn failed_original_open_preserves_document_history_media_and_existing_sound() {
         let saved_bytes = fs::read(&saved).unwrap();
         let original = fs::read(&files.source).unwrap();
         let mut open_path = saved.clone();
+        if matches!(case, "unassigned-missing" | "cap-before-decode") {
+            // Previous saves included unassigned originals. Recreate that inventory
+            // independently of today's save filter so open must still validate it.
+            // Both mono fixtures have identical bytes and therefore source facts.
+            let mut snapshot = before.state.project.snapshot();
+            let saved_project = hex_storage::load(&saved).unwrap();
+            let facts = saved_project
+                .assets()
+                .next()
+                .unwrap()
+                .original_source()
+                .unwrap();
+            assert_eq!(snapshot.assets.len(), 2);
+            for asset in &mut snapshot.assets {
+                asset.original_source = Some(facts);
+            }
+            open_path = saved.with_file_name("with-unassigned.hex");
+            hex_storage::save_new(
+                &open_path,
+                &hex_project::Project::from_snapshot(snapshot).unwrap(),
+            )
+            .unwrap();
+        }
         match case {
             "changed" => {
                 let mut changed = original.clone();
