@@ -147,6 +147,15 @@ impl EditorView {
         {
             self.timeline_nav.locators.name = None;
         }
+        if self
+            .timeline_nav
+            .locators
+            .review
+            .as_ref()
+            .is_some_and(|d| !d.current(self))
+        {
+            self.timeline_nav.locators.review = None;
+        }
     }
 
     pub(super) fn locator_state(&self) -> Option<&Arc<ViewState>> {
@@ -441,7 +450,8 @@ impl EditorView {
 
     pub(super) fn locator_controls_available(&self) -> bool {
         self.timeline_nav.locators.pending.is_none()
-            && self.timeline_nav.locators.name.is_none()
+            && !self.timeline_nav.locators.naming()
+            && self.timeline_nav.locators.promotion.is_none()
             && !self.has_blocking_overlay()
     }
 

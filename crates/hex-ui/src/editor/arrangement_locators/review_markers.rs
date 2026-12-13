@@ -224,7 +224,7 @@ impl EditorView {
             let tooltip_text = if remove_mode {
                 "click to remove bookmark"
             } else {
-                "click to jump · hold l + click to remove"
+                "click to jump · right-click to save a note · hold l + click to remove"
             };
             div()
                 .id((edge, frame))
@@ -257,6 +257,17 @@ impl EditorView {
                     })
                     .into()
                 })
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |v, _, w, cx| {
+                        if generation == v.project_generation
+                            && v.timeline_nav.locators.review_frames.contains(&frame)
+                        {
+                            v.begin_review(frame, w, cx);
+                        }
+                        cx.stop_propagation();
+                    }),
+                )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |view, _, _, cx| {

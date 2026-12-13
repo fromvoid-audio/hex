@@ -2064,3 +2064,119 @@ fn review_markers_follow_the_play_point_jump_on_click_and_remove_on_hold_l_click
     drop(visual);
     fixture.finish(cx);
 }
+
+#[gpui::test]
+fn promote_review_on_empty_strip_resolve_and_undo(cx: &mut TestAppContext) {
+    cx.update(super::super::bind_editor_keys);
+    let mut fixture = super::super::worker_ui_fixture::open(
+        cx,
+        vec![Command::from(hex_project::TrackCommand::AddTrack {
+            name: "audio".into(),
+        })],
+    );
+    let editor = &fixture.editor;
+    let mut settle = |visual: &mut VisualTestContext| {
+        let deadline = crate::test_wait::hang_deadline();
+        loop {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            let done = editor.update(visual, |v, cx| {
+                if v.tick(cx) {
+                    cx.notify();
+                }
+                assert!(v.error.is_none(), "{:?}", v.error);
+                !v.edit_pending() && !v.audio_publication_pending()
+            });
+            visual.run_until_parked();
+            if done && fixture.backend.ordinary_publication_idle_on_control() == Some(true) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    };
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    visual.update(|w, cx| {
+        editor.update(cx, |v, cx| {
+            w.focus(&v.focus);
+            v.viewport = Some(Viewport {
+                start: 0,
+                length: 96000,
+            });
+            v.place_locator_play_start(24000);
+            cx.notify();
+        })
+    });
+    visual.run_until_parked();
+    super::review_markers::test_tap_review_marker_key(&mut visual);
+    let handle = visual
+        .debug_bounds("review-marker-top-24000")
+        .unwrap()
+        .center();
+    let right = |visual: &mut VisualTestContext, point| {
+        visual.simulate_mouse_down(point, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(point, MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("review-toggle").is_some());
+    };
+    right(&mut visual, handle);
+    visual.simulate_keystrokes("n o escape");
+    editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.locators.review_frames.contains(&24000));
+        assert!(
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .arrangement_locators()
+                .is_empty()
+        );
+    });
+    right(&mut visual, handle);
+    visual.simulate_keystrokes("k i c k enter");
+    settle(&mut visual);
+    let id = editor.read_with(&visual, |v, _| {
+        assert!(v.timeline_nav.locators.review_frames.is_empty());
+        let l = &v.state.as_ref().unwrap().project.arrangement_locators()[0];
+        assert_eq!(l.frame(), 24000);
+        assert_eq!(l.review().unwrap().text, "kick");
+        assert!(!l.review().unwrap().resolved);
+        l.id()
+    });
+    let label = bounds(&mut visual, "locator-name", id).center();
+    right(&mut visual, label);
+    let toggle = visual.debug_bounds("review-toggle").unwrap().center();
+    visual.simulate_mouse_down(toggle, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(toggle, MouseButton::Left, Modifiers::default());
+    visual.simulate_keystrokes("enter");
+    settle(&mut visual);
+    editor.update(&mut visual, |v, _| {
+        assert!(
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .arrangement_locator(id)
+                .unwrap()
+                .review()
+                .unwrap()
+                .resolved
+        );
+        assert!(v.enqueue(Request::Undo));
+    });
+    settle(&mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert!(
+            !v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .arrangement_locator(id)
+                .unwrap()
+                .review()
+                .unwrap()
+                .resolved
+        )
+    });
+    drop(visual);
+    fixture.finish(cx);
+}

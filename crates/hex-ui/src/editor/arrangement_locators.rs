@@ -92,6 +92,8 @@ pub(super) struct Locators {
     adds: Vec<PendingAdd>,
     committed: Option<Arc<ViewState>>,
     name: Option<NameEdit>,
+    review: Option<reviews::Draft>,
+    promotion: Option<reviews::Promotion>,
 }
 
 impl Locators {
@@ -108,6 +110,8 @@ impl Locators {
             adds: Vec::new(),
             committed: None,
             name: None,
+            review: None,
+            promotion: None,
         }
     }
 
@@ -130,7 +134,7 @@ impl Locators {
     }
 
     pub(super) fn naming(&self) -> bool {
-        self.name.is_some()
+        self.name.is_some() || self.review.is_some()
     }
 
     fn visible(&self, viewport: Viewport) -> &[ArrangementLocatorAppearance] {
@@ -161,24 +165,28 @@ impl Locators {
         let Request::Edit(command) = request else {
             return false;
         };
-        self.pending.as_ref().is_some_and(|pending| {
-            pending.receipt.is_queued()
-                && matches!(
-                    command.as_section(),
-                    Some(hex_project::SectionCommand::MoveArrangementLocator { locator, frame })
-                        if *locator == pending.id && *frame == pending.frame
-                )
-        })
+        self.promotion.as_ref().is_some_and(|p| p.matches(command))
+            || self.pending.as_ref().is_some_and(|pending| {
+                pending.receipt.is_queued()
+                    && matches!(
+                        command.as_section(),
+                        Some(hex_project::SectionCommand::MoveArrangementLocator { locator, frame })
+                            if *locator == pending.id && *frame == pending.frame
+                    )
+            })
     }
 
     pub(super) fn submitted(&mut self, pending_requests: usize) {
+        if let Some(p) = &mut self.promotion {
+            p.receipt.submitted(pending_requests);
+        }
         if let Some(pending) = &mut self.pending {
             pending.receipt.submitted(pending_requests);
         }
     }
 
     pub(super) fn refuse(&mut self) -> bool {
-        self.pending.take().is_some()
+        self.pending.take().is_some() | self.promotion.take().is_some()
     }
 
     pub(super) fn queued_add_frame(&self, request: &Request) -> Option<u64> {
@@ -218,6 +226,7 @@ impl Locators {
     }
 
     pub(super) fn observe(&mut self, generation: u64, event: &Event) {
+        self.observe_promotion(generation, event);
         if self.pending.as_mut().is_some_and(|pending| {
             pending.receipt.observe(
                 generation,
@@ -249,6 +258,7 @@ impl Locators {
             self.selected = None;
             self.drag = None;
             self.name = None;
+            self.review = None;
             self.cache = None;
         }
     }
@@ -261,6 +271,7 @@ fn position(frame: u64, viewport: Viewport) -> f32 {
 mod actions;
 mod render;
 mod review_markers;
+mod reviews;
 
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;

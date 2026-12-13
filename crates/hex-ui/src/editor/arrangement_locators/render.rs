@@ -106,6 +106,9 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.timeline_nav.locators.review.is_some() {
+            return self.commit_review(cx);
+        }
         let Some(edit) = &self.timeline_nav.locators.name else {
             return true;
         };
@@ -128,6 +131,15 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.timeline_nav.locators.review.is_some() {
+            if commit && !self.commit_review(cx) {
+                return true;
+            }
+            self.timeline_nav.locators.review = None;
+            self.timeline_nav.locators.focus.focus(window);
+            cx.notify();
+            return true;
+        }
         if self.timeline_nav.locators.name.is_none() {
             return false;
         }
@@ -312,6 +324,9 @@ impl EditorView {
         width: f32,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        if let Some(strip) = self.review_strip(cx) {
+            return Some(strip);
+        }
         let active_theme = theme::ActiveTheme::get(cx);
         if state.project.arrangement_locators().is_empty()
             && self.timeline_nav.locators.adds.is_empty()
@@ -497,6 +512,7 @@ impl EditorView {
                     .name
                     .as_ref()
                     .filter(|edit| edit.source.id == row.id && edit.source.current(self));
+                let locators=state.project.arrangement_locators();let note=locators.binary_search_by_key(&original,|l|l.frame()).ok().and_then(|i|locators[i].review());
                 let label = if let Some(edit) = name_edit {
                     let input_width = width.min(140.0);
                     let input_left = ((1.0 - x) * width - input_width).min(12.0);
@@ -514,7 +530,10 @@ impl EditorView {
                         .max_w(px(available))
                         .truncate()
                         .cursor(self.time_selection_pointer_cursor(gpui::CursorStyle::Arrow))
-                        .child(theme::text(&row.name))
+                        .child(match note{
+                             None=>theme::text(&row.name),
+                             Some(r)=>theme::text(format!("{} {} · {}",if r.resolved{"[x]"}else{"[ ]"},r.text,row.name)),
+                        })
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |view, event: &MouseDownEvent, window, cx| {
@@ -543,6 +562,10 @@ impl EditorView {
                     .items_center()
                     .text_size(px(10.0))
                     .text_color(rgb(self.locator_color(row, frame, active_theme)))
+                    .on_mouse_down(MouseButton::Right,cx.listener(move|v,_,w,cx|{
+                        if source.current(v){v.begin_review(original,w,cx);}
+                        cx.stop_propagation();
+                    }))
                     .child(
                         div()
                             .id(("locator-play", id))
@@ -571,7 +594,7 @@ impl EditorView {
                                         && !view.persistence.opening_project
                                         && !view.persistence.close_prompt_open
                                         && view.timeline_nav.locators.pending.is_none()
-                                        && view.timeline_nav.locators.name.is_none()
+                                        && !view.timeline_nav.locators.naming() && view.timeline_nav.locators.promotion.is_none()
                                     {
                                         view.clear_timeline_cursor_hover(None);
                                         view.timeline_nav.locators.selected =
