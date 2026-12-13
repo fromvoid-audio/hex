@@ -102,10 +102,18 @@ pub(super) fn begin(
     };
     let parameter_at =
         |parameter| hex_engine::sampler_parameter_value_on_control(parameter, device.state()).ok();
-    let (Some(start), Some(end)) = (
-        parameter_at(SamplerParameter::StartFrame),
-        parameter_at(SamplerParameter::EndFrame),
-    ) else {
+    // Keep coincident trim and loop edges independently reachable.
+    let (left, right) = if position.y >= bounds.bottom() - px(LOOP_LANE)
+        && parameter_at(SamplerParameter::LoopEnabled).is_some()
+    {
+        (
+            SamplerParameter::LoopStartFrame,
+            SamplerParameter::LoopEndFrame,
+        )
+    } else {
+        (SamplerParameter::StartFrame, SamplerParameter::EndFrame)
+    };
+    let (Some(start), Some(end)) = (parameter_at(left), parameter_at(right)) else {
         return false;
     };
     let Some(span) = hex_widgets::RegionSpan::from_frames(start, end, source.frames) else {
@@ -122,8 +130,8 @@ pub(super) fn begin(
         return false;
     };
     let (parameter, value, original_fraction) = match edge {
-        hex_widgets::RegionEdge::Start => (SamplerParameter::StartFrame, start, span.start()),
-        hex_widgets::RegionEdge::End => (SamplerParameter::EndFrame, end, span.end()),
+        hex_widgets::RegionEdge::Start => (left, start, span.start()),
+        hex_widgets::RegionEdge::End => (right, end, span.end()),
     };
     let Some(draft) = hex_widgets::RegionDragDraft::begin(
         (),

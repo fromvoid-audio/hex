@@ -78,19 +78,6 @@ pub(in crate::editor) fn render_instrument(
                 )),
         )
     } else if is_sampler {
-        let name = view
-            .state
-            .as_ref()
-            .and_then(|s| {
-                let reference = device.state().asset_references().first()?;
-                s.project
-                    .assets()
-                    .find(|a| a.id().value() == reference.asset.value())?
-                    .path()
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-            })
-            .unwrap_or_else(|| "missing sample identity".into());
         let readiness = if view.sampler_parameter_pending() {
             "preparing sampler edit · waiting for audio"
         } else if view.first_sampler_current() {
@@ -98,12 +85,6 @@ pub(in crate::editor) fn render_instrument(
         } else {
             "audio not ready · offline export supported"
         };
-        let gain = view.sampler_parameter_control(
-            hex_session::service::SamplerParameterOwner::Track(track),
-            device,
-            hex_engine::SamplerParameter::Gain,
-            cx,
-        );
         let modulation_view = device_view.as_ref().ok().filter(|_| {
             view.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
                 && device.state().asset_references().len() == 1
@@ -121,102 +102,14 @@ pub(in crate::editor) fn render_instrument(
                     .find(|row| row.descriptor.id == hex_devices::sampler::catalog::GAIN)
             })
             .and_then(|target| modulators::target_overlay(view, cx, device_id, target));
-        let gain = div()
-            .relative()
-            .children([gain])
-            .children(gain_overlay)
-            .into_any_element();
-        let pitch = view.sampler_parameter_control(
-            hex_session::service::SamplerParameterOwner::Track(track),
-            device,
-            hex_engine::SamplerParameter::Transpose,
-            cx,
-        );
-        let start = view.sampler_parameter_control(
-            hex_session::service::SamplerParameterOwner::Track(track),
-            device,
-            hex_engine::SamplerParameter::StartFrame,
-            cx,
-        );
-        let end = view.sampler_parameter_control(
-            hex_session::service::SamplerParameterOwner::Track(track),
-            device,
-            hex_engine::SamplerParameter::EndFrame,
-            cx,
-        );
-        let mut fields = vec![gain, pitch, start, end];
-        let loop_error = match hex_engine::sampler_parameter_value_on_control(
-            hex_engine::SamplerParameter::LoopEnabled,
-            device.state(),
-        ) {
-            Ok(_) => {
-                for parameter in [
-                    hex_engine::SamplerParameter::LoopEnabled,
-                    hex_engine::SamplerParameter::LoopStartFrame,
-                    hex_engine::SamplerParameter::LoopEndFrame,
-                    hex_engine::SamplerParameter::LoopCrossfadeMs,
-                ] {
-                    fields.push(view.sampler_parameter_control(
-                        hex_session::service::SamplerParameterOwner::Track(track),
-                        device,
-                        parameter,
-                        cx,
-                    ));
-                }
-                None
-            }
-            Err(error) => Some(error.to_string()),
-        };
-        for parameter in [
-            hex_engine::SamplerParameter::AttackMs,
-            hex_engine::SamplerParameter::DecayMs,
-            hex_engine::SamplerParameter::SustainPercent,
-            hex_engine::SamplerParameter::ReleaseMs,
-        ] {
-            fields.push(view.sampler_parameter_control(
-                hex_session::service::SamplerParameterOwner::Track(track),
-                device,
-                parameter,
-                cx,
-            ));
-        }
-        let controls = div()
-            .grid()
-            // One dense row: twelve classic controls at the sampler's inline
-            // value width (see `SAMPLER_INLINE_VALUE_WIDTH`) fit the 1024 px
-            // device body, keeping the waveform overview's full height.
-            .grid_cols(if loop_error.is_none() { 12 } else { 8 })
-            .gap(px(2.0))
-            .w_full()
-            .flex_shrink_0()
-            .debug_selector(|| "sampler-controls".into())
-            .children(fields);
-        let details = div()
-            .w_full()
-            .flex_shrink_0()
-            .text_size(px(9.0))
-            .line_height(px(12.0))
-            .overflow_hidden()
-            .child(theme::text(format!(
-                "{readiness} · * release inactive in trigger mode{}",
-                loop_error.map_or_else(String::new, |error| format!(" · {error}"))
-            )));
-        let overview = sampler_overview::render(
+        let body = crate::device_composition::body(active_theme).child(super::sampler::panel(
             view,
             hex_session::service::SamplerParameterOwner::Track(track),
             device,
-            &name,
+            gain_overlay,
+            readiness,
             cx,
-        );
-        let body = crate::device_composition::body(active_theme)
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .p(px(4.0))
-            .text_xs()
-            .child(overview)
-            .child(controls)
-            .child(details);
+        ));
         let macros = modulation_view
             .and_then(|metadata| modulators::macro_panel(view, cx, device, metadata, false));
         let modulation = modulation_view

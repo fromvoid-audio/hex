@@ -739,9 +739,12 @@ open the device panel `+` picker to choose an instrument. use presets and a/b co
 
 ## sampler
 
-single-sample polyphonic/classic sampler with a custom interactive waveform overview and draggable start/end/loop boundary handles:
+drop a browser sample on the sampler. turn **gain** or **pitch** to adjust the level and transpose by up to 48 semitones in either direction. the lower strip shows gain in db and the playback ratio at the root note.
 
-- controls for gain, pan, transpose (`±48` semitones), fine detune, sample start/end, loop enable/start/end/crossfade (classic mode), and adsr amplitude envelope.
+- drag the edges of the waveform to trim the sample. for precise placement, click the waveform and use the start or end button beside the cursor time. the frame fields use the original sample rate.
+- in classic mode, click **loop** to switch looping on or off. drag the handles on the lower strip of the waveform to move the loop edges independently of trim. press escape during a drag to cancel it.
+- increase **crossfade** to blend the loop seam. the shading and fade time show how much fits within both the loop and the audio before it in playback order. move the loop start inward if there is no pre-roll.
+- adjust **attack**, **decay**, **sustain** and **release** below the amp graph. the graph compresses long stages to keep short ones visible. trigger mode ignores release.
 - supports automation, user presets, and device-local modulators in loaded resident state.
 - *limitation*: replacing the currently loaded sample via the instrument panel currently requires classic mode.
 

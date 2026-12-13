@@ -347,3 +347,12 @@ fn sampler_cursor_source_replacement_undo_and_stale_click(cx: &mut TestAppContex
     visual.run_until_parked();
     assert!(visual.debug_bounds("sampler-source-cursor").is_some());
 }
+
+#[test]
+fn sampler_fade_uses_whole_frames_and_playback_order_pre_roll() {
+    assert_eq!(seam_range(10.0..100., 20.0..70., 40., false), 60.0..70.);
+    assert_eq!(seam_range(10.0..100., 20.0..70., 40., true), 20.0..50.);
+    assert_eq!(seam_range(0.0..100., 40.0..45., 30., false), 40.0..45.);
+    assert_eq!(seam_range(0.0..100., 40.0..45., 1.5, true), 40.0..42.);
+    assert_eq!(seam_range(0.0..100., 0.0..90., 50., false), 90.0..90.);
+}

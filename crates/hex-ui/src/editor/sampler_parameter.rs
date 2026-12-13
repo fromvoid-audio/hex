@@ -12,11 +12,8 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-/// Inline value width of each sampler control. Twelve classic-mode controls
-/// (including the loop crossfade) plus 2 px gaps must fit one row of the
-/// 1024 px device body: 12 * 80 + 11 * 2 = 982 px.
 mod control;
-const SAMPLER_INLINE_VALUE_WIDTH: f32 = 80.0;
+pub(super) const SAMPLER_INLINE_VALUE_WIDTH: f32 = 80.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Target {
@@ -87,7 +84,7 @@ impl PendingTarget {
 #[derive(Default)]
 pub(super) struct State {
     serial: u64,
-    // The closed parameter enum bounds this map to eleven entries.
+    // The closed parameter enum bounds this map to twelve entries.
     controls: BTreeMap<SamplerParameter, Control>,
     pending: Option<Pending>,
     // Retired controls from this panel cycle only; drained at every render.
@@ -182,11 +179,7 @@ impl EditorView {
         device: hex_project::DeviceId,
         parameter: SamplerParameter,
     ) -> Option<Target> {
-        if !matches!(
-            parameter,
-            SamplerParameter::StartFrame | SamplerParameter::EndFrame
-        ) || self.edit_pending()
-        {
+        if !parameter.is_source_frame() || self.edit_pending() {
             self.error =
                 Some("sampler boundary is unavailable while another edit is pending".into());
             return None;

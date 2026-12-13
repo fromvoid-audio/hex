@@ -46,39 +46,6 @@ pub(in crate::editor) fn render_source(
                 .child(theme::text("empty sampler · drop a browser sample here"))
         } else {
             let owner = hex_session::service::SamplerParameterOwner::Source(source);
-            let mut fields = [
-                hex_engine::SamplerParameter::Gain,
-                hex_engine::SamplerParameter::Transpose,
-                hex_engine::SamplerParameter::StartFrame,
-                hex_engine::SamplerParameter::EndFrame,
-            ]
-            .into_iter()
-            .map(|parameter| view.sampler_parameter_control(owner, device, parameter, cx))
-            .collect::<Vec<_>>();
-            let loop_available = hex_engine::sampler_parameter_value_on_control(
-                hex_engine::SamplerParameter::LoopEnabled,
-                device.state(),
-            )
-            .is_ok();
-            if loop_available {
-                for parameter in [
-                    hex_engine::SamplerParameter::LoopEnabled,
-                    hex_engine::SamplerParameter::LoopStartFrame,
-                    hex_engine::SamplerParameter::LoopEndFrame,
-                    hex_engine::SamplerParameter::LoopCrossfadeMs,
-                ] {
-                    fields.push(view.sampler_parameter_control(owner, device, parameter, cx));
-                }
-            }
-            for parameter in [
-                hex_engine::SamplerParameter::AttackMs,
-                hex_engine::SamplerParameter::DecayMs,
-                hex_engine::SamplerParameter::SustainPercent,
-                hex_engine::SamplerParameter::ReleaseMs,
-            ] {
-                fields.push(view.sampler_parameter_control(owner, device, parameter, cx));
-            }
-            let overview = sampler_overview::render(view, owner, device, "sampler", cx);
             div()
                 .id("source-sampler-scroll")
                 .debug_selector(|| "source-sampler-scroll".into())
@@ -92,19 +59,14 @@ pub(in crate::editor) fn render_source(
                         .w(px(crate::device_composition::SAMPLER_FRAME_WIDTH))
                         .h(px(DEVICE_PANEL_HEIGHT - DEVICE_PANEL_HEADER_HEIGHT))
                         .flex_shrink_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.0))
-                        .p(px(4.0))
-                        .child(overview)
-                        .child(theme::text("drop a browser sample here to replace"))
-                        .child(
-                            div()
-                                .grid()
-                                .grid_cols(if loop_available { 12 } else { 8 })
-                                .gap(px(2.0))
-                                .children(fields),
-                        ),
+                        .child(super::sampler::panel(
+                            view,
+                            owner,
+                            device,
+                            None,
+                            "drop a browser sample here to replace",
+                            cx,
+                        )),
                 )
         }
     } else if metadata.type_id.as_str() == Ok("hex.rack.drum") {

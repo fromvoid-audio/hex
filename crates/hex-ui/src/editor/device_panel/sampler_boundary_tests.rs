@@ -380,24 +380,154 @@ fn sampler_boundary_end_handle_keeps_grab_offset_and_submits_original_end_frame(
     assert!(visual.debug_bounds("sampler-source-end").is_some());
 }
 
-#[gpui::test]
-fn sampler_boundary_rejects_a_cursor_edit_conflicting_with_the_authored_loop(
-    cx: &mut TestAppContext,
-) {
+fn classic(cx: &mut TestAppContext) -> (VisualTestContext, Entity<EditorView>) {
     let (handle, editor, track, device) = fixture(cx, 1024, true);
     editor.update(cx, |view, cx| {
-        let source = SourceTarget::resolve(view, hex_session::service::SamplerParameterOwner::Track(track), device).unwrap();
+        let source = SourceTarget::resolve(
+            view,
+            hex_session::service::SamplerParameterOwner::Track(track),
+            device,
+        )
+        .unwrap();
         let mut state = copy_fixture_state(view.state.as_ref().unwrap());
         let mut model = Editor::new((*state.project).clone(), 16).unwrap();
-        model.execute(Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device,
-            state: hex_engine::native_device_resources::current_sampler_fixture::classic_loop_state(1024, source.asset, 0.01).unwrap(),
-        })).unwrap();
+        let loaded =
+            hex_engine::native_device_resources::current_sampler_fixture::classic_loop_state(
+                1024,
+                source.asset,
+                0.01,
+            )
+            .unwrap();
+        let loaded = hex_engine::patch_sampler_parameter_on_control(
+            SamplerParameter::LoopCrossfadeMs,
+            &loaded,
+            10.,
+        )
+        .unwrap();
+        model
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: loaded,
+                },
+            ))
+            .unwrap();
         state.project = Arc::new(model.project().clone());
         view.state = Some(Arc::new(state));
         cx.notify();
     });
-    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
+    (visual, editor)
+}
+
+#[gpui::test]
+fn sampler_loop_lane_drags_coincident_edges_without_moving_trim(cx: &mut TestAppContext) {
+    for end in [true, false] {
+        let (mut visual, editor) = classic(&mut cx.new_app());
+        visual.simulate_resize(gpui::size(px(1600.), px(700.)));
+        visual.run_until_parked();
+        let lane = visual.debug_bounds("sampler-loop-lane").unwrap();
+        let at = point(
+            if end {
+                lane.right() - px(2.)
+            } else {
+                lane.left() + px(2.)
+            },
+            lane.center().y,
+        );
+        let moved = at + point(lane.size.width * if end { -0.25 } else { 0.25 }, px(0.));
+        visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(moved, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        let band = visual.debug_bounds("sampler-loop-band").unwrap();
+        assert!((f32::from(band.size.width - lane.size.width * 0.75)).abs() < 1.1);
+        if end {
+            assert!(visual.debug_bounds("sampler-loop-fade").is_none());
+        } else {
+            let fade = visual.debug_bounds("sampler-loop-fade").unwrap();
+            assert!(f32::from(fade.size.width - lane.size.width * 0.25).abs() < 1.);
+            assert_eq!(fade.right(), lane.right());
+        }
+        assert_eq!(rendered_start(&mut visual), 0.);
+        visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        let request = submitted_request(&editor, &mut visual);
+        assert_eq!(
+            (request.parameter, request.value),
+            if end {
+                (SamplerParameter::LoopEndFrame, 768.)
+            } else {
+                (SamplerParameter::LoopStartFrame, 256.)
+            }
+        );
+    }
+}
+
+#[gpui::test]
+fn sampler_loop_escape_restores_the_original_seam(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (mut visual, editor) = classic(cx);
+    let lane = visual.debug_bounds("sampler-loop-lane").unwrap();
+    let down = point(lane.left() + px(2.), lane.center().y);
+    visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(lane.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("sampler-loop-fade").is_some());
+    visual.simulate_keystrokes("escape");
+    visual.simulate_mouse_up(lane.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("sampler-loop-fade").is_none());
+    assert_eq!(visual.debug_bounds("sampler-loop-band").unwrap(), lane);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.worker_requests_pending, 0)
+    });
+}
+
+#[gpui::test]
+fn sampler_loop_toggle_and_all_groups_fit_the_host(cx: &mut TestAppContext) {
+    let (mut visual, editor) = classic(cx);
+    visual.simulate_resize(gpui::size(px(1600.), px(700.)));
+    visual.run_until_parked();
+    let controls = visual.debug_bounds("sampler-controls").unwrap();
+    let mut last = controls.left();
+    for key in [
+        "sampler-gain-control",
+        "sampler-pitch-control",
+        "sampler-start-control",
+        "sampler-end-control",
+        "sampler-loop-control",
+        "sampler-loop-start-control",
+        "sampler-loop-end-control",
+        "sampler-loop-crossfade-control",
+        "sampler-attack-control",
+        "sampler-decay-control",
+        "sampler-sustain-control",
+        "sampler-release-control",
+    ] {
+        let bounds = visual.debug_bounds(key).unwrap();
+        assert!(
+            bounds.left() >= last && bounds.right() <= controls.right(),
+            "{key} {bounds:?} after {last:?} in {controls:?}"
+        );
+        last = bounds.right();
+    }
+    let toggle = visual.debug_bounds("sampler-loop-toggle").unwrap();
+    visual.simulate_click(toggle.center(), Modifiers::default());
+    visual.run_until_parked();
+    let request = submitted_request(&editor, &mut visual);
+    assert_eq!(
+        (request.parameter, request.value),
+        (SamplerParameter::LoopEnabled, 0.)
+    );
+}
+
+#[gpui::test]
+fn sampler_boundary_rejects_a_cursor_edit_conflicting_with_the_authored_loop(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor) = classic(cx);
+    let visual = &mut visual;
     let bounds = visual.debug_bounds("sampler-source-waveform").unwrap();
     visual.simulate_click(
         point(
@@ -422,7 +552,7 @@ fn sampler_boundary_rejects_a_cursor_edit_conflicting_with_the_authored_loop(
             .as_ref()
             .unwrap()
             .project
-            .track(track)
+            .track(view.selected_track.unwrap())
             .unwrap()
             .instrument()
             .unwrap();
