@@ -1340,3 +1340,78 @@ fn command_f_category_switch_scrolls_first_result_into_view(cx: &mut TestAppCont
         "new category's first result must be visible"
     );
 }
+
+#[gpui::test]
+fn browser_audition_sync_starts_on_the_applied_beat_and_scrubbing_bypasses_sync(
+    cx: &mut TestAppContext,
+) {
+    use hex_engine::{PlaybackCommand, PreparedRevision, playback::Playback};
+    let _serial = hex_audio::worker_fixture::serial_output();
+    let (mut output, mut backend) =
+        hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+    let revision = PreparedRevision::prepare(
+        &Project::new(48_000).unwrap(),
+        &std::collections::BTreeMap::new(),
+        Arc::new(hex_devices::SineTable::new()),
+        None,
+    )
+    .unwrap();
+    output
+        .publication
+        .control()
+        .unwrap()
+        .publish(Playback::from_prepared(Arc::new(revision)))
+        .unwrap();
+    let mut client = output.take_client().unwrap();
+    client.command(PlaybackCommand::Seek(24_000)).unwrap();
+    client.command(PlaybackCommand::Play).unwrap();
+    backend.render(&mut [[0.0; 2]; 16]).unwrap();
+
+    let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
+    let path = directory.0.join("drums_120bpm.wav");
+    let mut bytes = mono_pcm_wav(48_000);
+    for (index, sample) in bytes[44..].chunks_exact_mut(2).enumerate() {
+        let value: i16 = if index < 24_000 { 4096 } else { 8192 };
+        sample.copy_from_slice(&value.to_le_bytes());
+    }
+    std::fs::write(&path, bytes).unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, _| {
+        view.audio = Some(crate::editor_backend::EditorAudio {
+            control: client,
+            sample_rate: 48_000,
+            label: "test output".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
+        view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::Resident;
+        view.browser.section = BrowserSection::Samples;
+        view.browser.sync_audition = true;
+    });
+    for (offset, expected) in [(0.0, 0.25), (0.125, 0.125)] {
+        editor.update(&mut visual, |view, cx| {
+            view.play_browser_sample_from(path.clone(), offset, cx)
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        loop {
+            visual.run_until_parked();
+            let mut frame = [[0.0; 2]; 1];
+            backend.render(&mut frame).unwrap();
+            if frame[0][0] != 0.0 {
+                assert_eq!(frame, [[expected; 2]; 1]);
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "preview did not start"
+            );
+            std::thread::yield_now();
+        }
+    }
+    editor.update(&mut visual, |view, _| {
+        view.cancel_browser_sample_playback();
+        view.audio.take().unwrap().control.close();
+    });
+    backend.close();
+}

@@ -419,6 +419,9 @@ fn browser_audition_strip_is_one_bounded_row(cx: &mut TestAppContext) {
         let auto = visual
             .debug_bounds("browser-audition-auto")
             .expect("auto toggle");
+        let sync = visual
+            .debug_bounds("browser-audition-sync")
+            .expect("sync toggle");
         let transport = visual
             .debug_bounds("browser-audition-transport")
             .expect("play/stop");
@@ -430,11 +433,15 @@ fn browser_audition_strip_is_one_bounded_row(cx: &mut TestAppContext) {
             .expect("volume slider");
         assert_eq!(row.size.height, px(22.0));
         assert!(row.top() >= preview.top() && row.bottom() <= preview.bottom());
-        assert!(auto.right() <= transport.left() && transport.right() <= waveform.left());
+        assert!(
+            auto.right() <= sync.left()
+                && sync.right() <= transport.left()
+                && transport.right() <= waveform.left()
+        );
         assert!(waveform.right() <= volume.left());
         assert_eq!(volume.right(), row.right());
         assert!(auto.left() >= row.left());
-        for control in [auto, transport, waveform, volume] {
+        for control in [auto, sync, transport, waveform, volume] {
             assert!(control.top() >= row.top() && control.bottom() <= row.bottom());
         }
     }
@@ -601,6 +608,11 @@ fn browser_audition_toggle_keeps_manual_play_and_result_focus(cx: &mut TestAppCo
     let (handle, editor, _, _directory, _) = browser_drag_fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
+    let sync = visual.debug_bounds("browser-audition-sync").unwrap();
+    assert!(!editor.read_with(&visual, |view, _| view.browser.sync_audition));
+    visual.simulate_mouse_down(sync.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(sync.center(), MouseButton::Left, Modifiers::default());
+    assert!(editor.read_with(&visual, |view, _| view.browser.sync_audition));
     let auto = visual.debug_bounds("browser-audition-auto").unwrap();
     visual.simulate_mouse_down(auto.center(), MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(auto.center(), MouseButton::Left, Modifiers::default());
