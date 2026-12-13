@@ -2535,6 +2535,19 @@ fn clicking_a_device_meter_clears_its_held_overload_line(cx: &mut TestAppContext
     repaint(&mut visual);
     assert_eq!(visual.rendered_background(left_peak), clipping);
     assert!(visual.debug_bounds(right_peak).is_some());
+    let history = Box::leak(format!("device-{}-peak-history", device.value()).into_boxed_str());
+    assert!(visual.debug_bounds(history).is_none());
+    let center = visual.debug_bounds(meter_selector).unwrap().center();
+    visual.simulate_mouse_move(center, None, Modifiers::default());
+    visual.run_until_parked();
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds(history).is_some(),
+        "hover shows the meter history"
+    );
     device_add::reveal_and_click_after(&editor, &mut visual, device);
     editor.update(&mut visual, |view, cx| {
         assert!(view.device_panel.add_menu_open);

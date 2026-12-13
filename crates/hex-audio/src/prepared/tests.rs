@@ -46,8 +46,13 @@ pub(super) fn spectrum_eq8_graph_with_params(
     spectrum_eq_graph_with_params(playing, mode, gain_db, q, false, false)
 }
 
-pub(super) fn spectrum_bus_graph() -> (Playback, [PostNodeIdentity; 3]) {
-    let (playback, track) = spectrum_eq_graph_with_params(true, 0, 12.0, 1.0, false, true);
+pub(super) fn spectrum_bus_graph(filter_main: bool) -> (Playback, [PostNodeIdentity; 3]) {
+    let main_type = if filter_main {
+        hex_engine::DeviceTypeId::from_static("hex.filter")
+    } else {
+        hex_engine::DeviceTypeId::from_static("hex.eq8")
+    };
+    let (playback, track) = spectrum_graph(true, 0, 12.0, 1.0, false, Some(main_type));
     (
         playback,
         [
@@ -57,7 +62,7 @@ pub(super) fn spectrum_bus_graph() -> (Playback, [PostNodeIdentity; 3]) {
                 12,
                 track.device_type,
             ),
-            PostNodeIdentity::new(hex_engine::ProcessorChainOwner::Main, 13, track.device_type),
+            PostNodeIdentity::new(hex_engine::ProcessorChainOwner::Main, 13, main_type),
         ],
     )
 }
@@ -70,6 +75,25 @@ fn spectrum_eq_graph_with_params(
     flexible: bool,
     effect_buses: bool,
 ) -> (Playback, PostNodeIdentity) {
+    spectrum_graph(
+        playing,
+        mode,
+        gain_db,
+        q,
+        flexible,
+        effect_buses.then_some(hex_engine::DeviceTypeId::from_static("hex.eq8")),
+    )
+}
+
+fn spectrum_graph(
+    playing: bool,
+    mode: u32,
+    gain_db: f32,
+    q: f32,
+    flexible: bool,
+    main_type: Option<hex_engine::DeviceTypeId>,
+) -> (Playback, PostNodeIdentity) {
+    let effect_buses = main_type.is_some();
     use hex_lattice_contract::DeviceTypeId;
     use hex_project::{
         AssetSnapshot, ClipFade, ClipSnapshot, DeviceSnapshot, MeterPoint,
@@ -187,7 +211,7 @@ fn spectrum_eq_graph_with_params(
         auto_first_section: Default::default(),
         target_gain_db: None,
         arrangement_locators: Vec::new(),
-        main_devices: if effect_buses {
+        main_devices: if let Some(main_type) = main_type {
             vec![DeviceSnapshot {
                 modulation: Default::default(),
                 parent: None,
@@ -195,7 +219,11 @@ fn spectrum_eq_graph_with_params(
                 comparison: None,
                 id: DEVICE_ID + 2,
                 bypassed: false,
-                state: state.clone(),
+                state: if main_type == state.type_id() {
+                    state.clone()
+                } else {
+                    hex_engine::default_native_device_state(main_type).unwrap()
+                },
             }]
         } else {
             Vec::new()

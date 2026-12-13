@@ -2,7 +2,7 @@
 
 use super::*;
 
-fn owner_has_matching_eq_device(
+fn owner_has_matching_device(
     state: &ViewState,
     focused_owner: Option<crate::editor::device_panel::DevicePanelOwner>,
     identity: hex_engine::PostNodeIdentity,
@@ -58,7 +58,7 @@ impl EditorView {
         if !self.audio_detail.clip_view_open
             || !self.device_panel.active
             || self.project_generation != generation
-            || !matches!(identity.device_type.as_str(), Ok("hex.eq8" | "hex.eq"))
+            || !hex_audio::spectrum_target::supports_spectrum(identity.device_type)
         {
             return false;
         }
@@ -67,7 +67,7 @@ impl EditorView {
         };
         let focused_owner = crate::editor::device_panel::displayed_owner(self)
             .or_else(|| crate::editor::device_panel::selected_owner(self, state));
-        owner_has_matching_eq_device(state, focused_owner, identity)
+        owner_has_matching_device(state, focused_owner, identity)
     }
 
     pub(in crate::editor::controller) fn retire_stale_spectrum_target(&mut self) -> bool {
@@ -92,7 +92,7 @@ impl EditorView {
             return false;
         };
         let focused_owner = crate::editor::device_panel::selected_owner(self, state);
-        owner_has_matching_eq_device(state, focused_owner, target.identity)
+        owner_has_matching_device(state, focused_owner, target.identity)
     }
 
     pub(in crate::editor::controller) fn retire_stale_processor_audition_target(&mut self) -> bool {

@@ -1,5 +1,6 @@
 //! Filter panel using shared parameter controls and the provider's wet response.
 
+mod graph;
 use super::{
     ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,
     effective_parameter_value, parameter_control_with_presentation,
@@ -26,7 +27,7 @@ pub(super) struct Preview {
     state: NativeDeviceState,
     values: [ParameterValue; 7],
     sample_rate: u32,
-    points: Option<[[f32; 2]; 129]>,
+    graph: gpui::Entity<graph::Graph>,
 }
 
 fn response(
@@ -34,7 +35,9 @@ fn response(
     device: &Device,
     metadata: &NativeDeviceView,
     sample_rate: u32,
-) -> Option<[[f32; 2]; 129]> {
+    owner: hex_engine::ProcessorChainOwner,
+    cx: &mut Context<EditorView>,
+) -> Option<gpui::Entity<graph::Graph>> {
     let mut values = [ParameterValue::Float(0.0); 7];
     for (number, value) in STATIC_CONTROLS.into_iter().zip(&mut values) {
         let parameter = ParameterId::from_static(number);
@@ -55,8 +58,10 @@ fn response(
         && cache.state == *device.state()
         && cache.values == values
         && cache.sample_rate == sample_rate
+        && cache.graph.read(cx).identity.owner == owner
     {
-        return cache.points;
+        cache.push_spectrum(view, cx);
+        return Some(cache.graph.clone());
     }
     let points = (|| {
         let mut state = device.state().clone();
@@ -81,16 +86,22 @@ fn response(
         }
         hex_devices::device_previews::native_filter_response(&state, sample_rate).ok()
     })();
+    let ParameterValue::Float(cutoff) = values[2] else {
+        return None;
+    };
+    let identity = hex_engine::PostNodeIdentity::new(owner, device.id().value(), metadata.type_id);
+    let graph = cx.new(|_| graph::Graph::new(identity, sample_rate, cutoff, points));
     view.device_panel.filter_previews.insert(
         device.id(),
         Preview {
             state: device.state().clone(),
             values,
             sample_rate,
-            points,
+            graph: graph.clone(),
         },
     );
-    points
+    view.device_panel.filter_previews[&device.id()].push_spectrum(view, cx);
+    Some(graph)
 }
 
 pub(super) fn render_body(
@@ -98,6 +109,7 @@ pub(super) fn render_body(
     cx: &mut Context<EditorView>,
     device: &Device,
     metadata: &NativeDeviceView,
+    owner: hex_engine::ProcessorChainOwner,
 ) -> Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
     let id = device.id();
@@ -105,7 +117,7 @@ pub(super) fn render_body(
         .state
         .as_ref()
         .map_or(48_000, |state| state.project.sample_rate());
-    let points = response(view, device, metadata, sample_rate);
+    let preview = response(view, device, metadata, sample_rate, owner, cx);
     let uses_morph = metadata
         .parameters
         .iter()
@@ -251,22 +263,31 @@ pub(super) fn render_body(
                 .child(control(12, MicroDial, Some("release"))),
         );
     let style = theme::device_style(active_theme, theme::DeviceStyleRole::Display);
-    let preview = points
-        .and_then(|points| {
-            hex_widgets::curve_plot(points, style, hex_widgets::CurvePlotGrid::Centered)
-        })
-        .unwrap_or_else(|| div().child(theme::text("response unavailable")));
     let graph = div()
         .debug_selector(move || format!("filter-response-{}", id.value()))
         .flex_1()
         .min_h_0()
         .w_full()
-        .child(preview);
+        .children(preview);
     let upper_khz = 20.0_f32.min(sample_rate as f32 * 0.00045);
     let main = device_composition::rail_column()
         .flex_1()
         .min_w_0()
-        .child(theme::text("wet response"))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .justify_between()
+                .items_center()
+                .child(theme::text("wet ±48 db"))
+                .child(super::eq_panel::spectrum_toggle(
+                    view,
+                    cx,
+                    id,
+                    owner,
+                    metadata.type_id,
+                )),
+        )
         .child(plot(active_theme, graph))
         .child(
             div()
@@ -274,7 +295,8 @@ pub(super) fn render_body(
                 .justify_between()
                 .text_color(rgb(style.muted))
                 .child(theme::text("20 hz"))
-                .child(theme::text(format!("{upper_khz} khz"))),
+                .child(theme::text("log hz"))
+                .child(theme::text(format!("{upper_khz:.1} khz"))),
         );
     device_composition::body(active_theme)
         .min_w(px(FRAME_WIDTH))

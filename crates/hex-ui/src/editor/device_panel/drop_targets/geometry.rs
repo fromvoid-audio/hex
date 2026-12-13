@@ -64,6 +64,7 @@ pub(in crate::editor) fn device_card_width(
         (NativeDeviceClass::Effect, Some("hex.saturator")) => saturator_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.limiter")) => limiter_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.compressor")) => compressor_panel::FRAME_WIDTH,
+        (NativeDeviceClass::Effect, _) if peak_panel::supports(type_id) => peak_panel::WIDTH,
         (NativeDeviceClass::Effect, Some("hex.filter")) => filter_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.gate")) => gate_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.reverb")) => reverb_panel::FRAME_WIDTH,

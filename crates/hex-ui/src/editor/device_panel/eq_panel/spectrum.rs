@@ -3,7 +3,7 @@
 use super::*;
 use gpui::Focusable;
 use hex_audio::spectrum_target::{
-    SpectrumTarget, SpectrumTargetRequest, SpectrumTargets, TargetError,
+    SpectrumTarget, SpectrumTargetRequest, SpectrumTargets, TargetError, supports_spectrum,
 };
 
 const WAITING: &str = "spectrum waits for available current project audio";
@@ -31,9 +31,6 @@ impl SpectrumSelection {
         !self.off.contains_key(&device.value())
     }
 }
-pub(in crate::editor) fn is_eq(kind: hex_engine::DeviceTypeId) -> bool {
-    matches!(kind.as_str(), Ok("hex.eq" | "hex.eq8"))
-}
 
 // The shared panel status can also carry save/edit failures. Retire only the
 // analyzer message that this intent owns, never an unrelated newer message.
@@ -58,7 +55,7 @@ fn target_error_message(error: TargetError) -> &'static str {
         | TargetError::WrongDeviceType
         | TargetError::TooManyTargets
         | TargetError::DuplicateTarget
-        | TargetError::InconsistentContext => "spectrum unavailable: eq target set is invalid",
+        | TargetError::InconsistentContext => "spectrum unavailable: device target set is invalid",
         TargetError::InvalidActivationFloor => "spectrum waits for a valid audio publication",
         TargetError::UnsupportedSampleRate(_) => {
             "spectrum unavailable: unsupported audio sample rate"
@@ -194,7 +191,7 @@ pub(in crate::editor) fn reconcile(view: &mut EditorView) -> bool {
             state
                 .project
                 .device(*id)
-                .is_some_and(|device| is_eq(device.state().type_id()))
+                .is_some_and(|device| supports_spectrum(device.state().type_id()))
         });
         view.device_panel.eq_spectrum.revision = Some(state.revision);
     }
@@ -303,7 +300,7 @@ pub(in crate::editor) fn sync_visible(
         .iter()
         .copied()
         .filter(|identity| {
-            is_eq(identity.device_type)
+            supports_spectrum(identity.device_type)
                 && view.spectrum_identity_is_visible_and_current(*identity, view.project_generation)
                 && view
                     .device_panel
@@ -386,7 +383,7 @@ pub(in crate::editor) fn toggle(
         &*cx,
         format!("eq8-spectrum-{}", device.value()),
         "spectrum",
-        "show live spectrum for this eq; audio output must be available",
+        "show live output spectrum while audio is available",
         theme::DeviceActionRole::Normal,
         enabled,
     )

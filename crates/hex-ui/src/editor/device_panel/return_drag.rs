@@ -53,7 +53,7 @@ pub(super) fn render_chain(
     }
     let window = window.as_deref();
     for device in devices {
-        if eq_panel::is_spectrum_eq(device.state().type_id())
+        if hex_audio::spectrum_target::supports_spectrum(device.state().type_id())
             && !view.device_panel.collapsed.contains(&device.id())
             && chain_window::must_mount(view, device.id(), window, cx)
         {

@@ -1,0 +1,196 @@
+//! Two independent vertical scales share the provider's log-frequency axis.
+use super::*;
+use crate::editor::device_panel::{eq_panel, spectrum_display};
+use gpui::{Bounds, PathBuilder, Window, canvas, point};
+use hex_engine::PostNodeIdentity;
+
+fn position(hz: f32, rate: u32) -> f32 {
+    let upper = 20_000_f32.min(rate as f32 * 0.45);
+    (hz.clamp(20., upper) / 20.).ln() / (upper / 20.).ln()
+}
+
+pub(super) struct Graph {
+    pub(super) identity: PostNodeIdentity,
+    rate: u32,
+    cutoff: f32,
+    response: Option<[[f32; 2]; 129]>,
+    spectrum: Option<spectrum_display::SpectrumCurves>,
+}
+
+impl Preview {
+    pub(in crate::editor::device_panel) fn push_spectrum(
+        &self,
+        view: &EditorView,
+        cx: &mut Context<EditorView>,
+    ) -> bool {
+        let identity = self.graph.read(cx).identity;
+        let result = eq_panel::spectrum_result(view, identity);
+        self.graph.update(cx, |graph, cx| {
+            if result.is_none() && graph.spectrum.is_none() {
+                return false;
+            }
+            graph.spectrum = result.map(|published| {
+                spectrum_display::curves(&published.output.frame, |hz| position(hz, graph.rate))
+            });
+            cx.notify();
+            true
+        })
+    }
+}
+
+impl Graph {
+    pub(super) fn new(
+        identity: PostNodeIdentity,
+        rate: u32,
+        cutoff: f32,
+        response: Option<[[f32; 2]; 129]>,
+    ) -> Self {
+        Self {
+            identity,
+            rate,
+            cutoff,
+            response,
+            spectrum: None,
+        }
+    }
+}
+
+impl gpui::Render for Graph {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style =
+            theme::device_style(theme::ActiveTheme::get(cx), theme::DeviceStyleRole::Display);
+        let id = self.identity.device_id;
+        let x = position(self.cutoff, self.rate);
+        let points = self.response;
+        let spectrum = self
+            .spectrum
+            .as_ref()
+            .map(|s| (s.level.clone(), s.peak.clone()));
+        let live = spectrum.is_some();
+        let db = points.map(|points| {
+            let at = x * 128.;
+            let i = (at.floor() as usize).min(127);
+            let y = points[i][1] + (points[i + 1][1] - points[i][1]) * (at - i as f32);
+            (y, y * 96. - 48.)
+        });
+        div()
+            .size_full()
+            .relative()
+            .overflow_hidden()
+            .bg(rgb(style.background))
+            .border_1()
+            .border_color(rgb(style.border))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |area, _, window, _| {
+                        let pos = |u: f32, v: f32| {
+                            point(
+                                area.left() + area.size.width * u,
+                                area.bottom() - area.size.height * v,
+                            )
+                        };
+                        let mut grid = PathBuilder::stroke(px(0.65));
+                        for u in [0.25, 0.5, 0.75] {
+                            grid.move_to(pos(u, 0.));
+                            grid.line_to(pos(u, 1.));
+                            grid.move_to(pos(0., u));
+                            grid.line_to(pos(1., u));
+                        }
+                        if let Ok(path) = grid.build() {
+                            window.paint_path(path, rgb(style.rail));
+                        }
+                        let trace = |path: &mut PathBuilder, points: &[[f32; 2]]| {
+                            for (i, &[u, v]) in points.iter().enumerate() {
+                                if i == 0 {
+                                    path.move_to(pos(u, v));
+                                } else {
+                                    path.line_to(pos(u, v));
+                                }
+                            }
+                        };
+                        if let Some((levels, peaks)) = spectrum {
+                            let mut fill = PathBuilder::fill();
+                            trace(&mut fill, &levels);
+                            fill.line_to(pos(1., 0.));
+                            fill.line_to(pos(0., 0.));
+                            fill.close();
+                            if let Ok(path) = fill.build() {
+                                window.paint_path(
+                                    path,
+                                    gpui::Hsla::from(rgb(style.accent)).opacity(0.24),
+                                );
+                            }
+                            let mut hold = PathBuilder::stroke(px(0.8));
+                            trace(&mut hold, &peaks);
+                            if let Ok(path) = hold.build() {
+                                window.paint_path(path, rgb(style.muted));
+                            }
+                        }
+                        if let (Some(points), Some((y, _))) = (points, db) {
+                            let mut path = PathBuilder::stroke(px(1.5));
+                            trace(&mut path, &points);
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, rgb(style.accent));
+                            }
+                            let mut cursor = PathBuilder::stroke(px(0.8));
+                            cursor.move_to(pos(x, 0.));
+                            cursor.line_to(pos(x, 1.));
+                            if let Ok(path) = cursor.build() {
+                                window.paint_path(path, rgb(style.text));
+                            }
+                            let center = pos(x, y);
+                            window.paint_quad(
+                                gpui::fill(
+                                    Bounds::new(
+                                        center - point(px(2.5), px(2.5)),
+                                        gpui::size(px(5.), px(5.)),
+                                    ),
+                                    rgb(style.text),
+                                )
+                                .corner_radii(px(2.5)),
+                            );
+                        }
+                    },
+                )
+                .size_full(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(2.))
+                    .left(px(3.))
+                    .text_color(rgb(style.text))
+                    .debug_selector(move || format!("filter-cutoff-{id}"))
+                    .child(theme::text(db.map_or_else(
+                        || "response unavailable".to_owned(),
+                        |(_, gain)| format!("{:.0} hz · {gain:+.1} db", self.cutoff),
+                    ))),
+            )
+            .when(live, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .bottom(px(2.))
+                        .right(px(3.))
+                        .debug_selector(move || format!("filter-spectrum-{id}"))
+                        .text_color(rgb(style.text))
+                        .child(theme::text("out −96…0 dbfs")),
+                )
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn frequency_axis_tracks_the_provider_and_low_project_rates() {
+        for rate in [8000, 44100, 96000] {
+            let upper = 20_000_f32.min(rate as f32 * 0.45);
+            assert_eq!(position(10., rate), 0.);
+            assert_eq!(position(22_000., rate), 1.);
+            assert!((position((20. * upper).sqrt(), rate) - 0.5).abs() < 1e-6);
+        }
+    }
+}

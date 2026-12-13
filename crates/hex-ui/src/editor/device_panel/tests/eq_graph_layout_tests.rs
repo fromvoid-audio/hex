@@ -607,7 +607,7 @@ fn visible_eq_capture_survives_focus_on_another_visible_eq(cx: &mut TestAppConte
 // Exercise the real off-control FFT producer rather than inventing display
 // bins. Native multi-target callback/PCM ownership is checked in hex-audio;
 // this fixture checks its published-results consumer after completed paints.
-fn analyzed_tone(
+pub(in crate::editor::device_panel::tests) fn analyzed_tone(
     target: hex_audio::spectrum_target::SpectrumTarget,
     frequency: f32,
     amplitude: f32,

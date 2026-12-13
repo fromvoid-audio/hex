@@ -272,7 +272,14 @@ pub(super) fn render_return_effect(
             cx.notify();
         })),
     );
-    let output = super::device_meter::render(view, device, cx);
+    let output = super::device_meter::render(
+        view,
+        device,
+        cx,
+        device_view.is_ok()
+            && super::peak_panel::supports(device.state().type_id())
+            && !view.device_panel.collapsed.contains(&device.id()),
+    );
     let rendered = match &device_view {
         _ if view.device_panel.collapsed.contains(&id) => fold::frame(
             view,
@@ -320,8 +327,10 @@ pub(super) fn render_return_effect(
                 super::overdrive_panel::render_body(view, cx, id, device.state(), device_view)
             } else if device_view.type_id.as_str() == Ok("hex.rattle") {
                 super::rattle_panel::render_body(view, cx, device, device_view)
+            } else if super::peak_panel::supports(device_view.type_id) {
+                super::peak_panel::render_body(view, cx, device.id(), device_view)
             } else if device_view.type_id.as_str() == Ok("hex.filter") {
-                super::filter_panel::render_body(view, cx, device, device_view)
+                super::filter_panel::render_body(view, cx, device, device_view, owner.processor())
             } else if device_view.type_id.as_str() == Ok("hex.gate") {
                 super::gate_panel::render_body(view, cx, device, device_view)
             } else if device_view.type_id.as_str() == Ok("hex.auto-pan") {

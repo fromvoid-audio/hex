@@ -44,11 +44,27 @@ pub fn stereo_peak_meter(
     meter: StereoPeakMeter,
     style: ControlStyle,
 ) -> impl IntoElement {
-    StereoPeakMeterElement { id, meter, style }
+    stereo_peak_meter_with_inspector(id, meter, style, None)
+}
+
+/// Attach a host-owned read-only display below the live peak readout.
+pub fn stereo_peak_meter_with_inspector(
+    id: SharedString,
+    meter: StereoPeakMeter,
+    style: ControlStyle,
+    inspector: Option<gpui::AnyView>,
+) -> impl IntoElement {
+    StereoPeakMeterElement {
+        id,
+        meter,
+        style,
+        inspector,
+    }
 }
 
 #[derive(IntoElement)]
 struct StereoPeakMeterElement {
+    inspector: Option<gpui::AnyView>,
     id: SharedString,
     meter: StereoPeakMeter,
     style: ControlStyle,
@@ -58,11 +74,13 @@ impl RenderOnce for StereoPeakMeterElement {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let tooltip_state = window.use_keyed_state((self.id.clone(), 0x7001_usize), cx, |_, _| {
             MeterTooltipState {
+                inspector: None,
                 text: self.meter.tooltip.clone(),
                 style: self.style,
             }
         });
         tooltip_state.update(cx, |state, _| {
+            state.inspector = self.inspector;
             state.text = self.meter.tooltip.clone();
             state.style = self.style;
         });
@@ -151,6 +169,7 @@ fn channel_bar(
 }
 
 struct MeterTooltipState {
+    inspector: Option<gpui::AnyView>,
     text: SharedString,
     style: ControlStyle,
 }
@@ -171,6 +190,10 @@ impl Render for MeterTooltip {
             .bg(rgb(state.style.raised))
             .text_color(rgb(state.style.text))
             .text_size(px(10.0))
+            .flex()
+            .flex_col()
+            .gap(px(3.0))
             .child(state.text.clone())
+            .children(state.inspector.clone())
     }
 }

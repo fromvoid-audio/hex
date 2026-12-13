@@ -55,7 +55,7 @@ mod frame;
 mod panel;
 pub use device_meters::{
     DeviceMeterReadout, STEREO_PEAK_BAR_GAP, STEREO_PEAK_BAR_WIDTH, StereoPeakMeter,
-    stereo_peak_meter,
+    stereo_peak_meter, stereo_peak_meter_with_inspector,
 };
 pub use panel::{
     PANEL_FRAME_BORDER_WIDTH, PANEL_FRAME_INSET, PANEL_FRAME_RADIUS, PanelStyle, panel_frame,

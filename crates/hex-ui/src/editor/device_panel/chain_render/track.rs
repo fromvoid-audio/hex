@@ -426,7 +426,7 @@ pub(in crate::editor) fn render_track(
             };
             (!is_source_effect(device.id())
                 && !view.device_panel.collapsed.contains(&device.id())
-                && eq_panel::is_spectrum_eq(device.state().type_id())
+                && hex_audio::spectrum_target::supports_spectrum(device.state().type_id())
                 && chain_window::must_mount(view, device.id(), window_ref, cx))
             .then(|| {
                 hex_engine::PostNodeIdentity::new(
