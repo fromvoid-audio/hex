@@ -321,7 +321,7 @@ impl NativeDeviceMetadata for DrumRackDefinition<'_> {
         let Some(rack_id) = NonZeroU64::new(1) else {
             return Err(DeviceContractError::InvalidId);
         };
-        DrumRackSpec::empty_grid(rack_id, 36, DRUM_RACK_MAX_PADS)?.encode_state()
+        DrumRackSpec::empty_grid(rack_id, 36, 16)?.encode_state()
     }
 
     fn migrate_state(

@@ -783,7 +783,9 @@ minimal zero-parameter analytic sine-wave instrument, tuning-aware for quick tes
 
 ## drum rack
 
-click one of the 16 pads to select and audition it. choose a built-in instrument, use **copy from…** to take an independent copy from another track, or drag a sample onto a pad. change the play note beside **mute** to tune the triggered note independently of the incoming midi key.
+scroll the 4×4 grid vertically or choose a bank from the overview to reach all 128 midi keys. click **8×8** for a larger performance grid and **4×4** to see names again. enable **follow** to select newly sounding notes on the selected track. the line under an active pad shows velocity.
+
+click a pad to select and audition it. choose a built-in instrument, use **copy from…** to take an independent copy from another track, or drag a sample onto a pad. change the play note beside **mute** to tune the triggered note independently of the incoming midi key.
 
 the selected pad’s level, choke group and output sit above its instrument parameters. use **−** and **+** to adjust values, hold shift for fine adjustments and click a numeric value to reset it. click a switch to toggle it. scroll the parameter list for more controls.
 

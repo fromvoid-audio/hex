@@ -63,10 +63,29 @@ impl PreparedRevision {
         cursors: (u64, u64),
         spans: &mut MidiSpanBuffer,
     ) -> Result<[u64; 2], Invalid> {
+        Ok(self
+            .gate_activity(track, owner, origin, clock_anchor, cursors, spans)?
+            .0)
+    }
+
+    /// The gate mask and greatest sounding velocity at each pitch for the
+    /// same applied cursor. Release tails are excluded.
+    pub fn gate_activity(
+        &self,
+        track: TrackId,
+        owner: SessionPlaybackOwner,
+        origin: Option<SessionMidiOrigin>,
+        clock_anchor: Option<SessionClockAnchor>,
+        cursors: (u64, u64),
+        spans: &mut MidiSpanBuffer,
+    ) -> Result<([u64; 2], [u8; 128]), Invalid> {
         let (arrangement_frame, performance_frame) = cursors;
         let mut keys = [0; 2];
-        let mut mark = |pitch: u8| {
-            keys[usize::from(pitch) / 64] |= 1_u64 << (pitch % 64);
+        let mut velocities = [0u8; 128];
+        let mut mark = |pitch: u8, velocity: u8| {
+            let index = usize::from(pitch);
+            keys[index / 64] |= 1u64 << (pitch % 64);
+            velocities[index] = velocities[index].max(velocity);
         };
         match owner {
             SessionPlaybackOwner::Arrangement => {
@@ -82,7 +101,7 @@ impl PreparedRevision {
                         .ok_or(Invalid("midi activity frame exhausted"))?;
                     instrument.for_each_intersecting(arrangement_frame, end, None, |span| {
                         if span.start <= arrangement_frame && arrangement_frame < span.gate_end {
-                            mark(span.pitch);
+                            mark(span.pitch, span.velocity);
                         }
                     });
                 }
@@ -118,14 +137,14 @@ impl PreparedRevision {
                         if span.start_frame <= performance_frame
                             && performance_frame < span.gate_end_frame
                         {
-                            mark(span.pitch);
+                            mark(span.pitch, span.velocity);
                         }
                     }
                 }
             }
             SessionPlaybackOwner::Silence => {}
         }
-        Ok(keys)
+        Ok((keys, velocities))
     }
 }
 

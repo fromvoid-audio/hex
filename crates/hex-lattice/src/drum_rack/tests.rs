@@ -1117,7 +1117,9 @@ fn pdc_alignment_validation_and_malformed_state_refusals() {
     );
 
     // Unsupported future state version refused.
-    let future = NativeDeviceState::new(DRUM_RACK_TYPE_ID, 3, vec![0; 16]).unwrap();
+    let future =
+        NativeDeviceState::new(DRUM_RACK_TYPE_ID, DRUM_RACK_STATE_VERSION + 1, vec![0; 16])
+            .unwrap();
     assert_eq!(
         DrumRackSpec::decode_and_migrate_state(&future),
         Err(DeviceContractError::UnsupportedStateVersion)
@@ -2079,4 +2081,22 @@ fn large_drum_rack_roundtrips_children_and_bindings() {
     ] {
         assert_eq!(DrumRackSpec::decode_and_migrate_state(&old).unwrap(), small);
     }
+}
+
+#[test]
+fn full_grid_migrates_v2_and_refuses_excess_slots_in_old_states() {
+    let old = DrumRackSpec::empty_grid(id(1), 36, 16).unwrap();
+    let data = old.encode_state().unwrap();
+    // v2 carries the same output field and fixed-width count as v3.
+    let historic = NativeDeviceState::new(DRUM_RACK_TYPE_ID, 2, data.payload().to_vec()).unwrap();
+    assert_eq!(
+        DrumRackSpec::decode_and_migrate_state(&historic).unwrap(),
+        old
+    );
+    let all = DrumRackSpec::empty_grid(id(1), 0, 128).unwrap();
+    let data = all.encode_state().unwrap();
+    assert_eq!(DrumRackSpec::decode_state(&data).unwrap(), all);
+    let forged = NativeDeviceState::new(DRUM_RACK_TYPE_ID, 2, data.payload().to_vec()).unwrap();
+    assert!(DrumRackSpec::decode_and_migrate_state(&forged).is_err());
+    assert!(DrumRackSpec::empty_grid(id(1), 0, 129).is_err());
 }

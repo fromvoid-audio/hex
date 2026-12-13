@@ -76,12 +76,51 @@ fn editable_rack(state: &NativeDeviceState) -> Result<DrumRackSpec, DrumRackDrop
     let mut spec = DrumRackSpec::decode_and_migrate_state(state)
         .map_err(|_| DrumRackDropError("invalid drum rack state"))?;
     if spec.pads.is_empty() {
-        spec.pads =
-            DrumRackSpec::empty_grid(spec.rack_id, 36, hex_lattice::drum_rack::DRUM_RACK_MAX_PADS)
-                .map_err(|_| DrumRackDropError("could not initialize drum rack pads"))?
-                .pads;
+        spec.pads = DrumRackSpec::empty_grid(spec.rack_id, 36, 16)
+            .map_err(|_| DrumRackDropError("could not initialize drum rack pads"))?
+            .pads;
     }
     Ok(spec)
+}
+
+// Keep original identifiers, order and custom mappings. Fill only missing
+// pitches, deterministically, so a displayed target survives worker handoff.
+fn fill_grid(spec: &mut DrumRackSpec) -> Result<(), DrumRackDropError> {
+    if spec.pads.len() == 128 {
+        return Ok(());
+    }
+    let blank = DrumRackSpec::empty_grid(spec.rack_id, 0, 128)
+        .map_err(|_| DrumRackDropError("invalid drum grid"))?;
+    let used: std::collections::BTreeSet<_> = spec
+        .pads
+        .iter()
+        .flat_map(|p| [p.pad_id, p.device_id])
+        .collect();
+    let mut available = (1..=512)
+        .filter_map(NonZeroU64::new)
+        .filter(|n| !used.contains(n));
+    let mut next_id = || {
+        available
+            .next()
+            .ok_or(DrumRackDropError("drum pad ids exhausted"))
+    };
+    for mut pad in blank.pads {
+        if spec.pads.iter().any(|p| p.receive_note == pad.receive_note) {
+            continue;
+        }
+        pad.pad_id = next_id()?;
+        pad.device_id = next_id()?;
+        spec.pads.push(pad);
+    }
+    Ok(())
+}
+
+/// All playable slots in ascending pitch order without modifying the project.
+pub fn full_grid(state: &NativeDeviceState) -> Result<Vec<DrumRackPadSummary>, DrumRackDropError> {
+    let mut spec = editable_rack(state)?;
+    fill_grid(&mut spec)?;
+    spec.pads.sort_unstable_by_key(|p| p.receive_note);
+    Ok(summaries(&spec))
 }
 
 /// Replace a pad's instrument with a configured copy, or clear it. Device assets
@@ -101,6 +140,9 @@ pub fn replace_pad(
         ));
     }
     let mut spec = editable_rack(rack_state)?;
+    if spec.pad_by_id(pad_id).is_none() && child.is_some() {
+        fill_grid(&mut spec)?;
+    }
     if child.is_none()
         && let Some(pad) = spec.pads.iter_mut().find(|p| p.pad_id == pad_id)
     {
@@ -236,8 +278,10 @@ pub fn pad_summaries(
     rack_state: &NativeDeviceState,
 ) -> Result<Vec<DrumRackPadSummary>, DrumRackDropError> {
     let spec = editable_rack(rack_state)?;
-    Ok(spec
-        .pads
+    Ok(summaries(&spec))
+}
+fn summaries(spec: &DrumRackSpec) -> Vec<DrumRackPadSummary> {
+    spec.pads
         .iter()
         .map(|pad| DrumRackPadSummary {
             pad_id: pad.pad_id,
@@ -251,7 +295,7 @@ pub fn pad_summaries(
                 .as_ref()
                 .is_some_and(|s| !s.asset_references().is_empty()),
         })
-        .collect())
+        .collect()
 }
 
 /// Produce the next validated Drum Rack `NativeDeviceState` after dropping a
@@ -378,6 +422,41 @@ mod tests {
         ] {
             assert!(edit_pad(&edited, id, invalid).is_err());
         }
+    }
+
+    #[test]
+    fn expanding_sparse_kit_preserves_mapping_names_and_assets() {
+        let mut old = DrumRackSpec::empty_grid(NonZeroU64::MIN, 35, 2).unwrap();
+        old.pads[0].receive_note = 88;
+        old.pads[0].device_id = NonZeroU64::new(500).unwrap();
+        let kick = old.pads[0].pad_id;
+        let kit =
+            build_pad_sampler_state(&old.encode_state().unwrap(), kick, 23, 800, Some("kick"))
+                .unwrap();
+        let grid = full_grid(&kit).unwrap();
+        assert_eq!(grid[88].pad_id, kick);
+        assert_eq!(pad_summaries(&kit).unwrap().len(), 2);
+        let mut next = kit.clone();
+        for note in [0, 127] {
+            next = build_pad_instrument_state(
+                &next,
+                grid[note].pad_id,
+                crate::SINE_INSTRUMENT_TYPE_ID,
+                None,
+            )
+            .unwrap();
+        }
+        let result = full_grid(&next).unwrap();
+        assert_eq!(result[88], grid[88]);
+        assert_eq!(kit.asset_references(), next.asset_references());
+        assert_eq!(
+            result.iter().filter(|p| p.occupied_type.is_some()).count(),
+            3
+        );
+        assert_eq!(
+            DrumRackSpec::decode_state(&next).unwrap().pads[0].device_id,
+            old.pads[0].device_id
+        );
     }
 
     #[test]
