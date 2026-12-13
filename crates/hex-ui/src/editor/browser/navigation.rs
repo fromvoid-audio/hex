@@ -193,6 +193,13 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         self.checkpoint_browser_history(cx);
+        if self.browser.replacement.is_some() {
+            if self.browser.results_focus.is_focused(window) {
+                self.commit_replacement(cx);
+                cx.notify();
+            }
+            return;
+        }
         if self.browser.section == BrowserSection::ProjectSamples {
             if let Some(BrowserItemKey::ProjectSample(generation, revision, asset)) =
                 self.browser_selected_item(cx)
@@ -203,11 +210,7 @@ impl EditorView {
                     .focus_handle()
                     .is_focused(window)
             {
-                if self.browser.replacement.is_some() {
-                    self.commit_replacement(cx);
-                } else {
-                    self.insert_browser_project_sample(generation, revision, asset, cx);
-                }
+                self.insert_browser_project_sample(generation, revision, asset, cx);
             }
             cx.notify();
             return;
@@ -395,7 +398,7 @@ impl EditorView {
     ) {
         self.browser.project_sample_selection = key.clone();
         if self.browser.replacement.is_some() {
-            self.preview_replacement();
+            self.preview_replacement(cx);
             return;
         }
         if let Some(key) = key
