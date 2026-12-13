@@ -179,11 +179,13 @@ pub fn build_showcase_project(
             id: ids.next(),
             frame: bar_frame(4),
             name: Some("drop".into()),
+            review: None,
         },
         ArrangementLocatorSnapshot {
             id: ids.next(),
             frame: bar_frame(8),
             name: Some("hook".into()),
+            review: None,
         },
     ];
 

@@ -226,11 +226,28 @@ pub(in super::super) struct LocatorSer<'a> {
     id: u64,
     frame: u64,
     name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    review: Option<ReviewDto<'a>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewDto<'a> {
+    #[serde(borrow)]
+    text: Cow<'a, str>,
+    resolved: bool,
+}
+fn present_review<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<ReviewDto<'de>>, D::Error> {
+    ReviewDto::deserialize(d).map(Some)
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in super::super) struct LocatorDe<'a> {
+    #[serde(default, borrow, deserialize_with = "present_review")]
+    review: Option<ReviewDto<'a>>,
     id: u64,
     frame: u64,
     #[serde(borrow, deserialize_with = "required_option")]
@@ -243,6 +260,10 @@ impl<'a> From<&'a ArrangementLocator> for LocatorSer<'a> {
             id: l.id().value(),
             frame: l.frame(),
             name: l.name(),
+            review: l.review().map(|r| ReviewDto {
+                text: Cow::Borrowed(&r.text),
+                resolved: r.resolved,
+            }),
         }
     }
 }
@@ -253,6 +274,10 @@ impl From<LocatorDe<'_>> for ArrangementLocatorSnapshot {
             id: l.id,
             frame: l.frame,
             name: l.name.map(Cow::into_owned),
+            review: l.review.map(|r| hex_project::LocatorReview {
+                text: r.text.into_owned(),
+                resolved: r.resolved,
+            }),
         }
     }
 }

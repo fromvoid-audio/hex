@@ -3119,3 +3119,47 @@ fn schema151_large_drum_rack_is_gated_and_roundtrips() {
         }
     }
 }
+
+#[test]
+fn schema154_preserves_locator_names_and_gates_review_content() {
+    let original = build_rich_multi_feature_project();
+    let mut prior: Value = serde_json::from_slice(&crate::encode(&original).unwrap()).unwrap();
+    prior["version"] = 153.into();
+    let decode_doc = |v: &Value| crate::decode(&serde_json::to_vec(v).unwrap());
+    assert!(
+        prior["project"]["arrangement_locators"][0]
+            .get("review")
+            .is_none()
+    );
+    let migrated = decode_doc(&prior).unwrap();
+    assert_eq!(migrated, original);
+    let mut editor = Editor::new(migrated, 8).unwrap();
+    let loc = &editor.project().arrangement_locators()[0];
+    let edit = hex_project::SectionCommand::SetLocatorReview {
+        frame: loc.frame(),
+        expected: Some(loc.id()),
+        review: Some(hex_project::LocatorReview {
+            text: "check “s” sound".into(),
+            resolved: true,
+        }),
+    };
+    editor.execute(edit.into()).unwrap();
+    let p = editor.project();
+    assert_eq!(p.arrangement_locators()[0].name(), Some("Chorus"));
+    assert_eq!(crate::schema_version_for(p), 154);
+    let bytes = crate::encode(p).unwrap();
+    assert_eq!(crate::decode(&bytes).unwrap(), *p);
+    let mut json: Value = serde_json::from_slice(&bytes).unwrap();
+    json["version"] = 153.into();
+    assert!(decode_doc(&json).is_err());
+    json["version"] = 154.into();
+    for malformed in [
+        serde_json::json!({"text":"x"}),
+        serde_json::json!({"text":" ","resolved":false}),
+        serde_json::json!({"text":"a".repeat(513),"resolved":true}),
+        Value::Null,
+    ] {
+        json["project"]["arrangement_locators"][0]["review"] = malformed;
+        assert!(decode_doc(&json).is_err());
+    }
+}

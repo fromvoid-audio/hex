@@ -54,10 +54,19 @@ fn bounded_locators<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Row>, D::Erro
 
 #[cfg(test)]
 pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
+    if crate::decode::validation::contains_locator_review(project) {
+        return Err(StorageError::Invalid(
+            "schema 114 cannot save locator reviews",
+        ));
+    }
     let mut snapshot = project.snapshot();
     let locators = std::mem::take(&mut snapshot.arrangement_locators)
         .into_iter()
-        .map(|ArrangementLocatorSnapshot { id, frame, name }| Row { id, frame, name })
+        .map(
+            |ArrangementLocatorSnapshot {
+                 id, frame, name, ..
+             }| Row { id, frame, name },
+        )
         .collect();
     let prior = Project::from_snapshot(snapshot).map_err(|error| StorageError::Invalid(error.0))?;
     if super::s_curve_fades::contains(&prior) {
@@ -99,7 +108,12 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
     snapshot.arrangement_locators = document
         .locators
         .into_iter()
-        .map(|Row { id, frame, name }| ArrangementLocatorSnapshot { id, frame, name })
+        .map(|Row { id, frame, name }| ArrangementLocatorSnapshot {
+            id,
+            frame,
+            name,
+            review: None,
+        })
         .collect();
     Project::from_snapshot(snapshot).map_err(|error| StorageError::Invalid(error.0))
 }

@@ -140,9 +140,14 @@ fn cut_and_paste_preserves_tempo_meter_gain_locators_and_device_automation() {
         .unwrap();
     let loc_frame = editor.project().tempo_map().beat_to_frame(beat(1)).unwrap();
     editor
-        .execute(Command::from(
-            crate::SectionCommand::AddArrangementLocator { frame: loc_frame },
-        ))
+        .execute(Command::from(crate::SectionCommand::SetLocatorReview {
+            frame: loc_frame,
+            expected: None,
+            review: Some(crate::LocatorReview {
+                text: "tighten".into(),
+                resolved: true,
+            }),
+        }))
         .unwrap();
     let Created::Device(device) = editor
         .execute(Command::from(crate::DeviceCommand::InsertDevice {
@@ -287,6 +292,13 @@ fn cut_and_paste_preserves_tempo_meter_gain_locators_and_device_automation() {
         Meter::new(3, 4).unwrap()
     );
     assert_eq!(project.arrangement_locators().len(), 1);
+    assert_eq!(
+        project.arrangement_locators()[0].review(),
+        Some(&crate::LocatorReview {
+            text: "tighten".into(),
+            resolved: true
+        })
+    );
     let pasted_device = project.device(device).unwrap();
     assert_eq!(
         pasted_device.automation(),

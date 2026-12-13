@@ -4,6 +4,25 @@
 use crate::{Created, ElementColor, Invalid, LocatorId, Project, SectionCommand, TempoMap};
 use std::sync::Arc;
 
+/// Single-line review attached to a locator independently of its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocatorReview {
+    pub text: String,
+    pub resolved: bool,
+}
+impl LocatorReview {
+    pub const MAX_BYTES: usize = 512;
+    fn validate(&self) -> Result<(), Invalid> {
+        if self.text.trim().is_empty()
+            || self.text.len() > Self::MAX_BYTES
+            || self.text.chars().any(char::is_control)
+        {
+            return Err(Invalid("review needs a single line of up to 512 bytes"));
+        }
+        Ok(())
+    }
+}
+
 pub const MAX_ARRANGEMENT_LOCATORS: usize = 1_024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -11,6 +30,7 @@ pub struct ArrangementLocator {
     id: LocatorId,
     pub(crate) frame: u64,
     name: Option<String>,
+    review: Option<LocatorReview>,
 }
 
 impl ArrangementLocator {
@@ -19,6 +39,9 @@ impl ArrangementLocator {
     }
     pub fn frame(&self) -> u64 {
         self.frame
+    }
+    pub fn review(&self) -> Option<&LocatorReview> {
+        self.review.as_ref()
     }
     pub fn name(&self) -> Option<&str> {
         self.name.as_deref()
@@ -30,6 +53,7 @@ pub struct ArrangementLocatorSnapshot {
     pub id: u64,
     pub frame: u64,
     pub name: Option<String>,
+    pub review: Option<LocatorReview>,
 }
 
 impl From<&ArrangementLocator> for ArrangementLocatorSnapshot {
@@ -38,6 +62,7 @@ impl From<&ArrangementLocator> for ArrangementLocatorSnapshot {
             id: locator.id.value(),
             frame: locator.frame,
             name: locator.name.clone(),
+            review: locator.review.clone(),
         }
     }
 }
@@ -48,7 +73,11 @@ pub(crate) fn from_snapshot(
     if let Some(name) = &snapshot.name {
         crate::edit::name_valid(name)?;
     }
+    if let Some(note) = &snapshot.review {
+        note.validate()?;
+    }
     Ok(ArrangementLocator {
+        review: snapshot.review,
         id: LocatorId(snapshot.id),
         frame: snapshot.frame,
         name: snapshot.name,
@@ -158,30 +187,62 @@ impl Project {
     }
 }
 
+fn insert(
+    project: &mut Project,
+    index: usize,
+    frame: u64,
+    review: Option<LocatorReview>,
+) -> Result<Created, Invalid> {
+    validate_frame(project.tempo_map(), frame)?;
+    if project.arrangement_locators.len() >= MAX_ARRANGEMENT_LOCATORS {
+        return Err(Invalid("arrangement locator limit reached"));
+    }
+    let id = LocatorId(project.allocate_id()?);
+    Arc::make_mut(&mut project.arrangement_locators).insert(
+        index,
+        ArrangementLocator {
+            id,
+            frame,
+            name: None,
+            review,
+        },
+    );
+    Ok(Created::ArrangementLocator(id))
+}
+
 pub(crate) fn apply(project: &mut Project, command: SectionCommand) -> Result<Created, Invalid> {
     let id = match command {
-        SectionCommand::AddArrangementLocator { frame } => {
-            validate_frame(project.tempo_map(), frame)?;
-            let index = match project
-                .arrangement_locators
-                .binary_search_by_key(&frame, |locator| locator.frame)
-            {
-                Ok(_) => return Ok(Created::None),
-                Err(index) => index,
-            };
-            if project.arrangement_locators.len() >= MAX_ARRANGEMENT_LOCATORS {
-                return Err(Invalid("arrangement locator limit reached"));
+        SectionCommand::SetLocatorReview {
+            frame,
+            expected,
+            review,
+        } => {
+            if let Some(note) = &review {
+                note.validate()?;
             }
-            let id = LocatorId(project.allocate_id()?);
-            Arc::make_mut(&mut project.arrangement_locators).insert(
-                index,
-                ArrangementLocator {
-                    id,
-                    frame,
-                    name: None,
-                },
-            );
-            return Ok(Created::ArrangementLocator(id));
+            let existing = project
+                .arrangement_locators
+                .binary_search_by_key(&frame, |l| l.frame);
+            if existing.ok().map(|i| project.arrangement_locators[i].id) != expected {
+                return Err(Invalid("review locator changed"));
+            }
+            match existing {
+                Ok(i) => {
+                    Arc::make_mut(&mut project.arrangement_locators)[i].review = review;
+                    return Ok(Created::None);
+                }
+                Err(_) if review.is_none() => return Err(Invalid("no review to remove")),
+                Err(index) => return insert(project, index, frame, review),
+            }
+        }
+        SectionCommand::AddArrangementLocator { frame } => {
+            return match project
+                .arrangement_locators
+                .binary_search_by_key(&frame, |l| l.frame)
+            {
+                Ok(_) => Ok(Created::None),
+                Err(index) => insert(project, index, frame, None),
+            };
         }
         SectionCommand::MoveArrangementLocator { locator, .. }
         | SectionCommand::RenameArrangementLocator { locator, .. }
@@ -275,7 +336,7 @@ pub(crate) fn splice_captured(
     next_id: &mut u64,
     start_frame: u64,
     frame_length: u64,
-    captured: &[(u64, Option<String>)],
+    captured: &[(u64, ArrangementLocator)],
 ) -> Result<Arc<Vec<ArrangementLocator>>, Invalid> {
     if project.arrangement_locators().is_empty() && captured.is_empty() {
         return Ok(Arc::clone(&project.arrangement_locators));
@@ -304,7 +365,7 @@ pub(crate) fn splice_captured(
             ..locator.clone()
         });
     }
-    for (offset, name) in captured {
+    for (offset, locator) in captured {
         let frame = start_frame
             .checked_add(*offset)
             .ok_or(Invalid("pasted arrangement locator frame overflow"))?;
@@ -315,7 +376,7 @@ pub(crate) fn splice_captured(
         locators.push(ArrangementLocator {
             id,
             frame,
-            name: name.clone(),
+            ..locator.clone()
         });
     }
     locators.sort_by_key(|locator| locator.frame);
@@ -329,11 +390,55 @@ mod tests {
     use crate::{Command, Editor};
 
     #[test]
+    fn reviews_follow_identity_history_and_clipboard_splices() {
+        let mut e = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
+        let change = |expected, resolved| {
+            Command::from(SectionCommand::SetLocatorReview {
+                frame: 12,
+                expected,
+                review: Some(LocatorReview {
+                    text: "late kick".into(),
+                    resolved,
+                }),
+            })
+        };
+        let Created::ArrangementLocator(id) = e.execute(change(None, false)).unwrap() else {
+            panic!("missing locator")
+        };
+        let before = e.project().clone();
+        assert!(e.execute(change(None, true)).is_err());
+        assert_eq!(*e.project(), before);
+        e.execute(change(Some(id), true)).unwrap();
+        let locator = e.project().arrangement_locator(id).unwrap();
+        assert!(locator.review().unwrap().resolved);
+        let mut next = 100;
+        let pasted = splice_captured(
+            e.project(),
+            e.project().tempo_map(),
+            &mut next,
+            100,
+            24,
+            &[(12, locator.clone())],
+        )
+        .unwrap();
+        assert_eq!(pasted[1].frame(), 112);
+        assert_ne!(pasted[1].id(), id);
+        assert_eq!(pasted[1].review(), locator.review());
+        assert!(e.undo());
+        assert_eq!(*e.project(), before);
+        assert!(e.undo());
+        assert!(e.project().arrangement_locators().is_empty());
+        assert!(e.redo());
+        assert_eq!(*e.project(), before);
+    }
+
+    #[test]
     fn from_snapshot_validates_names_and_validate_rejects_unsorted_or_duplicate_frames() {
         let valid = from_snapshot(ArrangementLocatorSnapshot {
             id: 1,
             frame: 48_000,
             name: Some("verse".into()),
+            review: None,
         })
         .unwrap();
         assert_eq!(valid.id(), LocatorId(1));
@@ -344,6 +449,7 @@ mod tests {
                 id: 2,
                 frame: 0,
                 name: Some("   ".into()),
+                review: None,
             })
             .is_err()
         );
@@ -353,16 +459,19 @@ mod tests {
             id: LocatorId(1),
             frame: 48_000,
             name: None,
+            review: None,
         };
         let dup = ArrangementLocator {
             id: LocatorId(2),
             frame: 48_000,
             name: None,
+            review: None,
         };
         let earlier = ArrangementLocator {
             id: LocatorId(3),
             frame: 24_000,
             name: None,
+            review: None,
         };
         assert!(validate(&[earlier.clone(), a.clone()], &tempo).is_ok());
         assert!(validate(&[a.clone(), dup], &tempo).is_err());

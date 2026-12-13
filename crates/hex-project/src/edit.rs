@@ -35,6 +35,7 @@ impl Project {
         match command {
             cmd @ (SectionCommand::AddArrangementLocator { .. }
             | SectionCommand::MoveArrangementLocator { .. }
+            | SectionCommand::SetLocatorReview { .. }
             | SectionCommand::RenameArrangementLocator { .. }
             | SectionCommand::RemoveArrangementLocator(_)) => {
                 crate::arrangement_locators::apply(self, cmd)
