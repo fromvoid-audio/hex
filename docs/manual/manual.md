@@ -629,7 +629,14 @@ recording locks the grid at the start of the take. monitoring stays live. hex sn
 2. choose **software** under **monitoring** to hear the armed input through hex, or choose **hardware** and monitor directly through your interface. arm the destination track.
 3. start playback and use the audio record button in the transport. click it again to finish and commit the take as one undoable edit. keep recorded media in place for project reopen.
 
-> [early / underdeveloped] **comping and take lanes**: recorded takes commit directly to clips. arrangement take lanes and multi-pass loop comping are still unavailable.
+## recording and comping takes
+
+1. right-click the destination track header in arrangement and choose **add take lane**. hex inserts a muted track immediately above it, routed to the destination.
+2. arm the new lane and record a pass. finish recording before seeking back. repeat from the destination header for each new pass. uninterrupted loop recording across a wrap is unsupported.
+3. right-click a recorded clip and choose **comp whole take** to lay down the first pass. to replace a phrase, drag a time selection inside another take and right-click that clip for **comp selected range**. the selection must fit inside one active audio clip.
+4. listen on the destination track. each promotion replaces audio at the same time and adds short fades at new cuts. undo reverses one promotion. original takes and destination automation remain editable.
+
+the lane uses ordinary track mute and output routing. unmute it to audition, then mute it again before comping. changing the output changes its comp destination. the comp uses the dry clip, so put shared effects on the destination. keep all take files available after saving. if a recording fails, check the reported file path before retrying.
 
 ## always-on rolling audio recorder
 
@@ -1128,7 +1135,7 @@ hex is active alpha software on macos apple silicon. the table below summarizes 
 | **midi effects browser & ui** | `[early / underdeveloped]` | all 9 native midi processors work in dsp and device picker, but use generic parameter rows, have no modulator banks, and are not listed in the left browser. |
 | **clap & au plug-in hosting** | `[early / underdeveloped]` | clap supports offline bundle scanning only (no hosting); audio units (au) hosting is not implemented; vst3 hosting is macos arm64 only. |
 | **track freeze / flatten** | `[early / underdeveloped]` | engine commands and storage persistence exist, but zero ui menus or shortcuts are wired yet (use bounce workflows instead). |
-| **comping & take lanes** | not implemented | no multi-pass arrangement take lanes or comping tools yet. |
+| **comping & take lanes** | partial | [record separate passes](#recording-and-comping-takes) and promote whole clips or selected phrases. finish each recording before a loop wraps. |
 | **groove pool / swing** | not implemented | no global groove extraction or swing quantization engine yet. |
 | **midi learn & control surface scripts** | not implemented | hardware midi input/recording and mpe work, but there is no daw-wide midi cc learn table or hardware controller scripting framework. |
 | **automation latch / write modes** | not implemented | touch-style gesture recording and retrospective capture work; latch and write modes are not implemented. |

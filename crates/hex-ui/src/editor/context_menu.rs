@@ -51,6 +51,12 @@ pub(super) struct ClipAliasAction {
 
 #[derive(Clone)]
 pub(super) enum EditorContextAction {
+    TakeLane {
+        track: TrackId,
+        generation: u64,
+        revision: u64,
+        promotion: Option<(TrackId, u64, u64)>,
+    },
     ExplainTrack {
         track: TrackId,
         generation: u64,

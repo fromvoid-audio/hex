@@ -102,6 +102,24 @@ impl EditorView {
         if let Some(track) = after_track
             && let Some(menu) = &mut self.interaction.context_menu
         {
+            if self.mode == super::super::EditorMode::Arrangement
+                && state
+                    .project
+                    .track(track)
+                    .is_some_and(|t| !t.is_group() && !t.is_frozen())
+            {
+                menu.items.push(MenuItem {
+                    label: "add take lane",
+                    swatch: None,
+                    checked: false,
+                    action: EditorContextAction::TakeLane {
+                        track,
+                        generation,
+                        revision,
+                        promotion: None,
+                    },
+                });
+            }
             menu.items.push(MenuItem {
                 label: "why is this track silent?",
                 swatch: None,
@@ -547,6 +565,43 @@ impl EditorView {
                         generation,
                         clip,
                     );
+                }
+                if let Some(row) = state.project.track(track)
+                    && row.muted()
+                    && !row.is_frozen()
+                    && !row.is_group()
+                    && let hex_project::TrackOutputDestination::Track(target) =
+                        row.output_destination()
+                    && state
+                        .project
+                        .track(target)
+                        .is_some_and(|dest| !dest.is_group() && !dest.is_frozen())
+                    && let Some(take) = row.clips().iter().find(|c| c.id() == clip && c.active())
+                {
+                    let selection = self
+                        .normalized_time_selection()
+                        .filter(|r| clip_overlaps_time_range(&state.project, track, clip, r));
+                    let (label, start, end) = match selection.as_ref() {
+                        Some(range) => ("comp selected range", range.start(), range.end()),
+                        None => (
+                            "comp whole take",
+                            take.start(),
+                            take.start().saturating_add(take.duration()),
+                        ),
+                    };
+                    if let Some(menu) = &mut self.interaction.context_menu {
+                        menu.items.push(MenuItem {
+                            label,
+                            swatch: None,
+                            checked: false,
+                            action: EditorContextAction::TakeLane {
+                                track,
+                                generation,
+                                revision,
+                                promotion: Some((target, start, end)),
+                            },
+                        });
+                    }
                 }
                 let silence_target = self
                     .normalized_time_selection()
