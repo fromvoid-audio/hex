@@ -4,6 +4,13 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub enum ClipCommand {
+    /// Change one independent Arrangement clip's media without changing its
+    /// source interval, processing, placement or other users of either asset.
+    ReplaceAudioClipAsset {
+        clip: ClipId,
+        expected_asset: AssetId,
+        asset: AssetId,
+    },
     /// Copy Arrangement placements while retaining explicit shared content.
     DuplicateAliasClips(Vec<ClipId>),
     /// Duplicate a selected Arrangement group as aliases at one destination.

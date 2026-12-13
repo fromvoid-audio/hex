@@ -658,3 +658,112 @@ fn importable_assets_follow_placement_rules_for_both_device_variants() {
         );
     }
 }
+
+#[test]
+fn replace_clip_asset_preserves_edits_other_uses_and_history() {
+    use crate::ClipCommand;
+    let (mut editor, track, original) = fixture();
+    let clip = editor.project().track(track).unwrap().clips()[0].id();
+    editor
+        .execute(reuse(
+            original,
+            ExistingAudioPlacement::Clip {
+                track,
+                start: 100,
+                overwrite: false,
+            },
+        ))
+        .unwrap();
+    let (_, replacement, _) = imported(
+        &editor
+            .execute(new_import(track, 200, "new.wav", 150, false))
+            .unwrap(),
+    );
+    editor
+        .execute(
+            ClipCommand::SetAudioClipGain {
+                clip,
+                millidb: -3000,
+            }
+            .into(),
+        )
+        .unwrap();
+    editor
+        .execute(
+            ClipCommand::SetClipFades {
+                clip,
+                fade_in: 10,
+                fade_out: 20,
+            }
+            .into(),
+        )
+        .unwrap();
+    editor
+        .execute(ClipCommand::SetAudioClipPitch { clip, cents: 100 }.into())
+        .unwrap();
+    let before = editor.project().clone();
+    let command = Command::from(ClipCommand::ReplaceAudioClipAsset {
+        clip,
+        expected_asset: original,
+        asset: replacement,
+    });
+    let revision = editor.history_revision();
+    let preview = editor.stage_preview(command.clone()).unwrap();
+    assert_eq!(editor.project(), &before);
+    assert_eq!(editor.history_revision(), revision);
+    let mut expected = before.clone();
+    expected.clip_mut(clip).unwrap().asset = replacement;
+    assert_eq!(*preview, expected);
+    editor.execute(command).unwrap();
+    assert_eq!(editor.project(), &expected);
+    assert_eq!(
+        Project::from_snapshot(expected.snapshot()).unwrap(),
+        expected
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before);
+    assert!(editor.redo());
+    assert_eq!(editor.project(), &expected);
+}
+
+#[test]
+fn replace_clip_asset_refuses_stale_short_and_linked_sources_atomically() {
+    use crate::ClipCommand;
+    let (mut editor, track, original) = fixture();
+    let clip = editor.project().track(track).unwrap().clips()[0].id();
+    let (_, short, _) = imported(
+        &editor
+            .execute(new_import(track, 300, "short.wav", 99, false))
+            .unwrap(),
+    );
+    let (_, other, _) = imported(
+        &editor
+            .execute(new_import(track, 400, "other.wav", 100, false))
+            .unwrap(),
+    );
+    let swap = |expected_asset, asset| {
+        Command::from(ClipCommand::ReplaceAudioClipAsset {
+            clip,
+            expected_asset,
+            asset,
+        })
+    };
+    editor
+        .execute(ClipCommand::DuplicateAliasClips(vec![clip]).into())
+        .unwrap();
+    let linked = editor.project().clone();
+    assert!(editor.execute(swap(original, other)).is_err());
+    assert_eq!(editor.project(), &linked);
+    assert!(editor.undo());
+    let before = editor.project().clone();
+    for command in [
+        swap(short, other),
+        swap(original, short),
+        swap(original, AssetId(u64::MAX)),
+        swap(original, original),
+    ] {
+        assert!(editor.execute(command).is_err());
+        assert_eq!(editor.project(), &before);
+        assert!(editor.can_redo());
+    }
+}

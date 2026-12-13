@@ -372,6 +372,13 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         ClipCommand::SetClipFadeEnvelope { clip, .. } => {
             describe!("set_clip_fade_envelope"; ["clip" => clip.value()]; omitted="fade")
         }
+        ClipCommand::ReplaceAudioClipAsset {
+            clip,
+            expected_asset,
+            asset,
+        } => {
+            describe!("replace_audio_clip_asset"; ["clip" => clip.value(), "expected_asset" => expected_asset.value(), "asset" => asset.value()]; omitted="")
+        }
         ClipCommand::SetAudioClipGain { clip, millidb } => {
             describe!("set_audio_clip_gain"; ["clip" => clip.value(), "millidb" => millidb]; omitted="")
         }

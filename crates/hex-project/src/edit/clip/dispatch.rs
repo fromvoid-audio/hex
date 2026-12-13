@@ -64,6 +64,11 @@ impl Project {
         command: ClipCommand,
     ) -> Result<Created, Invalid> {
         match command {
+            ClipCommand::ReplaceAudioClipAsset {
+                clip,
+                expected_asset,
+                asset,
+            } => self.replace_audio_clip_asset(clip, expected_asset, asset),
             ClipCommand::CopyConsoleClipToArrangement {
                 source_track,
                 scene,
