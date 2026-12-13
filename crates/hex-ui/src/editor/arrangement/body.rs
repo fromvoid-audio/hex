@@ -610,6 +610,29 @@ impl EditorView {
                 );
             }
         }
+        if let Some(viewport) = playhead_viewport
+            && self.selected_clip.is_some()
+        {
+            let owner = cx.entity();
+            body = body.child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, cx| {
+                        let mut lane =
+                            clip_timeline_hit_bounds(bounds, window.content_mask().bounds);
+                        lane.size.width -= px(header_width);
+                        owner.read(cx).clip_selection_edges(viewport, lane).paint(
+                            lane,
+                            theme::color_in(active_theme, theme::PaletteRole::Primary),
+                            window,
+                            "clips",
+                        );
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            );
+        }
         body.children(
             self.time_selection_cursor_layer()
                 .map(|layer| layer.right(px(header_width))),

@@ -273,6 +273,7 @@ pub(crate) mod screenshot_showcase;
 mod scrub;
 mod seek;
 mod selection;
+mod selection_edges;
 mod selection_fades;
 mod session_audio_panel;
 mod session_grid;

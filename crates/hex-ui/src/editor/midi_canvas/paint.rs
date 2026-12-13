@@ -11,6 +11,7 @@ mod roll_events;
 mod roll_paint;
 
 pub(super) struct RollPaintInput {
+    selection_edges: crate::editor::selection_edges::Edges,
     pub(super) entity: gpui::Entity<EditorView>,
     pub(super) clip_id: hex_project::ClipId,
     pub(super) clip_len: BeatTime,
@@ -322,6 +323,7 @@ impl EditorView {
         let playhead_slots = std::rc::Rc::clone(&self.audio_pub.playback_subviews.slots);
         let playhead_raw_span = beat_span.raw();
         let paint_input = RollPaintInput {
+            selection_edges: self.note_selection_edges(key, notes),
             entity: entity.clone(),
             clip_id,
             clip_len,

@@ -833,3 +833,64 @@ fn resized_grid_rebounds_manual_zoom_and_keeps_the_full_note_fit(cx: &mut TestAp
         assert_eq!(view.midi_editor.piano_pitch, full)
     });
 }
+
+#[gpui::test]
+fn selected_notes_beyond_the_roll_follow_time_pitch_and_clear(cx: &mut TestAppContext) {
+    let (mut visual, editor, _environment, clip) = fixture(cx);
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::from_quarters(2).unwrap(),
+                duration: BeatTime::ONE,
+                pitch: 72,
+                channel: 0,
+                velocity: 100,
+            }
+        ))));
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |v, cx| {
+        let note = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .midi_source(clip)
+            .unwrap()
+            .notes()[0]
+            .id();
+        v.midi_editor.selection.set_single(note);
+        v.midi_editor.piano_pitch = crate::editor::PitchViewport::from_rows(40, 20).unwrap();
+        v.midi_editor.piano_beat_start = 0;
+        v.midi_editor.piano_beat_span = BeatTime::ONE;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("notes-selection-above").is_some());
+    assert!(visual.debug_bounds("notes-selection-right").is_some());
+    assert!(visual.debug_bounds("notes-selection-left").is_none());
+    editor.update(&mut visual, |v, cx| {
+        v.midi_editor.piano_pitch = crate::editor::PitchViewport::from_rows(60, 20).unwrap();
+        v.midi_editor.piano_beat_start = i128::from(BeatTime::ONE.raw()) * 2;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("notes-selection-above").is_none());
+    assert!(visual.debug_bounds("notes-selection-right").is_none());
+    editor.update(&mut visual, |v, cx| {
+        v.midi_editor.piano_pitch = crate::editor::PitchViewport::from_rows(80, 20).unwrap();
+        v.midi_editor.piano_beat_start = i128::from(BeatTime::ONE.raw()) * 3;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("notes-selection-below").is_some());
+    assert!(visual.debug_bounds("notes-selection-left").is_some());
+    editor.update(&mut visual, |v, cx| {
+        v.midi_editor.selection.clear();
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("notes-selection-below").is_none());
+    assert!(visual.debug_bounds("notes-selection-left").is_none());
+}
