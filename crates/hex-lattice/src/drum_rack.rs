@@ -61,9 +61,8 @@ use crate::{
 };
 use hex_lattice_contract::{
     DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot, DeviceContractError, DeviceTypeId,
-    MAX_DEVICE_ASSET_REFERENCES, MAX_NATIVE_DEVICE_STATE_BYTES, NativeDeviceMetadata,
-    NativeDeviceState, ParameterDescriptor, ParameterId, ParameterKind, ParameterPresentation,
-    ParameterValue,
+    MAX_DEVICE_ASSET_REFERENCES, NativeDeviceMetadata, NativeDeviceState, ParameterDescriptor,
+    ParameterId, ParameterKind, ParameterPresentation, ParameterValue,
 };
 use std::{
     any::Any,
@@ -72,7 +71,7 @@ use std::{
 };
 
 /// Reserved native instrument type ID for a bounded Drum Rack.
-pub const DRUM_RACK_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.rack.drum");
+pub use hex_lattice_contract::DRUM_RACK_TYPE_ID;
 /// Prior v1 wire format (single main output per pad) migrated cleanly to v2.
 pub const DRUM_RACK_STATE_VERSION_V1: u32 = 1;
 /// Current v2 wire format adding explicit per-pad native output port (`HXDR`).
