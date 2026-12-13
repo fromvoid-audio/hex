@@ -1,5 +1,6 @@
-//! A copied groove holds only sixteenth-note phase deviations and accents.
+//! A copied groove stores sixteenth-note deviations and exact rhythmic gates.
 //! Each destination note is edited once, even when its source repeats.
+mod gate;
 use super::quantize::{first_onset, preserve_gates, shifted_note_start};
 use crate::{
     context_menu::MenuItem,
@@ -32,6 +33,8 @@ impl Drop for Clipboard {
 }
 
 struct Template {
+    cycle: u64,
+    gates: BTreeMap<u64, (u64, u8)>,
     steps: u64,
     hits: BTreeMap<u64, (i128, u8)>,
 }
@@ -43,11 +46,16 @@ fn nearest(raw: u64) -> u64 {
 impl Template {
     fn new(length: u64) -> Self {
         Self {
+            cycle: length.max(1),
+            gates: BTreeMap::new(),
             steps: nearest(length).max(1),
             hits: BTreeMap::new(),
         }
     }
-    fn add(&mut self, raw: u64, velocity: u8) {
+    fn add(&mut self, raw: u64, velocity: u8, duration: u64) {
+        let gate = self.gates.entry(raw % self.cycle).or_default();
+        gate.0 = gate.0.max(duration);
+        gate.1 = gate.1.max(velocity);
         let line = nearest(raw);
         let hit = (
             i128::from(raw) - i128::from(line) * i128::from(STEP),
@@ -76,7 +84,11 @@ impl Template {
         let mut template = Self::new(length);
         for note in clip.notes().iter().filter(|n| n.active()) {
             if let Some(hit) = first_onset(playback, note.start(), note.duration())? {
-                template.add(hit.timeline_start().raw(), note.velocity());
+                template.add(
+                    hit.timeline_start().raw(),
+                    note.velocity(),
+                    hit.gate_duration().raw(),
+                );
             }
         }
         Ok(template)
@@ -103,7 +115,19 @@ impl Template {
         let onsets =
             hex_engine::detect_transients(samples, rate, &mut || cancel.load(Ordering::Acquire))
                 .map_err(|_| Invalid("could not detect groove transients"))?;
-        for offset in onsets {
+        // An attack already present at frame zero has no preceding quiet
+        // analysis window. Keep it once even if the scanner reports it late.
+        let leading = samples
+            .iter()
+            .take((rate / 400) as usize)
+            .flatten()
+            .any(|s| s.abs() > 0.001);
+        let offsets = leading.then_some(0).into_iter().chain(
+            onsets
+                .into_iter()
+                .filter(|&frame| !leading || frame > u64::from(rate / 200)),
+        );
+        for offset in offsets {
             if cancel.load(Ordering::Acquire) {
                 return Err(Invalid("groove capture cancelled"));
             }
@@ -118,9 +142,22 @@ impl Template {
                 .flatten()
                 .fold(0.0_f32, |v, s| v.max(s.abs()));
             if peak > 0.0 {
+                // Keep the attack open until the first quiet 10 ms block,
+                // bounded to half a second and cut at the next attack.
+                let block = (rate / 100).max(1) as usize;
+                let blocks = tail
+                    .chunks(block)
+                    .take(50)
+                    .skip(1)
+                    .take_while(|window| window.iter().flatten().any(|s| s.abs() > peak * 0.1))
+                    .count()
+                    + 1;
+                let end = (offset + (blocks.max(3) * block) as u64).min(samples.len() as u64);
+                let onset = beat(offset)?;
                 template.add(
-                    beat(offset)?,
+                    onset,
                     (peak.sqrt() * 127.0).round().clamp(1.0, 127.0) as u8,
+                    beat(end)?.saturating_sub(onset),
                 );
             }
         }
@@ -170,11 +207,17 @@ impl Template {
 }
 
 #[derive(Clone, Copy)]
+enum Operation {
+    Copy,
+    Blend(u8),
+    Gate,
+}
+#[derive(Clone, Copy)]
 pub(in crate::editor) struct Action {
     generation: u64,
     revision: u64,
     clip: ClipId,
-    strength: Option<u8>,
+    operation: Operation,
 }
 impl Action {
     pub(in crate::editor) fn current(self, view: &EditorView) -> bool {
@@ -197,7 +240,7 @@ pub(in crate::editor) fn append(
     if !midi && state.project.clip(clip).is_none() {
         return;
     }
-    let mut add = |label, strength| {
+    let mut add = |label, operation| {
         items.push(MenuItem {
             label,
             swatch: None,
@@ -206,11 +249,14 @@ pub(in crate::editor) fn append(
                 generation,
                 revision: state.revision,
                 clip,
-                strength,
+                operation,
             }),
         })
     };
-    add("copy groove", None);
+    add("copy groove", Operation::Copy);
+    if clipboard.template.is_some() {
+        add("apply rhythm gate", Operation::Gate);
+    }
     if midi && clipboard.template.is_some() {
         for (label, strength) in [
             ("apply groove · 25%", 25),
@@ -218,7 +264,7 @@ pub(in crate::editor) fn append(
             ("apply groove · 75%", 75),
             ("apply groove · 100%", 100),
         ] {
-            add(label, Some(strength));
+            add(label, Operation::Blend(strength));
         }
     }
 }
@@ -232,7 +278,16 @@ impl EditorView {
             return;
         };
         let clip = action.clip;
-        if let Some(strength) = action.strength {
+        if let Operation::Gate = action.operation {
+            if let Some(template) = &self.midi_editor.groove.template {
+                match template.gate(&state.project, clip) {
+                    Ok(command) => {
+                        self.enqueue(Request::Edit(command));
+                    }
+                    Err(error) => self.error = Some(error.0.into()),
+                }
+            }
+        } else if let Operation::Blend(strength) = action.operation {
             if let Some(template) = &self.midi_editor.groove.template
                 && let Some(target) = state.project.midi_clip(clip)
             {
@@ -536,5 +591,156 @@ mod tests {
             let target = v.state.as_ref().unwrap().project.midi_clip(clip).unwrap();
             assert!(groove.updates(target, 100).is_err());
         });
+    }
+
+    #[gpui::test]
+    fn rhythm_gates_a_chord_and_audio_without_changing_sources(cx: &mut TestAppContext) {
+        use hex_project::Editor;
+        let (mut visual, editor, _env, clip) = fixture(cx);
+        let track = editor.read_with(&visual, |v, _| v.selected_track.unwrap());
+        editor.update(&mut visual, |v, _| {
+            assert!(
+                v.enqueue(Request::Edit(
+                    MidiCommand::AddMidiNotes {
+                        clip,
+                        notes: [60, 64, 67]
+                            .map(|p| MidiNoteInsert {
+                                duration: BeatTime::from_quarters(4).unwrap(),
+                                ..note(0, p, 110)
+                            })
+                            .to_vec()
+                    }
+                    .into()
+                ))
+            );
+        });
+        pump(&editor, &mut visual);
+        editor.update(&mut visual, |v, _| {
+            assert!(
+                v.enqueue(Request::Edit(
+                    MidiCommand::PlaceMidiClipWithNotes {
+                        track,
+                        start: BeatTime::from_quarters(4).unwrap(),
+                        length: BeatTime::ONE,
+                        notes: vec![note(0, 40, 120), note(STEP, 42, 60)]
+                    }
+                    .into()
+                ))
+            );
+        });
+        pump(&editor, &mut visual);
+        let baseline = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
+        let source = &baseline.track(track).unwrap().midi_clips()[1];
+        editor.update(&mut visual, |v, cx| {
+            let state = v.state.as_ref().unwrap();
+            let action = Action {
+                generation: v.project_generation,
+                revision: state.revision,
+                clip: source.id(),
+                operation: Operation::Copy,
+            };
+            v.groove_action(action, cx);
+            let mut menu = Vec::new();
+            append(
+                &mut menu,
+                v.state.as_ref().unwrap(),
+                &v.midi_editor.groove,
+                v.project_generation,
+                clip,
+            );
+            let EditorContextAction::Groove(gate) = menu
+                .iter()
+                .find(|i| i.label == "apply rhythm gate")
+                .unwrap()
+                .action
+            else {
+                panic!("missing rhythm gate")
+            };
+            v.groove_action(gate, cx);
+        });
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            let project = &v.state.as_ref().unwrap().project;
+            let target = project.midi_clip(clip).unwrap();
+            assert_eq!(target.notes(), baseline.midi_clip(clip).unwrap().notes());
+            assert_eq!(project.midi_clip(source.id()), Some(source));
+            let gain = |t| target.volume().gain_at(BeatTime::from_raw(t)).linear();
+            assert_eq!(gain(STEP / 16), 1.);
+            assert_eq!(gain(STEP / 2), 0.);
+            assert_eq!(gain(5 * STEP + STEP / 16), 0.5);
+            assert_eq!(
+                hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap(),
+                **project
+            );
+            let template = v.midi_editor.groove.template.as_ref().unwrap();
+            assert!(template.gate(project, clip).is_err());
+            let (audio, _, _, id) = crate::editor::rendered_test_fixture::audio_project();
+            let mut e = Editor::new(audio.clone(), 4).unwrap();
+            e.execute(template.gate(&audio, id).unwrap()).unwrap();
+            let edited = e.project().clip(id).unwrap();
+            assert_eq!(edited.asset(), audio.clip(id).unwrap().asset());
+            let points = &edited.audio_edit().unwrap().domain.source_gain;
+            assert_eq!(points[0].gain_q16, 0);
+            assert_eq!(points[1].gain_q16, hex_project::SOURCE_GAIN_UNITY);
+            assert_eq!(points[5].gain_q16, hex_project::SOURCE_GAIN_UNITY / 2);
+            assert_eq!(
+                hex_storage::decode(&hex_storage::encode(e.project()).unwrap()).unwrap(),
+                *e.project()
+            );
+            assert!(e.undo());
+            assert_eq!(e.project(), &audio);
+        });
+        editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.state.as_ref().unwrap().project, baseline)
+        });
+    }
+
+    #[gpui::test]
+    fn leading_audio_attack_and_decay_repeat_without_filling_rests(_cx: &mut TestAppContext) {
+        let (project, _, _, id) = crate::editor::rendered_test_fixture::audio_project();
+        let mut frames = vec![[0.; 2]; 48000];
+        frames[..48].fill([1.; 2]);
+        frames[24000..28800].fill([0.25; 2]);
+        let template = Template::from_audio(
+            &frames,
+            48000,
+            0,
+            project.tempo_map(),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let mut editor = hex_project::Editor::new(project.clone(), 2).unwrap();
+        editor
+            .execute(template.gate(&project, id).unwrap())
+            .unwrap();
+        let points = &editor
+            .project()
+            .clip(id)
+            .unwrap()
+            .audio_edit()
+            .unwrap()
+            .domain
+            .source_gain;
+        for start in [0, 48000] {
+            assert!(points.iter().any(|p| p.frame == start && p.gain_q16 == 0));
+            assert!(points.iter().any(|p| p.frame > start
+                && p.frame < start + 500
+                && p.gain_q16 == hex_project::SOURCE_GAIN_UNITY));
+            assert!(
+                points
+                    .iter()
+                    .any(|p| p.frame == start + 1440 && p.gain_q16 == 0)
+            );
+            assert!(
+                points
+                    .iter()
+                    .any(|p| p.frame > start + 27000 && p.frame < start + 29500 && p.gain_q16 > 0)
+            );
+        }
+        let mut tiny = Template::new(1);
+        tiny.add(0, 100, 1);
+        assert!(tiny.gate(&project, id).is_err());
     }
 }
