@@ -74,6 +74,7 @@ impl EditorView {
             .border_r_1().border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
             .bg(rgb(active_theme.color(theme::PaletteRole::Raised)))
             .debug_selector(|| "midi-source-controls".into())
+            .children(self.clip_automation_button(cx))
             .children(has_arrangement_clip.then(|| stepper(SourceField::ArrangementLength,
                 "clip length", source_values.arrangement_length,
                 "shorten arrangement length by one midi grid step",

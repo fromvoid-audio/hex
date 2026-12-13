@@ -502,6 +502,16 @@ with the computer midi keyboard off, select one or more clips of one media kind 
 - **clip and event gain**: hold `option` and drag vertically on an arrangement audio clip's top edge (between trim corners) or an event's top edge to adjust gain in db; hold `shift` for fine precision. when multiple audio clips are selected, gain changes apply relatively across the selection.
 - select an audio event or drag a time range, then click **random gain**. use **−** and **+** to set the range from 0 to ±24 db in 0.5 db steps. each click adjusts each touched event independently from its current gain, including the parts outside the selection. the default is ±3 db. undo restores the entire selection in one step and redo recalls the same gains.
 
+## clip automation
+
+open an arrangement clip and click **automation** in the audio editor or piano roll. the line controls audio source gain or midi clip volume. the background shows the source waveform or notes. the ruler covers the full source, including material beyond the current trim. a loop repeats the same source curve. grouped audio with independent processing roots has no shared source lane.
+
+- click to add a point or drag one to change its time and level. release to commit one edit. press **escape** while dragging to cancel.
+- turn on **snap** for 10 ms audio steps or sixteenth notes in midi. the readout shows the selected time and level in db.
+- use the left and right arrows to select points and up or down to adjust the level by 1 db. double-click a point or press **delete** to remove it.
+- **fade in** and **fade out** replace the curve with a full-source ramp. **reset** clears the curve to unity and preserves the separate clip gain. use **command+z** to undo.
+- click **audio** or **notes** to return to the editor.
+
 ## warping, warp pins, and audio clip pitch
 
 ![kick intro uses a four-second source inside an eight-second clip. loop is on. the source ends at 4.000s while the clip continues to 8.000s.](images/inspector.png){width=61%}

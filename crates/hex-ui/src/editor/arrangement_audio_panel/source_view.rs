@@ -120,7 +120,6 @@ pub(super) fn waveform_panel(
         )
         .child(control)
         .child(clip_chrome::divider(active_theme))
-        .child(clip_chrome::label(active_theme, "scale"))
         .child(
             waveform::button(
                 active_theme,

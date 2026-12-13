@@ -170,6 +170,7 @@ pub(super) fn view(
         .text_color(rgb(theme::clip_activity_text(active_theme, fill, active)))
         .text_xs()
         .debug_selector(|| "audio-clip-title".into())
+        .children(view.clip_automation_button(cx))
         .child(
             div()
                 .id("audio-clip-name")

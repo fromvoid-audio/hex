@@ -466,6 +466,7 @@ impl EditorView {
         }
         let track_io_closed = self.tracks.io.clear_menu();
         if super::super::device_panel::cancel_sampler_boundary(self)
+            | self.cancel_clip_curve_drag()
             | self.cancel_audio_loop_gesture()
             | self.cancel_loop_rail_gesture()
             | self.cancel_locked_play_start_drag()

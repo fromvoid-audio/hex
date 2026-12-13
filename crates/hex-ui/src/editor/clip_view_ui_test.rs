@@ -389,6 +389,11 @@ fn audio_inspector_reflows_around_the_waveform(cx: &mut TestAppContext) {
             let grid = visual.debug_bounds("audio-event-grid").unwrap();
             let fit = visual.debug_bounds("audio-zoom-fit").unwrap();
             assert!(grid.left() > toolbar.center().x && fit.right() <= toolbar.right());
+            let back = visual.debug_bounds("audio-zoom-back").unwrap();
+            assert!(
+                back.right() <= toolbar.right(),
+                "{back:?} outside {toolbar:?}"
+            );
         } else {
             assert!(position.top() >= gain.bottom());
             assert!(toolbar.size.width > sidebar.size.width);

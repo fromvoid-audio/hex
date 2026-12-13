@@ -12,7 +12,8 @@ impl EditorView {
         request: SessionRequest,
         cx: &mut Context<Self>,
     ) {
-        if !self.cancel_sampler_drafts(cx)
+        if !self.cancel_clip_curve_drag()
+            && !self.cancel_sampler_drafts(cx)
             && !self.cancel_gain_draft(cx)
             && super::super::device_panel::finalize_controls(self, cx)
         {
