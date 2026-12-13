@@ -70,14 +70,18 @@ impl SessionPlayback {
         } else {
             None
         };
-        let mut detached_pre = (detached_sends.is_some()
+        let mut detached_pre = if detached_sends.is_some()
             && self
                 .revision
                 .arrangement()
                 .return_buses()
                 .iter()
-                .any(|b| b.pre_fader))
-        .then(|| [[0.0; 2]; MAX_TRACKS]);
+                .any(|b| b.pre_fader)
+        {
+            Some([[0.0; 2]; MAX_TRACKS])
+        } else {
+            None
+        };
         if let Some(detached) = detached.as_mut() {
             self.render_detached_tails(
                 performance_frame,
