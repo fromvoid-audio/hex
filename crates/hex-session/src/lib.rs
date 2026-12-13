@@ -367,6 +367,7 @@ fn validate_command_media(command: &Command) -> Result<(), SessionError> {
         Command::Clip(clip) => matches!(
             clip.as_ref(),
             ClipCommand::AddAsset { .. }
+                | ClipCommand::ImportAudioClipReplacement { .. }
                 | ClipCommand::ImportAudioTrack { .. }
                 | ClipCommand::ImportPreparedAudioTrack { .. }
                 | ClipCommand::ImportPreparedAudioTrackAt { .. }

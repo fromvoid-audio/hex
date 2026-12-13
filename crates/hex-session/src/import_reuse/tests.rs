@@ -421,3 +421,58 @@ fn replacing_audio_with_restored_modification_time_never_reuses_stale_pcm() {
     assert_eq!(session.project().assets().count(), 2);
     assert!(session.unchanged_resident_import(&path).is_some());
 }
+
+#[test]
+fn replacement_is_prepared_before_commit_and_reuses_the_original_on_return() {
+    let dir = Folder::new();
+    let first = dir.0.join("first.wav");
+    let second = dir.0.join("second.wav");
+    write_wav(&first, 64);
+    write_wav(&second, 128);
+    let mut session = session();
+    let (_, original, clip) = imported(&session.import(prepared(&first)).unwrap());
+    let before = session.project().clone();
+    let totals = residency(&session);
+    let command = prepared(&second)
+        .replacement_command(clip, original)
+        .unwrap();
+    assert!(session.validate_prepared_command(&command).is_err());
+    let failed = session.replace_prepared_audio_clip_with(
+        prepared(&second),
+        clip,
+        original,
+        None,
+        |candidate| {
+            let asset = candidate.project.clip(clip).unwrap().asset();
+            assert_ne!(asset, original);
+            assert!(candidate.media.contains_key(&asset));
+            Err::<(), _>(crate::SessionError::Invalid("playback refused"))
+        },
+    );
+    assert!(matches!(
+        failed,
+        Err(crate::SessionError::Invalid("playback refused"))
+    ));
+    assert_eq!(session.project(), &before);
+    assert_eq!(residency(&session), totals);
+    let (Created::Asset(replacement), revision) = session
+        .replace_prepared_audio_clip_revision(prepared(&second), clip, original, None)
+        .unwrap()
+    else {
+        panic!("expected replacement asset")
+    };
+    assert_eq!(session.project().clip(clip).unwrap().asset(), replacement);
+    let after = residency(&session);
+    assert_eq!(after.0, totals.0 + 1);
+    session
+        .replace_prepared_audio_clip_revision(prepared(&first), clip, replacement, Some(&revision))
+        .unwrap();
+    assert_eq!(session.project().clip(clip).unwrap().asset(), original);
+    assert_eq!(residency(&session), after);
+    assert!(session.undo());
+    assert_eq!(session.project().clip(clip).unwrap().asset(), replacement);
+    assert!(session.undo());
+    assert_eq!(content(session.project()), content(&before));
+    assert!(session.redo());
+    assert_eq!(session.project().clip(clip).unwrap().asset(), replacement);
+}

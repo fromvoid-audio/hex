@@ -12,6 +12,31 @@ pub(crate) struct PreparedAudioClipImport<'a> {
     pub(crate) bounce: Option<hex_project::ClipId>,
 }
 
+impl PreparedImport {
+    fn playback_frame_count(&self) -> Result<u64, SessionError> {
+        u64::try_from(self.waveform.source_frames())
+            .map_err(|_| SessionError::Invalid("decoded frame count exceeds project range"))
+    }
+
+    pub(crate) fn replacement_command(
+        &self,
+        clip: hex_project::ClipId,
+        expected_asset: AssetId,
+    ) -> Result<Command, SessionError> {
+        Ok(Command::from(
+            hex_project::ClipCommand::ImportAudioClipReplacement {
+                clip,
+                expected_asset,
+                path: self.path.clone(),
+                source_sample_rate: self.source_sample_rate,
+                source_frames: self.source_frames,
+                playback_frames: self.playback_frame_count()?,
+                conversion_version: self.conversion_version,
+            },
+        ))
+    }
+}
+
 impl Session {
     /// Commit one prepared import. All resource checks and fallible reservations
     /// happen before the canonical project edit, so the commit cannot orphan it.
@@ -97,8 +122,7 @@ impl Session {
         if self.media.len() >= MAX_ASSETS {
             return Err(SessionError::Invalid("resident asset limit reached"));
         }
-        let frames = u64::try_from(prepared.waveform.source_frames())
-            .map_err(|_| SessionError::Invalid("decoded frame count exceeds project range"))?;
+        let frames = prepared.playback_frame_count()?;
         let new_resident_frames = self
             .resident_frames
             .checked_add(
@@ -256,7 +280,7 @@ impl Session {
         prepare: impl FnOnce(import_batch::Preparation<'_>) -> Result<T, SessionError>,
     ) -> Result<(Created, T), SessionError> {
         let PreparedAudioClipImport {
-            prepared,
+            mut prepared,
             track,
             start,
             previous,
@@ -283,12 +307,91 @@ impl Session {
                 prepare,
             );
         }
+        let frames = prepared.playback_frame_count()?;
+        let path = std::mem::take(&mut prepared.path);
+        let command = if let Some(clip) = bounce {
+            Command::from(hex_project::ClipCommand::ConvertMidiClipToAudio { clip, path, frames })
+        } else if overwrite {
+            Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioClipWithOverwrite {
+                    track,
+                    start,
+                    path,
+                    source_sample_rate: prepared.source_sample_rate,
+                    source_frames: prepared.source_frames,
+                    playback_frames: frames,
+                    conversion_version: prepared.conversion_version,
+                },
+            )
+        } else {
+            Command::from(hex_project::ClipCommand::ImportPreparedAudioClip {
+                track,
+                start,
+                path,
+                source_sample_rate: prepared.source_sample_rate,
+                source_frames: prepared.source_frames,
+                playback_frames: frames,
+                conversion_version: prepared.conversion_version,
+            })
+        };
+        self.prepare_new_clip_media(prepared, command, previous, prepare)
+    }
+
+    /// Prepare a replacement using a decoded file. A matching resident file
+    /// keeps its existing asset. The returned graph and edit share a candidate.
+    pub fn replace_prepared_audio_clip_revision(
+        &mut self,
+        prepared: PreparedImport,
+        clip: hex_project::ClipId,
+        expected_asset: AssetId,
+        previous: Option<&hex_engine::PreparedRevision>,
+    ) -> Result<(Created, Arc<hex_engine::PreparedRevision>), SessionError> {
+        self.replace_prepared_audio_clip_with(
+            prepared,
+            clip,
+            expected_asset,
+            previous,
+            crate::import_reuse::prepare_resident_revision,
+        )
+    }
+
+    pub(crate) fn replace_prepared_audio_clip_with<T>(
+        &mut self,
+        prepared: PreparedImport,
+        clip: hex_project::ClipId,
+        expected_asset: AssetId,
+        previous: Option<&hex_engine::PreparedRevision>,
+        prepare: impl FnOnce(import_batch::Preparation<'_>) -> Result<T, SessionError>,
+    ) -> Result<(Created, T), SessionError> {
+        if prepared.audio.sample_rate() != self.project().sample_rate() {
+            return Err(SessionError::Invalid(
+                "prepared audio sample rate differs from project",
+            ));
+        }
+        if let Some(asset) = self.reusable_import_asset(&prepared) {
+            let command = Command::from(hex_project::ClipCommand::ReplaceAudioClipAsset {
+                clip,
+                expected_asset,
+                asset,
+            });
+            return self.prepare_existing_media_edit(command, previous, prepare);
+        }
+        let command = prepared.replacement_command(clip, expected_asset)?;
+        self.prepare_new_clip_media(prepared, command, previous, prepare)
+    }
+
+    fn prepare_new_clip_media<T>(
+        &mut self,
+        prepared: PreparedImport,
+        command: Command,
+        previous: Option<&hex_engine::PreparedRevision>,
+        prepare: impl FnOnce(import_batch::Preparation<'_>) -> Result<T, SessionError>,
+    ) -> Result<(Created, T), SessionError> {
         let file_identity = prepared.file_identity;
         if self.media.len() >= MAX_ASSETS {
             return Err(SessionError::Invalid("resident asset limit reached"));
         }
-        let frames = u64::try_from(prepared.waveform.source_frames())
-            .map_err(|_| SessionError::Invalid("decoded frame count exceeds project range"))?;
+        let frames = prepared.playback_frame_count()?;
         let new_resident_frames = self
             .resident_frames
             .checked_add(
@@ -323,37 +426,8 @@ impl Session {
             .flat_map(|media| [&media.source_audio, &media.audio])
             .chain([&prepared.source_audio, &prepared.audio])
             .collect::<Vec<_>>();
-        let (created, (asset_id, revision)) = self.editor.execute_prepared(
-            if let Some(clip) = bounce {
-                Command::from(hex_project::ClipCommand::ConvertMidiClipToAudio {
-                    clip,
-                    path: prepared.path,
-                    frames,
-                })
-            } else if overwrite {
-                Command::from(
-                    hex_project::ClipCommand::ImportPreparedAudioClipWithOverwrite {
-                        track,
-                        start,
-                        path: prepared.path,
-                        source_sample_rate: prepared.source_sample_rate,
-                        source_frames: prepared.source_frames,
-                        playback_frames: frames,
-                        conversion_version: prepared.conversion_version,
-                    },
-                )
-            } else {
-                Command::from(hex_project::ClipCommand::ImportPreparedAudioClip {
-                    track,
-                    start,
-                    path: prepared.path,
-                    source_sample_rate: prepared.source_sample_rate,
-                    source_frames: prepared.source_frames,
-                    playback_frames: frames,
-                    conversion_version: prepared.conversion_version,
-                })
-            },
-            |candidate| {
+        let (created, (asset_id, revision)) =
+            self.editor.execute_prepared(command, |candidate| {
                 let mut added = candidate
                     .assets()
                     .filter(|asset| !candidate_media.contains_key(&asset.id()));
@@ -383,8 +457,7 @@ impl Session {
                     previous,
                 })?;
                 Ok((asset_id, revision))
-            },
-        )?;
+            })?;
         self.media.insert(
             asset_id,
             ResidentAsset {
@@ -436,8 +509,7 @@ impl Session {
         if self.media.len() >= MAX_ASSETS {
             return Err(SessionError::Invalid("resident asset limit reached"));
         }
-        let frames = u64::try_from(prepared.waveform.source_frames())
-            .map_err(|_| SessionError::Invalid("decoded frame count exceeds project range"))?;
+        let frames = prepared.playback_frame_count()?;
         let new_resident_frames = self
             .resident_frames
             .checked_add(
