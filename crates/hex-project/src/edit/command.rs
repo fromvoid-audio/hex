@@ -32,8 +32,14 @@ pub enum InstrumentLoadPlacement {
 }
 
 /// Destination for a new instrument loaded with an original asset.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstrumentLoadDestination {
+    /// Append the instrument with a one-shot MIDI clip. At most 128 triggers. Source and notes share the import transaction.
+    PatternTrack {
+        start: crate::BeatTime,
+        length: crate::BeatTime,
+        notes: Vec<MidiNoteInsert>,
+    },
     Track {
         track: TrackId,
         placement: InstrumentLoadPlacement,
