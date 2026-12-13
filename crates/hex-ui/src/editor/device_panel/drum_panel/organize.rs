@@ -42,7 +42,7 @@ pub(super) fn transfer(
             |drag, _, _, cx| cx.new(|_| drag.clone()),
         )
     })
-    .drag_over::<PadDrag>(|s, _, _| s.opacity(0.65))
+    .drag_over::<PadDrag>(|s, _, _, _| s.opacity(0.65))
     .on_drop(cx.listener(move |v, drag: &PadDrag, window, cx| {
         cx.stop_propagation();
         let from = drag.target;
