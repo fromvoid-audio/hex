@@ -1,5 +1,5 @@
-//! Peak-only original-source overview and static edit cursor. No PCM, file I/O,
-//! playback readhead or canonical edits. Cursor positions are nearest original
+//! Peak-only source overview with independent edit and playback cursors.
+//! No PCM, file I/O or canonical edits. Edit positions are nearest original
 //! frame boundaries, including the end boundary at `source_frames`.
 use super::*;
 use gpui::{MouseDownEvent, canvas};
@@ -11,6 +11,8 @@ const RULER_HEIGHT: f32 = 14.0;
 mod boundary;
 #[path = "sampler_envelope.rs"]
 mod envelope;
+#[path = "sampler_playhead.rs"]
+mod playhead;
 pub(in crate::editor) use boundary::{
     cancel as cancel_sampler_boundary, preview as sampler_boundary_preview,
 };
@@ -134,7 +136,7 @@ pub(super) fn render(
         target,
         name,
         reverse,
-        |p| view.sampler_display_value(owner, device, p, cx).ok(),
+        |p, cx| view.sampler_display_value(owner, device, p, cx).ok(),
         cx,
     )
 }
@@ -145,7 +147,7 @@ pub(super) fn render_pad(
     child: &NativeDeviceState,
     name: &str,
     reverse: bool,
-    cx: &Context<EditorView>,
+    cx: &mut Context<EditorView>,
 ) -> Div {
     let target = SourceTarget::from_state(view, Destination::Pad(pad), child);
     render_source(
@@ -154,7 +156,7 @@ pub(super) fn render_pad(
         target,
         name,
         reverse,
-        |p| {
+        |p, _| {
             pad_preview(view, pad)
                 .filter(|(parameter, _)| *parameter == p)
                 .map(|(_, value)| value)
@@ -177,8 +179,8 @@ fn render_source(
     target: Option<SourceTarget>,
     name: &str,
     reverse: bool,
-    parameter: impl Fn(hex_engine::SamplerParameter) -> Option<f64>,
-    cx: &Context<EditorView>,
+    read: impl Fn(hex_engine::SamplerParameter, &Context<EditorView>) -> Option<f64>,
+    cx: &mut Context<EditorView>,
 ) -> Div {
     let shell = div()
         .w_full()
@@ -214,6 +216,7 @@ fn render_source(
         return shell.child(theme::text("source overview extent unavailable"));
     }
 
+    let parameter = |p| read(p, cx);
     let Some(start) = parameter(hex_engine::SamplerParameter::StartFrame) else {
         return shell.child(theme::text("source region unavailable"));
     };
@@ -456,6 +459,9 @@ fn render_source(
     };
     let waveform = waveform
         .children(overlay)
+        .when_some(target, |waveform, source| {
+            waveform.child(playhead::overlay(view, source, cx))
+        })
         .when_some(cursor, |waveform, frame| {
             waveform.child(source_marker(
                 active_theme,

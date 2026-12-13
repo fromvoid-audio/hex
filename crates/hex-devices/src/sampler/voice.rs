@@ -166,6 +166,17 @@ impl VoiceCoefficients {
     }
 
     #[inline(always)]
+    pub(super) fn source_frame(&self, position: u128) -> Option<u64> {
+        let (wrapped, _) = self.wrap_position(position)?;
+        let offset = usize::try_from(wrapped >> FRACTION_BITS).ok()?;
+        let index = if self.reverse {
+            self.region.end.checked_sub(1)?.checked_sub(offset)?
+        } else {
+            self.region.start.checked_add(offset)?
+        };
+        Some(index as u64)
+    }
+
     fn wrap_position(&self, position: u128) -> Option<(u128, bool)> {
         if let Some((start, end)) = self.loop_offsets {
             let end = end as u128 * ONE;

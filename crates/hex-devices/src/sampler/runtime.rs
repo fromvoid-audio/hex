@@ -478,6 +478,7 @@ pub struct SamplerRuntime {
     active: Active,
     fading: Fading,
     midi: MidiState,
+    last_region: Option<modulation::RegionModulation>,
     last_targets: [f32; PARAMETER_COUNT],
 }
 impl PreparedMutableInstrumentRuntime for PreparedSamplerRuntime {
@@ -529,6 +530,7 @@ impl PreparedMutableInstrumentRuntime for PreparedSamplerRuntime {
             active: [None; MAX_SAMPLER_RUNTIME_VOICES],
             fading: [None; MAX_SAMPLER_RUNTIME_VOICES],
             midi: MidiState::default(),
+            last_region: None,
             last_targets: self.base_targets(),
         })
     }

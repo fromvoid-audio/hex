@@ -18,7 +18,8 @@ pub(super) use chain::{chain_width, width};
 pub(super) struct Target {
     generation: u64,
     revision: u64,
-    device: DeviceId,
+    pub(super) device: DeviceId,
+    pub(super) receive_note: u8,
     pad: NonZeroU64,
 }
 
@@ -265,6 +266,7 @@ pub(super) fn render_body(
         revision: view.state.as_ref().map_or(0, |s| s.revision),
         device: id,
         pad: selected.pad_id,
+        receive_note: selected.receive_note,
     };
     let side = window.side();
     let expanded = window.expanded;
@@ -291,6 +293,7 @@ pub(super) fn render_body(
         for pad in row {
             let slot = Target {
                 pad: pad.pad_id,
+                receive_note: pad.receive_note,
                 ..target
             };
             let pitch = pad.receive_note;
@@ -793,14 +796,17 @@ mod tests {
                     destination: Default::default(),
                     return_destination: Default::default(),
                 };
+                let pads = &v.device_panel.drum_grids[&device].cache.as_ref().unwrap().1;
+                let selected = pads
+                    .iter()
+                    .find(|pad| v.device_panel.drum_pad == Some((device, pad.pad_id)))
+                    .unwrap_or(&pads[36]);
                 let slot = Target {
                     generation: v.project_generation,
                     revision,
                     device,
-                    pad: v
-                        .device_panel
-                        .drum_pad
-                        .map_or(NonZeroU64::MIN, |(_, pad)| pad),
+                    receive_note: selected.receive_note,
+                    pad: selected.pad_id,
                 };
                 v.begin_native_device_drag(&payload);
                 slot.drop_instrument(v, &payload, cx);

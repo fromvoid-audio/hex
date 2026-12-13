@@ -6,6 +6,15 @@ use super::StereoFrame;
 use hex_lattice_contract::DeviceContractError;
 use std::{any::Any, fmt, num::NonZeroU64};
 
+/// Next original-source frame of the youngest sounding sample voice.
+/// Age is measured in output frames, independently of pitch and source rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SamplePlayhead {
+    pub frame: u64,
+    pub age: u64,
+    pub pad_note: Option<u8>,
+}
+
 /// Borrowed, immutable host musical clock. Q32.32 quarter-note beats at frame
 /// centers, including the exclusive segment end. Implementations must return
 /// deterministic, nondecreasing values throughout a preflight/process call.
@@ -382,6 +391,11 @@ pub struct AnalyticInstrumentHistory<'a> {
 /// reset must be infallible,
 /// allocation-free and bounded by the declared event and occurrence limits.
 pub trait MutableInstrumentRuntime: Any + Send {
+    /// Bounded, allocation-free observation. No PCM or voice ownership escapes.
+    fn sample_playhead(&self) -> Option<SamplePlayhead> {
+        None
+    }
+
     /// Optional borrowed view into this same voice/runtime owner. Its immutable
     /// grants must match the prepared factory; no new resource custody is created.
     fn parameter_automation(&mut self) -> Option<&mut dyn InstrumentParameterRuntime> {

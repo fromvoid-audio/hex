@@ -384,6 +384,28 @@ impl SamplerRuntime {
     }
 }
 impl MutableInstrumentRuntime for SamplerRuntime {
+    fn sample_playhead(&self) -> Option<hex_lattice::SamplePlayhead> {
+        let voice = self.active[..self.prepared.voices]
+            .iter()
+            .flatten()
+            .min_by_key(|v| v.age)?;
+        let mut note = self.prepared.note_coefficients(voice.pitch)?;
+        if let Some(region) = self.last_region {
+            let frame = FrameModulation {
+                region: Some(region),
+                gain_pan: None,
+                pitch_factor: None,
+                envelope: None,
+            };
+            note = frame.apply_to(&note, voice.gain, note.channel_gain);
+        }
+        Some(hex_lattice::SamplePlayhead {
+            frame: note.source_frame(voice.position)?,
+            age: voice.age,
+            pad_note: None,
+        })
+    }
+
     fn parameter_automation(&mut self) -> Option<&mut dyn InstrumentParameterRuntime> {
         self.prepared.gain_modulation.then_some(self)
     }
@@ -510,6 +532,7 @@ impl MutableInstrumentRuntime for SamplerRuntime {
         self.active.fill(None);
         self.fading.fill(None);
         self.midi = MidiState::default();
+        self.last_region = None;
         self.last_targets = self.prepared.base_targets();
     }
     fn is_quiescent(&self) -> bool {
@@ -530,6 +553,7 @@ impl MutableInstrumentRuntime for SamplerRuntime {
             self.active = previous.active;
             self.fading = previous.fading;
             self.midi = previous.midi;
+            self.last_region = previous.last_region;
             self.last_targets = previous.last_targets;
         }
     }
@@ -566,6 +590,7 @@ impl MutableInstrumentRuntime for SamplerRuntime {
             self.active = previous.active;
             self.fading = previous.fading;
             self.midi = previous.midi;
+            self.last_region = previous.last_region;
             self.last_targets = previous.last_targets;
         }
     }

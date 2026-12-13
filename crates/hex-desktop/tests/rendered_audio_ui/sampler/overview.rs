@@ -272,7 +272,27 @@ pub(super) fn fresh(
         visual.simulate_click(play, Modifiers::default());
         visual.run_until_parked();
         let mut output = [[0.0; 2]; 64];
-        render(h, &mut output);
+        if index == 1 {
+            let wave = visual.debug_bounds("sampler-source-waveform").unwrap();
+            for (i, sample) in output[..2].iter_mut().enumerate() {
+                render(h, std::slice::from_mut(sample));
+                cx.background_executor
+                    .advance_clock(Duration::from_millis(16));
+                visual.run_until_parked();
+                let head = visual
+                    .debug_bounds("sampler-playhead")
+                    .expect("sounding sample");
+                let x = wave.left() + wave.size.width * ((i + 1) as f32 / 4.0);
+                assert!((head.left() - x).abs() <= gpui::px(1.0));
+            }
+            render(h, &mut output[2..]);
+            cx.background_executor
+                .advance_clock(Duration::from_millis(16));
+            visual.run_until_parked();
+            assert!(visual.debug_bounds("sampler-playhead").is_none());
+        } else {
+            render(h, &mut output);
+        }
         let expected: &[[f32; 2]] = if start == 1.0 {
             &[[0.5, 0.0], [-0.125, 0.25], [0.0, 0.0]]
         } else {

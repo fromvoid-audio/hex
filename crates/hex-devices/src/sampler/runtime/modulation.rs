@@ -438,6 +438,7 @@ impl SamplerRuntime {
         let fade = fade_u64 as f64;
         let mut next = 0;
 
+        let mut last_region = None;
         if MODULATED {
             // Frame-major modulated pass: evaluates global parameters once per
             // sample across all active and steal-fading voices, bounds RELEASE
@@ -447,6 +448,7 @@ impl SamplerRuntime {
             // always commit cleanly.
             for (offset, frame) in frames.iter_mut().enumerate() {
                 let fm = FrameModulation::sample(&self.prepared, values, mask, offset);
+                last_region = fm.region;
                 let gain_at = |occurrence: u64| {
                     gains
                         .binary_search_by_key(&occurrence, |gain| gain.occurrence_id())
@@ -647,6 +649,7 @@ impl SamplerRuntime {
         self.fading = fading;
         self.midi = midi;
         if !frames.is_empty() {
+            self.last_region = last_region;
             if MODULATED {
                 self.record_last_targets(values, mask, frames.len() - 1);
             } else {

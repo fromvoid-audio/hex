@@ -3,6 +3,40 @@
 use super::*;
 
 impl SessionPlayback {
+    // Keyboard and sequencer voices commit separately. Sample them together
+    // only after the whole block succeeds, including stopped monitoring.
+    fn publish_sample_playheads(&self) {
+        let keyboard = self
+            .live_input
+            .computer_keyboard
+            .as_ref()
+            .and_then(|k| k.sample_playhead());
+        // The current selection bank admits one active keyboard epoch at a time.
+        let current = self
+            .live_input
+            .current_sampler_keyboards
+            .iter()
+            .find_map(|k| k.sample_playhead());
+        for (index, track) in self.revision.arrangement().tracks().iter().enumerate() {
+            if track.instrument_id.is_none() || track.instrument_bypassed {
+                continue;
+            }
+            let sequenced = self
+                .mutable_instruments
+                .get(index)
+                .and_then(Option::as_ref)
+                .and_then(|r| r.sample_playhead());
+            let head = [keyboard, current]
+                .into_iter()
+                .flatten()
+                .filter(|(id, _)| Some(*id) == track.canonical_track_id())
+                .map(|(_, head)| head)
+                .chain(sequenced)
+                .min_by_key(|head| head.age);
+            track.instrument_meter.observe_sample_playhead(head);
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn render_internal_borrowed<P: MediaPages + ?Sized>(
         &mut self,
@@ -375,6 +409,9 @@ impl SessionPlayback {
             }
             for keyboard in &mut self.live_input.current_sampler_keyboards {
                 keyboard.commit();
+            }
+            if self.telemetry.device_metering {
+                self.publish_sample_playheads();
             }
             // The ordinary current context already owns the target endpoint.
             // Retire only after the whole block commits; detached voices retain

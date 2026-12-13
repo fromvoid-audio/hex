@@ -3,6 +3,17 @@
 use super::*;
 
 impl MutableInstrumentRuntime for DrumRackRuntime {
+    fn sample_playhead(&self) -> Option<crate::SamplePlayhead> {
+        self.pads
+            .iter()
+            .filter_map(|pad| {
+                let mut head = pad.runtime.sample_playhead()?;
+                head.pad_note = Some(pad.receive_note);
+                Some(head)
+            })
+            .min_by_key(|head| head.age)
+    }
+
     fn supports_active_occurrence_ids(&self) -> bool {
         self.supports_active_occurrence_ids
     }
