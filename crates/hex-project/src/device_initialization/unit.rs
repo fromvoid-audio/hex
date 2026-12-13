@@ -230,5 +230,17 @@ impl CompleteUnit {
     }
 }
 
+impl Project {
+    pub(crate) fn install_sound_modulation(
+        &mut self,
+        device: crate::DeviceId,
+        bank: &crate::DeviceModulation,
+    ) -> Result<(), Invalid> {
+        let modulation = remap::remap_bank(bank, self.next_id)?;
+        self.replace_device_modulation(device, modulation)?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests;

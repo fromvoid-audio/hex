@@ -137,6 +137,9 @@ impl Project {
         command: DeviceCommand,
     ) -> Result<Created, Invalid> {
         match command {
+            DeviceCommand::RecallTrackSound { track, slot, only } => {
+                self.recall_track_sound(track, slot, only)
+            }
             DeviceCommand::CaptureTrackSound {
                 track,
                 slot,
