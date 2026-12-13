@@ -708,8 +708,10 @@ pub(in super::super) fn request(value: &Request) -> Description {
             clips,
             time_range,
             config,
+            action,
         } => {
-            describe!("remove_clip_silence"; ["project_generation" => project_generation, "revision" => revision, "clips_count" => clips.len(), "has_time_range" => time_range.is_some(), "threshold_dbfs" => config.threshold_dbfs, "min_silence_ms" => config.min_silence_ms]; omitted="")
+            let preview = matches!(action, crate::remove_silence::SilenceAction::Preview { .. });
+            describe!("remove_clip_silence"; ["project_generation" => project_generation, "revision" => revision, "clips_count" => clips.len(), "has_time_range" => time_range.is_some(), "threshold_dbfs" => config.threshold_dbfs, "min_silence_ms" => config.min_silence_ms, "preview" => preview]; omitted="")
         }
         Request::CopyTimeRange(_) => describe!("copy_time_range"; []; omitted="value0"),
         Request::CopyClips(value0) => {

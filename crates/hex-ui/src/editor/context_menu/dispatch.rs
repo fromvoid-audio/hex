@@ -357,6 +357,7 @@ impl EditorView {
             let config = self.settings.silence_removal.active_scan_config();
             self.focus.focus(window);
             self.enqueue(Request::RemoveClipSilence {
+                action: hex_session::remove_silence::SilenceAction::Direct,
                 project_generation: generation,
                 revision,
                 clips,

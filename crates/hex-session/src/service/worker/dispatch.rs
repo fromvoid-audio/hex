@@ -522,6 +522,13 @@ pub(super) fn refuse_request(
     if let Request::SaveCommittedParameterCopy { reply, .. } = request {
         let _ = reply.try_send(Err(reason.clone()));
     }
+    if let Request::RemoveClipSilence {
+        action: crate::remove_silence::SilenceAction::Preview { reply, .. },
+        ..
+    } = request
+    {
+        let _ = reply.try_send(Err(reason.clone()));
+    }
     if let Request::PreparePausedInputMonitor { reply, .. } = request {
         let _ = reply.try_send(Err(reason.clone()));
     }
@@ -684,6 +691,29 @@ mod tests {
             copy_rx.try_recv().unwrap(),
             Err("save target changed".to_string())
         );
+
+        let (reply, rx) = std::sync::mpsc::sync_channel(1);
+        let req = Request::RemoveClipSilence {
+            project_generation: 1,
+            revision: 7,
+            clips: vec![],
+            time_range: None,
+            config: Default::default(),
+            action: crate::remove_silence::SilenceAction::Preview {
+                reply,
+                cancel: Default::default(),
+            },
+        };
+        refuse_request(
+            &req,
+            "stale scan".into(),
+            RefusalKind::Error,
+            7,
+            &device_gesture,
+            &tuning_gesture,
+            &mut out,
+        );
+        assert_eq!(rx.try_recv().unwrap(), Err("stale scan".into()));
 
         let (mon_tx, mon_rx) = std::sync::mpsc::sync_channel(1);
         let mut out = blank_outcome();
