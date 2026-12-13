@@ -196,7 +196,17 @@ fn clip_right_click_toggles_flavor_without_track_insertion(cx: &mut TestAppConte
                     | EditorContextAction::WaveformDecibels { .. }
                     | EditorContextAction::WaveformZoomToggle { .. }
             ) || (!midi
-                && matches!(&item.action, EditorContextAction::RemoveClipSilence { .. }))));
+                && matches!(
+                    &item.action,
+                    EditorContextAction::RemoveClipSilence { .. }
+                        | EditorContextAction::SliceSampler { .. }
+                ))));
+            assert_eq!(
+                menu.items
+                    .iter()
+                    .any(|i| matches!(i.action, EditorContextAction::SliceSampler { .. })),
+                !midi
+            );
             assert_eq!(menu.items[0].label, "use accent flavor");
         });
         visual.simulate_keystrokes("enter");
@@ -3000,4 +3010,114 @@ fn track_explanation_navigates_to_the_solo_owner_without_editing(cx: &mut TestAp
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
         assert_eq!(v.worker_requests_pending, 0);
     });
+}
+
+#[gpui::test]
+fn slice_menu_creates_a_playable_pattern_and_rejects_stale_sources(cx: &mut TestAppContext) {
+    use super::super::{
+        external_audio_drop_ui_test::BatchFiles, worker_ui_fixture::open_with_section_support,
+    };
+    cx.update(super::super::bind_editor_keys);
+    let files = BatchFiles::new();
+    let path = files.wav("slice.wav", 48000, 48000);
+    let mut bytes = std::fs::read(&path).unwrap();
+    for (i, pair) in bytes[44..].chunks_exact_mut(2).enumerate() {
+        let value = if i % 12000 < 64 {
+            4000 * (1 + (i / 12000) as i16)
+        } else {
+            0
+        };
+        pair.copy_from_slice(&value.to_le_bytes());
+    }
+    std::fs::write(&path, bytes).unwrap();
+    let mut f = open_with_section_support(cx, vec![], false, true);
+    let mut visual = VisualTestContext::from_window(f.handle, cx);
+    let mut settle = |cx: &mut VisualTestContext| {
+        let deadline = crate::test_wait::hang_deadline();
+        loop {
+            f.backend.render(&mut [[0.; 2]; 64]).unwrap();
+            let done = f.editor.update(cx, |v, cx| {
+                if v.tick(cx) {
+                    cx.notify();
+                }
+                assert!(v.error.is_none(), "{:?}", v.error);
+                !v.edit_pending()
+                    && !v.audio_publication_pending()
+                    && v.worker_requests_pending == 0
+            });
+            cx.run_until_parked();
+            if done && f.backend.ordinary_publication_idle_on_control() == Some(true) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    };
+    f.editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Import(path)))
+    });
+    settle(&mut visual);
+    let (revision, clip) = f.editor.update_in(&mut visual, |v, w, cx| {
+        let s = v.state.as_ref().unwrap();
+        let track = &s.project.tracks()[0];
+        let (id, clip, revision) = (track.id(), track.clips()[0].id(), s.revision);
+        v.open_clip_context_menu(w.mouse_position(), id, clip, w, cx);
+        let menu = v.interaction.context_menu.as_ref().unwrap();
+        let action = menu
+            .items
+            .iter()
+            .find(|i| i.label == "slice transients to sampler")
+            .unwrap()
+            .action
+            .clone();
+        v.select_context_item(action, w, cx);
+        (revision, clip)
+    });
+    settle(&mut visual);
+    f.editor.update(&mut visual, |v, cx| {
+        assert!(
+            v.slice_to_sampler(v.project_generation, revision, clip, cx)
+                .is_err()
+        );
+        let p = &v.state.as_ref().unwrap().project;
+        assert_eq!(p.tracks().len(), 2);
+        let sampler = &p.tracks()[1];
+        assert_eq!(sampler.midi_clips()[0].notes().len(), 4);
+        assert!(
+            v.enqueue(Request::Edit(
+                hex_project::TrackCommand::ToggleSolo {
+                    track: sampler.id(),
+                    exclusive: true
+                }
+                .into()
+            ))
+        );
+    });
+    settle(&mut visual);
+    let (reply, rx) = std::sync::mpsc::sync_channel(1);
+    f.editor.read_with(&visual, |v, _| {
+        v.service
+            .submit(Request::PreviewArrangementRange {
+                project_generation: v.project_generation,
+                revision: v.state.as_ref().unwrap().revision,
+                start: 0,
+                end: 48000,
+                cancel: Arc::default(),
+                reply,
+            })
+            .unwrap();
+    });
+    let audio = rx
+        .recv_timeout(crate::test_wait::HANG_GUARD)
+        .unwrap()
+        .unwrap();
+    let mut previous = 0.;
+    for (i, chunk) in audio.frames().chunks_exact(12000).enumerate() {
+        let peak = chunk[..128].iter().map(|f| f[0].abs()).fold(0., f32::max);
+        assert!(peak > previous, "hit {i} peak {peak}, previous {previous}");
+        assert!(chunk[512..11500].iter().flatten().all(|v| v.abs() < 0.0001));
+        previous = peak;
+    }
+    drop(visual);
+    f.finish(cx);
 }

@@ -811,6 +811,18 @@ open the device panel `+` picker to choose an instrument. use presets and a/b co
 
 ## sampler
 
+right-click an arrangement audio clip and choose **slice transients to sampler**.
+hex adds a sampler track with an editable midi pattern at the same time.
+solo the new track to hear it by itself. the original stays active. each
+key triggers a slice through to the next marker, even if you shorten its
+note. the first key is usually midi note 36 and moves lower for long
+patterns. one undo removes the new track and its imported asset.
+
+use a plain, non-looping resident wav at the project rate. bounce edited
+or converted audio first. hex checks the file against the loaded audio
+and refuses changed samples. if the pattern exceeds 128 keys, shorten the
+clip and try again.
+
 drop a browser sample on the sampler. turn **gain** or **pitch** to adjust the level and transpose by up to 48 semitones in either direction. the lower strip shows gain in db and the playback ratio at the root note.
 
 - drag the edges of the waveform to trim the sample. for precise placement, click the waveform and use the start or end button beside the cursor time. the frame fields use the original sample rate.

@@ -492,6 +492,55 @@ impl EditorView {
         );
     }
 
+    pub(super) fn slice_to_sampler(
+        &mut self,
+        generation: u64,
+        revision: u64,
+        clip: hex_project::ClipId,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        if self.mode != EditorMode::Arrangement || generation != self.project_generation {
+            return Err("slice target changed");
+        }
+        let state = self
+            .state
+            .as_ref()
+            .filter(|s| s.revision == revision)
+            .ok_or("slice target changed")?;
+        let source = state.project.clip(clip).ok_or("source clip changed")?;
+        let asset = state
+            .project
+            .asset(source.asset())
+            .ok_or("source file is unavailable")?;
+        if self.device_panel.sampler_load.pending.is_some()
+            || self.sampler_replacement_pending_id().is_some()
+            || self.edit_pending()
+        {
+            return Err("wait for the pending edit before slicing");
+        }
+        self.check_device_append_ready(cx)?;
+        if self.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident
+            || source.looping()
+            || source.audio_edit().is_some()
+            || source.source_phase() != 0
+            || asset.source_sample_rate() != state.project.sample_rate()
+            || state.project.asset_offline(source.asset())
+        {
+            return Err("slicing needs plain resident audio at project rate · bounce first");
+        }
+        let path = asset.path().to_owned();
+        if self.queue_sampler_load(
+            generation,
+            revision,
+            SamplerLoadTarget::Slices { clip },
+            path,
+            cx,
+        ) {
+            self.status = "detecting transients and preparing sampler…".into();
+        }
+        Ok(())
+    }
+
     fn queue_sampler_load(
         &mut self,
         generation: u64,

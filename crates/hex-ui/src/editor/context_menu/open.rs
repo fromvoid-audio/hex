@@ -518,6 +518,18 @@ impl EditorView {
             }
             if self.mode == super::super::EditorMode::Arrangement {
                 if let Some(menu) = &mut self.interaction.context_menu {
+                    if state.project.clip(clip).is_some() {
+                        menu.items.push(MenuItem {
+                            label: "slice transients to sampler",
+                            swatch: None,
+                            checked: false,
+                            action: EditorContextAction::SliceSampler {
+                                generation,
+                                revision,
+                                clip,
+                            },
+                        });
+                    }
                     super::super::midi::groove::append(
                         &mut menu.items,
                         state,
