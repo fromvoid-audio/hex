@@ -158,7 +158,7 @@ pub use instrument_runtime::{
     MAX_INSTRUMENT_AUTOMATION_FRAMES, MutableInstrumentRuntime, NativeInstrumentAnalyticSeed,
     NativeInstrumentClock, NativeInstrumentEvent, NativeInstrumentExpression,
     NativeInstrumentRuntimeError, NativeInstrumentRuntimeLimits, NativeInstrumentRuntimePair,
-    PreparedInstrumentHistoryRetarget, PreparedMutableInstrumentRuntime,
+    PreparedInstrumentHistoryRetarget, PreparedMutableInstrumentRuntime, SamplePlayhead,
 };
 
 mod adapters;

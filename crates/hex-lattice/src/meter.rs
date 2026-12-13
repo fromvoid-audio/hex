@@ -1,5 +1,5 @@
 //! Lock-free peak handoff. Positive finite floats preserve bit ordering.
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 mod modulation;
 mod render_work;
 pub use render_work::{RenderWorkMeter, RenderWorkSample};
@@ -33,6 +33,7 @@ pub struct DevicePeaks {
 #[derive(Debug, Default)]
 pub struct DeviceMeter {
     modulation: modulation::ModulationMeter,
+    playhead: AtomicU64,
     input: AtomicU32,
     /// Post-device left/right sample peaks for the passive inter-device meter.
     output: [AtomicU32; 2],
@@ -43,12 +44,45 @@ pub struct DeviceMeter {
     render_work: RenderWorkMeter,
 }
 impl DeviceMeter {
+    // One coherent scalar: 16-bit refresh counter, 8-bit pad (zero for a
+    // standalone sampler), 40-bit source frame + 1 (zero for silence).
+    const FRAME_MASK: u64 = (1 << 40) - 1;
+
+    /// Publish once per committed block. Never truncate an oversized position.
+    pub fn observe_sample_playhead(&self, head: Option<crate::SamplePlayhead>) {
+        let old = self.playhead.load(Relaxed);
+        let Some(head) = head.filter(|h| h.frame < Self::FRAME_MASK) else {
+            if old != 0 {
+                self.playhead.store(0, Relaxed);
+            }
+            return;
+        };
+        let stamp = (old >> 48).wrapping_add(1);
+        let pad = head.pad_note.map_or(0, |note| u64::from(note) + 1);
+        self.playhead
+            .store((stamp << 48) | (pad << 40) | (head.frame + 1), Relaxed);
+    }
+
+    /// Non-destructive (source frame, refresh counter) for the visible sample.
+    pub fn sample_playhead(&self, pad_note: Option<u8>) -> Option<(u64, u16)> {
+        let word = self.playhead.load(Relaxed);
+        let pad = pad_note.map_or(0, |note| u64::from(note) + 1);
+        if (word >> 40) & 255 != pad {
+            return None;
+        }
+        Some((
+            (word & Self::FRAME_MASK).checked_sub(1)?,
+            (word >> 48) as u16,
+        ))
+    }
+
     /// CONTROL ONLY: complete exclusive payload declaration for this value.
     /// The containing Arc allocation/header and each owning handle are separate.
     /// No heap/shared/Weak children exist; new fields require owning-module audit.
     pub fn control_storage_declaration(&self) -> crate::PreparedStorageDeclaration {
         let Self {
             modulation: _,
+            playhead: _,
             input: _,
             output: _,
             track_output: _,
@@ -228,6 +262,25 @@ impl DeviceMeter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn playhead_is_pad_specific_and_refreshes_even_at_the_same_loop_position() {
+        let meter = DeviceMeter::default();
+        let head = crate::SamplePlayhead {
+            frame: 0,
+            age: 8,
+            pad_note: Some(127),
+        };
+        meter.observe_sample_playhead(Some(head));
+        let first = meter.sample_playhead(Some(127)).unwrap();
+        assert_eq!(first.0, 0);
+        assert_eq!(meter.sample_playhead(None), None);
+        assert_eq!(meter.sample_playhead(Some(0)), None);
+        meter.observe_sample_playhead(Some(head));
+        assert_ne!(meter.sample_playhead(Some(127)).unwrap().1, first.1);
+        meter.observe_sample_playhead(None);
+        assert_eq!(meter.sample_playhead(Some(127)), None);
+    }
+
     #[test]
     fn endpoint_payload_plus_counter_header_accounts_for_arc_tail_padding() {
         use std::{mem::size_of, sync::atomic::AtomicUsize};

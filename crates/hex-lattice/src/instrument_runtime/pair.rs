@@ -191,6 +191,15 @@ impl NativeInstrumentRuntimePair {
         self.max_release_tail_frames
     }
 
+    /// Only expose a completed block, never speculative voice history.
+    pub fn committed_sample_playhead(&self) -> Option<crate::SamplePlayhead> {
+        if self.block_started {
+            None
+        } else {
+            self.primary.sample_playhead()
+        }
+    }
+
     /// Quiescence of committed state only. An uncommitted block is never
     /// eligible for retirement even if its primary twin is quiet.
     pub fn committed_is_quiescent(&self) -> bool {

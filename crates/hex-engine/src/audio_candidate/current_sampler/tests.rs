@@ -209,6 +209,21 @@ fn sampler_constructor_case(grouped: bool) {
         device: device.value(),
         words,
     };
+    let meter = runtime
+        .playback
+        .prepared_revision()
+        .unwrap()
+        .arrangement()
+        .device_meter(device.value())
+        .unwrap()
+        .clone();
+    owner
+        .inner
+        .runtime
+        .as_mut()
+        .unwrap()
+        .playback
+        .set_device_metering(true);
     let before_monitor = owner.test_transport();
     owner
         .inner
@@ -219,7 +234,10 @@ fn sampler_constructor_case(grouped: bool) {
         .apply_current_sampler_keyboard(Some(frame))
         .unwrap();
     let mut monitor = [[0.0; 2]; 12];
-    owner.test_render(&mut monitor).unwrap();
+    owner.test_render(&mut monitor[..2]).unwrap();
+    assert_eq!(meter.sample_playhead(None).map(|p| p.0), Some(1));
+    owner.test_render(&mut monitor[2..]).unwrap();
+    assert_eq!(meter.sample_playhead(None), None);
     assert_eq!(
         &monitor[..8],
         &[
@@ -259,7 +277,10 @@ fn sampler_constructor_case(grouped: bool) {
         ))
         .unwrap();
     let mut output = [[0.0; 2]; 12];
-    owner.test_render(&mut output).unwrap();
+    owner.test_render(&mut output[..2]).unwrap();
+    assert_eq!(meter.sample_playhead(None).map(|p| p.0), Some(1));
+    owner.test_render(&mut output[2..]).unwrap();
+    assert_eq!(meter.sample_playhead(None), None);
     assert_eq!(
         output,
         [

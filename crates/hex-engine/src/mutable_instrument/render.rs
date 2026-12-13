@@ -523,6 +523,10 @@ impl MutableInstrumentTrackRuntime {
         self.commit_metered(None);
     }
 
+    pub(crate) fn sample_playhead(&self) -> Option<hex_lattice::SamplePlayhead> {
+        self.pair.committed_sample_playhead()
+    }
+
     pub(crate) fn commit_metered(&mut self, meter: Option<&hex_lattice::DeviceMeter>) {
         self.pair.commit_block();
         if let Some(stage) = &mut self.midi_processor {

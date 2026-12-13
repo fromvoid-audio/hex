@@ -218,6 +218,29 @@ fn prepared_sampler_gain_tracks_samples_and_committed_tail_at_zero_authored_gain
 }
 
 #[test]
+fn playhead_follows_the_newest_committed_voice() {
+    let views = [view(&[1.; 32])];
+    let resources = BorrowedDeviceResources(&views);
+    let mut runtime = pair(&prepare(
+        views[0],
+        Mode::OneShot {
+            gate: GateMode::Trigger,
+        },
+        4,
+    ));
+    process(&mut runtime, &[on(0, 1, 60)], &mut [[0.; 2]; 8], &resources);
+    runtime.begin_block();
+    runtime
+        .process_block(&[on(0, 2, 60)], &mut [[0.; 2]; 2], &resources)
+        .unwrap();
+    assert_eq!(runtime.committed_sample_playhead(), None);
+    runtime.rollback_block();
+    assert_eq!(runtime.committed_sample_playhead().unwrap().frame, 8);
+    process(&mut runtime, &[on(0, 2, 60)], &mut [[0.; 2]; 2], &resources);
+    assert_eq!(runtime.committed_sample_playhead().unwrap().frame, 2);
+}
+
+#[test]
 fn actual_mutable_pair_keeps_trigger_audio_after_note_off_and_retires_at_source_end() {
     let pcm = [1.0, 3.0, 5.0, 7.0, 9.0, 11.0, 13.0, 15.0];
     let views = [view(&pcm)];
@@ -254,10 +277,12 @@ fn actual_mutable_pair_keeps_trigger_audio_after_note_off_and_retires_at_source_
         &resources,
     );
     assert!(!split.committed_is_quiescent());
+    assert_eq!(split.committed_sample_playhead().unwrap().frame, 2);
     process(&mut split, &[], &mut partitioned[2..7], &resources);
     assert!(!split.committed_is_quiescent());
     process(&mut split, &[], &mut partitioned[7..], &resources);
     assert!(split.committed_is_quiescent());
+    assert_eq!(split.committed_sample_playhead(), None);
     assert_eq!(output, partitioned);
 }
 
@@ -1559,6 +1584,7 @@ fn looping_release_deadline_overflow_refuses_before_changing_cursor_or_gate() {
     let age = u64::MAX - 2;
     let position = u128::from(age) * u128::from(prepared.note_coefficients(60).unwrap().step);
     let mut runtime = SamplerRuntime {
+        last_region: None,
         last_targets: prepared.base_targets(),
         prepared,
         active: [None; MAX_SAMPLER_RUNTIME_VOICES],
@@ -1676,6 +1702,7 @@ fn event_spans_match_frame_major_pcm_and_voice_state() {
         };
         let prepared = prepare(views[0], mode, 2);
         let mut actual = SamplerRuntime {
+            last_region: None,
             last_targets: prepared.base_targets(),
             prepared: prepared.clone(),
             active: [None; MAX_SAMPLER_RUNTIME_VOICES],
@@ -1683,6 +1710,7 @@ fn event_spans_match_frame_major_pcm_and_voice_state() {
             midi: MidiState::default(),
         };
         let mut expected = SamplerRuntime {
+            last_region: None,
             last_targets: prepared.base_targets(),
             prepared,
             active: [None; MAX_SAMPLER_RUNTIME_VOICES],
@@ -1970,6 +1998,7 @@ fn modulated_transpose_down_release_bound_fading_cursor_and_partial_region_targe
         active: [None; MAX_SAMPLER_RUNTIME_VOICES],
         fading: [None; MAX_SAMPLER_RUNTIME_VOICES],
         midi: MidiState::default(),
+        last_region: None,
         last_targets: mono_prepared.base_targets(),
     };
     let mut direct_out = [[0.0; 2]; 14];
@@ -2355,6 +2384,11 @@ fn reverse_classic_loop_modulation_mirrors_loop_offsets_in_reversed_coordinates(
     mod_pair.commit_block();
 
     process(&mut static_pair, &events, &mut static_out, &resources);
+    assert_eq!(
+        mod_pair.committed_sample_playhead(),
+        static_pair.committed_sample_playhead()
+    );
+    assert_eq!(mod_pair.committed_sample_playhead().unwrap().frame, 31);
     assert_eq!(
         mod_out, static_out,
         "modulated reverse loop must mirror into the same reversed offsets as static reverse loop"
