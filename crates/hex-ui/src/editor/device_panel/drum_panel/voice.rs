@@ -124,7 +124,7 @@ fn parameter_row(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .child(theme::text(p.descriptor.label.to_string())),
+                .child(theme::text(p.descriptor.label)),
         );
     if !p.enabled {
         return row.opacity(0.5).child(theme::text(display(&p)));
