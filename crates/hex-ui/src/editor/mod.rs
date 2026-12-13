@@ -67,6 +67,7 @@ mod worker_ui_fixture;
 pub(crate) use plugin_effect::fixture_catalog as plugin_effect_fixture_catalog;
 #[cfg(feature = "ui-test-support")]
 pub(crate) use plugin_effect::fixture_view as plugin_effect_fixture_view;
+mod matched_comparison;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod project_recovery_ui_test;
 mod section_launch;
@@ -676,6 +677,7 @@ pub(super) struct EditorView {
     pending_requests: VecDeque<Request>,
     worker_requests_pending: usize,
     transition: Option<transition::Focus>,
+    matched: Option<matched_comparison::Comparison>,
     project_search: Option<project_search::Search>,
     viewport: Option<Viewport>,
     status: String,

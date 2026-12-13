@@ -738,6 +738,25 @@ every native device and hosted vst3 card supports instant two-slot a/b compariso
 
 click the a/b control to switch slots, or right-click it to copy the active slot. try the [eq comparison](#compare-an-eq-cut-at-the-same-point-in-the-song) on a loop.
 
+### compare at matched loudness
+
+stop arrangement playback and set the play start on an audible passage.
+open the device preset menu and choose **capture loudness reference**.
+when the reference is ready, switch a/b, bypass the device or adjust its
+settings. click **compare current**. hex repeats the same two seconds of
+the full mix, alternating the reference and the current sound. the label
+shows which pass is playing and its temporary gain adjustment.
+
+hex matches integrated loudness by turning down the louder pass. it can
+lower both passes to leave sample peak headroom before browser audition
+gain. press escape or **end** to exit. your device edits remain. comparison
+gain never changes the project. a new edit stops the loop and keeps the
+reference for another comparison.
+
+this preview starts with fresh effects, requires fully resident audio,
+native devices and output at the project rate. it rejects silence or
+passages that cannot be matched reliably.
+
 ## user presets and `.hexdevice` packages
 
 - every native device supports saving/loading **user presets** (`.hex-device-preset.json`) and **save as default**, preserving both a/b comparison slots and nested device units.

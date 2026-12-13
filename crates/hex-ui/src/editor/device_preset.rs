@@ -21,6 +21,7 @@ pub(super) enum Action {
     Load,
     Save,
     SaveDefault,
+    CaptureReference,
 }
 #[derive(Clone, Copy)]
 pub(super) struct Intent {
@@ -178,6 +179,7 @@ impl EditorView {
                 (Action::Load, "load preset"),
                 (Action::Save, "save preset"),
                 (Action::SaveDefault, "save as default"),
+                (Action::CaptureReference, "capture loudness reference"),
             ]
             .into_iter()
             .map(|(action, label)| MenuItem {
@@ -209,6 +211,11 @@ impl EditorView {
             Action::Save => {
                 let directory = self.browser.directory.clone();
                 self.save_device_preset_in(owner, &directory, window, cx);
+            }
+            Action::CaptureReference => {
+                if let Err(e) = self.capture_reference(owner.device) {
+                    self.error = Some(e.into());
+                }
             }
             Action::SaveDefault => {
                 if let Some(owner) = self.device_preset_ready(owner.device, owner.class, cx) {

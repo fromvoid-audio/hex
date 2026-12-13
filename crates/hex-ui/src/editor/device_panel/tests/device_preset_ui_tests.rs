@@ -70,7 +70,12 @@ fn sidebar_menu_keyboard_saves_default_to_configured_disk_and_retires_when_hidde
                 .iter()
                 .map(|i| i.label)
                 .collect::<Vec<_>>(),
-            ["load preset", "save preset", "save as default"]
+            [
+                "load preset",
+                "save preset",
+                "save as default",
+                "capture loudness reference"
+            ]
         )
     });
     visual.simulate_keystrokes("escape");
