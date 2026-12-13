@@ -143,6 +143,10 @@ fn audio_name_candidates_preserve_source_history_and_owned_snapshots() {
     // A new allocation containing the same label is still a semantic no-op.
     f.editor.execute(rename("kept audio")).unwrap();
     assert!(f.editor.can_redo());
+    assert_eq!(
+        f.editor.next_history_description(true).as_deref(),
+        Some("rename clip")
+    );
     let refused: Result<(Created, ()), Invalid> =
         f.editor
             .execute_prepared_transition(rename("refused label"), |source, candidate| {
@@ -353,7 +357,15 @@ fn mixed_group_either_anchor_preserves_offsets_payloads_ids_and_one_history_step
             before.assets().collect::<Vec<_>>()
         );
         assert_eq!(Project::from_snapshot(after.snapshot()).unwrap(), after);
+        assert_eq!(
+            f.editor.next_history_description(false).as_deref(),
+            Some("move 2 clips")
+        );
         assert!(f.editor.undo());
+        assert_eq!(
+            f.editor.next_history_description(true).as_deref(),
+            Some("move 2 clips")
+        );
         assert_eq!(f.editor.project(), &before);
         assert!(f.editor.redo());
         assert_eq!(f.editor.project(), &after);

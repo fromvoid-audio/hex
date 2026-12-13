@@ -52,15 +52,27 @@ mod staged_edit_tests {
         assert!(editor.can_undo() && !editor.can_redo());
 
         let undo = editor.stage_history(false).unwrap().unwrap();
+        assert!(!undo.is_redo());
         let expected = undo.project().clone();
         editor.commit_staged_history(undo).unwrap();
+        assert_eq!(editor.next_history_description(false), None);
+        assert_eq!(
+            editor.next_history_description(true).as_deref(),
+            Some("insert device")
+        );
         assert_eq!(editor.project(), &expected);
         assert!(!editor.can_undo() && editor.can_redo());
 
         let redo = editor.stage_history(true).unwrap().unwrap();
+        assert!(redo.is_redo());
         assert_eq!(redo.project(), &before);
         assert_eq!(editor.project(), &expected);
         editor.commit_staged_history(redo).unwrap();
+        assert_eq!(
+            editor.next_history_description(false).as_deref(),
+            Some("insert device")
+        );
+        assert_eq!(editor.next_history_description(true), None);
         assert_eq!(editor.project(), &before);
         assert!(editor.can_undo() && !editor.can_redo());
     }
@@ -759,6 +771,10 @@ mod batch_tests {
             .unwrap();
         assert_eq!(calls, 1);
         assert_eq!(tracks, 2);
+        assert_eq!(
+            editor.next_history_description(false).as_deref(),
+            Some("2 edits")
+        );
         assert!(matches!(results[0], Created::Track(_)));
         assert!(matches!(results[1], Created::Track(_)));
         assert!(editor.undo());

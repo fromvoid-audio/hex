@@ -129,6 +129,13 @@ impl Editor {
         if commands.len() > crate::MAX_CLIPS {
             return Err(E::from(Invalid("batch command limit reached")));
         }
+        let action = if arrangement_import.is_some() || group.is_some() {
+            Action::Named("import audio")
+        } else if let [command] = commands.as_slice() {
+            Action::command(command)
+        } else {
+            Action::Batch(commands.len())
+        };
         let section_publication = commands.iter().any(Command::requires_section_publication);
         let mut results = Vec::new();
         results
@@ -275,6 +282,7 @@ impl Editor {
                     self.undo.insert(
                         index,
                         HistoryEntry {
+                            action,
                             track_import: track_group,
                             project,
                             midi_effect: None,
@@ -292,7 +300,7 @@ impl Editor {
                 self.project = candidate;
                 self.advance_history_revision();
             } else {
-                self.commit_candidate(candidate, None, section_publication, false);
+                self.commit_candidate(candidate, None, section_publication, false, action);
                 if let Some(entry) = self.undo.back_mut() {
                     entry.track_import = track_group;
                 }

@@ -1,4 +1,5 @@
 //! Bounded snapshot history, staging, and Undo/Redo editor state on control.
+mod action;
 mod batch;
 mod scope;
 #[cfg(test)]
@@ -8,6 +9,7 @@ mod staging;
 mod tests;
 mod undo_redo;
 
+use self::action::Action;
 use self::scope::{
     CommandValidationScope, arrangement_audio_clips_changed, command_validation_scope,
     is_pure_mixer_noop, midi_notes_changed, needs_history_normalization, pure_mixer_changed,
@@ -20,6 +22,7 @@ use std::sync::Arc;
 /// Bounded snapshot history on the control thread. Oldest edits expire at capacity.
 /// IDs never rewind across undo, redo or branching, so stale references stay stale.
 struct HistoryEntry {
+    action: Action,
     // The single undo edge created by a progressive new-track drop.
     track_import: Option<u64>,
     project: Arc<Project>,
@@ -47,6 +50,7 @@ pub enum SampleRateHistoryAction {
 /// Dropping it leaves the authored project and history unchanged.
 #[must_use]
 pub struct StagedProjectEdit {
+    action: Action,
     editor_identity: Arc<()>,
     history_revision: u64,
     project: Arc<Project>,
@@ -82,6 +86,11 @@ pub struct StagedProjectHistory {
 }
 
 impl StagedProjectHistory {
+    /// Direction of the exact transition awaiting its external acknowledgement.
+    pub fn is_redo(&self) -> bool {
+        self.redo
+    }
+
     pub fn project(&self) -> &Project {
         &self.project
     }
@@ -144,6 +153,17 @@ impl Editor {
     pub fn history_revision(&self) -> u64 {
         self.history_revision
     }
+    /// Describe the next undo or redo edge. A successful transition transfers
+    /// the same intent to the opposite stack. Empty history has no description.
+    pub fn next_history_description(&self, redo: bool) -> Option<String> {
+        let edge = if redo {
+            self.redo.last()
+        } else {
+            self.undo.back()
+        }?;
+        Some(edge.action.describe())
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
@@ -251,7 +271,13 @@ impl Editor {
             .map_err(|_| E::from(Invalid("could not reserve sample rate history")))?;
         let candidate = Arc::new(candidate);
         let prepared = prepare(&candidate)?;
-        self.commit_candidate(candidate, None, false, false);
+        self.commit_candidate(
+            candidate,
+            None,
+            false,
+            false,
+            Action::Named("change sample rate"),
+        );
         Ok(Some(prepared))
     }
 
@@ -261,9 +287,16 @@ impl Editor {
         midi_effect: Option<crate::MidiHistoryEffect>,
         section_publication: bool,
         stopped_bounce: bool,
+        action: Action,
     ) {
         let previous = std::mem::replace(&mut self.project, candidate);
-        self.push_undo(previous, midi_effect, section_publication, stopped_bounce);
+        self.push_undo(
+            previous,
+            midi_effect,
+            section_publication,
+            stopped_bounce,
+            action,
+        );
     }
 
     fn push_undo(
@@ -272,11 +305,13 @@ impl Editor {
         midi_effect: Option<crate::MidiHistoryEffect>,
         section_publication: bool,
         stopped_bounce: bool,
+        action: Action,
     ) {
         while self.undo.len() >= self.capacity {
             self.undo.pop_front();
         }
         self.undo.push_back(HistoryEntry {
+            action,
             track_import: None,
             project: previous,
             midi_effect,
@@ -338,7 +373,13 @@ impl Editor {
             .map_err(|_| E::from(Invalid("could not reserve device edit history")))?;
         let prepared = prepare(&self.project, &candidate)?;
         self.project = Arc::new(candidate);
-        self.push_undo(Arc::new(previous), None, false, false);
+        self.push_undo(
+            Arc::new(previous),
+            None,
+            false,
+            false,
+            Action::Named("edit device"),
+        );
         Ok(prepared)
     }
 }

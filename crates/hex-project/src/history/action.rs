@@ -1,0 +1,121 @@
+//! Compact control-side intent. History never retains a command or a user's
+//! file, clip or track name just to explain an undo.
+use crate::{
+    ClipCommand as Clip, Command, DeviceCommand as Device, MidiCommand as Midi,
+    TrackCommand as Track,
+};
+
+#[derive(Clone, Copy)]
+pub(super) enum Action {
+    Named(&'static str),
+    Clips(&'static str, usize),
+    Batch(usize),
+}
+
+impl Action {
+    pub(super) fn describe(self) -> String {
+        match self {
+            Self::Named(label) => label.to_owned(),
+            Self::Clips(verb, 1) => format!("{verb} clip"),
+            Self::Clips(verb, count) => format!("{verb} {count} clips"),
+            Self::Batch(count) => format!("{count} edits"),
+        }
+    }
+
+    pub(super) fn command(command: &Command) -> Self {
+        Self::Named(match command.unwrap_auto_group_color() {
+            Command::Clip(command) => match command.as_ref() {
+                Clip::MoveClipsWithOverwrite { clips, copy, .. }
+                | Clip::MoveClipsToNewTracks { clips, copy, .. } => {
+                    return Self::Clips(if *copy { "copy" } else { "move" }, clips.len());
+                }
+                Clip::MoveClip { .. }
+                | Clip::MoveClipWithOverwrite { .. }
+                | Clip::MoveClipToNewTrack { .. }
+                | Clip::NudgeClip { .. } => "move clip",
+                Clip::CopyClipTo { .. } | Clip::CopyClipToNewTrack { .. } => "copy clip",
+                Clip::DuplicateClip(_) => "duplicate clip",
+                Clip::DuplicateClips(ids) => return Self::Clips("duplicate", ids.len()),
+                Clip::DuplicateAliasClips(ids)
+                | Clip::DuplicateAliasClipsAt { clips: ids, .. }
+                | Clip::DuplicateAliasClipsToNewTracks { clips: ids, .. } => {
+                    return Self::Clips("link", ids.len());
+                }
+                Clip::GroupClips(ids) => return Self::Clips("group", ids.len()),
+                Clip::ReverseClips(ids) => return Self::Clips("reverse", ids.len()),
+                Clip::ReplaceAudioClipAsset { .. } => "replace clip sample",
+                Clip::RenameClip { .. } => "rename clip",
+                Clip::RemoveClip(_) => "delete clip",
+                Clip::CommitArrangementBounce { .. } => "bounce arrangement",
+                Clip::SplitClip { .. } | Clip::SplitWithAutoFade { .. } => "split clip",
+                Clip::SetAudioClipGain { .. } => "change clip gain",
+                Clip::SetAudioClipPitch { .. } => "change clip pitch",
+                Clip::SetClipFades { .. } | Clip::SetClipFadeEnvelope { .. } => "edit fades",
+                Clip::TrimClip { .. } | Clip::TrimClipEdge { .. } | Clip::TrimClipEndBy { .. } => {
+                    "trim clip"
+                }
+                Clip::ImportAudioTrack { .. }
+                | Clip::ImportPreparedAudioTrack { .. }
+                | Clip::ImportPreparedAudioTrackAt { .. }
+                | Clip::ImportPreparedAudioClip { .. }
+                | Clip::ImportPreparedAudioClipWithOverwrite { .. }
+                | Clip::ImportExistingAudio { .. }
+                | Clip::ImportPreparedSessionAudioClip { .. } => "import audio",
+                Clip::MoveTimeRange { .. } | Clip::MoveTimeRangeToNewTracks { .. } => {
+                    "move time range"
+                }
+                Clip::DeleteTimeRange { .. } => "delete time range",
+                Clip::EditAudioEvents { .. } => "edit audio events",
+                _ => "edit clip",
+            },
+            Command::Track(command) => match command.as_ref() {
+                Track::AddTrack { .. }
+                | Track::InsertTrack { .. }
+                | Track::InsertDefaultTrack { .. }
+                | Track::InsertDefaultTrackWithGain { .. } => "add track",
+                Track::RemoveTrack(_) => "remove track",
+                Track::RemoveTracks(_) => "remove tracks",
+                Track::RenameTrack { .. } => "rename track",
+                Track::MoveTrackBefore { .. } => "move track",
+                Track::MoveTracksBefore { .. } => "move tracks",
+                Track::GroupTracks { .. } => "group tracks",
+                Track::Gain { .. } | Track::SetTrackGains { .. } => "change track gain",
+                Track::Balance { .. } => "change pan",
+                Track::Mute { .. } => "change mute",
+                Track::SetProjectTempo { .. } | Track::SetTempoPoint { .. } => "change tempo",
+                Track::SetMeterPoint { .. } => "change time signature",
+                Track::SetTuning(_) => "change tuning",
+                _ => "edit track settings",
+            },
+            Command::Midi(command) => match command.as_ref() {
+                Midi::AddMidiTrack { .. } => "add midi track",
+                Midi::MoveMidiClip { .. }
+                | Midi::MoveMidiClipWithOverwrite { .. }
+                | Midi::MoveMidiClipToNewTrack { .. } => "move clip",
+                Midi::CopyMidiClipTo { .. } | Midi::CopyMidiClipToNewTrack { .. } => "copy clip",
+                Midi::RemoveMidiClip(_) => "delete clip",
+                Midi::AddMidiNote { .. } => "add note",
+                Midi::AddMidiNotes { .. } | Midi::AddMidiNotesWithExpression { .. } => "add notes",
+                Midi::RemoveMidiNote(_) => "delete note",
+                Midi::RemoveMidiNotes { .. } => "delete notes",
+                _ => "edit midi",
+            },
+            Command::Device(command) => match command.as_ref() {
+                Device::InsertMainDevice { .. }
+                | Device::InsertDevice { .. }
+                | Device::InsertDeviceInSection { .. } => "insert device",
+                Device::MoveTrackDevice { .. }
+                | Device::MoveDevice { .. }
+                | Device::MoveMainDevice { .. } => "move device",
+                Device::RemoveDevice(_) => "remove device",
+                Device::LoadInstrument { .. } | Device::InsertInstrument { .. } => {
+                    "load instrument"
+                }
+                _ => "edit device",
+            },
+            Command::Section(_) => "edit section",
+            Command::Routing(_) => "change routing",
+            Command::Automation(_) => "edit automation",
+        })
+    }
+}
