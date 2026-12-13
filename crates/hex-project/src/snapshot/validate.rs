@@ -451,6 +451,12 @@ impl Project {
         // Session scenes and cells.
         let mut scene_indices = BTreeMap::new();
         for (index, scene) in self.session.scenes.iter().enumerate() {
+            if scene
+                .alternative_origin()
+                .is_some_and(|id| id.value() == 0 || id.value() >= scene.id.value())
+            {
+                return Err(Invalid("invalid historical section identity"));
+            }
             insert_id(scene.id.value(), &mut ids, &mut max_id)?;
             name_valid(&scene.name)?;
             scene.follow_action.validate()?;

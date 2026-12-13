@@ -43,22 +43,52 @@ pub(super) fn copy_range(
     Ok(Created::None)
 }
 
-pub(super) fn copy(
+pub(super) fn capture_alternative(
     project: &mut Project,
     section: SectionId,
-    before: Option<SceneId>,
-    alias: bool,
 ) -> Result<Created, Invalid> {
     let source = project
         .arrangement_section(section)
-        .ok_or(Invalid("arrangement scene no longer exists"))?;
-    if alias && source.linked_scene().is_some() {
+        .ok_or(Invalid("missing section"))?;
+    if source.linked_scene().is_some() {
+        return Err(Invalid("unlink this scene before storing alternatives"));
+    }
+    let count = project
+        .scenes()
+        .iter()
+        .filter(|scene| scene.alternative_origin() == Some(section))
+        .count();
+    if count >= 8 {
         return Err(Invalid(
-            "arrangement scene is already linked to a console scene",
+            "eight stored alternatives already exist for this section",
         ));
     }
-    let (start, end) = (source.start(), source.end());
-    let name = source.name().to_owned();
+    let name = format!("{} · alt {}", source.name(), count + 1);
+    let name = if crate::edit::name_valid(&name).is_ok() {
+        name
+    } else {
+        format!("alternative {}", count + 1)
+    };
+    let Created::Scene(id) = copy(project, section, None, false, true)? else {
+        return Err(Invalid("could not capture alternative"));
+    };
+    let scene = project
+        .session
+        .scenes
+        .iter_mut()
+        .find(|s| s.id() == id)
+        .ok_or(Invalid("missing stored scene"))?;
+    scene.alternative_origin = Some(section);
+    scene.name = name;
+    Ok(Created::Scene(id))
+}
+
+fn placements(
+    project: &Project,
+    start: crate::BeatTime,
+    end: crate::BeatTime,
+    alternative: bool,
+) -> Result<Vec<(TrackId, ClipId, bool)>, Invalid> {
     let tempo = project.tempo_map();
     let start_frame = tempo.beat_to_frame(start)?;
     let end_frame = tempo.beat_to_frame(end)?;
@@ -85,6 +115,12 @@ pub(super) fn copy(
                     "console scene cannot yet retain offset or crossing clips",
                 ));
             }
+            if alternative && (clip.source_length() != clip.duration() || clip.source_phase() != 0)
+            {
+                return Err(Invalid(
+                    "consolidate trimmed audio before storing alternatives",
+                ));
+            }
             commands::console_audio_copy_end(clip)?;
             cell = Some((track.id(), clip.id(), true));
         }
@@ -101,9 +137,19 @@ pub(super) fn copy(
                     "console scene cannot yet retain offset or crossing clips",
                 ));
             }
+            if alternative && clip.content_view().is_some() {
+                return Err(Invalid(
+                    "consolidate midi windows before storing alternatives",
+                ));
+            }
             cell = Some((track.id(), clip.id(), false));
         }
         if let Some(cell) = cell {
+            if alternative && (track.is_frozen() || project.clip_alias(cell.1).is_some()) {
+                return Err(Invalid(
+                    "unfreeze tracks and unlink clips before storing alternatives",
+                ));
+            }
             cells
                 .try_reserve(1)
                 .map_err(|_| Invalid("could not reserve scene cells"))?;
@@ -111,6 +157,27 @@ pub(super) fn copy(
         }
     }
 
+    Ok(cells)
+}
+
+pub(super) fn copy(
+    project: &mut Project,
+    section: SectionId,
+    before: Option<SceneId>,
+    alias: bool,
+    alternative: bool,
+) -> Result<Created, Invalid> {
+    let source = project
+        .arrangement_section(section)
+        .ok_or(Invalid("arrangement scene no longer exists"))?;
+    if alias && source.linked_scene().is_some() {
+        return Err(Invalid(
+            "arrangement scene is already linked to a console scene",
+        ));
+    }
+    let (start, end) = (source.start(), source.end());
+    let name = source.name().to_owned();
+    let cells = placements(project, start, end, alternative)?;
     let Created::Scene(scene) = super::apply(project, ClipCommand::InsertScene { before, name })?
     else {
         return Err(Invalid("scene copy did not create a scene"));

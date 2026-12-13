@@ -38,6 +38,7 @@ fn fixture(
     let mut scenes = Vec::with_capacity(scene_count);
     for index in 0..scene_count {
         scenes.push(SceneSnapshot {
+            alternative_origin: None,
             id: next_id,
             name: format!("scene {index}"),
         });

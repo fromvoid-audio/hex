@@ -503,6 +503,7 @@ impl Project {
                     .scenes
                     .iter()
                     .map(|scene| SceneSnapshot {
+                        alternative_origin: scene.alternative_origin().map(crate::SectionId::value),
                         id: scene.id.value(),
                         name: scene.name.clone(),
                     })

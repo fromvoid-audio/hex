@@ -153,6 +153,20 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         "older schema cannot save ahd modulation",
         crate::schema::device_modulation::contains_ahd_release,
     ),
+    SchemaFeature::manifest(
+        "alternatives",
+        crate::SECTION_ALTERNATIVE_SCHEMA_VERSION,
+        "older schema cannot save section alternatives",
+        |project| {
+            project
+                .scenes()
+                .iter()
+                .any(|s| s.alternative_origin().is_some())
+        },
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 156 cannot carry section alternatives",
+        },
+    ),
     SchemaFeature::post_112(
         "arrangement_locators",
         crate::ARRANGEMENT_LOCATOR_SCHEMA_VERSION,

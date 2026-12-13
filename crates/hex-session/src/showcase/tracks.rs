@@ -566,18 +566,22 @@ pub(super) fn build_session(
     Ok(SessionSnapshot {
         scenes: vec![
             SceneSnapshot {
+                alternative_origin: None,
                 id: scenes.intro,
                 name: "intro".into(),
             },
             SceneSnapshot {
+                alternative_origin: None,
                 id: scenes.verse,
                 name: "verse".into(),
             },
             SceneSnapshot {
+                alternative_origin: None,
                 id: scenes.chorus,
                 name: "chorus".into(),
             },
             SceneSnapshot {
+                alternative_origin: None,
                 id: scenes.outro,
                 name: "outro".into(),
             },

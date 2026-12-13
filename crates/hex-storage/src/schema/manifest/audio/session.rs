@@ -4,8 +4,14 @@ use super::*;
 // Session grid
 // ---------------------------------------------------------------------------
 
+fn read_origin<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(d).map(Some)
+}
+
 #[derive(Serialize)]
 struct SceneSer<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    alternative_origin: Option<u64>,
     id: u64,
     name: &'a str,
 }
@@ -13,6 +19,8 @@ struct SceneSer<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SceneDe {
+    #[serde(default, deserialize_with = "read_origin")]
+    alternative_origin: Option<u64>,
     id: u64,
     name: String,
 }
@@ -193,6 +201,7 @@ impl<'a> SessionSer<'a> {
                 .scenes()
                 .iter()
                 .map(|s| SceneSer {
+                    alternative_origin: s.alternative_origin().map(hex_project::SectionId::value),
                     id: s.id().value(),
                     name: s.name(),
                 })
@@ -246,6 +255,7 @@ impl SessionDe {
             .scenes
             .into_iter()
             .map(|s| SceneSnapshot {
+                alternative_origin: s.alternative_origin,
                 id: s.id,
                 name: s.name,
             })

@@ -25,7 +25,14 @@ pub(super) fn restore_session(
         insert_id(scene.id, ids, max_id)?;
         name_valid(&scene.name)?;
         scene_indices.insert(scene.id, scenes.len());
+        if scene
+            .alternative_origin
+            .is_some_and(|id| id == 0 || id >= scene.id)
+        {
+            return Err(Invalid("invalid historical section identity"));
+        }
         scenes.push(crate::Scene {
+            alternative_origin: scene.alternative_origin.map(crate::SectionId),
             id: crate::SceneId(scene.id),
             name: scene.name,
             follow_action: crate::SceneFollowAction::None,
@@ -246,6 +253,7 @@ mod tests {
             let id = snapshot.next_id;
             snapshot.next_id += 17;
             snapshot.session.scenes.push(SceneSnapshot {
+                alternative_origin: None,
                 id,
                 name: "scene".into(),
             });

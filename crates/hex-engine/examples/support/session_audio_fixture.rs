@@ -183,14 +183,17 @@ pub fn fixture(distinct_assets: bool) -> Result<Fixture, Box<dyn Error>> {
         session: SessionSnapshot {
             scenes: vec![
                 SceneSnapshot {
+                    alternative_origin: None,
                     id: SCENE_A,
                     name: "source a".into(),
                 },
                 SceneSnapshot {
+                    alternative_origin: None,
                     id: SCENE_B,
                     name: "source b".into(),
                 },
                 SceneSnapshot {
+                    alternative_origin: None,
                     id: STOP_SCENE,
                     name: "stop all".into(),
                 },

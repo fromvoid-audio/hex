@@ -97,6 +97,7 @@ fn split_client_stream_case(case: StreamCase) {
         let clip = scene + 1;
         snapshot.next_id += 2;
         snapshot.session.scenes.push(hex_project::SceneSnapshot {
+            alternative_origin: None,
             id: scene,
             name: "launch".into(),
         });
@@ -1160,6 +1161,7 @@ fn real_immediate_scene(
     let clip = scene + 1;
     snapshot.next_id += 2;
     snapshot.session.scenes.push(hex_project::SceneSnapshot {
+        alternative_origin: None,
         id: scene,
         name: "scene".into(),
     });
@@ -1475,10 +1477,12 @@ fn prewarm_pool_pressure(abandon: bool) {
     snapshot.next_id += 3;
     snapshot.session.scenes.extend([
         hex_project::SceneSnapshot {
+            alternative_origin: None,
             id: scene,
             name: "launch".into(),
         },
         hex_project::SceneSnapshot {
+            alternative_origin: None,
             id: empty,
             name: "empty".into(),
         },

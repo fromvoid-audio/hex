@@ -149,6 +149,7 @@ fn project(source_start: u64, source_end: u64) -> Project {
         ],
         session: SessionSnapshot {
             scenes: vec![SceneSnapshot {
+                alternative_origin: None,
                 id: SCENE,
                 name: "stream scene".into(),
             }],
