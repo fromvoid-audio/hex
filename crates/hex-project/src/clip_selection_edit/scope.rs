@@ -89,7 +89,8 @@ impl Command {
                     clip: *clip,
                     edit: ClipEdit::Delete,
                 },
-                ClipCommand::ReplaceAudioClipAsset { clip, .. }
+                ClipCommand::ImportAudioClipReplacement { clip, .. }
+                | ClipCommand::ReplaceAudioClipAsset { clip, .. }
                 | ClipCommand::SetClipFades { clip, .. }
                 | ClipCommand::SetClipFadeEnvelope { clip, .. }
                 | ClipCommand::SetAudioClipWarp { clip, .. }

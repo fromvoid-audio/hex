@@ -767,3 +767,38 @@ fn replace_clip_asset_refuses_stale_short_and_linked_sources_atomically() {
         assert!(editor.can_redo());
     }
 }
+
+#[test]
+fn converted_replacement_stages_and_commits_one_asset_without_creating_a_clip() {
+    let (mut editor, track, expected_asset) = fixture();
+    let before = editor.project().clone();
+    let clip = before.track(track).unwrap().clips()[0].id();
+    let import = |frames| {
+        Command::from(crate::ClipCommand::ImportAudioClipReplacement {
+            clip,
+            expected_asset,
+            path: "replacement.wav".into(),
+            source_sample_rate: 24_000,
+            source_frames: frames,
+            playback_frames: frames * 2,
+            conversion_version: crate::SINC_CONVERSION_V2,
+        })
+    };
+    let revision = editor.history_revision();
+    let preview = editor.stage_preview(import(64)).unwrap();
+    assert_eq!(preview.track(track).unwrap().clips().len(), 1);
+    let asset = preview.clip(clip).unwrap().asset();
+    assert_ne!(asset, expected_asset);
+    assert_eq!(preview.assets().count(), before.assets().count() + 1);
+    assert!(editor.execute(import(49)).is_err());
+    assert_eq!(editor.project(), &before);
+    assert_eq!(editor.history_revision(), revision);
+    assert_eq!(editor.execute(import(64)).unwrap(), Created::Asset(asset));
+    assert_eq!(editor.project(), preview.as_ref());
+    assert!(editor.undo());
+    let mut undone = editor.project().snapshot();
+    undone.next_id = before.snapshot().next_id;
+    assert_eq!(undone, before.snapshot());
+    assert!(editor.redo());
+    assert_eq!(editor.project(), preview.as_ref());
+}

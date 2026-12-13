@@ -43,7 +43,9 @@ impl Action {
                 }
                 Clip::GroupClips(ids) => return Self::Clips("group", ids.len()),
                 Clip::ReverseClips(ids) => return Self::Clips("reverse", ids.len()),
-                Clip::ReplaceAudioClipAsset { .. } => "replace clip sample",
+                Clip::ImportAudioClipReplacement { .. } | Clip::ReplaceAudioClipAsset { .. } => {
+                    "replace clip sample"
+                }
                 Clip::RenameClip { .. } => "rename clip",
                 Clip::RemoveClip(_) => "delete clip",
                 Clip::CommitArrangementBounce { .. } => "bounce arrangement",
