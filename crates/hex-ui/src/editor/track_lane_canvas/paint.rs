@@ -60,11 +60,14 @@ impl TrackLaneCanvas {
         let track_color = track.color();
         let track_height = view.track_height(self.track_id);
         let track_body_height = view.track_body_height(self.track_id);
-        let hovered_clip = view
+        let hover = view
             .interaction
             .hovered_arrangement_clip
-            .filter(|h| h.generation == view.project_generation && h.track == self.track_id)
-            .map(|h| h.clip);
+            .filter(|h| h.generation == view.project_generation);
+        let hovered_alias = hover
+            .filter(|h| h.over_alias)
+            .and_then(|h| self.snapshot.project.clip_alias(h.clip));
+        let hovered_clip = hover.filter(|h| h.track == self.track_id).map(|h| h.clip);
         #[cfg(feature = "ui-test-support")]
         let drag_available = view.drag_available();
         #[cfg(feature = "ui-test-support")]
@@ -97,7 +100,8 @@ impl TrackLaneCanvas {
         let use_lod = !view.timeline_nav.arrangement_focus.projection.enabled
             && self.excluded.is_empty()
             && !track_has_selected_clip
-            && hovered_clip.is_none();
+            && hovered_clip.is_none()
+            && hovered_alias.is_none();
 
         if use_lod && let Some(lod_bins) = track_index_data.lod_level_for_pixel(frames_per_dev_px) {
             for bin in TrackClipIndex::candidate_bins(lod_bins, self.viewport.start, viewport_end) {
@@ -197,12 +201,19 @@ impl TrackLaneCanvas {
                 let resolved_width = f32::from(clip_bounds.size.width);
 
                 if narrow {
+                    let linked = hovered_alias.is_some_and(|alias| {
+                        self.snapshot.project.clip_alias(entry.id) == Some(alias)
+                    });
                     narrow_spans.push((
                         left_frac,
                         right_frac,
                         NarrowInk {
-                            color: body_fill,
-                            selected,
+                            color: if linked {
+                                theme::color_in(active_theme, theme::PaletteRole::Primary)
+                            } else {
+                                body_fill
+                            },
+                            selected: selected || linked,
                         },
                     ));
                     if !is_midi
@@ -271,7 +282,10 @@ impl TrackLaneCanvas {
                 } else {
                     track_height > super::super::track_layout::HEADER_ONLY_HEIGHT
                 };
+                let alias = self.snapshot.project.clip_alias(entry.id);
                 wide_clips.push(WideClipPlan {
+                    has_alias: alias.is_some(),
+                    linked: alias.is_some() && alias == hovered_alias,
                     id: entry.id,
                     is_midi,
                     index: idx,

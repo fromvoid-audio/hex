@@ -38,6 +38,7 @@ pub(super) struct HoveredArrangementClip {
     pub(super) generation: u64,
     pub(super) track: TrackId,
     pub(super) clip: ClipId,
+    pub(super) over_alias: bool,
     pub(super) zone: LaneHitZone,
     pub(super) repeat_available: bool,
     pub(super) cursor: CursorStyle,
@@ -90,6 +91,8 @@ struct NarrowInk {
 }
 
 struct WideClipPlan {
+    has_alias: bool,
+    linked: bool,
     id: ClipId,
     is_midi: bool,
     index: usize,
@@ -392,6 +395,17 @@ fn paint_fade_overlay(
     }
 }
 
+fn alias_badge_bounds(clip_bounds: Bounds<Pixels>, notched: bool) -> Option<Bounds<Pixels>> {
+    let right_inset = if notched { 7.0 } else { 2.0 };
+    let left = clip_bounds.right() - px(right_inset + 10.0);
+    (left >= clip_bounds.left()).then(|| {
+        Bounds::new(
+            point(left, clip_bounds.top() + px(2.0)),
+            size(px(10.0), px(9.0)),
+        )
+    })
+}
+
 fn paint_alias_badge(
     clip_id: ClipId,
     clip_bounds: Bounds<Pixels>,
@@ -403,12 +417,11 @@ fn paint_alias_badge(
 ) {
     let _ = clip_id;
     let ink = rgb(theme::clip_activity_text(active_theme, fill_color, active));
-    let right_inset = if notched { 7.0 } else { 2.0 };
-    let badge_left = clip_bounds.right() - px(right_inset + 10.0);
-    let badge_top = clip_bounds.top() + px(2.0);
-    if badge_left < clip_bounds.left() {
+    let Some(badge) = alias_badge_bounds(clip_bounds, notched) else {
         return;
-    }
+    };
+    let badge_left = badge.left();
+    let badge_top = badge.top();
     let sq1 = Bounds::new(
         point(badge_left, badge_top + px(3.0)),
         size(px(7.0), px(6.0)),
@@ -428,10 +441,7 @@ fn paint_alias_badge(
         ));
     }
     #[cfg(feature = "ui-test-support")]
-    window.record_debug_bounds(
-        format!("clip-alias-{}", clip_id.value()),
-        Bounds::new(point(badge_left, badge_top), size(px(10.0), px(9.0))),
-    );
+    window.record_debug_bounds(format!("clip-alias-{}", clip_id.value()), badge);
 }
 
 #[cfg(feature = "ui-test-support")]

@@ -538,7 +538,7 @@ hex provides six warp modes: **`beats`**, **`re-pitch`**, **`tones`**, **`textur
 with whole clips selected in arrangement:
 
 - press **`d`** to create **independent copies**.
-- press **`command+d`** to create **linked clip copies (aliases)**, marked with a small link icon in the clip header.
+- press **`command+d`** to create **linked clip copies (aliases)**, marked with a small link icon in the clip header. hover over the link icon in arrangement to highlight the visible copies that share that source. move away to clear the highlight without changing selection.
 
 linked audio aliases share their events, pitch, and warp edits; linked midi aliases share their note content. each alias retains its own arrangement position, trims, loop window, and fades.
 
