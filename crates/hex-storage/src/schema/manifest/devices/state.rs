@@ -79,13 +79,7 @@ impl DeviceStateDe<'_> {
     pub(in super::super) fn into_model(self) -> Result<NativeDeviceState, StorageError> {
         let type_id = DeviceTypeId::new(self.type_id.as_ref())
             .map_err(|_| StorageError::Invalid("invalid device provider id"))?;
-        let max_bytes = if type_id == hex_plugin_state::TYPE_ID {
-            MAX_STORED_VST3_DEVICE_STATE_BYTES
-        } else if type_id == hex_plugin_state::clap::TYPE_ID {
-            hex_lattice_contract::MAX_STORED_CLAP_DEVICE_STATE_BYTES
-        } else {
-            hex_lattice_contract::MAX_NATIVE_DEVICE_STATE_BYTES
-        };
+        let max_bytes = NativeDeviceState::payload_limit(type_id);
         if self.payload.len() > max_bytes.div_ceil(3) * 4 {
             return Err(StorageError::Invalid("device state payload exceeds limit"));
         }

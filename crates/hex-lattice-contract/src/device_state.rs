@@ -31,6 +31,19 @@ impl PartialEq for NativeDeviceState {
 }
 impl Eq for NativeDeviceState {}
 impl NativeDeviceState {
+    /// Admission bound shared with the project reader before decoding bytes.
+    pub fn payload_limit(type_id: DeviceTypeId) -> usize {
+        if type_id == VST3_DEVICE_TYPE_ID {
+            MAX_STORED_VST3_DEVICE_STATE_BYTES
+        } else if type_id == CLAP_DEVICE_TYPE_ID {
+            MAX_STORED_CLAP_DEVICE_STATE_BYTES
+        } else if type_id == crate::DRUM_RACK_TYPE_ID {
+            crate::MAX_DRUM_RACK_STATE_BYTES
+        } else {
+            MAX_NATIVE_DEVICE_STATE_BYTES
+        }
+    }
+
     pub fn new(
         type_id: DeviceTypeId,
         state_version: u32,
@@ -40,13 +53,7 @@ impl NativeDeviceState {
         if state_version == 0 {
             return Err(DeviceContractError::InvalidStateVersion);
         }
-        let max_bytes = if type_id == VST3_DEVICE_TYPE_ID {
-            MAX_STORED_VST3_DEVICE_STATE_BYTES
-        } else if type_id == CLAP_DEVICE_TYPE_ID {
-            MAX_STORED_CLAP_DEVICE_STATE_BYTES
-        } else {
-            MAX_NATIVE_DEVICE_STATE_BYTES
-        };
+        let max_bytes = Self::payload_limit(type_id);
         if payload.len() > max_bytes {
             return Err(DeviceContractError::StateTooLarge);
         }

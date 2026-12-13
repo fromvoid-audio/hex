@@ -3073,3 +3073,45 @@ fn schema150_return_tap_migrates_roundtrips_and_rejects_downgrade() {
     assert!(editor.redo());
     assert_eq!(crate::encode(editor.project()).unwrap(), bytes);
 }
+
+#[test]
+fn schema151_large_drum_rack_is_gated_and_roundtrips() {
+    // Storage treats provider payloads as opaque. The lattice codec tests
+    // cover the corresponding real nested states and asset bindings.
+    use hex_lattice_contract::{
+        DRUM_RACK_TYPE_ID, MAX_DRUM_RACK_STATE_BYTES, MAX_NATIVE_DEVICE_STATE_BYTES,
+    };
+    assert!(
+        NativeDeviceState::new(DRUM_RACK_TYPE_ID, 2, vec![0; MAX_DRUM_RACK_STATE_BYTES + 1])
+            .is_err()
+    );
+    for bytes in [
+        MAX_NATIVE_DEVICE_STATE_BYTES,
+        MAX_NATIVE_DEVICE_STATE_BYTES + 1,
+    ] {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "kit".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: NativeDeviceState::new(DRUM_RACK_TYPE_ID, 2, vec![123; bytes]).unwrap(),
+                },
+            ))
+            .unwrap();
+        let data = crate::encode(editor.project()).unwrap();
+        let reopened = crate::decode(&data).unwrap();
+        assert_eq!(reopened.snapshot(), editor.project().snapshot());
+        assert_eq!(crate::encode(&reopened).unwrap(), data);
+        let mut doc: Value = serde_json::from_slice(&data).unwrap();
+        if bytes == MAX_NATIVE_DEVICE_STATE_BYTES {
+            assert_ne!(doc["version"], 151);
+        } else {
+            assert_eq!(doc["version"], 151);
+            doc["version"] = serde_json::json!(150);
+            doc["capabilities"] = serde_json::json!([]);
+            assert!(crate::decode(&serde_json::to_vec(&doc).unwrap()).is_err());
+        }
+    }
+}

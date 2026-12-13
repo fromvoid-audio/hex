@@ -5,8 +5,7 @@ use crate::StorageError;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use hex_lattice_contract::{
     DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot, DeviceAutomationTarget, DeviceTypeId,
-    MAX_DEVICE_ASSET_REFERENCES, MAX_STORED_VST3_DEVICE_STATE_BYTES, NativeDeviceState,
-    ParameterId,
+    MAX_DEVICE_ASSET_REFERENCES, NativeDeviceState, ParameterId,
 };
 use hex_project::{
     ArrangementLocator, ArrangementLocatorSnapshot, ArrangementSection, ArrangementSectionSnapshot,

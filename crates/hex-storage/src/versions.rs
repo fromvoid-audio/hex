@@ -39,7 +39,10 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = PRE_FADER_RETURNS_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = LARGE_DRUM_RACK_SCHEMA_VERSION;
+/// Schema 151 retains the v1/v2 rack codec. Schema 150 and earlier admit
+/// at most 4096 payload bytes per rack and need no conversion on open.
+pub const LARGE_DRUM_RACK_SCHEMA_VERSION: u32 = 151;
 
 /// Older returns migrate as post-fader. Only a pre-fader return requires schema 150.
 pub const PRE_FADER_RETURNS_SCHEMA_VERSION: u32 = 150;

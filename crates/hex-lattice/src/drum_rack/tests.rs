@@ -2050,3 +2050,33 @@ fn drum_rack_migrate_and_patch_preserve_host_input_and_output_trims() {
     assert_eq!(patched.input_gain_millidb(), 500);
     assert_eq!(patched.output_gain_millidb(), -750);
 }
+
+#[test]
+fn large_drum_rack_roundtrips_children_and_bindings() {
+    let mut spec = DrumRackSpec::empty_grid(id(1), 36, 16).unwrap();
+    for (i, pad) in spec.pads.iter_mut().enumerate() {
+        pad.state = Some(
+            NativeDeviceState::new(TEST_PAD_SAMPLE_TYPE, 1, vec![i as u8; 4096])
+                .unwrap()
+                .with_asset_references(sample_pad_state(i as u64 + 1).asset_references().to_vec())
+                .unwrap(),
+        );
+    }
+    let encoded = spec.encode_state().unwrap();
+    assert!(encoded.payload().len() > hex_lattice_contract::MAX_NATIVE_DEVICE_STATE_BYTES);
+    assert_eq!(encoded.asset_references().len(), 16);
+    assert_eq!(DrumRackSpec::decode_state(&encoded).unwrap(), spec);
+    spec.pads[0].state = Some(
+        NativeDeviceState::new(hex_lattice_contract::VST3_DEVICE_TYPE_ID, 1, vec![0; 4097])
+            .unwrap(),
+    );
+    assert_eq!(spec.encode_state(), Err(DeviceContractError::StateTooLarge));
+    let mut small = DrumRackSpec::empty_grid(id(2), 36, 1).unwrap();
+    small.pads[0].state = Some(sample_pad_state(1));
+    for old in [
+        small.encode_state_v1().unwrap(),
+        small.encode_state().unwrap(),
+    ] {
+        assert_eq!(DrumRackSpec::decode_and_migrate_state(&old).unwrap(), small);
+    }
+}

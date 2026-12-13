@@ -69,6 +69,10 @@ use std::sync::Arc;
 
 /// Maximum opaque state for providers without a dedicated bound.
 pub const MAX_NATIVE_DEVICE_STATE_BYTES: usize = 4_096;
+/// A complete MIDI map can hold 128 bounded native leaves, plus names,
+/// mappings, host gains and asset slot tables. Never used for a single leaf.
+pub const MAX_DRUM_RACK_STATE_BYTES: usize = 128 * (MAX_NATIVE_DEVICE_STATE_BYTES + 512);
+pub const DRUM_RACK_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.rack.drum");
 /// Maximum VST3 envelope in historical project formats and portable presets.
 pub const MAX_VST3_DEVICE_STATE_BYTES: usize = 512 * 1024;
 /// Maximum complete VST3 envelope retained by the current project model.

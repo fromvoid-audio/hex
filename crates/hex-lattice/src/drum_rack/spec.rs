@@ -91,6 +91,11 @@ impl DrumRackSpec {
                 {
                     return Err(DeviceContractError::UnsupportedProcessingClass);
                 }
+                // Only the aggregate envelope gets the kit budget. Child
+                // instruments retain the original native leaf limit.
+                if child.payload().len() > hex_lattice_contract::MAX_NATIVE_DEVICE_STATE_BYTES {
+                    return Err(DeviceContractError::StateTooLarge);
+                }
                 total_asset_refs = total_asset_refs
                     .checked_add(child.asset_references().len())
                     .ok_or(DeviceContractError::RuntimeBudgetExceeded)?;
@@ -305,7 +310,7 @@ impl DrumRackSpec {
             }
         }
 
-        if bytes.len() > MAX_NATIVE_DEVICE_STATE_BYTES {
+        if bytes.len() > hex_lattice_contract::MAX_DRUM_RACK_STATE_BYTES {
             return Err(DeviceContractError::StateTooLarge);
         }
         let state = NativeDeviceState::new(DRUM_RACK_TYPE_ID, version, bytes)?;

@@ -4,6 +4,13 @@ use crate::versions::*;
 use crate::{StorageError, schema};
 use hex_project::Project;
 
+pub(crate) fn contains_large_drum_rack(project: &Project) -> bool {
+    schema::device_assets::authored_states(project).any(|s| {
+        s.type_id() == hex_lattice_contract::DRUM_RACK_TYPE_ID
+            && s.payload().len() > hex_lattice_contract::MAX_NATIVE_DEVICE_STATE_BYTES
+    })
+}
+
 pub(crate) fn contains_larger_device_state(project: &Project) -> bool {
     schema::device_assets::authored_states(project)
         .any(|state| state.payload().len() > hex_lattice_contract::MAX_NATIVE_DEVICE_STATE_BYTES)
@@ -46,6 +53,9 @@ pub(super) fn validate_decoded_schema(
 ) -> Result<(), StorageError> {
     use schema::long_granular::{self, LongWarpSchema};
 
+    if version < LARGE_DRUM_RACK_SCHEMA_VERSION && contains_large_drum_rack(project) {
+        return Err(StorageError::Invalid("large drum rack requires schema 151"));
+    }
     if long_granular::contains(project, LongWarpSchema::Inactive) {
         return Err(StorageError::Invalid(
             "long inactive warp roots require their current project schema",

@@ -365,6 +365,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         "older schema cannot save large vst3 device states",
         crate::schema::large_vst3_state::contains,
     ),
+    SchemaFeature::manifest(
+        "large_drum_rack",
+        crate::LARGE_DRUM_RACK_SCHEMA_VERSION,
+        "older schema cannot save large drum racks",
+        crate::decode::validation::contains_large_drum_rack,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 151 cannot carry large drum racks",
+        },
+    ),
     SchemaFeature::legacy(
         "leading_audio_once",
         crate::LEADING_AUDIO_ONCE_SCHEMA_VERSION,
