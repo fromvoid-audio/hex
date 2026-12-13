@@ -21,6 +21,12 @@ pub enum ClipEdit {
     Gain {
         millidb: i32,
     },
+    /// One variation on independent arrangement audio. Linked pitch edits
+    /// would also change an unselected peer while gain remains local.
+    PitchAndGain {
+        cents: i16,
+        millidb: i32,
+    },
     Pitch {
         cents: i16,
     },
@@ -363,10 +369,12 @@ impl ClipEdit {
                     .saturating_add(*cents)
                     .clamp(-4_800, 4_800),
             }),
-            Self::Pitch { cents } => Command::from(crate::ClipCommand::SetAudioClipPitch {
-                clip,
-                cents: *cents,
-            }),
+            Self::Pitch { cents } | Self::PitchAndGain { cents, .. } => {
+                Command::from(crate::ClipCommand::SetAudioClipPitch {
+                    clip,
+                    cents: *cents,
+                })
+            }
             Self::Musical { enabled } => Command::from(crate::ClipCommand::SetAudioClipMusical {
                 clip,
                 enabled: *enabled,
@@ -619,6 +627,14 @@ pub(crate) fn apply(
         _ => (),
     }
 
+    let paired_gain = if let ClipEdit::PitchAndGain { millidb, .. } = edit {
+        if clips.iter().any(|id| project.clip_alias(*id).is_some()) {
+            return Err(Invalid("unlink clips before varying pitch and gain"));
+        }
+        Some(crate::ClipGain::new(millidb)?)
+    } else {
+        None
+    };
     let mut candidate = project.clone();
     let mut rows = Vec::new();
     rows.try_reserve_exact(candidate.tracks.len())
@@ -645,9 +661,12 @@ pub(crate) fn apply(
             let command = edit.audio_command(&candidate, source.id())?;
             candidate.apply(command)?;
             let active = &mut row(&mut candidate, index)?.audio_clips;
-            let changed = active.pop().ok_or(Invalid("clip edit lost its member"))?;
+            let mut changed = active.pop().ok_or(Invalid("clip edit lost its member"))?;
             if !active.is_empty() || changed.id() != source.id() {
                 return Err(Invalid("clip edit changed member identity"));
+            }
+            if let Some(gain) = paired_gain {
+                changed.gain = gain;
             }
             *source = changed;
         }
@@ -666,6 +685,49 @@ pub(crate) fn apply(
 mod tests {
     use super::*;
     use crate::{BeatTime, Editor};
+
+    #[test]
+    fn pitch_and_gain_variations_are_atomic_and_require_independent_clips() {
+        let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
+        let Created::Imported { clip, .. } = editor
+            .execute(
+                crate::ClipCommand::ImportAudioTrack {
+                    name: "voice".into(),
+                    path: "voice.wav".into(),
+                    sample_rate: 48000,
+                    frames: 96000,
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("import")
+        };
+        let edit = |cents, millidb| {
+            Command::from(crate::ClipCommand::EditClips {
+                clips: vec![clip],
+                edit: ClipEdit::PitchAndGain { cents, millidb },
+            })
+        };
+        let original = editor.project().clone();
+        assert!(editor.execute(edit(4801, -3000)).is_err());
+        assert!(editor.execute(edit(100, 24001)).is_err());
+        assert_eq!(editor.project(), &original);
+        editor.execute(edit(-200, -3000)).unwrap();
+        let changed = editor.project().clip(clip).unwrap();
+        assert_eq!(changed.gain().millidb(), -3000);
+        assert_eq!(changed.audio_edit().unwrap().domain.pitch_cents, -200);
+        assert!(editor.undo());
+        assert_eq!(editor.project(), &original);
+        assert!(editor.redo());
+        assert_eq!(editor.project().clip(clip).unwrap().gain().millidb(), -3000);
+        editor
+            .execute(crate::ClipCommand::DuplicateAliasClips(vec![clip]).into())
+            .unwrap();
+        let linked = editor.project().clone();
+        assert!(editor.execute(edit(100, 1000)).is_err());
+        assert_eq!(editor.project(), &linked);
+    }
 
     #[test]
     fn edit_clips_applies_to_selection_and_rejects_empty_or_duplicate_ids() {
