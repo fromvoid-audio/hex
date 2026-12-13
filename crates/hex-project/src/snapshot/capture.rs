@@ -80,6 +80,7 @@ impl Project {
         aliases: crate::ClipAliasesSnapshot,
     ) -> Snapshot {
         let mut snapshot = self.capture_snapshot(tracks, &crate::SessionGrid::default(), aliases);
+        snapshot.track_sounds.clear();
         for section in &mut snapshot.arrangement_sections {
             section.linked_scene = None;
         }
@@ -105,6 +106,7 @@ impl Project {
                 .map(crate::ArrangementSectionSnapshot::from)
                 .collect(),
             auto_first_section: self.auto_first_section.into(),
+            track_sounds: self.track_sounds().to_vec(),
             arrangement_locators: self.arrangement_locators().iter().map(Into::into).collect(),
             tuning: self.tuning,
             audio_feeds: self

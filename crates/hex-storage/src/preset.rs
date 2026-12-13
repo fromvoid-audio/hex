@@ -1,7 +1,7 @@
 //! Independent native device preset envelope. Payload bytes are never interpreted
 //! here; native provider validation and prepared admission belong to the session.
 pub mod defaults;
-mod unit;
+pub(crate) mod unit;
 
 pub use unit::{
     CHAIN_PRESET_SCHEMA, MAX_UNIT_PRESET_BYTES, PresetContents, UNIT_PRESET_SCHEMA,

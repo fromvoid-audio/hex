@@ -332,6 +332,7 @@ impl Command {
                 | DeviceCommand::SetDeviceBypass { .. }
                 | DeviceCommand::SetDevicesBypass { .. }
                 | DeviceCommand::ToggleDeviceBypass { .. }
+                | DeviceCommand::CaptureTrackSound { .. }
                 | DeviceCommand::CompareDevice { .. }
                 | DeviceCommand::ReplaceDeviceComparison { .. }
                 | DeviceCommand::InsertReturnDevice { .. }

@@ -450,6 +450,7 @@ pub(super) fn isolated_single_clip_project(
         native_sources: Vec::new(),
         arrangement_sections: Vec::new(),
         auto_first_section: hex_project::AutoFirstSectionSnapshot::Manual,
+        track_sounds: Vec::new(),
         arrangement_locators: Vec::new(),
         tuning: project.tuning(),
         return_feeds: Vec::new(),

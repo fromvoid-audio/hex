@@ -304,6 +304,23 @@ impl Project {
         Ok(chain)
     }
 
+    pub(crate) fn capture_sound_unit(
+        &self,
+        devices: &[DeviceId],
+    ) -> Result<PortableDeviceUnit, Invalid> {
+        let unit = self.capture_roots(devices, |_| None)?;
+        if !unit.assets().is_empty() {
+            return Err(Invalid(
+                "track sounds require devices without external media",
+            ));
+        }
+        let mut nodes = unit.nodes().to_vec();
+        for node in &mut nodes {
+            node.comparison = None;
+        }
+        PortableDeviceUnit::from_roots(unit.roots().to_vec(), nodes, Vec::new())
+    }
+
     fn capture_roots<F>(
         &self,
         selection: &[DeviceId],

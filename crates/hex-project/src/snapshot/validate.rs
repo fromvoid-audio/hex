@@ -17,6 +17,7 @@ impl Project {
     /// Validate every current-format [`Project`] invariant in place without
     /// cloning the project or constructing a throwaway [`Snapshot`].
     pub fn validate_in_place(&self) -> Result<(), Invalid> {
+        self.validate_track_sounds()?;
         if !hex_lattice_contract::is_supported_device_sample_rate(self.sample_rate) {
             return Err(Invalid("project sample rate must be 8000..192000 hz"));
         }

@@ -339,6 +339,7 @@ impl Project {
             native_sources,
             arrangement_sections: _,
             auto_first_section: _,
+            track_sounds,
             arrangement_locators,
             mark_types,
             tuning,
@@ -374,6 +375,7 @@ impl Project {
             && *tempo_map == other.tempo_map
             && *meter_map == other.meter_map
             && *tuning == other.tuning
+            && *track_sounds == other.track_sounds
             && *arrangement_locators == other.arrangement_locators
             && *mark_types == other.mark_types
             && *aliases == other.aliases

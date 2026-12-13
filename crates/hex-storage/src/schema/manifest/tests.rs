@@ -3163,3 +3163,71 @@ fn schema154_preserves_locator_names_and_gates_review_content() {
         assert!(decode_doc(&json).is_err());
     }
 }
+
+#[test]
+fn schema155_round_trips_independent_track_sounds_and_refuses_downgrade() {
+    use hex_project::{DeviceCommand as D, DeviceVariant as V};
+    let mut editor = Editor::new(build_rich_multi_feature_project(), 8).unwrap();
+    let loc = &editor.project().arrangement_locators()[0];
+    editor
+        .execute(
+            hex_project::SectionCommand::SetLocatorReview {
+                frame: loc.frame(),
+                expected: Some(loc.id()),
+                review: Some(hex_project::LocatorReview {
+                    text: "intro".into(),
+                    resolved: false,
+                }),
+            }
+            .into(),
+        )
+        .unwrap();
+    let Created::Track(track) = editor
+        .execute(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "lead".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    let prior = crate::encode(editor.project()).unwrap();
+    assert_eq!(crate::schema_version_for(editor.project()), 154);
+    let migrated = crate::decode(&prior).unwrap();
+    assert_eq!(&migrated, editor.project());
+    assert!(migrated.track_sounds().is_empty());
+    let device = migrated.track(track).unwrap().instrument().unwrap().id();
+    for slot in [V::A, V::B] {
+        editor
+            .execute(
+                D::CaptureTrackSound {
+                    track,
+                    slot,
+                    overwrite: false,
+                }
+                .into(),
+            )
+            .unwrap();
+        editor
+            .execute(D::ToggleDeviceBypass { device }.into())
+            .unwrap();
+    }
+    let bytes = crate::encode(editor.project()).unwrap();
+    assert_eq!(crate::schema_version_for(editor.project()), 155);
+    assert_eq!(&crate::decode(&bytes).unwrap(), editor.project());
+    let mut json: Value = serde_json::from_slice(&bytes).unwrap();
+    let bad = |v: &Value| assert!(crate::decode(&serde_json::to_vec(v).unwrap()).is_err());
+    json["version"] = 154.into();
+    bad(&json);
+    json["version"] = 155.into();
+    json["project"]["track_sounds"][1]["slot_b"] = false.into();
+    bad(&json);
+    json["project"]["track_sounds"][1]["slot_b"] = true.into();
+    json["project"]["track_sounds"][0]["unit"]["schema"] = 99.into();
+    bad(&json);
+}

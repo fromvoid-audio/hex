@@ -587,6 +587,8 @@ impl Project {
                     .map(|_| source.id())
             })
             .collect::<Vec<_>>();
+        std::sync::Arc::make_mut(&mut self.track_sounds)
+            .retain(|v| !ids.iter().any(|id| id.value() == v.track));
         self.tracks.retain(|track| !ids.contains(&track.id()));
         for track in &mut self.tracks {
             if matches!(

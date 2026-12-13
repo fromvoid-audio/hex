@@ -137,6 +137,11 @@ impl Project {
         command: DeviceCommand,
     ) -> Result<Created, Invalid> {
         match command {
+            DeviceCommand::CaptureTrackSound {
+                track,
+                slot,
+                overwrite,
+            } => self.capture_track_sound(track, slot, overwrite),
             source_cmd @ (DeviceCommand::CreateNativeSource { .. }
             | DeviceCommand::BindTrackSource { .. }
             | DeviceCommand::SetNativeSourceReceiver { .. }

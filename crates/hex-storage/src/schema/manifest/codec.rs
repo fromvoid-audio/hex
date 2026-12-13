@@ -81,6 +81,11 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
         midi_routes: SliceSeq(project.midi_routes(), MidiRouteDto::from),
         sidechains: SliceSeq(project.sidechains(), SidechainDto::from),
         arrangement_sections: SliceSeq(project.arrangement_sections(), SectionSer::from),
+        track_sounds: project
+            .track_sounds()
+            .iter()
+            .map(super::dto::SoundDto::from_model)
+            .collect::<Result<_, _>>()?,
         arrangement_locators: SliceSeq(project.arrangement_locators(), LocatorSer::from),
         mixer_automation: {
             let mut entries: Vec<_> = project
@@ -398,6 +403,11 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
             .auto_first_section
             .map(AutoFirstSectionDto::into_snapshot)
             .unwrap_or_default(),
+        track_sounds: body
+            .track_sounds
+            .into_iter()
+            .map(super::dto::SoundDto::into_model)
+            .collect::<Result<_, _>>()?,
         arrangement_locators: body
             .arrangement_locators
             .into_iter()

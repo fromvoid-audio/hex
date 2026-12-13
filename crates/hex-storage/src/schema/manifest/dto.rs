@@ -16,6 +16,49 @@ use hex_project::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SoundDto {
+    track: u64,
+    slot_b: bool,
+    #[serde(deserialize_with = "read_sound_ids")]
+    devices: Vec<u64>,
+    unit: crate::preset::unit::Envelope,
+}
+fn read_sounds<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<SoundDto>, D::Error> {
+    bounded(d, 2 * MAX_TRACKS)
+}
+fn read_sound_ids<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u64>, D::Error> {
+    bounded(d, hex_project::MAX_PORTABLE_DEVICE_UNIT_NODES)
+}
+impl SoundDto {
+    pub(super) fn from_model(sound: &hex_project::TrackSound) -> Result<Self, crate::StorageError> {
+        Ok(Self {
+            track: sound.track,
+            slot_b: sound.slot == hex_project::DeviceVariant::B,
+            devices: sound.devices.clone(),
+            unit: crate::preset::unit::envelope_for(&sound.unit)
+                .map_err(|_| crate::StorageError::Invalid("cannot encode track sound"))?,
+        })
+    }
+    pub(super) fn into_model(self) -> Result<hex_project::TrackSound, crate::StorageError> {
+        use hex_project::DeviceVariant;
+        Ok(hex_project::TrackSound {
+            track: self.track,
+            slot: if self.slot_b {
+                DeviceVariant::B
+            } else {
+                DeviceVariant::A
+            },
+            devices: self.devices,
+            unit: std::sync::Arc::new(
+                crate::preset::unit::unit_from(self.unit)
+                    .map_err(|_| crate::StorageError::Invalid("invalid track sound unit"))?,
+            ),
+        })
+    }
+}
+
 fn read_capabilities<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
     bounded(d, 256)
 }
@@ -73,6 +116,8 @@ pub(super) struct ProjectSer<'a> {
     pub(super) midi_routes: SliceSeq<'a, hex_project::MidiRoute, MidiRouteDto>,
     pub(super) sidechains: SliceSeq<'a, hex_project::SidechainRoute, SidechainDto>,
     pub(super) arrangement_sections: SliceSeq<'a, hex_project::ArrangementSection, SectionSer<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) track_sounds: Vec<SoundDto>,
     pub(super) arrangement_locators: SliceSeq<'a, hex_project::ArrangementLocator, LocatorSer<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) mixer_automation: Vec<TrackMixerAutomationDto>,
@@ -364,6 +409,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) sidechains: Vec<SidechainDto>,
     #[serde(borrow, deserialize_with = "read_sections")]
     pub(super) arrangement_sections: Vec<SectionDe<'a>>,
+    #[serde(default, deserialize_with = "read_sounds")]
+    pub(super) track_sounds: Vec<SoundDto>,
     #[serde(borrow, deserialize_with = "read_locators")]
     pub(super) arrangement_locators: Vec<LocatorDe<'a>>,
     #[serde(default, deserialize_with = "read_mixer_automation")]

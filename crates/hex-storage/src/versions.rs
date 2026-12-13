@@ -39,7 +39,10 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = LOCATOR_REVIEW_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = TRACK_SOUND_SCHEMA_VERSION;
+/// Schema 155 adds independent authored device snapshots. Older projects
+/// migrate to an empty bank and retain their prior minimum version until capture.
+pub const TRACK_SOUND_SCHEMA_VERSION: u32 = 155;
 /// Schema 154 adds optional review text and resolution to manifest locators.
 /// Versions through 153 decode locators with no review and keep their names.
 pub const LOCATOR_REVIEW_SCHEMA_VERSION: u32 = 154;
