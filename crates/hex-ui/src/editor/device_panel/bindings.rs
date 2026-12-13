@@ -12,7 +12,7 @@ use super::*;
 use std::{cell::Cell, rc::Rc};
 
 mod controls;
-pub(super) use controls::{cancel_control, fence_finished_delivery};
+pub(super) use controls::{cancel_control, fence_finished_delivery, numeric_spec};
 use controls::{create_parameter_control, unsupported_parameter};
 pub(super) struct BindingPolicy {
     pub(super) tab_navigation: bool,

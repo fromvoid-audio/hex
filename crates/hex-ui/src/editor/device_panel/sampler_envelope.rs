@@ -49,18 +49,18 @@ impl Drag {
 pub(super) fn overlay(
     view: &EditorView,
     source: SourceTarget,
-    device: &hex_project::Device,
+    (device, read): (&NativeDeviceState, impl Fn(SamplerParameter) -> Option<f64>),
     span: hex_widgets::RegionSpan,
     reverse: bool,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     cx: &Context<EditorView>,
 ) -> Option<Div> {
-    let [Ok(a), Ok(d), Ok(s), Ok(r)] = [AttackMs, DecayMs, SustainPercent, ReleaseMs]
-        .map(|p| view.sampler_display_value(source.owner, device, p, cx))
+    let [Some(a), Some(d), Some(s), Some(r)] =
+        [AttackMs, DecayMs, SustainPercent, ReleaseMs].map(read)
     else {
         return None;
     };
-    let gated = hex_engine::sampler_parameter_active_on_control(ReleaseMs, device.state()).ok()?;
+    let gated = hex_engine::sampler_parameter_active_on_control(ReleaseMs, device).ok()?;
     // Expand very narrow trims just enough to separate the four hit targets.
     let width = span.width().max(0.45);
     let left = ((span.start() + span.end() - width) * 0.5).clamp(0., 1. - width);

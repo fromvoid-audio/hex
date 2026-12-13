@@ -7,13 +7,15 @@ use modulators::note_snapshot_capture::note_name;
 use std::num::NonZeroU64;
 use theme::PaletteRole as Role;
 
+mod chain;
 pub(super) mod grid;
 pub(super) mod organize;
+pub(super) mod sample;
 pub(super) mod voice;
-pub(super) const WIDTH: f32 = 1022.0;
+pub(super) use chain::{chain_width, width};
 
-#[derive(Clone, Copy)]
-struct Target {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Target {
     generation: u64,
     revision: u64,
     device: DeviceId,
@@ -96,6 +98,41 @@ fn command(
 }
 
 impl Target {
+    pub(super) fn sampler(self, view: &EditorView) -> Option<&NativeDeviceState> {
+        let state = view.state.as_ref()?;
+        let controls = view.device_panel.drum_sample.as_ref()?;
+        let rack = match view.device_panel.owner? {
+            DevicePanelOwner::Track(id) if view.selected_track == Some(id) => {
+                state.project.track(id)?.instrument()?
+            }
+            DevicePanelOwner::Source(id) if super::source_owner_current(view, id) => {
+                state.project.native_source(id)?.instrument()
+            }
+            _ => return None,
+        };
+        (rack.id() == self.device
+            && state.revision == self.revision
+            && view.project_generation == self.generation
+            && view
+                .device_panel
+                .drum_pad
+                .is_none_or(|(id, pad)| id != self.device || pad == self.pad)
+            && controls.target == self)
+            .then_some(&controls.voice.child)
+    }
+
+    pub(super) fn submit(
+        self,
+        view: &mut EditorView,
+        p: hex_engine::SamplerParameter,
+        value: f64,
+        cx: &mut Context<EditorView>,
+    ) {
+        if self.sampler(view).is_some() && !view.edit_pending() {
+            self.apply(view, Ok(Edit::Voice(rack::PadEdit::Sampler(p, value))), cx);
+        }
+    }
+
     fn apply(
         self,
         view: &mut EditorView,
@@ -118,7 +155,7 @@ impl Target {
         match result {
             Ok(command) => {
                 if view.enqueue_device_barrier(Request::Edit(command)) {
-                    view.device_panel.drum_sources = None;
+                    view.device_panel.drum_picker = None;
                     view.device_panel.drum_pad = Some((self.device, self.pad));
                 }
             }
@@ -155,13 +192,12 @@ pub(super) fn render_body(
     device: &hex_project::Device,
     metadata: &NativeDeviceView,
     track: Option<TrackId>,
-) -> Stateful<Div> {
+) -> (Stateful<Div>, Div) {
     let active = theme::ActiveTheme::get(cx);
     let color = move |role| rgb(theme::color_in(active, role));
     let id = device.id();
     let panel = crate::device_composition::body(active)
         .id(("drum-rack", id.value()))
-        .w(px(WIDTH))
         .h_full()
         .flex_shrink_0()
         .flex()
@@ -177,12 +213,12 @@ pub(super) fn render_body(
         .is_none_or(|(state, _)| state != device.state())
     {
         let Ok(pads) = rack::full_grid(device.state()) else {
-            return panel.child(theme::text("invalid drum rack state"));
+            return (panel.child(theme::text("invalid drum rack state")), div());
         };
         window.cache = Some((device.state().clone(), std::rc::Rc::new(pads)));
     }
     let Some((_, pads)) = window.cache.as_ref() else {
-        return panel;
+        return (panel, div());
     };
     let pads = std::rc::Rc::clone(pads);
     let Some(selected) = pads
@@ -190,7 +226,7 @@ pub(super) fn render_body(
         .find(|p| view.device_panel.drum_pad == Some((id, p.pad_id)))
         .or_else(|| pads.get(36))
     else {
-        return panel;
+        return (panel, div());
     };
     let target = Target {
         generation: view.project_generation,
@@ -209,13 +245,13 @@ pub(super) fn render_body(
         .iter()
         .any(|pad| pad.soloed && pad.occupied_type.is_some());
     let Some(visible) = pads.get(start..start + side * side) else {
-        return panel;
+        return (panel, div());
     };
     let mut grid = div()
         .flex()
         .flex_col()
         .gap(px(3.0))
-        .w(px(340.0))
+        .w(px(300.0))
         .h_full()
         .flex_shrink_0();
     for row in visible.chunks(side).rev() {
@@ -230,236 +266,147 @@ pub(super) fn render_body(
             let audible = occupied && !pad.muted && (!solo || pad.soloed) && !device.bypassed();
             let selector = format!("drum-pad-{}-{pitch}", id.value());
             let velocity = velocities[usize::from(pitch)];
-            let tile =
-                hex_widgets::action_surface(theme::device_segment_style(active, velocity != 0))
-                    .when(!occupied && selected.pad_id != pad.pad_id, |tile| {
-                        tile.opacity(0.7)
-                    })
-                    .relative()
-                    .items_start()
-                    .id(ElementId::Name(selector.clone().into()))
-                    .debug_selector(move || selector.clone())
-                    .w(px(if expanded { 39.0 } else { 82.0 }))
-                    .h_full()
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .justify_center()
-                    .px(px(if expanded { 2.0 } else { 5.0 }))
-                    .when(mask & (1u128 << pitch) != 0, |tile| {
-                        tile.child(hex_widgets::device_target_outline(
-                            active.color(Role::Primary),
-                        ))
-                    })
-                    .drag_over::<drag::NativeDeviceDrag>(|s, _, _, _| s.opacity(0.65))
-                    .drag_over::<drag::BrowserAudioDrag>(|s, _, _, _| s.opacity(0.65))
-                    .child(
-                        div()
-                            .flex()
-                            .w_full()
-                            .justify_between()
-                            .text_color(color(if audible {
-                                Role::Primary
-                            } else {
-                                Role::SecondaryText
-                            }))
-                            .when_some(
-                                pad.color.checked_sub(1).and_then(|i| {
-                                    hex_project::ElementColor::TRACK_CHOICES.get(usize::from(i))
-                                }),
-                                |row, c| {
-                                    row.child(hex_widgets::device_identity_marker(
-                                        theme::element_colors(active, *c).accent,
-                                    ))
-                                },
-                            )
-                            .child(theme::text(note_name(pitch)))
-                            .child(theme::text(if pad.muted {
-                                if expanded { "m" } else { "mute" }
-                            } else if pad.soloed {
-                                "s"
-                            } else if occupied {
-                                "▶"
-                            } else {
-                                "+"
-                            })),
-                    )
-                    .when(velocity != 0, |tile| {
-                        tile.child(
-                            hex_widgets::device_identity_marker(active.color(Role::Primary))
-                                .absolute()
-                                .bottom_0()
-                                .left_0()
-                                .h(px(2.))
-                                .w(gpui::relative(f32::from(velocity) / 127.)),
-                        )
-                    })
-                    .when(!expanded, |tile| {
-                        tile.child(div().truncate().child(theme::text(if occupied {
-                            pad.name.clone()
+            let style = theme::device_segment_style(active, velocity != 0);
+            let border = active.color(if mask & (1u128 << pitch) != 0 || velocity != 0 {
+                Role::Primary
+            } else if occupied {
+                Role::SecondaryText
+            } else {
+                Role::Border
+            });
+            let tile = hex_widgets::device_pad(style, border, expanded)
+                .when(!occupied && selected.pad_id != pad.pad_id, |tile| {
+                    tile.opacity(0.7)
+                })
+                .relative()
+                .items_start()
+                .id(ElementId::Name(selector.clone().into()))
+                .debug_selector(move || selector.clone())
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .px(px(if expanded { 2.0 } else { 5.0 }))
+                .drag_over::<drag::NativeDeviceDrag>(|s, _, _, _| s.opacity(0.65))
+                .drag_over::<drag::BrowserAudioDrag>(|s, _, _, _| s.opacity(0.65))
+                .child(
+                    div()
+                        .flex()
+                        .w_full()
+                        .justify_between()
+                        .text_color(color(if audible {
+                            Role::Primary
                         } else {
-                            "empty".into()
-                        })))
-                    })
-                    .when(!expanded && pad.has_sample_asset, |tile| {
-                        tile.children(organize::waveform(view, pad))
-                    })
-                    .on_click(cx.listener(move |view, e: &gpui::ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        let multi = e.modifiers().shift && occupied;
-                        view.device_panel.drum_name = None;
-                        view.device_panel
-                            .drum_grids
-                            .entry(id)
-                            .or_default()
-                            .selection = if multi { mask | (1u128 << pitch) } else { 0 };
-                        view.device_panel.drum_pad = Some((id, slot.pad));
-                        if !multi
-                            && audible
-                            && let Some(track) = track
-                        {
-                            view.audition_drum_pad(track, id, pitch);
-                        }
-                        cx.notify();
-                    }))
-                    .on_drop(cx.listener(
-                        move |view, payload: &drag::NativeDeviceDrag, window, cx| {
-                            cx.stop_propagation();
-                            cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
-                            let edit = if view.native_device_drag_is_current(payload)
-                                && view
-                                    .device_panel
-                                    .active_native_drag
-                                    .as_ref()
-                                    .is_some_and(|d| {
-                                        std::rc::Rc::ptr_eq(&d.destination, &payload.destination)
-                                    }) {
-                                match payload.source {
-                                    drag::NativeDeviceDragSource::Browser {
-                                        class: NativeDeviceClass::Instrument,
-                                        type_id,
-                                    } => Ok(Edit::Load(type_id)),
-                                    drag::NativeDeviceDragSource::Existing {
-                                        class: NativeDeviceClass::Instrument,
-                                        device,
-                                        ..
-                                    } => Ok(Edit::Copy(device)),
-                                    _ => Err("this pad accepts built-in instruments only"),
-                                }
-                            } else {
-                                Err("instrument drop canceled · project changed")
-                            };
-                            view.clear_native_device_drag(payload);
-                            slot.apply(view, edit, cx);
-                        },
-                    ))
-                    .on_drop(
-                        cx.listener(move |view, payload: &drag::BrowserAudioDrag, _, cx| {
-                            cx.stop_propagation();
-                            if let Some(track) = track
-                                && payload.project_asset.is_none()
-                            {
-                                view.device_panel.drum_pad = Some((id, slot.pad));
-                                view.drop_browser_sample_on_drum_pad(
-                                    payload, track, id, slot.pad, cx,
-                                );
-                                return;
-                            }
-                            let edit = if view.browser_audio_drag_is_current(payload) {
-                                payload
-                                    .project_asset
-                                    .map(Edit::Sample)
-                                    .ok_or("assign this rack to a track before importing samples")
-                            } else {
-                                Err("sample drop canceled · project changed")
-                            };
-                            view.clear_browser_audio_drag(payload);
-                            slot.apply(view, edit, cx);
-                        }),
-                    );
+                            Role::SecondaryText
+                        }))
+                        .when_some(
+                            pad.color.checked_sub(1).and_then(|i| {
+                                hex_project::ElementColor::TRACK_CHOICES.get(usize::from(i))
+                            }),
+                            |row, c| {
+                                row.child(hex_widgets::device_identity_marker(
+                                    theme::element_colors(active, *c).accent,
+                                ))
+                            },
+                        )
+                        .child(theme::text(note_name(pitch)))
+                        .child(theme::text(if pad.muted {
+                            if expanded { "m" } else { "mute" }
+                        } else if pad.soloed {
+                            "s"
+                        } else if occupied && !expanded {
+                            "▶"
+                        } else {
+                            ""
+                        })),
+                )
+                .when(velocity != 0, |tile| {
+                    tile.child(
+                        hex_widgets::device_identity_marker(active.color(Role::Primary))
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .h(px(2.))
+                            .w(gpui::relative(f32::from(velocity) / 127.)),
+                    )
+                })
+                .when(!expanded && occupied, |tile| {
+                    tile.child(
+                        div()
+                            .w_full()
+                            .truncate()
+                            .child(theme::text(pad.name.clone())),
+                    )
+                })
+                .when(!expanded && pad.has_sample_asset, |tile| {
+                    tile.children(organize::waveform(view, pad))
+                })
+                .on_click(cx.listener(move |view, e: &gpui::ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    let multi = e.modifiers().shift && occupied;
+                    view.device_panel.drum_name = None;
+                    view.device_panel.drum_picker = None;
+                    view.device_panel
+                        .drum_grids
+                        .entry(id)
+                        .or_default()
+                        .selection = if multi { mask | (1u128 << pitch) } else { 0 };
+                    view.device_panel.drum_pad = Some((id, slot.pad));
+                    if !multi
+                        && audible
+                        && let Some(track) = track
+                    {
+                        view.audition_drum_pad(track, id, pitch);
+                    }
+                    cx.notify();
+                }));
+            let tile = drop_target(tile, slot, track, cx);
             line = line.child(organize::transfer(tile, slot, pad, cx));
         }
         grid = grid.child(line);
     }
-    let copying = view.device_panel.drum_sources == Some(id);
-    let switch = hex_widgets::action_surface(theme::device_segment_style(active, copying))
-        .id(("drum-source-toggle", id.value()))
-        .cursor_pointer()
-        .px(px(4.0))
-        .child(theme::text(if copying {
-            "built-ins"
-        } else {
-            "copy from…"
-        }))
-        .on_click(cx.listener(move |view, _, _, cx| {
-            cx.stop_propagation();
-            view.device_panel.drum_sources = (!copying).then_some(id);
-            cx.notify();
-        }));
-    let mut inspector = div()
-        .flex()
-        .flex_col()
-        .gap(px(3.0))
-        .w(px(218.0))
-        .h_full()
-        .justify_center()
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .text_color(color(Role::Primary))
-                .child(div().min_w_0().truncate().child(theme::text(format!(
-                    "{} · {}",
-                    note_name(selected.receive_note),
-                    selected
-                        .occupied_type
-                        .map(name)
-                        .unwrap_or("load instrument")
-                ))))
-                .child(switch),
-        );
-    if copying {
-        let mut sources = div()
-            .id(("drum-sources", id.value()))
-            .h(px(101.0))
-            .overflow_y_scroll();
-        let mut found = false;
-        if let Some(state) = view.state.as_ref() {
-            for source in state.project.native_sources() {
-                let instrument = source.instrument();
-                if rack::is_supported_pad_instrument(instrument.state().type_id()) {
-                    found = true;
-                    let label =
-                        format!("{} · {}", source.name(), name(instrument.state().type_id()));
-                    sources = sources.child(
-                        button(cx, target, &label, Edit::Copy(instrument.id()))
-                            .mb(px(3.0))
-                            .truncate(),
-                    );
-                }
-            }
-        }
-        if !found {
-            sources = sources.child(theme::text("no other native instruments"));
-        }
-        inspector = inspector.child(sources);
-    } else if let Ok(registry) = hex_devices::native_leaf_instrument_registry() {
-        for pair in registry.definitions().chunks(2) {
-            let mut row = div().flex().gap(px(3.0));
-            for definition in pair {
-                let child = definition.type_id();
-                row = row.child(
-                    button(cx, target, name(child), Edit::Load(child))
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap(),
-                );
-            }
-            inspector = inspector.child(row);
-        }
-    }
+    let gain = metadata.parameters.first().map(|p| {
+        parameter_control_with_presentation(
+            view,
+            cx,
+            id,
+            DeviceControlIdentity {
+                class: NativeDeviceClass::Instrument,
+                type_id: metadata.type_id,
+            },
+            p,
+            ControlPresentation::CompactDial,
+            ControlText {
+                label: Some("gain"),
+                codec: None,
+            },
+        )
+    });
+    let mut inspector =
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(4.))
+            .h_full()
+            .flex_shrink_0()
+            .children(gain.map(|dial| {
+                dial.debug_selector(move || format!("drum-gain-{id}", id = id.value()))
+            }));
+    let voice = voice::current(
+        view,
+        target,
+        device.state(),
+        selected.occupied_type.is_some(),
+    );
     if selected.occupied_type.is_some() {
+        if let Some(Ok(v)) = &voice {
+            inspector = inspector.child(voice::mix(cx, target, v));
+        }
         inspector = inspector.child(organize::controls(view, target, selected, mask, cx));
         let note = selected.play_note;
         inspector = inspector.child(
@@ -494,33 +441,16 @@ pub(super) fn render_body(
                 .child(button(cx, target, "clear", Edit::Clear)),
         );
     }
-    let gain = metadata.parameters.first().map(|p| {
-        parameter_control(
-            view,
-            cx,
-            id,
-            DeviceControlIdentity {
-                class: NativeDeviceClass::Instrument,
-                type_id: metadata.type_id,
-            },
-            p,
-        )
-    });
-    let detail = if selected.occupied_type.is_some() {
-        voice::render(view, cx, target, device.state())
-    } else {
-        div()
-            .w(px(300.))
-            .h_full()
-            .flex()
-            .flex_col()
-            .justify_center()
-            .items_center()
-            .text_color(color(Role::SecondaryText))
-            .child(theme::text("drop a sample or instrument"))
-            .child(theme::text("or choose a sound on the left"))
-    };
-    panel
+    if selected
+        .occupied_type
+        .is_none_or(|t| t.as_str() != Ok("hex.instrument.sampler"))
+        || view.device_panel.drum_picker.is_some()
+    {
+        view.device_panel.drum_sample = None;
+    }
+    let chain = chain::render(view, cx, target, track, selected, voice);
+    let body = panel
+        .w(px(chain::dimensions(selected.occupied_type, false).0))
         .child(navigator)
         .child(
             div()
@@ -530,9 +460,69 @@ pub(super) fn render_body(
                 .child(grid)
                 .on_scroll_wheel(cx.listener(move |v, e, _, cx| grid::scroll(v, id, e, cx))),
         )
-        .child(inspector)
-        .child(detail)
-        .children(gain)
+        .child(inspector);
+    (body, chain)
+}
+
+fn drop_target(
+    tile: Stateful<Div>,
+    slot: Target,
+    track: Option<TrackId>,
+    cx: &mut Context<EditorView>,
+) -> Stateful<Div> {
+    let id = slot.device;
+    tile.on_drop(
+        cx.listener(move |view, payload: &drag::NativeDeviceDrag, window, cx| {
+            cx.stop_propagation();
+            cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
+            let edit = if view.native_device_drag_is_current(payload)
+                && view
+                    .device_panel
+                    .active_native_drag
+                    .as_ref()
+                    .is_some_and(|d| std::rc::Rc::ptr_eq(&d.destination, &payload.destination))
+            {
+                match payload.source {
+                    drag::NativeDeviceDragSource::Browser {
+                        class: NativeDeviceClass::Instrument,
+                        type_id,
+                    } => Ok(Edit::Load(type_id)),
+                    drag::NativeDeviceDragSource::Existing {
+                        class: NativeDeviceClass::Instrument,
+                        device,
+                        ..
+                    } => Ok(Edit::Copy(device)),
+                    _ => Err("this pad accepts built-in instruments only"),
+                }
+            } else {
+                Err("instrument drop canceled · project changed")
+            };
+            view.clear_native_device_drag(payload);
+            slot.apply(view, edit, cx);
+        }),
+    )
+    .on_drop(
+        cx.listener(move |view, payload: &drag::BrowserAudioDrag, _, cx| {
+            cx.stop_propagation();
+            if let Some(track) = track
+                && payload.project_asset.is_none()
+            {
+                view.device_panel.drum_pad = Some((id, slot.pad));
+                view.drop_browser_sample_on_drum_pad(payload, track, id, slot.pad, cx);
+                return;
+            }
+            let edit = if view.browser_audio_drag_is_current(payload) {
+                payload
+                    .project_asset
+                    .map(Edit::Sample)
+                    .ok_or("assign this rack to a track before importing samples")
+            } else {
+                Err("sample drop canceled · project changed")
+            };
+            view.clear_browser_audio_drag(payload);
+            slot.apply(view, edit, cx);
+        }),
+    )
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
@@ -540,6 +530,126 @@ mod tests {
     use super::super::tests::{actor_editor_window, pump_until, receive_service_event};
     use super::*;
     use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
+
+    #[gpui::test]
+    fn loaded_sampler_follows_selected_pad_and_keeps_its_own_controls(cx: &mut TestAppContext) {
+        use hex_project::{ClipCommand, Created, Editor, Project, TrackCommand, TrackDeviceSlot};
+        cx.update(crate::editor::bind_editor_keys);
+        let mut model = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+        let Created::Asset(asset) = model
+            .execute(Command::from(ClipCommand::AddAsset {
+                path: "kick.wav".into(),
+                sample_rate: 48000,
+                frames: 4800,
+            }))
+            .unwrap()
+        else {
+            panic!("asset")
+        };
+        let id = NonZeroU64::MIN;
+        let empty = rack::default_drum_rack_with_empty_pads(id, 36, 16).unwrap();
+        let kit =
+            rack::build_pad_sampler_state(&empty, id, asset.value(), 4800, Some("kick")).unwrap();
+        let Created::Track(track) = model
+            .execute(Command::from(TrackCommand::InsertTrackWithDevice {
+                name: "kit".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: kit,
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let device = model
+            .project()
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id();
+        let (window, editor) = crate::editor::clip_drag_ui_test::editor_window(
+            cx,
+            model.project().clone(),
+            Arc::default(),
+        );
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.simulate_resize(size(px(2000.), px(800.)));
+        editor.update(&mut visual, |v, cx| {
+            let mut state = sampler_overview::tests::copy_fixture_state(v.state.as_ref().unwrap());
+            state.source_overviews = hex_session::source_overview_test_support::Fixture::new(
+                asset,
+                &vec![[0.5, -0.25]; 4800],
+                48000,
+                hex_project::OriginalSourceFacts::new(1, [7; 32]).unwrap(),
+                None,
+            )
+            .unwrap()
+            .view(hex_engine::AudioSourceContext {
+                project_generation: v.project_generation,
+                editor_revision: state.revision,
+            });
+            v.state = Some(Arc::new(state));
+            v.selected_track = Some(track);
+            v.device_panel.owner = Some(DevicePanelOwner::Track(track));
+            v.device_panel.active = true;
+            v.audio_detail.clip_view_open = true;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let child: &'static str = format!("drum-child-{}-36", device.value()).leak();
+        let bounds = visual.debug_bounds(child).unwrap();
+        assert!(bounds.size.width > px(1000.) && bounds.size.height > px(180.));
+        for selector in [
+            "sampler-source-waveform",
+            "sampler-envelope",
+            "sampler-controls",
+        ] {
+            assert!(visual.debug_bounds(selector).is_some(), "{selector}");
+        }
+        let click = |visual: &mut VisualTestContext, pitch: u8| {
+            let point = visual
+                .debug_bounds(format!("drum-pad-{}-{pitch}", device.value()).leak())
+                .unwrap()
+                .center();
+            visual.simulate_click(point, Modifiers::default());
+            visual.run_until_parked();
+        };
+        click(&mut visual, 37);
+        assert!(visual.debug_bounds(child).is_none());
+        assert!(visual.debug_bounds("sampler-controls").is_none());
+        click(&mut visual, 36);
+        assert!(visual.debug_bounds("sampler-controls").is_some());
+        let node = visual.debug_bounds("sampler-node-a").unwrap().center();
+        let moved = node + gpui::point(px(36.), px(0.));
+        visual.simulate_mouse_down(node, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
+        visual.run_until_parked();
+        assert!(
+            (visual.debug_bounds("sampler-node-a").unwrap().center().x - moved.x).abs() < px(1.)
+        );
+        visual.simulate_keystrokes("escape");
+        visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(
+            visual.debug_bounds("sampler-node-a").unwrap().center(),
+            node
+        );
+        let attack = visual
+            .debug_bounds(format!("pad-{}-1-attack-value", device.value()).leak())
+            .unwrap()
+            .center();
+        let moved = attack - gpui::point(px(0.), px(12.));
+        visual.simulate_mouse_down(attack, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
+        visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            assert_eq!(view.worker_requests_pending, 1);
+            assert!(!view.sampler_parameter_pending());
+        });
+    }
 
     #[gpui::test]
     fn drum_rack_grid_loads_replaces_and_clears_independent_pads(cx: &mut TestAppContext) {
@@ -580,11 +690,29 @@ mod tests {
                 .unwrap()
         };
         assert!(bounds(&mut visual, 36).top() > bounds(&mut visual, 48).top());
+        assert!(
+            visual
+                .debug_bounds(format!("drum-{id}-sine").leak())
+                .is_none()
+        );
+        let dial = visual
+            .debug_bounds(format!("drum-gain-{id}").leak())
+            .unwrap();
+        assert_eq!(dial.size.width, px(hex_widgets::COMPACT_DIAL_WIDTH));
+        assert_eq!(dial.size.height, px(hex_widgets::COMPACT_DIAL_HEIGHT));
+        let (_, border, _) = visual
+            .rendered_border(format!("drum-pad-{id}-36").leak())
+            .unwrap();
+        assert!(border.left > gpui::ScaledPixels::from(0.));
         for pitch in 36..52 {
             assert!(bounds(&mut visual, pitch).size.height > px(24.0));
         }
         let click = |visual: &mut VisualTestContext, label: String| {
-            let point = visual.debug_bounds(label.leak()).unwrap().center();
+            let label: &'static str = label.leak();
+            let point = visual
+                .debug_bounds(label)
+                .unwrap_or_else(|| panic!("missing {label}"))
+                .center();
             visual.simulate_click(point, Modifiers::default());
             visual.run_until_parked();
             pump_until(&editor, visual, |v| !v.edit_pending());
@@ -603,7 +731,13 @@ mod tests {
                 .unwrap()
             })
         };
+        click(&mut visual, format!("drum-insert-{id}"));
         let first = click(&mut visual, format!("drum-{id}-sine"));
+        assert!(
+            visual
+                .debug_bounds(format!("drum-child-{id}-36").leak())
+                .is_some()
+        );
         assert_eq!(
             first[0].occupied_type,
             Some(hex_devices::SINE_INSTRUMENT_TYPE_ID)
@@ -623,7 +757,13 @@ mod tests {
             assert_eq!(input.live_audition_word(0).unwrap() & 255, 37);
         });
         click(&mut visual, format!("drum-pad-{id}-51"));
+        click(&mut visual, format!("drum-insert-{id}"));
         let second = click(&mut visual, format!("drum-{id}-fm4"));
+        assert!(
+            visual
+                .debug_bounds(format!("drum-child-{id}-51").leak())
+                .is_some()
+        );
         assert_eq!(second[15].name, "fm4");
         click(&mut visual, format!("drum-{id}-param-2-down"));
         click(&mut visual, format!("drum-{id}-choke"));
@@ -645,6 +785,7 @@ mod tests {
             assert!(voice.gain < 1.0);
             assert_eq!(rack::pad_editor(state, first[0].pad_id).unwrap().gain, 1.0);
         });
+        click(&mut visual, format!("drum-insert-{id}"));
         let replaced = click(&mut visual, format!("drum-{id}-subtractive"));
         assert_eq!(replaced[15].name, "subtractive");
         let soloed = click(&mut visual, format!("drum-{id}-solo"));
@@ -658,7 +799,13 @@ mod tests {
         assert_eq!(cleared[0], first[0]);
         click(&mut visual, format!("drum-bank-{id}-0"));
         click(&mut visual, format!("drum-pad-{id}-0"));
-        let low = click(&mut visual, format!("drum-{id}-sine"));
+        click(&mut visual, format!("drum-insert-{id}"));
+        let low = click(&mut visual, format!("drum-{id}-sampler"));
+        assert!(
+            visual
+                .debug_bounds(format!("drum-child-{id}-0").leak())
+                .is_some()
+        );
         assert!(
             low.iter()
                 .any(|p| p.receive_note == 0 && p.occupied_type.is_some())
@@ -667,6 +814,7 @@ mod tests {
         assert!(bounds(&mut visual, 63).top() < bounds(&mut visual, 0).top());
         click(&mut visual, format!("drum-bank-{id}-7"));
         click(&mut visual, format!("drum-pad-{id}-127"));
+        click(&mut visual, format!("drum-insert-{id}"));
         let high = click(&mut visual, format!("drum-{id}-fm4"));
         assert!(
             high.iter()

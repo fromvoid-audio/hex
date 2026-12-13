@@ -266,6 +266,7 @@ pub fn rename_pad(
 /// A single, atomic edit to an existing pad. The outer rack retains asset custody.
 #[derive(Clone, Copy, Debug)]
 pub enum PadEdit {
+    Sampler(crate::device_view::SamplerParameter, f64),
     Gain(f32),
     Choke(u8),
     Auxiliary(bool),
@@ -277,6 +278,7 @@ pub enum PadEdit {
 
 /// Selected pad controls, including state-dependent instrument descriptors.
 pub struct PadEditor {
+    pub child: NativeDeviceState,
     pub gain: f32,
     pub choke: u8,
     pub auxiliary: bool,
@@ -301,6 +303,7 @@ pub fn pad_editor(
     )
     .map_err(|_| DrumRackDropError("cannot read pad instrument"))?;
     Ok(PadEditor {
+        child: child.clone(),
         gain: pad.gain,
         choke: pad.choke_group.map_or(0, std::num::NonZeroU8::get),
         auxiliary: pad.output_port == hex_lattice::multi_output::NativeOutputPortId::AUX_STEREO,
@@ -325,6 +328,11 @@ pub fn edit_pad(
         .as_mut()
         .ok_or(DrumRackDropError("empty drum pad"))?;
     match edit {
+        PadEdit::Sampler(parameter, value) => {
+            *child =
+                crate::device_view::patch_sampler_parameter_on_control(parameter, child, value)
+                    .map_err(|error| DrumRackDropError(error.message()))?;
+        }
         PadEdit::Gain(gain) => pad.gain = gain,
         PadEdit::Choke(group) => pad.choke_group = std::num::NonZeroU8::new(group),
         PadEdit::Auxiliary(aux) => {
@@ -506,6 +514,18 @@ mod tests {
         let other = NonZeroU64::new(2).unwrap();
         let kit = build_pad_sampler_state(&kit, other, 23, 800, Some("kick")).unwrap();
         let initial = pad_editor(&kit, id).unwrap();
+        use crate::device_view::{SamplerParameter, sampler_parameter_value_on_control};
+        let trim = PadEdit::Sampler(SamplerParameter::StartFrame, 42.);
+        assert!(edit_pad(&kit, id, trim).is_err());
+        let trimmed = edit_pad(&kit, other, trim).unwrap();
+        let sampler = pad_editor(&trimmed, other).unwrap();
+        assert_eq!(
+            sampler_parameter_value_on_control(SamplerParameter::StartFrame, &sampler.child)
+                .unwrap(),
+            42.
+        );
+        assert_eq!(trimmed.asset_references(), kit.asset_references());
+        assert_eq!(pad_editor(&trimmed, id).unwrap().child, initial.child);
         let index = 1; // FM4 operator one level
         let key = initial.instrument.parameters[index].descriptor.id;
         let mut edited = kit.clone();

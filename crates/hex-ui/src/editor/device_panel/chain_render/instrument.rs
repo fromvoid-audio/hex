@@ -35,6 +35,7 @@ pub(in crate::editor) fn render_instrument(
     let is_sampler = device.state().type_id().as_str() == Ok("hex.instrument.sampler");
     let leading = bypass_action(view, device, NativeDeviceClass::Instrument, cx);
     let header_actions = instrument_actions(view, track, device, selected, device_view.is_ok(), cx);
+    let mut pad_chain = None;
     let rendered = if view.device_panel.collapsed.contains(&device_id) {
         fold::frame(
             view,
@@ -135,7 +136,10 @@ pub(in crate::editor) fn render_instrument(
                     )
                 } else {
                     let body = if device_view.type_id.as_str() == Ok("hex.rack.drum") {
-                        drum_panel::render_body(view, cx, device, device_view, Some(track))
+                        let (body, chain) =
+                            drum_panel::render_body(view, cx, device, device_view, Some(track));
+                        pad_chain = Some(chain);
+                        body
                     } else if let Some(schema) =
                         view.device_panel.package_schemas.get(&device_id).cloned()
                     {
@@ -242,7 +246,11 @@ pub(in crate::editor) fn render_instrument(
     let selector = format!("instrument-device-{}", device_id.value());
     let card_width = device_card_width(view, NativeDeviceClass::Instrument, device);
     let rendered = div()
-        .min_w(px(card_width - device_meter::WIDTH))
+        .min_w(px(card_width
+            - device_meter::WIDTH
+            - pad_chain
+                .as_ref()
+                .map_or(0., |_| drum_panel::chain_width(view, device))))
         .flex_shrink_0()
         .child(rendered);
     div()
@@ -259,5 +267,6 @@ pub(in crate::editor) fn render_instrument(
             cx,
         ))
         .child(rendered)
+        .children(pad_chain)
         .child(device_meter::render(view, device, cx, false))
 }

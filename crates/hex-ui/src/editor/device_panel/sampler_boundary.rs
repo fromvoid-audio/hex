@@ -1,5 +1,5 @@
 //! Original-frame and envelope pointer drafts. Release transfers the value to the existing
-//! sampler parameter serial; input cancellation never cancels an admitted edit.
+//! sampler parameter serial or the selected pad’s rack edit barrier; input cancellation never cancels an admitted edit.
 //! The Window lease owns only the held handle, independently of that serial.
 use super::*;
 use hex_engine::SamplerParameter;
@@ -19,9 +19,42 @@ pub(super) fn handle(start: bool, fraction: f64, enabled: bool) -> Div {
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EditTarget {
+    Direct(crate::editor::sampler_parameter::Target),
+    Pad(drum_panel::Target, SamplerParameter),
+}
+
+impl EditTarget {
+    fn current(self, view: &EditorView) -> bool {
+        match self {
+            Self::Direct(t) => t.current(view),
+            Self::Pad(t, _) => t.sampler(view).is_some(),
+        }
+    }
+    fn submit(self, view: &mut EditorView, value: f64, frame: bool, cx: &mut Context<EditorView>) {
+        match self {
+            Self::Direct(t) if frame => view.submit_sampler_boundary(t, value as u64),
+            Self::Direct(t) => view.submit_sampler_parameter(t, value),
+            Self::Pad(t, p) => t.submit(view, p, value, cx),
+        }
+    }
+}
+
+impl SourceTarget {
+    fn frame_target(self, view: &mut EditorView, p: SamplerParameter) -> Option<EditTarget> {
+        match self.destination {
+            Destination::Direct(owner, device) => view
+                .sampler_boundary_target(owner, device, p)
+                .map(EditTarget::Direct),
+            Destination::Pad(t) => Some(EditTarget::Pad(t, p)),
+        }
+    }
+}
+
 pub(super) struct Gesture {
     source: SourceTarget,
-    target: crate::editor::sampler_parameter::Target,
+    target: EditTarget,
     parameter: SamplerParameter,
     bounds: Bounds<Pixels>,
     original: f64,
@@ -66,17 +99,21 @@ pub(in crate::editor) fn preview(
     device: DeviceId,
     parameter: SamplerParameter,
 ) -> Option<f64> {
+    preview_for(view, Destination::Direct(owner, device))
+        .filter(|(p, _)| *p == parameter)
+        .map(|(_, value)| value)
+}
+
+pub(super) fn preview_for(
+    view: &EditorView,
+    destination: Destination,
+) -> Option<(SamplerParameter, f64)> {
     view.device_panel
         .sampler_cursor
         .boundary
         .as_ref()
-        .filter(|g| {
-            g.source.owner == owner
-                && g.source.device == device
-                && g.parameter == parameter
-                && g.target.current(view)
-        })
-        .map(|g| g.value)
+        .filter(|g| g.source.destination == destination && g.target.current(view))
+        .map(|g| (g.parameter, g.value))
 }
 
 pub(super) fn begin(
@@ -104,18 +141,17 @@ pub(super) fn begin(
     {
         return false;
     }
-    let Some(device) = view.state.as_ref().and_then(|state| match source.owner {
-        hex_session::service::SamplerParameterOwner::Track(track) => {
-            state.project.track(track)?.instrument()
-        }
-        hex_session::service::SamplerParameterOwner::Source(source) => {
-            Some(state.project.native_source(source)?.instrument())
-        }
+    let Some(device) = (match source.destination {
+        Destination::Direct(_, id) => view
+            .state
+            .as_ref()
+            .and_then(|s| s.project.device(id))
+            .map(|d| d.state()),
+        Destination::Pad(t) => t.sampler(view),
     }) else {
         return false;
     };
-    let parameter_at =
-        |parameter| hex_engine::sampler_parameter_value_on_control(parameter, device.state()).ok();
+    let parameter_at = |p| hex_engine::sampler_parameter_value_on_control(p, device).ok();
     // Keep coincident trim and loop edges independently reachable.
     let (left, right) = if position.y >= bounds.bottom() - px(LOOP_LANE)
         && parameter_at(SamplerParameter::LoopEnabled).is_some()
@@ -156,7 +192,7 @@ pub(super) fn begin(
     ) else {
         return false;
     };
-    let Some(target) = view.sampler_boundary_target(source.owner, source.device, parameter) else {
+    let Some(target) = source.frame_target(view, parameter) else {
         return true;
     };
     capture(
@@ -193,13 +229,18 @@ pub(super) fn begin_envelope(
     }
     let Some(state) = &view.state else { return };
     let parameter = drag.parameter;
-    let target = crate::editor::sampler_parameter::Target::new(
-        source.generation,
-        state.revision,
-        source.owner,
-        source.device,
-        parameter,
-    );
+    let target = match source.destination {
+        Destination::Direct(owner, device) => {
+            EditTarget::Direct(crate::editor::sampler_parameter::Target::new(
+                source.generation,
+                state.revision,
+                owner,
+                device,
+                parameter,
+            ))
+        }
+        Destination::Pad(t) => EditTarget::Pad(t, parameter),
+    };
     let value = drag.original;
     capture(
         view,
@@ -280,11 +321,7 @@ fn capture(
     true
 }
 
-fn owns(
-    view: &EditorView,
-    source: SourceTarget,
-    target: crate::editor::sampler_parameter::Target,
-) -> bool {
+fn owns(view: &EditorView, source: SourceTarget, target: EditTarget) -> bool {
     view.device_panel
         .sampler_cursor
         .boundary
@@ -352,7 +389,16 @@ fn update(view: &mut EditorView, bounds: Bounds<Pixels>, position: gpui::Point<P
     };
     let frame =
         ((fraction * gesture.source.frames as f64).round() as u64).min(gesture.source.frames);
-    match view.validate_sampler_boundary(gesture.target, frame) {
+    let validation = match gesture.target {
+        EditTarget::Direct(t) => view.validate_sampler_boundary(t, frame),
+        EditTarget::Pad(t, p) => t
+            .sampler(view)
+            .ok_or(hex_engine::Invalid("pad sampler changed"))
+            .and_then(|child| {
+                hex_engine::patch_sampler_parameter_on_control(p, child, frame as f64).map(|_| ())
+            }),
+    };
+    match validation {
         Ok(()) => {
             gesture.value = frame as f64;
             gesture.invalid = false;
@@ -385,7 +431,7 @@ pub(super) fn release(
     view: &mut EditorView,
     bounds: Bounds<Pixels>,
     position: gpui::Point<Pixels>,
-    _: &mut Context<EditorView>,
+    cx: &mut Context<EditorView>,
 ) -> bool {
     if !update(view, bounds, position) {
         return false;
@@ -393,10 +439,10 @@ pub(super) fn release(
     if let Some(gesture) = view.device_panel.sampler_cursor.boundary.take() {
         if matches!(gesture.draft, Draft::Envelope(_)) {
             if gesture.value != gesture.original {
-                view.submit_sampler_parameter(gesture.target, gesture.value);
+                gesture.target.submit(view, gesture.value, false, cx);
             }
         } else if !gesture.invalid && gesture.value != gesture.original {
-            view.submit_sampler_boundary(gesture.target, gesture.value as u64);
+            gesture.target.submit(view, gesture.value, true, cx);
         } else if !gesture.invalid {
             view.device_panel.sampler_cursor.cursor = Some((gesture.source, gesture.value as u64));
         }
@@ -407,7 +453,7 @@ pub(super) fn release(
 pub(super) fn cursor_action(
     view: &EditorView,
     parameter: SamplerParameter,
-    cx: &mut Context<EditorView>,
+    cx: &Context<EditorView>,
 ) -> gpui::Stateful<Div> {
     let start = parameter == SamplerParameter::StartFrame;
     let enabled = view
@@ -422,7 +468,7 @@ pub(super) fn cursor_action(
     };
     hex_widgets::action(
         theme::text(if start { "[←" } else { "→]" }),
-        theme::action_style(&*cx),
+        theme::action_style(cx),
     )
     .id(selector)
     .debug_selector(move || selector.into())
@@ -454,10 +500,9 @@ pub(super) fn cursor_action(
                     .sampler_cursor
                     .cursor
                     .filter(|(source, _)| source.current(view))
-                && let Some(target) =
-                    view.sampler_boundary_target(source.owner, source.device, parameter)
+                && let Some(target) = source.frame_target(view, parameter)
             {
-                view.submit_sampler_boundary(target, frame);
+                target.submit(view, frame as f64, true, cx);
             }
             view.focus.focus(window);
             cx.notify();

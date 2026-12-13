@@ -912,11 +912,11 @@ open a midi clip on a drum rack track to see loaded pad names and colours alongs
 
 scroll the 4×4 grid vertically or choose a bank from the overview to reach all 128 midi keys. click **8×8** for a larger performance grid and **4×4** to see names again. enable **follow** to select newly sounding notes on the selected track. the line under an active pad shows velocity.
 
-click a pad to select and audition it. choose a built-in instrument, use **copy from…** to take an independent copy from another track, or drag a sample onto a pad. change the play note beside **mute** to tune the triggered note independently of the incoming midi key.
+click a pad to select and audition it. drop a sample or built-in instrument on the pad or its chain to the right. click **+** on the chain to choose a built-in instrument or copy a sound from another track. selecting another pad shows its own instrument. change the play note beside **mute** to tune the triggered note independently of the incoming midi key.
 
 drag a sound to move it. drop it on another sound to swap them. option-drag to an empty pad to make an independent copy. shift-click loaded pads to build a selection for **mute**, **solo** or **colour**. click a single pad to clear the group. use **name** to rename the selected sound. the small waveform uses the sample’s original peak overview when available.
 
-the selected pad’s level, choke group and output sit above its instrument parameters. use **−** and **+** to adjust values, hold shift for fine adjustments and click a numeric value to reset it. click a switch to toggle it. scroll the parameter list for more controls.
+the **gain** dial sets the whole rack’s level. the controls below it set the selected pad’s level, choke group and output. a loaded sampler shows the source waveform, trim controls and amp envelope. use **−** and **+** to adjust values, hold shift for fine adjustments and double-click a slider to reset it. click a switch to toggle it. scroll the parameter list for more controls.
 
 for open and closed hats, click **choke** on both pads until they show the same number. shift-click steps backwards. playing one sends a note-off to the other. choose **aux** only when the rack’s auxiliary output is routed. **main** restores the normal output.
 

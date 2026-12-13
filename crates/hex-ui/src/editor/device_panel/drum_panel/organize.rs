@@ -97,6 +97,7 @@ pub(super) fn controls(
         let input = name.input.clone();
         crate::editor::browser_input::restyle(&input, cx);
         row = row
+            .w(px(166.))
             .key_context("hex_text_editing")
             .child(div().flex_1().min_w_0().child(input))
             .on_key_down(cx.listener(|view, ev: &gpui::KeyDownEvent, window, cx| {

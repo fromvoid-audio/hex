@@ -255,7 +255,7 @@ fn sampler_cursor_is_retired_on_source_owner_and_generation_changes(cx: &mut Tes
 }
 
 #[cfg(feature = "ui-test-support")]
-pub(super) fn copy_fixture_state(state: &ViewState) -> ViewState {
+pub(in crate::editor::device_panel) fn copy_fixture_state(state: &ViewState) -> ViewState {
     ViewState {
         canonical_audio_source: None,
         comparison_audio: None,

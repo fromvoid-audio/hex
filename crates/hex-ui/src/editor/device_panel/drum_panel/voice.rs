@@ -7,7 +7,8 @@ use rack::PadEdit;
 
 pub(in crate::editor::device_panel) struct CachedVoice {
     state: NativeDeviceState,
-    pad: NonZeroU64,
+    target: Target,
+    controls: HashMap<hex_lattice_contract::ParameterId, (Entity<NumericControl>, Subscription)>,
     result: Result<std::rc::Rc<rack::PadEditor>, rack::DrumRackDropError>,
 }
 
@@ -107,11 +108,43 @@ fn action(
 }
 
 fn parameter_row(
+    view: &mut EditorView,
     cx: &mut Context<EditorView>,
     target: Target,
     p: NativeDeviceParameterView,
 ) -> Div {
     let key = p.descriptor.id;
+    if p.enabled
+        && let ParameterValue::Float(value) = p.value
+        && let Some(cache) = view
+            .device_panel
+            .drum_voice
+            .as_mut()
+            .filter(|c| c.target == target)
+        && let Some(widget) = cache.slider(cx, p, value)
+    {
+        return div()
+            .w_full()
+            .h(px(26.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(action(
+                cx,
+                target,
+                format!("param-{}-down", key.value()),
+                "−",
+                move |fine| step(&p, -1, fine).map(|v| PadEdit::Parameter(key, v)),
+            ))
+            .child(div().w(px(136.)).h(px(26.)).child(widget))
+            .child(action(
+                cx,
+                target,
+                format!("param-{}-up", key.value()),
+                "+",
+                move |fine| step(&p, 1, fine).map(|v| PadEdit::Parameter(key, v)),
+            ));
+    }
     let mut row = div()
         .flex()
         .gap(px(3.))
@@ -170,37 +203,33 @@ fn parameter_row(
     row
 }
 
-pub(super) fn render(
+pub(super) type Voice = Result<std::rc::Rc<rack::PadEditor>, rack::DrumRackDropError>;
+pub(super) fn current(
     view: &mut EditorView,
-    cx: &mut Context<EditorView>,
     target: Target,
     state: &NativeDeviceState,
-) -> Div {
-    let mut col = div()
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .h_full()
-        .w(px(300.))
-        .flex_shrink_0();
+    occupied: bool,
+) -> Option<Voice> {
+    if !occupied {
+        view.device_panel.drum_voice = None;
+        return None;
+    }
     let cache = &mut view.device_panel.drum_voice;
     if cache
         .as_ref()
-        .is_none_or(|c| c.pad != target.pad || c.state != *state)
+        .is_none_or(|c| c.target != target || c.state != *state)
     {
         *cache = Some(CachedVoice {
             state: state.clone(),
-            pad: target.pad,
+            target,
+            controls: HashMap::new(),
             result: rack::pad_editor(state, target.pad).map(std::rc::Rc::new),
         });
     }
-    let Some(cached) = cache.as_ref() else {
-        return col;
-    };
-    let v = match &cached.result {
-        Ok(v) => v,
-        Err(e) => return col.child(theme::text(e.message())),
-    };
+    cache.as_ref().map(|c| c.result.clone())
+}
+
+pub(super) fn mix(cx: &mut Context<EditorView>, target: Target, v: &rack::PadEditor) -> Div {
     let (gain, choke, aux) = (v.gain, v.choke, v.auxiliary);
     let level = move |direction: f32, fine: bool| {
         let next = if gain == 0. && direction > 0. {
@@ -210,53 +239,73 @@ pub(super) fn render(
         };
         PadEdit::Gain(if next < 0.00099 { 0. } else { next.min(4.) })
     };
-    col = col.child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(3.))
-            .child(action(cx, target, "level-down".into(), "−", move |fine| {
-                Some(level(-1., fine))
-            }))
-            .child(
-                action(cx, target, "level-reset".into(), &db(gain), |_| {
-                    Some(PadEdit::Gain(1.))
-                })
-                .w(px(64.)),
-            )
-            .child(action(cx, target, "level-up".into(), "+", move |fine| {
-                Some(level(1., fine))
-            }))
-            .child(div().flex_1())
-            .child(
-                action(
-                    cx,
-                    target,
-                    "choke".into(),
-                    &if choke == 0 {
-                        "choke off".into()
-                    } else {
-                        format!("choke {choke}")
-                    },
-                    move |reverse| {
-                        Some(PadEdit::Choke((choke + if reverse { 16 } else { 1 }) % 17))
-                    },
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(4.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(3.))
+                .child(action(cx, target, "level-down".into(), "−", move |fine| {
+                    Some(level(-1., fine))
+                }))
+                .child(
+                    action(cx, target, "level-reset".into(), &db(gain), |_| {
+                        Some(PadEdit::Gain(1.))
+                    })
+                    .w(px(64.)),
                 )
-                .w(px(80.)),
-            )
-            .child(
-                action(
-                    cx,
-                    target,
-                    "output".into(),
-                    if aux { "aux" } else { "main" },
-                    move |_| Some(PadEdit::Auxiliary(!aux)),
+                .child(action(cx, target, "level-up".into(), "+", move |fine| {
+                    Some(level(1., fine))
+                })),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(px(3.))
+                .child(
+                    action(
+                        cx,
+                        target,
+                        "choke".into(),
+                        &if choke == 0 {
+                            "choke off".into()
+                        } else {
+                            format!("choke {choke}")
+                        },
+                        move |reverse| {
+                            Some(PadEdit::Choke((choke + if reverse { 16 } else { 1 }) % 17))
+                        },
+                    )
+                    .w(px(80.)),
                 )
-                .w(px(44.)),
-            ),
-    );
+                .child(
+                    action(
+                        cx,
+                        target,
+                        "output".into(),
+                        if aux { "aux" } else { "main" },
+                        move |_| Some(PadEdit::Auxiliary(!aux)),
+                    )
+                    .w(px(44.)),
+                ),
+        )
+}
+
+pub(super) fn instrument(
+    cx: &mut Context<EditorView>,
+    target: Target,
+    v: &std::rc::Rc<rack::PadEditor>,
+) -> Div {
+    let col = div().size_full().flex().flex_col().p(px(5.)).gap(px(3.));
     if v.instrument.parameters.is_empty() {
-        return col.child(theme::text("no instrument parameters"));
+        return col
+            .items_center()
+            .justify_center()
+            .child(theme::text(v.instrument.name.clone()));
     }
     let voice = std::rc::Rc::clone(v);
     let list = gpui::uniform_list(
@@ -269,15 +318,20 @@ pub(super) fn render(
             )
             .into(),
         ),
-        voice.instrument.parameters.len(),
-        cx.processor(move |_, range: std::ops::Range<usize>, _, cx| {
+        voice.instrument.parameters.len().div_ceil(2),
+        cx.processor(move |view, range: std::ops::Range<usize>, _, cx| {
             range
-                .filter_map(|index| {
-                    voice
-                        .instrument
-                        .parameters
-                        .get(index)
-                        .map(|p| parameter_row(cx, target, *p))
+                .map(|index| {
+                    let mut row = div().flex().gap(px(12.)).h(px(26.));
+                    for p in voice.instrument.parameters.iter().skip(index * 2).take(2) {
+                        row = row.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(parameter_row(view, cx, target, *p)),
+                        );
+                    }
+                    row
                 })
                 .collect()
         }),
@@ -286,4 +340,59 @@ pub(super) fn render(
     .flex_1()
     .min_h_0();
     col.child(list)
+}
+
+impl CachedVoice {
+    fn slider(
+        &mut self,
+        cx: &mut Context<EditorView>,
+        p: NativeDeviceParameterView,
+        value: f32,
+    ) -> Option<Entity<NumericControl>> {
+        let target = self.target;
+        let key = p.descriptor.id;
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.controls.entry(key) {
+            let config = NumericControlConfig::new(
+                format!(
+                    "drum-{}-{}-parameter-{}",
+                    target.device.value(),
+                    target.pad,
+                    key.value()
+                ),
+                theme::text(p.descriptor.label),
+                NumericControlPresentation::HorizontalSlider,
+                bindings::numeric_spec(p.descriptor, ControlPresentation::Standard)?,
+                f64::from(value),
+                theme::device_style(&*cx, theme::DeviceStyleRole::Control),
+            )
+            .ok()?
+            .with_device_gestures();
+            let entity = cx.new(|cx| NumericControl::from_config(cx, config));
+            let sub = cx.subscribe(&entity, move |view, _, e: &NumericControlEvent, cx| {
+                if matches!(e.phase, NumericEventPhase::Commit)
+                    && view
+                        .device_panel
+                        .drum_voice
+                        .as_ref()
+                        .is_some_and(|c| c.target == target)
+                    && !view.edit_pending()
+                {
+                    target.apply(
+                        view,
+                        Ok(Edit::Voice(PadEdit::Parameter(
+                            key,
+                            ParameterValue::Float(e.value as f32),
+                        ))),
+                        cx,
+                    );
+                }
+            });
+            entry.insert((entity, sub));
+        }
+        let entity = self.controls.get(&key)?.0.clone();
+        entity.update(cx, |control, cx| {
+            let _ = control.set_external_value(f64::from(value), cx);
+        });
+        Some(entity)
+    }
 }
