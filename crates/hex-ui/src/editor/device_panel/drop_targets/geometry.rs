@@ -44,14 +44,28 @@ pub(in crate::editor) fn device_card_width(
     if view.device_panel.collapsed.contains(&device.id()) {
         return fold::CARD_WIDTH;
     }
-    let type_id = device.state().type_id();
+    if class == NativeDeviceClass::Instrument
+        && device.state().type_id().as_str() == Ok("hex.rack.drum")
+    {
+        return drum_panel::width(view, device)
+            + hex_widgets::DEVICE_FRAME_HEADER_WIDTH
+            + device_meter::WIDTH;
+    }
+    native_frame_width(view, class, device.id(), device.state().type_id()) + device_meter::WIDTH
+}
+
+pub(in crate::editor::device_panel) fn native_frame_width(
+    view: &EditorView,
+    class: NativeDeviceClass,
+    device: DeviceId,
+    type_id: hex_lattice_contract::DeviceTypeId,
+) -> f32 {
     let frame_width = match (class, type_id.as_str().ok()) {
-        (NativeDeviceClass::Instrument, Some("hex.rack.drum")) => drum_panel::width(view, device),
         (NativeDeviceClass::Instrument, Some("hex.instrument.operator")) => {
             operator_panel::frame_width(
                 view.device_panel
                     .operator_pages
-                    .get(&device.id())
+                    .get(&device)
                     .copied()
                     .unwrap_or_default(),
             )
@@ -75,9 +89,9 @@ pub(in crate::editor) fn device_card_width(
         (NativeDeviceClass::Effect, Some("hex.overdrive")) => overdrive_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.rattle")) => rattle_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.shifter")) => shifter_panel::FRAME_WIDTH,
-        _ => package_panel::frame_width(view.device_panel.package_schemas.get(&device.id())),
+        _ => package_panel::frame_width(view.device_panel.package_schemas.get(&device)),
     };
-    frame_width + hex_widgets::DEVICE_FRAME_HEADER_WIDTH + device_meter::WIDTH
+    frame_width + hex_widgets::DEVICE_FRAME_HEADER_WIDTH
 }
 
 pub(in crate::editor) const REPLACE_PAD_WIDTH: f32 = 64.0;

@@ -223,16 +223,8 @@ pub(in crate::editor) fn membership_marker(
     let id = device.id();
     let color = membership_marker_color(theme, nest_depth);
     Some(
-        div()
+        colored_marker(color)
             .debug_selector(move || format!("device-nested-marker-{}", id.value()))
-            .absolute()
-            .inset_0()
-            .border_t(px(2.0))
-            .border_r(px(2.0))
-            .border_b(px(2.0))
-            .border_color(rgb(color))
-            .rounded_tr(px(hex_widgets::DEVICE_CORNER_RADIUS))
-            .rounded_br(px(hex_widgets::DEVICE_CORNER_RADIUS))
             .child(
                 div()
                     .debug_selector(move || {
@@ -511,4 +503,16 @@ impl EditorView {
             _ => Err("nested device slots accept audio effects only"),
         }
     }
+}
+
+pub(super) fn colored_marker(color: u32) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .border_t(px(2.))
+        .border_r(px(2.))
+        .border_b(px(2.))
+        .border_color(rgb(color))
+        .rounded_tr(px(hex_widgets::DEVICE_CORNER_RADIUS))
+        .rounded_br(px(hex_widgets::DEVICE_CORNER_RADIUS))
 }

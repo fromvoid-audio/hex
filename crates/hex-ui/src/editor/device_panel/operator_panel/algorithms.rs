@@ -33,11 +33,10 @@ pub(super) fn selector(
         .flex()
         .gap(px(1.0));
     if selected == Some(ParameterValue::Choice(0)) {
-        let custom_summary = view
-            .state
-            .as_ref()
-            .and_then(|s| s.project.device(device))
-            .and_then(|d| hex_devices::device_previews::native_operator_fm_summary(d.state()).ok());
+        let custom_summary = crate::editor::device_panel::drum_panel::voice::editor_device(
+            view, device,
+        )
+        .and_then(|d| hex_devices::device_previews::native_operator_fm_summary(d.state()).ok());
         let mut custom_tile = div()
             .debug_selector(|| "operator-routing-custom".into())
             .w(px(38.0))
@@ -357,11 +356,7 @@ pub(in crate::editor::device_panel) fn select(
         return;
     }
     view.device_panel.pending_values.insert(key, value);
-    if !view.enqueue_device_barrier(hex_session::service::Request::SetDeviceParameter {
-        device,
-        parameter: key.parameter,
-        value,
-    }) {
+    if !super::submit_parameter(view, key, value) {
         if let Some(previous) = previous {
             view.device_panel.pending_values.insert(key, previous);
         } else {

@@ -19,6 +19,7 @@ pub(super) fn create_parameter_control(
 
     let descriptor = parameter.descriptor;
     let binding = CapturedBinding {
+        pad: drum_panel::voice::address(view, key.device),
         generation: view.project_generation,
         owner: view.device_panel.owner,
         key,
@@ -114,6 +115,16 @@ pub(super) fn create_parameter_control(
                     if !is_current(view) {
                         return;
                     }
+                    if let Some(pad) = binding.pad {
+                        pad.change(
+                            view,
+                            key,
+                            ParameterValue::Float(event.value as f32),
+                            event.phase,
+                            cx,
+                        );
+                        return;
+                    }
                     if event.phase == NumericEventPhase::Begin {
                         view.remember_automation_parameter(
                             key.device,
@@ -171,6 +182,10 @@ pub(super) fn create_parameter_control(
             let subscription = cx.subscribe(&entity, move |view, emitter, event: &ToggleChanged, cx| {
                 if !binding.accepts_event(view, true) || !matches!(view.device_panel.controls.get(&key),
                     Some(ParameterControl::Bool { entity, .. }) if entity.entity_id() == emitter.entity_id()) { return; }
+                if let Some(pad)=binding.pad{
+                    pad.change(view,key,ParameterValue::Bool(event.checked),NumericEventPhase::Commit,cx);
+                    return;
+                }
                 // A discrete control may hide a numeric field (for example,
                 // switching Operator tuning to fixed frequency). Do not let
                 // that transition strand an invalid draft offscreen.
@@ -297,6 +312,10 @@ pub(super) fn create_parameter_control(
                     let Some(&value) = event_values.get(event.index) else {
                         return;
                     };
+                    if let Some(pad)=binding.pad{
+                        pad.change(view,key,ParameterValue::Choice(value),NumericEventPhase::Commit,cx);
+                        return;
+                    }
                     if !finalize_controls_except_graph(view, cx, emitter.entity_id()) {
                         return;
                     }

@@ -7,6 +7,7 @@ type Key = (DeviceId, NonZeroU64, u8);
 
 #[derive(Default)]
 pub(in crate::editor::device_panel) struct ChainState {
+    pub(super) gesture: Option<(hex_session::device_gesture::GestureKey, voice::Address)>,
     pub(in crate::editor::device_panel) selected: Option<Key>,
     pub(super) collapsed: std::collections::HashSet<Key>,
     focus: HashMap<Key, FocusHandle>,
@@ -203,7 +204,7 @@ impl Card {
                 if slot == 0 && voice.child.type_id().as_str() == Ok("hex.instrument.sampler") {
                     sample::render(view, cx, target, voice)
                 } else {
-                    voice::device(slot, cx, target, device)
+                    voice::body(view, cx, slot, device)
                 };
             device_frame(title, style, power, remove, body)
         };
@@ -219,7 +220,12 @@ impl Card {
             .w(px(width))
             .h_full()
             .flex_shrink_0()
+            .relative()
             .child(frame.size_full())
+            .child(
+                nested::colored_marker(organize::accent(active, pad.color))
+                    .debug_selector(move || format!("drum-nested-{id}-{slot}")),
+            )
             .capture_any_mouse_down(cx.listener(
                 move |view, event: &gpui::MouseDownEvent, window, cx| {
                     if event.button == MouseButton::Left {

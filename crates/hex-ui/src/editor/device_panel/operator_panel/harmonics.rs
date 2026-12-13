@@ -485,11 +485,7 @@ fn range_action(
         return;
     }
     view.device_panel.pending_values.insert(key, value);
-    if !view.enqueue_device_barrier(hex_session::service::Request::SetDeviceParameter {
-        device,
-        parameter: key.parameter,
-        value,
-    }) {
+    if !super::submit_parameter(view, key, value) {
         if let Some(previous) = previous_pending {
             view.device_panel.pending_values.insert(key, previous);
         } else {

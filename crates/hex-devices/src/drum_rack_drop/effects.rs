@@ -93,6 +93,30 @@ pub(super) fn edit(
     Ok(())
 }
 
+/// Commit a native editor's compound edit without changing chain order or bypass.
+pub fn replace_effect(
+    state: &NativeDeviceState,
+    pad: NonZeroU64,
+    slot: u8,
+    child: NativeDeviceState,
+) -> Result<NativeDeviceState, DrumRackDropError> {
+    let mut spec = editable_rack(state)?;
+    let effect = spec
+        .pads
+        .iter_mut()
+        .find(|p| p.pad_id == pad)
+        .and_then(|p| p.effects.iter_mut().find(|fx| fx.id.get() == slot))
+        .filter(|fx| fx.state.type_id() == child.type_id())
+        .ok_or(DrumRackDropError("pad effect changed"))?;
+    effect.state = child;
+    validate_pad_effect(
+        crate::native_registry().map_err(|_| DrumRackDropError("effect registry unavailable"))?,
+        effect,
+    )
+    .map_err(|_| DrumRackDropError("unsupported pad effect settings"))?;
+    encode_edit(&spec, state)
+}
+
 pub fn effect_state(
     state: &NativeDeviceState,
     pad: NonZeroU64,

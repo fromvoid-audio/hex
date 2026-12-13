@@ -304,7 +304,11 @@ SPLIT_PANEL_BODIES = {
 ENTRY_POINTS = {
     PANEL / "chain_render.rs": {},  # The host still owns chain navigation chrome.
     TRACK_EFFECT: {
-        "render_effect": ("device_frame", "theme::device_frame_style", "parameter_rows::body", "device_composition::unsupported_body"),
+        "render_effect": ("device_frame", "theme::device_frame_style", "effect_body", "device_composition::unsupported_body"),
+        "effect_body": ("parameter_rows::body",),
+    },
+    PANEL / "drum_panel/voice.rs": {
+        "body": ("chain_render::effect_body", "operator_panel::render_body", "parameter_rows::body"),
     },
     TRACK_INSTRUMENT: {
         "render_instrument": ("device_frame", "theme::device_frame_style", "parameter_rows::body", "device_composition::unsupported_body"),
@@ -383,7 +387,7 @@ def analyze(root: Path, *, gallery: bool = True) -> list[str]:
             errors.extend(require_calls(body, (f"{module}::render_body",), f"{owner}::render_instrument"))
         else:
             for owner in [TRACK_EFFECT, PANEL / "return_view.rs"]:
-                fn = "render_effect" if owner == TRACK_EFFECT else "render_return_effect"
+                fn = "effect_body" if owner == TRACK_EFFECT else "render_return_effect"
                 body = functions(read(owner)).get(fn, [])
                 errors.extend(require_calls(body, (f"{module}::render_body",), f"{owner}::{fn}"))
 

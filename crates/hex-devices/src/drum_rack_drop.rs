@@ -11,7 +11,7 @@ use hex_lattice_contract::{
     DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot, DeviceTypeId, NativeDeviceState,
 };
 mod effects;
-pub use effects::{EffectEdit, effect_state, insert_effect};
+pub use effects::{EffectEdit, effect_state, insert_effect, replace_effect};
 use std::fmt;
 use std::num::NonZeroU64;
 
@@ -46,6 +46,7 @@ pub struct DrumRackPadSummary {
     pub sample_key: Option<u64>,
     pub occupied_type: Option<DeviceTypeId>,
     pub effect_ids: Vec<u8>,
+    pub effect_types: Vec<DeviceTypeId>,
     pub has_sample_asset: bool,
 }
 
@@ -281,6 +282,7 @@ pub enum PadEdit {
 }
 
 pub struct EffectEditor {
+    pub state: NativeDeviceState,
     pub id: u8,
     pub bypassed: bool,
     pub device: crate::device_view::NativeDeviceView,
@@ -323,6 +325,7 @@ pub fn pad_editor(
             )
             .map_err(|_| DrumRackDropError("cannot read pad effect"))?;
             Ok(EffectEditor {
+                state: fx.state.clone(),
                 id: fx.id.get(),
                 bypassed: fx.bypassed,
                 device,
@@ -440,6 +443,7 @@ fn summaries(spec: &DrumRackSpec) -> Vec<DrumRackPadSummary> {
                 .and_then(|s| s.asset_references().first())
                 .map(|r| r.asset.value()),
             occupied_type: pad.state.as_ref().map(NativeDeviceState::type_id),
+            effect_types: pad.effects.iter().map(|fx| fx.state.type_id()).collect(),
             effect_ids: pad.effects.iter().map(|fx| fx.id.get()).collect(),
             has_sample_asset: pad
                 .state

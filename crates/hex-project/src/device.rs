@@ -148,6 +148,19 @@ impl Device {
 }
 
 impl Project {
+    /// Detached model for a device editor embedded in the current rack.
+    /// The ID is only a widget/cache key. It is outside this project's allocated
+    /// range and cannot target a project edit. Persist changes via the rack.
+    pub fn preview_pad_device(
+        &self,
+        pitch: u8,
+        slot: u8,
+        state: NativeDeviceState,
+    ) -> Option<Device> {
+        let key = u64::MAX - u64::from(u16::from_be_bytes([pitch, slot]));
+        (key > self.next_identity()).then(|| Device::fresh_serial_leaf(DeviceId(key), state))
+    }
+
     /// Control-side, history-free preview of an existing device-state edit.
     /// Reuse the canonical command implementation on an isolated metadata copy;
     /// this grants no media/runtime/source ownership or identity reservation.

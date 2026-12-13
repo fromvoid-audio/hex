@@ -104,9 +104,14 @@ pub(in crate::editor::device_panel) fn retire_removed(
     _cx: &mut Context<EditorView>,
     alive: &std::collections::HashSet<hex_project::DeviceId>,
 ) {
+    let pad = view
+        .device_panel
+        .drum_voice
+        .as_ref()
+        .and_then(|voice| voice.operator_id());
     view.device_panel
         .operator_previews
-        .retain(|device, _| alive.contains(device));
+        .retain(|device, _| alive.contains(device) || Some(*device) == pad);
 }
 
 /// Retain owner-scoped focus/cache state, but retire a hidden routing popup

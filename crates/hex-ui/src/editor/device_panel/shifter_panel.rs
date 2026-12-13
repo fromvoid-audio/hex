@@ -113,7 +113,8 @@ pub(super) fn preview(
             parameter.value,
         );
     }
-    let Some(entry) = view.state.as_ref().and_then(|s| s.project.device(device)) else {
+    let Some(entry) = crate::editor::device_panel::drum_panel::voice::editor_device(view, device)
+    else {
         view.device_panel.shifter_previews.remove(&device);
         return Err("missing shifter".to_owned());
     };

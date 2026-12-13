@@ -153,3 +153,19 @@ fn navigation_focus(
 const fn id(value: u32) -> ParameterId {
     ParameterId::from_static(value)
 }
+
+fn submit_parameter(view: &mut EditorView, key: ParameterKey, value: ParameterValue) -> bool {
+    if let Some(model) = super::drum_panel::voice::model(view, key.device) {
+        let Ok(next) = hex_devices::native_leaf_instrument_registry()
+            .and_then(|r| r.patch_parameter(model.state(), key.parameter, value))
+        else {
+            return false;
+        };
+        return super::drum_panel::voice::submit_state(view, key.device, next);
+    }
+    view.enqueue_device_barrier(hex_session::service::Request::SetDeviceParameter {
+        device: key.device,
+        parameter: key.parameter,
+        value,
+    })
+}

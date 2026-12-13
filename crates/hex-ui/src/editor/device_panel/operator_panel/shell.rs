@@ -66,10 +66,7 @@ pub(super) fn operator_row(
 ) -> Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
     let base = operator as u32 * 3 + 1;
-    let device_state = view
-        .state
-        .as_ref()
-        .and_then(|state| state.project.device(device))
+    let device_state = crate::editor::device_panel::drum_panel::voice::editor_device(view, device)
         .map(|d| d.state().clone());
     let fm_summary = device_state
         .as_ref()
@@ -117,11 +114,9 @@ pub(super) fn operator_row(
                 if !owner.is_some_and(|o| o.is_current(view)) || !finalize_controls(view, cx) {
                     return;
                 }
-                let Some(current) = view
-                    .state
-                    .as_ref()
-                    .and_then(|s| s.project.device(device))
-                    .map(|d| d.state().clone())
+                let Some(current) =
+                    crate::editor::device_panel::drum_panel::voice::editor_device(view, device)
+                        .map(|d| d.state().clone())
                 else {
                     return;
                 };
@@ -140,6 +135,11 @@ pub(super) fn operator_row(
                     )
                 };
                 match next {
+                    Ok(state)
+                        if super::super::drum_panel::voice::address(view, device).is_some() =>
+                    {
+                        super::super::drum_panel::voice::submit_state(view, device, state);
+                    }
                     Ok(state) => {
                         let _ = view.enqueue_device_barrier(hex_session::service::Request::Edit(
                             hex_project::Command::from(
@@ -440,11 +440,7 @@ pub(in crate::editor::device_panel) fn toggle_enable(
     };
     let value = ParameterValue::Bool(!previous);
     view.device_panel.pending_values.insert(key, value);
-    if !view.enqueue_device_barrier(hex_session::service::Request::SetDeviceParameter {
-        device,
-        parameter: key.parameter,
-        value,
-    }) {
+    if !super::submit_parameter(view, key, value) {
         if let Some(previous) = previous_pending {
             view.device_panel.pending_values.insert(key, previous);
         } else {

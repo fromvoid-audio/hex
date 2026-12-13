@@ -34,6 +34,23 @@ fn device_id(editor: &mut crate::Editor, track: TrackId) -> DeviceId {
 }
 
 #[test]
+fn pad_preview_keys_are_distinct_and_never_reserve_project_identities() {
+    let project = Project::new(48000).unwrap();
+    let before = project.next_identity();
+    let preview = |note, slot| {
+        project
+            .preview_pad_device(note, slot, state(vec![1]))
+            .unwrap()
+            .id()
+    };
+    assert_ne!(preview(36, 1), preview(37, 1));
+    assert_ne!(preview(36, 1), preview(36, 2));
+    assert_eq!(preview(36, 1), preview(36, 1));
+    assert!(project.device(preview(36, 1)).is_none());
+    assert_eq!(project.next_identity(), before);
+}
+
+#[test]
 fn device_preview_matches_canonical_edit_without_history_or_identity_changes() {
     let mut editor = crate::Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let track = track_id(&mut editor, "preview");

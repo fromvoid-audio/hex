@@ -75,6 +75,16 @@ fn finish(view: &mut EditorView, commit: bool, window: &mut Window, cx: &mut Con
     cx.notify();
 }
 
+pub(super) fn accent(active: theme::ActiveTheme, color: u8) -> u32 {
+    color
+        .checked_sub(1)
+        .and_then(|i| hex_project::ElementColor::TRACK_CHOICES.get(usize::from(i)))
+        .map_or_else(
+            || nested::membership_marker_color(active, 1),
+            |c| theme::element_colors(active, *c).accent,
+        )
+}
+
 pub(super) fn controls(
     view: &EditorView,
     target: Target,
@@ -151,17 +161,47 @@ pub(super) fn controls(
             target,
             if selected.soloed { "unsolo" } else { "solo" },
             Edit::Group(mask, PadGroupEdit::Solo(!selected.soloed)),
-        ))
-        .child(button(
-            cx,
-            target,
-            "colour",
-            Edit::Group(mask, PadGroupEdit::Color((selected.color + 1) % 9)),
         ));
+    let active = theme::ActiveTheme::get(cx);
+    let id = target.device.value();
+    let mut palette = div().flex().gap(px(2.)).items_center().justify_center();
+    for color in 0..=8u8 {
+        let key = format!("drum-{id}-colour-{color}");
+        palette = palette.child(
+            div()
+                .id(ElementId::Name(key.clone().into()))
+                .debug_selector(move || key.clone())
+                .size(px(14.))
+                .rounded(px(3.))
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(accent(active, color)))
+                .when(color == 0, |b| {
+                    b.child(theme::text("×"))
+                        .text_color(rgb(active.color(Role::Surface)))
+                })
+                .when(color == selected.color, |b| {
+                    b.border_2().border_color(rgb(active.color(Role::Text)))
+                })
+                .hover(|b| b.border_1().border_color(rgb(active.color(Role::Text))))
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    cx.stop_propagation();
+                    target.apply(v, Ok(Edit::Group(mask, PadGroupEdit::Color(color))), cx);
+                })),
+        );
+    }
     if mask.count_ones() > 1 {
         row = row.child(theme::text(format!("×{}", mask.count_ones())));
     }
-    row
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(3.))
+        .child(row)
+        .child(palette)
 }
 
 pub(super) fn waveform(view: &EditorView, pad: &rack::DrumRackPadSummary) -> Option<Div> {

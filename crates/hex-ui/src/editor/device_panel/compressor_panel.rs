@@ -509,11 +509,9 @@ fn handle_display_event(
         if !finalize_controls_except_graph(view, cx, display_id) {
             return;
         }
-        let Some(canonical) = view
-            .state
-            .as_ref()
-            .and_then(|state| state.project.device(device))
-            .and_then(|dev| hex_engine::native_device_parameter(dev.state(), parameter).ok())
+        let Some(canonical) =
+            crate::editor::device_panel::drum_panel::voice::editor_device(view, device)
+                .and_then(|dev| hex_engine::native_device_parameter(dev.state(), parameter).ok())
         else {
             return;
         };
@@ -562,11 +560,9 @@ fn handle_display_event(
         if view.device_panel.gesture.snapshot().is_some() {
             return;
         }
-        let Some(canonical) = view
-            .state
-            .as_ref()
-            .and_then(|state| state.project.device(device))
-            .and_then(|dev| hex_engine::native_device_parameter(dev.state(), parameter).ok())
+        let Some(canonical) =
+            crate::editor::device_panel::drum_panel::voice::editor_device(view, device)
+                .and_then(|dev| hex_engine::native_device_parameter(dev.state(), parameter).ok())
         else {
             return;
         };

@@ -304,6 +304,9 @@ impl EditorView {
     }
 
     pub(super) fn pump_device_gesture(&mut self) -> bool {
+        if let Some(handled) = super::device_panel::pump_pad_gesture(self) {
+            return handled;
+        }
         // Yield live preview Change publications while a Spacebar play-start is
         // landing so continuous knob drags do not starve PlayFrom with
         // StreamActionBusy. Begin/Commit/Cancel still proceed, and pointer moves
