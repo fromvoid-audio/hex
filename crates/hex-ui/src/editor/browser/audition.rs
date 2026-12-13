@@ -278,6 +278,26 @@ impl EditorView {
             |view, _| view.browser.auto_audition = !view.browser.auto_audition,
             cx,
         );
+        let sync = self.audition_control(
+            "browser-audition-sync",
+            "s",
+            "sync bpm-labelled loops to playback · changes pitch",
+            self.browser.sync_audition,
+            |view, cx| {
+                view.browser.sync_audition = !view.browser.sync_audition;
+                if matches!(
+                    view.browser.playback_phase,
+                    Phase::Playing | Phase::Preparing
+                ) {
+                    if let Some(path) = view.browser.playback_path.clone() {
+                        view.play_browser_sample_from(path, 0.0, cx);
+                    } else if let Some(key) = view.browser.playback_project_sample.clone() {
+                        view.play_browser_project_sample_from(&key, 0.0, cx);
+                    }
+                }
+            },
+            cx,
+        );
         let path = sample.as_ref().map(|entry| entry.path.clone());
         let transport_project_key = project_key.clone();
         let control = self.audition_control(
@@ -460,6 +480,7 @@ impl EditorView {
             .inset_0(),
         );
         row.child(audition)
+            .child(sync)
             .child(control)
             .child(waveform)
             .children(volume)

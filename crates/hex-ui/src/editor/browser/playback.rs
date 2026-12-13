@@ -7,7 +7,9 @@ use std::{
     task::{Poll, Waker},
 };
 
+mod sync;
 mod windowed;
+
 fn preview_status(phase: Phase) -> &'static str {
     match phase {
         Phase::Idle => "sample preview stopped",
@@ -381,7 +383,9 @@ impl EditorView {
         request: PlaybackPreviewRequest,
         cx: &mut Context<Self>,
     ) {
-        if let BrowserPlaybackSource::File(path) = &request.source {
+        if let BrowserPlaybackSource::File(path) = &request.source
+            && self.audition_tempo(&request).is_none()
+        {
             self.start_windowed_browser_sample_playback(request.clone(), path.clone(), cx);
         } else {
             self.start_resident_browser_sample_playback(request, cx);
@@ -436,6 +440,7 @@ impl EditorView {
                 .await;
             let _ = this.update(cx, |view, cx| {
                 view.browser.playback_in_flight = None;
+                let tempo = view.audition_tempo(&request);
                 let source_current = match &request.source {
                     BrowserPlaybackSource::File(_) => true,
                     BrowserPlaybackSource::ProjectSample(key, _) => {
@@ -456,11 +461,23 @@ impl EditorView {
                         let frames = pcm.frames().len();
                         let frame =
                             audition_geometry::frame_at_fraction(frames, request.start_fraction);
-                        audio
-                            .control
-                            .preview_publish_from(request.output_generation, pcm, frame)
-                            .map(|()| (frame, frames))
-                            .map_err(|error| error.to_string())
+                        if let Some(beats) = tempo
+                            .and_then(|bpm| sync::loop_length(bpm, frames, request.sample_rate))
+                        {
+                            audio.control.preview_publish_synced(
+                                request.output_generation,
+                                pcm,
+                                beats,
+                            )
+                        } else {
+                            audio.control.preview_publish_from(
+                                request.output_generation,
+                                pcm,
+                                frame,
+                            )
+                        }
+                        .map(|()| (frame, frames))
+                        .map_err(|error| error.to_string())
                     });
                     match admitted {
                         Ok((frame, frames)) => {
