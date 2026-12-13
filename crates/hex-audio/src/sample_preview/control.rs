@@ -147,12 +147,24 @@ impl Control {
         audio: Audio,
         frame: usize,
     ) -> Result<(), PublishRefusal> {
-        self.publish_mode(generation, audio, frame, false)
+        self.publish_mode(generation, audio, frame, false, None)
     }
 
     /// Repeat exactly the submitted excerpt until another preview or Stop.
     pub fn publish_loop(&mut self, generation: u64, audio: Audio) -> Result<(), PublishRefusal> {
-        self.publish_mode(generation, audio, 0, true)
+        self.publish_mode(generation, audio, 0, true, None)
+    }
+
+    /// Repeat one full resident loop at the audible arrangement phase.
+    /// The caller specifies its length in quarter notes. Changing tempo
+    /// changes playback speed and pitch. An inactive clock ends the preview.
+    pub fn publish_synced(
+        &mut self,
+        generation: u64,
+        audio: Audio,
+        beats: std::num::NonZeroU32,
+    ) -> Result<(), PublishRefusal> {
+        self.publish_mode(generation, audio, 0, true, Some(beats))
     }
 
     fn publish_mode(
@@ -161,6 +173,7 @@ impl Control {
         audio: Audio,
         frame: usize,
         repeat: bool,
+        sync_beats: Option<std::num::NonZeroU32>,
     ) -> Result<(), PublishRefusal> {
         if !self.permitted() {
             return Err(PublishRefusal {
@@ -202,6 +215,7 @@ impl Control {
             audio,
             position: frame,
             repeat,
+            sync_beats,
             window: None,
         });
         self.reclaim();
@@ -275,6 +289,7 @@ impl Control {
             audio,
             position: 0,
             repeat: false,
+            sync_beats: None,
             window: Some(Window { start, total }),
         };
         match self.incoming.push(preview) {

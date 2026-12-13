@@ -79,6 +79,7 @@ fn window_backpressure_order_stop_and_retirement_preserve_owners() {
                 audio: pcm(0.1, 1),
                 position: 0,
                 repeat: false,
+                sync_beats: None,
                 window: None,
             })
             .ok()
@@ -554,6 +555,7 @@ fn saturated_retirement_preserves_pcm_until_control_reclaims_and_latest_wins() {
                 audio: pcm(value, 2),
                 position: 0,
                 repeat: false,
+                sync_beats: None,
                 window: None,
             })
             .ok()
@@ -573,6 +575,7 @@ fn saturated_retirement_preserves_pcm_until_control_reclaims_and_latest_wins() {
                 audio: pcm(value, 2),
                 position: 0,
                 repeat: false,
+                sync_beats: None,
                 window: None,
             })
             .ok()
@@ -802,5 +805,30 @@ fn sample_replacement_completion_and_shutdown_allocate_and_free_nothing() {
         (0, 0, 0, 0)
     );
     assert!(control.status.shutdown_complete.load(Acquire));
+    control.reclaim();
+}
+
+#[test]
+fn synced_preview_follows_variable_beat_steps_and_retires_on_pause() {
+    let (mut control, mut callback) = channel(48_000);
+    let token = control.request().unwrap();
+    let audio = Audio::new(48_000, vec![[0.0; 2], [1.0; 2]]).unwrap();
+    control
+        .publish_synced(token, audio, 2.try_into().unwrap())
+        .unwrap();
+    callback.begin_block(false);
+    let mut output = [[0.0; 2]; 5];
+    let clock = [0, 1, 2, 4, 8].into_iter().map(|n| {
+        hex_project::BeatTime::from_ratio(n, 4)
+            .ok()
+            .map(|b| b.raw())
+    });
+    callback.mix_synced(&mut output, true, clock);
+    assert_eq!(output, [[0.0; 2], [0.25; 2], [0.5; 2], [1.0; 2], [0.0; 2]]);
+    assert_eq!(control.snapshot().phase, Phase::Playing);
+    callback.mix_synced(&mut output, false, std::iter::empty());
+    assert_eq!(control.snapshot().phase, Phase::Finished);
+    callback.begin_block(false);
+    assert!(callback.is_empty());
     control.reclaim();
 }

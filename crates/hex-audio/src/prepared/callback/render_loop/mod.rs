@@ -61,6 +61,28 @@ impl Callback {
             self.record_audible_run(outcome.start, output.len());
         }
         if result.is_ok() {
+            if self.capture.sample_preview().requires_sync()
+                && !self.transport.status().closing.load(Acquire)
+            {
+                let runtime = self
+                    .custody
+                    .active()
+                    .and_then(ActivePublication::current)
+                    .map(|active| active.playback)
+                    .filter(|p| p.playing());
+                let (end, latency) =
+                    runtime.map_or((0, 0), |p| (p.performance_frame(), p.audible_timing().0));
+                let positions =
+                    self.transport
+                        .audible_clock()
+                        .output_frames(end, output.len(), latency);
+                self.capture.sample_preview_mut().mix_synced(
+                    output,
+                    runtime.is_some(),
+                    positions
+                        .map(|frame| frame.and_then(|at| runtime?.arrangement_beat_q32_at(at))),
+                );
+            }
             self.flush_session_route_transitions();
         }
         self.publish_audible_position();

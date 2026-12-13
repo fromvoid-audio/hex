@@ -233,6 +233,13 @@ impl RuntimeRef<'_> {
     pub(super) fn metronome_enabled(&self) -> bool {
         self.status().is_some_and(|s| s.metronome_enabled)
     }
+    pub(super) fn arrangement_beat_q32_at(self, frame: u64) -> Option<u64> {
+        match self {
+            Self::Ordinary(p) => p.arrangement_beat_at(frame).map(|beat| beat.raw()),
+            Self::Eligible(p) => p.arrangement_beat_at(frame).map(|beat| beat.raw()),
+        }
+    }
+
     /// Audible-playhead facts: Main output latency and the enabled content
     /// loop as half-open `(start, end)` frames.
     pub(super) fn audible_timing(&self) -> (u32, Option<(u64, u64)>) {
