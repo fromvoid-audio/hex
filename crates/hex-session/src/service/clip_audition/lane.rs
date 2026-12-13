@@ -404,6 +404,18 @@ impl Lane {
                 },
                 &cancel,
             );
+            // Unlike a continuous drag, an unavailable choice must not leave the
+            // previous sample sounding under a different browser selection.
+            if kind == Kind::Sample && result.is_err() {
+                let mut state = mailbox.lock();
+                if state
+                    .preparing
+                    .as_ref()
+                    .is_some_and(|job| Arc::ptr_eq(job, &cancel))
+                {
+                    Mailbox::replace(&mut state, Intent::Idle);
+                }
+            }
             let cancelled = cancel.load(Ordering::Acquire);
             self.next_attempt = Some(started + attempt_interval(kind, result.is_err(), cancelled));
             if cancelled {

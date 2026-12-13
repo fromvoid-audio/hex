@@ -514,3 +514,44 @@ fn targets_match_single_group_and_alias_commit_commands() {
         }
     }
 }
+
+#[test]
+fn replacing_a_sample_choice_cancels_preparation_and_only_matches_the_latest_commit() {
+    let source = target();
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let mut asset = |name: &str| {
+        let Created::Asset(id) = editor
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
+                path: name.into(),
+                sample_rate: 48_000,
+                frames: 128,
+            }))
+            .unwrap()
+        else {
+            panic!("asset")
+        };
+        id
+    };
+    let first = ArrangementSampleAudition {
+        context: source.context,
+        clip: source.anchor,
+        expected_asset: asset("original.wav"),
+        asset: asset("first.wav"),
+    };
+    let second = ArrangementSampleAudition {
+        asset: asset("second.wav"),
+        ..first
+    };
+    let mailbox = Mailbox::default();
+    mailbox.set(Target::Sample(first));
+    let preparing = mailbox.claim(Target::Sample(first)).unwrap();
+    let latest = Target::Sample(second);
+    mailbox.set(latest.clone());
+    assert!(preparing.load(Ordering::Acquire));
+    assert!(mailbox.claim(Target::Sample(first)).is_none());
+    assert!(!latest.matches_release(&Request::Edit(first.command())));
+    assert!(latest.matches_release(&Request::Edit(second.command())));
+    let preparing = mailbox.claim(latest).unwrap();
+    mailbox.clear(Some(Kind::Sample), false);
+    assert!(preparing.load(Ordering::Acquire));
+}
