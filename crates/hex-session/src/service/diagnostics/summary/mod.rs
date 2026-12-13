@@ -30,6 +30,9 @@ pub(super) fn clip_edit(value: &hex_project::ClipEdit) -> Description {
         hex_project::ClipEdit::Gain { millidb } => {
             describe!("gain"; ["millidb" => millidb]; omitted="")
         }
+        hex_project::ClipEdit::PitchAndGain { cents, millidb } => {
+            describe!("pitch_and_gain"; ["cents" => cents,"millidb"=>millidb]; omitted="")
+        }
         hex_project::ClipEdit::Pitch { cents } => {
             describe!("pitch"; ["cents" => cents]; omitted="")
         }
