@@ -419,6 +419,7 @@ while dragging arrangement clip or audio event gain, the audio editor’s play s
 
 - **arrangement locators (`i`)** are saved with the project. press `i` at the edit cursor or time-selection start, click a locator to play from it, or drag to move it (`command` inverts snapping). double-click or press `command+r` to rename it, and press `backspace` to delete it. use `command+option+left` and `command+option+right` to navigate. locators inside a scene inherit its color and automatic names such as `verse.1`.
 - **temporary review bookmarks (`l`)** capture the audible playhead during playback or the play-start position while stopped. click a bookmark to jump to it. hold `l` and click its line or a handle to remove it. bookmarks clear when you close or reopen the project and stay out of undo history.
+- **saved review notes** attach to a locator. right-click a bookmark handle, type a single line and press enter to keep it. escape cancels. leaving the field also commits the text. hex keeps the name of any locator already at that position. right-click its label or play triangle to edit the note, toggle **resolved** or clear the text. clearing the note leaves the locator in place. save the project to keep reviews across sessions. use save as to keep a copy for older readers.
 
 ## track focal points
 

@@ -97,6 +97,16 @@ pub(super) fn mark_type_name(initial: Option<&str>, cx: &mut Context<TextInput>)
     }
     input
 }
+pub(super) fn review(text: &str, cx: &mut Context<TextInput>) -> TextInput {
+    let mut settings = config(theme::ActiveTheme::get(cx), TextInputKind::Value);
+    settings.id = "locator-review".into();
+    settings.max_bytes = hex_project::LocatorReview::MAX_BYTES;
+    settings.placeholder = theme::text("add a review note…");
+    let mut input = TextInput::new(cx, settings);
+    input.set_text(text, cx);
+    input.select_all_text(cx);
+    input
+}
 pub(super) fn name(content: String, cx: &mut Context<TextInput>) -> TextInput {
     let settings = config(theme::ActiveTheme::get(cx), TextInputKind::Value);
     let mut input = TextInput::new(cx, settings);
