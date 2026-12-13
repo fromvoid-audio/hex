@@ -705,17 +705,24 @@ fn analytic_pad_releases_overlapping_notes_independently_without_callback_alloca
         None,
     )
     .unwrap();
-    let prepared = catalog
-        .prepare_instrument(
-            &state,
-            &hex_lattice::DevicePreparationContext {
-                sample_rate: RATE,
-                tuning: &hex_lattice::TuningTable::default(),
-                resources: &resources,
-            },
-        )
-        .unwrap();
-    let factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
+    let prepare = |tuning: &hex_lattice::TuningTable| {
+        catalog
+            .prepare_instrument(
+                &state,
+                &hex_lattice::DevicePreparationContext {
+                    sample_rate: RATE,
+                    tuning,
+                    resources: &resources,
+                },
+            )
+            .unwrap()
+            .prepare_mutable_runtime()
+            .unwrap()
+            .unwrap()
+    };
+    let factory = prepare(hex_lattice::TuningTable::neutral());
+    let mut rebuilt = prepare(hex_lattice::TuningTable::neutral()).create_runtime();
+    let retuned = prepare(&hex_lattice::TuningTable::new([400.; 128]).unwrap()).create_runtime();
     let mut runtime = factory.create_runtime();
     assert_eq!(runtime.fixed_storage_bytes(), factory.declared_twin_bytes());
     let events = [
@@ -738,6 +745,10 @@ fn analytic_pad_releases_overlapping_notes_independently_without_callback_alloca
     ];
     let mut frames = vec![[0.0; 2]; 512 + factory.max_release_tail_frames() as usize];
     let mut ids = [0; 64];
+    let mut reference = [[0.; 2]; 128];
+    let mut continued = [[0.; 2]; 128];
+    let mut compatible = false;
+    let mut changed_tuning_accepted = false;
     let mut active = 0;
     let counts = measure(|| {
         runtime
@@ -745,6 +756,14 @@ fn analytic_pad_releases_overlapping_notes_independently_without_callback_alloca
             .unwrap();
         runtime.process_block(&events, &mut frames, &resources);
         active = runtime.active_occurrence_ids(&mut ids).unwrap();
+        // A new graph prepares independent note banks. Carry the remaining
+        // voice at its actual age, while refusing a different tuning.
+        compatible = rebuilt.can_copy_history_from(runtime.as_ref());
+        changed_tuning_accepted = retuned.can_copy_history_from(runtime.as_ref());
+        if compatible {
+            rebuilt.copy_history_from(runtime.as_ref());
+            rebuilt.process_block(&[], &mut continued, &resources);
+        }
     });
     assert_eq!(
         (
@@ -755,6 +774,11 @@ fn analytic_pad_releases_overlapping_notes_independently_without_callback_alloca
         ),
         (0, 0, 0, 0)
     );
+    assert!(compatible);
+    assert!(!changed_tuning_accepted);
+    runtime.process_block(&[], &mut reference, &resources);
+    assert!(reference.iter().any(|frame| frame[0] != 0.));
+    assert_eq!(continued, reference);
     assert_eq!(&ids[..active], &[2]);
     assert!(frames[..17].iter().all(|f| *f == [0.0; 2]));
     assert!(frames[17..131].iter().any(|f| f[0] != 0.0));

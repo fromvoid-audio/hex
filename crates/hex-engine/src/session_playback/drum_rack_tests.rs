@@ -949,3 +949,51 @@ fn two_pad_multi_output_drum_rack_sampler_main_and_subtractive_aux_oracle_choke_
         NativeOutputPortId::AUX_STEREO
     );
 }
+
+#[test]
+fn filter_insertion_after_loading_an_empty_sampler_pad_inherits_the_stopped_rack() {
+    use hex_lattice_contract::DeviceTypeId;
+    let mut editor = Editor::new(Project::new(44_100).unwrap(), 16).unwrap();
+    let empty = hex_devices::native_instrument_registry()
+        .unwrap()
+        .default_state(hex_lattice::drum_rack::DRUM_RACK_TYPE_ID)
+        .unwrap();
+    let kit = hex_devices::drum_rack_drop::build_pad_instrument_state(
+        &empty,
+        id(1),
+        hex_devices::sampler::state::TYPE_ID,
+        Some("sampler"),
+    )
+    .unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "kit".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: kit,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let prepare = |editor: &Editor| {
+        let (revision, resources) =
+            prepare_with_drum_rack(editor.project(), &ResidentDeviceAssets::default()).unwrap();
+        SessionPlayback::new_with_device_resources(revision, &resources).unwrap()
+    };
+    let mut previous = prepare(&editor);
+    previous.render(&mut [[0.; 2]; 128]).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.filter"))
+                .unwrap(),
+        }))
+        .unwrap();
+    let mut next = prepare(&editor);
+    next.try_inherit_state_from(&mut previous).unwrap();
+    next.render(&mut [[0.; 2]; 128]).unwrap();
+}
