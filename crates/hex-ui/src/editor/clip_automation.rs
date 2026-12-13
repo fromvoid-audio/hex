@@ -351,5 +351,26 @@ impl EditorView {
     }
 }
 
+/// Resolve a new rhythm through the same source clock and validation as manual edits.
+pub(super) fn rhythm_command(
+    project: &hex_project::Project,
+    clip: hex_project::ClipId,
+    points: &[(u64, f64)],
+) -> Result<hex_project::Command, hex_project::Invalid> {
+    let domain =
+        Domain::resolve(project, clip).ok_or(hex_project::Invalid("missing clip volume domain"))?;
+    if !domain.knots(project).is_empty() {
+        return Err(hex_project::Invalid(
+            "clear the existing volume curve before applying rhythm",
+        ));
+    }
+    domain.command(
+        &points
+            .iter()
+            .map(|&(time, gain)| Knot::linear(time, gain))
+            .collect::<Vec<_>>(),
+    )
+}
+
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
