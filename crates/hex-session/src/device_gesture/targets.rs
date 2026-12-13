@@ -54,6 +54,7 @@ pub(super) fn default_preparation(
         GesturePreparation::Preview(active) | GesturePreparation::UnchangedPairPreview(active) => {
             let prepared = if active.track_gains.is_some()
                 || active.creation.is_some()
+                || matches!(active.target, GestureTarget::PadFilter { .. })
                 || active.manual_edit
                     && matches!(
                         active.target,
@@ -93,6 +94,7 @@ pub(super) fn default_preparation(
         GesturePreparation::Commit(active) => {
             let prepared = if active.track_gains.is_some()
                 || active.creation.is_some()
+                || matches!(active.target, GestureTarget::PadFilter { .. })
                 || active.manual_edit
                     && matches!(
                         active.target,
@@ -164,6 +166,7 @@ pub(super) fn preview_target(
         }
         GestureTarget::TrackGains { .. }
         | GestureTarget::DeviceParameterPair { .. }
+        | GestureTarget::PadFilter { .. }
         | GestureTarget::PluginParameter { .. }
         | GestureTarget::DeviceParameterSnapshot { .. }
         | GestureTarget::EqNodeCreation { .. } => Err(SessionError::Invalid(
@@ -205,6 +208,7 @@ pub(super) fn commit_target(
         }
         GestureTarget::TrackGains { .. }
         | GestureTarget::DeviceParameterPair { .. }
+        | GestureTarget::PadFilter { .. }
         | GestureTarget::PluginParameter { .. }
         | GestureTarget::DeviceParameterSnapshot { .. }
         | GestureTarget::EqNodeCreation { .. } => Err(SessionError::Invalid(

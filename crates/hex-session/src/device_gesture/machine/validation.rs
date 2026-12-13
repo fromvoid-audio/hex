@@ -21,6 +21,9 @@ impl GestureMachine {
             .as_ref()
             .ok_or(SessionError::Invalid("device gesture is no longer active"))?;
         match (snapshot.target, active.kind) {
+            (GestureTarget::PadFilter { device, pad, slot }, ActiveKind::PadFilter) => {
+                preparation::pad_filter(session.project(), device, pad, slot)?;
+            }
             (GestureTarget::EqNodeCreation { device }, ActiveKind::Device { class, .. }) => {
                 self.validate_creation_origin(session, snapshot, device)?;
                 if session.native_device_class(device)? != class {

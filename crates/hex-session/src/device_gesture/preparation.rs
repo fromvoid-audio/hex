@@ -84,7 +84,9 @@ pub fn reconcile_command_for_project(
                 gain: send_gain(snapshot.value)?,
             },
         ))),
-        GestureTarget::DeviceParameter { .. } | GestureTarget::DeviceParameterPair { .. } => {
+        GestureTarget::PadFilter { .. }
+        | GestureTarget::DeviceParameter { .. }
+        | GestureTarget::DeviceParameterPair { .. } => {
             existing_device_command(project, snapshot).map(Some)
         }
         GestureTarget::TrackGains { .. }
@@ -132,6 +134,23 @@ pub(crate) fn existing_device_command(
             snapshot.value,
             snapshot.manual_edit,
         ),
+        GestureTarget::PadFilter { device, pad, slot } => {
+            use hex_devices::filter::parameter::{CUTOFF, RESONANCE};
+            let child = pad_filter(project, device, pad, slot)?;
+            let child = hex_engine::patch_native_device_parameter(&child, CUTOFF, snapshot.value)?;
+            let resonance = snapshot
+                .secondary_value
+                .ok_or(SessionError::Invalid("missing filter resonance"))?;
+            let child = hex_engine::patch_native_device_parameter(&child, RESONANCE, resonance)?;
+            let rack = project
+                .device(device)
+                .ok_or(SessionError::Invalid("missing drum rack"))?;
+            let state = hex_devices::drum_rack_drop::replace_effect(rack.state(), pad, slot, child)
+                .map_err(|error| SessionError::Invalid(error.message()))?;
+            Ok(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
+        }
         GestureTarget::DeviceParameterPair {
             device,
             first,
@@ -255,4 +274,19 @@ pub(crate) fn automation_target(
     } else {
         Target::Parameter(parameter)
     }
+}
+
+pub(super) fn pad_filter(
+    project: &Project,
+    device: DeviceId,
+    pad: std::num::NonZeroU64,
+    slot: u8,
+) -> Result<hex_lattice_contract::NativeDeviceState, SessionError> {
+    project
+        .device(device)
+        .and_then(|rack| hex_devices::drum_rack_drop::effect_state(rack.state(), pad, slot))
+        .filter(|child| child.type_id() == hex_devices::filter::TYPE_ID)
+        .ok_or(SessionError::Invalid(
+            "drum pad filter was removed or replaced",
+        ))
 }

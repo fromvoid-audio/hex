@@ -158,3 +158,128 @@ fn peak_panels_keep_every_control_and_scope_inside_the_card(cx: &mut TestAppCont
         }
     }
 }
+
+#[gpui::test]
+fn filter_curve_drags_preview_cancel_and_undo_both_parameters(cx: &mut TestAppContext) {
+    let service = Service::new(44_100, 8, 8_000_000).expect("service");
+    let _ = receive_service_event(&service);
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "filter".into(),
+            },
+        )))
+        .expect("track");
+    let Created::Track(track) = receive_service_event(&service).created.expect("track") else {
+        panic!("track");
+    };
+    service
+        .submit(Request::AddNativeDevice {
+            track,
+            class: NativeDeviceClass::Effect,
+            type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static(
+                "hex.filter",
+            )),
+            before: None,
+        })
+        .expect("device");
+    let state = receive_service_event(&service).state;
+    let device = state.project.track(track).expect("track").devices()[0].id();
+    let original = state.project.track(track).expect("track").devices()[0]
+        .state()
+        .clone();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    let selector = |prefix: &str| -> &'static str { format!("{prefix}-{}", device.value()).leak() };
+    let plot = visual.debug_bounds(selector("filter-plot")).unwrap();
+    assert!(
+        plot.size.width >= px(340.) && plot.size.height >= px(80.),
+        "painted graph {plot:?}"
+    );
+    let start = visual
+        .debug_bounds(selector("filter-point"))
+        .unwrap()
+        .center();
+    assert!(plot.contains(&start));
+    let end = start + point(px(50.), px(-24.));
+    let settled = |view: &EditorView| {
+        view.worker_requests_pending == 0
+            && view.pending_requests.is_empty()
+            && view.device_panel.gesture.snapshot().is_none()
+    };
+    for cancel in [true, false] {
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        visual.run_until_parked();
+        pump_until(&editor, &mut visual, |v| {
+            v.worker_requests_pending == 0
+                && v.device_panel
+                    .gesture
+                    .snapshot()
+                    .is_some_and(|s| s.sequence > 0)
+        });
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .device(device)
+                    .unwrap()
+                    .state(),
+                &original
+            );
+            let draft = view.device_panel.gesture.snapshot().unwrap();
+            assert!(matches!(draft.value, ParameterValue::Float(hz) if hz > 1000.));
+            assert!(matches!(draft.secondary_value, Some(ParameterValue::Float(q)) if q > 0.));
+        });
+        let moved = visual
+            .debug_bounds(selector("filter-point"))
+            .unwrap()
+            .center();
+        assert!(moved.x > start.x + px(40.));
+        if cancel {
+            visual.simulate_keystrokes("escape");
+        }
+        visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        pump_until(&editor, &mut visual, settled);
+        if !cancel {
+            editor.read_with(&visual, |view, _| {
+                let state = view
+                    .state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .device(device)
+                    .unwrap()
+                    .state();
+                for parameter in [
+                    hex_devices::filter::parameter::CUTOFF,
+                    hex_devices::filter::parameter::RESONANCE,
+                ] {
+                    assert_ne!(
+                        hex_engine::native_device_parameter(state, parameter).unwrap(),
+                        hex_engine::native_device_parameter(&original, parameter).unwrap()
+                    );
+                }
+            });
+            editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+            pump_until(&editor, &mut visual, settled);
+        }
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .device(device)
+                    .unwrap()
+                    .state(),
+                &original
+            )
+        });
+        visual.run_until_parked();
+    }
+}

@@ -281,6 +281,17 @@ pub(crate) fn parameter_display_override(
                 {
                     Some(snapshot.value)
                 }
+                GestureTarget::PadFilter { .. }
+                    if drum_panel::voice::address(view, key.device)
+                        .is_some_and(|a| a.filter_target() == snapshot.target) =>
+                {
+                    use hex_devices::filter::parameter::{CUTOFF, RESONANCE};
+                    match key.parameter {
+                        CUTOFF => Some(snapshot.value),
+                        RESONANCE => snapshot.secondary_value,
+                        _ => None,
+                    }
+                }
                 GestureTarget::DeviceParameterPair { device, first, .. }
                     if device == key.device && first == key.parameter =>
                 {

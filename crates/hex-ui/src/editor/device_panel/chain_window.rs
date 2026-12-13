@@ -280,7 +280,7 @@ pub(super) fn must_mount_in(
         || panel.vst3_parameters.has_active_control(device, cx)
         || view.device_panel.gesture.snapshot().is_some_and(|snapshot| matches!(snapshot.target,
             GestureTarget::DeviceParameter { device: target, .. }
-            | GestureTarget::DeviceParameterPair { device: target, .. }
+            | GestureTarget::PadFilter { device: target, .. } | GestureTarget::DeviceParameterPair { device: target, .. }
             | GestureTarget::DeviceParameterSnapshot { device: target }
             | GestureTarget::EqNodeCreation { device: target }
             | GestureTarget::PluginParameter { device: target, .. } if target == device))

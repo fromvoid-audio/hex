@@ -1,7 +1,7 @@
 //! Two independent vertical scales share the provider's log-frequency axis.
 use super::*;
 use crate::editor::device_panel::{eq_panel, spectrum_display};
-use gpui::{Bounds, PathBuilder, Window, canvas, point};
+use gpui::{PathBuilder, Window, canvas, point};
 use hex_engine::PostNodeIdentity;
 
 fn position(hz: f32, rate: u32) -> f32 {
@@ -10,6 +10,10 @@ fn position(hz: f32, rate: u32) -> f32 {
 }
 
 pub(super) struct Graph {
+    editor: gpui::WeakEntity<EditorView>,
+    device: hex_project::DeviceId,
+    resonance: f32,
+    bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     pub(super) identity: PostNodeIdentity,
     rate: u32,
     cutoff: f32,
@@ -50,13 +54,33 @@ impl Preview {
 }
 
 impl Graph {
+    pub(super) fn set_response(
+        &mut self,
+        rate: u32,
+        cutoff: f32,
+        resonance: f32,
+        response: Option<[[f32; 2]; 129]>,
+    ) {
+        self.rate = rate;
+        self.cutoff = cutoff;
+        self.resonance = resonance;
+        self.response = response;
+    }
+
     pub(super) fn new(
+        editor: gpui::WeakEntity<EditorView>,
+        device: hex_project::DeviceId,
         identity: PostNodeIdentity,
         rate: u32,
         cutoff: f32,
+        resonance: f32,
         response: Option<[[f32; 2]; 129]>,
     ) -> Self {
         Self {
+            editor,
+            device,
+            resonance,
+            bounds: Default::default(),
             identity,
             rate,
             cutoff,
@@ -85,9 +109,24 @@ impl gpui::Render for Graph {
             let y = points[i][1] + (points[i + 1][1] - points[i][1]) * (at - i as f32);
             (y, y * 96. - 48.)
         });
+        let graph_id = cx.entity_id();
+        let bounds = self.bounds.clone();
+        let handle = db.map(|(y, _)| {
+            drag::Handle {
+                editor: self.editor.clone(),
+                device: self.device,
+                graph_id,
+                bounds: self.bounds.clone(),
+                rate: self.rate,
+                cutoff: self.cutoff,
+                resonance: self.resonance,
+            }
+            .render(x, y, style.accent, style.background)
+        });
         div()
-            .size_full()
-            .relative()
+            .absolute()
+            .inset_0()
+            .debug_selector(move || format!("filter-plot-{id}"))
             .overflow_hidden()
             .bg(rgb(style.background))
             .border_1()
@@ -96,6 +135,8 @@ impl gpui::Render for Graph {
                 canvas(
                     |_, _, _| (),
                     move |area, _, window, _| {
+                        bounds.set(area);
+                        window.renew_pointer_capture(graph_id, gpui::CursorStyle::PointingHand);
                         let pos = |u: f32, v: f32| {
                             point(
                                 area.left() + area.size.width * u,
@@ -146,7 +187,7 @@ impl gpui::Render for Graph {
                                 window.paint_path(path, rgb(style.text));
                             }
                         }
-                        if let (Some(points), Some((y, _))) = (points, db) {
+                        if let (Some(points), Some(_)) = (points, db) {
                             let mut path = PathBuilder::stroke(px(1.8));
                             trace(&mut path, &points);
                             if let Ok(path) = path.build() {
@@ -158,21 +199,11 @@ impl gpui::Render for Graph {
                             if let Ok(path) = cursor.build() {
                                 window.paint_path(path, rgb(style.text));
                             }
-                            let center = pos(x, y);
-                            window.paint_quad(
-                                gpui::fill(
-                                    Bounds::new(
-                                        center - point(px(2.5), px(2.5)),
-                                        gpui::size(px(5.), px(5.)),
-                                    ),
-                                    rgb(style.text),
-                                )
-                                .corner_radii(px(2.5)),
-                            );
                         }
                     },
                 )
-                .size_full(),
+                .absolute()
+                .inset_0(),
             )
             .child(
                 div()
@@ -214,6 +245,7 @@ impl gpui::Render for Graph {
                         ),
                 )
             })
+            .children(handle)
     }
 }
 

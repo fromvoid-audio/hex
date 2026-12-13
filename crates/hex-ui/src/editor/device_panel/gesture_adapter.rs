@@ -148,7 +148,7 @@ pub fn commit_owned_numeric_edit(
             GestureTarget::TrackGains { .. } => {
                 return Err("selected gains require their captured gesture");
             }
-            GestureTarget::DeviceParameterPair { .. } => {
+            GestureTarget::PadFilter { .. } | GestureTarget::DeviceParameterPair { .. } => {
                 return Err("paired parameter edits use the graph gesture");
             }
             GestureTarget::DeviceParameterSnapshot { .. }

@@ -141,6 +141,7 @@ pub(super) fn source_title(
 fn gesture_device(target: GestureTarget) -> Option<DeviceId> {
     match target {
         GestureTarget::DeviceParameter { device, .. }
+        | GestureTarget::PadFilter { device, .. }
         | GestureTarget::DeviceParameterPair { device, .. }
         | GestureTarget::DeviceParameterSnapshot { device }
         | GestureTarget::EqNodeCreation { device } => Some(device),

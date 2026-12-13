@@ -21,6 +21,7 @@ pub(super) fn save(
                     active.target,
                     GestureTarget::DeviceParameter { .. }
                         | GestureTarget::DeviceParameterPair { .. }
+                        | GestureTarget::PadFilter { .. }
                         | GestureTarget::DeviceParameterSnapshot { .. }
                 )
         });
