@@ -98,6 +98,7 @@ fn combined_live_parameter_edit_and_bypass_preserves_filter_history_and_continui
                 snapshot
                     .return_tracks
                     .push(hex_project::ReturnTrackSnapshot {
+                        pre_fader: false,
                         id: return_id,
                         name: "return".into(),
                         gain: 1.0,

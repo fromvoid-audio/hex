@@ -188,6 +188,7 @@ pub fn build_showcase_project(
     ];
 
     let return_tracks = vec![ReturnTrackSnapshot {
+        pre_fader: false,
         id: return_reverb_id,
         name: "hall".into(),
         gain: 0.78,

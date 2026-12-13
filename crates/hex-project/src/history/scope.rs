@@ -54,6 +54,7 @@ pub(super) fn command_validation_scope(
             | TrackCommand::ToggleMainProcessingBypass
             | TrackCommand::ToggleMainMono
             | TrackCommand::ReturnGain { .. }
+            | TrackCommand::SetReturnPreFader { .. }
             | TrackCommand::ReturnMute { .. } => CommandValidationScope::PureMixer,
             // Only a level change on an existing send preserves routing topology.
             TrackCommand::SetReturnSend {
@@ -210,7 +211,9 @@ pub(super) fn pure_mixer_changed(before: &Project, after: &Project) -> bool {
         .return_tracks()
         .iter()
         .zip(after.return_tracks())
-        .any(|(a, b)| a.gain() != b.gain() || a.muted() != b.muted())
+        .any(|(a, b)| {
+            a.gain() != b.gain() || a.muted() != b.muted() || a.pre_fader() != b.pre_fader()
+        })
 }
 
 /// Scoped diff for `TrackMixerAutomation` commands, comparing only the target track's lanes.

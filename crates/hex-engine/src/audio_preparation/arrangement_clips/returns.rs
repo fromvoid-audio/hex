@@ -31,6 +31,7 @@ struct Row {
     ordinal: usize,
     gain: f32,
     muted: bool,
+    pre_fader: bool,
     chain: Option<OwnedShared<[hex_lattice::PreparedRuntimeInstance]>>,
     bare: Option<Arc<[hex_lattice::PreparedRuntimeInstance]>>,
     declaration: Option<SharedDeclaration>,
@@ -324,6 +325,7 @@ impl ReturnAssembly {
             r.ordinal = index;
             r.gain = b.gain();
             r.muted = b.muted();
+            r.pre_fader = b.pre_fader();
             r.disposal = Disposal::Unstarted;
         }
         // Every active destination has a cleanup state before even scalar
@@ -405,6 +407,7 @@ impl ReturnAssembly {
                     id,
                     gain: r.gain,
                     muted: r.muted,
+                    pre_fader: r.pre_fader,
                     matrix: None,
                     device_chain,
                     output_meter,
@@ -457,6 +460,7 @@ impl ReturnAssembly {
                 || b.id != r.id.ok_or(AudioStorageError::SourceMismatch)?
                 || b.gain != r.gain
                 || b.muted != r.muted
+                || b.pre_fader != r.pre_fader
                 || b.matrix.is_some()
                 || r.declaration.is_none()
                 || r.disposal != Disposal::Unstarted
@@ -467,6 +471,7 @@ impl ReturnAssembly {
                 id: _,
                 gain: _,
                 muted: _,
+                pre_fader: _,
                 matrix: _,
                 device_chain,
                 output_meter,
@@ -603,6 +608,7 @@ impl ReturnAssembly {
                 ordinal: _,
                 gain: _,
                 muted: _,
+                pre_fader: _,
                 chain,
                 bare,
                 declaration,
@@ -622,6 +628,7 @@ impl ReturnAssembly {
                     id: _,
                     gain: _,
                     muted: _,
+                    pre_fader: _,
                     matrix: _,
                     device_chain,
                     output_meter,

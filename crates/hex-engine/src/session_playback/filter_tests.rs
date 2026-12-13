@@ -32,6 +32,7 @@ fn filter_is_prepared_and_rendered_by_track_and_return_owners() {
                 gain: 0.5,
             });
             snapshot.return_tracks.push(ReturnTrackSnapshot {
+                pre_fader: false,
                 id: bus,
                 name: "filter return".into(),
                 gain: 1.0,

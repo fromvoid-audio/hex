@@ -200,6 +200,7 @@ fn post_node_observation_covers_return_chains_bypass_and_session_rendering() {
             gain: 0.5,
         });
         snapshot.return_tracks.push(ReturnTrackSnapshot {
+            pre_fader: false,
             id: 70,
             name: "return".into(),
             gain: 1.0,
@@ -1179,6 +1180,7 @@ fn utility_mute_handoff_ramps_warmed_filter_and_keeps_its_history() {
             snapshot
                 .return_tracks
                 .push(hex_project::ReturnTrackSnapshot {
+                    pre_fader: false,
                     id: return_id,
                     name: "filtered return".into(),
                     gain: 1.0,

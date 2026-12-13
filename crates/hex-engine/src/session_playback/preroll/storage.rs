@@ -395,7 +395,7 @@ fn runtime_storage_preflight_bytes(
     {
         add_vec(
             &mut total,
-            graph.grouped_tail_windows(),
+            graph.grouped_tail_windows(return_buses),
             std::mem::size_of::<[Frame; PREROLL_BLOCK_FRAMES]>(),
         )?;
     }

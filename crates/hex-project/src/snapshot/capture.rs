@@ -476,6 +476,7 @@ impl Project {
                 .returns
                 .iter()
                 .map(|track| ReturnTrackSnapshot {
+                    pre_fader: track.pre_fader,
                     id: track.id.value(),
                     name: track.name.clone(),
                     gain: track.gain,

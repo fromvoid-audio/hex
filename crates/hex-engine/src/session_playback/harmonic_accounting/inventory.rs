@@ -192,6 +192,7 @@ pub(super) fn revision(shape: &Shape, held: bool, first_id: u64) -> Arc<Prepared
         snapshot
             .return_tracks
             .push(hex_project::ReturnTrackSnapshot {
+                pre_fader: false,
                 id,
                 name: "proof return".into(),
                 gain: 1.0,

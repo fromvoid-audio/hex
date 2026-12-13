@@ -47,8 +47,24 @@ struct TrackFaderEnv<'a> {
     mixer_recording: &'a mut gain_recording::LiveMixerState,
 }
 
+fn needs_pre_fader(
+    track: &crate::Track,
+    return_buses: &[crate::ReturnBus],
+    mixer: &gain_recording::LiveMixerState,
+    id: hex_project::TrackId,
+) -> bool {
+    track
+        .sends()
+        .iter()
+        .any(|send| return_buses[send.return_index].pre_fader)
+        || mixer
+            .extra_return_send_index(id, return_buses, track)
+            .is_some_and(|target| return_buses[target].pre_fader)
+}
+
 fn apply_compensated_track_fader(
     audio: &mut [Frame],
+    pre: Option<&mut [Frame]>,
     env: TrackFaderEnv<'_>,
 ) -> Result<TrackAudibleMode, SessionPlaybackError> {
     let TrackFaderEnv {
@@ -81,6 +97,8 @@ fn apply_compensated_track_fader(
         }
     }
     let audio = &mut audio[missing..];
+    // Missing origin stamps and solo-only sidechain keys never feed a return.
+    let mut pre = pre.filter(|_| !solo_key_only).map(|p| &mut p[missing..]);
     let audible_mode = if solo_key_only {
         TrackAudibleMode::Silent
     } else if fader.mute_audible_only() {
@@ -102,6 +120,14 @@ fn apply_compensated_track_fader(
         } else {
             track.mix()
         };
+        if let Some(tap) = pre {
+            let mut mute = fader.mute_scale_ramp();
+            for (dst, &src) in tap.iter_mut().zip(audio.iter()) {
+                *dst = base_mix
+                    .with_channel_gain([mute.next(); 2])
+                    .apply_frame(src);
+            }
+        }
         if !fader.active() {
             base_mix
                 .with_channel_gain(fader.current())
@@ -152,6 +178,9 @@ fn apply_compensated_track_fader(
             mix.muted = group_muted || track.key_muted_at(arrangement_frame);
         } else if group_muted {
             mix.muted = true;
+        }
+        if let Some(tap) = pre.as_deref_mut() {
+            tap[i] = fader.pre_fader(mix, *frame);
         }
         let mix = if live_gain_sample.is_some() || live_mixer.has_mix_override() {
             fader.follow(mix.channel_gain());
@@ -209,6 +238,7 @@ struct TrackSendEnv<'a> {
 
 fn route_compensated_track_sends(
     send_audio: &[Frame],
+    pre: &[Frame],
     send_scratch: &mut [Frame],
     mut return_target: ReturnAccumTarget<'_>,
     return_written_mask: &mut u64,
@@ -232,6 +262,11 @@ fn route_compensated_track_sends(
     for send_index in 0..send_count {
         let send = &compensation.graph.tracks[index].sends[send_index];
         let (target, static_gain, edge) = (send.target, send.gain, send.edge);
+        let send_audio = if return_buses[target].pre_fader {
+            pre
+        } else {
+            send_audio
+        };
         let send_automated = track.has_send_automation_for(send_index);
         let live_send_active =
             mixer_recording.affects_send(track_id, send_index, return_buses, track);
@@ -317,9 +352,14 @@ impl SessionPlayback {
             .filter(|_| recording_track);
         let sample_rate = self.revision.arrangement().sample_rate();
         let return_buses = self.revision.arrangement().return_buses();
+        let mut tap = [[0.0; 2]; 256];
+        let pre = &mut tap[..ctx.count];
+        let needs_pre =
+            needs_pre_fader(track, return_buses, &self.scratch.mixer_recording, route.id);
 
         let _ = apply_compensated_track_fader(
             audio,
+            needs_pre.then_some(&mut *pre),
             TrackFaderEnv {
                 index,
                 track,
@@ -341,6 +381,7 @@ impl SessionPlayback {
         };
         route_compensated_track_sends(
             audio,
+            pre,
             send_scratch,
             return_target,
             return_written_mask,
@@ -391,9 +432,14 @@ impl SessionPlayback {
             .filter(|_| recording_track);
         let sample_rate = self.revision.arrangement().sample_rate();
         let return_buses = self.revision.arrangement().return_buses();
+        let mut tap = [[0.0; 2]; 256];
+        let pre = &mut tap[..ctx.count];
+        let needs_pre =
+            needs_pre_fader(track, return_buses, &self.scratch.mixer_recording, route.id);
 
         let audible_mode = apply_compensated_track_fader(
             audio,
+            needs_pre.then_some(&mut *pre),
             TrackFaderEnv {
                 index,
                 track,
@@ -584,6 +630,9 @@ impl SessionPlayback {
                     .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
             }
         }
+        if let Some(tails) = ctx.detached_pre {
+            add_main_track(pre, &tails[index * count..(index + 1) * count]);
+        }
         let send_audio: &[Frame] = if split_audible
             && (send_count != 0 || extra_return_target.is_some())
         {
@@ -599,6 +648,7 @@ impl SessionPlayback {
         };
         route_compensated_track_sends(
             send_audio,
+            pre,
             &mut scratch.send,
             ReturnAccumTarget::Scratch(&mut self.scratch.returns),
             return_written_mask,
@@ -614,6 +664,11 @@ impl SessionPlayback {
             },
         )?;
         if let Some(target) = extra_return_target {
+            let send_audio = if return_buses[target].pre_fader {
+                &*pre
+            } else {
+                send_audio
+            };
             if target < 64 && (*return_written_mask & (1_u64 << target)) == 0 {
                 self.scratch.returns[target][..count].fill([0.0; 2]);
                 *return_written_mask |= 1_u64 << target;

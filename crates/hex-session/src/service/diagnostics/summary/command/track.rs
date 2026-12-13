@@ -120,6 +120,12 @@ pub(super) fn track_command(value: &TrackCommand) -> Description {
         TrackCommand::ReturnGain { return_track, gain } => {
             describe!("return_gain"; ["return_track" => return_track.value(), "gain" => gain]; omitted="")
         }
+        TrackCommand::SetReturnPreFader {
+            return_track,
+            pre_fader,
+        } => {
+            describe!("set_return_pre_fader"; ["return_track" => return_track.value(), "pre_fader" => pre_fader]; omitted="")
+        }
         TrackCommand::ReturnMute {
             return_track,
             muted,

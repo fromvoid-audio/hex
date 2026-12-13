@@ -39,6 +39,7 @@ fn delayed(on_return: bool, bypassed: bool) -> Project {
             gain: 0.5,
         });
         s.return_tracks.push(ReturnTrackSnapshot {
+            pre_fader: false,
             id: id + 1,
             name: "delay return".into(),
             gain: 1.0,

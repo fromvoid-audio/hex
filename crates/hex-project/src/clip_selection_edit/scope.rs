@@ -371,6 +371,7 @@ impl Command {
                 | TrackCommand::RemoveReturnTrack(..)
                 | TrackCommand::RenameReturnTrack { .. }
                 | TrackCommand::ReturnGain { .. }
+                | TrackCommand::SetReturnPreFader { .. }
                 | TrackCommand::ReturnMute { .. }
                 | TrackCommand::SetReturnSend { .. }
                 | TrackCommand::PasteTracks { .. }

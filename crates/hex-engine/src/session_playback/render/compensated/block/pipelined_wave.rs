@@ -308,6 +308,7 @@ impl SessionPlayback {
                     has_routed_input: &has_routed_input,
                     detached: None,
                     detached_sends: None,
+                    detached_pre: None,
                 };
                 for index in 0..track_count {
                     if observed_tracks[index] {
@@ -629,6 +630,7 @@ impl SessionPlayback {
                     has_routed_input: &has_routed_input,
                     detached: None,
                     detached_sends: None,
+                    detached_pre: None,
                 };
                 for index in 0..track_count {
                     if let Some(slot) = track_slots[index] {

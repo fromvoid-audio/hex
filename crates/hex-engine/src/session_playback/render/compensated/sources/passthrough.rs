@@ -172,7 +172,13 @@ impl SessionPlayback {
                             // Match the per-frame input/output taps below exactly;
                             // the original raw sample remains for meter publication.
                             value = resident_return_track_taps(track, value, routes[index], false);
-                            value = mix.apply_frame(value);
+                            value = if self.revision.arrangement().return_buses()[send.target]
+                                .pre_fader
+                            {
+                                mix.with_channel_gain([1.0; 2]).apply_frame(value)
+                            } else {
+                                mix.apply_frame(value)
+                            };
                         }
                         output[0] += value[0] * send.gain;
                         output[1] += value[1] * send.gain;

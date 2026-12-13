@@ -46,6 +46,7 @@ fn project_with_gates(
         gain: 0.5,
     });
     snapshot.return_tracks.push(ReturnTrackSnapshot {
+        pre_fader: false,
         id: return_track,
         name: "gate return".into(),
         gain: 0.75,
@@ -100,6 +101,7 @@ fn gate_processes_ordered_track_and_return_routes_and_bypass_is_transparent() {
         gain: 0.5,
     });
     dry_snapshot.return_tracks.push(ReturnTrackSnapshot {
+        pre_fader: false,
         id: return_track,
         name: "dry return".into(),
         gain: 0.75,

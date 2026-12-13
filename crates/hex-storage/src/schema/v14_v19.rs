@@ -595,6 +595,7 @@ impl DocumentV19 {
             .into_iter()
             .map(|track| {
                 Ok(ReturnTrackSnapshot {
+                    pre_fader: false,
                     id: track.id,
                     name: track.name,
                     gain: track.gain,

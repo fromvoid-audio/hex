@@ -517,16 +517,25 @@ impl SessionPlayback {
                 for (frame_index, frame) in frames.iter_mut().enumerate() {
                     let mix = track.mix_at(self.clocks.arrangement_frame);
                     let fader = &mut self.scratch.track_faders[index];
+                    let tap_fader = *fader;
                     let mix = if track.has_gain_automation() {
                         mix.with_channel_gain(fader.next_automated(mix.channel_gain()))
                     } else {
                         mix.with_channel_gain(fader.next())
                     };
                     let mixed = mix.apply_frame(*frame);
+                    let source = *frame;
                     *frame = mixed;
                     chunk[frame_index][0] += mixed[0];
                     chunk[frame_index][1] += mixed[1];
                     for send in track.sends() {
+                        let mixed = if self.revision.arrangement().return_buses()[send.return_index]
+                            .pre_fader
+                        {
+                            tap_fader.pre_fader(mix, source)
+                        } else {
+                            mixed
+                        };
                         self.scratch.returns[send.return_index][frame_index][0] +=
                             mixed[0] * send.gain;
                         self.scratch.returns[send.return_index][frame_index][1] +=

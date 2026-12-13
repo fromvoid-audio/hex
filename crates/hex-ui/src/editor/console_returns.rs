@@ -490,7 +490,11 @@ impl EditorView {
                         .flex_shrink_0()
                         .border_t_1()
                         .border_color(rgb(border))
-                        .bg(rgb(surface)),
+                        .bg(rgb(surface))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(self.return_tap_button(track, cx)),
                 );
             }
             col = col
@@ -803,6 +807,27 @@ mod ui_tests {
         let id = editor.read_with(cx, |view, _| {
             view.state.as_ref().unwrap().project.return_tracks()[0].id()
         });
+        for (mode, pre) in [
+            (EditorMode::Session, true),
+            (EditorMode::Arrangement, false),
+        ] {
+            editor.update(cx, |view, cx| {
+                view.mode = mode;
+                cx.notify();
+            });
+            visual.run_until_parked();
+            let tap = visual.debug_bounds(selector("return-tap", id, "")).unwrap();
+            visual.simulate_click(tap.center(), Modifiers::default());
+            pump(&editor, cx, |view| {
+                view.worker_requests_pending == 0
+                    && view.state.as_ref().unwrap().project.return_tracks()[0].pre_fader() == pre
+            });
+        }
+        editor.update(cx, |view, cx| {
+            view.mode = EditorMode::Session;
+            cx.notify();
+        });
+        visual.run_until_parked();
         let field = visual
             .debug_bounds(selector("return-volume", id, "-value"))
             .unwrap()

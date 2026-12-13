@@ -56,6 +56,7 @@ fn audio_fixture_project(sends: bool, return_muted: bool, solo: bool) -> Project
             )
             .unwrap();
         snapshot.return_tracks = vec![ReturnTrackSnapshot {
+            pre_fader: false,
             id: 20,
             name: "shared".into(),
             gain: 0.25,
@@ -819,6 +820,7 @@ fn hybrid_metered_capture_preserves_prefix_suffix_send_return_processing_order()
             gain: 0.5,
         }];
         routed.return_tracks = vec![ReturnTrackSnapshot {
+            pre_fader: false,
             id: 102,
             name: "oracle".into(),
             gain: 0.25,
@@ -1430,6 +1432,7 @@ fn live_project_taps_preserve_pcm_and_independent_tracks_and_returns_across_loop
         let mut snapshot = audio_fixture_project(true, false, false).snapshot();
         snapshot.loop_region = looping.then(|| LoopRegion::new(0, 1024, true).unwrap());
         snapshot.return_tracks.push(ReturnTrackSnapshot {
+            pre_fader: false,
             id: 24,
             name: "unselected".into(),
             gain: 1.0,

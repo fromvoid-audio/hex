@@ -417,6 +417,7 @@ impl Project {
                 name: return_track.name,
                 gain: return_track.gain,
                 muted: return_track.muted,
+                pre_fader: return_track.pre_fader,
                 devices: devices.into(),
                 out_device_count,
             });

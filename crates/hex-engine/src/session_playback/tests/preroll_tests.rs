@@ -174,6 +174,7 @@ fn arrangement_seek_history_query_preserves_analytic_fast_path() {
     return_snapshot
         .return_tracks
         .push(hex_project::ReturnTrackSnapshot {
+            pre_fader: false,
             id: return_id,
             name: "return".into(),
             gain: 0.75,

@@ -440,6 +440,7 @@ pub(super) fn prepared_revision_budget_counts_return_effects_with_mutable_instru
             next_id += 1;
         }
         return_tracks.push(hex_project::ReturnTrackSnapshot {
+            pre_fader: false,
             id: next_id,
             name: format!("return {return_index}"),
             gain: 1.0,

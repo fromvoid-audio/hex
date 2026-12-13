@@ -258,7 +258,10 @@ fn classify_delta(
         if old_bus.id() != new_bus.id() || compiled_bus.id != new_bus.id() {
             return None;
         }
-        if old_bus.gain() != new_bus.gain() || old_bus.muted() != new_bus.muted() {
+        if old_bus.gain() != new_bus.gain()
+            || old_bus.muted() != new_bus.muted()
+            || old_bus.pre_fader() != new_bus.pre_fader()
+        {
             mixer_changed = true;
         }
         if old_bus.devices() != new_bus.devices()
@@ -493,6 +496,7 @@ fn prepare_mixer_only(
         }
         bus.gain = authored.gain();
         bus.muted = authored.muted();
+        bus.pre_fader = authored.pre_fader();
     }
 
     let feeds_changed = previous_project
@@ -711,6 +715,10 @@ mod tests {
             Command::from(hex_project::TrackCommand::ReturnGain {
                 return_track: ret,
                 gain: 0.6,
+            }),
+            Command::from(hex_project::TrackCommand::SetReturnPreFader {
+                return_track: ret,
+                pre_fader: true,
             }),
             Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: track_a,

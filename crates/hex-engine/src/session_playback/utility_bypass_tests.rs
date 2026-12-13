@@ -72,6 +72,7 @@ fn utility_filter_bypass_track_return_main_matches_automated_wet_and_dry_referen
                         gain: 0.5,
                     });
                     snapshot.return_tracks.push(ReturnTrackSnapshot {
+                        pre_fader: false,
                         id: id + 1,
                         name: "room".into(),
                         gain: 1.0,

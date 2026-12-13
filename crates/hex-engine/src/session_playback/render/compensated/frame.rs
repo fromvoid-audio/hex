@@ -70,6 +70,18 @@ impl SessionPlayback {
         } else {
             None
         };
+        let mut detached_pre = if detached_sends.is_some()
+            && self
+                .revision
+                .arrangement()
+                .return_buses()
+                .iter()
+                .any(|b| b.pre_fader)
+        {
+            Some([[0.0; 2]; MAX_TRACKS])
+        } else {
+            None
+        };
         if let Some(detached) = detached.as_mut() {
             self.render_detached_tails(
                 performance_frame,
@@ -78,6 +90,7 @@ impl SessionPlayback {
                 capture,
                 DetachedTailRouting {
                     routed: Some(detached),
+                    routed_pre: detached_pre.as_mut().map(|p| p.as_mut_slice()),
                     routed_sends: detached_sends.as_mut().map(|sends| sends.as_mut_slice()),
                 },
                 foreign,
@@ -172,7 +185,7 @@ impl SessionPlayback {
                         continue;
                     }
                     let work_start = self.telemetry.render_work.track(index);
-                    let (mixed, key) = if let Some(batch) = resident_source
+                    let (mixed, key, pre_fader) = if let Some(batch) = resident_source
                         .filter(|batch| batch.passthrough[index] != ResidentRoute::Scalar)
                     {
                         let route = batch.passthrough[index];
@@ -182,6 +195,8 @@ impl SessionPlayback {
                             route,
                             self.telemetry.device_metering,
                         );
+                        let pre_fader =
+                            self.scratch.track_faders[index].pre_fader(track.mix(), frame);
                         let mixed = if route == ResidentRoute::Unity {
                             frame
                         } else {
@@ -193,7 +208,7 @@ impl SessionPlayback {
                                 .with_channel_gain(self.scratch.track_faders[index].next())
                                 .apply_frame(frame)
                         };
-                        (mixed, mixed)
+                        (mixed, mixed, pre_fader)
                     } else {
                         let mut audio = [[0.0; 2]];
                         let mut generator = [[0.0; 2]];
@@ -577,12 +592,18 @@ impl SessionPlayback {
                             },
                         )?
                     };
+                    let mut pre_fader = pre_fader;
+                    if let Some(plane) = &detached_pre {
+                        pre_fader[0] += plane[index][0];
+                        pre_fader[1] += plane[index][1];
+                    }
                     self.route_compensated_track_output(post_source::TrackOutputRouting {
                         owner,
                         index,
                         route,
                         mixed,
                         key,
+                        pre_fader,
                         detached: detached.as_ref(),
                         detached_sends: detached_sends.as_ref(),
                         batched_sends,

@@ -95,6 +95,7 @@ fn graph(key: u64, epoch: u64) -> PlaybackProject {
     )]);
     let mut graph = PlaybackProject::new(48_000, vec![track]).unwrap();
     graph.return_buses.push(ReturnBus {
+        pre_fader: false,
         id: bus,
         gain: 1.0,
         muted: false,

@@ -60,6 +60,7 @@ pub(super) struct RouteBlockContext<'a> {
     pub(super) has_routed_input: &'a [bool; MAX_TRACKS],
     pub(super) detached: Option<&'a [Frame]>,
     pub(super) detached_sends: Option<&'a [Frame]>,
+    pub(super) detached_pre: Option<&'a [Frame]>,
 }
 
 struct CompensatedWaveSchedule {
@@ -221,6 +222,7 @@ impl SessionPlayback {
             has_routed_input: &has_routed_input,
             detached: None,
             detached_sends: None,
+            detached_pre: None,
         };
         if let Some(mo) = self.aux_routers.multi_output_router.as_deref_mut() {
             mo.begin_chunk();
@@ -315,14 +317,23 @@ impl SessionPlayback {
                 scratch[..count].fill([0.0; 2]);
             }
         }
-        let (detached, detached_sends) = if self.has_grouped_detached_tails() {
+        let (detached, detached_sends, detached_pre) = if self.has_grouped_detached_tails() {
             let cells = self.scratch.routes.len() * count;
+            let with_pre = self.tails.has_route_sends
+                && self
+                    .revision
+                    .arrangement()
+                    .return_buses()
+                    .iter()
+                    .any(|b| b.pre_fader);
             let planes = render_scratch
                 .grouped_tail
                 .as_flattened_mut()
-                .get_mut(..2 * cells)
+                .get_mut(..(2 + usize::from(with_pre)) * cells)
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
             let (output_plane, send_plane) = planes.split_at_mut(cells);
+            let (send_plane, pre_plane) = send_plane.split_at_mut(cells);
+            pre_plane.fill([0.0; 2]);
             output_plane.fill([0.0; 2]);
             let mut sends = self.tails.has_route_sends.then_some(send_plane);
             if let Some(plane) = sends.as_deref_mut() {
@@ -336,12 +347,17 @@ impl SessionPlayback {
                 DetachedTailRouting {
                     routed: Some(output_plane),
                     routed_sends: sends.as_deref_mut(),
+                    routed_pre: with_pre.then_some(&mut *pre_plane),
                 },
                 foreign,
             )?;
-            (Some(&*output_plane), sends.map(|plane| &*plane))
+            (
+                Some(&*output_plane),
+                sends.map(|plane| &*plane),
+                with_pre.then_some(&*pre_plane),
+            )
         } else {
-            (None, None)
+            (None, None, None)
         };
         let region = self.active_loop_region();
         let loop_fade = self
@@ -397,6 +413,7 @@ impl SessionPlayback {
             has_routed_input: &has_routed_input,
             detached,
             detached_sends,
+            detached_pre,
         };
         if let Some(mo) = self.aux_routers.multi_output_router.as_deref_mut() {
             mo.begin_chunk();

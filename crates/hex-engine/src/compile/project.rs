@@ -512,6 +512,7 @@ pub(super) fn compile_project_inner<'a>(
             id: return_track.id(),
             gain: return_track.gain(),
             muted: return_track.muted(),
+            pre_fader: return_track.pre_fader(),
             matrix: effect_plan.fused,
             device_chain: std::sync::Arc::from(effect_plan.device_chain),
             output_meter: Default::default(),

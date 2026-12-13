@@ -190,6 +190,7 @@ pub struct TrackSnapshot {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReturnTrackSnapshot {
+    pub pre_fader: bool,
     pub id: u64,
     pub name: String,
     pub gain: f32,

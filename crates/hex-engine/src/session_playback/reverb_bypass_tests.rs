@@ -63,6 +63,7 @@ fn reverb_power_track_return_main_matches_wet_dry_and_fresh_room_references() {
                     gain: 0.5,
                 });
                 snapshot.return_tracks.push(ReturnTrackSnapshot {
+                    pre_fader: false,
                     id: id + 1,
                     name: "room".into(),
                     gain: 1.0,

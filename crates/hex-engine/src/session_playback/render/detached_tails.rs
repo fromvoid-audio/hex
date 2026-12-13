@@ -1,7 +1,7 @@
 //! Detached tail sends and mutable tail rendering.
 use super::*;
 
-/// Contribute a detached source to each retained post-fader send before
+/// Contribute a detached source to each retained send before
 /// the ordinary Return owner processes its complete input once.
 pub(super) fn add_detached_source_sends(
     sends: &crate::mutable_instrument::DetachedSourceSends,
@@ -15,6 +15,11 @@ pub(super) fn add_detached_source_sends(
             .iter()
             .position(|bus| bus.id == id)
             .ok_or(SessionPlaybackError::DeviceRuntime)?;
+        let mix = if returns[index].pre_fader {
+            mix.with_channel_gain([1.0; 2])
+        } else {
+            mix
+        };
         let destination = scratch
             .get_mut(index)
             .ok_or(SessionPlaybackError::DeviceRuntime)?;
@@ -41,6 +46,7 @@ pub(super) struct DetachedTailDestination<'a, 'cap, 'r, 'rs> {
     pub(super) capture: &'a mut Option<&'cap mut dyn CaptureSink>,
     pub(super) routed: &'a mut Option<&'r mut [Frame]>,
     pub(super) routed_sends: &'a mut Option<&'rs mut [Frame]>,
+    pub(super) routed_pre: &'a mut Option<&'rs mut [Frame]>,
 }
 
 /// A retained suffix is post-fader. Grouped rendering adds it to its original
@@ -62,6 +68,7 @@ pub(super) fn emit_detached_tail(
         capture,
         routed,
         routed_sends,
+        routed_pre,
     } = dest;
     if let Some(destinations) = routed.as_deref_mut() {
         let owner = owner.ok_or(SessionPlaybackError::DeviceRuntime)?;
@@ -76,6 +83,15 @@ pub(super) fn emit_detached_tail(
             mix.add_frame(dst, src);
         }
         if allow_sends {
+            if let Some(plane) = routed_pre.as_deref_mut() {
+                let sent = plane
+                    .get_mut(range.clone())
+                    .ok_or(SessionPlaybackError::UnknownTrack)?;
+                let pre_mix = mix.with_channel_gain([1.0; 2]);
+                for (dst, &src) in sent.iter_mut().zip(tail.iter()) {
+                    pre_mix.add_frame(dst, src);
+                }
+            }
             let sent = routed_sends
                 .as_deref_mut()
                 .and_then(|dst| dst.get_mut(range))
@@ -179,6 +195,7 @@ impl SessionPlayback {
         let DetachedTailRouting {
             mut routed,
             mut routed_sends,
+            mut routed_pre,
         } = routing;
         let track_count = self.revision.arrangement().tracks().len();
         if self.tails.group_limit == 0
@@ -380,6 +397,7 @@ impl SessionPlayback {
                     capture: &mut *capture,
                     routed: &mut routed,
                     routed_sends: &mut routed_sends,
+                    routed_pre: &mut routed_pre,
                 },
             )?;
         }
@@ -483,6 +501,7 @@ impl SessionPlayback {
                     capture: &mut *capture,
                     routed: &mut routed,
                     routed_sends: &mut routed_sends,
+                    routed_pre: &mut routed_pre,
                 },
             )?;
         }
@@ -566,6 +585,7 @@ impl SessionPlayback {
                     capture: &mut *capture,
                     routed: &mut routed,
                     routed_sends: &mut routed_sends,
+                    routed_pre: &mut routed_pre,
                 },
             )?;
         }

@@ -12,6 +12,54 @@ pub(super) fn section_height(count: usize) -> f32 {
 }
 
 impl EditorView {
+    pub(super) fn return_tap_button(
+        &self,
+        track: &hex_project::ReturnTrack,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let active = theme::ActiveTheme::get(cx);
+        let id = track.id();
+        let pre = track.pre_fader();
+        let generation = self.project_generation;
+        let (fill, text) = super::track_gain::activator_colors(active, pre);
+        super::waveform::toggle_button_with_style(
+            if pre { "pre" } else { "post" },
+            if pre {
+                "sends before track volume and pan · click for post"
+            } else {
+                "sends after track volume and pan · click for pre"
+            },
+            ("return-tap", id.value()),
+            theme::action_style(active).with_state_colors(fill, text),
+        )
+        .debug_selector(move || format!("return-tap-{}", id.value()))
+        .w(px(34.0))
+        .h(px(15.0))
+        .text_size(px(10.0))
+        .flex_shrink_0()
+        .on_click(cx.listener(move |view, _, _, cx| {
+            cx.stop_propagation();
+            if view.project_generation == generation
+                && view.state.as_ref().is_some_and(|s| {
+                    s.project
+                        .return_tracks()
+                        .iter()
+                        .any(|r| r.id() == id && r.pre_fader() == pre)
+                })
+            {
+                super::device_panel::enqueue_return_edit(
+                    view,
+                    Command::from(hex_project::TrackCommand::SetReturnPreFader {
+                        return_track: id,
+                        pre_fader: !pre,
+                    }),
+                    cx,
+                );
+                cx.notify();
+            }
+        }))
+    }
+
     pub(super) fn return_send_menu_overlay(
         &mut self,
         window: &mut gpui::Window,
@@ -206,7 +254,7 @@ impl EditorView {
             .bg(rgb(theme::color_in(&*cx, theme::PaletteRole::Background)))
             .border_color(rgb(theme::color_in(&*cx, theme::PaletteRole::Border)));
         let active_theme = theme::ActiveTheme::get(cx);
-        for track in returns {
+        for (index, track) in returns.iter().enumerate() {
             let id = track.id();
             let selected = self.session_grid.focused_return == Some(id);
             let muted = track.muted();
@@ -222,6 +270,10 @@ impl EditorView {
                     format!("return-track-focus-{}", id.value()).into(),
                 ))
                 .debug_selector(move || format!("return-track-focus-{}", id.value()))
+                .child(theme::text(format!(
+                    "{} · ",
+                    char::from(b'a' + index as u8)
+                )))
                 .child(self.track_name_label(
                     super::track_name::Target::Return(id),
                     track.name(),
@@ -233,6 +285,7 @@ impl EditorView {
                 .items_center()
                 .gap(px(3.0))
                 .child(gain_control)
+                .child(self.return_tap_button(track, cx))
                 .child(self.sample_arm_button(
                     super::sample_recorder::Arm::Output(hex_engine::OutputCaptureId::Return(id)),
                     cx,

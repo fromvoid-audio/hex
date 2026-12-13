@@ -2082,6 +2082,7 @@ pub(super) fn mutable_feedback_with_stateful_track_and_return_edited(
     snapshot
         .return_tracks
         .push(hex_project::ReturnTrackSnapshot {
+            pre_fader: false,
             id: return_id,
             name: "return".into(),
             gain: 0.75,
