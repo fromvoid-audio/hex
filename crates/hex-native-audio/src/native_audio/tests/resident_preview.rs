@@ -7362,3 +7362,38 @@ fn confirmed_limiter_keeps_the_same_output(frame_limit: u64, streamed: bool, edi
         }
     }
 }
+
+#[test]
+fn arrangement_range_preview_renders_without_replacing_the_applied_graph() {
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = ResidentHarness::new();
+    assert!(h.next().error.is_none());
+    let (initial, _) = h.applied(0);
+    let imported = h.run(Request::Import(files.wav(48000, 8192)));
+    let (applied, metadata) = h.applied(initial);
+    let (reply, rx) = std::sync::mpsc::sync_channel(1);
+    let observed = h.run(Request::PreviewArrangementRange {
+        project_generation: metadata.context.project_generation,
+        revision: imported.state.revision,
+        start: 1024,
+        end: 4096,
+        cancel: Default::default(),
+        reply,
+    });
+    let audio = rx.try_recv().unwrap().unwrap();
+    assert_eq!(audio.frames().len(), 3072);
+    assert!((audio.frames()[512][0] - 0.25).abs() < 0.0001);
+    assert_eq!(observed.state.revision, imported.state.revision);
+    h.render();
+    assert_eq!(
+        h.audio
+            .as_ref()
+            .unwrap()
+            .status()
+            .unwrap()
+            .applied_revision
+            .load(Acquire),
+        applied
+    );
+}

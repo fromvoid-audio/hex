@@ -58,6 +58,16 @@ fn graph_republishing_classifier_covers_solo_mute_history_and_excludes_control_o
     }));
 
     // Read-only copies, saves, opens, audio lifecycle, queries, and exports stay unintercepted.
+    assert!(!is_graph_republishing_edit(
+        &Request::PreviewArrangementRange {
+            project_generation: 0,
+            revision: 0,
+            start: 0,
+            end: 256,
+            cancel: Default::default(),
+            reply: std::sync::mpsc::sync_channel(1).0
+        }
+    ));
     assert!(!is_graph_republishing_edit(&Request::TrackClipboard {
         project_generation: 0,
         revision: 0,

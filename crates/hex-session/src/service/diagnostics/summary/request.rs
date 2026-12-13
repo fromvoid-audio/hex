@@ -702,6 +702,15 @@ pub(in super::super) fn request(value: &Request) -> Description {
         } => {
             describe!("convert_clip"; ["project_generation" => project_generation, "revision" => revision, "clip" => clip.value(), "to_audio" => to_audio]; omitted="")
         }
+        Request::PreviewArrangementRange {
+            project_generation,
+            revision,
+            start,
+            end,
+            ..
+        } => {
+            describe!("preview_arrangement_range"; ["project_generation"=>project_generation,"revision"=>revision,"start"=>start,"end"=>end]; omitted="cancel,reply")
+        }
         Request::RemoveClipSilence {
             project_generation,
             revision,
