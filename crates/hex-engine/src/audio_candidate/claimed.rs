@@ -743,6 +743,14 @@ mod tests {
                 crate::PlaybackCommand::Play,
             ))
             .unwrap();
+        assert_eq!(
+            runtime.arrangement_beat_at(0),
+            Some(hex_project::BeatTime::ZERO)
+        );
+        assert_eq!(
+            runtime.arrangement_beat_at(24_000),
+            Some(hex_project::BeatTime::ONE)
+        );
         assert!(runtime.status().unwrap().playing);
         assert!(runtime.set_device_metering(true));
         let mut output = [[0.0; 2]; 8];
@@ -759,6 +767,7 @@ mod tests {
         assert_eq!(runtime.inner.phase, ClaimedPhase::Disposed);
         let mut runtime = runtime;
         assert!(runtime.status().is_none());
+        assert_eq!(runtime.arrangement_beat_at(24_000), None);
         assert!(runtime.session_route_status(0).is_none());
         assert!(!runtime.set_device_metering(true));
         assert!(
