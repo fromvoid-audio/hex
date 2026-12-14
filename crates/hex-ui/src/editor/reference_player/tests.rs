@@ -283,6 +283,7 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
             frames: (0..MAX_PROJECT_LAYERS).map(|_| master.clone()).collect(),
             main_insight: Arc::default(),
             reference_frame: Some(Arc::new(reference)),
+            reference_lufs: None,
         };
         view.push_project_spectrum_for_test(published, now, cx);
         let active_theme = theme::ActiveTheme::get(cx);

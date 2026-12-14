@@ -300,9 +300,48 @@ fn reference_player_and_master_spectrum_capture_concurrently_without_callback_al
         "reference spectrum must capture active reference sine (peak={ref_peak})"
     );
 
-    // Pausing reference clears reference_frame cleanly on subsequent packets.
+    // Feed >= 400 ms total (> 19,200 frames @ 48 kHz) so both BS.1770-4 short-term
+    // LUFS meters cross their 400 ms onset and publish concurrently without
+    // contaminating the project mix reading while monitoring reference.
+    let mut lufs_time = now;
+    for batch in 0..4 {
+        lufs_time = now + Duration::from_millis(12 * (batch + 1));
+        for _ in 0..16 {
+            callback.begin_block();
+            callback.render(&mut actual).unwrap();
+            let (_, project) = callback.finish_analysis_block(lufs_time, true);
+            assert!(matches!(project, Some(CaptureOutcome::Queued { .. })));
+        }
+        let batch_deadline = Instant::now() + DELIVERY_BOUND;
+        while reader
+            .try_latest_project_at(lufs_time, selection)
+            .is_none_or(|p| p.captured_at < lufs_time)
+        {
+            assert!(
+                Instant::now() < batch_deadline,
+                "worker stalled draining LUFS batch"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    let with_lufs = reader
+        .try_latest_project_at(lufs_time, selection)
+        .expect("published LUFS frame");
+    let main_lufs = with_lufs
+        .main_insight
+        .short_term_lufs
+        .expect("main short-term LUFS must publish while monitoring reference");
+    let ref_lufs = with_lufs
+        .reference_lufs
+        .expect("reference short-term LUFS must publish when reference is active");
+    assert!(
+        ref_lufs > main_lufs + 10.0,
+        "loud reference ({ref_lufs} LUFS) must remain isolated from quieter project mix ({main_lufs} LUFS)"
+    );
+
+    // Pausing reference clears reference_frame and reference_lufs cleanly.
     control.reference_player.set_playing(false).unwrap();
-    let later = now + Duration::from_millis(50);
+    let later = lufs_time + Duration::from_millis(50);
     for _ in 0..8 {
         callback.begin_block();
         callback.render(&mut actual).unwrap();
@@ -314,12 +353,13 @@ fn reference_player_and_master_spectrum_capture_concurrently_without_callback_al
         if let Some(published) = reader.try_latest_project_at(later, selection)
             && published.captured_at == later
             && published.reference_frame.is_none()
+            && published.reference_lufs.is_none()
         {
             break;
         }
         assert!(
             Instant::now() < deadline_clear,
-            "timed out waiting for reference spectrum to clear after pause"
+            "timed out waiting for reference spectrum and LUFS to clear after pause"
         );
         std::thread::sleep(Duration::from_millis(2));
     }

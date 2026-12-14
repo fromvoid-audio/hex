@@ -228,6 +228,8 @@ pub struct PublishedProjectSpectrum {
     pub main_insight: Arc<MainInsight>,
     /// Shared immutable reference track spectrum frame when the reference player is active.
     pub reference_frame: Option<Arc<SpectrumFrame>>,
+    /// Live ITU-R BS.1770-4 short-term LUFS of the reference player when active.
+    pub reference_lufs: Option<f32>,
 }
 impl PublishedProjectSpectrum {
     /// Master first, followed by one independent layer per sorted selected ID.
