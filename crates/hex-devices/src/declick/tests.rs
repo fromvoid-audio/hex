@@ -67,3 +67,58 @@ fn rejects_malformed_and_unsupported_device_settings() {
         assert!(PreparedDeclick::prepare_owned(&state, 48_000, &[]).is_err());
     }
 }
+
+#[test]
+fn automates_sensitivity_from_bypassed_zero_to_active_repair() {
+    use hex_lattice::{NativeDeviceDefinition, NativeParameterAutomation};
+    use hex_lattice_contract::{ParameterAutomation, ParameterId, ParameterValue};
+    struct Const(ParameterId, f32);
+    impl NativeParameterAutomation for Const {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            std::slice::from_ref(&self.0)
+        }
+        fn value_at(&self, parameter: ParameterId, _offset: usize) -> Option<ParameterValue> {
+            (parameter == self.0).then_some(ParameterValue::Float(self.1))
+        }
+    }
+
+    let id = ParameterId::from_static(1);
+    let state = DEFINITION
+        .patch_parameter(
+            &DEFINITION.default_state().unwrap(),
+            id,
+            ParameterValue::Float(0.0),
+        )
+        .unwrap();
+    assert_eq!(
+        DEFINITION.supports_parameter_automation(&state, id),
+        Ok(true)
+    );
+    assert_eq!(
+        DEFINITION
+            .parameter_semantics_for_state(&state, id)
+            .unwrap()
+            .unwrap()
+            .automation,
+        ParameterAutomation::DeviceArrangementEnvelope
+    );
+
+    let prepared = PreparedDeclick::prepare_owned(&state, 48_000, &[id]).unwrap();
+    let delay = prepared.delay();
+    let mut damaged = vec![[0.0; 2]; 128 + delay];
+    damaged[34][0] = 0.95;
+
+    let mut off = damaged.clone();
+    prepared
+        .create_inline_runtime()
+        .process_block_with_automation(&mut off, None, &Const(id, 0.0), &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    assert!((off[34 + delay][0] - 0.95).abs() < 1e-6);
+
+    let mut active = damaged;
+    prepared
+        .create_inline_runtime()
+        .process_block_with_automation(&mut active, None, &Const(id, 80.0), &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    assert!(active[34 + delay][0].abs() < 1e-5);
+}

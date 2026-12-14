@@ -68,6 +68,14 @@ impl crate::inline_owned::InlineRuntimeState for FilterRuntime {
             base,
             controls,
             static_cache,
+            mode,
+            circuit,
+            oscillator,
+            is_sample_and_hold,
+            lfo_sync,
+            lfo_sync_beats,
+            lfo_spin_mode,
+            env_key_routing,
             target_frame,
             frame,
             ramp,
@@ -100,13 +108,21 @@ impl crate::inline_owned::InlineRuntimeState for FilterRuntime {
             silent_frames,
         } = source;
         let limit = max_tail_frames_u32(self.base.rate);
-        let copy_comb = matches!(ModeKind::from_mode(self.base.mode), ModeKind::Comb)
-            || matches!(ModeKind::from_mode(base.mode), ModeKind::Comb)
+        let copy_comb = matches!(ModeKind::from_mode(self.mode), ModeKind::Comb)
+            || matches!(ModeKind::from_mode(*mode), ModeKind::Comb)
             || self.silent_frames >= limit
             || *silent_frames >= limit;
         self.base = *base;
         self.controls = *controls;
         self.static_cache = *static_cache;
+        self.mode = *mode;
+        self.circuit = *circuit;
+        self.oscillator = *oscillator;
+        self.is_sample_and_hold = *is_sample_and_hold;
+        self.lfo_sync = *lfo_sync;
+        self.lfo_sync_beats = *lfo_sync_beats;
+        self.lfo_spin_mode = *lfo_spin_mode;
+        self.env_key_routing = *env_key_routing;
         self.target_frame = *target_frame;
         self.frame = *frame;
         self.ramp = *ramp;
@@ -147,6 +163,14 @@ impl crate::inline_owned::InlineRuntimeState for FilterRuntime {
             base: _,
             controls: _,
             static_cache: _,
+            mode: _,
+            circuit: _,
+            oscillator: _,
+            is_sample_and_hold: _,
+            lfo_sync: _,
+            lfo_sync_beats: _,
+            lfo_spin_mode: _,
+            env_key_routing: _,
             target_frame,
             frame,
             ramp,
@@ -188,7 +212,7 @@ impl crate::inline_owned::InlineRuntimeState for FilterRuntime {
         self.lane = *lane;
         let limit = max_tail_frames_u32(self.base.rate);
         let cleared = self.silent_frames >= limit || *silent_frames >= limit;
-        match ModeKind::from_mode(self.base.mode) {
+        match ModeKind::from_mode(self.mode) {
             ModeKind::Comb => {
                 self.comb_buf = *comb_buf;
                 self.comb_write = *comb_write;
@@ -236,6 +260,14 @@ impl FilterRuntime {
             base,
             controls: crate::parameter_binding::Controls::new(base.settings, base.admitted),
             static_cache,
+            mode: base.mode,
+            circuit: base.circuit,
+            oscillator: base.oscillator,
+            is_sample_and_hold: base.is_sample_and_hold,
+            lfo_sync: base.lfo_sync,
+            lfo_sync_beats: base.lfo_sync_beats,
+            lfo_spin_mode: base.lfo_spin_mode,
+            env_key_routing: base.env_key_routing,
             target_frame: base.frame,
             frame: base.frame,
             ramp: 0,
@@ -290,7 +322,12 @@ impl FilterRuntime {
     ) -> Result<(), DeviceContractError> {
         let rate = self.base.rate;
         let sample_rate = f64::from(rate);
-        if settings.0[CUTOFF] != previous.0[CUTOFF]
+        if settings.0[TYPE] != previous.0[TYPE] {
+            self.mode = settings.0[TYPE];
+        }
+        if settings.0[TYPE] != previous.0[TYPE]
+            || settings.0[SLOPE] != previous.0[SLOPE]
+            || settings.0[CUTOFF] != previous.0[CUTOFF]
             || settings.0[RESONANCE] != previous.0[RESONANCE]
             || settings.0[MORPH] != previous.0[MORPH]
             || settings.0[MIX] != previous.0[MIX]
@@ -305,15 +342,40 @@ impl FilterRuntime {
                 self.ramp = rate.div_ceil(200);
             }
         }
-        if settings.0[CUTOFF] != previous.0[CUTOFF]
+        if settings.0[TYPE] != previous.0[TYPE]
+            || settings.0[CUTOFF] != previous.0[CUTOFF]
             || settings.0[RESONANCE] != previous.0[RESONANCE]
             || settings.0[MORPH] != previous.0[MORPH]
         {
-            self.static_cache =
-                StaticModeCache::from_settings(&settings, sample_rate, self.base.mode);
+            self.static_cache = StaticModeCache::from_settings(&settings, sample_rate, self.mode);
+        }
+        if settings.0[CIRCUIT] != previous.0[CIRCUIT] {
+            self.circuit = settings.0[CIRCUIT];
         }
         if settings.0[DRIVE] != previous.0[DRIVE] {
             self.drive_lin = 10.0_f64.powf(settings.float(DRIVE) / 20.0);
+        }
+        if settings.0[LFO_SHAPE] != previous.0[LFO_SHAPE] {
+            let shape_choice = settings.0[LFO_SHAPE];
+            if shape_choice == 5 {
+                self.oscillator = None;
+                self.is_sample_and_hold = true;
+            } else {
+                self.oscillator = Some(Waveform::from_choice(shape_choice)?);
+                self.is_sample_and_hold = false;
+            }
+        }
+        if settings.0[LFO_SYNC] != previous.0[LFO_SYNC] {
+            self.lfo_sync = settings.0[LFO_SYNC] != 0;
+        }
+        if settings.0[LFO_SYNC_RATE] != previous.0[LFO_SYNC_RATE] {
+            self.lfo_sync_beats = sync_division_beats(settings.0[LFO_SYNC_RATE]);
+        }
+        if settings.0[LFO_STEREO_MODE] != previous.0[LFO_STEREO_MODE] {
+            self.lfo_spin_mode = settings.0[LFO_STEREO_MODE] != 0;
+        }
+        if settings.0[ENV_KEY_ROUTING] != previous.0[ENV_KEY_ROUTING] {
+            self.env_key_routing = settings.0[ENV_KEY_ROUTING];
         }
         self.phase_step = settings.float(LFO_RATE) / sample_rate;
         self.phase_offset = settings.float(LFO_PHASE) * (1.0 / 360.0);
@@ -344,7 +406,10 @@ impl FilterRuntime {
         let rate = self.base.rate;
         let sample_rate = f64::from(rate);
         match slot_idx {
-            CUTOFF | RESONANCE | MORPH | MIX => {
+            TYPE | SLOPE | CUTOFF | RESONANCE | MORPH | MIX => {
+                if slot_idx == TYPE {
+                    self.mode = settings.0[TYPE];
+                }
                 let immediate_frame = match slot_idx {
                     CUTOFF => (sr_frame_mask & 1) != 0,
                     RESONANCE => (sr_frame_mask & 2) != 0,
@@ -361,11 +426,26 @@ impl FilterRuntime {
                     self.target_frame = next_frame;
                     self.ramp = rate.div_ceil(200);
                 }
-                if slot_idx != MIX {
+                if !matches!(slot_idx, MIX | SLOPE) {
                     self.static_cache =
-                        StaticModeCache::from_settings(&settings, sample_rate, self.base.mode);
+                        StaticModeCache::from_settings(&settings, sample_rate, self.mode);
                 }
             }
+            CIRCUIT => self.circuit = settings.0[CIRCUIT],
+            LFO_SHAPE => {
+                let shape_choice = settings.0[LFO_SHAPE];
+                if shape_choice == 5 {
+                    self.oscillator = None;
+                    self.is_sample_and_hold = true;
+                } else {
+                    self.oscillator = Some(Waveform::from_choice(shape_choice)?);
+                    self.is_sample_and_hold = false;
+                }
+            }
+            LFO_SYNC => self.lfo_sync = settings.0[LFO_SYNC] != 0,
+            LFO_SYNC_RATE => self.lfo_sync_beats = sync_division_beats(settings.0[LFO_SYNC_RATE]),
+            LFO_STEREO_MODE => self.lfo_spin_mode = settings.0[LFO_STEREO_MODE] != 0,
+            ENV_KEY_ROUTING => self.env_key_routing = settings.0[ENV_KEY_ROUTING],
             DRIVE => self.drive_lin = 10.0_f64.powf(settings.float(DRIVE) / 20.0),
             LFO_RATE => self.phase_step = settings.float(LFO_RATE) / sample_rate,
             LFO_PHASE => self.phase_offset = settings.float(LFO_PHASE) * (1.0 / 360.0),

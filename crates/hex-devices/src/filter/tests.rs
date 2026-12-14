@@ -129,7 +129,7 @@ fn codec_round_trips_and_refuses_unvalidated_values_and_formats() {
 }
 
 #[test]
-fn continuous_parameters_declare_automation_and_sample_rate_modulation_and_choices_refuse() {
+fn all_parameters_declare_automation_and_continuous_declare_sample_rate_modulation() {
     let state = DEFINITION.default_state().unwrap();
     let continuous = [
         parameter::CUTOFF,
@@ -163,15 +163,36 @@ fn continuous_parameters_declare_automation_and_sample_rate_modulation_and_choic
         assert!(prepared.parameter_automation_descriptor(id).is_some());
     }
 
-    for discrete in [parameter::TYPE, parameter::SLOPE, parameter::LFO_SHAPE] {
+    for discrete in [
+        parameter::TYPE,
+        parameter::SLOPE,
+        parameter::LFO_SHAPE,
+        parameter::CIRCUIT,
+        parameter::LFO_SYNC,
+        parameter::LFO_SYNC_RATE,
+        parameter::LFO_STEREO_MODE,
+        parameter::ENV_KEY_ROUTING,
+    ] {
         assert_eq!(
             DEFINITION.supports_parameter_automation(&state, discrete),
-            Ok(false)
+            Ok(true)
         );
+        let semantics = DEFINITION
+            .parameter_semantics_for_state(&state, discrete)
+            .unwrap()
+            .expect("discrete choice semantics declared");
         assert_eq!(
-            FilterDefinition::prepare_owned(&state, 48_000, &[discrete]).err(),
-            Some(DeviceContractError::UnsupportedProcessingClass)
+            semantics.automation,
+            ParameterAutomation::DeviceArrangementEnvelope
         );
+        assert_eq!(semantics.modulation, ParameterModulation::Unsupported);
+        let prepared = FilterDefinition::prepare_owned(&state, 48_000, &[discrete]).unwrap();
+        assert!(prepared.supports_parameter_automation(discrete));
+        assert_eq!(
+            prepared.parameter_modulation_semantics(discrete),
+            Some(semantics)
+        );
+        assert!(prepared.parameter_automation_descriptor(discrete).is_some());
     }
 
     let unknown = ParameterId::from_static(99);
@@ -182,6 +203,119 @@ fn continuous_parameters_declare_automation_and_sample_rate_modulation_and_choic
     assert_eq!(
         FilterDefinition::prepare_owned(&state, 48_000, &[unknown]).err(),
         Some(DeviceContractError::UnknownParameter)
+    );
+}
+
+#[test]
+fn automated_discrete_choices_update_filter_topology_lfo_and_routing_cleanly() {
+    struct StepChoice {
+        ids: Vec<ParameterId>,
+        values: Vec<(ParameterId, ParameterValue)>,
+    }
+    impl NativeParameterAutomation for StepChoice {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.ids
+        }
+        fn value_at(
+            &self,
+            parameter: ParameterId,
+            _sample_offset: usize,
+        ) -> Option<ParameterValue> {
+            self.values
+                .iter()
+                .find(|(id, _)| *id == parameter)
+                .map(|(_, value)| *value)
+        }
+    }
+
+    let mut state = DEFINITION.default_state().unwrap();
+    state = patch(&state, CUTOFF, ParameterValue::Float(1200.0));
+    state = patch(&state, RESONANCE, ParameterValue::Float(35.0));
+    state = patch(&state, LFO_AMOUNT, ParameterValue::Float(1.5));
+    state = patch(&state, ENV_AMOUNT, ParameterValue::Float(1.5));
+    state = patch(&state, DRIVE, ParameterValue::Float(12.0));
+
+    let discrete_ids = [
+        parameter::TYPE,
+        parameter::SLOPE,
+        parameter::LFO_SHAPE,
+        parameter::CIRCUIT,
+        parameter::LFO_SYNC,
+        parameter::LFO_SYNC_RATE,
+        parameter::LFO_STEREO_MODE,
+        parameter::ENV_KEY_ROUTING,
+    ];
+    use crate::inline_owned::InlinePreparedProcessor;
+    use hex_lattice::{NativeProcessorRuntime, StereoFrame};
+    let prepared = FilterDefinition::prepare_owned(&state, 48_000, &discrete_ids).unwrap();
+    let mut runtime = prepared.create_inline_runtime();
+
+    let signal: Vec<StereoFrame> = (0..128)
+        .map(|i| {
+            let phase = i as f32 * 0.25;
+            [phase.sin() * 0.5, (phase * 0.5).cos() * 0.25]
+        })
+        .collect();
+
+    // Baseline low-pass 12 dB.
+    let mut lp_out = signal.clone();
+    runtime
+        .process_block_with_automation(
+            &mut lp_out,
+            None,
+            &StepChoice {
+                ids: discrete_ids.to_vec(),
+                values: vec![
+                    (parameter::TYPE, ParameterValue::Choice(0)),
+                    (parameter::SLOPE, ParameterValue::Choice(0)),
+                    (parameter::LFO_SHAPE, ParameterValue::Choice(0)),
+                    (parameter::CIRCUIT, ParameterValue::Choice(0)),
+                    (parameter::LFO_SYNC, ParameterValue::Choice(0)),
+                    (parameter::LFO_SYNC_RATE, ParameterValue::Choice(2)),
+                    (parameter::LFO_STEREO_MODE, ParameterValue::Choice(0)),
+                    (parameter::ENV_KEY_ROUTING, ParameterValue::Choice(0)),
+                ],
+            },
+            &EMPTY_DEVICE_RESOURCES,
+        )
+        .unwrap();
+
+    // Switch across all 8 discrete choices (HP / Comb / Vowel / Resample, 24 dB, S&H, drive circuit, sync, spin, left key).
+    let mut switched_outputs = Vec::new();
+    for (mode, shape, circuit, routing) in [(1, 5, 2, 1), (7, 2, 3, 2), (8, 4, 4, 3), (9, 1, 1, 4)]
+    {
+        let mut block = signal.clone();
+        runtime
+            .process_block_with_automation(
+                &mut block,
+                None,
+                &StepChoice {
+                    ids: discrete_ids.to_vec(),
+                    values: vec![
+                        (parameter::TYPE, ParameterValue::Choice(mode)),
+                        (parameter::SLOPE, ParameterValue::Choice(1)),
+                        (parameter::LFO_SHAPE, ParameterValue::Choice(shape)),
+                        (parameter::CIRCUIT, ParameterValue::Choice(circuit)),
+                        (parameter::LFO_SYNC, ParameterValue::Choice(1)),
+                        (parameter::LFO_SYNC_RATE, ParameterValue::Choice(4)),
+                        (parameter::LFO_STEREO_MODE, ParameterValue::Choice(1)),
+                        (parameter::ENV_KEY_ROUTING, ParameterValue::Choice(routing)),
+                    ],
+                },
+                &EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        assert!(
+            block
+                .iter()
+                .all(|frame| frame[0].is_finite() && frame[1].is_finite()),
+            "mode {mode} produced non-finite output"
+        );
+        switched_outputs.push(block);
+    }
+    assert_ne!(
+        switched_outputs[0], lp_out,
+        "automated discrete choice change must audibly change filter output"
     );
 }
 

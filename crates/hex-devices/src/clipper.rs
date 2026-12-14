@@ -6,14 +6,19 @@
 
 use crate::{
     inline_owned::InlinePreparedProcessor,
-    scalar_effect::{PrepareScalars, ScalarEffectDefinition, float_parameter},
+    scalar_effect::{
+        PrepareScalars, ScalarEffectDefinition, float_parameter, parameter_index,
+        resolve_automated_slots, sample_automated_scalars, scalar_semantics,
+    },
 };
 use hex_dsp::{Halfband2x, Halfband2xKernel, OnePoleSmoother, one_pole_coefficient};
 use hex_lattice::{
-    DeviceResources, NativeProcessorRuntime, OutputTail, PreparedNativeProcessor, StereoFrame,
+    DeviceResources, NativeInstrumentClock, NativeParameterAutomation, NativeProcessorRuntime,
+    OutputTail, PreparedNativeProcessor, StereoFrame,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceState, ParameterDescriptor, ParameterId,
+    ParameterSemantics,
 };
 use std::any::Any;
 
@@ -29,6 +34,8 @@ const LATENCY: u32 = ((TAPS - 1) / 2) as u32;
 #[derive(Clone, Copy)]
 pub struct PreparedClipper {
     rate: u32,
+    authored: [f32; 2],
+    admitted: [bool; 2],
     kernel: &'static Halfband2xKernel<TAPS, HISTORY>,
     drive: OnePoleSmoother,
     ceiling: OnePoleSmoother,
@@ -42,7 +49,11 @@ impl PrepareScalars<2> for PreparedClipper {
         float_parameter(2, "ceiling", -24.0, 0.0, 0.0, "db"),
     ];
 
-    fn prepare([drive, ceiling]: [f32; 2], rate: u32) -> Result<Self, DeviceContractError> {
+    fn prepare_with_automation(
+        [drive, ceiling]: [f32; 2],
+        rate: u32,
+        admitted: [bool; 2],
+    ) -> Result<Self, DeviceContractError> {
         let smoothing = one_pole_coefficient(rate, 0.005)
             .map_err(|_| DeviceContractError::InvalidParameterValue)?;
         let smoother = |db| {
@@ -52,6 +63,8 @@ impl PrepareScalars<2> for PreparedClipper {
         };
         Ok(Self {
             rate,
+            authored: [drive, ceiling],
+            admitted,
             kernel: Halfband2xKernel::shared_blackman(),
             drive: smoother(drive)?,
             ceiling: smoother(ceiling)?,
@@ -71,6 +84,18 @@ impl PreparedClipper {
 }
 
 impl PreparedNativeProcessor for PreparedClipper {
+    fn supports_parameter_automation(&self, id: ParameterId) -> bool {
+        parameter_index(Self::PARAMETERS, id).is_some_and(|index| self.admitted[index])
+    }
+    fn parameter_automation_descriptor(&self, id: ParameterId) -> Option<ParameterDescriptor> {
+        parameter_index(Self::PARAMETERS, id)
+            .filter(|&index| self.admitted[index])
+            .map(|index| Self::PARAMETERS[index])
+    }
+    fn parameter_modulation_semantics(&self, id: ParameterId) -> Option<ParameterSemantics> {
+        self.supports_parameter_automation(id)
+            .then_some(scalar_semantics(Self::SMOOTHING))
+    }
     fn runtime_version(&self) -> u32 {
         1
     }
@@ -131,9 +156,65 @@ impl ClipperRuntime {
         }
         output
     }
+    fn apply_scalars(&mut self, [drive, ceiling]: [f32; 2]) {
+        self.drive
+            .set_target(10.0_f64.powf(f64::from(drive) / 20.0));
+        self.ceiling
+            .set_target(10.0_f64.powf(f64::from(ceiling) / 20.0));
+    }
+
+    fn process_automated(
+        &mut self,
+        frames: &mut [StereoFrame],
+        values: &dyn NativeParameterAutomation,
+        bypassed: bool,
+    ) -> Result<(), DeviceContractError> {
+        let (slots, len) =
+            resolve_automated_slots(PreparedClipper::PARAMETERS, &self.config.admitted, values)?;
+        let active_slots = &slots[..len];
+        for (offset, frame) in frames.iter_mut().enumerate() {
+            let effective = sample_automated_scalars(
+                PreparedClipper::PARAMETERS,
+                self.config.authored,
+                active_slots,
+                values,
+                offset,
+            )?;
+            self.apply_scalars(effective);
+            let processed = self.tick(*frame);
+            if !bypassed {
+                *frame = processed;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl NativeProcessorRuntime for ClipperRuntime {
+    fn supports_parameter_automation(&self, id: ParameterId) -> bool {
+        self.config.supports_parameter_automation(id)
+    }
+
+    fn process_block_with_automation(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn NativeInstrumentClock>,
+        values: &dyn NativeParameterAutomation,
+        _resources: &dyn DeviceResources,
+    ) -> Result<(), DeviceContractError> {
+        self.process_automated(frames, values, false)
+    }
+
+    fn process_bypassed_block_with_automation(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn NativeInstrumentClock>,
+        values: &dyn NativeParameterAutomation,
+        _resources: &dyn DeviceResources,
+    ) -> Result<(), DeviceContractError> {
+        self.process_automated(frames, values, true)
+    }
+
     fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn DeviceResources) {
         for frame in frames {
             *frame = self.tick(*frame);
@@ -223,5 +304,83 @@ mod tests {
             assert!((output[64][0] - expected).abs() < 1e-5);
             assert_eq!(output[64][0], -output[64][1]);
         }
+    }
+
+    #[test]
+    fn automates_drive_and_ceiling_smoothly_and_rejects_unadmitted_ids() {
+        use hex_lattice::NativeDeviceDefinition;
+        use hex_lattice_contract::{NativeDeviceMetadata, ParameterAutomation, ParameterValue};
+        struct Fixed {
+            ids: Vec<ParameterId>,
+            drive: f32,
+            ceiling: f32,
+        }
+        impl NativeParameterAutomation for Fixed {
+            fn parameter_ids(&self) -> &[ParameterId] {
+                &self.ids
+            }
+            fn value_at(&self, parameter: ParameterId, _offset: usize) -> Option<ParameterValue> {
+                match parameter.value() {
+                    1 => Some(ParameterValue::Float(self.drive)),
+                    2 => Some(ParameterValue::Float(self.ceiling)),
+                    _ => None,
+                }
+            }
+        }
+
+        let state = DEFINITION.default_state().unwrap();
+        let ids = [ParameterId::from_static(1), ParameterId::from_static(2)];
+        for id in ids {
+            assert_eq!(
+                DEFINITION.supports_parameter_automation(&state, id),
+                Ok(true)
+            );
+            let semantics = DEFINITION
+                .parameter_semantics_for_state(&state, id)
+                .unwrap()
+                .expect("clipper semantics");
+            assert_eq!(
+                semantics.automation,
+                ParameterAutomation::DeviceArrangementEnvelope
+            );
+        }
+
+        let prepared = PreparedClipper::prepare_owned(&state, 48_000, &ids).unwrap();
+        let mut runtime = prepared.create_inline_runtime();
+        let mut output = [[0.5, -0.5]; 2048];
+        runtime
+            .process_block_with_automation(
+                &mut output,
+                None,
+                &Fixed {
+                    ids: ids.to_vec(),
+                    drive: 12.0,
+                    ceiling: -6.0,
+                },
+                &EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        let ceiling = 10.0_f64.powf(-6.0 / 20.0) as f32;
+        assert!(output[120][0] > ceiling && output[120][0] < 1.0);
+        assert!((output[2000][0] - ceiling).abs() < 1e-3);
+        assert!(output.iter().flatten().all(|s| s.is_finite()));
+
+        // Reject unadmitted parameter ID on a runtime prepared with only drive.
+        let drive_only = PreparedClipper::prepare_owned(&state, 48_000, &[ids[0]]).unwrap();
+        let mut drive_runtime = drive_only.create_inline_runtime();
+        let mut scratch = [[0.25; 2]; 16];
+        assert_eq!(
+            drive_runtime.process_block_with_automation(
+                &mut scratch,
+                None,
+                &Fixed {
+                    ids: ids.to_vec(),
+                    drive: 6.0,
+                    ceiling: -3.0,
+                },
+                &EMPTY_DEVICE_RESOURCES,
+            ),
+            Err(DeviceContractError::UnknownParameter)
+        );
     }
 }

@@ -1,15 +1,16 @@
 //! Strict version-1 state and control-side preparation for native effects
 //! whose parameters are entirely bounded floating-point values.
 
-use crate::inline_owned::owned_factory;
+use crate::inline_owned::{owned_factory, prepared_owned_runtime};
 use hex_lattice::{
-    DevicePreparationContext, NativeDeviceDefinition, PreparedNativeProcessor,
-    PreparedOwnedProcessorRuntime, PreparedProcessorFactory, StereoMatrix,
+    DevicePreparationContext, NativeDeviceDefinition, NativeParameterAutomation,
+    PreparedNativeProcessor, PreparedOwnedProcessorRuntime, PreparedProcessorFactory,
+    PreparedRuntimeDevice, ProcessorInstanceIdentity, StereoMatrix,
 };
 use hex_lattice_contract::{
     DeviceContractError as Error, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
     ParameterDescriptor, ParameterId, ParameterKind, ParameterLabel, ParameterPresentation,
-    ParameterValue,
+    ParameterSemantics, ParameterSmoothing, ParameterValue,
 };
 use std::marker::PhantomData;
 
@@ -40,8 +41,79 @@ pub trait PrepareScalars<const N: usize>:
     const TYPE_ID: DeviceTypeId;
     const NAME: &'static str;
     const PARAMETERS: &'static [ParameterDescriptor; N];
+    const SMOOTHING: ParameterSmoothing = ParameterSmoothing::DeviceManaged;
 
-    fn prepare(values: [f32; N], rate: u32) -> Result<Self, Error>;
+    fn prepare_with_automation(
+        values: [f32; N],
+        rate: u32,
+        admitted: [bool; N],
+    ) -> Result<Self, Error>;
+
+    fn prepare(values: [f32; N], rate: u32) -> Result<Self, Error> {
+        Self::prepare_with_automation(values, rate, [false; N])
+    }
+}
+
+pub(crate) const fn scalar_semantics(smoothing: ParameterSmoothing) -> ParameterSemantics {
+    ParameterSemantics {
+        smoothing,
+        ..crate::parameter_binding::SCALAR_ENVELOPE
+    }
+}
+
+pub(crate) fn parameter_index<const N: usize>(
+    descriptors: &[ParameterDescriptor; N],
+    id: ParameterId,
+) -> Option<usize> {
+    descriptors
+        .iter()
+        .position(|descriptor| descriptor.id == id)
+}
+
+/// Resolve and validate `values.parameter_ids()` against `descriptors` and
+/// `admitted`. Rejects unsorted, duplicate, unknown, or unadmitted IDs without
+/// allocating.
+pub(crate) fn resolve_automated_slots<const N: usize>(
+    descriptors: &[ParameterDescriptor; N],
+    admitted: &[bool; N],
+    values: &dyn NativeParameterAutomation,
+) -> Result<([usize; N], usize), Error> {
+    let ids = values.parameter_ids();
+    if ids.len() > N || ids.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(Error::UnknownParameter);
+    }
+    let mut slots = [0usize; N];
+    for (slot, &id) in slots.iter_mut().zip(ids) {
+        let index = parameter_index(descriptors, id).ok_or(Error::UnknownParameter)?;
+        if !admitted[index] {
+            return Err(Error::UnknownParameter);
+        }
+        *slot = index;
+    }
+    Ok((slots, ids.len()))
+}
+
+/// Sample and validate one frame's effective scalar parameters starting from `base`.
+#[inline]
+pub(crate) fn sample_automated_scalars<const N: usize>(
+    descriptors: &[ParameterDescriptor; N],
+    base: [f32; N],
+    slots: &[usize],
+    values: &dyn NativeParameterAutomation,
+    offset: usize,
+) -> Result<[f32; N], Error> {
+    let mut effective = base;
+    for &index in slots {
+        let descriptor = descriptors[index];
+        if let Some(value) = values.value_at(descriptor.id, offset) {
+            descriptor.validate(value)?;
+            let ParameterValue::Float(scalar) = value else {
+                return Err(Error::InvalidParameterValue);
+            };
+            effective[index] = scalar;
+        }
+    }
+    Ok(effective)
 }
 
 /// A registered native effect with a fixed-width state payload.
@@ -98,13 +170,17 @@ impl<P: PrepareScalars<N>, const N: usize> ScalarEffectDefinition<P, N> {
         automated: &[ParameterId],
     ) -> Result<P, Error> {
         state.require_asset_free_processing()?;
-        if !automated.is_empty() {
-            return Err(Error::UnsupportedProcessingClass);
+        if automated.windows(2).any(|pair| pair[0] >= pair[1]) {
+            return Err(Error::InvalidParameterValue);
         }
         if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
             return Err(Error::InvalidParameterValue);
         }
-        P::prepare(Self::decode(state)?, rate)
+        let mut admitted = [false; N];
+        for &id in automated {
+            admitted[Self::index(id)?] = true;
+        }
+        P::prepare_with_automation(Self::decode(state)?, rate, admitted)
     }
 }
 
@@ -139,6 +215,16 @@ impl<P: PrepareScalars<N>, const N: usize> NativeDeviceMetadata for ScalarEffect
     ) -> Result<Option<&'static [ParameterDescriptor]>, Error> {
         Self::decode(state)?;
         Ok(Some(P::PARAMETERS))
+    }
+
+    fn parameter_semantics_for_state(
+        &self,
+        state: &NativeDeviceState,
+        id: ParameterId,
+    ) -> Result<Option<ParameterSemantics>, Error> {
+        Self::decode(state)?;
+        Self::index(id)?;
+        Ok(Some(scalar_semantics(P::SMOOTHING)))
     }
 
     fn default_state(&self) -> Result<NativeDeviceState, Error> {
@@ -184,6 +270,29 @@ impl<P: PrepareScalars<N>, const N: usize> NativeDeviceMetadata for ScalarEffect
 }
 
 impl<P: PrepareScalars<N>, const N: usize> NativeDeviceDefinition for ScalarEffectDefinition<P, N> {
+    fn supports_parameter_automation(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<bool, Error> {
+        Self::decode(state)?;
+        Ok(Self::index(parameter).is_ok())
+    }
+
+    fn prepare_automated_runtime_instance(
+        &self,
+        _identity: ProcessorInstanceIdentity,
+        state: &NativeDeviceState,
+        context: &DevicePreparationContext<'_>,
+        parameters: &[ParameterId],
+    ) -> Result<PreparedRuntimeDevice, Error> {
+        Ok(prepared_owned_runtime(Self::prepare_owned(
+            state,
+            context.sample_rate,
+            parameters,
+        )?))
+    }
+
     fn prepare_matrix(&self, _: &NativeDeviceState) -> Result<StereoMatrix, Error> {
         Err(Error::UnsupportedProcessingClass)
     }

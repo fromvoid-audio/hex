@@ -7,9 +7,8 @@ use super::{
     MORPH, RESONANCE, SLOPE, Settings, TYPE,
 };
 use hex_lattice_contract::{
-    ParameterAutomation, ParameterDescriptor, ParameterId, ParameterKind, ParameterModulation,
-    ParameterNormalization, ParameterPresentation, ParameterSemantics, ParameterSmoothing,
-    ParameterValue,
+    ParameterDescriptor, ParameterId, ParameterKind, ParameterModulation, ParameterNormalization,
+    ParameterPresentation, ParameterSemantics, ParameterSmoothing, ParameterValue,
 };
 
 const fn choice(
@@ -100,12 +99,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; COUNT] = [
     value(LFO_OFFSET, "lfo offset", "°", 0.0, 360.0, 0.0, Linear),
 ];
 
-const STATIC_CHOICE: ParameterSemantics = ParameterSemantics {
-    automation: ParameterAutomation::Unsupported,
-    modulation: ParameterModulation::Unsupported,
-    smoothing: ParameterSmoothing::None,
-    ..crate::parameter_binding::CHOICE_ENVELOPE
-};
+const AUTOMATED_CHOICE: ParameterSemantics = crate::parameter_binding::CHOICE_ENVELOPE;
 
 /// Continuous parameters smoothed by the device:
 /// - `CUTOFF`, `RESONANCE`, `MORPH`, `MIX`: 5 ms SVF coefficient ramp on
@@ -138,7 +132,7 @@ const MODULATED_DIRECT_LOG: ParameterSemantics = ParameterSemantics {
 pub(super) const BINDINGS: [crate::parameter_binding::Binding<Settings>; COUNT] = [
     crate::parameter_binding::Binding::choice(
         DESCRIPTORS[TYPE],
-        STATIC_CHOICE,
+        AUTOMATED_CHOICE,
         |s| s.0[TYPE],
         |s, v| {
             s.0[TYPE] = v;
@@ -147,7 +141,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<Settings>; COUNT] 
     ),
     crate::parameter_binding::Binding::choice(
         DESCRIPTORS[SLOPE],
-        STATIC_CHOICE,
+        AUTOMATED_CHOICE,
         |s| s.0[SLOPE],
         |s, v| {
             s.0[SLOPE] = v;
@@ -192,7 +186,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<Settings>; COUNT] 
     ),
     crate::parameter_binding::Binding::choice(
         DESCRIPTORS[LFO_SHAPE],
-        STATIC_CHOICE,
+        AUTOMATED_CHOICE,
         |s| s.0[LFO_SHAPE],
         |s, v| {
             s.0[LFO_SHAPE] = v;
@@ -225,7 +219,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<Settings>; COUNT] 
     ),
     crate::parameter_binding::Binding::choice(
         DESCRIPTORS[CIRCUIT],
-        STATIC_CHOICE,
+        AUTOMATED_CHOICE,
         |s| s.0[CIRCUIT],
         |s, v| {
             s.0[CIRCUIT] = v;
@@ -240,7 +234,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<Settings>; COUNT] 
     ),
     crate::parameter_binding::Binding::choice(
         DESCRIPTORS[LFO_SYNC],
-        STATIC_CHOICE,
+        AUTOMATED_CHOICE,
         |s| s.0[LFO_SYNC],
         |s, v| {
             s.0[LFO_SYNC] = v;
@@ -249,7 +243,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<Settings>; COUNT] 
     ),
     crate::parameter_binding::Binding::choice(
         DESCRIPTORS[LFO_SYNC_RATE],
-        STATIC_CHOICE,
+        AUTOMATED_CHOICE,
         |s| s.0[LFO_SYNC_RATE],
         |s, v| {
             s.0[LFO_SYNC_RATE] = v;
@@ -258,7 +252,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<Settings>; COUNT] 
     ),
     crate::parameter_binding::Binding::choice(
         DESCRIPTORS[LFO_STEREO_MODE],
-        STATIC_CHOICE,
+        AUTOMATED_CHOICE,
         |s| s.0[LFO_STEREO_MODE],
         |s, v| {
             s.0[LFO_STEREO_MODE] = v;
@@ -279,7 +273,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<Settings>; COUNT] 
     ),
     crate::parameter_binding::Binding::choice(
         DESCRIPTORS[ENV_KEY_ROUTING],
-        STATIC_CHOICE,
+        AUTOMATED_CHOICE,
         |s| s.0[ENV_KEY_ROUTING],
         |s, v| {
             s.0[ENV_KEY_ROUTING] = v;

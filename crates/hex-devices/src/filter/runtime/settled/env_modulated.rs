@@ -9,7 +9,7 @@ impl FilterRuntime {
         step_l: f64,
         bypassed: bool,
     ) -> bool {
-        let mode = ModeKind::from_mode(self.base.mode);
+        let mode = ModeKind::from_mode(self.mode);
         if !matches!(mode, ModeKind::Svf | ModeKind::NotchLp | ModeKind::Vowel) {
             return false;
         }
@@ -19,11 +19,11 @@ impl FilterRuntime {
         let rate = self.base.rate;
         let mix_norm = self.frame.wet();
         let dry_mix = 1.0 - mix_norm;
-        let circuit = self.base.circuit;
+        let circuit = self.circuit;
         let drive_lin = self.drive_lin;
         let identity_drive = circuit == 0 && (drive_lin - 1.0).abs() < 1e-6;
         let env_coeffs = EnvelopeCoeffs {
-            key_routing: self.base.env_key_routing,
+            key_routing: self.env_key_routing,
             hold_frames: self.env_hold_frames,
             attack_coeff: self.env_attack_coeff,
             release_coeff: self.env_release_coeff,
