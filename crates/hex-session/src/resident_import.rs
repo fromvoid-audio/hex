@@ -11,6 +11,7 @@ pub(crate) const RESIDENT_ONLY_LIMIT: &str = "resident audio import is limited t
     adpcm wav to pcm or float wav for streaming";
 /// Resident decode shared by ordinary/batch imports and non-streamable previews.
 /// Sampler and project recovery retain their own admission policies.
+#[cfg(test)]
 pub(crate) fn decode_resident_import(
     path: impl AsRef<std::path::Path>,
 ) -> Result<hex_media::DecodedAudio, hex_media::ImportError> {

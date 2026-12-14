@@ -28,6 +28,19 @@ impl DeviceResources for PadDeviceResources<'_> {
         view.slot = child_slot;
         Some(view)
     }
+
+    fn is_verified_finite(&self, index: usize) -> bool {
+        let Some(&(outer_slot, _)) = self.mappings.get(index) else {
+            return false;
+        };
+        let parent_len = self
+            .parent
+            .len()
+            .min(hex_lattice_contract::MAX_DEVICE_ASSET_REFERENCES);
+        (0..parent_len)
+            .find(|&i| self.parent.get(i).is_some_and(|v| v.slot == outer_slot))
+            .is_some_and(|i| self.parent.is_verified_finite(i))
+    }
 }
 
 /// Native instrument definition for a bounded Drum Rack backed by an existing

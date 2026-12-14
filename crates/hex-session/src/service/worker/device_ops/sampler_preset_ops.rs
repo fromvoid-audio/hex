@@ -59,79 +59,89 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 if cancel.load(Ordering::Acquire) {
                     return Err(SessionError::Invalid("sampler load cancelled"));
                 }
-                let decoded =
-                    decode_wav_file(path, Limits::new(IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT))?;
-                if cancel.load(Ordering::Acquire) {
-                    return Err(SessionError::Invalid("sampler load cancelled"));
-                }
                 let current = ctx.worker.media.compiled.as_ref().map(|(_, p)| {
                     hex_engine::native_device_resources::ControlSamplerSelection {
                         sources: ctx.worker.media.current_sources.as_ref(),
                         prepared: Some(p),
                     }
                 });
-                let frames = decoded.audio().frames().len();
-                let destination = match target {
-                    SamplerLoadTarget::Slices { clip } => {
-                        super::slice::destination(&ctx.worker.doc.session, clip, &decoded, &cancel)?
+                let (decoded, destination) = if let SamplerLoadTarget::Slices { clip } = target {
+                    super::slice::prepare_resident_slice(&ctx.worker.doc.session, clip, &cancel)?
+                } else {
+                    let decoded = hex_media::decode_wav_file_cancellable(
+                        path,
+                        Limits::new(IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT),
+                        &cancel,
+                    )?;
+                    if cancel.load(Ordering::Acquire) {
+                        return Err(SessionError::Invalid("sampler load cancelled"));
                     }
-                    SamplerLoadTarget::Track {
-                        slot:
-                            SamplerLoadSlot::DrumPad {
-                                device,
-                                expected_state,
-                                pad,
-                            },
-                        ..
-                    } => {
-                        let expected_asset =
-                            ctx.worker.doc.session.project().peek_next_asset_id()?;
-                        let next_state = hex_engine::drum_rack_drop::build_pad_sampler_state(
-                            &expected_state,
-                            pad,
-                            expected_asset,
-                            frames as u64,
-                            decoded.path().file_stem().and_then(|n| n.to_str()),
-                        )?;
-                        crate::native_assets::NativeAssetDestination::DeviceStateUpdate {
-                            device,
-                            expected_state: *expected_state,
-                            expected_asset,
-                            next_state,
-                        }
-                    }
-                    SamplerLoadTarget::Track {
-                        track,
-                        slot: SamplerLoadSlot::New(placement),
-                    } => new_sampler_load_destination(
-                        frames,
-                        hex_project::InstrumentLoadDestination::Track { track, placement },
-                    )?,
-                    SamplerLoadTarget::NewTrack { before_track } => new_sampler_load_destination(
-                        frames,
-                        hex_project::InstrumentLoadDestination::NewTrack { before_track },
-                    )?,
-                    SamplerLoadTarget::Track {
-                        track,
-                        slot:
-                            SamplerLoadSlot::Existing {
-                                device,
-                                expected_state,
-                            },
-                    } => {
-                        let (state, source_slot) =
-                            hex_engine::sampler_replacement_template_on_control(
+                    let frames = decoded.audio().frames().len();
+                    let destination = match target {
+                        SamplerLoadTarget::Track {
+                            slot:
+                                SamplerLoadSlot::DrumPad {
+                                    device,
+                                    expected_state,
+                                    pad,
+                                },
+                            ..
+                        } => {
+                            let expected_asset =
+                                ctx.worker.doc.session.project().peek_next_asset_id()?;
+                            let next_state = hex_engine::drum_rack_drop::build_pad_sampler_state(
                                 &expected_state,
-                                frames,
+                                pad,
+                                expected_asset,
+                                frames as u64,
+                                decoded.path().file_stem().and_then(|n| n.to_str()),
                             )?;
-                        crate::native_assets::NativeAssetDestination::ExistingInstrument {
-                            owner: hex_project::InstrumentAssetOwner::Track(track),
-                            device,
-                            expected_state,
-                            state,
-                            source_slot,
+                            crate::native_assets::NativeAssetDestination::DeviceStateUpdate {
+                                device,
+                                expected_state: *expected_state,
+                                expected_asset,
+                                next_state,
+                            }
                         }
-                    }
+                        SamplerLoadTarget::Track {
+                            track,
+                            slot: SamplerLoadSlot::New(placement),
+                        } => new_sampler_load_destination(
+                            frames,
+                            hex_project::InstrumentLoadDestination::Track { track, placement },
+                        )?,
+                        SamplerLoadTarget::NewTrack { before_track } => {
+                            new_sampler_load_destination(
+                                frames,
+                                hex_project::InstrumentLoadDestination::NewTrack { before_track },
+                            )?
+                        }
+                        SamplerLoadTarget::Track {
+                            track,
+                            slot:
+                                SamplerLoadSlot::Existing {
+                                    device,
+                                    expected_state,
+                                },
+                        } => {
+                            let (state, source_slot) =
+                                hex_engine::sampler_replacement_template_on_control(
+                                    &expected_state,
+                                    frames,
+                                )?;
+                            crate::native_assets::NativeAssetDestination::ExistingInstrument {
+                                owner: hex_project::InstrumentAssetOwner::Track(track),
+                                device,
+                                expected_state,
+                                state,
+                                source_slot,
+                            }
+                        }
+                        SamplerLoadTarget::Slices { .. } => {
+                            return Err(SessionError::Invalid("unexpected slice target"));
+                        }
+                    };
+                    (decoded, destination)
                 };
                 if let Some(sink) = ctx.worker.io.events.resident_audio() {
                     let (created, snapshot) = ctx.worker.doc.session.import_resident_sampler(
@@ -310,8 +320,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 if cancel.load(Ordering::Acquire) {
                     return Err(SessionError::Invalid("native source import canceled"));
                 }
-                let decoded =
-                    decode_wav_file(path, Limits::new(IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT))?;
+                let decoded = hex_media::decode_wav_file_cancellable(
+                    path,
+                    Limits::new(IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT),
+                    &cancel,
+                )?;
                 let sink = ctx
                     .worker
                     .io
@@ -373,7 +386,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     ctx.worker.media.resident_seek.as_ref(),
                     ctx.worker.media.resident_preview.as_ref(),
                 );
-                decode_resident_import(path)
+                decode_resident_import_cancellable(path, &cancel)
                     .map_err(|reason| reason.to_string())
                     .and_then(|decoded| {
                         ctx.worker

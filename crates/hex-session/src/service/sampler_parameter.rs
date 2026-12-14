@@ -271,7 +271,11 @@ impl SamplerEdit {
                         "sampler source replacement cancelled",
                     ));
                 }
-                let decoded = decode_wav_file(&edit.path, Limits::new(IMPORT_FILE_LIMIT, maximum))?;
+                let decoded = hex_media::decode_wav_file_cancellable(
+                    &edit.path,
+                    Limits::new(IMPORT_FILE_LIMIT, maximum),
+                    &edit.cancel,
+                )?;
                 admission.inspect_appended_original(session, Some(decoded.audio()))?;
                 if edit.cancel.load(Ordering::Acquire) || session.shutdown.load(Ordering::Acquire) {
                     return Err(SessionError::Invalid(

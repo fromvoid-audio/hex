@@ -314,9 +314,10 @@ impl Session {
                 if edit.cancel.load(Ordering::Acquire) {
                     return Err(SessionError::Invalid("sampler replacement cancelled"));
                 }
-                let decoded = decode_wav_file(
+                let decoded = hex_media::decode_wav_file_cancellable(
                     &edit.path,
                     Limits::new(IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT),
+                    &edit.cancel,
                 )?;
                 let (state, source_slot) = hex_engine::sampler_replacement_template_on_control(
                     &edit.expected_state,
