@@ -202,7 +202,12 @@ impl SessionPlayback {
             let mix = if let Some(gain) = live_gain {
                 track.recording_mix(gain)
             } else if live_mixer.has_mix_override() {
-                track.mix_with_live_override(content_frame, live_mixer.gain, live_mixer.balance)
+                track.mix_with_live_override(
+                    content_frame,
+                    live_mixer.gain,
+                    live_mixer.balance,
+                    live_mixer.muted,
+                )
             } else if track.has_gain_automation() {
                 track.mix_at(content_frame)
             } else {
@@ -242,7 +247,7 @@ impl SessionPlayback {
                 output[frame_index][0] += scaled[0];
                 output[frame_index][1] += scaled[1];
                 scaled
-            } else if track.sends().is_empty() && live_mixer.extra_send.is_none() {
+            } else if track.sends().is_empty() && !live_mixer.has_extra_sends() {
                 let contribution = mix.apply_frame(*source);
                 output[frame_index][0] += contribution[0];
                 output[frame_index][1] += contribution[1];
@@ -254,12 +259,8 @@ impl SessionPlayback {
                 for (send_index, send) in track.sends().iter().enumerate() {
                     let return_index = send.return_index;
                     let send_gain = live_mixer
-                        .send
-                        .filter(|&(idx, _)| idx == send_index)
-                        .map_or_else(
-                            || track.send_gain_at(send_index, content_frame),
-                            |(_, gain)| gain,
-                        );
+                        .send_override(send_index)
+                        .unwrap_or_else(|| track.send_gain_at(send_index, content_frame));
                     let contribution = if return_buses[return_index].pre_fader {
                         tap_fader.pre_fader(mix, *source)
                     } else {
@@ -273,7 +274,7 @@ impl SessionPlayback {
                     target[frame_index][0] += contribution[0] * send_gain;
                     target[frame_index][1] += contribution[1] * send_gain;
                 }
-                if let Some((return_index, send_gain)) = live_mixer.extra_send {
+                for &(return_index, send_gain) in live_mixer.extra_sends() {
                     let contribution = if return_buses[return_index].pre_fader {
                         tap_fader.pre_fader(mix, *source)
                     } else {

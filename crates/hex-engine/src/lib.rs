@@ -160,8 +160,12 @@ pub use hex_lattice::{
     MAX_TRANSIENT_BATCH, NativeTransientBatch, NativeTransientOperation, NativeTransientValue,
     ProcessorInstanceIdentity,
 };
-pub use native_parameter_input::{NativeParameterApplication, NativeParameterCapture};
-pub use session_playback::MixerRecordingControl;
+pub use native_parameter_input::{
+    MAX_CONCURRENT_NATIVE_OVERRIDES, NativeParameterApplication, NativeParameterCapture,
+};
+pub use session_playback::{
+    LiveOverrideRelease, MAX_CONCURRENT_MIXER_OVERRIDES, MixerRecordingControl,
+};
 mod gain_envelope;
 pub use gain_envelope::{
     GainAutomationCapacity, GainAutomationPreview, GainEnvelopeKnot, GainPreviewSegment,

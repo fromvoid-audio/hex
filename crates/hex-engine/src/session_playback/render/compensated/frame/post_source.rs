@@ -270,7 +270,13 @@ impl SessionPlayback {
             Default::default()
         };
         let mix_pair = if live_mixer.has_mix_override() {
-            compensation.fader_mix_override_split(track, index, live_mixer.gain, live_mixer.balance)
+            compensation.fader_mix_override_split(
+                track,
+                index,
+                live_mixer.gain,
+                live_mixer.balance,
+                live_mixer.muted,
+            )
         } else {
             compensation.fader_mix_split(track, index, live_gain)
         };
@@ -463,12 +469,13 @@ impl SessionPlayback {
                 self.scratch.returns[target][return_offset][0] += sent[0];
                 self.scratch.returns[target][return_offset][1] += sent[1];
             }
-            if let Some(target) = self.scratch.mixer_recording.extra_return_send_index(
+            let extra_sends = self.scratch.mixer_recording.next_extra_sends_for_track(
                 route.id,
                 return_buses,
                 compiled_track,
-            ) {
-                let gain = self.scratch.mixer_recording.next_extra_send(sample_rate);
+                sample_rate,
+            );
+            for &(target, gain) in extra_sends.as_slice() {
                 let send_audible = if return_buses[target].pre_fader {
                     pre_fader
                 } else {

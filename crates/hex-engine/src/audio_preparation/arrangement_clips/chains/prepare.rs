@@ -111,19 +111,24 @@ impl ChainCustody {
             ProcessorChainOwner::Main => project.main_processing_bypassed(),
             ProcessorChainOwner::Return(_) | ProcessorChainOwner::Source(_) => false,
         });
+        let reads_auto = project
+            .is_none_or(|project| crate::device_automation::owner_reads_automation(project, owner));
         let mut power = crate::serial_effect_power::EffectPower::new(devices)
             .map_err(|_| AudioStorageError::UnsupportedGraph)?
             .with_chain_bypass(chain_bypassed);
         while let Some(entry) = power.next_with_automation() {
             let (device, bypassed, bypass_override) =
                 entry.map_err(|_| AudioStorageError::UnsupportedGraph)?;
-            let mut automation = if let Some(effects) = effects {
+            let mut automation = if !reads_auto {
+                hex_lattice::PreparedParameterAutomation::default()
+            } else if let Some(effects) = effects {
                 crate::device_automation::prepare_closed_effect_with_bypass(
                     device,
                     effects,
                     native_input,
                     &bypass_override,
                 )
+                .map_err(|_| AudioStorageError::UnsupportedGraph)?
             } else {
                 let automation_registry = hex_devices::native_registry()
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?;
@@ -134,8 +139,8 @@ impl ChainCustody {
                     &[],
                     &bypass_override,
                 )
-            }
-            .map_err(|_| AudioStorageError::UnsupportedGraph)?;
+                .map_err(|_| AudioStorageError::UnsupportedGraph)?
+            };
             let modulation =
                 EffectModulation::plan(device, project, rate, automation.parameter_ids())
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?;
@@ -369,7 +374,9 @@ impl ChainCustody {
                     _ => return Err(AudioStorageError::UnsupportedGraph),
                 }
             };
-            if let (Some(project), Some(effects), Some(foreign)) = (project, effects, foreign) {
+            if reads_auto
+                && let (Some(project), Some(effects), Some(foreign)) = (project, effects, foreign)
+            {
                 let identity = ProcessorInstanceIdentity::new(owner, device.id().value())
                     .map_err(|_| AudioStorageError::SourceMismatch)?;
                 if let Some(program) = crate::foreign_automation::candidate::prepare_device(

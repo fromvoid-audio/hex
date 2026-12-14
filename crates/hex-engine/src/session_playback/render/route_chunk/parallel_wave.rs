@@ -62,7 +62,7 @@ impl SessionPlayback {
             return Ok((false, staged_slots));
         }
 
-        let active_drag_owner = native_parameter_input::active_processing_owner(
+        let source_dragged = native_parameter_input::processing_targets_any_source(
             &self.native_input.native_parameter_state,
             &self.native_input.live_native_input,
         );
@@ -82,15 +82,16 @@ impl SessionPlayback {
             }
             let chain_owner =
                 crate::ProcessorChainOwner::Track(self.scratch.routes[index].id.value());
-            let dragged = match active_drag_owner {
-                Some(drag_owner) if drag_owner == chain_owner => true,
-                Some(crate::ProcessorChainOwner::Source(_)) => self
+            let dragged = native_parameter_input::processing_targets_owner(
+                &self.native_input.native_parameter_state,
+                &self.native_input.live_native_input,
+                chain_owner,
+            ) || (source_dragged
+                && self
                     .mutable_instruments
                     .get(index)
                     .and_then(Option::as_ref)
-                    .is_some(),
-                _ => false,
-            };
+                    .is_some());
             if dragged {
                 continue;
             }

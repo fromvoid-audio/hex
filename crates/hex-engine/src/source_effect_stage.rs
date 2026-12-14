@@ -422,7 +422,7 @@ impl SourceEffectStages {
         frames: &mut [Frame],
         clock: &dyn NativeInstrumentClock,
         offset: usize,
-        input: Option<&mut crate::native_parameter_input::Processing>,
+        input: Option<crate::native_parameter_input::ProcessingRef<'_>>,
     ) -> Result<(), Invalid> {
         if let Some(stage) = self.chains.get_mut(index).and_then(Option::as_mut) {
             let chain = &mut stage.chain;

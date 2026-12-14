@@ -576,20 +576,23 @@ impl Track {
                 env.value_at(frame).clamp(-1.0, 1.0)
             })
     }
+    pub(crate) fn read_mute_at(&self, frame: u64) -> bool {
+        self.mute_envelope
+            .as_ref()
+            .is_some_and(|env| env.value_at(frame) >= 0.5)
+    }
     pub(crate) fn mix_with_live_override(
         &self,
         frame: u64,
         gain_override: Option<f32>,
         balance_override: Option<f32>,
+        mute_override: Option<bool>,
     ) -> PreparedTrackMix {
         let gain = gain_override.unwrap_or_else(|| self.read_gain_or_base_at(frame));
         let balance = balance_override
             .unwrap_or_else(|| self.read_balance_or_base_at(frame))
             .clamp(-1.0, 1.0);
-        let auto_muted = self
-            .mute_envelope
-            .as_ref()
-            .is_some_and(|env| env.value_at(frame) >= 0.5);
+        let auto_muted = mute_override.unwrap_or_else(|| self.read_mute_at(frame));
         PreparedTrackMix {
             channel_gain: [
                 gain * (1.0 - balance.max(0.0)),

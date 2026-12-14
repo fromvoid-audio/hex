@@ -294,6 +294,13 @@ fn validate_control_value(
                 Err("recorded balance must be finite and within -1..1")
             }
         }
+        hex_engine::MixerRecordingControl::Mute => {
+            if value.is_finite() && (0.0..=1.0).contains(&value) {
+                Ok(())
+            } else {
+                Err("recorded mute must be finite and within 0..1")
+            }
+        }
         hex_engine::MixerRecordingControl::Send(_) => {
             if value.is_finite() && (0.0..=2.0).contains(&value) {
                 Ok(())

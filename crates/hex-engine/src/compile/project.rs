@@ -307,17 +307,23 @@ pub(super) fn compile_project_inner<'a>(
         }
         let mut sends = Vec::new();
         let mut send_envelopes = Vec::new();
+        let reads_auto = track.automation_mode().reads_automation();
         for send in track.sends() {
             let return_index = snapshot
                 .return_tracks()
                 .iter()
                 .position(|candidate| candidate.id() == send.return_track())
                 .ok_or(Invalid("send return target is missing during compile"))?;
-            let env = match track.send_lane(send.return_track()) {
-                Some(lane) => {
-                    crate::mixer_envelope::PreparedMixerLane::prepare(lane, snapshot.tempo_map())?
+            let env = if reads_auto {
+                match track.send_lane(send.return_track()) {
+                    Some(lane) => crate::mixer_envelope::PreparedMixerLane::prepare(
+                        lane,
+                        snapshot.tempo_map(),
+                    )?,
+                    None => None,
                 }
-                None => None,
+            } else {
+                None
             };
             sends.push(crate::CompiledSend {
                 return_index,
@@ -325,36 +331,46 @@ pub(super) fn compile_project_inner<'a>(
             });
             send_envelopes.push(env);
         }
-        for (return_id, lane) in track.send_lanes() {
-            let return_index = snapshot
-                .return_tracks()
-                .iter()
-                .position(|candidate| candidate.id() == *return_id)
-                .ok_or(Invalid(
-                    "send automation return target is missing during compile",
-                ))?;
-            if sends
-                .iter()
-                .any(|existing| existing.return_index == return_index)
-            {
-                continue;
+        if reads_auto {
+            for (return_id, lane) in track.send_lanes() {
+                let return_index = snapshot
+                    .return_tracks()
+                    .iter()
+                    .position(|candidate| candidate.id() == *return_id)
+                    .ok_or(Invalid(
+                        "send automation return target is missing during compile",
+                    ))?;
+                if sends
+                    .iter()
+                    .any(|existing| existing.return_index == return_index)
+                {
+                    continue;
+                }
+                let env =
+                    crate::mixer_envelope::PreparedMixerLane::prepare(lane, snapshot.tempo_map())?;
+                sends.push(crate::CompiledSend {
+                    return_index,
+                    gain: 0.0,
+                });
+                send_envelopes.push(env);
             }
-            let env =
-                crate::mixer_envelope::PreparedMixerLane::prepare(lane, snapshot.tempo_map())?;
-            sends.push(crate::CompiledSend {
-                return_index,
-                gain: 0.0,
-            });
-            send_envelopes.push(env);
         }
-        let balance_envelope = crate::mixer_envelope::PreparedMixerLane::prepare(
-            track.balance_lane(),
-            snapshot.tempo_map(),
-        )?;
-        let mute_envelope = crate::mixer_envelope::PreparedMixerLane::prepare(
-            track.mute_lane(),
-            snapshot.tempo_map(),
-        )?;
+        let balance_envelope = if reads_auto {
+            crate::mixer_envelope::PreparedMixerLane::prepare(
+                track.balance_lane(),
+                snapshot.tempo_map(),
+            )?
+        } else {
+            None
+        };
+        let mute_envelope = if reads_auto {
+            crate::mixer_envelope::PreparedMixerLane::prepare(
+                track.mute_lane(),
+                snapshot.tempo_map(),
+            )?
+        } else {
+            None
+        };
         tracks.push(
             Track::with_audio_instrument_and_effects(crate::track::TrackBuildConfig {
                 clips,
@@ -408,7 +424,7 @@ pub(super) fn compile_project_inner<'a>(
             } else {
                 track.instrument().filter(|_| track.receives_source_audio())
             })
-            .with_instrument_bypass_lane(if is_frozen {
+            .with_instrument_bypass_lane(if is_frozen || !reads_auto {
                 None
             } else {
                 track
@@ -445,7 +461,13 @@ pub(super) fn compile_project_inner<'a>(
             .with_foreign_instrument(if is_frozen { None } else { foreign_instrument })
             .with_sends(sends)
             .with_gain_envelope(
-                track.gain_lane(),
+                if reads_auto {
+                    track.gain_lane()
+                } else {
+                    static EMPTY_GAIN_LANE: std::sync::LazyLock<hex_project::GainLane> =
+                        std::sync::LazyLock::new(hex_project::GainLane::default);
+                    &EMPTY_GAIN_LANE
+                },
                 snapshot.tempo_map(),
                 track.balance(),
                 track.gain(),

@@ -128,6 +128,8 @@ fn classify_delta(
         || previous.native_sources() != project.native_sources()
         || previous.offline_assets().ne(project.offline_assets())
         || previous.arrangement_sections() != project.arrangement_sections()
+        || previous.main_automation_mode().reads_automation()
+            != project.main_automation_mode().reads_automation()
     {
         return None;
     }
@@ -186,6 +188,8 @@ fn classify_delta(
             || old_track.midi_processor() != new_track.midi_processor()
             || old_track.instrument() != new_track.instrument()
             || old_track.clips() != new_track.clips()
+            || old_track.automation_mode().reads_automation()
+                != new_track.automation_mode().reads_automation()
         {
             return None;
         }
@@ -255,7 +259,11 @@ fn classify_delta(
         .zip(&arrangement.return_buses)
         .enumerate()
     {
-        if old_bus.id() != new_bus.id() || compiled_bus.id != new_bus.id() {
+        if old_bus.id() != new_bus.id()
+            || compiled_bus.id != new_bus.id()
+            || old_bus.automation_mode().reads_automation()
+                != new_bus.automation_mode().reads_automation()
+        {
             return None;
         }
         if old_bus.gain() != new_bus.gain()
@@ -425,37 +433,44 @@ fn prepare_mixer_only(
         compiled.audio_content_enabled = local_content_enabled;
         compiled.solo_muted_key_source = solo_muted_key_source;
 
+        let reads_auto = track.automation_mode().reads_automation();
         let gain_lane_changed = track.gain_lane() != old_track.gain_lane();
-        if gain_lane_changed
-            || (compiled.gain_envelope.is_some()
-                && (track.gain() != old_track.gain()
-                    || track.balance() != old_track.balance()
-                    || compiled.mix.muted() != prev_muted))
-        {
-            let envelope_mix = PreparedTrackMix::with_effects(
-                1.0,
-                track.balance(),
-                compiled.mix.muted(),
-                compiled.mix.effects,
-            )?;
-            compiled.gain_envelope = crate::gain_envelope::PreparedGainEnvelope::prepare(
-                track.gain_lane(),
-                project.tempo_map(),
-                envelope_mix,
-                track.gain(),
-            )?;
-        }
-        if track.balance_lane() != old_track.balance_lane() {
-            compiled.balance_envelope = crate::mixer_envelope::PreparedMixerLane::prepare(
-                track.balance_lane(),
-                project.tempo_map(),
-            )?;
-        }
-        if track.mute_lane() != old_track.mute_lane() {
-            compiled.mute_envelope = crate::mixer_envelope::PreparedMixerLane::prepare(
-                track.mute_lane(),
-                project.tempo_map(),
-            )?;
+        if !reads_auto {
+            compiled.gain_envelope = None;
+            compiled.balance_envelope = None;
+            compiled.mute_envelope = None;
+        } else {
+            if gain_lane_changed
+                || (compiled.gain_envelope.is_some()
+                    && (track.gain() != old_track.gain()
+                        || track.balance() != old_track.balance()
+                        || compiled.mix.muted() != prev_muted))
+            {
+                let envelope_mix = PreparedTrackMix::with_effects(
+                    1.0,
+                    track.balance(),
+                    compiled.mix.muted(),
+                    compiled.mix.effects,
+                )?;
+                compiled.gain_envelope = crate::gain_envelope::PreparedGainEnvelope::prepare(
+                    track.gain_lane(),
+                    project.tempo_map(),
+                    envelope_mix,
+                    track.gain(),
+                )?;
+            }
+            if track.balance_lane() != old_track.balance_lane() {
+                compiled.balance_envelope = crate::mixer_envelope::PreparedMixerLane::prepare(
+                    track.balance_lane(),
+                    project.tempo_map(),
+                )?;
+            }
+            if track.mute_lane() != old_track.mute_lane() {
+                compiled.mute_envelope = crate::mixer_envelope::PreparedMixerLane::prepare(
+                    track.mute_lane(),
+                    project.tempo_map(),
+                )?;
+            }
         }
         compiled.source_mix = if track_uses_identity_source_mix(compiled, upstream_routing) {
             PreparedTrackMix::identity()

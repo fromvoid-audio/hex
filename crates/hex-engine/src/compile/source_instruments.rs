@@ -178,15 +178,25 @@ pub(super) fn prepare_foreign_instrument(
             "vst3 instrument worker binding or processing role differs",
         ));
     }
-    let host_bypass = crate::device_automation::prepare_host_bypass_only(device)?;
-    let foreign_program = crate::foreign_automation::candidate::prepare_device(
-        device,
-        identity,
-        registry,
-        facts,
-        arrangement.tempo_map(),
-        arrangement.loop_region(),
-    )?;
+    let reads_auto =
+        crate::device_automation::owner_reads_automation(arrangement, identity.owner());
+    let host_bypass = if reads_auto {
+        crate::device_automation::prepare_host_bypass_only(device)?
+    } else {
+        None
+    };
+    let foreign_program = if reads_auto {
+        crate::foreign_automation::candidate::prepare_device(
+            device,
+            identity,
+            registry,
+            facts,
+            arrangement.tempo_map(),
+            arrangement.loop_region(),
+        )?
+    } else {
+        None
+    };
     let automation = match (host_bypass, foreign_program) {
         (Some(bypass), Some(program)) => bypass.with_foreign(program).map_err(|_| {
             Invalid("vst3 instrument playback does not support native parameter automation")

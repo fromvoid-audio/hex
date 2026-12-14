@@ -474,6 +474,12 @@ impl NativeRuntimeChain {
         self.entries.len()
     }
 
+    /// Stable runtime identity `(owner, device_id)` for the prepared stage at `index`.
+    pub fn entry_identity(&self, index: usize) -> Option<ProcessorInstanceIdentity> {
+        let entry = self.entries.get(index)?;
+        ProcessorInstanceIdentity::new(entry.owner, entry.device_id).ok()
+    }
+
     /// Effective latency for a prepared entry, including its current bypass.
     pub fn algorithmic_latency_frames_for_entry(
         &self,

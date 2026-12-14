@@ -390,6 +390,7 @@ pub(crate) fn compile_effect_devices_reusing_previous(
     previous: Option<PreviousEffectChain<'_>>,
 ) -> Result<CompiledEffectPlan, Invalid> {
     let sample_rate = context.sample_rate;
+    let reads_auto = crate::device_automation::owner_reads_automation(arrangement, owner);
     let remaining = source_devices.remaining();
     let mut devices = Vec::new();
     devices
@@ -497,7 +498,9 @@ pub(crate) fn compile_effect_devices_reusing_previous(
                 hex_lattice_contract::DeviceAutomationTarget::Vst3 { .. }
             )
         });
-        let mut automation = if has_vst3_lane {
+        let mut automation = if !reads_auto {
+            hex_lattice::PreparedParameterAutomation::default()
+        } else if has_vst3_lane {
             if external_inputs
                 .iter()
                 .any(|target| target.device() == device.id())
@@ -561,7 +564,9 @@ pub(crate) fn compile_effect_devices_reusing_previous(
         // An explicitly admitted unavailable effect has no factory. Keep its
         // canonical lanes through document staging; the restored foreign
         // worker must still prove its exact metadata before any playback.
-        if let Some(hex_lattice::PreparedProcessorFactory::Foreign(facts)) = processor.as_ref() {
+        if reads_auto
+            && let Some(hex_lattice::PreparedProcessorFactory::Foreign(facts)) = processor.as_ref()
+        {
             if let Some(program) = crate::foreign_automation::candidate::prepare_device(
                 device,
                 identity,
@@ -574,7 +579,9 @@ pub(crate) fn compile_effect_devices_reusing_previous(
                     Invalid("vst3 playback does not support native parameter automation")
                 })?;
             }
-        } else if processor.is_some() && crate::foreign_automation::candidate::has_authored(device)
+        } else if reads_auto
+            && processor.is_some()
+            && crate::foreign_automation::candidate::has_authored(device)
         {
             return Err(Invalid("authored vst3 source metadata is unavailable"));
         }

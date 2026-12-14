@@ -1,6 +1,21 @@
 //! One transient request for the current prepared native target.
+use super::gain_recording::LiveOverrideRelease;
+use crate::native_parameter_input::{
+    MAX_CONCURRENT_NATIVE_OVERRIDES, MultiProcessing, ProcessingRef,
+};
 use crate::{Invalid, NativeParameterApplication};
 use hex_lattice::{NativeTransientInput, NativeTransientOperation};
+
+/// One inline Copy slot for a concurrently active or latched native parameter
+/// override inside [`InlineTransient`].
+#[derive(Clone, Copy)]
+pub(super) struct LatchedNativeSlot {
+    pub(super) target: crate::NativeParameterInputTarget,
+    pub(super) input: NativeTransientInput,
+    pub(super) release: LiveOverrideRelease,
+    pub(super) latched: bool,
+    pub(super) clearing: bool,
+}
 
 /// One control-allocated backing for the armed runtime. Callback operations
 /// overwrite only Copy fields; they never replace or retire this Box.
@@ -12,52 +27,153 @@ pub(super) struct State {
     pub(super) scalar: Option<Box<crate::scalar_automation::StateSet>>,
 }
 
-/// Inline Copy backing for unarmed live native parameter input and live
-/// multi-parameter preview on any prepared revision without allocating a Box
-/// or altering candidate storage accounting.
-#[derive(Default)]
+/// Inline Copy backing for unarmed live native parameter input, multi-slot
+/// concurrent Touch/Latch/Write overrides, and live multi-parameter preview on
+/// any prepared revision without allocating a Box or altering candidate storage
+/// accounting.
 pub(super) struct InlineTransient {
     pub(super) target: Option<crate::NativeParameterInputTarget>,
     pub(super) input: Option<NativeTransientInput>,
     pub(super) processing: Option<crate::native_parameter_input::Processing>,
     pub(super) application: Option<NativeParameterApplication>,
+    pub(super) multi_slots: [Option<LatchedNativeSlot>; MAX_CONCURRENT_NATIVE_OVERRIDES],
+    pub(super) multi_processing: Option<MultiProcessing>,
+    pub(super) multi_applications:
+        [Option<NativeParameterApplication>; MAX_CONCURRENT_NATIVE_OVERRIDES],
     pub(super) live_preview: Option<hex_lattice::NativeTransientBatch>,
     pub(super) live_preview_processing: Option<crate::native_parameter_input::Processing>,
+}
+
+impl Default for InlineTransient {
+    fn default() -> Self {
+        Self {
+            target: None,
+            input: None,
+            processing: None,
+            application: None,
+            multi_slots: [None; MAX_CONCURRENT_NATIVE_OVERRIDES],
+            multi_processing: None,
+            multi_applications: [None; MAX_CONCURRENT_NATIVE_OVERRIDES],
+            live_preview: None,
+            live_preview_processing: None,
+        }
+    }
+}
+
+impl InlineTransient {
+    pub(super) fn prepare_multi_processing(
+        &mut self,
+        playing: bool,
+        performance_frame: u64,
+        final_arrival: u32,
+    ) {
+        self.multi_applications = [None; MAX_CONCURRENT_NATIVE_OVERRIDES];
+        if !playing {
+            self.multi_processing = None;
+            return;
+        }
+        let mut inputs = [None; MAX_CONCURRENT_NATIVE_OVERRIDES];
+        let mut len = 0u8;
+        for slot in self.multi_slots.iter().flatten() {
+            let idx = usize::from(len);
+            if idx < MAX_CONCURRENT_NATIVE_OVERRIDES {
+                inputs[idx] = Some(slot.input);
+                len += 1;
+            }
+        }
+        self.multi_processing =
+            (len > 0).then(|| MultiProcessing::new(inputs, len, performance_frame, final_arrival));
+    }
+
+    pub(super) fn finalize_multi_processing(&mut self) {
+        let Some(applied_slice) = self.multi_processing.as_ref().map(|p| p.applied) else {
+            return;
+        };
+        let mut compacted_idx = 0usize;
+        for slot_opt in &mut self.multi_slots {
+            let Some(slot) = *slot_opt else {
+                continue;
+            };
+            let app = applied_slice.get(compacted_idx).copied().flatten();
+            if app.is_some() {
+                self.multi_applications[compacted_idx] = app;
+                if slot.clearing {
+                    *slot_opt = None;
+                }
+            }
+            compacted_idx += 1;
+        }
+    }
 }
 
 pub(super) fn active_processing_mut<'a>(
     state: &'a mut Option<Box<State>>,
     inline: &'a mut InlineTransient,
-) -> Option<&'a mut crate::native_parameter_input::Processing> {
+) -> Option<ProcessingRef<'a>> {
     if let Some(processing) = state.as_deref_mut().and_then(|s| s.processing.as_mut()) {
-        Some(processing)
+        Some(ProcessingRef::Single(processing))
+    } else if let Some(processing) = inline.multi_processing.as_mut() {
+        Some(ProcessingRef::Multi(processing))
     } else if let Some(processing) = inline.processing.as_mut() {
-        Some(processing)
+        Some(ProcessingRef::Single(processing))
     } else {
-        inline.live_preview_processing.as_mut()
+        inline
+            .live_preview_processing
+            .as_mut()
+            .map(ProcessingRef::Single)
     }
 }
 
 pub(super) fn has_active_processing(state: &Option<Box<State>>, inline: &InlineTransient) -> bool {
     state.as_deref().is_some_and(|s| s.processing.is_some())
+        || inline.multi_processing.is_some()
         || inline.processing.is_some()
         || inline.live_preview_processing.is_some()
 }
 
-pub(super) fn active_processing_owner(
+pub(super) fn processing_targets_owner(
     state: &Option<Box<State>>,
     inline: &InlineTransient,
-) -> Option<hex_lattice::ProcessorChainOwner> {
-    if let Some(processing) = state.as_deref().and_then(|s| s.processing.as_ref()) {
-        Some(processing.target_owner())
-    } else if let Some(processing) = inline.processing.as_ref() {
-        Some(processing.target_owner())
-    } else {
-        inline
+    owner: hex_lattice::ProcessorChainOwner,
+) -> bool {
+    state
+        .as_deref()
+        .and_then(|s| s.processing.as_ref())
+        .is_some_and(|p| p.targets_owner(owner))
+        || inline
+            .multi_processing
+            .as_ref()
+            .is_some_and(|p| p.targets_owner(owner))
+        || inline
+            .processing
+            .as_ref()
+            .is_some_and(|p| p.targets_owner(owner))
+        || inline
             .live_preview_processing
             .as_ref()
-            .map(crate::native_parameter_input::Processing::target_owner)
-    }
+            .is_some_and(|p| p.targets_owner(owner))
+}
+
+pub(super) fn processing_targets_any_source(
+    state: &Option<Box<State>>,
+    inline: &InlineTransient,
+) -> bool {
+    state
+        .as_deref()
+        .and_then(|s| s.processing.as_ref())
+        .is_some_and(crate::native_parameter_input::Processing::targets_any_source)
+        || inline
+            .multi_processing
+            .as_ref()
+            .is_some_and(MultiProcessing::targets_any_source)
+        || inline
+            .processing
+            .as_ref()
+            .is_some_and(crate::native_parameter_input::Processing::targets_any_source)
+        || inline
+            .live_preview_processing
+            .as_ref()
+            .is_some_and(crate::native_parameter_input::Processing::targets_any_source)
 }
 impl State {
     pub(super) fn is_empty(&self) -> bool {
@@ -223,6 +339,165 @@ impl crate::SessionPlayback {
         self.native_input.live_native_input.application = None;
         Ok(())
     }
+
+    /// Validate and stage a concurrent multi-slot native parameter override
+    /// with explicit [`LiveOverrideRelease`] semantics (`Rejoin` for Touch,
+    /// `HoldLatch` for Latch/Write). Zero allocations on the audio thread.
+    pub fn set_native_parameter_override(
+        &mut self,
+        target: crate::NativeParameterInputTarget,
+        operation: NativeTransientOperation,
+        release: LiveOverrideRelease,
+    ) -> Result<(), Invalid> {
+        if self.handoff_policy.linear_arrangement_export || target.target() != operation.target() {
+            return Err(Invalid("native parameter input target does not match"));
+        }
+        let input = NativeTransientInput {
+            identity: target.identity(),
+            operation,
+        };
+        if target.device_class() == crate::NativeDeviceClass::Instrument {
+            let program = self
+                .revision
+                .session()
+                .instrument_automation_for_device(target.device())
+                .ok_or(Invalid("native instrument input is not prepared"))?;
+            if !program.supports_transient_input(operation.target())
+                || program
+                    .block_with_input(None, 0, operation.value())
+                    .is_err()
+            {
+                return Err(Invalid("native instrument input is invalid or unsupported"));
+            }
+        } else {
+            let chain = self
+                .effect_chain_for_target(target)
+                .ok_or(Invalid("native parameter input owner no longer exists"))?;
+            if !chain
+                .validate_transient_input(input)
+                .map_err(|_| Invalid("native parameter input is invalid or unsupported"))?
+            {
+                return Err(Invalid("native parameter input target is not current"));
+            }
+        }
+        let clearing = matches!(operation, NativeTransientOperation::Clear(_));
+        let slots = &mut self.native_input.live_native_input.multi_slots;
+        if let Some(existing) = slots
+            .iter_mut()
+            .flatten()
+            .find(|slot| slot.target == target)
+        {
+            existing.input = input;
+            existing.release = release;
+            existing.latched = false;
+            existing.clearing = clearing;
+            return Ok(());
+        }
+        let empty = slots
+            .iter_mut()
+            .find(|slot| slot.is_none())
+            .ok_or(Invalid("concurrent native override capacity exceeded"))?;
+        *empty = Some(LatchedNativeSlot {
+            target,
+            input,
+            release,
+            latched: false,
+            clearing,
+        });
+        Ok(())
+    }
+
+    /// Release a concurrent native parameter override according to its
+    /// configured [`LiveOverrideRelease`] policy: `Rejoin` stages `Clear` so
+    /// the processor rejoins its curve, while `HoldLatch` keeps holding the
+    /// last written value until explicitly flushed.
+    pub fn release_native_parameter_override(&mut self, target: crate::NativeParameterInputTarget) {
+        if let Some(slot) = self
+            .native_input
+            .live_native_input
+            .multi_slots
+            .iter_mut()
+            .flatten()
+            .find(|slot| slot.target == target)
+        {
+            match slot.release {
+                LiveOverrideRelease::Rejoin => {
+                    slot.input.operation = NativeTransientOperation::Clear(target.target());
+                    slot.latched = false;
+                    slot.clearing = true;
+                }
+                LiveOverrideRelease::HoldLatch => {
+                    slot.latched = true;
+                }
+            }
+        }
+    }
+
+    /// Force a concurrent native parameter override (even if latched) to clear
+    /// and rejoin on the next rendered block.
+    pub fn flush_native_parameter_override(&mut self, target: crate::NativeParameterInputTarget) {
+        if let Some(slot) = self
+            .native_input
+            .live_native_input
+            .multi_slots
+            .iter_mut()
+            .flatten()
+            .find(|slot| slot.target == target)
+        {
+            slot.input.operation = NativeTransientOperation::Clear(target.target());
+            slot.release = LiveOverrideRelease::Rejoin;
+            slot.latched = false;
+            slot.clearing = true;
+        }
+    }
+
+    /// Force all concurrent native parameter overrides belonging to `owner`
+    /// to clear and rejoin on the next rendered block.
+    pub fn flush_native_parameter_overrides_for_owner(
+        &mut self,
+        owner: hex_lattice::ProcessorChainOwner,
+    ) {
+        for slot in self
+            .native_input
+            .live_native_input
+            .multi_slots
+            .iter_mut()
+            .flatten()
+        {
+            if slot.target.identity().owner() == owner {
+                slot.input.operation = NativeTransientOperation::Clear(slot.target.target());
+                slot.release = LiveOverrideRelease::Rejoin;
+                slot.latched = false;
+                slot.clearing = true;
+            }
+        }
+    }
+
+    /// Force all concurrent native parameter overrides across every owner to
+    /// clear and rejoin on the next rendered block.
+    pub fn flush_all_native_parameter_overrides(&mut self) {
+        for slot in self
+            .native_input
+            .live_native_input
+            .multi_slots
+            .iter_mut()
+            .flatten()
+        {
+            slot.input.operation = NativeTransientOperation::Clear(slot.target.target());
+            slot.release = LiveOverrideRelease::Rejoin;
+            slot.latched = false;
+            slot.clearing = true;
+        }
+    }
+
+    pub fn active_native_override_count(&self) -> usize {
+        self.native_input
+            .live_native_input
+            .multi_slots
+            .iter()
+            .filter(|slot| slot.is_some())
+            .count()
+    }
     /// Validate one inline request against the actual armed current runtime.
     /// This stages no receipt: callers must render successfully and then wait
     /// for the audio output owner's delivery confirmation.
@@ -314,6 +589,17 @@ impl crate::SessionPlayback {
                 }
             }
         }
+        let multi_slots = self.native_input.live_native_input.multi_slots;
+        for slot in multi_slots.into_iter().flatten() {
+            if slot.target.target() == HostOutputGain {
+                let identity = slot.target.identity();
+                if let Some(chain) = self
+                    .effect_chain_for_mut(identity.owner(), slot.target.source_effect_receiver())
+                {
+                    chain.invalidate_transient_output_gain(identity);
+                }
+            }
+        }
         self.finish_native_parameter_input();
     }
 
@@ -329,6 +615,10 @@ impl crate::SessionPlayback {
         self.native_input.live_native_input.input = None;
         self.native_input.live_native_input.processing = None;
         self.native_input.live_native_input.application = None;
+        self.native_input.live_native_input.multi_slots = [None; MAX_CONCURRENT_NATIVE_OVERRIDES];
+        self.native_input.live_native_input.multi_processing = None;
+        self.native_input.live_native_input.multi_applications =
+            [None; MAX_CONCURRENT_NATIVE_OVERRIDES];
     }
 
     fn effect_chain_for_owner(
@@ -425,6 +715,13 @@ impl crate::SessionPlayback {
             .as_deref_mut()
             .and_then(|state| state.application.take())
             .or_else(|| self.native_input.live_native_input.application.take())
+            .or_else(|| {
+                self.native_input
+                    .live_native_input
+                    .multi_applications
+                    .iter_mut()
+                    .find_map(Option::take)
+            })
     }
 }
 
@@ -860,7 +1157,7 @@ pub(super) mod tests {
                     output_arrival: 0,
                 },
                 crate::native_parameter_input::StageIo {
-                    input: Some(&mut processing),
+                    input: Some(ProcessingRef::Single(&mut processing)),
                     external: None,
                     foreign: &mut RefuseForeign,
                     key: None,
@@ -1309,6 +1606,182 @@ pub(super) mod tests {
         assert!(
             peak_restored > 0.18,
             "displaced HostOutputGain ramp must invalidate when replaced by a non-gain batch (peak={peak_restored})"
+        );
+    }
+
+    #[test]
+    fn multi_slot_concurrent_native_overrides_support_hold_latch_rejoin_and_owner_flush() {
+        let rate = 48_000;
+        let mut editor = Editor::new(Project::new(rate).unwrap(), 16).unwrap();
+        let Created::Imported { track, asset, .. } = editor
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "latch-track".into(),
+                    path: "memory.wav".into(),
+                    source_sample_rate: rate,
+                    source_frames: 48_000,
+                    playback_frames: 48_000,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let util = UTILITY_DEFINITION.default_state().unwrap();
+        let Created::Device(track_dev) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: util.clone(),
+            }))
+            .unwrap()
+        else {
+            panic!("track dev");
+        };
+        let Created::Device(main_dev) = editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: util,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("main dev");
+        };
+
+        let target_track_gain = crate::native_parameter_input_target(
+            editor.project(),
+            track_dev,
+            DeviceAutomationTarget::Parameter(parameter::GAIN),
+        )
+        .unwrap();
+        let target_track_width = crate::native_parameter_input_target(
+            editor.project(),
+            track_dev,
+            DeviceAutomationTarget::Parameter(parameter::WIDTH),
+        )
+        .unwrap();
+        let target_main_gain = crate::native_parameter_input_target(
+            editor.project(),
+            main_dev,
+            DeviceAutomationTarget::Parameter(parameter::GAIN),
+        )
+        .unwrap();
+
+        // Put both Track and Main in Latch mode so external inputs auto-prepare.
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::SetAutomationModes {
+                    changes: vec![
+                        (
+                            hex_project::AutomationModeOwner::Track(track),
+                            hex_project::AutomationMode::Latch,
+                        ),
+                        (
+                            hex_project::AutomationModeOwner::Main,
+                            hex_project::AutomationMode::Latch,
+                        ),
+                    ],
+                },
+            ))
+            .unwrap();
+        let mut sources = BTreeMap::new();
+        sources.insert(asset, Audio::new(rate, vec![[0.5, 0.5]; 48_000]).unwrap());
+        let transforms = crate::audio_transform::AudioTransformPreparation::default();
+        let rev = Arc::new(
+            PreparedRevision::prepare_with_armed_automation_tracks(
+                editor.project(),
+                &sources,
+                Arc::new(SineTable::new()),
+                None,
+                &transforms,
+                &[],
+            )
+            .unwrap(),
+        );
+        let mut playback = SessionPlayback::new(rev).unwrap();
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+
+        // Latch track_dev GAIN (0.25 linear) & main_dev GAIN (0.5 linear); Touch track_dev WIDTH (0.0).
+        playback
+            .set_native_parameter_override(
+                target_track_gain,
+                NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                    id: parameter::GAIN,
+                    value: ParameterValue::Float(0.25),
+                }),
+                LiveOverrideRelease::HoldLatch,
+            )
+            .unwrap();
+        playback
+            .set_native_parameter_override(
+                target_track_width,
+                NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                    id: parameter::WIDTH,
+                    value: ParameterValue::Float(0.0),
+                }),
+                LiveOverrideRelease::Rejoin,
+            )
+            .unwrap();
+        playback
+            .set_native_parameter_override(
+                target_main_gain,
+                NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                    id: parameter::GAIN,
+                    value: ParameterValue::Float(0.5),
+                }),
+                LiveOverrideRelease::HoldLatch,
+            )
+            .unwrap();
+        assert_eq!(playback.active_native_override_count(), 3);
+
+        let mut block = [[0.0_f32; 2]; 256];
+        playback.render(&mut block).unwrap();
+        let mut apps = Vec::new();
+        while let Some(app) = playback.take_native_parameter_application() {
+            apps.push(app);
+        }
+        assert_eq!(
+            apps.len(),
+            3,
+            "all 3 concurrent overrides across Track and Main must emit applications"
+        );
+        // Combined -12 dB (~0.251) * -6 dB (~0.501) * 0.5 ≈ 0.063
+        let peak_latched = block.iter().map(|f| f[0].abs()).fold(0.0_f32, f32::max);
+        assert!(
+            peak_latched < 0.15,
+            "concurrent Track+Main latched overrides must attenuate signal (peak={peak_latched})"
+        );
+
+        // Release all 3: Touch WIDTH clears on next block, HoldLatch GAIN slots stay active!
+        playback.release_native_parameter_override(target_track_gain);
+        playback.release_native_parameter_override(target_track_width);
+        playback.release_native_parameter_override(target_main_gain);
+        playback.render(&mut block).unwrap();
+        assert_eq!(
+            playback.active_native_override_count(),
+            2,
+            "Touch slot must clear after release while 2 HoldLatch slots stay active"
+        );
+
+        // Flush only Track owner -> track_dev GAIN clears, main_dev GAIN stays latched!
+        playback.flush_native_parameter_overrides_for_owner(target_track_gain.identity().owner());
+        playback.render(&mut block).unwrap();
+        assert_eq!(playback.active_native_override_count(), 1);
+
+        // Flush all -> main_dev GAIN clears and signal returns toward 0.5.
+        playback.flush_all_native_parameter_overrides();
+        playback.render(&mut block).unwrap();
+        assert_eq!(playback.active_native_override_count(), 0);
+        for _ in 0..4 {
+            playback.render(&mut block).unwrap();
+        }
+        let peak_restored = block.iter().map(|f| f[0].abs()).fold(0.0_f32, f32::max);
+        assert!(
+            peak_restored > 0.45,
+            "after flushing all latched overrides signal must restore to ~0.5 (peak={peak_restored})"
         );
     }
 }
