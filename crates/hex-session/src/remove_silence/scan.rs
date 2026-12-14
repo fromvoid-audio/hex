@@ -468,6 +468,7 @@ pub(super) fn isolated_single_clip_project(
         main_processing_bypassed: false,
         main_mono: false,
         automation_modes: Vec::new(),
+        reference_track: None,
         mark_types: Vec::new(),
         track_focal_ranges: Vec::new(),
         audio_feeds: Vec::new(),

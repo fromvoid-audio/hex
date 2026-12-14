@@ -310,4 +310,26 @@ pub enum TrackCommand {
     /// Mute every explicit member if any is unmuted; otherwise unmute all.
     /// Reject stale membership before mutation; one command is one undo step.
     ToggleTracksMute(crate::TrackSelectionIds),
+    /// Import a newly decoded audio asset and set it as the project's reference track.
+    SetReferenceTrackWithAsset(Box<crate::ReferenceTrackAssetImport>),
+    /// Set the project's reference track to an already-registered project asset.
+    SetReferenceTrack {
+        asset: AssetId,
+        name: String,
+    },
+    /// Clear the project's stored reference track and its cue/loop slots.
+    ClearReferenceTrack,
+    /// Set the reference track level-matching gain trim in millidecibels (`-24000..=12000`).
+    SetReferenceGain {
+        gain_millidb: i32,
+    },
+    /// Store, update, or clear one of the 4 reference track cue/loop slots (`0..4`).
+    SetReferenceSlot {
+        index: u8,
+        slot: Option<crate::ReferenceSlot>,
+    },
+    /// Select or clear the active reference cue/loop slot (`None` or `Some(0..4)`).
+    SetReferenceActiveSlot {
+        slot: Option<u8>,
+    },
 }

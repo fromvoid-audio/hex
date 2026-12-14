@@ -38,6 +38,7 @@ impl Project {
         candidate.validate_changed_arrangement_occupancy(self)?;
         candidate.validate_changed_retained_audio_roots(self)?;
         candidate.validate_device_asset_references()?;
+        candidate.validate_reference_track()?;
         candidate.validate_device_automation()?;
         candidate.validate_device_modulation()?;
         candidate.validate_changed_midi_volumes(self)?;
@@ -275,6 +276,7 @@ fn validate_and_diff_candidate(
             candidate.validate_changed_arrangement_occupancy(before)?;
             candidate.validate_changed_retained_audio_roots(before)?;
             candidate.validate_device_asset_references()?;
+            candidate.validate_reference_track()?;
             candidate.validate_device_automation()?;
             candidate.validate_device_modulation()?;
             candidate.validate_changed_midi_volumes(before)?;

@@ -84,6 +84,7 @@ impl Project {
         for section in &mut snapshot.arrangement_sections {
             section.linked_scene = None;
         }
+        snapshot.reference_track = None;
         snapshot
     }
 
@@ -323,6 +324,10 @@ impl Project {
             main_processing_bypassed: self.main_processing_bypassed,
             main_mono: self.main_mono,
             automation_modes: self.automation_mode_snapshot_entries(),
+            reference_track: self
+                .reference_track
+                .as_deref()
+                .map(crate::ReferenceTrackSnapshot::from),
             mark_types: self
                 .mark_types()
                 .iter()

@@ -143,6 +143,8 @@ pub(super) struct ProjectSer<'a> {
     pub(super) main_mono: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) automation_modes: Vec<AutomationModeEntryDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) reference_track: Option<ReferenceTrackDto>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) device_output_routes: Vec<DeviceOutputRouteDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -523,6 +525,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) main_mono: bool,
     #[serde(default, deserialize_with = "read_automation_modes")]
     pub(super) automation_modes: Vec<AutomationModeEntryDto>,
+    #[serde(default)]
+    pub(super) reference_track: Option<ReferenceTrackDto>,
     #[serde(default, deserialize_with = "read_device_output_routes")]
     pub(super) device_output_routes: Vec<DeviceOutputRouteDto>,
     #[serde(default)]
@@ -531,6 +535,77 @@ pub(super) struct ProjectDe<'a> {
     pub(super) mark_types: Vec<MarkTypeDto>,
     #[serde(default, deserialize_with = "read_track_focal_ranges")]
     pub(super) track_focal_ranges: Vec<TrackFocalRangesDto>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReferenceSlotDto {
+    pub(super) start_frame: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) end_frame: Option<u64>,
+    #[serde(default)]
+    pub(super) loop_enabled: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(super) label: String,
+}
+
+impl From<&hex_project::ReferenceSlot> for ReferenceSlotDto {
+    fn from(slot: &hex_project::ReferenceSlot) -> Self {
+        Self {
+            start_frame: slot.start_frame,
+            end_frame: slot.end_frame,
+            loop_enabled: slot.loop_enabled,
+            label: slot.label.clone(),
+        }
+    }
+}
+
+impl From<ReferenceSlotDto> for hex_project::ReferenceSlot {
+    fn from(dto: ReferenceSlotDto) -> Self {
+        Self {
+            start_frame: dto.start_frame,
+            end_frame: dto.end_frame,
+            loop_enabled: dto.loop_enabled,
+            label: dto.label,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReferenceTrackDto {
+    pub(super) asset: u64,
+    pub(super) name: String,
+    #[serde(default)]
+    pub(super) gain_millidb: i32,
+    #[serde(default)]
+    pub(super) slots: [Option<ReferenceSlotDto>; hex_project::REFERENCE_SLOT_COUNT],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) active_slot: Option<u8>,
+}
+
+impl From<&hex_project::ReferenceTrack> for ReferenceTrackDto {
+    fn from(track: &hex_project::ReferenceTrack) -> Self {
+        Self {
+            asset: track.asset.value(),
+            name: track.name.clone(),
+            gain_millidb: track.gain_millidb,
+            slots: std::array::from_fn(|i| track.slots[i].as_ref().map(ReferenceSlotDto::from)),
+            active_slot: track.active_slot,
+        }
+    }
+}
+
+impl From<ReferenceTrackDto> for hex_project::ReferenceTrackSnapshot {
+    fn from(dto: ReferenceTrackDto) -> Self {
+        Self {
+            asset: dto.asset,
+            name: dto.name,
+            gain_millidb: dto.gain_millidb,
+            slots: dto.slots.map(|slot| slot.map(Into::into)),
+            active_slot: dto.active_slot,
+        }
+    }
 }
 
 #[derive(Deserialize)]

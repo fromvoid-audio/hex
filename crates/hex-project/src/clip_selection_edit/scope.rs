@@ -423,7 +423,13 @@ impl Command {
                 | TrackCommand::BalanceBy { .. }
                 | TrackCommand::MasterGainBy { .. }
                 | TrackCommand::ToggleMute(..)
-                | TrackCommand::ToggleTracksMute(..) => ClipCommandScope::Unrelated,
+                | TrackCommand::ToggleTracksMute(..)
+                | TrackCommand::SetReferenceTrackWithAsset(..)
+                | TrackCommand::SetReferenceTrack { .. }
+                | TrackCommand::ClearReferenceTrack
+                | TrackCommand::SetReferenceGain { .. }
+                | TrackCommand::SetReferenceSlot { .. }
+                | TrackCommand::SetReferenceActiveSlot { .. } => ClipCommandScope::Unrelated,
             },
         }
     }

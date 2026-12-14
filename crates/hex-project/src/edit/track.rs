@@ -259,6 +259,18 @@ impl Project {
                     .muted;
                 self.apply(Command::from(TrackCommand::Mute { track, muted }))
             }
+            TrackCommand::SetReferenceTrackWithAsset(import) => {
+                self.set_reference_track_with_asset(*import)
+            }
+            TrackCommand::SetReferenceTrack { asset, name } => {
+                self.set_reference_track(asset, name)
+            }
+            TrackCommand::ClearReferenceTrack => self.clear_reference_track(),
+            TrackCommand::SetReferenceGain { gain_millidb } => {
+                self.set_reference_gain(gain_millidb)
+            }
+            TrackCommand::SetReferenceSlot { index, slot } => self.set_reference_slot(index, slot),
+            TrackCommand::SetReferenceActiveSlot { slot } => self.set_reference_active_slot(slot),
             TrackCommand::InsertTrackWithDevice {
                 name,
                 before_track,

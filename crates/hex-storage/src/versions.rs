@@ -39,7 +39,13 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = AUTOMATION_MODES_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = REFERENCE_TRACK_SCHEMA_VERSION;
+/// Schema 160 persists the optional project-stored reference track (audio asset
+/// reference, level-matching gain trim, active cue slot, and 4 cue/loop slots)
+/// under the `reference_track` capability. Historical schemas `<= 159` migrate
+/// with `reference_track = None`, and projects without a reference track retain
+/// their prior minimum schema version.
+pub const REFERENCE_TRACK_SCHEMA_VERSION: u32 = 160;
 /// Schema 159 persists non-default (`!= Read`) console automation modes
 /// (`Off`, `Touch`, `Latch`, `Write`) for tracks, return buses, and Main
 /// (`automation_modes` capability). Historical schemas `<= 158` migrate with

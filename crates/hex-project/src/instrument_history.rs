@@ -94,6 +94,7 @@ impl Project {
             main_processing_bypassed,
             main_mono,
             main_automation_mode,
+            reference_track,
             tempo_map,
             meter_map,
             offline_assets,
@@ -126,6 +127,7 @@ impl Project {
             || main_processing_bypassed != &target.main_processing_bypassed
             || main_mono != &target.main_mono
             || main_automation_mode != &target.main_automation_mode
+            || reference_track != &target.reference_track
             || tempo_map != &target.tempo_map
             || meter_map != &target.meter_map
             || tracks.len() != target.tracks.len()
