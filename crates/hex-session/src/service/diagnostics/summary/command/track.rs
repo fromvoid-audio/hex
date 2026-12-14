@@ -260,6 +260,9 @@ pub(super) fn track_command(value: &TrackCommand) -> Description {
         TrackCommand::SetReferenceGain { gain_millidb } => {
             describe!("set_reference_gain"; ["gain_millidb" => gain_millidb]; omitted="")
         }
+        TrackCommand::CaptureReferenceSlot { index, .. } => {
+            describe!("capture_reference_slot"; ["index" => index]; omitted="label")
+        }
         TrackCommand::SetReferenceSlot { index, slot } => {
             describe!("set_reference_slot"; ["index" => index, "present" => slot.is_some()]; omitted="label")
         }

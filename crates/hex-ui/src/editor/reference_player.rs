@@ -703,13 +703,7 @@ impl EditorView {
             label: format!("cue {}", index + 1),
         };
         self.enqueue(Request::Edit(Command::from(
-            TrackCommand::SetReferenceSlot {
-                index,
-                slot: Some(slot),
-            },
-        )));
-        self.enqueue(Request::Edit(Command::from(
-            TrackCommand::SetReferenceActiveSlot { slot: Some(index) },
+            TrackCommand::CaptureReferenceSlot { index, slot },
         )));
         cx.notify();
     }

@@ -323,6 +323,11 @@ pub enum TrackCommand {
     SetReferenceGain {
         gain_millidb: i32,
     },
+    /// Capture a reference cue and select it in a single history entry.
+    CaptureReferenceSlot {
+        index: u8,
+        slot: crate::ReferenceSlot,
+    },
     /// Store, update, or clear one of the 4 reference track cue/loop slots (`0..4`).
     SetReferenceSlot {
         index: u8,
