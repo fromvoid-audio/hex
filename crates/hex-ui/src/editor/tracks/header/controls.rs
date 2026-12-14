@@ -246,11 +246,22 @@ impl EditorView {
         );
         let resident_layout =
             self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident;
-        let (switch_revision, (muted, soloed, solo_locked)) =
+        let (switch_revision, (canonical_muted, soloed, solo_locked)) =
             self.observed_track_switches(track_id).unwrap_or((
                 state.revision,
                 (track.muted(), track.soloed(), track.solo_locked()),
             ));
+        let mute_key = hex_session::automation_pass::AutomationPassLaneKey::TrackMixer {
+            track: track_id,
+            target: hex_project::MixerLaneTarget::Mute,
+        };
+        let latched_mute = self.recording.console_automation.latched_value(mute_key);
+        let muted = latched_mute.map_or(canonical_muted, |v| v >= 0.5);
+        let mute_border = if self.recording.console_automation.is_lane_latched(mute_key) {
+            theme::color_in(active_theme, theme::PaletteRole::WarmAccent)
+        } else {
+            theme::control_style(active_theme).border
+        };
         let trace_paint = crate::diagnostics::actions_enabled(cx);
         let generation = self.project_generation;
         let (active_background, active_text) =
@@ -288,7 +299,7 @@ impl EditorView {
         .h(px(14.0))
         .text_size(px(10.0))
         .border_1()
-        .border_color(rgb(theme::control_style(active_theme).border))
+        .border_color(rgb(mute_border))
         .child(theme::text((track_index + 1).to_string()))
         .on_click(cx.listener(move |view, _, _, cx| {
             cx.stop_propagation();
@@ -391,6 +402,11 @@ impl EditorView {
                     .child(activator)
                     .children([gain_lane, sends])
                     .child(processing_bypass)
+                    .child(self.automation_mode_pill(
+                        hex_project::AutomationModeOwner::Track(track_id),
+                        false,
+                        cx,
+                    ))
                     .child(div().flex_1())
                     .child(self.sample_arm_button(sample_source, cx))
                     .child(solo)

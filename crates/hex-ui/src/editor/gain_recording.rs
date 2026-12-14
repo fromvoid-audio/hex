@@ -250,7 +250,10 @@ impl EditorView {
             } => (track, MixerRecordingControl::Send(return_track.value())),
             _ => return Ok(None),
         };
-        if !self.automation_record_active() || !self.is_track_armed(track_id) {
+        if self
+            .owner_writes_automation(hex_project::AutomationModeOwner::Track(track_id))
+            .is_none()
+        {
             return Ok(None);
         }
         if self.persistence.automation_close_preflight.frozen() {
@@ -372,8 +375,8 @@ impl EditorView {
         if self.recording.gain.owns_active_gesture(target) {
             return true;
         }
-        self.automation_record_active()
-            && self.is_track_armed(track)
+        self.owner_writes_automation(hex_project::AutomationModeOwner::Track(track))
+            .is_some()
             && self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
             && !self.recording.gain.blocks_edits()
             && !self.recording.native_automation.busy()

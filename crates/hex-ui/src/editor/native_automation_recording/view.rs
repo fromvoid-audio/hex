@@ -194,7 +194,7 @@ impl EditorView {
             .is_some_and(|status| status.playing.load(Acquire));
         let desired_playing = self.audio_pub.play_intent.desired_playing(playing);
         let automation_record_armed_track =
-            self.automation_record_active() && self.device_belongs_to_armed_track(origin.device);
+            self.device_writes_live_automation(origin.device).is_some();
         self.recording.native_automation.begin_plugin_for_mode(
             &mut self.device_panel.gesture,
             origin,
@@ -288,9 +288,8 @@ impl EditorView {
             arm.target == (ArmTarget::Native { device, kind })
                 && arm.generation == self.project_generation
         });
-        let unarmed_eligible = explicit_arm.is_none()
-            && self.automation_record_active()
-            && self.device_belongs_to_armed_track(device);
+        let unarmed_eligible =
+            explicit_arm.is_none() && self.device_writes_live_automation(device).is_some();
         if explicit_arm.is_none() && !unarmed_eligible {
             return Ok(None);
         }

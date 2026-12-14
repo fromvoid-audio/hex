@@ -555,7 +555,12 @@ impl EditorView {
                     super::sample_recorder::Arm::Output(hex_engine::OutputCaptureId::Track(id)),
                     cx,
                 ))
-                .child(self.track_processing_bypass_button(active_theme, track, 16.0, true, cx));
+                .child(self.track_processing_bypass_button(active_theme, track, 16.0, true, cx))
+                .child(self.automation_mode_pill(
+                    hex_project::AutomationModeOwner::Track(id),
+                    true,
+                    cx,
+                ));
             let left_col = div()
                 .flex_1()
                 .min_w_0()
@@ -747,6 +752,11 @@ impl EditorView {
                                             ))
                                             .child(self.sample_arm_button(
                                                 super::sample_recorder::Arm::Main,
+                                                cx,
+                                            ))
+                                            .child(self.automation_mode_pill(
+                                                hex_project::AutomationModeOwner::Main,
+                                                true,
                                                 cx,
                                             )),
                                     ),
