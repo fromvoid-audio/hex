@@ -191,6 +191,7 @@ pub(in crate::editor) struct DevicePanelState {
     // resumes playback once that edit settles (Pulse #3784).
     pub(in crate::editor) sampler_edit_resume: Option<u64>,
     pub(in crate::editor) sample_recorder: super::super::sample_recorder::Recorder,
+    pub(in crate::editor) reference_player: super::super::reference_player::ReferencePlayerState,
     pub(in crate::editor) project_spectrum: super::super::project_spectrum::ProjectSpectrumState,
     // One existing read-only view per transient protocol, never a prepared graph/resource set.
     pub(in crate::editor) resident_preview: Option<hex_session::service::DevicePreview>,

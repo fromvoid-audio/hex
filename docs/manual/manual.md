@@ -649,6 +649,16 @@ the [rolling recorder](#rescue-a-sound-you-played-before-pressing-record) holds 
 - press **`command+shift+i`** to toggle rolling recorder isolation on the monitored source (track, return, or main output).
 - press **`command+shift+k`** to keep the current rolling audio capture so you can audition and drag excerpts directly into your arrangement.
 
+## reference track player and spectrum comparison
+
+click **`reference`** in the top spectrum/recorder pane to open the project reference track player. loaded reference tracks, level-matching gain trim, and all four cue/loop slots are saved with the project and surface in missing media relinking if moved.
+
+- **load audio**: click **`load…`** or drag a wav, aiff, or flac file onto the reference player pane.
+- **seek and loop**: click the waveform to move the playhead, drag across the waveform to draw a loop region, drag loop edges to resize, `shift`-drag inside a loop to slide it, and scroll to zoom or pan.
+- **four storable cue/loop slots (`1`–`4`)**: click an empty slot to store the current playhead and loop region; click a stored slot to recall it immediately; `shift`-click to overwrite, `option`-click to toggle per-slot looping, or right-click to clear.
+- **quick a/b toggle (`shift+r`)**: click **`ref` / `mix`** in the transport bar, spectrum controls, or reference player—or press **`shift+r`**—for a click-free crossfade between monitoring your mix and the reference track.
+- **overlaid spectrum comparison (`cmp`)**: click **`cmp`** in the spectrum controls or reference player to overlay the live reference track spectrum (amber) alongside your project master spectrum in distinct colors.
+
 ## retrospective capture midi and capture automation
 
 - **capture midi (`command+option+c`)**: captures notes you played live without clicking record and inserts them into the arrangement as a midi clip.
@@ -1067,6 +1077,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | open microtonal tuning / mts-esp editor | `command+option+t` |
 | capture midi / capture automation | `command+option+c` / `command+option+a` |
 | rolling recorder isolate / keep capture | `command+shift+i` / `command+shift+k` |
+| toggle reference track / mix monitoring (a/b) | `shift+r` |
 | settings | `command+,` |
 | open changelog | `command+shift+l` |
 | report issue / request | `command+shift+r` |

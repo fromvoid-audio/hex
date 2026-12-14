@@ -1,0 +1,759 @@
+//! Full-featured reference track media player hosted in the top spectrum/recorder
+//! pane alongside the project spectrum analyzer and sample recorder.
+//!
+//! Canonical track identity, gain trim, and 4 storable cue/loop slots live in
+//! `hex-project::ReferenceTrack`; real-time playback, click-free A/B monitor
+//! crossfade, and concurrent reference spectrum capture live in `hex-audio`.
+mod panel;
+#[cfg(all(test, feature = "ui-test-support"))]
+mod tests;
+mod waveform;
+
+use super::{EditorView, waveform::button};
+use crate::theme;
+use gpui::{
+    Bounds, Context, Div, ExternalPaths, Hsla, MouseButton, PathPromptOptions, Pixels, Stateful,
+    div, prelude::*, px, rgb,
+};
+use hex_audio::reference_player::Snapshot;
+use hex_project::{
+    AssetId, Command, ElementColor, REFERENCE_GAIN_MAX_MILLIDB, REFERENCE_GAIN_MIN_MILLIDB,
+    REFERENCE_SLOT_COUNT, ReferenceSlot, ReferenceTrack, TrackCommand,
+};
+use hex_session::service::{Request, reference_audio};
+use std::{
+    cell::Cell,
+    path::PathBuf,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+const GAIN_STEP_MILLIDB: i32 = 1_000;
+const MIN_VIEW_FRAMES: u64 = 256;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LoadedReferenceKey {
+    project_generation: u64,
+    asset: AssetId,
+    path: PathBuf,
+    output_identity: Option<u64>,
+    sample_rate: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum WaveformDragKind {
+    Pending {
+        anchor: u64,
+        anchor_x: f32,
+    },
+    DrawLoop {
+        anchor: u64,
+    },
+    ResizeLeft {
+        end: u64,
+    },
+    ResizeRight {
+        start: u64,
+    },
+    SlideLoop {
+        anchor: u64,
+        orig_start: u64,
+        orig_end: u64,
+    },
+}
+
+pub(in crate::editor) struct ReferencePlayerState {
+    pub(in crate::editor) visible: bool,
+    pub(in crate::editor) compare_spectrum: bool,
+    pub(in crate::editor) monitor_reference: bool,
+    loaded_key: Option<LoadedReferenceKey>,
+    loading_key: Option<LoadedReferenceKey>,
+    cancel_load: Arc<AtomicBool>,
+    peaks: Option<Rc<[f32]>>,
+    total_frames: u64,
+    sample_rate: u32,
+    view_start: u64,
+    view_end: u64,
+    loop_enabled: bool,
+    loop_start: u64,
+    loop_end: u64,
+    applied_gain_millidb: Option<i32>,
+    snapshot: Option<Snapshot>,
+    error: Option<String>,
+    bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    drag: Option<WaveformDragKind>,
+}
+
+impl Default for ReferencePlayerState {
+    fn default() -> Self {
+        Self {
+            visible: false,
+            compare_spectrum: false,
+            monitor_reference: false,
+            loaded_key: None,
+            loading_key: None,
+            cancel_load: Arc::new(AtomicBool::new(false)),
+            peaks: None,
+            total_frames: 0,
+            sample_rate: 48_000,
+            view_start: 0,
+            view_end: 0,
+            loop_enabled: false,
+            loop_start: 0,
+            loop_end: 0,
+            applied_gain_millidb: None,
+            snapshot: None,
+            error: None,
+            bounds: Rc::new(Cell::new(None)),
+            drag: None,
+        }
+    }
+}
+
+impl Drop for ReferencePlayerState {
+    fn drop(&mut self) {
+        self.cancel_load.store(true, Ordering::Relaxed);
+    }
+}
+
+impl ReferencePlayerState {
+    pub(super) fn current_position(&self) -> u64 {
+        self.snapshot
+            .map_or(0, |snap| snap.position)
+            .min(self.total_frames)
+    }
+
+    pub(super) fn is_playing(&self) -> bool {
+        self.snapshot.is_some_and(|snap| snap.playing)
+    }
+
+    fn reset_media(&mut self) {
+        self.cancel_load.store(true, Ordering::Relaxed);
+        self.cancel_load = Arc::new(AtomicBool::new(false));
+        self.loaded_key = None;
+        self.loading_key = None;
+        self.peaks = None;
+        self.total_frames = 0;
+        self.view_start = 0;
+        self.view_end = 0;
+        self.loop_enabled = false;
+        self.loop_start = 0;
+        self.loop_end = 0;
+        self.applied_gain_millidb = None;
+        self.snapshot = None;
+        self.monitor_reference = false;
+        self.compare_spectrum = false;
+        self.drag = None;
+    }
+}
+
+pub(super) fn millidb_to_linear(millidb: i32) -> f32 {
+    let clamped = millidb.clamp(REFERENCE_GAIN_MIN_MILLIDB, REFERENCE_GAIN_MAX_MILLIDB);
+    10.0_f32.powf(clamped as f32 / 20_000.0)
+}
+
+pub(super) fn format_time(frames: u64, sample_rate: u32) -> String {
+    let rate = sample_rate.max(1) as f64;
+    let total_tenths = ((frames as f64 / rate) * 10.0).floor().max(0.0) as u64;
+    let minutes = total_tenths / 600;
+    let seconds = (total_tenths % 600) / 10;
+    let tenths = total_tenths % 10;
+    format!("{minutes:02}:{seconds:02}.{tenths}")
+}
+
+impl EditorView {
+    pub(in crate::editor) fn has_reference_track(&self) -> bool {
+        self.state
+            .as_ref()
+            .is_some_and(|state| state.project.reference_track().is_some())
+    }
+
+    pub(in crate::editor) fn reference_track(&self) -> Option<&ReferenceTrack> {
+        self.state.as_ref()?.project.reference_track()
+    }
+
+    /// Switch the top spectrum/recorder slot to Reference Player mode.
+    pub(in crate::editor) fn open_reference_player(&mut self, cx: &mut Context<Self>) {
+        self.device_panel.project_spectrum.visible = true;
+        self.device_panel.sample_recorder.visible = false;
+        self.device_panel.reference_player.visible = true;
+        self.tick_project_spectrum(cx);
+        cx.notify();
+    }
+
+    /// Switch the top spectrum/recorder slot back to Spectrum Analyzer mode.
+    pub(in crate::editor) fn open_project_spectrum_mode(&mut self, cx: &mut Context<Self>) {
+        self.device_panel.project_spectrum.visible = true;
+        self.device_panel.sample_recorder.visible = false;
+        self.device_panel.reference_player.visible = false;
+        self.tick_project_spectrum(cx);
+        cx.notify();
+    }
+
+    /// Mode-switcher button shown in the Spectrum and Sample Recorder headers.
+    pub(in crate::editor) fn reference_player_mode_button(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let active = self.device_panel.reference_player.visible;
+        let label = if active { "spectrum" } else { "reference" };
+        button(
+            &*cx,
+            label,
+            "open reference track player",
+            ("reference-player-mode", 0),
+        )
+        .w_auto()
+        .px_1()
+        .whitespace_nowrap()
+        .debug_selector(|| "reference-player-mode".into())
+        .on_click(cx.listener(|view, _, _, cx| {
+            cx.stop_propagation();
+            if view.device_panel.reference_player.visible {
+                view.open_project_spectrum_mode(cx);
+            } else {
+                view.open_reference_player(cx);
+            }
+        }))
+    }
+
+    /// Compact A/B monitor toggle pill displayed in the main transport bar when a
+    /// reference track is attached to the project.
+    pub(in crate::editor) fn transport_reference_ab_button(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        if !self.has_reference_track() {
+            return None;
+        }
+        let active_theme = theme::ActiveTheme::get(cx);
+        let monitoring_ref = self.device_panel.reference_player.monitor_reference;
+        let amber = theme::element_colors(active_theme, ElementColor::Amber);
+        let bg = if monitoring_ref {
+            rgb(amber.accent)
+        } else {
+            rgb(active_theme.color(theme::PaletteRole::Surface))
+        };
+        let fg = if monitoring_ref {
+            rgb(active_theme.color(theme::PaletteRole::Background))
+        } else {
+            rgb(active_theme.color(theme::PaletteRole::Muted))
+        };
+        Some(
+            div()
+                .id("transport-reference-ab")
+                .debug_selector(|| "transport-reference-ab".into())
+                .h(px(20.0))
+                .px(px(6.0))
+                .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
+                .border_1()
+                .border_color(rgb(if monitoring_ref {
+                    amber.accent
+                } else {
+                    active_theme.color(theme::PaletteRole::Border)
+                }))
+                .bg(bg)
+                .text_color(fg)
+                .text_xs()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(theme::text(if monitoring_ref { "ref" } else { "mix" }))
+                .tooltip(move |_, cx| {
+                    cx.new(|_| super::transport::MiniTooltip {
+                        kind: crate::tooltips::Kind::Identification,
+                        description: "toggle reference / mix monitoring (shift+r)".into(),
+                    })
+                    .into()
+                })
+                .on_click(cx.listener(|view, _, _, cx| {
+                    cx.stop_propagation();
+                    view.toggle_reference_audition(cx);
+                })),
+        )
+    }
+
+    /// Open native file picker to load a project-backed reference audio track.
+    pub(super) fn prompt_load_reference_track(&mut self, cx: &mut Context<Self>) {
+        let prompt = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(theme::text("choose reference audio track")),
+        });
+        let this = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let Ok(Ok(Some(paths))) = prompt.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                view.import_reference_track_path(path, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(in crate::editor) fn import_reference_track_path(
+        &mut self,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        self.device_panel.reference_player.error = None;
+        self.enqueue(Request::ImportReferenceTrack { path });
+        cx.notify();
+    }
+
+    /// Quick A/B monitor toggle (`ref` / `mix`), also triggered by `shift-r`.
+    pub(in crate::editor) fn toggle_reference_audition(&mut self, cx: &mut Context<Self>) {
+        if !self.has_reference_track() {
+            return;
+        }
+        let next = !self.device_panel.reference_player.monitor_reference;
+        if let Some(audio) = self.audio.as_mut() {
+            if let Err(err) = audio.control.reference_set_monitor(next) {
+                self.device_panel.reference_player.error = Some(err.0.into());
+                cx.notify();
+                return;
+            }
+            if next {
+                if !audio
+                    .control
+                    .reference_snapshot()
+                    .is_some_and(|s| s.playing)
+                {
+                    let _ = audio.control.reference_set_playing(true);
+                }
+            } else if !self.device_panel.reference_player.compare_spectrum {
+                let _ = audio.control.reference_set_playing(false);
+            }
+            self.device_panel.reference_player.snapshot = audio.control.reference_snapshot();
+        }
+        self.device_panel.reference_player.monitor_reference = next;
+        self.device_panel.project_spectrum.invalidate_plot_cache();
+        self.sync_project_spectrum_canvas(std::time::Instant::now(), cx);
+        cx.notify();
+    }
+
+    /// Toggle overlaid Master + Reference dual-color comparison in the spectrum view.
+    pub(in crate::editor) fn toggle_reference_spectrum_compare(&mut self, cx: &mut Context<Self>) {
+        if !self.has_reference_track() {
+            return;
+        }
+        let next = !self.device_panel.reference_player.compare_spectrum;
+        self.device_panel.reference_player.compare_spectrum = next;
+        self.device_panel
+            .project_spectrum
+            .set_compare_reference(next);
+        if next
+            && let Some(audio) = self.audio.as_mut()
+            && !audio
+                .control
+                .reference_snapshot()
+                .is_some_and(|s| s.playing)
+        {
+            let _ = audio.control.reference_set_playing(true);
+            self.device_panel.reference_player.snapshot = audio.control.reference_snapshot();
+        }
+        self.sync_project_spectrum_canvas(std::time::Instant::now(), cx);
+        cx.notify();
+    }
+
+    pub(super) fn reference_toggle_play(&mut self, cx: &mut Context<Self>) {
+        let playing = self.device_panel.reference_player.is_playing();
+        if let Some(audio) = self.audio.as_mut() {
+            if let Err(err) = audio.control.reference_set_playing(!playing) {
+                self.device_panel.reference_player.error = Some(err.0.into());
+            } else {
+                self.device_panel.reference_player.error = None;
+                self.device_panel.reference_player.snapshot = audio.control.reference_snapshot();
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn reference_stop(&mut self, cx: &mut Context<Self>) {
+        let target = if self.device_panel.reference_player.loop_enabled {
+            self.device_panel.reference_player.loop_start
+        } else {
+            0
+        };
+        if let Some(audio) = self.audio.as_mut() {
+            let _ = audio.control.reference_set_playing(false);
+            let _ = audio.control.reference_seek(target);
+            self.device_panel.reference_player.snapshot = audio.control.reference_snapshot();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn reference_toggle_loop(&mut self, cx: &mut Context<Self>) {
+        let next = !self.device_panel.reference_player.loop_enabled;
+        let start = self.device_panel.reference_player.loop_start;
+        let end = self.device_panel.reference_player.loop_end;
+        self.apply_reference_loop(next, start, end, cx);
+    }
+
+    pub(super) fn apply_reference_loop(
+        &mut self,
+        enabled: bool,
+        start: u64,
+        end: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let total = self.device_panel.reference_player.total_frames;
+        let clamped_start = start.min(total);
+        let clamped_end = if end == 0 { 0 } else { end.min(total) };
+        let (final_start, final_end) = if clamped_end != 0 && clamped_end <= clamped_start {
+            (clamped_start, 0)
+        } else {
+            (clamped_start, clamped_end)
+        };
+        self.device_panel.reference_player.loop_enabled = enabled;
+        self.device_panel.reference_player.loop_start = final_start;
+        self.device_panel.reference_player.loop_end = final_end;
+        if let Some(audio) = self.audio.as_mut() {
+            let _ = audio
+                .control
+                .reference_set_loop(enabled, final_start, final_end);
+            self.device_panel.reference_player.snapshot = audio.control.reference_snapshot();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn reference_seek_to(&mut self, frame: u64, cx: &mut Context<Self>) {
+        let clamped = frame.min(self.device_panel.reference_player.total_frames);
+        if let Some(audio) = self.audio.as_mut() {
+            let _ = audio.control.reference_seek(clamped);
+            self.device_panel.reference_player.snapshot = audio.control.reference_snapshot();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn reference_adjust_gain_millidb(&mut self, delta: i32, cx: &mut Context<Self>) {
+        let Some(current) = self.reference_track().map(|r| r.gain_millidb) else {
+            return;
+        };
+        let next = current
+            .saturating_add(delta)
+            .clamp(REFERENCE_GAIN_MIN_MILLIDB, REFERENCE_GAIN_MAX_MILLIDB);
+        self.reference_set_gain_millidb(next, cx);
+    }
+
+    pub(super) fn reference_set_gain_millidb(&mut self, gain_millidb: i32, cx: &mut Context<Self>) {
+        let clamped = gain_millidb.clamp(REFERENCE_GAIN_MIN_MILLIDB, REFERENCE_GAIN_MAX_MILLIDB);
+        if let Some(audio) = self.audio.as_mut() {
+            let _ = audio.control.reference_set_gain(millidb_to_linear(clamped));
+            self.device_panel.reference_player.applied_gain_millidb = Some(clamped);
+        }
+        self.enqueue(Request::Edit(Command::from(
+            TrackCommand::SetReferenceGain {
+                gain_millidb: clamped,
+            },
+        )));
+        cx.notify();
+    }
+
+    pub(super) fn reference_clear_track(&mut self, cx: &mut Context<Self>) {
+        if let Some(audio) = self.audio.as_mut() {
+            audio.control.reference_clear();
+        }
+        self.device_panel.reference_player.reset_media();
+        self.device_panel
+            .project_spectrum
+            .set_compare_reference(false);
+        self.enqueue(Request::Edit(Command::from(
+            TrackCommand::ClearReferenceTrack,
+        )));
+        cx.notify();
+    }
+
+    /// Store current playhead & active loop region into slot `index` (0..4).
+    pub(super) fn reference_store_slot(&mut self, index: u8, cx: &mut Context<Self>) {
+        if usize::from(index) >= REFERENCE_SLOT_COUNT || !self.has_reference_track() {
+            return;
+        }
+        let playback_frames = self
+            .state
+            .as_ref()
+            .and_then(|state| {
+                let reference = state.project.reference_track()?;
+                Some(state.project.asset(reference.asset)?.playback_frames())
+            })
+            .unwrap_or(self.device_panel.reference_player.total_frames);
+        if playback_frames == 0 {
+            return;
+        }
+        let state = &self.device_panel.reference_player;
+        let has_region = state.loop_end > state.loop_start && state.loop_end <= playback_frames;
+        let start_frame = if has_region {
+            state.loop_start.min(playback_frames - 1)
+        } else {
+            state.current_position().min(playback_frames - 1)
+        };
+        let end_frame = has_region.then_some(state.loop_end.min(playback_frames));
+        let loop_enabled = state.loop_enabled;
+        let slot = ReferenceSlot {
+            start_frame,
+            end_frame,
+            loop_enabled,
+            label: format!("cue {}", index + 1),
+        };
+        self.enqueue(Request::Edit(Command::from(
+            TrackCommand::SetReferenceSlot {
+                index,
+                slot: Some(slot),
+            },
+        )));
+        self.enqueue(Request::Edit(Command::from(
+            TrackCommand::SetReferenceActiveSlot { slot: Some(index) },
+        )));
+        cx.notify();
+    }
+
+    /// Recall a stored cue/loop slot (jump playhead and load its loop setting).
+    pub(super) fn reference_recall_slot(&mut self, index: u8, cx: &mut Context<Self>) {
+        let Some(slot) = self
+            .reference_track()
+            .and_then(|r| r.slots.get(usize::from(index)))
+            .and_then(|slot| slot.clone())
+        else {
+            self.reference_store_slot(index, cx);
+            return;
+        };
+        let loop_end = slot.end_frame.unwrap_or(0);
+        self.apply_reference_loop(slot.loop_enabled, slot.start_frame, loop_end, cx);
+        self.reference_seek_to(slot.start_frame, cx);
+        self.enqueue(Request::Edit(Command::from(
+            TrackCommand::SetReferenceActiveSlot { slot: Some(index) },
+        )));
+        cx.notify();
+    }
+
+    /// Toggle the stored `loop_enabled` option on slot `index` (0..4).
+    pub(super) fn reference_toggle_slot_loop(&mut self, index: u8, cx: &mut Context<Self>) {
+        let Some(mut slot) = self
+            .reference_track()
+            .and_then(|r| r.slots.get(usize::from(index)))
+            .and_then(|slot| slot.clone())
+        else {
+            return;
+        };
+        slot.loop_enabled = !slot.loop_enabled;
+        let active = self
+            .reference_track()
+            .is_some_and(|r| r.active_slot == Some(index));
+        if active {
+            self.apply_reference_loop(
+                slot.loop_enabled,
+                slot.start_frame,
+                slot.end_frame.unwrap_or(0),
+                cx,
+            );
+        }
+        self.enqueue(Request::Edit(Command::from(
+            TrackCommand::SetReferenceSlot {
+                index,
+                slot: Some(slot),
+            },
+        )));
+        cx.notify();
+    }
+
+    /// Clear stored cue/loop slot `index` (0..4).
+    pub(super) fn reference_clear_slot(&mut self, index: u8, cx: &mut Context<Self>) {
+        if usize::from(index) >= REFERENCE_SLOT_COUNT || !self.has_reference_track() {
+            return;
+        }
+        self.enqueue(Request::Edit(Command::from(
+            TrackCommand::SetReferenceSlot { index, slot: None },
+        )));
+        cx.notify();
+    }
+
+    /// Synchronize the reference track loader, gain trim, and live playback
+    /// snapshot with the canonical project and audio output on each editor tick.
+    pub(in crate::editor) fn tick_reference_player(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some(audio) = self.audio.as_mut() {
+            audio.control.reclaim_reference_player();
+        }
+        let target = self.state.as_ref().and_then(|state| {
+            let reference = state.project.reference_track()?;
+            let asset = state.project.asset(reference.asset)?;
+            let offline = state.project.asset_offline(asset.id());
+            let path = reference_audio::resolve_reference_asset_path(
+                asset,
+                state.document_path.as_deref(),
+            );
+            let output_identity = self
+                .audio
+                .as_ref()
+                .and_then(|audio| audio.control.output_identity());
+            let sample_rate = self
+                .audio
+                .as_ref()
+                .map_or(state.project.sample_rate(), |audio| audio.sample_rate);
+            Some((
+                LoadedReferenceKey {
+                    project_generation: self.project_generation,
+                    asset: asset.id(),
+                    path,
+                    output_identity,
+                    sample_rate,
+                },
+                offline,
+                reference.gain_millidb,
+                reference
+                    .active_slot
+                    .and_then(|idx| reference.slots.get(usize::from(idx)))
+                    .and_then(|slot| slot.clone()),
+            ))
+        });
+
+        let Some((key, offline, gain_millidb, active_slot)) = target else {
+            let had_any = self.device_panel.reference_player.loaded_key.is_some()
+                || self.device_panel.reference_player.loading_key.is_some()
+                || self.device_panel.reference_player.monitor_reference
+                || self.device_panel.reference_player.compare_spectrum;
+            if had_any {
+                if let Some(audio) = self.audio.as_mut() {
+                    audio.control.reference_clear();
+                }
+                self.device_panel.reference_player.reset_media();
+                self.device_panel
+                    .project_spectrum
+                    .set_compare_reference(false);
+            }
+            return had_any;
+        };
+
+        if offline {
+            let changed = self.device_panel.reference_player.loaded_key.is_some()
+                || self.device_panel.reference_player.error.is_none();
+            if self.device_panel.reference_player.loaded_key.is_some() {
+                if let Some(audio) = self.audio.as_mut() {
+                    audio.control.reference_clear();
+                }
+                self.device_panel.reference_player.reset_media();
+            }
+            self.device_panel.reference_player.error =
+                Some("reference track is offline · relink missing media".into());
+            return changed;
+        }
+
+        if self.device_panel.reference_player.applied_gain_millidb != Some(gain_millidb)
+            && let Some(audio) = self.audio.as_mut()
+        {
+            let _ = audio
+                .control
+                .reference_set_gain(millidb_to_linear(gain_millidb));
+            self.device_panel.reference_player.applied_gain_millidb = Some(gain_millidb);
+        }
+
+        let needs_load = self.device_panel.reference_player.loaded_key.as_ref() != Some(&key)
+            && self.device_panel.reference_player.loading_key.as_ref() != Some(&key);
+        if needs_load {
+            self.device_panel
+                .reference_player
+                .cancel_load
+                .store(true, Ordering::Relaxed);
+            let cancel = Arc::new(AtomicBool::new(false));
+            self.device_panel.reference_player.cancel_load = Arc::clone(&cancel);
+            self.device_panel.reference_player.loading_key = Some(key.clone());
+            self.device_panel.reference_player.error = None;
+            let path = key.path.clone();
+            let output_rate = key.sample_rate;
+            let this = cx.entity().downgrade();
+            cx.spawn(async move |_, cx| {
+                let worker_cancel = Arc::clone(&cancel);
+                let result = cx
+                    .background_executor()
+                    .spawn(async move {
+                        reference_audio::load_reference_audio(&path, output_rate, &worker_cancel)
+                    })
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    if !Arc::ptr_eq(&view.device_panel.reference_player.cancel_load, &cancel) {
+                        return;
+                    }
+                    view.device_panel.reference_player.loading_key = None;
+                    match result {
+                        Ok(loaded) => {
+                            let load_ok = view.audio.as_mut().map_or(Ok(1), |audio| {
+                                let res = audio.control.reference_load(Arc::clone(&loaded.audio));
+                                if res.is_ok() {
+                                    let _ = audio
+                                        .control
+                                        .reference_set_gain(millidb_to_linear(gain_millidb));
+                                    if let Some(slot) = active_slot.as_ref() {
+                                        let _ = audio.control.reference_set_loop(
+                                            slot.loop_enabled,
+                                            slot.start_frame,
+                                            slot.end_frame.unwrap_or(0),
+                                        );
+                                        let _ = audio.control.reference_seek(slot.start_frame);
+                                    }
+                                }
+                                res
+                            });
+                            match load_ok {
+                                Ok(_) => {
+                                    let rp = &mut view.device_panel.reference_player;
+                                    rp.loaded_key = Some(key);
+                                    rp.peaks = Some(loaded.peaks.as_ref().into());
+                                    rp.total_frames = loaded.total_frames;
+                                    rp.sample_rate = loaded.sample_rate;
+                                    rp.view_start = 0;
+                                    rp.view_end = loaded.total_frames;
+                                    rp.applied_gain_millidb = Some(gain_millidb);
+                                    if let Some(slot) = active_slot {
+                                        rp.loop_enabled = slot.loop_enabled;
+                                        rp.loop_start = slot.start_frame.min(loaded.total_frames);
+                                        rp.loop_end =
+                                            slot.end_frame.unwrap_or(0).min(loaded.total_frames);
+                                    } else {
+                                        rp.loop_enabled = false;
+                                        rp.loop_start = 0;
+                                        rp.loop_end = 0;
+                                    }
+                                    rp.snapshot = view
+                                        .audio
+                                        .as_ref()
+                                        .and_then(|a| a.control.reference_snapshot());
+                                    rp.error = None;
+                                }
+                                Err(err) => {
+                                    view.device_panel.reference_player.error = Some(err.0.into());
+                                }
+                            }
+                        }
+                        Err(reason) => {
+                            view.device_panel.reference_player.error = Some(reason);
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return true;
+        }
+
+        let snapshot = self
+            .audio
+            .as_ref()
+            .and_then(|audio| audio.control.reference_snapshot());
+        let changed = self.device_panel.reference_player.snapshot != snapshot;
+        if changed {
+            self.device_panel.reference_player.snapshot = snapshot;
+            if let Some(snap) = snapshot {
+                self.device_panel.reference_player.monitor_reference = snap.monitor_reference;
+            }
+        }
+        changed && self.device_panel.reference_player.visible
+    }
+}

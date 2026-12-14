@@ -44,6 +44,7 @@ impl EditorView {
                             .child(theme::text("sample recorder")),
                     )
                     .child(self.sample_recorder_mode_button(cx))
+                    .child(self.reference_player_mode_button(cx))
                     .child(
                         button(
                             active_theme,

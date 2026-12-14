@@ -26,6 +26,9 @@ impl EditorView {
         if self.device_panel.sample_recorder.visible {
             return self.sample_recorder_panel(height, cx);
         }
+        if self.device_panel.reference_player.visible {
+            return self.reference_player_panel(height, cx);
+        }
         let active_theme = theme::ActiveTheme::get(cx);
         let style = theme::device_style(active_theme, theme::DeviceStyleRole::Display);
         let full_plot = self.project_spectrum_full_plot_visible(window, chrome);
@@ -87,8 +90,17 @@ impl EditorView {
                     created
                 }
             };
+            let has_reference = self.has_reference_track();
+            let monitor_reference = self.device_panel.reference_player.monitor_reference;
             controls_entity.update(cx, |view, _| {
-                view.sync(expanded, show_analyzer_pills, options, style);
+                view.sync(
+                    expanded,
+                    show_analyzer_pills,
+                    options,
+                    has_reference,
+                    monitor_reference,
+                    style,
+                );
             });
             self.sync_project_spectrum_canvas_with_notify(now, false, cx);
             let divider_color = active_theme.color(theme::PaletteRole::Border);
@@ -191,7 +203,8 @@ impl EditorView {
                             view.toggle_project_spectrum(cx);
                         })),
                 )
-                .child(self.sample_recorder_mode_button(cx));
+                .child(self.sample_recorder_mode_button(cx))
+                .child(self.reference_player_mode_button(cx));
 
             if expanded {
                 let (layers, _) = self

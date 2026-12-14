@@ -10,8 +10,9 @@ use super::super::{
     KeepRollingAudioCapture, LoopSelection, MidiOctaveDown, MidiOctaveUp, MoveLeft, MoveRight,
     NextTrack, PanTimelineLeft, PanTimelineRight, PasteTimeSelection, PreviousTrack, Quit,
     QuitFromMenu, RemoveTrack, SelectAllTrackClips, SetScopeEnd, SetScopeStart, SplitClip,
-    ToggleFocalPoint, ToggleLoop, ToggleMute, ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft,
-    TrimRight, WaveformZoomIn, WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
+    ToggleFocalPoint, ToggleLoop, ToggleMute, ToggleReferenceAudition,
+    ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft, TrimRight, WaveformZoomIn,
+    WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
 };
 use crate::diagnostics::ActionTraceContext as _;
 use gpui::{Context, prelude::*};
@@ -616,6 +617,9 @@ impl EditorView {
         .on_action(cx.trace(|view, _: &KeepRollingAudioCapture, _, cx| {
             view.keep_rolling_capture();
             cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &ToggleReferenceAudition, _, cx| {
+            view.toggle_reference_audition(cx);
         }))
         .on_action(cx.trace(|view, _: &IsolateSolo, window, cx| {
             if super::solo_key_blocked_by_context(&window.context_stack()) {
