@@ -618,7 +618,12 @@ impl EditorView {
             view.keep_rolling_capture();
             cx.notify();
         }))
-        .on_action(cx.trace(|view, _: &ToggleReferenceAudition, _, cx| {
+        .on_action(cx.trace(|view, _: &ToggleReferenceAudition, window, cx| {
+            if super::reference_audition_key_blocked_by_context(&window.context_stack())
+                || view.is_free_text_naming()
+            {
+                return;
+            }
             view.toggle_reference_audition(cx);
         }))
         .on_action(cx.trace(|view, _: &IsolateSolo, window, cx| {

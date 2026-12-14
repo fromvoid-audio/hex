@@ -9,7 +9,9 @@ mod timeline_actions;
 mod workspace_actions;
 
 pub(super) use pointer_events::{
-    SoloShortcut, classify_solo_keystroke, mute_key_blocked_by_context, solo_key_blocked_by_context,
+    SoloShortcut, classify_solo_keystroke, is_reference_audition_keystroke,
+    mute_key_blocked_by_context, reference_audition_key_blocked_by_context,
+    solo_key_blocked_by_context,
 };
 
 #[cfg(all(test, feature = "ui-test-support"))]

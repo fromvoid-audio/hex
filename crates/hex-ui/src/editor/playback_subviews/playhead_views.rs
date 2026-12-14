@@ -626,7 +626,8 @@ impl Render for DeviceOverlaysView {
             .capture_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
                 let handled = editor
                     .update(cx, |view, cx| {
-                        view.handle_space_key_down(event, window, cx)
+                        view.handle_reference_audition_key_down(event, window, cx)
+                            || view.handle_space_key_down(event, window, cx)
                             || view.handle_mute_key_down(event, window, cx)
                             || view.handle_solo_key_down(event, window, cx)
                             || view.handle_device_comparison_key_down(event, window, cx)

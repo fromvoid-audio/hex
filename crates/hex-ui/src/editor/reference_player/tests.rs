@@ -478,3 +478,114 @@ fn reference_lufs_volume_match_pending_slot_rematch_and_manual_disarm(cx: &mut T
         );
     });
 }
+
+#[gpui::test]
+fn shift_r_reference_audition_is_global_across_focus_surfaces_and_yields_to_text_input(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let rate = 48_000_u32;
+    let (project, track, _, _) = crate::editor::clip_drag_ui_test::audio_project();
+    let (window, editor) = editor_window(cx, project, Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    let dir = TestDir::new("hex-ref-global-hotkey");
+    let wav_path = dir.path().join("ref_tone.wav");
+    std::fs::write(&wav_path, wav_mono(rate, 24_000)).unwrap();
+    editor.update(&mut visual, |view, cx| {
+        view.import_reference_track_path(wav_path.clone(), cx);
+    });
+    pump(&editor, &mut visual);
+    visual.run_until_parked();
+
+    let assert_toggle = |visual: &mut VisualTestContext, label: &str| {
+        let before = editor.read_with(&*visual, |v, _| {
+            v.device_panel.reference_player.monitor_reference
+        });
+        visual.simulate_keystrokes("shift-r");
+        visual.run_until_parked();
+        let after = editor.read_with(&*visual, |v, _| {
+            v.device_panel.reference_player.monitor_reference
+        });
+        assert_ne!(before, after, "shift-r must toggle ref/mix from {label}");
+    };
+
+    // 1. Arrangement focus
+    visual.update(|window, cx| editor.read_with(cx, |v, _| v.focus.focus(window)));
+    visual.run_until_parked();
+    assert_toggle(&mut visual, "arrangement");
+
+    // 2. Track header focus (keeps track header focused)
+    visual.update(|window, cx| {
+        editor.update(cx, |v, cx| v.track_header_focus(track, cx).focus(window))
+    });
+    visual.run_until_parked();
+    assert_toggle(&mut visual, "track header");
+
+    // 3. Automation view enabled
+    editor.update(&mut visual, |v, cx| {
+        v.tracks.automation_view.enabled = true;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert_toggle(&mut visual, "automation view");
+
+    // 4. Session mode
+    editor.update(&mut visual, |v, cx| {
+        v.tracks.automation_view.enabled = false;
+        v.set_mode(super::super::EditorMode::Session);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert_toggle(&mut visual, "session view");
+
+    // 5. Blurred / unmounted focus (recovered via intercept_keystrokes)
+    visual.update(|window, _| window.blur());
+    visual.run_until_parked();
+    assert_toggle(&mut visual, "blurred/unmounted focus");
+
+    // 6. Key repeat (`is_held == true`) must NOT flicker monitoring state
+    visual.update(|window, cx| editor.read_with(cx, |v, _| v.focus.focus(window)));
+    visual.run_until_parked();
+    let before_repeat = editor.read_with(&visual, |v, _| {
+        v.device_panel.reference_player.monitor_reference
+    });
+    visual.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("shift-r").unwrap(),
+        is_held: true,
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.device_panel.reference_player.monitor_reference, before_repeat,
+            "held shift-r repeat must not flicker ref/mix"
+        );
+    });
+
+    // 7. Browser search free-text input yields so typing Shift+R inserts 'R'
+    editor.update(&mut visual, |v, cx| {
+        v.browser.open = true;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        editor.read_with(cx, |v, _| {
+            v.browser.search.read(cx).focus_handle().focus(window)
+        })
+    });
+    visual.run_until_parked();
+    let before_text = editor.read_with(&visual, |v, _| {
+        v.device_panel.reference_player.monitor_reference
+    });
+    visual.simulate_keystrokes("shift-r");
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, cx| {
+        assert_eq!(
+            v.device_panel.reference_player.monitor_reference, before_text,
+            "typing shift-r in browser search must not toggle ref/mix"
+        );
+        assert_eq!(v.browser.search.read(cx).text(), "r");
+    });
+}
