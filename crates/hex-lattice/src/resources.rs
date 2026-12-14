@@ -114,6 +114,12 @@ pub trait DeviceResources: Sync {
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
+    /// Returns `true` only when the host has already verified that every PCM
+    /// sample in the immutable resident buffer at `index` is finite. Defaults
+    /// to `false` so unverified or test inventories always run a full scan.
+    fn is_verified_finite(&self, _index: usize) -> bool {
+        false
+    }
     fn slot(&self, slot: DeviceAssetSlot) -> Option<DeviceResourceView<'_>> {
         // The fixed contract cap also bounds queries from direct provider callers.
         (0..self.len().min(MAX_DEVICE_ASSET_REFERENCES))

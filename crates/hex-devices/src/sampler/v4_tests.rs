@@ -471,3 +471,40 @@ fn sample_end_catalog_roundtrip_and_v4_controls_preserve_extent_and_history() {
         0
     );
 }
+
+#[test]
+fn verified_finite_resource_flag_gates_control_pcm_rescan() {
+    struct VerifiedResources<'a>(DeviceResourceView<'a>, bool);
+    impl hex_lattice::DeviceResources for VerifiedResources<'_> {
+        fn len(&self) -> usize {
+            1
+        }
+        fn get(&self, index: usize) -> Option<DeviceResourceView<'_>> {
+            (index == 0).then_some(self.0)
+        }
+        fn is_verified_finite(&self, index: usize) -> bool {
+            index == 0 && self.1
+        }
+    }
+    let slot = DeviceAssetSlot::new(SOURCE_SLOT).unwrap();
+    let asset = DeviceAssetKey::new(99).unwrap();
+    let shape = SampleShape::new(4, 48_000, SampleChannels::Mono).unwrap();
+    let plan = PreparedSamplerPlan::new(shape, 48_000, Settings::new(Region { start: 0, end: 4 }))
+        .unwrap();
+    let nan_pcm = [0.0_f32, f32::NAN, 0.0, 0.0];
+    let view = DeviceResourceView {
+        slot,
+        identity: DeviceResourceIdentity {
+            asset,
+            content: [1; 32],
+            derivation_version: 1,
+            derivation: [2; 32],
+        },
+        sample_rate: 48_000,
+        pcm: DeviceResourcePcm::Mono(&nan_pcm),
+    };
+    let unverified = VerifiedResources(view, false);
+    assert!(plan.bind_source_from_resources(&unverified, 0).is_err());
+    let verified = VerifiedResources(view, true);
+    assert!(plan.bind_source_from_resources(&verified, 0).is_ok());
+}

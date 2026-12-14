@@ -55,19 +55,37 @@ pub(in crate::service) fn validate_sampler_load_target(
 ) -> Result<(), SessionError> {
     let (track, slot) = match target {
         SamplerLoadTarget::Slices { clip } => {
-            let source = project
-                .clip(*clip)
-                .ok_or(SessionError::Invalid("source clip changed"))?;
-            if source.audio_edit().is_some()
-                || source.looping()
-                || source.source_phase() != 0
-                || project.asset_offline(source.asset())
-            {
-                return Err(SessionError::Invalid(
-                    "slicing needs plain online audio · bounce the clip first",
-                ));
+            if let Some(source) = project.clip(*clip) {
+                if !source.active() {
+                    return Err(SessionError::Invalid(
+                        "cannot slice a muted clip · unmute first",
+                    ));
+                }
+                if source.audio_edit().is_some()
+                    || source.looping()
+                    || source.source_phase() != 0
+                    || project.asset_offline(source.asset())
+                {
+                    return Err(SessionError::Invalid(
+                        "slicing needs plain online audio · bounce the clip first",
+                    ));
+                }
+                return Ok(());
             }
-            return Ok(());
+            if let Some(source) = project.session_audio_clip(*clip) {
+                if !source.active() {
+                    return Err(SessionError::Invalid(
+                        "cannot slice a muted clip · unmute first",
+                    ));
+                }
+                if project.asset_offline(source.asset()) {
+                    return Err(SessionError::Invalid(
+                        "slicing needs plain online audio · bounce the clip first",
+                    ));
+                }
+                return Ok(());
+            }
+            return Err(SessionError::Invalid("source clip changed"));
         }
         SamplerLoadTarget::Track { track, slot } => (*track, slot),
         SamplerLoadTarget::NewTrack { before_track } => {

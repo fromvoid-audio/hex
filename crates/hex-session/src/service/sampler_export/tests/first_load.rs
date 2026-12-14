@@ -805,29 +805,39 @@ fn break_slices_validate_pcm_and_reopen_with_timed_triggers() {
     let rejected = event(&service);
     assert!(rejected.error.is_some());
     assert_eq!(rejected.state.project, before.state.project);
-    fs::remove_file(&path).unwrap();
-    write(0.1);
-    service.submit(load()).unwrap();
-    let refused = event(&service);
+    // Muted clip is explicitly refused by slice target validation.
+    let mut muted = hex_project::Editor::new((*before.state.project).clone(), 1).unwrap();
+    muted
+        .execute(
+            hex_project::ClipCommand::SetClipActive {
+                clip,
+                active: false,
+            }
+            .into(),
+        )
+        .unwrap();
     assert!(
-        refused
-            .error
-            .as_deref()
-            .is_some_and(|e| e.contains("changed on disk")),
-        "{:?}",
-        refused.error
+        crate::service::protocol::validate_sampler_load_target(
+            muted.project(),
+            &crate::service::SamplerLoadTarget::Slices { clip }
+        )
+        .is_err()
     );
-    assert_eq!(refused.state.project, before.state.project);
+    // Slicing reads directly from in-memory resident audio without touching disk.
+    let backup = fs::read(&path).unwrap();
     fs::remove_file(&path).unwrap();
-    write(0.7);
     service.submit(load()).unwrap();
     let loaded = event(&service);
+    fs::write(&path, &backup).unwrap();
     assert!(loaded.error.is_none(), "{:?}", loaded.error);
     let p = &loaded.state.project;
     assert_eq!(&p.tracks()[0], source);
     let track = &p.tracks()[1];
     let state = track.instrument().unwrap().state();
     let sampler = SamplerState::from_native(state).unwrap();
+    assert!(sampler.v4.choke_self);
+    assert!(sampler.v4.fade_in_ms >= 1.0);
+    assert!(sampler.v4.fade_out_ms >= 2.0);
     let AuthoredMode::Slice {
         starts, base_note, ..
     } = sampler.mode
@@ -864,4 +874,120 @@ fn break_slices_validate_pcm_and_reopen_with_timed_triggers() {
     assert!(reopened.open_complete, "{:?}", reopened.error);
     assert_eq!(reopened.state.project.tracks(), p.tracks());
     assert_eq!(reopened.state.project.assets().count(), 2);
+}
+
+#[test]
+fn slice_supports_non_project_rate_over_128_transients_and_session_clips() {
+    use hex_devices::sampler::state::{AuthoredMode, SamplerState};
+    let dir = crate::test_temp::TempDir::new("hex-slice-upgraded");
+    // 44.1 kHz WAV imported into a 48 kHz project, containing 140 sharp impulses
+    // (exceeding MAX_SLICES = 128) spaced every 2000 frames (~45 ms).
+    let path = dir.join("dense-44k.wav");
+    let sr = 44_100_u32;
+    let count = 140_usize;
+    let spacing = 2_000_usize;
+    let total = count * spacing;
+    let mut frame = 0_usize;
+    hex_export::write_float_wav_new(&path, sr, total as u64, &AtomicBool::new(false), |block| {
+        for pair in block {
+            let phase = frame % spacing;
+            let amp = if phase < 64 {
+                0.85 * (1.0 - phase as f32 / 64.0)
+            } else {
+                0.0
+            };
+            *pair = [amp, amp];
+            frame += 1;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let mut budget = reservation();
+    budget.max_scan_frames = 600_000;
+    budget.storage.max_retained_bytes = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 4;
+    budget.storage.max_construction_peak_bytes =
+        hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 6;
+    let service = Service::with_audio_sink_and_native_reservation(
+        16,
+        2_500_000,
+        None,
+        crate::service::resident_audio::tests::fixture_sink(),
+        budget,
+    )
+    .unwrap();
+    event(&service);
+    service.submit(Request::Import(path.clone())).unwrap();
+    let imported = event(&service);
+    assert!(imported.error.is_none(), "{:?}", imported.error);
+    let clip = imported.state.project.tracks()[0].clips()[0].id();
+
+    // Slicing a 44.1 kHz clip with >128 transients in a 48 kHz project caps cleanly to 128 slices.
+    service
+        .submit(Request::LoadFirstSampler {
+            request_id: 2,
+            project_generation: 0,
+            revision: imported.state.revision,
+            target: crate::service::SamplerLoadTarget::Slices { clip },
+            path: path.clone(),
+            cancel: Arc::new(AtomicBool::new(false)),
+        })
+        .unwrap();
+    let sliced = event(&service);
+    assert!(sliced.error.is_none(), "{:?}", sliced.error);
+    let track = &sliced.state.project.tracks()[1];
+    let sampler = SamplerState::from_native(track.instrument().unwrap().state()).unwrap();
+    let AuthoredMode::Slice { starts, .. } = sampler.mode else {
+        panic!("expected slice mode");
+    };
+    assert_eq!(starts.len(), hex_devices::sampler::MAX_SLICES);
+    assert!(starts.windows(2).all(|w| w[0] < w[1]));
+    assert!(sampler.v4.choke_self);
+
+    // Session audio clip slicing also succeeds.
+    let audio_track = sliced.state.project.tracks()[0].id();
+    let scene = sliced.state.project.scenes()[0].id();
+    let arr_clip = &sliced.state.project.tracks()[0].clips()[0];
+    let asset = arr_clip.asset();
+    let pb_len = arr_clip.duration();
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track: audio_track,
+                scene,
+                name: "session slice".into(),
+                asset,
+                source_start: 0,
+                source_end: pb_len,
+            },
+        )))
+        .unwrap();
+    let placed = event(&service);
+    assert!(placed.error.is_none(), "{:?}", placed.error);
+    let hex_project::SessionCellContent::Audio(session_clip) = placed
+        .state
+        .project
+        .session_cell(audio_track, scene)
+        .unwrap()
+    else {
+        panic!("expected session audio clip");
+    };
+    let session_clip_id = session_clip.id();
+    service
+        .submit(Request::LoadFirstSampler {
+            request_id: 3,
+            project_generation: 0,
+            revision: placed.state.revision,
+            target: crate::service::SamplerLoadTarget::Slices {
+                clip: session_clip_id,
+            },
+            path,
+            cancel: Arc::new(AtomicBool::new(false)),
+        })
+        .unwrap();
+    let session_sliced = event(&service);
+    assert!(session_sliced.error.is_none(), "{:?}", session_sliced.error);
+    let session_track = session_sliced.state.project.tracks().last().unwrap();
+    let session_sampler =
+        SamplerState::from_native(session_track.instrument().unwrap().state()).unwrap();
+    assert!(matches!(session_sampler.mode, AuthoredMode::Slice { .. }));
 }

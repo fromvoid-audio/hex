@@ -106,6 +106,11 @@ impl DeviceResources for Configuration {
             pcm: DeviceResourcePcm::Stereo(pcm),
         })
     }
+    fn is_verified_finite(&self, index: usize) -> bool {
+        // Every resident source in a `NativeBankLoan` is backed by an immutable
+        // `hex_pcm::Audio` verified finite at construction and native ingress.
+        self.get(index).is_some()
+    }
 }
 
 /// Opaque control-side set built only from actual retained or staged original PCM.
@@ -648,6 +653,9 @@ impl DeviceResources for CancellableResources<'_> {
         } else {
             self.configuration.get(index)
         }
+    }
+    fn is_verified_finite(&self, index: usize) -> bool {
+        !self.cancel.load(Ordering::Relaxed) && self.configuration.is_verified_finite(index)
     }
 }
 

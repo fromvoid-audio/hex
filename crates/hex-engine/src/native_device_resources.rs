@@ -436,6 +436,9 @@ impl DeviceResources for ScopedDeviceResources<'_> {
             pcm: DeviceResourcePcm::Stereo(pcm),
         })
     }
+    fn is_verified_finite(&self, index: usize) -> bool {
+        self.get(index).is_some()
+    }
 }
 
 #[cfg(test)]

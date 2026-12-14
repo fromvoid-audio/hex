@@ -6,7 +6,9 @@ use crate::device_gesture::{GestureAck, GestureMachine, GestureRequest, GestureS
 pub use crate::export_error::{ExportFailure, export_error_text};
 use crate::import_batch::AudioBatchDestination;
 use crate::import_batch_decode::{AudioBatchContext, AudioBatchControl, AudioBatchImport};
-use crate::resident_import::{IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT, decode_resident_import};
+use crate::resident_import::{
+    IMPORT_FILE_LIMIT, IMPORT_FRAME_LIMIT, decode_resident_import_cancellable,
+};
 use crate::tuning_gesture::{
     TuningGestureAck, TuningGestureMachine, TuningGestureRequest, TuningGestureSnapshot,
     TuningLibraryOperation, TuningLibraryResult,

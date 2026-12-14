@@ -42,6 +42,28 @@ impl<'a> PreparedSamplerPlan<'a> {
         self,
         view: DeviceResourceView<'_>,
     ) -> Result<BoundSamplerPlan<'a>, Invalid> {
+        self.bind_source_inner(view, false)
+    }
+
+    /// Bind from a host `DeviceResources` inventory on control, skipping a
+    /// redundant full-PCM finiteness re-scan when the host certifies that the
+    /// immutable resident buffer at `index` was already verified finite.
+    pub fn bind_source_from_resources(
+        self,
+        resources: &dyn DeviceResources,
+        index: usize,
+    ) -> Result<BoundSamplerPlan<'a>, Invalid> {
+        let view = resources
+            .get(index)
+            .ok_or(Invalid("sampler source resource is unavailable"))?;
+        self.bind_source_inner(view, resources.is_verified_finite(index))
+    }
+
+    fn bind_source_inner(
+        self,
+        view: DeviceResourceView<'_>,
+        verified_finite: bool,
+    ) -> Result<BoundSamplerPlan<'a>, Invalid> {
         let source = SourceKey {
             slot: view.slot,
             identity: view.identity,
@@ -52,7 +74,7 @@ impl<'a> PreparedSamplerPlan<'a> {
                 "sampler source binding does not match the prepared plan",
             ));
         }
-        if !view.pcm.finite() {
+        if !verified_finite && !view.pcm.finite() {
             return Err(Invalid("sampler source needs finite pcm"));
         }
         Ok(BoundSamplerPlan { plan: self, source })

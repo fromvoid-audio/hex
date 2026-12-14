@@ -106,9 +106,9 @@ pub fn prepare_runtime_on_control(
         .map_err(|_| Error::AssetResourcesUnavailable)?;
     let plan = PreparedSamplerPlan::new(shape, context.sample_rate, authored.settings())
         .map_err(|_| Error::InvalidParameterValue)?;
-    // One finite PCM scan on control, not a context scan followed by a second
-    // binding scan, and never a per-note or callback operation.
-    plan.bind_source_on_control(view)
+    // Reuse host-verified finite resident PCM on control edits; unverified
+    // inventories still run a single bounded scan on control, never on audio.
+    plan.bind_source_from_resources(context.resources, 0)
         .map_err(|_| Error::AssetResourcesUnavailable)?
         .prepare_runtime_on_control(usize::from(authored.voices), max_events, context.tuning)
         .map_err(|_| Error::InvalidParameterValue)
