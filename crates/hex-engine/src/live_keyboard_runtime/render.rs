@@ -21,11 +21,12 @@ impl ComputerKeyboardRuntime {
                 .map(|_| crate::live_expression::Snapshot::default()),
         };
     }
-    pub(crate) fn sample_playhead(&self) -> Option<(TrackId, hex_lattice::SamplePlayhead)> {
-        Some((
-            self.track,
-            self.mutable.as_ref()?.committed_sample_playhead()?,
-        ))
+    pub(crate) fn sample_playheads(
+        &self,
+        out: &mut [hex_lattice::SamplePlayhead],
+    ) -> Option<(TrackId, usize, u32)> {
+        let (count, voices) = self.mutable.as_ref()?.committed_sample_playheads(out);
+        (count > 0 || voices > 0).then_some((self.track, count, voices))
     }
 
     pub(crate) fn track(&self) -> TrackId {

@@ -94,6 +94,7 @@ pub(super) fn prepare_arrangement_midi(
                 };
                 let config: Arc<dyn hex_lattice::PreparedNativeInstrument> =
                     Arc::from(crate::native_device_resources::prepare_instrument(
+                        project,
                         instruments_registry,
                         device.id(),
                         device.state(),

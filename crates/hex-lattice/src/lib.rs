@@ -77,7 +77,10 @@ use hex_lattice_contract::{DeviceContractError, DeviceTypeId, MAX_NATIVE_DEVICE_
 #[cfg(test)]
 use hex_lattice_contract::{NativeDeviceMetadata, NativeDeviceState};
 pub use hex_tuning::{TuningTable, Waveform as TuningWaveform};
-pub use meter::{DeviceMeter, DevicePeaks, DynamicsMeter, RenderWorkMeter, RenderWorkSample};
+pub use meter::{
+    DeviceMeter, DevicePeaks, DynamicsMeter, PLAYHEAD_SLOTS, RenderWorkMeter, RenderWorkSample,
+    insert_playhead_youngest,
+};
 pub use modulation::{
     ForeignModulationRoute, ForeignTargetModulationRoute, HostGainModulationRoute,
     MAX_MODULATION_BLOCK_FRAMES, MAX_MODULATION_ROUTES, MAX_MODULATION_SOURCES, ModulationBlock,

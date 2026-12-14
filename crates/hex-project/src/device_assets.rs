@@ -67,9 +67,6 @@ impl Project {
         if missing.is_empty() {
             return Ok(());
         }
-        if self.device_asset_ids().any(|id| missing.contains(&id)) {
-            return Err(Invalid("device media cannot be offline"));
-        }
         if self.session.cells.iter().any(
             |cell| matches!(&cell.content, crate::SessionCellContent::Audio(clip) if missing.contains(&clip.asset())),
         ) {

@@ -26,6 +26,38 @@ pub struct DevicePeaks {
     pub output: [f32; 2],
 }
 
+/// Maximum simultaneous sample playheads tracked per [`DeviceMeter`].
+pub const PLAYHEAD_SLOTS: usize = 8;
+
+/// Insert `head` into a bounded youngest-first `SamplePlayhead` slice (`out[..*written]`)
+/// without allocating. Drops entries older than the oldest retained slot when full.
+pub fn insert_playhead_youngest(
+    out: &mut [crate::SamplePlayhead],
+    written: &mut usize,
+    head: crate::SamplePlayhead,
+) {
+    if out.is_empty() {
+        return;
+    }
+    if *written < out.len() {
+        let pos = out[..*written]
+            .iter()
+            .position(|existing| head.age < existing.age)
+            .unwrap_or(*written);
+        out.copy_within(pos..*written, pos + 1);
+        out[pos] = head;
+        *written += 1;
+    } else if head.age < out[out.len() - 1].age {
+        let last = out.len() - 1;
+        let pos = out
+            .iter()
+            .position(|existing| head.age < existing.age)
+            .unwrap_or(last);
+        out.copy_within(pos..last, pos + 1);
+        out[pos] = head;
+    }
+}
+
 /// Scalar endpoint retained by charged playback observations. On 64-bit hosts,
 /// align its payload with the Arc counter header so payload-plus-header storage
 /// declarations include all trailing allocation padding as fields are added.
@@ -33,7 +65,9 @@ pub struct DevicePeaks {
 #[derive(Debug, Default)]
 pub struct DeviceMeter {
     modulation: modulation::ModulationMeter,
-    playhead: AtomicU64,
+    playheads: [AtomicU64; PLAYHEAD_SLOTS],
+    playhead_epoch: AtomicU32,
+    active_voices: AtomicU32,
     input: AtomicU32,
     /// Post-device left/right sample peaks for the passive inter-device meter.
     output: [AtomicU32; 2],
@@ -44,36 +78,96 @@ pub struct DeviceMeter {
     render_work: RenderWorkMeter,
 }
 impl DeviceMeter {
-    // One coherent scalar: 16-bit refresh counter, 8-bit pad (zero for a
-    // standalone sampler), 40-bit source frame + 1 (zero for silence).
+    // One coherent scalar per slot: 16-bit refresh counter, 8-bit pad (zero for
+    // a standalone sampler), 40-bit source frame + 1 (zero for silence).
     const FRAME_MASK: u64 = (1 << 40) - 1;
 
-    /// Publish once per committed block. Never truncate an oversized position.
+    /// Publish one playhead per committed block. Never truncate an oversized position.
     pub fn observe_sample_playhead(&self, head: Option<crate::SamplePlayhead>) {
-        let old = self.playhead.load(Relaxed);
-        let Some(head) = head.filter(|h| h.frame < Self::FRAME_MASK) else {
-            if old != 0 {
-                self.playhead.store(0, Relaxed);
-            }
-            return;
-        };
-        let stamp = (old >> 48).wrapping_add(1);
-        let pad = head.pad_note.map_or(0, |note| u64::from(note) + 1);
-        self.playhead
-            .store((stamp << 48) | (pad << 40) | (head.frame + 1), Relaxed);
+        match head {
+            Some(head) => self.observe_sample_playheads(&[head], 1),
+            None => self.observe_sample_playheads(&[], 0),
+        }
     }
 
-    /// Non-destructive (source frame, refresh counter) for the visible sample.
-    pub fn sample_playhead(&self, pad_note: Option<u8>) -> Option<(u64, u16)> {
-        let word = self.playhead.load(Relaxed);
-        let pad = pad_note.map_or(0, |note| u64::from(note) + 1);
-        if (word >> 40) & 255 != pad {
-            return None;
+    /// Publish up to [`PLAYHEAD_SLOTS`] youngest-first playheads and the total
+    /// active voice count once per committed block. Lock-free and allocation-free.
+    pub fn observe_sample_playheads(&self, heads: &[crate::SamplePlayhead], active_voices: u32) {
+        let mut written = 0_usize;
+        let stamp = if heads.is_empty() {
+            0
+        } else {
+            u64::from((self.playhead_epoch.fetch_add(1, Relaxed).wrapping_add(1)) & 0xffff)
+        };
+        for head in heads {
+            if written >= PLAYHEAD_SLOTS {
+                break;
+            }
+            if head.frame >= Self::FRAME_MASK {
+                continue;
+            }
+            let pad = head.pad_note.map_or(0, |note| u64::from(note) + 1);
+            let word = (stamp << 48) | (pad << 40) | (head.frame + 1);
+            self.playheads[written].store(word, Relaxed);
+            written += 1;
         }
-        Some((
-            (word & Self::FRAME_MASK).checked_sub(1)?,
-            (word >> 48) as u16,
-        ))
+        for slot in &self.playheads[written..] {
+            if slot.load(Relaxed) != 0 {
+                slot.store(0, Relaxed);
+            }
+        }
+        let voices = if written == 0 { 0 } else { active_voices };
+        if self.active_voices.load(Relaxed) != voices {
+            self.active_voices.store(voices, Relaxed);
+        }
+    }
+
+    /// Non-destructive youngest `(source frame, refresh counter)` for the visible sample.
+    pub fn sample_playhead(&self, pad_note: Option<u8>) -> Option<(u64, u16)> {
+        let pad = pad_note.map_or(0, |note| u64::from(note) + 1);
+        for slot in &self.playheads {
+            let word = slot.load(Relaxed);
+            if word == 0 {
+                continue;
+            }
+            if ((word >> 40) & 255) != pad {
+                continue;
+            }
+            if let Some(frame) = (word & Self::FRAME_MASK).checked_sub(1) {
+                return Some((frame, (word >> 48) as u16));
+            }
+        }
+        None
+    }
+
+    /// Non-destructive polyphonic `(source frame, refresh counter)` list for the
+    /// visible sample (standalone `None` or a specific Drum Rack pad note).
+    /// Returns the number of entries written into `out`.
+    pub fn sample_playheads(&self, pad_note: Option<u8>, out: &mut [(u64, u16)]) -> usize {
+        if out.is_empty() {
+            return 0;
+        }
+        let pad = pad_note.map_or(0, |note| u64::from(note) + 1);
+        let mut count = 0_usize;
+        for slot in &self.playheads {
+            if count >= out.len() {
+                break;
+            }
+            let word = slot.load(Relaxed);
+            if word == 0 || ((word >> 40) & 255) != pad {
+                continue;
+            }
+            if let Some(frame) = (word & Self::FRAME_MASK).checked_sub(1) {
+                out[count] = (frame, (word >> 48) as u16);
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Non-destructive active voice count published by the most recent committed block.
+    pub fn active_voice_count(&self) -> u32 {
+        self.active_voices.load(Relaxed)
     }
 
     /// CONTROL ONLY: complete exclusive payload declaration for this value.
@@ -82,7 +176,9 @@ impl DeviceMeter {
     pub fn control_storage_declaration(&self) -> crate::PreparedStorageDeclaration {
         let Self {
             modulation: _,
-            playhead: _,
+            playheads: _,
+            playhead_epoch: _,
+            active_voices: _,
             input: _,
             output: _,
             track_output: _,
@@ -262,6 +358,68 @@ impl DeviceMeter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn polyphonic_and_multi_pad_playheads_coexist_without_clobbering() {
+        let meter = DeviceMeter::default();
+        assert_eq!(meter.active_voice_count(), 0);
+        // Simultaneous Drum Rack pads 36 and 38 both stay readable with fresh stamps.
+        let pad_a = crate::SamplePlayhead {
+            frame: 120,
+            age: 4,
+            pad_note: Some(36),
+        };
+        let pad_b = crate::SamplePlayhead {
+            frame: 640,
+            age: 16,
+            pad_note: Some(38),
+        };
+        meter.observe_sample_playheads(&[pad_a, pad_b], 3);
+        assert_eq!(meter.active_voice_count(), 3);
+        let a1 = meter.sample_playhead(Some(36)).unwrap();
+        let b1 = meter.sample_playhead(Some(38)).unwrap();
+        assert_eq!(a1.0, 120);
+        assert_eq!(b1.0, 640);
+        assert_eq!(meter.sample_playhead(None), None);
+        // Reordering pads on the next block still refreshes both stamps cleanly.
+        meter.observe_sample_playheads(&[pad_b, pad_a], 2);
+        assert_eq!(meter.active_voice_count(), 2);
+        let a2 = meter.sample_playhead(Some(36)).unwrap();
+        let b2 = meter.sample_playhead(Some(38)).unwrap();
+        assert_ne!(a2.1, a1.1);
+        assert_ne!(b2.1, b1.1);
+
+        // Standalone polyphonic voices return youngest-first in `sample_playheads`.
+        let voices = [
+            crate::SamplePlayhead {
+                frame: 10,
+                age: 2,
+                pad_note: None,
+            },
+            crate::SamplePlayhead {
+                frame: 200,
+                age: 50,
+                pad_note: None,
+            },
+            crate::SamplePlayhead {
+                frame: 500,
+                age: 100,
+                pad_note: None,
+            },
+        ];
+        meter.observe_sample_playheads(&voices, 5);
+        assert_eq!(meter.active_voice_count(), 5);
+        let mut out = [(0_u64, 0_u16); PLAYHEAD_SLOTS];
+        let count = meter.sample_playheads(None, &mut out);
+        assert_eq!(count, 3);
+        assert_eq!([out[0].0, out[1].0, out[2].0], [10, 200, 500]);
+        assert_eq!(meter.sample_playhead(None).unwrap().0, 10);
+
+        // Silence clears all slots and voice count.
+        meter.observe_sample_playheads(&[], 0);
+        assert_eq!(meter.active_voice_count(), 0);
+        assert_eq!(meter.sample_playheads(None, &mut out), 0);
+    }
+
     #[test]
     fn playhead_is_pad_specific_and_refreshes_even_at_the_same_loop_position() {
         let meter = DeviceMeter::default();

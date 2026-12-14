@@ -1353,3 +1353,115 @@ fn seek_publication_never_attributes_a_different_prepared_graph_to_current() {
         .unwrap();
     assert_eq!(current.submission.unwrap().audio_revision, 13);
 }
+
+#[test]
+fn resident_worker_opens_missing_sampler_offline_and_relinks_with_undo_redo() {
+    let observed = Arc::new(Observed::default());
+    let bytes = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES;
+    let service = Service::with_audio_sink_and_native_reservation(
+        16,
+        1 << 20,
+        None,
+        Box::new(OfflineSink {
+            observed,
+            pending: None,
+        }),
+        crate::ResidentNativeReservation {
+            storage: hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 64,
+                root_rows: 64,
+                max_retained_bytes: bytes * 2,
+                max_construction_peak_bytes: bytes * 3,
+            },
+            max_scan_frames: 4096,
+        },
+    )
+    .unwrap();
+    let receive = || {
+        service
+            .events
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .unwrap()
+    };
+    let run = |request| {
+        service.submit(request).unwrap();
+        let event = receive();
+        assert!(event.error.is_none(), "{:?}", event.error);
+        event
+    };
+    let initial = receive();
+    let dir = std::env::temp_dir().join(format!(
+        "hex-resident-sampler-relink-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sample = dir.join("lead.wav");
+    hex_export::write_float_wav_new(&sample, 48_000, 256, &AtomicBool::new(false), |buf| {
+        for (i, frame) in buf.iter_mut().enumerate() {
+            let v = (i as f32 * 0.05).sin() * 0.5;
+            *frame = [v, -v];
+        }
+        Ok(())
+    })
+    .unwrap();
+    let loaded = run(Request::LoadFirstSampler {
+        request_id: 1,
+        project_generation: initial
+            .state
+            .canonical_audio_source
+            .as_ref()
+            .unwrap()
+            .context()
+            .project_generation,
+        revision: initial.state.revision,
+        target: crate::service::SamplerLoadTarget::NewTrack { before_track: None },
+        path: sample.clone(),
+        cancel: Arc::new(AtomicBool::new(false)),
+    });
+    let asset = loaded.state.project.assets().next().unwrap().id();
+    let saved = dir.join("song.hex");
+    run(Request::SaveNew(saved.clone()));
+
+    let moved = dir.join("moved/lead.wav");
+    std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    std::fs::rename(&sample, &moved).unwrap();
+
+    // Open offline on resident sink, relink in place, then Undo / Redo / relink copy.
+    let opened = run(Request::Open(saved.clone()));
+    assert!(opened.state.project.asset_offline(asset));
+
+    let relinked = run(Request::RelinkMedia(BTreeMap::from([(
+        asset,
+        moved.clone(),
+    )])));
+    assert!(!relinked.state.project.asset_offline(asset));
+    assert_eq!(relinked.state.project.asset(asset).unwrap().path(), moved);
+
+    let undone = run(Request::Undo);
+    assert!(undone.state.project.asset_offline(asset));
+    assert_eq!(undone.state.project.asset(asset).unwrap().path(), sample);
+
+    let redone = run(Request::Redo);
+    assert!(!redone.state.project.asset_offline(asset));
+    assert_eq!(redone.state.project.asset(asset).unwrap().path(), moved);
+
+    run(Request::Undo);
+    let copy = dir.join("copy/lead.wav");
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::copy(&moved, &copy).unwrap();
+    let relinked_copy = run(Request::RelinkMedia(BTreeMap::from([(
+        asset,
+        copy.clone(),
+    )])));
+    assert!(!relinked_copy.state.project.asset_offline(asset));
+    assert_eq!(
+        relinked_copy.state.project.asset(asset).unwrap().path(),
+        copy
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

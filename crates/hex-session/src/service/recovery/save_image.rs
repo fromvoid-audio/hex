@@ -132,7 +132,8 @@ impl SaveImage {
                 if metadata.original_source().is_none() {
                     override_source = Some(facts);
                 }
-            } else if metadata.original_source().is_some() {
+            } else if metadata.original_source().is_some() && !project.asset_offline(metadata.id())
+            {
                 return Err("saved device-original media has no admitted native source".into());
             }
             let override_path = if !metadata.path().is_absolute() {

@@ -444,6 +444,53 @@ impl DeviceResources for ScopedDeviceResources<'_> {
 #[cfg(test)]
 mod tests;
 
+pub(crate) fn device_has_offline_asset(
+    project: &hex_project::Project,
+    state: &hex_lattice_contract::NativeDeviceState,
+) -> bool {
+    state.asset_references().iter().any(|reference| {
+        project
+            .offline_assets()
+            .any(|id| id.value() == reference.asset.value())
+    })
+}
+
+/// Zero-latency silent instrument compiled when an asset-backed device's media
+/// is currently offline. Keeps authored state, routing, and automation intact
+/// until the missing media is relinked in place.
+pub(crate) struct OfflineSilentInstrument;
+
+impl hex_lattice::PreparedNativeInstrument for OfflineSilentInstrument {
+    fn algorithmic_latency_frames(&self) -> Option<u32> {
+        Some(0)
+    }
+
+    fn prepare_note(
+        &self,
+        pitch: u8,
+        velocity: u8,
+    ) -> Result<hex_lattice::PreparedAnalyticNote, hex_lattice_contract::DeviceContractError> {
+        if pitch > 127 || velocity > 127 {
+            return Err(hex_lattice_contract::DeviceContractError::InvalidParameterValue);
+        }
+        Ok(hex_lattice::PreparedAnalyticNote::new(
+            [0; hex_lattice::ANALYTIC_NOTE_PAYLOAD_WORDS],
+            0,
+            offline_silence,
+        ))
+    }
+}
+
+fn offline_silence(
+    _: &[u64; hex_lattice::ANALYTIC_NOTE_PAYLOAD_WORDS],
+    _: u64,
+    _: u64,
+    _: u64,
+    _: &dyn hex_lattice::DeviceResources,
+) -> hex_lattice::StereoFrame {
+    [0.0; 2]
+}
+
 /// Metadata classification for containment/refusal only; type identity alone
 /// never grants source preparation, native admission or a musical runtime.
 /// Conservative control-side dispatch hint for an incoming retained source.
@@ -455,9 +502,10 @@ pub fn requires_private_sampler_state(state: &hex_lattice_contract::NativeDevice
 pub fn requires_private_sampler_sources(project: &hex_project::Project) -> bool {
     project.tracks().iter().any(|track| {
         track.receives_source_audio()
-            && track
-                .instrument()
-                .is_some_and(|device| requires_private_sampler_state(device.state()))
+            && track.instrument().is_some_and(|device| {
+                requires_private_sampler_state(device.state())
+                    && !device_has_offline_asset(project, device.state())
+            })
     })
 }
 #[cfg(feature = "instrument-test-support")]

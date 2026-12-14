@@ -66,6 +66,7 @@ pub(crate) fn prepare_source_instruments_with_cache(
         {
             Some(existing) => existing,
             None => Arc::from(crate::native_device_resources::prepare_instrument(
+                project,
                 registry,
                 device.id(),
                 device.state(),
@@ -83,7 +84,12 @@ pub(crate) fn prepare_source_instruments_with_cache(
         } else {
             Some(0)
         };
-        let pressure = crate::device_modulation::prepare_voice_pressure(device, registry)?;
+        let pressure =
+            if crate::native_device_resources::device_has_offline_asset(project, device.state()) {
+                None
+            } else {
+                crate::device_modulation::prepare_voice_pressure(device, registry)?
+            };
         let mut mutable_runtime = if let Some(receiver) = receiver.filter(|_| enabled) {
             if let Some(pressure) = pressure {
                 config

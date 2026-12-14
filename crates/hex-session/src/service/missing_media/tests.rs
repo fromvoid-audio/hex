@@ -1368,3 +1368,114 @@ fn saving_an_open_folder_with_a_missing_local_take_keeps_its_reference() {
     let (project, _) = hex_storage::load_with_token(&document).unwrap();
     assert_eq!(project.asset(asset).unwrap().path(), path);
 }
+
+#[test]
+fn sampler_missing_media_opens_offline_saves_and_relinks_in_place() {
+    use std::sync::Arc;
+    let files = Files::new();
+    let sample = files.wav("samples/lead.wav", 48_000, 256);
+    let reservation = crate::ResidentNativeReservation {
+        storage: hex_engine::AudioStorageLedgerReservation {
+            data_rows: 512,
+            handle_rows: 64,
+            root_rows: 64,
+            max_retained_bytes: 20_000_000,
+            max_construction_peak_bytes: 30_000_000,
+        },
+        max_scan_frames: 4096,
+    };
+    let service = Service::with_native_reservation(48_000, 16, 1 << 20, reservation).unwrap();
+    let initial = next(&service);
+    let imported = run(
+        &service,
+        Request::LoadFirstSampler {
+            request_id: 1,
+            project_generation: initial
+                .state
+                .canonical_audio_source
+                .as_ref()
+                .unwrap()
+                .context()
+                .project_generation,
+            revision: initial.state.revision,
+            target: crate::service::SamplerLoadTarget::NewTrack { before_track: None },
+            path: sample.clone(),
+            cancel: Arc::new(AtomicBool::new(false)),
+        },
+    );
+    let asset = imported.state.project.assets().next().unwrap().id();
+    let saved = files.0.join("sampler-song.hex");
+    run(&service, Request::SaveNew(saved.clone()));
+    assert!(
+        hex_storage::load(&saved)
+            .unwrap()
+            .asset(asset)
+            .unwrap()
+            .original_source()
+            .is_some()
+    );
+
+    let moved = files.0.join("relocated/lead.wav");
+    fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    fs::rename(&sample, &moved).unwrap();
+    let wrong_len = files.wav("relocated/short.wav", 48_000, 128);
+    let wrong_content = files.0.join("relocated/different.wav");
+    hex_export::write_float_wav_new(
+        &wrong_content,
+        48_000,
+        256,
+        &AtomicBool::new(false),
+        |buf| {
+            buf.fill([0.5, -0.5]);
+            Ok(())
+        },
+    )
+    .unwrap();
+
+    // Reopen with missing sampler media: opens offline, preserves device state, and compiles silently.
+    let opened = run(&service, Request::Open(saved.clone()));
+    assert!(opened.state.project.asset_offline(asset));
+    assert!(
+        opened.state.project.tracks()[0]
+            .instrument()
+            .is_some_and(|d| d.state().type_id() == hex_devices::sampler::state::TYPE_ID)
+    );
+    let offline_project = opened.state.project.clone();
+
+    // Saving while the sampler asset is offline keeps the saved path and original source identity.
+    run(&service, Request::SaveCurrent);
+    let on_disk = hex_storage::load(&saved).unwrap();
+    assert_eq!(on_disk.asset(asset).unwrap().path(), sample);
+    assert!(on_disk.asset(asset).unwrap().original_source().is_some());
+
+    // Wrong length or wrong PCM content is refused without altering state.
+    for bad in [wrong_len, wrong_content] {
+        service
+            .submit(Request::RelinkMedia(BTreeMap::from([(asset, bad)])))
+            .unwrap();
+        let refused = next(&service);
+        assert!(
+            refused.error.is_some(),
+            "expected refusal for mismatched file"
+        );
+        assert_eq!(refused.state.project, offline_project);
+    }
+
+    // Relink the exact moved original in place: asset comes back online, saves, and reopens online.
+    let relinked = run(
+        &service,
+        Request::RelinkMedia(BTreeMap::from([(asset, moved.clone())])),
+    );
+    assert!(!relinked.state.project.asset_offline(asset));
+    assert_eq!(relinked.state.project.asset(asset).unwrap().path(), moved);
+
+    run(&service, Request::SaveCurrent);
+    assert!(
+        missing_media_report(&ProjectSource::Saved(saved.clone()))
+            .unwrap()
+            .is_empty()
+    );
+    let reopened = run(&service, Request::Open(saved));
+    assert!(!reopened.state.project.asset_offline(asset));
+    assert_eq!(reopened.state.project.asset(asset).unwrap().path(), moved);
+}

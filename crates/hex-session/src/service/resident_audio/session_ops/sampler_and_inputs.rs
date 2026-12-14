@@ -139,11 +139,97 @@ impl Session {
         resident: ResidentSinkContext<'_>,
         current: Option<&Snapshot>,
     ) -> Result<(Created, Snapshot), SessionError> {
+        self.execute_resident_command_with_verified_originals(
+            command,
+            originals,
+            resident,
+            current,
+            |_| Ok(()),
+        )
+    }
+
+    /// Execute one canonical command while optionally staging verified original-rate
+    /// audio files into `self.native_assets`, checking `verify_stage` against the
+    /// staged native bank before preparing or committing, and publishing atomically.
+    pub(in crate::service) fn execute_resident_command_with_verified_originals(
+        &mut self,
+        command: Command,
+        originals: Vec<(hex_project::AssetId, hex_media::DecodedAudio)>,
+        resident: ResidentSinkContext<'_>,
+        current: Option<&Snapshot>,
+        verify_stage: impl FnOnce(
+            &hex_engine::native_device_resources::StagedNativeAssetView<'_>,
+        ) -> Result<(), SessionError>,
+    ) -> Result<(Created, Snapshot), SessionError> {
         let ResidentSinkContext {
             context,
             sink,
             admission,
         } = resident;
+        let limits = self.native_reservation.ok_or(SessionError::Invalid(
+            "resident resource reservation unavailable",
+        ))?;
+        let max_frames = self.max_resident_frames;
+        let shutdown = Arc::clone(&self.shutdown);
+        let automation_record_tracks = self.automation_record_tracks.clone();
+        let legacy = self
+            .media
+            .values()
+            .flat_map(|media| [&media.source_audio, &media.audio])
+            .cloned()
+            .collect::<Vec<_>>();
+        let legacy_refs = legacy.iter().collect::<Vec<_>>();
+        if originals.is_empty() {
+            let media = self.media_bank();
+            let table = self.sine_table();
+            let transforms = &self.audio_transforms;
+            let waveforms = &self.audio_clip_waveforms;
+            let native_assets = &self.native_assets;
+            let result = self
+                .editor
+                .execute_prepared_transition(command, |source, project| {
+                    let inputs = Inputs {
+                        native_parameter_input: None,
+                        automation_record_tracks: &automation_record_tracks,
+                        plugin_effect: None,
+                        device_insert_control: None,
+                        restoring_plugin_state: false,
+                        preparing_edit: true,
+                        power_on: None,
+                        running_power_off: None,
+                        hosted_move: None,
+                        reload_plugin_device: None,
+                        stopped_history: true,
+                        predecessor: None,
+                        native: NativeSamplerSources::Committed(native_assets),
+                        limits,
+                        max_frames,
+                        shutdown: &shutdown,
+                        cancel: None,
+                        admission,
+                        current,
+                        legacy: legacy_refs.clone(),
+                    };
+                    let mut snapshot = inputs.prepare_transition(
+                        source,
+                        project,
+                        false,
+                        sink,
+                        CompileResources {
+                            media: &media,
+                            table,
+                            transforms,
+                            waveforms,
+                        },
+                        context,
+                    )?;
+                    snapshot.source_origin = ResidentSourceOrigin::CanonicalCandidate;
+                    inputs.publish(&mut snapshot, project, sink, context)?;
+                    Ok(snapshot)
+                });
+            sink.finish_resident_effect_edit(context, result.is_ok());
+            return result;
+        }
         let legacy_precheck = self
             .media
             .values()
@@ -165,26 +251,14 @@ impl Session {
             None,
             &registered,
         )?;
-        let limits = self.native_reservation.ok_or(SessionError::Invalid(
-            "resident resource reservation unavailable",
-        ))?;
-        let max_frames = self.max_resident_frames;
-        let shutdown = Arc::clone(&self.shutdown);
-        let automation_record_tracks = self.automation_record_tracks.clone();
         let cancel = AtomicBool::new(false);
-        let legacy = self
-            .media
-            .values()
-            .flat_map(|media| [&media.source_audio, &media.audio])
-            .cloned()
-            .collect::<Vec<_>>();
-        let legacy_refs = legacy.iter().collect::<Vec<_>>();
         let sink = std::cell::RefCell::new(sink);
         let result = self.execute_command_with_native_originals_prepared(
             command,
             originals,
             &cancel,
             |source, project, media, table, transforms, waveforms, stage, _| {
+                verify_stage(stage)?;
                 let inputs = Inputs {
                     native_parameter_input: None,
                     automation_record_tracks: &automation_record_tracks,

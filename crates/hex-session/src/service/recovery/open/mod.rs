@@ -169,9 +169,9 @@ fn online_assets(project: &Project) -> impl Iterator<Item = &hex_project::Asset>
         .filter(|asset| !project.asset_offline(asset.id()))
 }
 
-/// Mark ordinary assets whose files are absent as offline so the project opens
-/// with their clips silent; nothing is dropped and paths are kept. Missing
-/// device or Session-grid media is still refused (see
+/// Mark ordinary and device-original assets whose files are absent as offline so
+/// the project opens with those clips and devices silent; nothing is dropped and
+/// paths are kept. Missing Session-grid media is still refused (see
 /// [`Project::with_offline_assets`]), and an existing path that cannot be
 /// inspected is left for the loader to report. A supplied replacement must still
 /// exist; losing it must not commit an offline asset with the replacement path.

@@ -672,6 +672,135 @@ pub(in crate::service) fn decode_relinks(
     Ok(prepared)
 }
 
+pub(in crate::service) struct DecodedDeviceRelinks {
+    pub(in crate::service) paths: Vec<(hex_project::AssetId, PathBuf)>,
+    pub(in crate::service) originals: Vec<(hex_project::AssetId, hex_media::DecodedAudio)>,
+    pub(in crate::service) expected_facts:
+        Vec<(hex_project::AssetId, hex_project::OriginalSourceFacts)>,
+}
+
+/// Decode and validate found original-rate files for in-place relinking of
+/// offline device/sampler assets. Checks saved fingerprints, sample rates,
+/// frame counts, and (when already retained from prior Undo) exact PCM frames.
+pub(in crate::service) fn decode_device_relinks(
+    session: &Session,
+    relinks: BTreeMap<hex_project::AssetId, PathBuf>,
+    allowance: u64,
+) -> Result<DecodedDeviceRelinks, SessionError> {
+    let mut remaining = allowance;
+    let mut paths = Vec::new();
+    let mut originals = Vec::new();
+    let mut expected_facts = Vec::new();
+    paths
+        .try_reserve_exact(relinks.len())
+        .map_err(|_| SessionError::Allocation)?;
+    for (asset, path) in relinks {
+        if session.shutdown.load(Ordering::Acquire) {
+            return Err(SessionError::Invalid("relink cancelled"));
+        }
+        let metadata = session
+            .project()
+            .asset(asset)
+            .ok_or(SessionError::Invalid("relinked media no longer exists"))?;
+        if !session.project().asset_offline(asset) {
+            return Err(SessionError::Invalid("only missing media can be relinked"));
+        }
+        let expected = metadata.original_source().ok_or(SessionError::Invalid(
+            "device relink requires saved original source identity",
+        ))?;
+        let path = absolute_document_path(&path).map_err(SessionError::NativeAudio)?;
+        crate::service::missing_media::verify_relink_fingerprint(metadata, &path, || {
+            session.shutdown.load(Ordering::Acquire)
+        })
+        .map_err(SessionError::NativeAudio)?;
+        let already_retained = session.native_assets.contains(asset);
+        let decode_limit = if already_retained {
+            usize::try_from(metadata.source_frames())
+                .map_err(|_| {
+                    SessionError::Invalid("resident frame limit exceeds addressable range")
+                })?
+                .min(IMPORT_FRAME_LIMIT)
+        } else {
+            if remaining == 0 {
+                return Err(SessionError::Invalid("resident audio frame limit reached"));
+            }
+            usize::try_from(remaining)
+                .map_err(|_| {
+                    SessionError::Invalid("resident frame limit exceeds addressable range")
+                })?
+                .min(IMPORT_FRAME_LIMIT)
+        };
+        let decoded = crate::resident_import::decode_resident_import_with_frame_limit(
+            path.clone(),
+            decode_limit,
+            &session.shutdown,
+        )?;
+        if decoded.sample_rate() != metadata.source_sample_rate()
+            || u64::try_from(decoded.frames()).ok() != Some(metadata.source_frames())
+        {
+            return Err(SessionError::Invalid(
+                "relinked media rate or frame count differs from project metadata",
+            ));
+        }
+        if already_retained {
+            let retained_facts = session
+                .native_assets
+                .original_source_facts_on_control(asset)?;
+            let retained_frames = session
+                .native_assets
+                .source(asset)
+                .and_then(|source| source.resident_frames());
+            if retained_facts != expected || retained_frames != Some(decoded.audio().frames()) {
+                return Err(SessionError::Invalid(
+                    "original media content differs from saved source identity",
+                ));
+            }
+        } else {
+            let capacity = u64::try_from(decoded.audio().pcm_capacity_frames())
+                .map_err(|_| SessionError::Invalid("resident pcm capacity exceeds frame range"))?;
+            remaining = remaining
+                .checked_sub(capacity)
+                .ok_or(SessionError::Invalid("resident audio frame limit reached"))?;
+            originals.push((asset, decoded));
+            expected_facts.push((asset, expected));
+        }
+        paths.push((asset, path));
+    }
+    Ok(DecodedDeviceRelinks {
+        paths,
+        originals,
+        expected_facts,
+    })
+}
+
+pub(in crate::service) struct PartitionedRelinks {
+    pub(in crate::service) clip: BTreeMap<hex_project::AssetId, PathBuf>,
+    pub(in crate::service) device: BTreeMap<hex_project::AssetId, PathBuf>,
+}
+
+/// Partition incoming relinks into ordinary clip assets and device-original assets.
+pub(in crate::service) fn partition_relinks(
+    project: &Project,
+    relinks: BTreeMap<hex_project::AssetId, PathBuf>,
+) -> Result<PartitionedRelinks, SessionError> {
+    let mut clip = BTreeMap::new();
+    let mut device = BTreeMap::new();
+    for (id, path) in relinks {
+        let asset = project
+            .asset(id)
+            .ok_or(SessionError::Invalid("relinked media no longer exists"))?;
+        if !project.asset_offline(id) {
+            return Err(SessionError::Invalid("only missing media can be relinked"));
+        }
+        if asset.original_source().is_some() {
+            device.insert(id, path);
+        } else {
+            clip.insert(id, path);
+        }
+    }
+    Ok(PartitionedRelinks { clip, device })
+}
+
 /// Relink offline media through the resident native publication path.
 pub(in crate::service) fn relink_files(
     session: &mut Session,
@@ -681,28 +810,72 @@ pub(in crate::service) fn relink_files(
     admission: sampler_export::Admission<'_>,
     current: &mut Option<Snapshot>,
 ) -> Result<Arc<PreparedRevision>, SessionError> {
-    let allowance = if session.source_plan_reservation().is_some() {
-        // Registered native owners may still retain the original graph and PCM.
-        import_frame_allowance(session, sink, admission, current.as_ref())?
-    } else {
-        session.relink_frame_allowance(&relinks)?
-    };
-    let prepared = decode_relinks(session, relinks, allowance)?;
-    let expected = session.project_arc();
-    let mut accepted = None;
-    let revision = session.relink_offline_media_revision_using(
-        prepared,
-        &expected,
-        current.as_ref().map(|snapshot| snapshot.prepared.as_ref()),
-        || Ok(()),
-        |input, admit| {
-            let snapshot =
-                prepare_import(input, context, sink, admission, current.as_ref(), admit)?;
-            let prepared = Arc::clone(&snapshot.prepared);
-            accepted = Some(snapshot);
-            Ok(prepared)
-        },
-    )?;
-    *current = accepted;
-    Ok(revision)
+    let PartitionedRelinks {
+        clip: clip_relinks,
+        device: device_relinks,
+    } = partition_relinks(session.project(), relinks)?;
+    let mut last_revision = None;
+    if !device_relinks.is_empty() {
+        let allowance = if session.source_plan_reservation().is_some() {
+            import_frame_allowance(session, sink, admission, current.as_ref())?
+        } else {
+            session.relink_frame_allowance(&device_relinks)?
+        };
+        let DecodedDeviceRelinks {
+            paths,
+            originals,
+            expected_facts,
+        } = decode_device_relinks(session, device_relinks, allowance)?;
+        let command = Command::from(hex_project::ClipCommand::RelinkAssets(paths));
+        let (_, snapshot) = session.execute_resident_command_with_verified_originals(
+            command,
+            originals,
+            ResidentSinkContext {
+                context,
+                sink,
+                admission,
+            },
+            current.as_ref(),
+            |stage| {
+                for (id, expected) in &expected_facts {
+                    if stage.original_source_facts_on_control(*id)? != *expected {
+                        return Err(SessionError::Invalid(
+                            "original media content differs from saved source identity",
+                        ));
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        let prepared = Arc::clone(&snapshot.prepared);
+        *current = Some(snapshot);
+        last_revision = Some(prepared);
+    }
+    if !clip_relinks.is_empty() {
+        let allowance = if session.source_plan_reservation().is_some() {
+            // Registered native owners may still retain the original graph and PCM.
+            import_frame_allowance(session, sink, admission, current.as_ref())?
+        } else {
+            session.relink_frame_allowance(&clip_relinks)?
+        };
+        let prepared = decode_relinks(session, clip_relinks, allowance)?;
+        let expected = session.project_arc();
+        let mut accepted = None;
+        let revision = session.relink_offline_media_revision_using(
+            prepared,
+            &expected,
+            current.as_ref().map(|snapshot| snapshot.prepared.as_ref()),
+            || Ok(()),
+            |input, admit| {
+                let snapshot =
+                    prepare_import(input, context, sink, admission, current.as_ref(), admit)?;
+                let prepared = Arc::clone(&snapshot.prepared);
+                accepted = Some(snapshot);
+                Ok(prepared)
+            },
+        )?;
+        *current = accepted;
+        last_revision = Some(revision);
+    }
+    last_revision.ok_or(SessionError::Invalid("relink must contain 1..4096 files"))
 }

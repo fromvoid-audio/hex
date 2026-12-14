@@ -204,6 +204,16 @@ impl NativeInstrumentRuntimePair {
         }
     }
 
+    /// Only expose completed-block polyphonic playheads and active voice count,
+    /// never speculative voice history.
+    pub fn committed_sample_playheads(&self, out: &mut [crate::SamplePlayhead]) -> (usize, u32) {
+        if self.block_started {
+            (0, 0)
+        } else {
+            self.primary.sample_playheads(out)
+        }
+    }
+
     /// Quiescence of committed state only. An uncommitted block is never
     /// eligible for retirement even if its primary twin is quiet.
     pub fn committed_is_quiescent(&self) -> bool {

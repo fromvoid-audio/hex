@@ -334,13 +334,8 @@ impl SamplerRuntime {
             None,
         )
     }
-}
-impl MutableInstrumentRuntime for SamplerRuntime {
-    fn sample_playhead(&self) -> Option<hex_lattice::SamplePlayhead> {
-        let voice = self.active[..self.prepared.voices]
-            .iter()
-            .flatten()
-            .min_by_key(|v| v.age)?;
+
+    fn voice_playhead(&self, voice: &ActiveVoice) -> Option<hex_lattice::SamplePlayhead> {
         let mut note = self.prepared.note_coefficients(voice.pitch)?;
         if let Some(region) = self.last_region {
             let frame = FrameModulation {
@@ -357,6 +352,27 @@ impl MutableInstrumentRuntime for SamplerRuntime {
             age: voice.age,
             pad_note: None,
         })
+    }
+}
+impl MutableInstrumentRuntime for SamplerRuntime {
+    fn sample_playhead(&self) -> Option<hex_lattice::SamplePlayhead> {
+        let voice = self.active[..self.prepared.voices]
+            .iter()
+            .flatten()
+            .min_by_key(|v| v.age)?;
+        self.voice_playhead(voice)
+    }
+
+    fn sample_playheads(&self, out: &mut [hex_lattice::SamplePlayhead]) -> (usize, u32) {
+        let mut total_voices = 0_u32;
+        let mut written = 0_usize;
+        for voice in self.active[..self.prepared.voices].iter().flatten() {
+            total_voices = total_voices.saturating_add(1);
+            if let Some(head) = self.voice_playhead(voice) {
+                hex_lattice::insert_playhead_youngest(out, &mut written, head);
+            }
+        }
+        (written, total_voices)
     }
 
     fn parameter_automation(&mut self) -> Option<&mut dyn InstrumentParameterRuntime> {

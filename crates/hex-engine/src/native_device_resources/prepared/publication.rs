@@ -40,9 +40,12 @@ pub(crate) fn resource_factory_storage_bytes(
     factory: &dyn hex_lattice::PreparedMutableInstrumentRuntime,
     bound: usize,
 ) -> Result<usize, AudioStorageError> {
-    if let Some(bytes) =
-        hex_lattice::drum_rack::DrumRackRuntime::resource_factory_bytes(factory, bound)
-    {
+    if let Some(bytes) = hex_lattice::drum_rack::DrumRackRuntime::resource_factory_bytes(
+        factory, bound,
+    )
+    .or_else(|| {
+        hex_lattice::instrument_rack::InstrumentRackRuntime::resource_factory_bytes(factory, bound)
+    }) {
         return Ok(bytes);
     }
     factory

@@ -135,6 +135,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
 
         Request::RelinkMedia(relinks) => {
             let count = relinks.len();
+            let mut replacement_sources = None;
             let result = if ctx.worker.io.events.resident_publication_enabled() {
                 ctx.worker
                     .io
@@ -164,30 +165,167 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                         )
                     })
             } else {
-                ctx.worker
-                    .doc
-                    .session
-                    .relink_frame_allowance(&relinks)
-                    .and_then(|allowance| {
-                        resident_audio::decode_relinks(&ctx.worker.doc.session, relinks, allowance)
-                    })
-                    .and_then(|prepared| {
-                        let expected = ctx.worker.doc.session.project_arc();
-                        ctx.worker.doc.session.relink_offline_media_revision(
-                            prepared,
-                            &expected,
-                            ctx.worker
-                                .media
-                                .compiled
-                                .as_ref()
-                                .map(|(_, artifact)| artifact.as_ref()),
-                        )
+                resident_audio::partition_relinks(ctx.worker.doc.session.project(), relinks)
+                    .and_then(|partitioned| {
+                        let clip_relinks = partitioned.clip;
+                        let device_relinks = partitioned.device;
+                        let mut last_revision = None;
+                        if !device_relinks.is_empty() {
+                            let allowance = ctx
+                                .worker
+                                .doc
+                                .session
+                                .relink_frame_allowance(&device_relinks)?;
+                            let resident_audio::DecodedDeviceRelinks {
+                                paths,
+                                originals,
+                                expected_facts,
+                            } = resident_audio::decode_device_relinks(
+                                &ctx.worker.doc.session,
+                                device_relinks,
+                                allowance,
+                            )?;
+                            let command =
+                                Command::from(hex_project::ClipCommand::RelinkAssets(paths));
+                            let cancel = AtomicBool::new(false);
+                            let limits = ctx.worker.doc.session.native_reservation.ok_or(
+                                SessionError::Invalid("resident native reservation unavailable"),
+                            )?;
+                            if originals.is_empty() {
+                                let media = ctx.worker.doc.session.media_bank();
+                                let table = ctx.worker.doc.session.sine_table();
+                                let transforms = &ctx.worker.doc.session.audio_transforms;
+                                let waveforms = &ctx.worker.doc.session.audio_clip_waveforms;
+                                let native_assets = &ctx.worker.doc.session.native_assets;
+                                let (_, (prepared, sources)) = ctx
+                                    .worker
+                                    .doc
+                                    .session
+                                    .editor
+                                    .execute_prepared(command, |candidate| {
+                                        let sources = if hex_engine::native_device_resources::requires_private_sampler_sources(candidate) {
+                                            Some(
+                                                hex_engine::native_device_resources::ControlSamplerSources::prepare_on_control(
+                                                    native_assets,
+                                                    candidate,
+                                                    limits.storage.max_retained_bytes,
+                                                    limits.max_scan_frames,
+                                                    &cancel,
+                                                )?,
+                                            )
+                                        } else {
+                                            None
+                                        };
+                                        let prepared = match sources.as_ref() {
+                                            Some(sources) => hex_engine::PreparedRevision::prepare_control_sampler_export(
+                                                candidate,
+                                                &media.resident,
+                                                table,
+                                                transforms,
+                                                sources,
+                                            )?,
+                                            None => crate::prepare_with_waveforms(
+                                                candidate,
+                                                &media,
+                                                table,
+                                                None,
+                                                transforms,
+                                                waveforms,
+                                            )?,
+                                        };
+                                        Ok::<_, SessionError>((Arc::new(prepared), sources))
+                                    })?;
+                                replacement_sources = Some(sources);
+                                last_revision = Some(prepared);
+                            } else {
+                                let (_, (prepared, sources)) = ctx
+                                    .worker
+                                    .doc
+                                    .session
+                                    .execute_command_with_native_originals_prepared(
+                                        command,
+                                        originals,
+                                        &cancel,
+                                        |_, candidate, media, table, transforms, waveforms, stage, _| {
+                                            for (id, expected) in &expected_facts {
+                                                if stage.original_source_facts_on_control(*id)? != *expected {
+                                                    return Err(SessionError::Invalid(
+                                                        "original media content differs from saved source identity",
+                                                    ));
+                                                }
+                                            }
+                                            let sources = if hex_engine::native_device_resources::requires_private_sampler_sources(candidate) {
+                                                Some(
+                                                    hex_engine::native_device_resources::ControlSamplerSources::prepare_staged_on_control(
+                                                        stage,
+                                                        candidate,
+                                                        limits.storage.max_retained_bytes,
+                                                        limits.max_scan_frames,
+                                                        &cancel,
+                                                    )?,
+                                                )
+                                            } else {
+                                                None
+                                            };
+                                            let prepared = match sources.as_ref() {
+                                                Some(sources) => hex_engine::PreparedRevision::prepare_control_sampler_export(
+                                                    candidate,
+                                                    &media.resident,
+                                                    table,
+                                                    transforms,
+                                                    sources,
+                                                )?,
+                                                None => crate::prepare_with_waveforms(
+                                                    candidate,
+                                                    media,
+                                                    table,
+                                                    None,
+                                                    transforms,
+                                                    waveforms,
+                                                )?,
+                                            };
+                                            Ok((Arc::new(prepared), sources))
+                                        },
+                                        |_, _, _| Ok(()),
+                                    )?;
+                                replacement_sources = Some(sources);
+                                last_revision = Some(prepared);
+                            }
+                        }
+                        if !clip_relinks.is_empty() {
+                            let allowance = ctx
+                                .worker
+                                .doc
+                                .session
+                                .relink_frame_allowance(&clip_relinks)?;
+                            let prepared = resident_audio::decode_relinks(
+                                &ctx.worker.doc.session,
+                                clip_relinks,
+                                allowance,
+                            )?;
+                            let expected = ctx.worker.doc.session.project_arc();
+                            let revision = ctx.worker.doc.session.relink_offline_media_revision(
+                                prepared,
+                                &expected,
+                                ctx.worker
+                                    .media
+                                    .compiled
+                                    .as_ref()
+                                    .map(|(_, artifact)| artifact.as_ref()),
+                            )?;
+                            last_revision = Some(revision);
+                        }
+                        last_revision
+                            .ok_or(SessionError::Invalid("relink must contain 1..4096 files"))
                     })
             };
             match result {
                 Ok(prepared) => {
                     ctx.worker.doc.unsaved = true;
                     ctx.outcome.canonical.replacement_revision = Some(prepared);
+                    if let Some(sources) = replacement_sources {
+                        ctx.outcome.canonical.replacement_sources = Some(sources);
+                    }
                     ctx.outcome.status = Some(format!("relinked {count} files"));
                 }
                 Err(reason) => ctx.outcome.error = Some(reason.to_string()),

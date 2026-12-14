@@ -508,3 +508,204 @@ fn verified_finite_resource_flag_gates_control_pcm_rescan() {
     let verified = VerifiedResources(view, true);
     assert!(plan.bind_source_from_resources(&verified, 0).is_ok());
 }
+
+#[test]
+fn polyphonic_playheads_and_instrument_rack_sampler_hosting_work() {
+    use hex_lattice::instrument_rack::{
+        INSTRUMENT_RACK_STATE_VERSION, INSTRUMENT_RACK_STATE_VERSION_V3, InstrumentRackBranchSpec,
+        InstrumentRackDefinition, InstrumentRackOverlapPolicy, InstrumentRackRuntime,
+        InstrumentRackSpec, InstrumentRackZone,
+    };
+    use std::num::NonZeroU64;
+
+    // 1. Polyphonic SamplerRuntime::sample_playheads returns all active voices youngest-first.
+    let pcm: Vec<f32> = (0..2048).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
+    let s = SamplerState::for_source_frames(pcm.len()).unwrap();
+    let (mut pair, view, _) = build_pair(&s, &pcm, 48_000);
+    let _ = render_block(
+        &mut pair,
+        &[NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 100,
+        }],
+        100,
+        &view,
+    );
+    let _ = render_block(
+        &mut pair,
+        &[NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 2,
+            pitch: 64,
+            velocity: 100,
+        }],
+        50,
+        &view,
+    );
+    let mut heads = [hex_lattice::SamplePlayhead {
+        frame: 0,
+        age: 0,
+        pad_note: None,
+    }; hex_lattice::PLAYHEAD_SLOTS];
+    let (written, voices) = pair.committed_sample_playheads(&mut heads);
+    assert_eq!(written, 2);
+    assert_eq!(voices, 2);
+    assert!(heads[0].age < heads[1].age, "youngest voice must be first");
+    assert_eq!(heads[0].age, 50);
+    assert_eq!(heads[1].age, 150);
+
+    // 2. Instrument Rack hosts two loaded Samplers with distinct assets (v3 encoding + slot remapping).
+    let pcm_a: Vec<f32> = vec![0.4; 512];
+    let pcm_b: Vec<f32> = vec![-0.2; 512];
+    let slot = DeviceAssetSlot::new(SOURCE_SLOT).unwrap();
+    let asset_a = DeviceAssetKey::new(201).unwrap();
+    let asset_b = DeviceAssetKey::new(202).unwrap();
+    let sampler_a = SamplerState::for_source_frames(pcm_a.len())
+        .unwrap()
+        .to_native()
+        .unwrap()
+        .with_asset_references(vec![DeviceAssetReference {
+            slot,
+            asset: asset_a,
+        }])
+        .unwrap();
+    let sampler_b = SamplerState::for_source_frames(pcm_b.len())
+        .unwrap()
+        .to_native()
+        .unwrap()
+        .with_asset_references(vec![DeviceAssetReference {
+            slot,
+            asset: asset_b,
+        }])
+        .unwrap();
+
+    let spec = InstrumentRackSpec {
+        rack_id: NonZeroU64::new(10).unwrap(),
+        overlap_policy: InstrumentRackOverlapPolicy::Layer,
+        branches: [
+            InstrumentRackBranchSpec {
+                branch_id: NonZeroU64::new(11).unwrap(),
+                device_id: NonZeroU64::new(12).unwrap(),
+                gain: 1.0,
+                bypassed: false,
+                zone: InstrumentRackZone::default(),
+                state: Some(sampler_a),
+            },
+            InstrumentRackBranchSpec {
+                branch_id: NonZeroU64::new(13).unwrap(),
+                device_id: NonZeroU64::new(14).unwrap(),
+                gain: 1.0,
+                bypassed: false,
+                zone: InstrumentRackZone::default(),
+                state: Some(sampler_b),
+            },
+        ],
+    };
+    let encoded = spec.encode_state().unwrap();
+    assert_eq!(encoded.state_version(), INSTRUMENT_RACK_STATE_VERSION_V3);
+    assert_eq!(encoded.asset_references().len(), 2);
+    assert_eq!(InstrumentRackSpec::decode_state(&encoded).unwrap(), spec);
+
+    // Asset-free rack still encodes as v2 for backward compatibility.
+    let empty_rack = InstrumentRackSpec {
+        rack_id: NonZeroU64::new(20).unwrap(),
+        overlap_policy: InstrumentRackOverlapPolicy::Layer,
+        branches: [
+            InstrumentRackBranchSpec {
+                branch_id: NonZeroU64::new(21).unwrap(),
+                device_id: NonZeroU64::new(22).unwrap(),
+                gain: 1.0,
+                bypassed: false,
+                zone: InstrumentRackZone::default(),
+                state: None,
+            },
+            InstrumentRackBranchSpec {
+                branch_id: NonZeroU64::new(23).unwrap(),
+                device_id: NonZeroU64::new(24).unwrap(),
+                gain: 1.0,
+                bypassed: false,
+                zone: InstrumentRackZone::default(),
+                state: None,
+            },
+        ],
+    };
+    assert_eq!(
+        empty_rack.encode_state().unwrap().state_version(),
+        INSTRUMENT_RACK_STATE_VERSION
+    );
+
+    let views = [
+        DeviceResourceView {
+            slot: encoded.asset_references()[0].slot,
+            identity: DeviceResourceIdentity {
+                asset: asset_a,
+                content: [1; 32],
+                derivation_version: 1,
+                derivation: [2; 32],
+            },
+            sample_rate: 48_000,
+            pcm: DeviceResourcePcm::Mono(&pcm_a),
+        },
+        DeviceResourceView {
+            slot: encoded.asset_references()[1].slot,
+            identity: DeviceResourceIdentity {
+                asset: asset_b,
+                content: [3; 32],
+                derivation_version: 1,
+                derivation: [4; 32],
+            },
+            sample_rate: 48_000,
+            pcm: DeviceResourcePcm::Mono(&pcm_b),
+        },
+    ];
+    let resources = BorrowedDeviceResources(&views);
+    let tuning = hex_lattice::TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &resources,
+    };
+    let children = crate::native_instrument_registry().unwrap();
+    let rack_def = InstrumentRackDefinition::new(children).unwrap();
+    let prepared = rack_def.prepare_instrument(&encoded, &ctx).unwrap();
+    let factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
+    assert!(
+        InstrumentRackRuntime::resource_factory_bytes(
+            factory.as_ref(),
+            rack_def.resource_factory_inline_bound().unwrap(),
+        )
+        .is_some()
+    );
+    let mut rack_pair = NativeInstrumentRuntimePair::new(
+        factory.as_ref(),
+        NativeInstrumentRuntimeLimits {
+            max_pair_bytes: 2 * 1024 * 1024,
+            max_events_per_block: 1024,
+            max_active_occurrences: 64,
+            max_tail_frames: 48_000 * 600,
+        },
+    )
+    .unwrap();
+    let mut out = [[0.0_f32; 2]; 32];
+    rack_pair.begin_block();
+    rack_pair
+        .process_block(
+            &[NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 1,
+                pitch: 60,
+                velocity: 127,
+            }],
+            &mut out,
+            &resources,
+        )
+        .unwrap();
+    rack_pair.commit_block();
+    // Both branches sum: 0.4 + (-0.2) = +0.2.
+    assert!((out[16][0] - 0.2).abs() < 1e-3, "got {}", out[16][0]);
+    let (rack_heads, rack_voices) = rack_pair.committed_sample_playheads(&mut heads);
+    assert_eq!(rack_heads, 2);
+    assert_eq!(rack_voices, 2);
+}

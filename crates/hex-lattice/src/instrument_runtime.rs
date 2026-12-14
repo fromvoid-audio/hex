@@ -400,6 +400,21 @@ pub trait MutableInstrumentRuntime: Any + Send {
         None
     }
 
+    /// Bounded, allocation-free polyphonic observation. Writes up to `out.len()`
+    /// youngest-first playheads and returns `(written, total_active_voices)`.
+    fn sample_playheads(&self, out: &mut [SamplePlayhead]) -> (usize, u32) {
+        if out.is_empty() {
+            return (0, u32::from(self.sample_playhead().is_some()));
+        }
+        match self.sample_playhead() {
+            Some(head) => {
+                out[0] = head;
+                (1, 1)
+            }
+            None => (0, 0),
+        }
+    }
+
     /// Optional borrowed view into this same voice/runtime owner. Its immutable
     /// grants must match the prepared factory; no new resource custody is created.
     fn parameter_automation(&mut self) -> Option<&mut dyn InstrumentParameterRuntime> {

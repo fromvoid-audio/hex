@@ -414,6 +414,7 @@ impl SharedAnalyticContextTable {
             }
             let prepared: Arc<dyn hex_lattice::PreparedNativeInstrument> = Arc::from(
                 crate::native_device_resources::prepare_instrument(
+                    project,
                     registry,
                     device.id(),
                     device.state(),

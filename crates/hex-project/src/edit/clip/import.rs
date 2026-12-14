@@ -545,13 +545,9 @@ impl Project {
                     if !path.is_absolute() {
                         return Err(Invalid("relinked media path must be absolute"));
                     }
-                    let asset = self
-                        .assets
+                    self.assets
                         .get(id)
                         .ok_or(Invalid("media no longer exists"))?;
-                    if asset.original_source().is_some() {
-                        return Err(Invalid("device media cannot be relinked in place"));
-                    }
                 }
                 for (id, path) in relinks {
                     if let Some(asset) = self.assets.get_mut(&id) {

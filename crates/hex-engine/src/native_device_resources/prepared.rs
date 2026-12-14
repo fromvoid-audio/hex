@@ -123,6 +123,7 @@ pub struct PreparedDeviceResources {
     tuning: hex_lattice::TuningTable,
     configurations: Vec<OwnedShared<Configuration>>,
     configuration_handles: Vec<u64>,
+    offline_devices: Vec<DeviceId>,
 }
 impl PreparedDeviceResources {
     pub fn prepare_on_control(
@@ -173,7 +174,7 @@ impl PreparedDeviceResources {
         source_for: impl Fn(AssetId) -> Option<&'a NativeBankLoan>,
     ) -> Result<Self, ResourcePreparationError> {
         cancellation(cancel)?;
-        let devices = || {
+        let all_devices = || {
             project
                 .tracks()
                 .iter()
@@ -185,6 +186,13 @@ impl PreparedDeviceResources {
                         .map(|device| (track.id(), device))
                 })
         };
+        let devices = || {
+            all_devices()
+                .filter(|(_, device)| !super::device_has_offline_asset(project, device.state()))
+        };
+        let offline_count = all_devices()
+            .filter(|(_, device)| super::device_has_offline_asset(project, device.state()))
+            .count();
         let count = devices().count();
         let (configuration_bytes, overhead) = OwnedShared::<Configuration>::declared_parts()
             .ok_or(AudioStorageError::UnsupportedConstructor)?;
@@ -196,6 +204,9 @@ impl PreparedDeviceResources {
                     .checked_mul(std::mem::size_of::<u64>())
                     .ok_or(AudioStorageError::Overflow)?,
             )
+            .and_then(|n| {
+                n.checked_add(offline_count.checked_mul(std::mem::size_of::<DeviceId>())?)
+            })
             .ok_or(AudioStorageError::Overflow)?;
         for (_, device) in devices() {
             if !registry
@@ -236,6 +247,7 @@ impl PreparedDeviceResources {
                 .map_err(|_| ResourcePreparationError::InvalidScope)?,
             configurations: Vec::new(),
             configuration_handles: Vec::new(),
+            offline_devices: Vec::new(),
         };
         result
             .configurations
@@ -245,6 +257,15 @@ impl PreparedDeviceResources {
             .configuration_handles
             .try_reserve_exact(count)
             .map_err(|_| AudioStorageError::Allocation)?;
+        result
+            .offline_devices
+            .try_reserve_exact(offline_count)
+            .map_err(|_| AudioStorageError::Allocation)?;
+        for (_, device) in all_devices() {
+            if super::device_has_offline_asset(project, device.state()) {
+                result.offline_devices.push(device.id());
+            }
+        }
         for (track, device) in devices() {
             cancellation(cancel)?;
             let state = device.state();
@@ -317,6 +338,13 @@ impl PreparedDeviceResources {
                     .checked_mul(std::mem::size_of::<u64>())
                     .ok_or(AudioStorageError::Overflow)?,
             )
+            .and_then(|n| {
+                n.checked_add(
+                    self.offline_devices
+                        .capacity()
+                        .checked_mul(std::mem::size_of::<DeviceId>())?,
+                )
+            })
             .ok_or(AudioStorageError::Overflow)?,
             |bytes, configuration| {
                 bytes
@@ -332,6 +360,7 @@ impl PreparedDeviceResources {
         ledger.root(self, crate::AudioStorageRole::Current)?;
         ledger.vec(&self.configurations)?;
         ledger.vec(&self.configuration_handles)?;
+        ledger.vec(&self.offline_devices)?;
         let mut frames = 0u64;
         for (configuration, handle) in self.configurations.iter().zip(&self.configuration_handles) {
             ledger.shared(
@@ -364,6 +393,7 @@ impl PreparedDeviceResources {
             tuning: self.tuning,
             configurations: Vec::new(),
             configuration_handles: Vec::new(),
+            offline_devices: Vec::new(),
         };
         captured
             .configurations
@@ -373,6 +403,13 @@ impl PreparedDeviceResources {
             .configuration_handles
             .try_reserve_exact(self.configurations.len())
             .map_err(|_| AudioStorageError::Allocation)?;
+        captured
+            .offline_devices
+            .try_reserve_exact(self.offline_devices.len())
+            .map_err(|_| AudioStorageError::Allocation)?;
+        captured
+            .offline_devices
+            .extend_from_slice(&self.offline_devices);
         for configuration in &self.configurations {
             let handle = crate::audio_only_inputs::handle()?;
             captured
@@ -396,6 +433,7 @@ impl PreparedDeviceResources {
     /// charged separately from the actual revision in the same control union.
     pub fn compiler_construction_allowance_bytes(&self) -> Result<usize, ResourcePreparationError> {
         use hex_lattice::drum_rack::{DRUM_RACK_TYPE_ID, DrumRackRuntime};
+        use hex_lattice::instrument_rack::{INSTRUMENT_RACK_TYPE_ID, InstrumentRackRuntime};
 
         self.configurations
             .iter()
@@ -404,6 +442,9 @@ impl PreparedDeviceResources {
                     hex_devices::sampler::PreparedSamplerRuntime::history_retarget_inline_bound()
                 } else if configuration.type_id == DRUM_RACK_TYPE_ID {
                     DrumRackRuntime::RETARGET_BYTES + DrumRackRuntime::FACTORY_BACKING_LIMIT
+                } else if configuration.type_id == INSTRUMENT_RACK_TYPE_ID {
+                    InstrumentRackRuntime::RETARGET_BYTES
+                        + InstrumentRackRuntime::FACTORY_BACKING_LIMIT
                 } else {
                     0
                 };
@@ -454,6 +495,7 @@ impl PreparedDeviceResources {
             ));
         }
         let mut count = 0usize;
+        let mut offline_count = 0usize;
         for track in project
             .tracks()
             .iter()
@@ -465,6 +507,15 @@ impl PreparedDeviceResources {
             else {
                 continue;
             };
+            if super::device_has_offline_asset(project, device.state()) {
+                if !self.offline_devices.contains(&device.id()) {
+                    return Err(crate::Invalid(
+                        "offline device differs from its prepared resource set",
+                    ));
+                }
+                offline_count += 1;
+                continue;
+            }
             if !self.configurations.iter().any(|configuration| {
                 configuration.track == track.id()
                     && configuration.device == device.id()
@@ -476,7 +527,7 @@ impl PreparedDeviceResources {
             }
             count += 1;
         }
-        if count != self.configurations.len() {
+        if count != self.configurations.len() || offline_count != self.offline_devices.len() {
             return Err(crate::Invalid("device resource configuration set differs"));
         }
         Ok(())
@@ -592,7 +643,7 @@ impl<'a> CompilerDeviceResources<'a> {
             .iter()
             .find(|configuration| configuration.device == device);
         if state.asset_references().is_empty() {
-            if configuration.is_some() {
+            if configuration.is_some() || self.resources.offline_devices.contains(&device) {
                 return Err(crate::Invalid("unexpected device resource configuration"));
             }
             return registry
@@ -602,6 +653,12 @@ impl<'a> CompilerDeviceResources<'a> {
                     crate::mutable_instrument::runtime_limits(context.sample_rate)?,
                 )
                 .map_err(|_| crate::Invalid("track instrument state is unsupported"));
+        }
+        if self.resources.offline_devices.contains(&device) {
+            registry
+                .migrate_state(state)
+                .map_err(|_| crate::Invalid("track instrument state is unsupported"))?;
+            return Ok(Box::new(super::OfflineSilentInstrument));
         }
         let configuration = configuration
             .filter(|configuration| configuration.matches(state))

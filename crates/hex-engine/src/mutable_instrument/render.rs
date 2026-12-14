@@ -530,8 +530,8 @@ impl MutableInstrumentTrackRuntime {
         self.commit_metered(None);
     }
 
-    pub(crate) fn sample_playhead(&self) -> Option<hex_lattice::SamplePlayhead> {
-        self.pair.committed_sample_playhead()
+    pub(crate) fn sample_playheads(&self, out: &mut [hex_lattice::SamplePlayhead]) -> (usize, u32) {
+        self.pair.committed_sample_playheads(out)
     }
 
     pub(crate) fn commit_metered(&mut self, meter: Option<&hex_lattice::DeviceMeter>) {
