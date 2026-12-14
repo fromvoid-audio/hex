@@ -76,6 +76,9 @@ impl ChannelEqDefinition {
 }
 
 impl NativeDeviceDefinition for ChannelEqDefinition {
+    fn source_effect_factory_bytes(&self) -> Option<usize> {
+        Some(crate::source_effect_arc_bytes::<PreparedChannelEq>())
+    }
     fn supports_parameter_automation(
         &self,
         state: &NativeDeviceState,

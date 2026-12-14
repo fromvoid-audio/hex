@@ -318,6 +318,9 @@ impl KilnDefinition {
     }
 }
 impl NativeDeviceDefinition for KilnDefinition {
+    fn source_effect_factory_bytes(&self) -> Option<usize> {
+        Some(crate::source_effect_arc_bytes::<PreparedKiln>())
+    }
     fn supports_parameter_automation(
         &self,
         state: &NativeDeviceState,

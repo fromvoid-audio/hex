@@ -42,6 +42,7 @@ pub trait PrepareScalars<const N: usize>:
     const NAME: &'static str;
     const PARAMETERS: &'static [ParameterDescriptor; N];
     const SMOOTHING: ParameterSmoothing = ParameterSmoothing::DeviceManaged;
+    const ZERO_LATENCY_SOURCE_EFFECT: bool = false;
 
     fn prepare_with_automation(
         values: [f32; N],
@@ -270,6 +271,10 @@ impl<P: PrepareScalars<N>, const N: usize> NativeDeviceMetadata for ScalarEffect
 }
 
 impl<P: PrepareScalars<N>, const N: usize> NativeDeviceDefinition for ScalarEffectDefinition<P, N> {
+    fn source_effect_factory_bytes(&self) -> Option<usize> {
+        P::ZERO_LATENCY_SOURCE_EFFECT.then(crate::source_effect_arc_bytes::<P>)
+    }
+
     fn supports_parameter_automation(
         &self,
         state: &NativeDeviceState,

@@ -63,6 +63,7 @@ impl PrepareScalars<2> for PreparedTransientShaper {
         float_parameter(1, "attack", -100.0, 100.0, 0.0, "%"),
         float_parameter(2, "sustain", -100.0, 100.0, 0.0, "%"),
     ];
+    const ZERO_LATENCY_SOURCE_EFFECT: bool = true;
 
     fn prepare_with_automation(
         [attack, sustain]: [f32; 2],

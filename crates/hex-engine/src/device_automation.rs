@@ -252,12 +252,13 @@ pub fn native_parameter_input_target(
 }
 
 /// Build a bounded, validated `NativeTransientBatch` for zero-swap live preview
-/// of an existing native effect device (Track, Return, or Main chain).
+/// of an existing native effect device (Track, Return, Main, or bound Source
+/// post-instrument chain) or bound native source instrument.
 ///
 /// Returns `Ok(None)` when the edit must use the existing prepared-preview path
-/// (e.g. non-effect / instrument / source effect, VST3/CLAP, bypassed device,
-/// parameter count exceeding `MAX_TRANSIENT_BATCH`, structural EQ fields like
-/// `MODE`/`Kind`/`Bank`, legacy-shelf `Gain`/`Q`, or an unlaned non-EQ
+/// (e.g. unbound source, VST3/CLAP, bypassed device, multi-parameter instrument
+/// batch, parameter count exceeding `MAX_TRANSIENT_BATCH`, structural EQ fields
+/// like `MODE`/`Kind`/`Bank`, legacy-shelf `Gain`/`Q`, or an unlaned non-EQ
 /// parameter without live transient override support).
 pub fn build_live_parameter_preview_batch(
     project: &hex_project::Project,
@@ -273,14 +274,54 @@ pub fn build_live_parameter_preview_batch(
     if parameters.is_empty() || parameters.len() > hex_lattice::MAX_TRANSIENT_BATCH {
         return Ok(None);
     }
-    let mut matching =
-        effect_device_owners(project).filter(|(candidate, _)| candidate.id() == device);
-    let Some((current, owner)) = matching.next() else {
-        return Ok(None);
+    let (current, owner, is_instrument) = if let Some(source) = project
+        .native_sources()
+        .iter()
+        .find(|source| source.devices().any(|candidate| candidate.id() == device))
+    {
+        if source.receiver().is_none() || source.instrument().bypassed() {
+            return Ok(None);
+        }
+        let owner = ProcessorChainOwner::Source(source.id().value());
+        if source.instrument().id() == device {
+            // Receiving instruments consume a single transient override per block.
+            if parameters.len() != 1 {
+                return Ok(None);
+            }
+            (source.instrument(), owner, true)
+        } else {
+            let Some(effect) = source
+                .post_instrument_effects()
+                .iter()
+                .find(|effect| effect.id() == device)
+            else {
+                return Ok(None);
+            };
+            let registry = hex_devices::native_registry()
+                .map_err(|_| Invalid("native effect registry is invalid"))?;
+            if effect.bypassed()
+                || source.instrument_index() != 0
+                || crate::source_effect_stage::metadata::validate_authored(
+                    effect.state(),
+                    &registry,
+                )
+                .is_err()
+            {
+                return Ok(None);
+            }
+            (effect, owner, false)
+        }
+    } else {
+        let mut matching =
+            effect_device_owners(project).filter(|(candidate, _)| candidate.id() == device);
+        let Some((current, owner)) = matching.next() else {
+            return Ok(None);
+        };
+        if matching.next().is_some() || current.bypassed() {
+            return Ok(None);
+        }
+        (current, owner, false)
     };
-    if matching.next().is_some() || current.bypassed() {
-        return Ok(None);
-    }
     let type_id = current.state().type_id();
     if matches!(
         type_id,
@@ -290,7 +331,7 @@ pub fn build_live_parameter_preview_batch(
     }
     let identity = ProcessorInstanceIdentity::new(owner, device.value())
         .map_err(|_| Invalid("live preview processor identity is invalid"))?;
-    let eq_state = if type_id == hex_devices::eq::EQ_TYPE_ID {
+    let eq_state = if !is_instrument && type_id == hex_devices::eq::EQ_TYPE_ID {
         match hex_devices::eq::EqState::decode(current.state()) {
             Ok(state) => Some(state),
             Err(_) => return Ok(None),
@@ -304,7 +345,7 @@ pub fn build_live_parameter_preview_batch(
     let mut count = 0usize;
 
     for &(param_id, value) in parameters {
-        let operation = if param_id == crate::DEVICE_INPUT_GAIN.id {
+        let operation = if !is_instrument && param_id == crate::DEVICE_INPUT_GAIN.id {
             let hex_lattice_contract::ParameterValue::Float(gain) = value else {
                 return Ok(None);
             };
@@ -312,7 +353,7 @@ pub fn build_live_parameter_preview_batch(
                 return Ok(None);
             };
             NativeTransientOperation::Set(NativeTransientValue::HostInputGain(gain))
-        } else if param_id == crate::DEVICE_OUTPUT_GAIN.id {
+        } else if !is_instrument && param_id == crate::DEVICE_OUTPUT_GAIN.id {
             let hex_lattice_contract::ParameterValue::Float(gain) = value else {
                 return Ok(None);
             };
@@ -342,15 +383,30 @@ pub fn build_live_parameter_preview_batch(
             if !prepared.supports_native_parameter_input(target) {
                 return Ok(None);
             }
-            let registry = hex_devices::native_registry()
-                .map_err(|_| Invalid("native effect registry is invalid"))?;
-            let Some(def) = registry.definition(type_id) else {
-                return Ok(None);
-            };
-            let Ok(descriptors) =
-                hex_lattice_contract::validated_state_descriptors(def, current.state())
-            else {
-                return Ok(None);
+            let descriptors = if is_instrument {
+                let registry = hex_devices::native_instrument_registry()
+                    .map_err(|_| Invalid("native instrument registry is invalid"))?;
+                let Some(def) = registry.definition(type_id) else {
+                    return Ok(None);
+                };
+                let Ok(descriptors) =
+                    hex_lattice_contract::validated_state_descriptors(def, current.state())
+                else {
+                    return Ok(None);
+                };
+                descriptors
+            } else {
+                let registry = hex_devices::native_registry()
+                    .map_err(|_| Invalid("native effect registry is invalid"))?;
+                let Some(def) = registry.definition(type_id) else {
+                    return Ok(None);
+                };
+                let Ok(descriptors) =
+                    hex_lattice_contract::validated_state_descriptors(def, current.state())
+                else {
+                    return Ok(None);
+                };
+                descriptors
             };
             let Some(descriptor) = descriptors.iter().find(|d| d.id == param_id) else {
                 return Ok(None);

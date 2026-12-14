@@ -4545,3 +4545,199 @@ fn nested_multi_device_native_source_plays_back_with_parent_bypass_preserving_ch
     assert!(!editor.project().device(grandchild_fx).unwrap().bypassed());
     assert!(!editor.project().device(sibling_fx).unwrap().bypassed());
 }
+
+#[test]
+fn all_seven_zero_latency_effects_prepare_automate_and_live_preview_in_source_chains() {
+    use crate::{PreparedRevision, SessionPlayback, SessionPlaybackCommand};
+    use hex_lattice_contract::{DeviceAutomationTarget, NativeDeviceMetadata, ParameterValue};
+    use hex_project::{AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime};
+
+    let registry = hex_devices::native_registry().unwrap();
+    let effects = [
+        hex_devices::eq_three::EQ_THREE_TYPE_ID,
+        hex_devices::channel_eq::CHANNEL_EQ_TYPE_ID,
+        hex_devices::transient_shaper::TYPE_ID,
+        hex_devices::phaser_flanger::PHASER_FLANGER_TYPE_ID,
+        hex_devices::redux::REDUX_TYPE_ID,
+        hex_devices::erosion::EROSION_TYPE_ID,
+        hex_devices::kiln::KILN_TYPE_ID,
+    ];
+
+    for type_id in effects {
+        let def = registry.definition(type_id).unwrap();
+        let state = def.default_state().unwrap();
+        metadata::validate_authored(&state, &registry).unwrap();
+
+        let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
+        let sub_state = hex_devices::subtractive::SUBTRACTIVE_DEFINITION
+            .default_state()
+            .unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "synth".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: sub_state,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let instrument = editor.project().tracks()[0].instrument().unwrap().id();
+        let Created::Device(effect_id) = editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent: instrument,
+                    state: state.clone(),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("source effect");
+        };
+
+        let param_id = hex_lattice_contract::validated_state_descriptors(def, &state)
+            .unwrap()
+            .into_iter()
+            .find(|desc| {
+                crate::project_device_automation_target_supported(
+                    editor.project(),
+                    effect_id,
+                    DeviceAutomationTarget::Parameter(desc.id),
+                )
+            })
+            .expect("each of the 7 zero-latency effects has an automatable parameter")
+            .id;
+
+        for target in [
+            DeviceAutomationTarget::Parameter(param_id),
+            DeviceAutomationTarget::HostInputGain,
+            DeviceAutomationTarget::HostOutputGain,
+            DeviceAutomationTarget::HostBypass,
+        ] {
+            assert!(
+                crate::project_device_automation_target_supported(
+                    editor.project(),
+                    effect_id,
+                    target,
+                ),
+                "{type_id:?} target {target:?} must be supported in bound source chain"
+            );
+        }
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device: effect_id,
+                    parameter: param_id,
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.5).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    }],
+                },
+            ))
+            .unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: effect_id,
+                    target: DeviceAutomationTarget::HostOutputGain,
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.75).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    }],
+                },
+            ))
+            .unwrap();
+
+        let inst_state = editor.project().device(instrument).unwrap().state().clone();
+        let inst_reg = hex_devices::native_instrument_registry().unwrap();
+        let inst_def = inst_reg.definition(inst_state.type_id()).unwrap();
+        let inst_param = hex_lattice_contract::validated_state_descriptors(inst_def, &inst_state)
+            .unwrap()
+            .into_iter()
+            .find(|desc| {
+                crate::project_device_automation_target_supported(
+                    editor.project(),
+                    instrument,
+                    DeviceAutomationTarget::Parameter(desc.id),
+                )
+            })
+            .expect("source instrument has an automatable parameter")
+            .id;
+        assert!(crate::project_device_automation_target_supported(
+            editor.project(),
+            instrument,
+            DeviceAutomationTarget::Parameter(inst_param),
+        ));
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device: instrument,
+                    parameter: inst_param,
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.8).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    }],
+                },
+            ))
+            .unwrap();
+
+        let media = BTreeMap::new();
+        let transforms = crate::audio_transform::AudioTransformPreparation::default();
+        let revision = Arc::new(
+            PreparedRevision::prepare_with_armed_automation_tracks(
+                editor.project(),
+                &media,
+                Arc::new(crate::SineTable::new()),
+                None,
+                &transforms,
+                &[track],
+            )
+            .unwrap(),
+        );
+        let mut playback = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut out = [[0.0; 2]; 64];
+        playback.render(&mut out).unwrap();
+        assert!(out.iter().flatten().all(|s| s.is_finite()));
+
+        // Verify zero-swap live preview batch works for both the bound source effect
+        // (provider param + host output gain) and the bound source instrument.
+        let fx_batch = crate::build_live_parameter_preview_batch(
+            editor.project(),
+            Some(&revision),
+            effect_id,
+            &[
+                (crate::DEVICE_OUTPUT_GAIN.id, ParameterValue::Float(-3.0)),
+                (param_id, def.read_parameter(&state, param_id).unwrap()),
+            ],
+        )
+        .unwrap()
+        .expect("bound source effect should build live preview batch");
+        assert!(playback.supports_live_parameter_preview(fx_batch));
+        playback.set_live_parameter_preview(fx_batch).unwrap();
+        playback.render(&mut out).unwrap();
+        assert!(out.iter().flatten().all(|s| s.is_finite()));
+        playback.clear_live_parameter_preview();
+
+        let inst_val = inst_def.read_parameter(&inst_state, inst_param).unwrap();
+        let inst_batch = crate::build_live_parameter_preview_batch(
+            editor.project(),
+            Some(&revision),
+            instrument,
+            &[(inst_param, inst_val)],
+        )
+        .unwrap()
+        .expect("bound source instrument should build live preview batch");
+        assert!(playback.supports_live_parameter_preview(inst_batch));
+        playback.set_live_parameter_preview(inst_batch).unwrap();
+        playback.render(&mut out).unwrap();
+        assert!(out.iter().flatten().all(|s| s.is_finite()));
+        playback.clear_live_parameter_preview();
+    }
+}

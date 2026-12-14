@@ -691,14 +691,48 @@ impl crate::SessionPlayback {
         &self,
         owner: hex_lattice::ProcessorChainOwner,
     ) -> Option<&hex_lattice::NativeRuntimeChain> {
-        self.effect_chain_for(owner, None)
+        match owner {
+            hex_lattice::ProcessorChainOwner::Source(source) => {
+                self.source_effects.chain_for_source(source)
+            }
+            _ => self.effect_chain_for(owner, None),
+        }
     }
 
     fn effect_chain_for_owner_mut(
         &mut self,
         owner: hex_lattice::ProcessorChainOwner,
     ) -> Option<&mut hex_lattice::NativeRuntimeChain> {
-        self.effect_chain_for_mut(owner, None)
+        match owner {
+            hex_lattice::ProcessorChainOwner::Source(source) => {
+                self.source_effects.chain_for_source_mut(source)
+            }
+            _ => self.effect_chain_for_mut(owner, None),
+        }
+    }
+
+    fn supports_source_instrument_preview(&self, batch: hex_lattice::NativeTransientBatch) -> bool {
+        if !matches!(
+            batch.identity.owner(),
+            hex_lattice::ProcessorChainOwner::Source(_)
+        ) {
+            return false;
+        }
+        if batch.len() != 1 {
+            return false;
+        }
+        let Some(op) = batch.get(0) else {
+            return false;
+        };
+        let Some(program) = self
+            .revision
+            .session()
+            .instrument_automation_for_device_id(batch.identity.device_id())
+        else {
+            return false;
+        };
+        program.supports_transient_input(op.target())
+            && program.block_with_input(None, 0, op.value()).is_ok()
     }
 
     /// True when this active runtime can apply `batch` as a zero-swap live
@@ -710,12 +744,14 @@ impl crate::SessionPlayback {
         if self.handoff_policy.linear_arrangement_export || batch.validate_structure().is_err() {
             return false;
         }
-        let Some(chain) = self.effect_chain_for_owner(batch.identity.owner()) else {
-            return false;
-        };
-        chain
-            .validate_transient_batch(batch)
-            .is_ok_and(|matched| matched)
+        if let Some(chain) = self.effect_chain_for_owner(batch.identity.owner())
+            && chain
+                .validate_transient_batch(batch)
+                .is_ok_and(|matched| matched)
+        {
+            return true;
+        }
+        self.supports_source_instrument_preview(batch)
     }
 
     /// Validate and stage a bounded live-preview batch on the active runtime
@@ -732,13 +768,13 @@ impl crate::SessionPlayback {
         batch
             .validate_structure()
             .map_err(|_| Invalid("live parameter preview batch is malformed"))?;
-        let chain = self
-            .effect_chain_for_owner(batch.identity.owner())
-            .ok_or(Invalid("live parameter preview owner no longer exists"))?;
-        if !chain
-            .validate_transient_batch(batch)
-            .map_err(|_| Invalid("live parameter preview batch is invalid or unsupported"))?
-        {
+        let matched_chain = match self.effect_chain_for_owner(batch.identity.owner()) {
+            Some(chain) => chain
+                .validate_transient_batch(batch)
+                .map_err(|_| Invalid("live parameter preview batch is invalid or unsupported"))?,
+            None => false,
+        };
+        if !matched_chain && !self.supports_source_instrument_preview(batch) {
             return Err(Invalid("live parameter preview target is not current"));
         }
         if let Some(previous) = self.native_input.live_native_input.live_preview

@@ -379,6 +379,22 @@ impl SourceEffectStages {
             .map(|stage| &mut stage.chain)
     }
 
+    pub(crate) fn chain_for_source(&self, source: u64) -> Option<&NativeRuntimeChain> {
+        self.chains
+            .iter()
+            .flatten()
+            .find(|stage| stage.source.value() == source)
+            .map(|stage| &stage.chain)
+    }
+
+    pub(crate) fn chain_for_source_mut(&mut self, source: u64) -> Option<&mut NativeRuntimeChain> {
+        self.chains
+            .iter_mut()
+            .flatten()
+            .find(|stage| stage.source.value() == source)
+            .map(|stage| &mut stage.chain)
+    }
+
     pub(crate) fn chains(&self) -> impl Iterator<Item = &NativeRuntimeChain> {
         self.chains.iter().flatten().map(|stage| &stage.chain)
     }

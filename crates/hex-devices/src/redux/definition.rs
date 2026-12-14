@@ -133,6 +133,9 @@ impl ReduxDefinition {
 }
 
 impl NativeDeviceDefinition for ReduxDefinition {
+    fn source_effect_factory_bytes(&self) -> Option<usize> {
+        Some(crate::source_effect_arc_bytes::<PreparedRedux>())
+    }
     fn supports_parameter_automation(
         &self,
         state: &NativeDeviceState,
