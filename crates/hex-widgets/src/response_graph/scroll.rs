@@ -29,6 +29,8 @@ pub(super) struct State {
     shifted: Vec<u32>,
     next_token: u64,
     gesture: Option<Gesture>,
+    // The last consumed position also identifies the inertial tail after Ended.
+    anchor: Option<Point<Pixels>>,
     quiet: Option<Task<()>>,
     phased: bool,
 }
@@ -95,6 +97,7 @@ impl ResponseGraph {
     }
 
     pub(super) fn release_scroll(&mut self) -> bool {
+        self.scroll.anchor = None;
         self.scroll.gesture.take().is_some()
             | self.scroll.quiet.take().is_some()
             | std::mem::take(&mut self.scroll.phased)
@@ -161,6 +164,13 @@ impl ResponseGraph {
             }
             return;
         }
+        let anchored = self.scroll.anchor == Some(event.position);
+        if event.is_momentum && anchored {
+            // Shift may already be up when macOS delivers horizontal inertia.
+            cx.stop_propagation();
+            return;
+        }
+        self.scroll.anchor = None;
         if !self.editable
             || self.drag.is_some()
             || self.press.is_some()
@@ -171,27 +181,20 @@ impl ResponseGraph {
         {
             return;
         }
-        let Some(plot) = self.plot_bounds() else {
-            return;
+        let node_id = match self.pointer_hit(event.position) {
+            Some((_, creation_hint::Hit::Node(id))) => id,
+            Some((_, creation_hint::Hit::Blank { .. })) => {
+                // A live edit can move the node away from a stationary pointer.
+                // Keep the original hit for this burst, including a Shift change.
+                let Some(gesture) = self.scroll.gesture.filter(|gesture| {
+                    gesture.begun && anchored && !matches!(event.touch_phase, TouchPhase::Started)
+                }) else {
+                    return;
+                };
+                gesture.node_id
+            }
+            None => return,
         };
-        let Some(position) = self.unclamped_position(event.position) else {
-            return;
-        };
-        let width = f32::from(plot.size.width);
-        let height = f32::from(plot.size.height);
-        let node = self
-            .model
-            .nodes
-            .iter()
-            .filter_map(|node| {
-                let dx = (node.position[0] - position[0]) * width;
-                let dy = (node.position[1] - position[1]) * height;
-                let distance = dx.mul_add(dx, dy * dy);
-                (distance <= NODE_RADIUS * NODE_RADIUS).then_some((distance, node.id))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, id)| id);
-        let Some(node_id) = node else { return };
         let shift = event.modifiers.shift;
         if !self.scroll.accepts(node_id, shift)
             || !self
@@ -289,6 +292,7 @@ impl ResponseGraph {
             cx.notify();
         }
         let token = gesture.token;
+        self.scroll.anchor = Some(event.position);
         self.scroll.gesture = Some(gesture);
         cx.stop_propagation();
         // Physical streams end explicitly, even after a held-finger pause.

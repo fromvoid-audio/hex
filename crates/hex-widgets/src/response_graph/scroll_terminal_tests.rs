@@ -468,3 +468,66 @@ fn four_review_physical_ticks_ignore_content_preference_and_invert_once(cx: &mut
         }
     }
 }
+
+#[gpui::test]
+fn wheel_follows_a_moving_node_through_a_shift_change(cx: &mut TestAppContext) {
+    let (handle, f) = fixture(cx);
+    let mut v = VisualTestContext::from_window(handle, cx);
+    v.simulate_resize(size(px(500.0), px(180.0)));
+    v.run_until_parked();
+    let inside = v.debug_bounds("terminal-graph").unwrap().center();
+    send(&mut v, inside, TouchPhase::Started, 12.0, false);
+    // A cut's Q is also its vertical position. A live preview can move
+    // the node completely out from under a stationary mouse.
+    f.graph.update(cx, |graph, cx| {
+        let mut model = graph.model.clone();
+        model.nodes[0].position[1] += 0.12;
+        graph.set_model(model, STYLE, cx).unwrap();
+        graph.set_scroll_nodes(vec![1], vec![1], cx).unwrap();
+    });
+    v.run_until_parked();
+    send(&mut v, inside, TouchPhase::Moved, 1.0, false);
+    v.simulate_event(ScrollWheelEvent {
+        position: inside,
+        modifiers: Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+        delta: gpui::ScrollDelta::Lines(point(1.0, 0.0)),
+        touch_phase: TouchPhase::Moved,
+        ..Default::default()
+    });
+    v.run_until_parked();
+    send(&mut v, inside, TouchPhase::Ended, 0.0, false);
+    assert!(
+        f.parent.borrow().is_empty(),
+        "node wheel escaped into the device chain"
+    );
+    let edits: Vec<_> = f
+        .events
+        .borrow()
+        .iter()
+        .filter(|e| e.phase == ResponseGraphScrollPhase::Commit)
+        .map(|e| (e.node_id, e.shift, e.steps))
+        .collect();
+    assert_eq!(edits, [(1, false, 13), (1, true, 1)]);
+
+    // Shift can be released before the horizontal inertial tail arrives.
+    v.simulate_event(ScrollWheelEvent {
+        position: inside,
+        delta: gpui::ScrollDelta::Pixels(point(px(36.), px(0.))),
+        is_momentum: true,
+        ..Default::default()
+    });
+    v.run_until_parked();
+    assert!(f.parent.borrow().is_empty(), "inertia panned the chain");
+    assert_eq!(commits(&f), 2);
+
+    // A new burst at the old coordinate must see blank space again.
+    send(&mut v, inside, TouchPhase::Started, 1.0, false);
+    assert!(matches!(
+        f.parent.borrow().as_slice(),
+        [TouchPhase::Started]
+    ));
+    assert!(!f.graph.read_with(cx, |g, _| g.scroll.active()));
+}
