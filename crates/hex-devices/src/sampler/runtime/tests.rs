@@ -1598,6 +1598,7 @@ fn looping_release_deadline_overflow_refuses_before_changing_cursor_or_gate() {
         age,
         position,
         gate: None,
+        released_level: None,
         pitch_offset_cents: 0,
         timbre: 0,
         pedal_held: false,
@@ -2508,5 +2509,304 @@ fn trigger_mode_voice_retires_within_max_release_tail_under_downward_pitch_bend_
     assert!(
         mod_pair.committed_is_quiescent(),
         "Trigger voice under downward TRANSPOSE modulation must retire within max_release_tail_frames ({tail})"
+    );
+}
+
+#[test]
+fn pitch_modulation_and_pitch_bend_select_band_limited_sinc_kernel() {
+    let pcm: Vec<f32> = (0..128).map(|i| ((i as f32) * 1.1).sin() * 0.7).collect();
+    let views = [view(&pcm)];
+    let resources = BorrowedDeviceResources(&views);
+    let tuning = hex_lattice::TuningTable::default();
+
+    let mut base_settings = Settings::new(Region { start: 0, end: 128 });
+    base_settings.mode = Mode::Classic {
+        loop_region: Some(Region { start: 0, end: 128 }),
+    };
+    let unity =
+        prepare_retarget_settings(views[0], base_settings, 4, 259, &tuning).with_sample_rate_gain();
+
+    let mut up_settings = base_settings;
+    up_settings.transpose_semitones = 24.0;
+    let static_up =
+        prepare_retarget_settings(views[0], up_settings, 4, 259, &tuning).with_sample_rate_gain();
+
+    let mut expected_up = [[0.0_f32; 2]; 32];
+    process(
+        &mut pair(&static_up),
+        &[on(0, 1, 60)],
+        &mut expected_up,
+        &resources,
+    );
+
+    // 1. TRANSPOSE automation (+24 st) on unity runtime must match static +24 st Kaiser-sinc output.
+    struct ConstParam(ParameterId, f32);
+    impl NativeParameterAutomation for ConstParam {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            std::slice::from_ref(&self.0)
+        }
+        fn value_at(&self, id: ParameterId, _: usize) -> Option<ParameterValue> {
+            (id == self.0).then_some(ParameterValue::Float(self.1))
+        }
+    }
+    let mut mod_pair = pair(&unity);
+    let mut mod_up = [[0.0_f32; 2]; 32];
+    mod_pair.begin_block();
+    mod_pair
+        .process_block_with_clock_and_automation(
+            &[on(0, 1, 60)],
+            &mut mod_up,
+            None,
+            &[],
+            &ConstParam(TRANSPOSE, 24.0),
+            &resources,
+        )
+        .unwrap();
+    mod_pair.commit_block();
+    assert_eq!(
+        mod_up, expected_up,
+        "TRANSPOSE +24 st must engage Kaiser-sinc"
+    );
+
+    // 2. MPE NotePitchBend (+2400 cents) on unity runtime must also match static +24 st Kaiser-sinc.
+    let mut bend_pair = pair(&unity);
+    let mut bend_up = [[0.0_f32; 2]; 32];
+    process(
+        &mut bend_pair,
+        &[
+            on(0, 1, 60),
+            NativeInstrumentEvent::NotePitchBend {
+                frame_offset: 0,
+                occurrence_id: std::num::NonZeroU64::new(1).unwrap(),
+                cents: 2400,
+            },
+        ],
+        &mut bend_up,
+        &resources,
+    );
+    assert_eq!(
+        bend_up, expected_up,
+        "NotePitchBend +2400 ct must engage Kaiser-sinc"
+    );
+
+    // 3. Downward TRANSPOSE (-24 st) from static +24 st must release the anti-aliasing kernel
+    //    and match unity linear output bit-for-bit.
+    let mut expected_unity = [[0.0_f32; 2]; 32];
+    process(
+        &mut pair(&unity),
+        &[on(0, 1, 60)],
+        &mut expected_unity,
+        &resources,
+    );
+    let mut down_pair = pair(&static_up);
+    let mut mod_down = [[0.0_f32; 2]; 32];
+    down_pair.begin_block();
+    down_pair
+        .process_block_with_clock_and_automation(
+            &[on(0, 1, 60)],
+            &mut mod_down,
+            None,
+            &[],
+            &ConstParam(TRANSPOSE, 0.0),
+            &resources,
+        )
+        .unwrap();
+    down_pair.commit_block();
+    assert_eq!(
+        mod_down, expected_unity,
+        "modulating TRANSPOSE back to 0 st must drop the +24 st low-pass kernel"
+    );
+}
+
+#[test]
+fn preflight_rejects_oversized_block_for_gain_only_automation() {
+    struct ConstGain;
+    impl NativeParameterAutomation for ConstGain {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            std::slice::from_ref(&GAIN)
+        }
+        fn value_at(&self, id: ParameterId, _: usize) -> Option<ParameterValue> {
+            (id == GAIN).then_some(ParameterValue::Float(0.5))
+        }
+    }
+    let pcm = [1.0_f32; 16];
+    let views = [view(&pcm)];
+    let resources = BorrowedDeviceResources(&views);
+    let prepared = prepare_retarget_settings(
+        views[0],
+        Settings::new(Region { start: 0, end: 16 }),
+        4,
+        259,
+        &hex_lattice::TuningTable::default(),
+    )
+    .with_sample_rate_gain();
+    let runtime = prepared.create_runtime();
+    let automation = runtime.parameter_automation_readonly().unwrap();
+    assert_eq!(
+        automation.preflight(
+            &[],
+            MAX_INSTRUMENT_AUTOMATION_FRAMES + 1,
+            None,
+            &[],
+            &ConstGain,
+            &resources,
+        ),
+        Err(Error::InvalidParameterAutomation)
+    );
+}
+
+#[test]
+fn slice_mode_preserves_per_note_regions_under_region_modulation() {
+    struct RegionMod;
+    impl NativeParameterAutomation for RegionMod {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            const IDS: [ParameterId; 2] = [SAMPLE_START, SAMPLE_END];
+            &IDS
+        }
+        fn value_at(&self, id: ParameterId, _: usize) -> Option<ParameterValue> {
+            match id {
+                SAMPLE_START => Some(ParameterValue::Float(0.0)),
+                SAMPLE_END => Some(ParameterValue::Float(0.25)),
+                _ => None,
+            }
+        }
+    }
+    let mut pcm = [0.0_f32; 32];
+    pcm[0..16].fill(0.25);
+    pcm[16..32].fill(0.75);
+    let views = [view(&pcm)];
+    let resources = BorrowedDeviceResources(&views);
+    let starts = [0, 16];
+    let mut settings = Settings::new(Region { start: 0, end: 32 });
+    settings.mode = Mode::Slice {
+        starts: &starts,
+        base_note: 36,
+        gate: GateMode::Gate,
+    };
+    let prepared = prepare_retarget_settings(
+        views[0],
+        settings,
+        4,
+        259,
+        &hex_lattice::TuningTable::default(),
+    )
+    .with_sample_rate_gain();
+    let mut rt = pair(&prepared);
+    let mut out = [[0.0_f32; 2]; 4];
+    rt.begin_block();
+    rt.process_block_with_clock_and_automation(
+        &[on(0, 1, 37)],
+        &mut out,
+        None,
+        &[],
+        &RegionMod,
+        &resources,
+    )
+    .unwrap();
+    rt.commit_block();
+    assert_eq!(out, [[0.75; 2]; 4], "slice 1 must keep frames 16..32");
+}
+
+#[test]
+fn release_latches_ads_level_against_mid_release_sustain_automation() {
+    struct SustainDrop;
+    impl NativeParameterAutomation for SustainDrop {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            std::slice::from_ref(&SUSTAIN)
+        }
+        fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
+            (id == SUSTAIN).then_some(ParameterValue::Float(if offset < 4 { 1.0 } else { 0.0 }))
+        }
+    }
+    let pcm = [1.0_f32; 32];
+    let views = [view(&pcm)];
+    let resources = BorrowedDeviceResources(&views);
+    let mut settings = Settings::new(Region { start: 0, end: 32 });
+    settings.mode = Mode::Classic {
+        loop_region: Some(Region { start: 0, end: 32 }),
+    };
+    settings.envelope.release_seconds = 16.0 / 8_000.0;
+    let prepared = prepare_retarget_settings(
+        views[0],
+        settings,
+        4,
+        259,
+        &hex_lattice::TuningTable::default(),
+    )
+    .with_sample_rate_gain();
+    let mut rt = pair(&prepared);
+    let mut out = [[0.0_f32; 2]; 12];
+    rt.begin_block();
+    rt.process_block_with_clock_and_automation(
+        &[on(0, 1, 60), off(2, 1)],
+        &mut out,
+        None,
+        &[],
+        &SustainDrop,
+        &resources,
+    )
+    .unwrap();
+    rt.commit_block();
+    // At frame 4 (release_age = 2 of 16), SUSTAIN drops to 0.0, but the voice already released
+    // from held level 1.0 at frame 2 so frame 4 must remain 14/16 = 0.875 rather than jumping to 0.
+    assert!((out[4][0] - 14.0 / 16.0).abs() < 1e-6, "got {:?}", out[4]);
+    assert!((out[8][0] - 10.0 / 16.0).abs() < 1e-6, "got {:?}", out[8]);
+}
+
+#[test]
+fn loop_crossfade_unlocks_when_loop_start_is_modulated_positive() {
+    struct LoopShift;
+    impl NativeParameterAutomation for LoopShift {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            const IDS: [ParameterId; 2] = [LOOP_START, LOOP_LENGTH];
+            &IDS
+        }
+        fn value_at(&self, id: ParameterId, _: usize) -> Option<ParameterValue> {
+            match id {
+                LOOP_START => Some(ParameterValue::Float(0.25)),
+                LOOP_LENGTH => Some(ParameterValue::Float(0.5)),
+                _ => None,
+            }
+        }
+    }
+    // Pre-roll frames 0..8 are -1.0; loop frames 8..24 are +1.0.
+    let mut pcm = [1.0_f32; 32];
+    pcm[0..8].fill(-1.0);
+    let views = [view(&pcm)];
+    let resources = BorrowedDeviceResources(&views);
+    let mut settings = Settings::new(Region { start: 0, end: 32 });
+    settings.mode = Mode::Classic {
+        loop_region: Some(Region { start: 0, end: 32 }),
+    };
+    // 4 source frames at 8 kHz = 0.5 ms; authored loop starts at 0 so static crossfade is 0,
+    // but modulating LOOP_START to 0.25 (frame 8) exposes 8 frames of pre-roll.
+    settings.loop_crossfade_ms = 0.5;
+    let prepared = prepare_retarget_settings(
+        views[0],
+        settings,
+        4,
+        259,
+        &hex_lattice::TuningTable::default(),
+    )
+    .with_sample_rate_gain();
+    let mut rt = pair(&prepared);
+    let mut out = [[0.0_f32; 2]; 25];
+    rt.begin_block();
+    rt.process_block_with_clock_and_automation(
+        &[on(0, 1, 60)],
+        &mut out,
+        None,
+        &[],
+        &LoopShift,
+        &resources,
+    )
+    .unwrap();
+    rt.commit_block();
+    // Loop spans frames 8..24; crossfade of 4 frames starts at frame 20 (weight 0 -> 0.75 at 23).
+    // At frame 22 (weight 0.5), +1.0 blended with -1.0 pre-roll at frame 6 equals 0.0.
+    assert!(
+        out[22][0].abs() < 1e-6,
+        "expected crossfaded 0.0 at seam midpoint, got {:?}",
+        out[22]
     );
 }

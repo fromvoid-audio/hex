@@ -195,6 +195,13 @@ pub fn patch_sampler_parameter_on_control(
         (ReleaseMs, _) => authored.envelope.release_seconds = value / 1000.0,
         (Gain, _) => authored.gain = value,
         (Transpose, _) => authored.transpose_semitones = value,
+        (StartFrame, super::state::AuthoredMode::Slice { starts, .. }) => {
+            let start = value as usize;
+            authored.region.start = start;
+            if let Some(first) = starts.first_mut() {
+                *first = start;
+            }
+        }
         (StartFrame, _) => authored.region.start = value as usize,
         (EndFrame, _) => authored.region.end = value as usize,
         (LoopEnabled, Classic { loop_enabled, .. }) => *loop_enabled = value == 1.0,

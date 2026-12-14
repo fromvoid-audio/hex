@@ -196,6 +196,7 @@ impl SamplerRuntime {
         active: &mut Active,
         midi: &mut MidiState,
         event: NativeInstrumentEvent,
+        release_env: envelope::PreparedEnvelope,
     ) -> Result<bool, Error> {
         match event {
             NativeInstrumentEvent::ControlChange { cc, value, .. } => {
@@ -214,6 +215,7 @@ impl SamplerRuntime {
                                     voice.pedal_held = false;
                                     if voice.gate.is_none() {
                                         voice.gate = Some(voice.age);
+                                        voice.released_level = Some(release_env.held(voice.age));
                                     }
                                 }
                             }
@@ -230,6 +232,7 @@ impl SamplerRuntime {
                                     voice.pedal_held = false;
                                     if voice.gate.is_none() {
                                         voice.gate = Some(voice.age);
+                                        voice.released_level = Some(release_env.held(voice.age));
                                     }
                                 }
                             }
@@ -309,78 +312,7 @@ impl SamplerRuntime {
         event: NativeInstrumentEvent,
         gain_at: &dyn Fn(u64) -> f64,
     ) -> Result<(), Error> {
-        if Self::apply_midi_control(active, midi, event)? {
-            return self.advance(active, fading, midi, 0);
-        }
-        match event {
-            NativeInstrumentEvent::NotePressure { .. } => {
-                return Err(Error::UnsupportedNotePressure);
-            }
-            NativeInstrumentEvent::ControlChange { .. }
-            | NativeInstrumentEvent::PitchBend { .. }
-            | NativeInstrumentEvent::NotePitchBend { .. }
-            | NativeInstrumentEvent::NoteTimbre { .. }
-            | NativeInstrumentEvent::Expression { .. } => {}
-            NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
-                for voice in active
-                    .iter_mut()
-                    .flatten()
-                    .filter(|voice| voice.occurrence == occurrence_id)
-                {
-                    if midi.sustain_pedal {
-                        if voice.gate.is_none() {
-                            voice.pedal_held = true;
-                        }
-                    } else if voice.gate.is_none() {
-                        voice.gate = Some(voice.age);
-                    }
-                }
-            }
-            NativeInstrumentEvent::NoteOn {
-                occurrence_id,
-                pitch,
-                velocity,
-                ..
-            } => {
-                if pitch > 127
-                    || velocity > 127
-                    || occurrence_id == 0
-                    || active
-                        .iter()
-                        .flatten()
-                        .any(|voice| voice.occurrence == occurrence_id)
-                {
-                    return Err(Error::InvalidEventBatch);
-                }
-                if velocity == 0 || !self.prepared.has_note(pitch) {
-                    return Ok(());
-                }
-                if !active[..self.prepared.voices].iter().any(Option::is_none) {
-                    match self.steal(active, fading, gain_at) {
-                        Steal::Stolen => {}
-                        Steal::FadePoolFull => return self.advance(active, fading, midi, 0),
-                        Steal::AllHeld => return Err(Error::EventCapacityExceeded),
-                    }
-                }
-                let entry = active[..self.prepared.voices]
-                    .iter_mut()
-                    .find(|entry| entry.is_none())
-                    .ok_or(Error::EventCapacityExceeded)?;
-                *entry = Some(ActiveVoice {
-                    occurrence: occurrence_id,
-                    pitch,
-                    gain: 1.0 - self.prepared.velocity_amount
-                        + self.prepared.velocity_amount * f64::from(velocity) / 127.0,
-                    age: 0,
-                    position: 0,
-                    gate: None,
-                    pitch_offset_cents: 0,
-                    timbre: 0,
-                    pedal_held: false,
-                });
-            }
-        }
-        self.advance(active, fading, midi, 0)
+        self.event_with_modulation(active, fading, midi, event, gain_at, None)
     }
 }
 impl MutableInstrumentRuntime for SamplerRuntime {
@@ -397,7 +329,7 @@ impl MutableInstrumentRuntime for SamplerRuntime {
                 pitch_factor: None,
                 envelope: None,
             };
-            note = frame.apply_to(&note, voice.gain, note.channel_gain);
+            note = frame.apply_to(&self.prepared, &note, voice.gain, note.channel_gain);
         }
         Some(hex_lattice::SamplePlayhead {
             frame: note.source_frame(voice.position)?,
@@ -628,11 +560,14 @@ impl InstrumentParameterRuntime for SamplerRuntime {
         _: &dyn DeviceResources,
     ) -> Result<(), Error> {
         let mask = Self::present_mask(values);
-        if (mask & DYNAMIC_CURSOR_MASK) == 0 || frames == 0 {
+        if mask == 0 || frames == 0 {
             return Ok(());
         }
         if frames > MAX_INSTRUMENT_AUTOMATION_FRAMES {
             return Err(Error::InvalidParameterAutomation);
+        }
+        if (mask & DYNAMIC_CURSOR_MASK) == 0 {
+            return Ok(());
         }
         if events.is_empty() && self.is_quiescent() {
             return Ok(());

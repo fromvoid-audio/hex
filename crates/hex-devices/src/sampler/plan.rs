@@ -67,6 +67,10 @@ impl<'a> PreparedSamplerPlan<'a> {
         self.output_rate
     }
 
+    pub(super) const fn interpolation_bank(self) -> &'static super::interpolation::Bank {
+        self.interpolation_bank
+    }
+
     pub fn new(
         sample: SampleShape,
         output_rate: u32,

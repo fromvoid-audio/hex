@@ -193,6 +193,7 @@ fn mix_span_constant_gain_matches_per_sample_bit_exact() {
                     MixSpanParams {
                         start_age,
                         gate_frames: u64::MAX,
+                        released_level: None,
                         start_position,
                         step: coeffs.step,
                         gain,
@@ -217,6 +218,49 @@ fn mix_span_constant_gain_matches_per_sample_bit_exact() {
                         matches!(pcm, DeviceResourcePcm::Stereo(_))
                     );
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn reversed_dot_products_match_scalar_reference() {
+    for len in 0..=33 {
+        let mono: Vec<f32> = (0..len).map(|i| (i as f32 + 1.0) * 0.125).collect();
+        let stereo: Vec<[f32; 2]> = (0..len)
+            .map(|i| [(i as f32 + 1.0) * 0.125, -(i as f32 + 0.5) * 0.0625])
+            .collect();
+        let lower: Vec<f32> = (0..len).map(|i| ((i as f32) * 0.3).sin()).collect();
+        let upper: Vec<f32> = (0..len).map(|i| ((i as f32) * 0.7).cos()).collect();
+        let got_mono = dot_rows_reversed(&mono, &lower, &upper);
+        let mut want_mono = [0.0_f32; 2];
+        for ((x, a), b) in mono.iter().rev().zip(&lower).zip(&upper) {
+            want_mono[0] += x * a;
+            want_mono[1] += x * b;
+        }
+        assert!(
+            (got_mono[0] - want_mono[0]).abs() < 1e-5,
+            "mono lo len={len}"
+        );
+        assert!(
+            (got_mono[1] - want_mono[1]).abs() < 1e-5,
+            "mono hi len={len}"
+        );
+
+        let got_stereo = dot_stereo_rows_reversed(&stereo, &lower, &upper);
+        let mut want_stereo = [[0.0_f32; 2]; 2];
+        for ((x, a), b) in stereo.iter().rev().zip(&lower).zip(&upper) {
+            want_stereo[0][0] += x[0] * a;
+            want_stereo[0][1] += x[1] * a;
+            want_stereo[1][0] += x[0] * b;
+            want_stereo[1][1] += x[1] * b;
+        }
+        for r in 0..2 {
+            for c in 0..2 {
+                assert!(
+                    (got_stereo[r][c] - want_stereo[r][c]).abs() < 1e-5,
+                    "stereo [{r}][{c}] len={len}"
+                );
             }
         }
     }

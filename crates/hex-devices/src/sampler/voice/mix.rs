@@ -18,6 +18,7 @@ impl VoiceCoefficients {
         let MixSpanParams {
             start_age,
             gate_frames,
+            released_level,
             start_position,
             step,
             gain,
@@ -80,16 +81,24 @@ impl VoiceCoefficients {
                     } else {
                         let age = start_age.wrapping_add(offset as u64);
                         match self.gate {
-                            GateMode::Gate => self.envelope.sample(age, gate_frames),
+                            GateMode::Gate => self.envelope.sample_with_release_level(
+                                age,
+                                gate_frames,
+                                released_level,
+                            ),
                             GateMode::Trigger => self.envelope.held(age),
                         }
                     };
                     if env != 0.0 {
-                        let sample = self.sample_wrapped_inner::<true>(pcm, pos, wrapped, env);
-                        frame[0] = (f64::from(frame[0]) + f64::from(sample[0]) * gain)
-                            .clamp(-max_f32, max_f32) as f32;
-                        frame[1] = (f64::from(frame[1]) + f64::from(sample[1]) * gain)
-                            .clamp(-max_f32, max_f32) as f32;
+                        let sample = self.sample_wrapped_inner::<false>(pcm, pos, wrapped, env);
+                        if sample[0].is_finite() && sample[1].is_finite() {
+                            frame[0] = (f64::from(frame[0]) + f64::from(sample[0]) * gain)
+                                .clamp(-max_f32, max_f32)
+                                as f32;
+                            frame[1] = (f64::from(frame[1]) + f64::from(sample[1]) * gain)
+                                .clamp(-max_f32, max_f32)
+                                as f32;
+                        }
                     }
                     pos += step_u128;
                     if pos >= end_q {
@@ -107,18 +116,23 @@ impl VoiceCoefficients {
             } else {
                 let age = start_age.wrapping_add(offset as u64);
                 match self.gate {
-                    GateMode::Gate => self.envelope.sample(age, gate_frames),
+                    GateMode::Gate => {
+                        self.envelope
+                            .sample_with_release_level(age, gate_frames, released_level)
+                    }
                     GateMode::Trigger => self.envelope.held(age),
                 }
             };
             if env != 0.0
                 && let Some((wrapped_pos, wrapped)) = self.wrap_position(pos)
             {
-                let sample = self.sample_wrapped_inner::<true>(pcm, wrapped_pos, wrapped, env);
-                frame[0] = (f64::from(frame[0]) + f64::from(sample[0]) * gain)
-                    .clamp(-max_f32, max_f32) as f32;
-                frame[1] = (f64::from(frame[1]) + f64::from(sample[1]) * gain)
-                    .clamp(-max_f32, max_f32) as f32;
+                let sample = self.sample_wrapped_inner::<false>(pcm, wrapped_pos, wrapped, env);
+                if sample[0].is_finite() && sample[1].is_finite() {
+                    frame[0] = (f64::from(frame[0]) + f64::from(sample[0]) * gain)
+                        .clamp(-max_f32, max_f32) as f32;
+                    frame[1] = (f64::from(frame[1]) + f64::from(sample[1]) * gain)
+                        .clamp(-max_f32, max_f32) as f32;
+                }
             }
             pos = pos.wrapping_add(step_u128);
         }
@@ -461,14 +475,58 @@ pub(super) fn dot_rows(samples: &[f32], lower: &[f32], upper: &[f32]) -> [f32; 2
     [r0, r1]
 }
 
-#[inline]
+#[inline(always)]
 pub(super) fn dot_rows_reversed(samples: &[f32], lower: &[f32], upper: &[f32]) -> [f32; 2] {
-    let mut result = [0.0_f32; 2];
-    for ((x, a), b) in samples.iter().rev().zip(lower).zip(upper) {
-        result[0] += x * a;
-        result[1] += x * b;
+    let mut lo0 = [0.0_f32; 4];
+    let mut lo1 = [0.0_f32; 4];
+    let mut hi0 = [0.0_f32; 4];
+    let mut hi1 = [0.0_f32; 4];
+    let len = samples.len().min(lower.len()).min(upper.len());
+    let sample_start = samples.len() - len;
+    let (a_chunks, _) = lower[..len].as_chunks::<LANES>();
+    let (b_chunks, _) = upper[..len].as_chunks::<LANES>();
+    let chunk_count = (len / LANES).min(a_chunks.len()).min(b_chunks.len());
+    let main_len = chunk_count * LANES;
+    let tail_len = len - main_len;
+    for c in 0..chunk_count {
+        let end = samples.len() - c * LANES;
+        let start = end - LANES;
+        let x = &samples[start..end];
+        let a = a_chunks[c];
+        let b = b_chunks[c];
+        let xr0 = [x[7], x[6], x[5], x[4]];
+        for j in 0..4 {
+            lo0[j] += xr0[j] * a[j];
+        }
+        for j in 0..4 {
+            hi0[j] += xr0[j] * b[j];
+        }
+        let xr1 = [x[3], x[2], x[1], x[0]];
+        for j in 0..4 {
+            lo1[j] += xr1[j] * a[4 + j];
+        }
+        for j in 0..4 {
+            hi1[j] += xr1[j] * b[4 + j];
+        }
     }
-    result
+    let mut r0 = 0.0_f32;
+    let mut r1 = 0.0_f32;
+    for j in 0..4 {
+        r0 += lo0[j];
+        r1 += hi0[j];
+    }
+    for j in 0..4 {
+        r0 += lo1[j];
+        r1 += hi1[j];
+    }
+    for i in 0..tail_len {
+        let x = samples[sample_start + tail_len - 1 - i];
+        let a = lower[main_len + i];
+        let b = upper[main_len + i];
+        r0 += x * a;
+        r1 += x * b;
+    }
+    [r0, r1]
 }
 
 /// Per row, per channel sums: `[[lower_left, lower_right], [upper_left, upper_right]]`.
@@ -559,18 +617,86 @@ pub(super) fn dot_stereo_rows(frames: &[[f32; 2]], lower: &[f32], upper: &[f32])
     [[r00, r01], [r10, r11]]
 }
 
-#[inline]
+#[inline(always)]
 pub(super) fn dot_stereo_rows_reversed(
     frames: &[[f32; 2]],
     lower: &[f32],
     upper: &[f32],
 ) -> [[f32; 2]; 2] {
-    let mut result = [[0.0_f32; 2]; 2];
-    for ((x, a), b) in frames.iter().rev().zip(lower).zip(upper) {
-        result[0][0] += x[0] * a;
-        result[0][1] += x[1] * a;
-        result[1][0] += x[0] * b;
-        result[1][1] += x[1] * b;
+    let mut lo_l0 = [0.0_f32; 4];
+    let mut lo_l1 = [0.0_f32; 4];
+    let mut lo_r0 = [0.0_f32; 4];
+    let mut lo_r1 = [0.0_f32; 4];
+    let mut hi_l0 = [0.0_f32; 4];
+    let mut hi_l1 = [0.0_f32; 4];
+    let mut hi_r0 = [0.0_f32; 4];
+    let mut hi_r1 = [0.0_f32; 4];
+    let len = frames.len().min(lower.len()).min(upper.len());
+    let frame_start = frames.len() - len;
+    let (a_chunks, _) = lower[..len].as_chunks::<LANES>();
+    let (b_chunks, _) = upper[..len].as_chunks::<LANES>();
+    let chunk_count = (len / LANES).min(a_chunks.len()).min(b_chunks.len());
+    let main_len = chunk_count * LANES;
+    let tail_len = len - main_len;
+    for c in 0..chunk_count {
+        let end = frames.len() - c * LANES;
+        let start = end - LANES;
+        let x = &frames[start..end];
+        let a = a_chunks[c];
+        let b = b_chunks[c];
+        let xl0 = [x[7][0], x[6][0], x[5][0], x[4][0]];
+        let xr0 = [x[7][1], x[6][1], x[5][1], x[4][1]];
+        for j in 0..4 {
+            lo_l0[j] += xl0[j] * a[j];
+        }
+        for j in 0..4 {
+            lo_r0[j] += xr0[j] * a[j];
+        }
+        for j in 0..4 {
+            hi_l0[j] += xl0[j] * b[j];
+        }
+        for j in 0..4 {
+            hi_r0[j] += xr0[j] * b[j];
+        }
+        let xl1 = [x[3][0], x[2][0], x[1][0], x[0][0]];
+        let xr1 = [x[3][1], x[2][1], x[1][1], x[0][1]];
+        for j in 0..4 {
+            lo_l1[j] += xl1[j] * a[4 + j];
+        }
+        for j in 0..4 {
+            lo_r1[j] += xr1[j] * a[4 + j];
+        }
+        for j in 0..4 {
+            hi_l1[j] += xl1[j] * b[4 + j];
+        }
+        for j in 0..4 {
+            hi_r1[j] += xr1[j] * b[4 + j];
+        }
     }
-    result
+    let mut r00 = 0.0_f32;
+    let mut r01 = 0.0_f32;
+    let mut r10 = 0.0_f32;
+    let mut r11 = 0.0_f32;
+    for j in 0..4 {
+        r00 += lo_l0[j];
+        r01 += lo_r0[j];
+        r10 += hi_l0[j];
+        r11 += hi_r0[j];
+    }
+    for j in 0..4 {
+        r00 += lo_l1[j];
+        r01 += lo_r1[j];
+        r10 += hi_l1[j];
+        r11 += hi_r1[j];
+    }
+    for i in 0..tail_len {
+        let x = frames[frame_start + tail_len - 1 - i];
+        let a = lower[main_len + i];
+        let b = upper[main_len + i];
+        r00 += x[0] * a;
+        r01 += x[1] * a;
+        r10 += x[0] * b;
+        r11 += x[1] * b;
+    }
+    [[r00, r01], [r10, r11]]
 }
