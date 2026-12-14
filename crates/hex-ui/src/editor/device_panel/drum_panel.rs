@@ -1099,7 +1099,7 @@ mod tests {
                     && border.bottom == border.right
             );
         }
-        let cutoff = |visual: &VisualTestContext| {
+        let filter_value = |visual: &VisualTestContext, parameter| {
             editor.read_with(visual, |v, _| {
                 let state = v
                     .state
@@ -1113,16 +1113,39 @@ mod tests {
                     .device
                     .parameters
                     .iter()
-                    .find(|p| p.descriptor.id == hex_devices::filter::parameter::CUTOFF)
+                    .find(|p| p.descriptor.id == parameter)
                     .unwrap()
                     .value
             })
         };
+        use hex_devices::filter::parameter::{CUTOFF, SLOPE};
+        let cutoff = |visual: &VisualTestContext| filter_value(visual, CUTOFF);
         let before = cutoff(&visual);
         let point = visual
             .debug_bounds(format!("filter-point-{fx_id}").leak())
             .expect("visible pad filter handle")
             .center();
+        visual.simulate_click(point, Modifiers::default());
+        settled(&mut visual);
+        visual.simulate_event(gpui::ScrollWheelEvent {
+            position: point,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-24.))),
+            direction_inverted_from_device: true,
+            ..Default::default()
+        });
+        visual.run_until_parked();
+        settled(&mut visual);
+        assert_eq!(
+            filter_value(&visual, SLOPE),
+            hex_lattice_contract::ParameterValue::Choice(1)
+        );
+        assert_eq!(cutoff(&visual), before);
+        editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+        settled(&mut visual);
+        assert_eq!(
+            filter_value(&visual, SLOPE),
+            hex_lattice_contract::ParameterValue::Choice(0)
+        );
         let dest = point + gpui::point(px(36.), px(-20.));
         visual.simulate_mouse_down(point, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(dest, Some(MouseButton::Left), Modifiers::default());

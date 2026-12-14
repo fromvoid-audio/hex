@@ -10,6 +10,8 @@ fn position(hz: f32, rate: u32) -> f32 {
 }
 
 pub(super) struct Graph {
+    pub(super) selected: bool,
+    wheel_remainder: f32,
     editor: gpui::WeakEntity<EditorView>,
     device: hex_project::DeviceId,
     resonance: f32,
@@ -54,6 +56,54 @@ impl Preview {
 }
 
 impl Graph {
+    fn scroll(&mut self, event: &gpui::ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.selected || event.modifiers != gpui::Modifiers::default() {
+            return;
+        }
+        if !matches!(event.touch_phase, gpui::TouchPhase::Moved) {
+            self.wheel_remainder = 0.;
+        }
+        if event.is_momentum
+            || matches!(
+                event.touch_phase,
+                gpui::TouchPhase::Cancelled | gpui::TouchPhase::Ended
+            )
+        {
+            return;
+        }
+        let delta = event.physical_wheel_ticks().unwrap_or_else(|| {
+            event
+                .physical_delta()
+                .pixel_delta(px(24.))
+                .map(|p| f32::from(p) / 24.)
+        });
+        if !delta.y.is_finite() || delta.y.abs() <= delta.x.abs() {
+            return;
+        }
+        cx.stop_propagation();
+        self.wheel_remainder += delta.y;
+        if self.wheel_remainder.abs() < 1. {
+            return;
+        }
+        let choice = u32::from(self.wheel_remainder > 0.);
+        self.wheel_remainder = 0.;
+        let key = ParameterKey {
+            device: self.device,
+            parameter: hex_devices::filter::parameter::SLOPE,
+        };
+        let graph = cx.entity_id();
+        let _ = self.editor.update(cx, |view, cx| {
+            if view
+                .device_panel
+                .filter_previews
+                .get(&key.device)
+                .is_some_and(|p| p.graph.entity_id() == graph)
+            {
+                super::super::bindings::set_graph_choice(view, key, choice, graph, cx);
+            }
+        });
+    }
+
     pub(super) fn set_response(
         &mut self,
         rate: u32,
@@ -77,6 +127,8 @@ impl Graph {
         response: Option<[[f32; 2]; 129]>,
     ) -> Self {
         Self {
+            selected: false,
+            wheel_remainder: 0.,
             editor,
             device,
             resonance,
@@ -121,12 +173,23 @@ impl gpui::Render for Graph {
                 cutoff: self.cutoff,
                 resonance: self.resonance,
             }
-            .render(x, y, style.accent, style.background)
+            .render(x, y, style.accent, style.background, cx)
+            .when(self.selected, |el| {
+                el.rounded_full()
+                    .border_1()
+                    .border_color(rgb(style.accent))
+                    .on_mouse_down_out(cx.listener(|graph, _, _, cx| {
+                        graph.selected = false;
+                        graph.wheel_remainder = 0.;
+                        cx.notify();
+                    }))
+            })
         });
         div()
             .absolute()
             .inset_0()
             .debug_selector(move || format!("filter-plot-{id}"))
+            .on_scroll_wheel(cx.listener(Self::scroll))
             .overflow_hidden()
             .bg(rgb(style.background))
             .border_1()
