@@ -22,6 +22,21 @@ pub(super) struct Drag {
 }
 
 impl Drag {
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn new_for_test(
+        parameter: SamplerParameter,
+        original: f64,
+        down: Point<Pixels>,
+        extent: f64,
+    ) -> Self {
+        Self {
+            parameter,
+            original,
+            down,
+            extent,
+        }
+    }
+
     pub(super) fn vertical(&self) -> bool {
         self.parameter == SustainPercent
     }
@@ -29,7 +44,11 @@ impl Drag {
     pub(super) fn value(&self, position: Point<Pixels>) -> Option<f64> {
         let delta = position - self.down;
         let pixels = f64::from(f32::from(if self.vertical() { delta.y } else { delta.x }));
-        if !pixels.is_finite() || !self.extent.is_finite() || self.extent == 0. {
+        if !pixels.is_finite()
+            || !self.extent.is_finite()
+            || self.extent == 0.
+            || (self.vertical() && self.extent <= 0.)
+        {
             return None;
         }
         if pixels.abs() < f64::from(hex_widgets::REGION_DRAG_DEADZONE_PX) {
@@ -49,15 +68,13 @@ impl Drag {
 pub(super) fn overlay(
     view: &EditorView,
     source: SourceTarget,
-    (device, read): (&NativeDeviceState, impl Fn(SamplerParameter) -> Option<f64>),
+    (device, values): (&NativeDeviceState, [Option<f64>; 4]),
     span: hex_widgets::RegionSpan,
     reverse: bool,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     cx: &Context<EditorView>,
 ) -> Option<Div> {
-    let [Some(a), Some(d), Some(s), Some(r)] =
-        [AttackMs, DecayMs, SustainPercent, ReleaseMs].map(read)
-    else {
+    let [Some(a), Some(d), Some(s), Some(r)] = values else {
         return None;
     };
     let gated = hex_engine::sampler_parameter_active_on_control(ReleaseMs, device).ok()?;
@@ -179,6 +196,9 @@ pub(super) fn overlay(
                             };
                             sign * width * TIME_SPAN * f64::from(f32::from(bounds.size.width))
                         };
+                        if !extent.is_finite() || extent == 0. || (vertical && extent <= 0.) {
+                            return;
+                        }
                         view.focus.focus(window);
                         boundary::begin_envelope(
                             view,

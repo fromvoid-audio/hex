@@ -34,6 +34,7 @@ mod chorus_panel;
 mod delay_panel;
 mod drum_panel;
 pub(super) use drum_panel::pump as pump_pad_gesture;
+pub(in crate::editor) use drum_panel::sample::PendingDrumSampler;
 mod kiln_panel;
 mod overdrive_panel;
 mod rattle_panel;

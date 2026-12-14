@@ -340,6 +340,16 @@ impl NumericControlConfig {
         Ok(self)
     }
 
+    /// Opt into continuous value-readout scrubbing driven by the spec's custom
+    /// `keyboard_stepper` (for adaptive or logarithmic ranges starting at zero).
+    pub fn with_stepper_value_drag(mut self) -> Result<Self, NumericError> {
+        if self.spec.integer_values() {
+            return Err(NumericError::InvalidScale);
+        }
+        self.value_drag_steps = true;
+        Ok(self)
+    }
+
     /// Add Command-fine arrows as aliases for the universal Shift-fine keys.
     /// Every control supports stepping a valid local text draft.
     pub fn with_command_fine_steps(mut self) -> Self {

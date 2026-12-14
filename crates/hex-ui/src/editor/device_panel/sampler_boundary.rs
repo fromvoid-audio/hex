@@ -4,7 +4,7 @@
 use super::*;
 use hex_engine::SamplerParameter;
 
-pub(super) fn handle(start: bool, fraction: f64, enabled: bool) -> Div {
+pub(super) fn handle(start: bool, fraction: f64, bottom: f32, enabled: bool) -> Div {
     let selector = if start {
         "sampler-source-start-handle"
     } else {
@@ -13,7 +13,7 @@ pub(super) fn handle(start: bool, fraction: f64, enabled: bool) -> Div {
     hex_widgets::region_edge_handle(
         selector,
         fraction,
-        RULER_HEIGHT,
+        bottom,
         hex_widgets::REGION_EDGE_HIT_TOLERANCE_PX * 2.0,
         enabled,
     )
@@ -60,6 +60,7 @@ pub(super) struct Gesture {
     original: f64,
     value: f64,
     invalid: bool,
+    set_error: bool,
     draft: Draft,
 }
 
@@ -205,6 +206,7 @@ pub(super) fn begin(
             original: value,
             value,
             invalid: false,
+            set_error: false,
             draft: Draft::Frame(draft),
         },
         window,
@@ -252,6 +254,7 @@ pub(super) fn begin_envelope(
             original: value,
             value,
             invalid: false,
+            set_error: false,
             draft: Draft::Envelope(drag),
         },
         window,
@@ -387,8 +390,22 @@ fn update(view: &mut EditorView, bounds: Bounds<Pixels>, position: gpui::Point<P
             return true;
         }
     };
-    let frame =
+    let raw_frame =
         ((fraction * gesture.source.frames as f64).round() as u64).min(gesture.source.frames);
+    let device_state = match gesture.source.destination {
+        Destination::Direct(_, id) => view
+            .state
+            .as_ref()
+            .and_then(|s| s.project.device(id))
+            .map(|d| d.state()),
+        Destination::Pad(t) => t.sampler(view),
+    };
+    let frame = clamp_boundary_frame(
+        gesture.parameter,
+        raw_frame,
+        gesture.source.frames,
+        device_state,
+    );
     let validation = match gesture.target {
         EditTarget::Direct(t) => view.validate_sampler_boundary(t, frame),
         EditTarget::Pad(t, p) => t
@@ -402,14 +419,72 @@ fn update(view: &mut EditorView, bounds: Bounds<Pixels>, position: gpui::Point<P
         Ok(()) => {
             gesture.value = frame as f64;
             gesture.invalid = false;
+            if gesture.set_error {
+                view.error = None;
+                gesture.set_error = false;
+            }
         }
         Err(error) => {
             gesture.invalid = true;
+            gesture.set_error = true;
             view.error = Some(error.to_string().into());
         }
     }
     view.device_panel.sampler_cursor.boundary = Some(gesture);
     true
+}
+
+/// Clamp a dragged waveform boundary frame to its legal inclusive domain against
+/// the current canonical opposite boundary so drags stop cleanly at adjacent
+/// edges instead of erroring or discarding on release.
+fn clamp_boundary_frame(
+    parameter: SamplerParameter,
+    frame: u64,
+    total_frames: u64,
+    device: Option<&NativeDeviceState>,
+) -> u64 {
+    let Some(device) = device else {
+        return frame;
+    };
+    let read_u64 = |p| {
+        hex_engine::sampler_parameter_value_on_control(p, device)
+            .ok()
+            .map(|v| v.round().clamp(0.0, total_frames as f64) as u64)
+    };
+    let start = read_u64(SamplerParameter::StartFrame).unwrap_or(0);
+    let end = read_u64(SamplerParameter::EndFrame).unwrap_or(total_frames);
+    let loop_on = read_u64(SamplerParameter::LoopEnabled) == Some(1);
+    let loop_start = read_u64(SamplerParameter::LoopStartFrame);
+    let loop_end = read_u64(SamplerParameter::LoopEndFrame);
+    match parameter {
+        SamplerParameter::StartFrame => {
+            let max_end = end.saturating_sub(1);
+            let max_loop = if loop_on {
+                loop_start.unwrap_or(max_end)
+            } else {
+                max_end
+            };
+            frame.min(max_end.min(max_loop))
+        }
+        SamplerParameter::EndFrame => {
+            let min_start = start.saturating_add(1).min(total_frames);
+            let min_loop = if loop_on {
+                loop_end.unwrap_or(min_start)
+            } else {
+                min_start
+            };
+            frame.clamp(min_start.max(min_loop), total_frames)
+        }
+        SamplerParameter::LoopStartFrame => {
+            let max_end = loop_end.unwrap_or(end).saturating_sub(1);
+            frame.clamp(start.min(max_end), max_end)
+        }
+        SamplerParameter::LoopEndFrame => {
+            let min_start = loop_start.unwrap_or(start).saturating_add(1).min(end);
+            frame.clamp(min_start, end)
+        }
+        _ => frame,
+    }
 }
 
 pub(super) fn move_pointer(

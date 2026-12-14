@@ -6,29 +6,140 @@ use hex_devices::sampler::state::{AuthoredMode, SamplerState};
 use hex_engine::SamplerParameter::{self, *};
 use std::collections::BTreeMap;
 
+/// Frozen preview custody for an in-flight Drum Rack pad sampler parameter edit.
+/// Retires atomically on exact terminal arrival, refusal, or project replacement.
+pub(in crate::editor) struct PendingDrumSampler {
+    device: DeviceId,
+    pad: NonZeroU64,
+    parameter: SamplerParameter,
+    value: f64,
+    expected_state: NativeDeviceState,
+    receipt: crate::editor::pending_edit::Receipt,
+}
+
+impl PendingDrumSampler {
+    pub(super) fn new(
+        device: DeviceId,
+        pad: NonZeroU64,
+        parameter: SamplerParameter,
+        value: f64,
+        expected_state: NativeDeviceState,
+        generation: u64,
+    ) -> Self {
+        Self {
+            device,
+            pad,
+            parameter,
+            value,
+            expected_state,
+            receipt: crate::editor::pending_edit::Receipt::new(generation),
+        }
+    }
+
+    pub(in crate::editor) fn matches(&self, request: &Request) -> bool {
+        self.receipt.is_queued()
+            && matches!(
+                request,
+                Request::Edit(cmd)
+                    if matches!(
+                        cmd.as_device(),
+                        Some(hex_project::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+                            device,
+                            expected_state,
+                            ..
+                        }) if *device == self.device && *expected_state == self.expected_state
+                    )
+            )
+    }
+
+    pub(in crate::editor) fn submitted(&mut self, pending_count: usize) {
+        self.receipt.submitted(pending_count);
+    }
+
+    pub(in crate::editor) fn observe(
+        &mut self,
+        generation: u64,
+        event: &hex_session::service::Event,
+    ) -> bool {
+        self.receipt
+            .observe(generation, event.project_replaced, event.request_complete)
+            != crate::editor::pending_edit::Disposition::Waiting
+    }
+
+    pub(super) fn value_for(&self, target: Target, parameter: SamplerParameter) -> Option<f64> {
+        (self.device == target.device && self.pad == target.pad && self.parameter == parameter)
+            .then_some(self.value)
+    }
+}
+
 pub(in crate::editor::device_panel) struct Controls {
     pub(super) target: Target,
     pub(super) voice: std::rc::Rc<rack::PadEditor>,
+    frames: u64,
     fields: BTreeMap<SamplerParameter, (Entity<NumericControl>, Subscription)>,
 }
 
+/// Unified display value for a Drum Rack pad sampler control and its waveform
+/// overview: active pointer drag -> frozen pending receipt -> live numeric drag -> canonical.
+pub(in crate::editor::device_panel) fn display_value(
+    view: &EditorView,
+    target: Target,
+    child: &NativeDeviceState,
+    parameter: SamplerParameter,
+    cx: &gpui::App,
+) -> Option<f64> {
+    if let Some((_, value)) =
+        sampler_overview::pad_preview(view, target).filter(|(p, _)| *p == parameter)
+    {
+        return Some(value);
+    }
+    if let Some(value) = view
+        .pending_edits
+        .pending_drum_sampler
+        .as_ref()
+        .and_then(|pending| pending.value_for(target, parameter))
+    {
+        return Some(value);
+    }
+    if let Some(controls) = view.device_panel.drum_sample.as_ref()
+        && controls.target.same_pad(target)
+        && let Some((entity, _)) = controls.fields.get(&parameter)
+        && entity.read(cx).is_interacting()
+    {
+        return Some(entity.read(cx).value());
+    }
+    hex_engine::sampler_parameter_value_on_control(parameter, child).ok()
+}
+
+impl Target {
+    pub(super) fn same_pad(self, other: Self) -> bool {
+        self.generation == other.generation && self.device == other.device && self.pad == other.pad
+    }
+}
+
 impl Controls {
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn attack_entity_id(&self) -> Option<gpui::EntityId> {
+        self.fields.get(&AttackMs).map(|(e, _)| e.entity_id())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn field(
         &mut self,
         cx: &mut Context<EditorView>,
         preview: Option<(SamplerParameter, f64)>,
+        pending_value: Option<f64>,
         p: SamplerParameter,
         frames: u64,
+        revision: u64,
         busy: bool,
+        a11y_guard: std::rc::Rc<dyn Fn(&gpui::App) -> bool>,
     ) -> gpui::AnyElement {
         let target = self.target;
         let child = &self.voice.child;
-        let Ok(value) = hex_engine::sampler_parameter_value_on_control(p, child) else {
+        let Ok(canonical) = hex_engine::sampler_parameter_value_on_control(p, child) else {
             return div().child(theme::text("unavailable")).into_any_element();
         };
-        let value = preview
-            .filter(|(parameter, _)| *parameter == p)
-            .map_or(value, |(_, v)| v);
         let active = hex_engine::sampler_parameter_active_on_control(p, child).unwrap_or(false);
         let id = format!(
             "drum-sampler-{}-{}-{}",
@@ -44,8 +155,63 @@ impl Controls {
             .w(px(SAMPLER_INLINE_VALUE_WIDTH))
             .flex_shrink_0()
             .debug_selector(move || id.clone());
+        let value = preview
+            .filter(|(parameter, _)| *parameter == p)
+            .map(|(_, v)| v)
+            .or(pending_value)
+            .unwrap_or(canonical);
+        if p == LoopEnabled {
+            let enabled = active && !busy;
+            let mut style = theme::action_style(&*cx);
+            if value == 1.0 {
+                style.background = theme::color_in(&*cx, theme::PaletteRole::Secondary);
+                style.text = theme::readable_text(style.background, style.text);
+            }
+            let toggle_id = format!(
+                "drum-sampler-loop-toggle-{}-{}",
+                target.device.value(),
+                target.pad
+            );
+            return cell
+                .justify_center()
+                .h(px(32.))
+                .child(
+                    hex_widgets::toggle_action(
+                        theme::text(if value == 1.0 { "loop on" } else { "loop off" }),
+                        style,
+                    )
+                    .id(ElementId::Name(toggle_id.into()))
+                    .debug_selector(|| "sampler-loop-toggle".into())
+                    .w_full()
+                    .h(px(22.))
+                    .text_size(px(10.))
+                    .when(!enabled, |b| b.opacity(0.5).cursor_default())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, _, window, cx| {
+                            cx.stop_propagation();
+                            window.prevent_default();
+                            if enabled
+                                && !view.edit_pending()
+                                && let Some(current_target) =
+                                    view.device_panel.drum_sample.as_ref().map(|c| c.target)
+                            {
+                                view.focus.focus(window);
+                                current_target.submit(view, LoopEnabled, 1.0 - value, cx);
+                                cx.notify();
+                            }
+                        }),
+                    ),
+                )
+                .into_any_element();
+        }
         if !rotary {
-            cell = cell.child(div().text_size(px(10.)).child(theme::text(p.label())));
+            let label = if p == ReleaseMs && !active {
+                "release off"
+            } else {
+                p.label()
+            };
+            cell = cell.child(div().text_size(px(10.)).child(theme::text(label)));
         }
         let (min, mut max) = p.bounds();
         if p.is_source_frame() {
@@ -68,14 +234,36 @@ impl Controls {
             let entity = cx.new(|cx| NumericControl::from_config(cx, config));
             let subscription =
                 cx.subscribe(&entity, move |view, _, event: &NumericControlEvent, cx| {
-                    if matches!(event.phase, NumericEventPhase::Commit) {
-                        target.submit(view, p, event.value, cx);
+                    match event.phase {
+                        NumericEventPhase::Commit => {
+                            if let Some(current_target) =
+                                view.device_panel.drum_sample.as_ref().map(|c| c.target)
+                            {
+                                current_target.submit(view, p, event.value, cx);
+                            }
+                        }
+                        NumericEventPhase::Begin
+                        | NumericEventPhase::Change
+                        | NumericEventPhase::Cancel => {}
                     }
+                    cx.notify();
                 });
             entry.insert((entity, subscription));
         }
         if let Some((entity, _)) = self.fields.get(&p) {
             entity.update(cx, |widget, cx| {
+                if let Ok(a11y_value) = widget.accessibility_value(canonical) {
+                    widget.set_accessibility_binding(
+                        gpui::AccessibilityBinding {
+                            name: theme::text(p.label()),
+                            revision,
+                            value: a11y_value,
+                            pending: pending_value.is_some(),
+                            guard: a11y_guard,
+                        },
+                        cx,
+                    );
+                }
                 let _ = widget.set_external_value(value, cx);
                 let _ = widget.set_inline_value_width(SAMPLER_INLINE_VALUE_WIDTH, cx);
                 widget
@@ -113,6 +301,7 @@ pub(super) fn render(
     let Some(state) = view.state.as_ref() else {
         return body;
     };
+    let revision = state.revision;
     let Some(asset) = child.asset_references().first().and_then(|r| {
         state
             .project
@@ -136,23 +325,66 @@ pub(super) fn render(
     let busy = view.edit_pending();
     let overview = sampler_overview::render_pad(view, target, child, &name, authored.reverse, cx);
     let preview = sampler_overview::pad_preview(view, target);
+    let pending_snapshot = view
+        .pending_edits
+        .pending_drum_sampler
+        .as_ref()
+        .filter(|p| p.device == target.device && p.pad == target.pad)
+        .map(|p| (p.parameter, p.value));
+    let generation = view.project_generation;
+    let owner = cx.entity().downgrade();
+    let a11y_guard: std::rc::Rc<dyn Fn(&gpui::App) -> bool> = std::rc::Rc::new(move |app| {
+        owner
+            .read_with(app, |view, _| {
+                view.project_generation == generation
+                    && view
+                        .state
+                        .as_ref()
+                        .is_some_and(|state| state.revision == revision)
+                    && !view.edit_pending()
+                    && view.pending_edits.pending_drum_sampler.is_none()
+            })
+            .unwrap_or(false)
+    });
     let controls = view
         .device_panel
         .drum_sample
         .get_or_insert_with(|| Controls {
             target,
             voice: std::rc::Rc::clone(voice),
+            frames,
             fields: BTreeMap::new(),
         });
-    if controls.target != target {
-        controls.target = target;
-        controls.voice = std::rc::Rc::clone(voice);
+    if !controls.target.same_pad(target) || controls.frames != frames {
         controls.fields.clear();
+        controls.frames = frames;
     }
+    controls.target = target;
+    controls.voice = std::rc::Rc::clone(voice);
     let fields = chain_render::sampler::controls(
-        |p| controls.field(cx, preview, p, frames, busy),
+        |p| {
+            let pending_val = pending_snapshot
+                .filter(|(param, _)| *param == p)
+                .map(|(_, v)| v);
+            controls.field(
+                cx,
+                preview,
+                pending_val,
+                p,
+                frames,
+                revision,
+                busy,
+                a11y_guard.clone(),
+            )
+        },
         classic,
         None,
     );
-    body.child(chain_render::sampler::compose(fields, overview, name, mode))
+    let display_name = hex_session::service::text::verbatim(&name);
+    body.child(chain_render::sampler::compose(
+        fields,
+        overview,
+        display_name,
+        mode,
+    ))
 }

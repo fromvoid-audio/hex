@@ -265,7 +265,7 @@ fn sampler_boundary_cancel_stale_geometry_and_invalid_drag_preserve_canonical_st
     cx: &mut TestAppContext,
 ) {
     cx.update(crate::editor::bind_editor_keys);
-    for case in 0..6 {
+    for case in 0..5 {
         let (handle, editor, _, _) = fixture(cx, 1024, true);
         let visual = &mut VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
@@ -298,7 +298,7 @@ fn sampler_boundary_cancel_stale_geometry_and_invalid_drag_preserve_canonical_st
                 });
                 moved
             }
-            4 => {
+            _ => {
                 visual
                     .update_window(handle, |_, window, cx| {
                         editor.read_with(cx, |view, cx| {
@@ -307,11 +307,6 @@ fn sampler_boundary_cancel_stale_geometry_and_invalid_drag_preserve_canonical_st
                     })
                     .unwrap();
                 moved
-            }
-            _ => {
-                let invalid = point(bounds.right() + px(100.0), down.y);
-                visual.simulate_mouse_move(invalid, MouseButton::Left, Modifiers::default());
-                invalid
             }
         };
         visual.run_until_parked();
@@ -344,6 +339,25 @@ fn sampler_boundary_cancel_stale_geometry_and_invalid_drag_preserve_canonical_st
             );
         });
     }
+
+    // Dragging Start past End clamps smoothly to End - 1 without error or discard.
+    let (handle, editor, _, _) = fixture(cx, 1024, true);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let bounds = visual.debug_bounds("sampler-source-waveform").unwrap();
+    let down = point(bounds.left() + px(1.0), bounds.top() + px(12.0));
+    let past_end = point(bounds.right() + px(100.0), down.y);
+    visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(past_end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_mouse_up(past_end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(visual, |view, _| {
+        assert!(view.error.is_none(), "unexpected error: {:?}", view.error);
+    });
+    let req = submitted_request(&editor, visual);
+    assert_eq!(req.parameter, SamplerParameter::StartFrame);
+    assert_eq!(req.value, 1023.0);
 }
 
 #[gpui::test]
@@ -693,4 +707,79 @@ fn envelope_nodes_preview_cancel_and_transfer_one_parameter_to_the_receipt(
             assert_eq!(visual.debug_bounds(selector).unwrap().center(), down);
         }
     }
+}
+
+#[gpui::test]
+fn sampler_playhead_persists_handles_clear_loop_lane_and_inline_cross_keeps_waveform(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (mut visual, editor) = classic(cx);
+    visual.simulate_resize(gpui::size(px(1600.), px(700.)));
+    visual.run_until_parked();
+
+    // 1. Playhead entity persists across EditorView repaints so its staleness timer is never reset.
+    let first_id = editor.read_with(&visual, |view, _| {
+        view.device_panel
+            .sampler_cursor
+            .playhead
+            .as_ref()
+            .expect("playhead entity cached")
+            .1
+            .entity_id()
+    });
+    for _ in 0..3 {
+        editor.update(&mut visual, |_, cx| cx.notify());
+        visual.run_until_parked();
+        let current_id = editor.read_with(&visual, |view, _| {
+            view.device_panel
+                .sampler_cursor
+                .playhead
+                .as_ref()
+                .expect("playhead entity persisted")
+                .1
+                .entity_id()
+        });
+        assert_eq!(current_id, first_id);
+    }
+
+    // 2. Start/End handle hit targets stop above the 16 px loop lane.
+    let start_handle = visual.debug_bounds("sampler-source-start-handle").unwrap();
+    let end_handle = visual.debug_bounds("sampler-source-end-handle").unwrap();
+    let loop_lane = visual.debug_bounds("sampler-loop-lane").unwrap();
+    assert!(
+        start_handle.bottom() <= loop_lane.top() + px(0.5),
+        "start handle bottom {:?} overlapped loop lane top {:?}",
+        start_handle.bottom(),
+        loop_lane.top()
+    );
+    assert!(
+        end_handle.bottom() <= loop_lane.top() + px(0.5),
+        "end handle bottom {:?} overlapped loop lane top {:?}",
+        end_handle.bottom(),
+        loop_lane.top()
+    );
+
+    // 3. LoopEnabled renders as a single clickable toggle without a redundant numeric box.
+    assert!(visual.debug_bounds("sampler-loop-toggle").is_some());
+    editor.read_with(&visual, |view, cx| {
+        assert!(
+            crate::editor::sampler_parameter::tests::rendered_control_value(
+                view,
+                SamplerParameter::LoopEnabled,
+                cx
+            )
+            .is_none(),
+            "redundant loop numeric control must not be created"
+        );
+    });
+
+    // 4. Envelope vertical drag rejects non-positive vertical extent.
+    let bad_drag = super::super::envelope::Drag::new_for_test(
+        SamplerParameter::SustainPercent,
+        50.0,
+        point(px(10.0), px(10.0)),
+        -5.0,
+    );
+    assert_eq!(bad_drag.value(point(px(10.0), px(40.0))), None);
 }

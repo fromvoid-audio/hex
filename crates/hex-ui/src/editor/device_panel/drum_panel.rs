@@ -191,8 +191,30 @@ impl Target {
         value: f64,
         cx: &mut Context<EditorView>,
     ) {
-        if self.sampler(view).is_some() && !view.edit_pending() {
-            self.apply(view, Ok(Edit::Voice(rack::PadEdit::Sampler(p, value))), cx);
+        if self.sampler(view).is_none() || view.edit_pending() {
+            return;
+        }
+        let expected_state = view
+            .state
+            .as_ref()
+            .and_then(|s| s.project.device(self.device))
+            .map(|d| d.state().clone());
+        let Some(expected_state) = expected_state else {
+            return;
+        };
+        let pending = sample::PendingDrumSampler::new(
+            self.device,
+            self.pad,
+            p,
+            value,
+            expected_state,
+            self.generation,
+        );
+        view.pending_edits.pending_drum_sampler = Some(pending);
+        let submitted =
+            self.apply_checked(view, Ok(Edit::Voice(rack::PadEdit::Sampler(p, value))), cx);
+        if !submitted {
+            view.pending_edits.pending_drum_sampler = None;
         }
     }
 
@@ -202,6 +224,15 @@ impl Target {
         edit: Result<Edit, &'static str>,
         cx: &mut Context<EditorView>,
     ) {
+        let _ = self.apply_checked(view, edit, cx);
+    }
+
+    fn apply_checked(
+        self,
+        view: &mut EditorView,
+        edit: Result<Edit, &'static str>,
+        cx: &mut Context<EditorView>,
+    ) -> bool {
         let result = edit.and_then(|edit| {
             let state = view
                 .state
@@ -215,16 +246,23 @@ impl Target {
                 .ok_or("drum rack changed · try again")?;
             command(&state.project, self, edit)
         });
-        match result {
+        let submitted = match result {
             Ok(command) => {
                 if view.enqueue_device_barrier(Request::Edit(command)) {
                     view.device_panel.drum_picker = None;
                     view.device_panel.drum_pad = Some((self.device, self.pad));
+                    true
+                } else {
+                    false
                 }
             }
-            Err(reason) => view.error = Some(reason.into()),
-        }
+            Err(reason) => {
+                view.error = Some(reason.into());
+                false
+            }
+        };
         cx.notify();
+        submitted
     }
 }
 
@@ -1156,5 +1194,166 @@ mod tests {
         click(&mut visual, format!("drum-title-{id}-1"));
         visual.simulate_keystrokes("backspace");
         assert_eq!(settled(&mut visual).last().unwrap().effect_ids, [2]);
+    }
+
+    #[gpui::test]
+    fn drum_pad_sampler_retains_delayed_ack_preview_across_repaints_and_preserves_controls(
+        cx: &mut TestAppContext,
+    ) {
+        use hex_project::{ClipCommand, Created, Editor, Project, TrackCommand, TrackDeviceSlot};
+        cx.update(crate::editor::bind_editor_keys);
+        let mut model = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+        let Created::Asset(asset) = model
+            .execute(Command::from(ClipCommand::AddAsset {
+                path: "Kick_808.WAV".into(),
+                sample_rate: 48000,
+                frames: 4800,
+            }))
+            .unwrap()
+        else {
+            panic!("asset")
+        };
+        let pad_id = NonZeroU64::MIN;
+        let empty = rack::default_drum_rack_with_empty_pads(pad_id, 36, 16).unwrap();
+        let kit =
+            rack::build_pad_sampler_state(&empty, pad_id, asset.value(), 4800, Some("Kick_808"))
+                .unwrap();
+        let kit = rack::edit_pad(
+            &kit,
+            pad_id,
+            rack::PadEdit::Sampler(hex_engine::SamplerParameter::Mode, 0.0),
+        )
+        .unwrap();
+        let Created::Track(track) = model
+            .execute(Command::from(TrackCommand::InsertTrackWithDevice {
+                name: "kit".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: kit,
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let (window, editor) = crate::editor::clip_drag_ui_test::editor_window(
+            cx,
+            model.project().clone(),
+            Arc::default(),
+        );
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.simulate_resize(size(px(2000.), px(800.)));
+        editor.update(&mut visual, |v, cx| {
+            let mut state = sampler_overview::tests::copy_fixture_state(v.state.as_ref().unwrap());
+            state.source_overviews = hex_session::source_overview_test_support::Fixture::new(
+                asset,
+                &vec![[0.5, -0.25]; 4800],
+                48000,
+                hex_project::OriginalSourceFacts::new(1, [7; 32]).unwrap(),
+                None,
+            )
+            .unwrap()
+            .view(hex_engine::AudioSourceContext {
+                project_generation: v.project_generation,
+                editor_revision: state.revision,
+            });
+            v.state = Some(Arc::new(state));
+            v.selected_track = Some(track);
+            v.device_panel.owner = Some(DevicePanelOwner::Track(track));
+            v.device_panel.active = true;
+            v.audio_detail.clip_view_open = true;
+            cx.notify();
+        });
+        visual.run_until_parked();
+
+        // Clickable loop toggle is rendered without a redundant numeric box.
+        assert!(visual.debug_bounds("sampler-loop-toggle").is_some());
+
+        // Unrelated revision bump preserves Drum-Pad NumericControl entities (no churn/focus loss).
+        let attack_entity_before = editor.read_with(&visual, |v, _| {
+            v.device_panel
+                .drum_sample
+                .as_ref()
+                .unwrap()
+                .attack_entity_id()
+                .unwrap()
+        });
+        editor.update(&mut visual, |v, cx| {
+            let mut state = sampler_overview::tests::copy_fixture_state(v.state.as_ref().unwrap());
+            state.revision += 1;
+            state.source_overviews = hex_session::source_overview_test_support::Fixture::new(
+                asset,
+                &vec![[0.5, -0.25]; 4800],
+                48000,
+                hex_project::OriginalSourceFacts::new(1, [7; 32]).unwrap(),
+                None,
+            )
+            .unwrap()
+            .view(hex_engine::AudioSourceContext {
+                project_generation: v.project_generation,
+                editor_revision: state.revision,
+            });
+            v.state = Some(Arc::new(state));
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let attack_entity_after = editor.read_with(&visual, |v, _| {
+            v.device_panel
+                .drum_sample
+                .as_ref()
+                .unwrap()
+                .attack_entity_id()
+                .unwrap()
+        });
+        assert_eq!(attack_entity_before, attack_entity_after);
+
+        // Delayed-ACK test: drag pad StartFrame to ~25%, release, run multiple completed repaints
+        // before worker ACK arrives, and verify frozen preview holds without snap-back flicker.
+        let wave = visual.debug_bounds("sampler-source-waveform").unwrap();
+        let down = gpui::point(wave.left() + px(1.0), wave.top() + px(12.0));
+        let moved = gpui::point(down.x + wave.size.width * 0.25, down.y);
+        visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+
+        editor.read_with(&visual, |v, _| {
+            assert!(
+                v.pending_edits.pending_drum_sampler.is_some(),
+                "released pad boundary edit must transfer to PendingDrumSampler custody"
+            );
+        });
+        for _ in 0..3 {
+            editor.update(&mut visual, |_, cx| cx.notify());
+            visual.run_until_parked();
+            let start_marker = visual.debug_bounds("sampler-source-start").unwrap();
+            let fraction =
+                f32::from(start_marker.center().x - wave.left()) / f32::from(wave.size.width);
+            assert!(
+                (fraction - 0.25).abs() < 0.02,
+                "delayed-ACK repaint flickered start marker to {fraction}"
+            );
+        }
+
+        // Exact refusal terminal retires pending preview atomically in one receive.
+        editor.update(&mut visual, |v, cx| {
+            let old = v.state.as_ref().unwrap();
+            let mut event = crate::editor::arrangement_main_track_ui_test::completed_event(old);
+            event.state = Arc::new(sampler_overview::tests::copy_fixture_state(old));
+            event.error = Some("refused".into());
+            v.receive(event);
+            cx.notify();
+        });
+        visual.run_until_parked();
+        editor.read_with(&visual, |v, _| {
+            assert!(v.pending_edits.pending_drum_sampler.is_none());
+        });
+        let start_marker = visual.debug_bounds("sampler-source-start").unwrap();
+        let fraction =
+            f32::from(start_marker.center().x - wave.left()) / f32::from(wave.size.width);
+        assert!(
+            fraction < 0.02,
+            "refusal must restore canonical start 0, got {fraction}"
+        );
     }
 }

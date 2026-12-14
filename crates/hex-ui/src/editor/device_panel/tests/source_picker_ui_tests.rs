@@ -4465,9 +4465,10 @@ fn unassigned_sampler_numeric_panel_retains_draft_and_receipt_across_repaints(
     });
     visual.simulate_click(position, Modifiers::default());
     visual.simulate_keystrokes("cmd-a");
-    visual.simulate_input("0.5");
+    visual.simulate_input("-6.0");
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
+    let expected_linear = 10.0_f64.powf(-6.0 / 20.0);
     let request = editor.read_with(&visual, |view, _| {
         let pending = crate::editor::sampler_parameter::tests::pending_request(view)
             .unwrap_or_else(|| {
@@ -4484,7 +4485,11 @@ fn unassigned_sampler_numeric_panel_retains_draft_and_receipt_across_repaints(
             hex_session::service::SamplerParameterOwner::Source(source)
         );
         assert_eq!(pending.device, device);
-        assert_eq!(pending.value, 0.5);
+        assert!(
+            (pending.value - expected_linear).abs() < 1e-6,
+            "expected ~{expected_linear}, got {}",
+            pending.value
+        );
         pending
     });
     for _ in 0..3 {
@@ -4495,13 +4500,15 @@ fn unassigned_sampler_numeric_panel_retains_draft_and_receipt_across_repaints(
                 view.device_panel.owner,
                 Some(DevicePanelOwner::Source(source))
             );
-            assert_eq!(
-                crate::editor::sampler_parameter::tests::rendered_control_value(
-                    view,
-                    hex_engine::SamplerParameter::Gain,
-                    cx
-                ),
-                Some(0.5)
+            let actual = crate::editor::sampler_parameter::tests::rendered_control_value(
+                view,
+                hex_engine::SamplerParameter::Gain,
+                cx,
+            )
+            .unwrap();
+            assert!(
+                (actual - expected_linear).abs() < 1e-6,
+                "expected ~{expected_linear}, got {actual}"
             );
             assert!(view.sampler_parameter_pending());
         });
@@ -4556,13 +4563,15 @@ fn unassigned_sampler_numeric_panel_retains_draft_and_receipt_across_repaints(
     });
     visual.run_until_parked();
     editor.read_with(&visual, |view, cx| {
-        assert_eq!(
-            crate::editor::sampler_parameter::tests::rendered_control_value(
-                view,
-                hex_engine::SamplerParameter::Gain,
-                cx
-            ),
-            Some(0.5)
+        let actual = crate::editor::sampler_parameter::tests::rendered_control_value(
+            view,
+            hex_engine::SamplerParameter::Gain,
+            cx,
+        )
+        .unwrap();
+        assert!(
+            (actual - expected_linear).abs() < 1e-6,
+            "expected ~{expected_linear}, got {actual}"
         );
     });
     let close = visual.debug_bounds("close-source-view").unwrap().center();

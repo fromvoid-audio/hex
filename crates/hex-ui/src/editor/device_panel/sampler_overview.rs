@@ -103,6 +103,7 @@ impl SourceTarget {
 pub(super) struct CursorState {
     cursor: Option<(SourceTarget, u64)>,
     boundary: Option<boundary::Gesture>,
+    playhead: Option<(SourceTarget, Entity<playhead::Playhead>)>,
 }
 
 pub(super) fn reconcile_cursor(view: &mut EditorView) {
@@ -115,6 +116,15 @@ pub(super) fn reconcile_cursor(view: &mut EditorView) {
     {
         view.device_panel.sampler_cursor.cursor = None;
     }
+    if view
+        .device_panel
+        .sampler_cursor
+        .playhead
+        .as_ref()
+        .is_some_and(|(target, _)| !target.current(view))
+    {
+        view.device_panel.sampler_cursor.playhead = None;
+    }
 }
 
 fn frame_at_x(x: f32, width: f32, frames: u64) -> Option<u64> {
@@ -122,7 +132,7 @@ fn frame_at_x(x: f32, width: f32, frames: u64) -> Option<u64> {
 }
 
 pub(super) fn render(
-    view: &EditorView,
+    view: &mut EditorView,
     owner: hex_session::service::SamplerParameterOwner,
     device: &hex_project::Device,
     name: &str,
@@ -136,13 +146,13 @@ pub(super) fn render(
         target,
         name,
         reverse,
-        |p, cx| view.sampler_display_value(owner, device, p, cx).ok(),
+        |view, p, cx| view.sampler_display_value(owner, device, p, cx).ok(),
         cx,
     )
 }
 
 pub(super) fn render_pad(
-    view: &EditorView,
+    view: &mut EditorView,
     pad: drum_panel::Target,
     child: &NativeDeviceState,
     name: &str,
@@ -156,12 +166,7 @@ pub(super) fn render_pad(
         target,
         name,
         reverse,
-        |p, _| {
-            pad_preview(view, pad)
-                .filter(|(parameter, _)| *parameter == p)
-                .map(|(_, value)| value)
-                .or_else(|| hex_engine::sampler_parameter_value_on_control(p, child).ok())
-        },
+        |view, p, cx| drum_panel::sample::display_value(view, pad, child, p, cx),
         cx,
     )
 }
@@ -174,12 +179,12 @@ pub(super) fn pad_preview(
 }
 
 fn render_source(
-    view: &EditorView,
+    view: &mut EditorView,
     device: &NativeDeviceState,
     target: Option<SourceTarget>,
     name: &str,
     reverse: bool,
-    read: impl Fn(hex_engine::SamplerParameter, &Context<EditorView>) -> Option<f64>,
+    read: impl Fn(&EditorView, hex_engine::SamplerParameter, &Context<EditorView>) -> Option<f64>,
     cx: &mut Context<EditorView>,
 ) -> Div {
     let shell = div()
@@ -191,50 +196,86 @@ fn render_source(
         .flex_col()
         .overflow_hidden()
         .debug_selector(|| "sampler-source-overview".into());
-    let Some(state) = view.state.as_ref() else {
-        return shell.child(theme::text("source overview unavailable"));
+    let (start, end, loop_params, envelope_values, rate_u32, table, asset_id) = {
+        let Some(state) = view.state.as_ref() else {
+            return shell.child(theme::text("source overview unavailable"));
+        };
+        let Some(reference) = device
+            .asset_references()
+            .first()
+            .filter(|_| device.asset_references().len() == 1)
+        else {
+            return shell.child(theme::text("source overview unavailable"));
+        };
+        let Some(asset) = state
+            .project
+            .assets()
+            .find(|a| a.id().value() == reference.asset.value())
+        else {
+            return shell.child(theme::text("source overview unavailable"));
+        };
+        let Some(overview) = view.sampler_source_overview(asset) else {
+            return shell.child(theme::text("source overview unavailable or mismatched"));
+        };
+        let frames = overview.source_frames();
+        if frames == 0 {
+            return shell.child(theme::text("source overview extent unavailable"));
+        }
+        let parameter = |p| read(view, p, cx);
+        let Some(start) = parameter(hex_engine::SamplerParameter::StartFrame) else {
+            return shell.child(theme::text("source region unavailable"));
+        };
+        let Some(end) = parameter(hex_engine::SamplerParameter::EndFrame) else {
+            return shell.child(theme::text("source region unavailable"));
+        };
+        let loop_params = (
+            parameter(hex_engine::SamplerParameter::LoopEnabled),
+            parameter(hex_engine::SamplerParameter::LoopStartFrame),
+            parameter(hex_engine::SamplerParameter::LoopEndFrame),
+            parameter(hex_engine::SamplerParameter::LoopCrossfadeMs).unwrap_or_default(),
+        );
+        let envelope_values = [
+            hex_engine::SamplerParameter::AttackMs,
+            hex_engine::SamplerParameter::DecayMs,
+            hex_engine::SamplerParameter::SustainPercent,
+            hex_engine::SamplerParameter::ReleaseMs,
+        ]
+        .map(parameter);
+        (
+            start,
+            end,
+            loop_params,
+            envelope_values,
+            overview.sample_rate(),
+            state.source_overviews.clone(),
+            asset.id(),
+        )
     };
-    let Some(reference) = device
-        .asset_references()
-        .first()
-        .filter(|_| device.asset_references().len() == 1)
-    else {
-        return shell.child(theme::text("source overview unavailable"));
-    };
-    let Some(asset) = state
-        .project
-        .assets()
-        .find(|a| a.id().value() == reference.asset.value())
-    else {
-        return shell.child(theme::text("source overview unavailable"));
-    };
-    let Some(overview) = view.sampler_source_overview(asset) else {
-        return shell.child(theme::text("source overview unavailable or mismatched"));
-    };
-    let frames = overview.source_frames();
-    if frames == 0 {
-        return shell.child(theme::text("source overview extent unavailable"));
+    let frames = target.map_or_else(
+        || {
+            view.state
+                .as_ref()
+                .and_then(|s| s.project.asset(asset_id))
+                .and_then(|a| view.sampler_source_overview(a))
+                .map_or(0, |o| o.source_frames())
+        },
+        |t| t.frames,
+    );
+    if !start.is_finite() || !end.is_finite() || start < 0.0 || end > frames as f64 {
+        return shell.child(theme::text("source region exceeds overview"));
     }
-
-    let parameter = |p| read(p, cx);
-    let Some(start) = parameter(hex_engine::SamplerParameter::StartFrame) else {
-        return shell.child(theme::text("source region unavailable"));
-    };
-    let Some(end) = parameter(hex_engine::SamplerParameter::EndFrame) else {
-        return shell.child(theme::text("source region unavailable"));
-    };
-    let Some(region_span) = hex_widgets::RegionSpan::from_frames(start, end, frames) else {
+    // Keep the waveform visible during transient inline numeric drags where start >= end.
+    let vis_start = start.clamp(0.0, frames.saturating_sub(1) as f64);
+    let vis_end = end.clamp((vis_start + 1.0).min(frames as f64), frames as f64);
+    let Some(region_span) = hex_widgets::RegionSpan::from_frames(vis_start, vis_end, frames) else {
         return shell.child(theme::text("source region exceeds overview"));
     };
-    let rate = f64::from(overview.sample_rate());
-    let duration = format!("region {:.3} s", (end - start) / rate);
+    let rate = f64::from(rate_u32);
+    let duration = format!("region {:.3} s", (vis_end - vis_start) / rate);
     let facts = format!(
-        "{frames} frames · {} hz · {:.3} s",
-        overview.sample_rate(),
-        frames as f64 / f64::from(overview.sample_rate())
+        "{frames} frames · {rate_u32} hz · {:.3} s",
+        frames as f64 / rate
     );
-    let table = state.source_overviews.clone();
-    let asset_id = asset.id();
 
     let cursor = view
         .device_panel
@@ -250,13 +291,19 @@ fn render_source(
         envelope::overlay(
             view,
             source,
-            (device, &parameter),
+            (device, envelope_values),
             region_span,
             reverse,
             Rc::clone(&hit_bounds),
             cx,
         )
     });
+    let has_loop_lane = matches!(loop_params, (Some(_), Some(_), Some(_), _));
+    let edge_handle_bottom = if has_loop_lane {
+        RULER_HEIGHT + LOOP_LANE
+    } else {
+        RULER_HEIGHT
+    };
     let waveform = div()
         .relative()
         .w_full()
@@ -337,19 +384,23 @@ fn render_source(
         .child(boundary::handle(
             true,
             region_span.start(),
+            edge_handle_bottom,
             !view.edit_pending(),
         ))
         .child(boundary::handle(
             false,
             region_span.end(),
+            edge_handle_bottom,
             !view.edit_pending(),
         ));
-    let waveform = if let (Some(enabled), Some(loop_start), Some(loop_end)) = (
-        parameter(hex_engine::SamplerParameter::LoopEnabled),
-        parameter(hex_engine::SamplerParameter::LoopStartFrame),
-        parameter(hex_engine::SamplerParameter::LoopEndFrame),
-    ) && let Some(span) =
-        hex_widgets::RegionSpan::from_frames(loop_start, loop_end, frames)
+    let waveform = if let (Some(enabled), Some(loop_start), Some(loop_end), fade_ms) = loop_params
+        && loop_start.is_finite()
+        && loop_end.is_finite()
+        && let vis_loop_start = loop_start.clamp(0.0, frames.saturating_sub(1) as f64)
+        && let vis_loop_end =
+            loop_end.clamp((vis_loop_start + 1.0).min(frames as f64), frames as f64)
+        && let Some(span) =
+            hex_widgets::RegionSpan::from_frames(vis_loop_start, vis_loop_end, frames)
     {
         let color = if enabled == 1. {
             theme::PaletteRole::Secondary
@@ -357,10 +408,9 @@ fn render_source(
             theme::PaletteRole::Muted
         };
         let ink = theme::color_in(active_theme, color);
-        let fade_ms = parameter(hex_engine::SamplerParameter::LoopCrossfadeMs).unwrap_or_default();
         let fade = seam_range(
-            start..end,
-            loop_start..loop_end,
+            vis_start..vis_end,
+            vis_loop_start..vis_loop_end,
             fade_ms * rate / 1000.,
             reverse,
         );
@@ -514,14 +564,14 @@ fn render_source(
                         .flex_1()
                         .min_w_0()
                         .text_ellipsis()
-                        .child(theme::text(name)),
+                        .child(theme::text(hex_session::service::text::verbatim(name))),
                 )
                 .child(
                     div()
                         .debug_selector(|| "sampler-source-cursor-readout".into())
-                        .child(theme::text(cursor.map_or(facts, |frame| {
-                            cursor_label(frame, overview.sample_rate())
-                        }))),
+                        .child(theme::text(
+                            cursor.map_or(facts, |frame| cursor_label(frame, rate_u32)),
+                        )),
                 )
                 .child(boundary::cursor_action(
                     view,

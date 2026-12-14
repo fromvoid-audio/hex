@@ -33,7 +33,7 @@ fn reading(view: &EditorView, source: SourceTarget) -> Option<(u64, u16)> {
         .filter(|(frame, _)| *frame < source.frames)
 }
 
-struct Playhead {
+pub(super) struct Playhead {
     frames: u64,
     frame: Option<u64>,
     latest: Option<(u64, u16)>,
@@ -58,38 +58,47 @@ impl Render for Playhead {
 }
 
 pub(super) fn overlay(
-    view: &EditorView,
+    view: &mut EditorView,
     source: SourceTarget,
     cx: &mut Context<EditorView>,
 ) -> Div {
-    let editor = cx.entity();
-    let latest = reading(view, source);
-    let entity = cx.new(|cx: &mut Context<Playhead>| Playhead {
-        frames: source.frames,
-        frame: latest.map(|p| p.0),
-        latest,
-        refreshed: Instant::now(),
-        _tick: cx.subscribe(
-            &editor,
-            move |this, editor, _: &modulators::live::Tick, cx| {
-                let view = editor.read(cx);
-                let next = reading(view, source);
-                if this.latest != next {
-                    this.latest = next;
-                    this.refreshed = Instant::now();
-                }
-                // A stopped graph may go idle without committing another silent block.
-                let frame = next
-                    .filter(|_| this.refreshed.elapsed() < Duration::from_millis(250))
-                    .map(|p| p.0);
-                if this.frame != frame {
-                    this.frame = frame;
-                    view.audio_pub.playback_subviews.mark_tick_activity();
-                    cx.notify();
-                }
-            },
-        ),
-    });
+    let entity = if let Some((existing_target, existing_entity)) =
+        view.device_panel.sampler_cursor.playhead.as_ref()
+        && *existing_target == source
+    {
+        existing_entity.clone()
+    } else {
+        let editor = cx.entity();
+        let latest = reading(view, source);
+        let created = cx.new(|cx: &mut Context<Playhead>| Playhead {
+            frames: source.frames,
+            frame: latest.map(|p| p.0),
+            latest,
+            refreshed: Instant::now(),
+            _tick: cx.subscribe(
+                &editor,
+                move |this, editor, _: &modulators::live::Tick, cx| {
+                    let view = editor.read(cx);
+                    let next = reading(view, source);
+                    if this.latest != next {
+                        this.latest = next;
+                        this.refreshed = Instant::now();
+                    }
+                    // A stopped graph may go idle without committing another silent block.
+                    let frame = next
+                        .filter(|_| this.refreshed.elapsed() < Duration::from_millis(250))
+                        .map(|p| p.0);
+                    if this.frame != frame {
+                        this.frame = frame;
+                        view.audio_pub.playback_subviews.mark_tick_activity();
+                        cx.notify();
+                    }
+                },
+            ),
+        });
+        view.device_panel.sampler_cursor.playhead = Some((source, created.clone()));
+        created
+    };
     div()
         .absolute()
         .inset_0()
