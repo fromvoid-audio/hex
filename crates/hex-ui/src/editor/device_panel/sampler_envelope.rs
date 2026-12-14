@@ -19,6 +19,8 @@ pub(super) struct Drag {
     pub(super) original: f64,
     down: Point<Pixels>,
     extent: f64,
+    last: Point<Pixels>,
+    accumulated_px: f64,
 }
 
 impl Drag {
@@ -34,6 +36,8 @@ impl Drag {
             original,
             down,
             extent,
+            last: down,
+            accumulated_px: 0.0,
         }
     }
 
@@ -41,20 +45,40 @@ impl Drag {
         self.parameter == SustainPercent
     }
 
+    #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) fn value(&self, position: Point<Pixels>) -> Option<f64> {
-        let delta = position - self.down;
-        let pixels = f64::from(f32::from(if self.vertical() { delta.y } else { delta.x }));
-        if !pixels.is_finite()
+        let mut copy = Self {
+            parameter: self.parameter,
+            original: self.original,
+            down: self.down,
+            extent: self.extent,
+            last: self.down,
+            accumulated_px: 0.0,
+        };
+        copy.advance(position, false)
+    }
+
+    pub(super) fn advance(&mut self, position: Point<Pixels>, fine: bool) -> Option<f64> {
+        let step = position - self.last;
+        let step_px = f64::from(f32::from(if self.vertical() { step.y } else { step.x }));
+        if !step_px.is_finite()
             || !self.extent.is_finite()
             || self.extent == 0.
             || (self.vertical() && self.extent <= 0.)
         {
             return None;
         }
-        if pixels.abs() < f64::from(hex_widgets::REGION_DRAG_DEADZONE_PX) {
+        self.last = position;
+        self.accumulated_px += if fine { step_px * 0.1 } else { step_px };
+        let total = position - self.down;
+        let raw_px = f64::from(f32::from(if self.vertical() { total.y } else { total.x }));
+        if !fine && raw_px.abs() < f64::from(hex_widgets::REGION_DRAG_DEADZONE_PX) {
             return Some(self.original);
         }
-        let offset = pixels / self.extent;
+        if fine && self.accumulated_px.abs() < 0.05 {
+            return Some(self.original);
+        }
+        let offset = self.accumulated_px / self.extent;
         let (min, max) = self.parameter.bounds();
         let value = if self.vertical() {
             self.original - offset * 100.
@@ -200,6 +224,11 @@ pub(super) fn overlay(
                             return;
                         }
                         view.focus.focus(window);
+                        if event.click_count >= 2 {
+                            boundary::reset_parameter(view, source, parameter, cx);
+                            cx.notify();
+                            return;
+                        }
                         boundary::begin_envelope(
                             view,
                             source,
@@ -209,6 +238,8 @@ pub(super) fn overlay(
                                 original,
                                 down: event.position,
                                 extent,
+                                last: event.position,
+                                accumulated_px: 0.0,
                             },
                             window,
                             cx,

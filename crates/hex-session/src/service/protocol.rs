@@ -28,8 +28,9 @@ pub use events::{
 pub use request::Request;
 pub(super) use request_methods::ControlledExport;
 pub use sampler::{
-    SamplerHistoryEdit, SamplerLoadCompletion, SamplerLoadSlot, SamplerLoadTarget, SamplerMidiEdit,
-    SamplerParameterEdit, SamplerParameterOwner, SamplerReplacementEdit, SamplerSliceEditRequest,
+    SamplerClearEdit, SamplerHistoryEdit, SamplerLoadCompletion, SamplerLoadSlot,
+    SamplerLoadTarget, SamplerLoopRegionEdit, SamplerMidiEdit, SamplerParameterEdit,
+    SamplerParameterOwner, SamplerReplacementEdit, SamplerSliceEditRequest,
 };
 pub(super) use sampler::{new_sampler_load_destination, validate_sampler_load_target};
 pub use waveforms::{

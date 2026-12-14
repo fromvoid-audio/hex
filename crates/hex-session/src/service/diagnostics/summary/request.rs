@@ -572,6 +572,18 @@ pub(in super::super) fn request(value: &Request) -> Description {
                     description.field("device", format_args!("{}", e.device.value()));
                     (e.project_generation, e.revision)
                 }
+                crate::service::SamplerEdit::LoopRegion(e) => {
+                    description.operation = Some("loop_region");
+                    description.field("device", format_args!("{}", e.device.value()));
+                    description.field("loop_start", format_args!("{}", e.loop_start));
+                    description.field("loop_end", format_args!("{}", e.loop_end));
+                    (e.project_generation, e.revision)
+                }
+                crate::service::SamplerEdit::Clear(e) => {
+                    description.operation = Some("clear");
+                    description.field("device", format_args!("{}", e.device.value()));
+                    (e.project_generation, e.revision)
+                }
                 crate::service::SamplerEdit::Replacement(e) => {
                     description.operation = Some("replacement");
                     match e.owner {

@@ -222,22 +222,44 @@ pub(super) fn panel(
             status,
         )
     } else {
+        let picker_style = theme::action_style(&*cx);
         let overview = div()
             .debug_selector(|| "source-sampler-empty".into())
             .flex_1()
             .min_h_0()
             .flex()
+            .flex_col()
+            .gap(px(4.))
             .items_center()
             .justify_center()
             .bg(rgb(theme::color_in(
                 &**cx,
                 theme::PaletteRole::WaveBackground,
             )))
-            .child(theme::text("drop a sample here"));
+            .child(theme::text("drop a sample here"))
+            .child(
+                hex_widgets::action(theme::text("load sample…"), picker_style)
+                    .id(ElementId::Name(
+                        format!("sampler-empty-picker-{}", device_id.value()).into(),
+                    ))
+                    .debug_selector(|| "sampler-file-picker".into())
+                    .px(px(8.))
+                    .h(px(20.))
+                    .text_size(px(10.))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, _, window, cx| {
+                            cx.stop_propagation();
+                            window.prevent_default();
+                            view.focus.focus(window);
+                            view.prompt_sampler_file_picker(owner, device_id, cx);
+                        }),
+                    ),
+            );
         (
             overview,
             String::from("no sample loaded"),
-            "drag from the sample browser",
+            "drag from browser, finder, or clips",
         )
     };
     compose(controls, overview, Some(tabs), voice_info, status)

@@ -265,12 +265,16 @@ impl EditorView {
             .is_some_and(|active| Rc::ptr_eq(&active.destination, &drag.destination))
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open
-            && Some(self.browser.scan_generation()) == drag.browser_generation
+            && drag
+                .browser_generation
+                .is_none_or(|generation| self.browser.scan_generation() == generation)
             && drag.project_generation == self.project_generation
-            && self
-                .state
-                .as_ref()
-                .is_some_and(|state| state.revision == drag.revision)
+            && self.state.as_ref().is_some_and(|state| {
+                state.revision == drag.revision
+                    && drag
+                        .project_asset
+                        .is_none_or(|asset| self.browser_project_sample_importable(state, asset))
+            })
     }
 
     pub(super) fn browser_sampler_drop_ready(
@@ -278,9 +282,6 @@ impl EditorView {
         drag: &drag::BrowserAudioDrag,
         cx: &App,
     ) -> Result<(), &'static str> {
-        if drag.project_asset.is_some() {
-            return Err("project sample cannot be loaded into sampler yet");
-        }
         if !self.browser_sampler_drag_current(drag) {
             return Err("sample drop canceled · project or browser changed");
         }
@@ -389,9 +390,7 @@ impl EditorView {
         source: hex_project::SourceId,
         cx: &mut Context<Self>,
     ) {
-        let target = if drag.project_asset.is_some() {
-            Err("project sample cannot be loaded into sampler yet")
-        } else if !self.browser_sampler_drag_current(drag) {
+        let target = if !self.browser_sampler_drag_current(drag) {
             Err("sample drop canceled · project or browser changed")
         } else if self.device_panel.sampler_load.pending.is_some()
             || self.sampler_replacement_pending_id().is_some()
@@ -401,6 +400,158 @@ impl EditorView {
             self.sampler_target_on_source(source, drag.path.clone())
         };
         self.finish_browser_sampler_drop(drag, target, cx);
+    }
+
+    /// Drop one Finder/OS external audio file directly onto a standalone Sampler.
+    pub(super) fn drop_external_paths_on_sampler(
+        &mut self,
+        paths: &[PathBuf],
+        owner: hex_session::service::SamplerParameterOwner,
+        device: hex_project::DeviceId,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.len() != 1 {
+            self.error = Some("drop a single audio file onto the sampler".into());
+            cx.notify();
+            return;
+        }
+        let path = paths[0].clone();
+        self.load_path_into_sampler_owner(owner, device, path, cx);
+    }
+
+    /// Drop an Arrangement audio clip directly onto a standalone Sampler.
+    pub(super) fn drop_arrangement_clip_on_sampler(
+        &mut self,
+        drag: &drag::ClipDrag,
+        owner: hex_session::service::SamplerParameterOwner,
+        device: hex_project::DeviceId,
+        cx: &mut Context<Self>,
+    ) {
+        let path = self.state.as_ref().and_then(|state| {
+            let clip = state.project.clip(drag.clip)?;
+            if state.project.asset_offline(clip.asset()) {
+                return None;
+            }
+            Some(state.project.asset(clip.asset())?.path().to_owned())
+        });
+        self.retire_active_clip_drag();
+        let Some(path) = path else {
+            self.error = Some("drop an online audio clip onto the sampler".into());
+            cx.notify();
+            return;
+        };
+        self.load_path_into_sampler_owner(owner, device, path, cx);
+    }
+
+    /// Drop a Session audio clip directly onto a standalone Sampler.
+    pub(super) fn drop_session_clip_on_sampler(
+        &mut self,
+        drag: &super::console_clip_drag::ConsoleClipDrag,
+        owner: hex_session::service::SamplerParameterOwner,
+        device: hex_project::DeviceId,
+        cx: &mut Context<Self>,
+    ) {
+        let path = self.state.as_ref().and_then(|state| {
+            let clip = state.project.session_audio_clip(drag.clip)?;
+            if state.project.asset_offline(clip.asset()) {
+                return None;
+            }
+            Some(state.project.asset(clip.asset())?.path().to_owned())
+        });
+        self.session_grid.active_clip_drag = None;
+        self.session_grid.clip_drag_preview = None;
+        let Some(path) = path else {
+            self.error = Some("drop an online audio clip onto the sampler".into());
+            cx.notify();
+            return;
+        };
+        self.load_path_into_sampler_owner(owner, device, path, cx);
+    }
+
+    pub(super) fn load_path_into_sampler_owner(
+        &mut self,
+        owner: hex_session::service::SamplerParameterOwner,
+        device: hex_project::DeviceId,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        if self.device_panel.sampler_load.pending.is_some()
+            || self.sampler_replacement_pending_id().is_some()
+        {
+            self.error = Some("sampler load is already pending".into());
+            cx.notify();
+            return;
+        }
+        let target = match owner {
+            hex_session::service::SamplerParameterOwner::Track(track) => {
+                self.sampler_target_on_track(track, path)
+            }
+            hex_session::service::SamplerParameterOwner::Source(source) => {
+                self.sampler_target_on_source(source, path)
+            }
+        }
+        .and_then(|target| {
+            if matches!(&target.slot, SamplerLoadSlot::Existing { device: id, .. } if *id == device)
+            {
+                Ok(target)
+            } else {
+                Err("sampler target changed")
+            }
+        });
+        match target {
+            Ok(target) => {
+                self.load_first_sampler(target, cx);
+                cx.notify();
+            }
+            Err(reason) => {
+                self.error = Some(reason.into());
+                cx.notify();
+            }
+        }
+    }
+
+    /// Open a native file picker to load or replace a sample in the exact Sampler.
+    pub(super) fn prompt_sampler_file_picker(
+        &mut self,
+        owner: hex_session::service::SamplerParameterOwner,
+        device: hex_project::DeviceId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.edit_pending()
+            || self.device_panel.sampler_load.pending.is_some()
+            || self.sampler_replacement_pending_id().is_some()
+        {
+            self.error = Some("wait for the pending edit before loading a sampler".into());
+            cx.notify();
+            return;
+        }
+        let prompt = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(theme::text("choose audio sample for sampler")),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = prompt.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                view.load_path_into_sampler_owner(owner, device, path, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn toggle_sampler_audition(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.relink_candidate_playing(&path) {
+            self.cancel_browser_sample_playback();
+        } else {
+            self.play_relink_candidate(path, cx);
+        }
+        cx.notify();
     }
 
     pub(super) fn drop_browser_sample_on_drum_pad(
@@ -499,7 +650,7 @@ impl EditorView {
         clip: hex_project::ClipId,
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
-        if self.mode != EditorMode::Arrangement || generation != self.project_generation {
+        if generation != self.project_generation {
             return Err("slice target changed");
         }
         let state = self
@@ -507,11 +658,6 @@ impl EditorView {
             .as_ref()
             .filter(|s| s.revision == revision)
             .ok_or("slice target changed")?;
-        let source = state.project.clip(clip).ok_or("source clip changed")?;
-        let asset = state
-            .project
-            .asset(source.asset())
-            .ok_or("source file is unavailable")?;
         if self.device_panel.sampler_load.pending.is_some()
             || self.sampler_replacement_pending_id().is_some()
             || self.edit_pending()
@@ -519,15 +665,36 @@ impl EditorView {
             return Err("wait for the pending edit before slicing");
         }
         self.check_device_append_ready(cx)?;
-        if self.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident
-            || source.looping()
-            || source.audio_edit().is_some()
-            || source.source_phase() != 0
-            || asset.source_sample_rate() != state.project.sample_rate()
-            || state.project.asset_offline(source.asset())
-        {
-            return Err("slicing needs plain resident audio at project rate · bounce first");
+        if self.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident {
+            return Err("slicing needs a resident project");
         }
+        let asset_id = if let Some(source) = state.project.clip(clip) {
+            if !source.active() {
+                return Err("cannot slice a muted clip · unmute first");
+            }
+            if source.looping()
+                || source.audio_edit().is_some()
+                || source.source_phase() != 0
+                || state.project.asset_offline(source.asset())
+            {
+                return Err("slicing needs plain online audio · bounce first");
+            }
+            source.asset()
+        } else if let Some(source) = state.project.session_audio_clip(clip) {
+            if !source.active() {
+                return Err("cannot slice a muted clip · unmute first");
+            }
+            if state.project.asset_offline(source.asset()) {
+                return Err("slicing needs plain online audio · bounce first");
+            }
+            source.asset()
+        } else {
+            return Err("source clip changed");
+        };
+        let asset = state
+            .project
+            .asset(asset_id)
+            .ok_or("source file is unavailable")?;
         let path = asset.path().to_owned();
         if self.queue_sampler_load(
             generation,

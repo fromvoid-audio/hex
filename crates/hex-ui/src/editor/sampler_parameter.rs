@@ -48,6 +48,20 @@ enum PendingTarget {
         device: hex_project::DeviceId,
         edit: hex_engine::SamplerSliceEdit,
     },
+    LoopRegion {
+        generation: u64,
+        revision: u64,
+        owner: hex_session::service::SamplerParameterOwner,
+        device: hex_project::DeviceId,
+        loop_start: u64,
+        loop_end: u64,
+    },
+    Clear {
+        generation: u64,
+        revision: u64,
+        owner: hex_session::service::SamplerParameterOwner,
+        device: hex_project::DeviceId,
+    },
     Replacement {
         generation: u64,
         revision: u64,
@@ -71,6 +85,33 @@ impl PendingTarget {
                 *owner,
                 *device,
                 SamplerParameter::SliceBaseNote,
+            )
+            .current(view),
+            Self::LoopRegion {
+                generation,
+                revision,
+                owner,
+                device,
+                ..
+            } => Target::new(
+                *generation,
+                *revision,
+                *owner,
+                *device,
+                SamplerParameter::LoopStartFrame,
+            )
+            .current(view),
+            Self::Clear {
+                generation,
+                revision,
+                owner,
+                device,
+            } => Target::new(
+                *generation,
+                *revision,
+                *owner,
+                *device,
+                SamplerParameter::Gain,
             )
             .current(view),
             Self::Replacement {
@@ -365,6 +406,114 @@ impl EditorView {
         }
     }
 
+    pub(super) fn submit_sampler_loop_region(
+        &mut self,
+        owner: hex_session::service::SamplerParameterOwner,
+        device: hex_project::DeviceId,
+        loop_start: u64,
+        loop_end: u64,
+    ) {
+        let Some(revision) = self.state.as_ref().map(|s| s.revision) else {
+            return;
+        };
+        let target = Target::new(
+            self.project_generation,
+            revision,
+            owner,
+            device,
+            SamplerParameter::LoopStartFrame,
+        );
+        if !target.current(self) || self.edit_pending() {
+            self.error = Some("sampler loop target changed or another edit is pending".into());
+            return;
+        }
+        let Some(id) = self.device_panel.sampler_parameter.serial.checked_add(1) else {
+            self.error = Some("sampler edit request identity exhausted".into());
+            return;
+        };
+        self.device_panel.sampler_parameter.serial = id;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let request = hex_session::service::SamplerLoopRegionEdit {
+            request_id: id,
+            project_generation: target.generation,
+            revision: target.revision,
+            owner,
+            device,
+            loop_start,
+            loop_end,
+            cancel: Arc::clone(&cancel),
+        };
+        if self.enqueue(Request::SamplerEdit(
+            hex_session::service::SamplerEdit::LoopRegion(request),
+        )) {
+            self.error = None;
+            self.device_panel.sampler_parameter.pending = Some(Pending {
+                target: PendingTarget::LoopRegion {
+                    generation: target.generation,
+                    revision: target.revision,
+                    owner,
+                    device,
+                    loop_start,
+                    loop_end,
+                },
+                id,
+                cancel,
+                value: None,
+            });
+        }
+    }
+
+    pub(super) fn submit_sampler_clear(
+        &mut self,
+        owner: hex_session::service::SamplerParameterOwner,
+        device: hex_project::DeviceId,
+    ) {
+        let Some(revision) = self.state.as_ref().map(|s| s.revision) else {
+            return;
+        };
+        let target = Target::new(
+            self.project_generation,
+            revision,
+            owner,
+            device,
+            SamplerParameter::Gain,
+        );
+        if !target.current(self) || self.edit_pending() {
+            self.error = Some("sampler target changed or another edit is pending".into());
+            return;
+        }
+        let Some(id) = self.device_panel.sampler_parameter.serial.checked_add(1) else {
+            self.error = Some("sampler edit request identity exhausted".into());
+            return;
+        };
+        self.device_panel.sampler_parameter.serial = id;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let request = hex_session::service::SamplerClearEdit {
+            request_id: id,
+            project_generation: target.generation,
+            revision: target.revision,
+            owner,
+            device,
+            cancel: Arc::clone(&cancel),
+        };
+        if self.enqueue(Request::SamplerEdit(
+            hex_session::service::SamplerEdit::Clear(request),
+        )) {
+            self.error = None;
+            self.device_panel.sampler_parameter.pending = Some(Pending {
+                target: PendingTarget::Clear {
+                    generation: target.generation,
+                    revision: target.revision,
+                    owner,
+                    device,
+                },
+                id,
+                cancel,
+                value: None,
+            });
+        }
+    }
+
     /// A source boundary draft and its accepted keyed request share one display
     /// value with numeric controls. Only the exact terminal retires the latter.
     pub(super) fn sampler_display_value(
@@ -379,15 +528,37 @@ impl EditorView {
         {
             return Ok(value);
         }
-        if let Some(pending) = self.device_panel.sampler_parameter.pending.as_ref()
-            && let PendingTarget::Parameter(target) = pending.target
-            && target.owner == owner
-            && target.device == device.id()
-            && target.parameter == parameter
-            && target.current(self)
-            && let Some(value) = pending.value
-        {
-            return Ok(value);
+        if let Some(pending) = self.device_panel.sampler_parameter.pending.as_ref() {
+            match &pending.target {
+                PendingTarget::Parameter(target)
+                    if target.owner == owner
+                        && target.device == device.id()
+                        && target.parameter == parameter
+                        && target.current(self) =>
+                {
+                    if let Some(value) = pending.value {
+                        return Ok(value);
+                    }
+                }
+                PendingTarget::LoopRegion {
+                    owner: p_owner,
+                    device: p_device,
+                    loop_start,
+                    loop_end,
+                    ..
+                } if *p_owner == owner
+                    && *p_device == device.id()
+                    && pending.target.current(self) =>
+                {
+                    if parameter == SamplerParameter::LoopStartFrame {
+                        return Ok(*loop_start as f64);
+                    }
+                    if parameter == SamplerParameter::LoopEndFrame {
+                        return Ok(*loop_end as f64);
+                    }
+                }
+                _ => {}
+            }
         }
         if let Some(control) = self.device_panel.sampler_parameter.controls.get(&parameter)
             && control.target.owner == owner

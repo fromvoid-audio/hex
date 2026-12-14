@@ -1614,3 +1614,185 @@ fn resident_sampler_slice_edit_add_move_remove_and_undo_roundtrip() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn resident_sampler_loop_region_shift_and_clear_round_trip_with_undo() {
+    let dir = std::env::temp_dir().join(format!(
+        "hex-sampler-loop-clear-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sample = dir.join("loop.wav");
+    hex_export::write_float_wav_new(&sample, 48_000, 1000, &AtomicBool::new(false), |buf| {
+        for frame in buf.iter_mut() {
+            *frame = [0.25, -0.25];
+        }
+        Ok(())
+    })
+    .unwrap();
+
+    let observed = Arc::new(Observed::default());
+    let bytes = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES;
+    let service = Service::with_audio_sink_and_native_reservation(
+        16,
+        1 << 20,
+        None,
+        Box::new(OfflineSink {
+            observed,
+            pending: None,
+        }),
+        crate::ResidentNativeReservation {
+            storage: hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 64,
+                root_rows: 64,
+                max_retained_bytes: bytes * 2,
+                max_construction_peak_bytes: bytes * 3,
+            },
+            max_scan_frames: 4096,
+        },
+    )
+    .unwrap();
+    let receive = || {
+        service
+            .events
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .unwrap()
+    };
+    let initial = receive();
+    let run = |request: Request| {
+        service.submit(request).unwrap();
+        let event = receive();
+        assert!(event.error.is_none(), "unexpected error: {:?}", event.error);
+        event
+    };
+    let generation = initial
+        .state
+        .canonical_audio_source
+        .as_ref()
+        .unwrap()
+        .context()
+        .project_generation;
+    let loaded = run(Request::LoadFirstSampler {
+        request_id: 1,
+        project_generation: generation,
+        revision: initial.state.revision,
+        target: crate::service::SamplerLoadTarget::NewTrack { before_track: None },
+        path: sample,
+        cancel: Arc::new(AtomicBool::new(false)),
+    });
+    let track = loaded.state.project.tracks()[0].id();
+    let device = loaded.state.project.tracks()[0].instrument().unwrap().id();
+    let owner = SamplerParameterOwner::Track(track);
+
+    let classic = run(Request::SamplerEdit(SamplerEdit::Parameter(
+        SamplerParameterEdit {
+            request_id: 2,
+            project_generation: generation,
+            revision: loaded.state.revision,
+            owner,
+            device,
+            parameter: hex_engine::SamplerParameter::Mode,
+            value: 0.0,
+            cancel: Arc::new(AtomicBool::new(false)),
+        },
+    )));
+    let looped = run(Request::SamplerEdit(SamplerEdit::Parameter(
+        SamplerParameterEdit {
+            request_id: 3,
+            project_generation: generation,
+            revision: classic.state.revision,
+            owner,
+            device,
+            parameter: hex_engine::SamplerParameter::LoopEnabled,
+            value: 1.0,
+            cancel: Arc::new(AtomicBool::new(false)),
+        },
+    )));
+    let region_a = run(Request::SamplerEdit(SamplerEdit::LoopRegion(
+        crate::service::SamplerLoopRegionEdit {
+            request_id: 4,
+            project_generation: generation,
+            revision: looped.state.revision,
+            owner,
+            device,
+            loop_start: 100,
+            loop_end: 300,
+            cancel: Arc::new(AtomicBool::new(false)),
+        },
+    )));
+    let read_loop = |event: &crate::service::Event| {
+        let state = event.state.project.device(device).unwrap().state();
+        (
+            hex_engine::sampler_parameter_value_on_control(
+                hex_engine::SamplerParameter::LoopStartFrame,
+                state,
+            )
+            .unwrap(),
+            hex_engine::sampler_parameter_value_on_control(
+                hex_engine::SamplerParameter::LoopEndFrame,
+                state,
+            )
+            .unwrap(),
+        )
+    };
+    assert_eq!(read_loop(&region_a), (100.0, 300.0));
+
+    // Disjoint right shift (100..300 -> 500..700) succeeds atomically.
+    let shifted_right = run(Request::SamplerEdit(SamplerEdit::LoopRegion(
+        crate::service::SamplerLoopRegionEdit {
+            request_id: 5,
+            project_generation: generation,
+            revision: region_a.state.revision,
+            owner,
+            device,
+            loop_start: 500,
+            loop_end: 700,
+            cancel: Arc::new(AtomicBool::new(false)),
+        },
+    )));
+    assert_eq!(read_loop(&shifted_right), (500.0, 700.0));
+
+    // Disjoint left shift (500..700 -> 50..250) succeeds atomically and Undo restores 500..700 in one step.
+    let shifted_left = run(Request::SamplerEdit(SamplerEdit::LoopRegion(
+        crate::service::SamplerLoopRegionEdit {
+            request_id: 6,
+            project_generation: generation,
+            revision: shifted_right.state.revision,
+            owner,
+            device,
+            loop_start: 50,
+            loop_end: 250,
+            cancel: Arc::new(AtomicBool::new(false)),
+        },
+    )));
+    assert_eq!(read_loop(&shifted_left), (50.0, 250.0));
+    let undone_shift = run(Request::Undo);
+    assert_eq!(read_loop(&undone_shift), (500.0, 700.0));
+
+    // Clear resets Sampler to empty state and Undo restores the loaded sample & loop bounds.
+    let cleared = run(Request::SamplerEdit(SamplerEdit::Clear(
+        crate::service::SamplerClearEdit {
+            request_id: 7,
+            project_generation: generation,
+            revision: undone_shift.state.revision,
+            owner,
+            device,
+            cancel: Arc::new(AtomicBool::new(false)),
+        },
+    )));
+    assert!(hex_engine::is_empty_sampler_state_on_control(
+        cleared.state.project.device(device).unwrap().state()
+    ));
+    let restored = run(Request::Undo);
+    assert!(!hex_engine::is_empty_sampler_state_on_control(
+        restored.state.project.device(device).unwrap().state()
+    ));
+    assert_eq!(read_loop(&restored), (500.0, 700.0));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -769,3 +769,190 @@ fn sample_drag_warns_before_release_only_on_group_headers(cx: &mut TestAppContex
         });
     }
 }
+
+#[gpui::test]
+fn sampler_accepts_project_sample_external_path_clip_drops_and_slices_session_clip(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, tracks, _directory, path) =
+        browser_drag_fixture_with_tracks(cx, &["audio", "sampler"]);
+    cx.update_window(handle, |_, _, cx| {
+        editor.update(cx, |view, cx| {
+            let state = view.state.as_ref().unwrap();
+            let mut model = Editor::new((*state.project).clone(), 16).unwrap();
+            let Created::Asset(asset) = model
+                .execute(Command::from(hex_project::ClipCommand::AddAsset {
+                    path: path.clone(),
+                    sample_rate: 48_000,
+                    frames: 480,
+                }))
+                .unwrap()
+            else {
+                panic!("asset");
+            };
+            let Created::Clip(arr_clip) = model
+                .execute(Command::from(hex_project::ClipCommand::PlaceClip {
+                    track: tracks[0],
+                    asset,
+                    start: 0,
+                    duration: 480,
+                    source_offset: 0,
+                    source_length: 480,
+                    looping: false,
+                }))
+                .unwrap()
+            else {
+                panic!("arr clip");
+            };
+            let Created::Scene(scene) = model
+                .execute(Command::from(hex_project::ClipCommand::AddScene {
+                    name: "scene 1".into(),
+                }))
+                .unwrap()
+            else {
+                panic!("scene");
+            };
+            let Created::SessionClip(session_clip) = model
+                .execute(Command::from(
+                    hex_project::ClipCommand::CreateSessionAudioClip {
+                        track: tracks[0],
+                        scene,
+                        name: "session".into(),
+                        asset,
+                        source_start: 0,
+                        source_end: 480,
+                    },
+                ))
+                .unwrap()
+            else {
+                panic!("session clip");
+            };
+            let Created::Device(sampler) = model
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertInstrument {
+                        track: tracks[1],
+                        state: hex_engine::default_native_device_state_for_class(
+                            hex_engine::NativeDeviceClass::Instrument,
+                            hex_lattice_contract::DeviceTypeId::from_static(
+                                "hex.instrument.sampler",
+                            ),
+                        )
+                        .unwrap(),
+                    },
+                ))
+                .unwrap()
+            else {
+                panic!("sampler");
+            };
+            let project = Arc::new(model.project().clone());
+            view.state = Some(Arc::new(ViewState {
+                canonical_audio_source: None,
+                comparison_audio: None,
+                project,
+                waveforms: Default::default(),
+                source_overviews: Default::default(),
+                audio_clip_waveforms: Default::default(),
+                midi_preview: Arc::default(),
+                gain_preview: state.gain_preview.clone(),
+                timeline_frames: state.timeline_frames,
+                can_undo: state.can_undo,
+                can_redo: state.can_redo,
+                revision: state.revision,
+                unsaved: state.unsaved,
+                document_path: state.document_path.clone(),
+            }));
+            let owner = hex_session::service::SamplerParameterOwner::Track(tracks[1]);
+
+            // 1. Project Samples drag (project_asset = Some, browser_generation = None) loads into Sampler.
+            let mut project_drag = sample_drag(view, path.clone());
+            project_drag.project_asset = Some(asset);
+            project_drag.browser_generation = None;
+            view.begin_browser_audio_drag(&project_drag);
+            view.drop_browser_sample_on_sampler(&project_drag, tracks[1], sampler, cx);
+            assert!(
+                view.first_sampler_pending_matches(1),
+                "Project Samples drop must load into standalone Sampler: {:?}",
+                view.error
+            );
+            view.retire_first_sampler_load();
+            view.worker_requests_pending = 0;
+
+            // 2. External Finder path drop loads into Sampler; multi-file drop rejects cleanly.
+            view.drop_external_paths_on_sampler(&[path.clone(), path.clone()], owner, sampler, cx);
+            assert!(view.error.is_some());
+            assert_eq!(view.worker_requests_pending, 0);
+            view.error = None;
+            view.drop_external_paths_on_sampler(std::slice::from_ref(&path), owner, sampler, cx);
+            assert!(
+                view.first_sampler_pending_matches(2),
+                "External path drop must load into Sampler: {:?}",
+                view.error
+            );
+            view.retire_first_sampler_load();
+            view.worker_requests_pending = 0;
+
+            // 3. Arrangement clip drop loads clip's audio into Sampler.
+            let generation = view.project_generation;
+            let revision = view.state.as_ref().unwrap().revision;
+            let arr_drag = crate::editor::drag::ClipDrag {
+                project_generation: generation,
+                revision,
+                source_track: tracks[0],
+                clip: arr_clip,
+                group: Rc::new(std::cell::RefCell::new(Default::default())),
+                position: crate::editor::drag::ClipPosition::Audio {
+                    start: 0,
+                    duration: 480,
+                },
+                grab_offset: Rc::new(std::cell::Cell::new(None)),
+                snap_edge: Rc::new(std::cell::Cell::new(None)),
+                source_span: Rc::new(std::cell::Cell::new(None)),
+                capture: Rc::new(std::cell::Cell::new(None)),
+                viewport_start: 0,
+                viewport_length: 4800,
+                scroll: Default::default(),
+                snap_grid: view.timeline_nav.snap_grid,
+                snap_modifier: Rc::new(std::cell::Cell::new(false)),
+                copy_modifier: Rc::new(std::cell::Cell::new(false)),
+                preview: Rc::new(std::cell::Cell::new(None)),
+                destination: Rc::new(std::cell::Cell::new(None)),
+                insertion_line_y: Rc::new(std::cell::Cell::new(None)),
+                ghost_label: "loop.wav".into(),
+                ghost_waveform: None,
+                lane_hovered: Rc::new(std::cell::Cell::new(false)),
+                last_pointer: Rc::new(std::cell::Cell::new(None)),
+            };
+            view.drop_arrangement_clip_on_sampler(&arr_drag, owner, sampler, cx);
+            assert!(
+                view.first_sampler_pending_matches(3),
+                "Arrangement clip drop must load into Sampler: {:?}",
+                view.error
+            );
+            view.retire_first_sampler_load();
+            view.worker_requests_pending = 0;
+
+            // 4. Session clip drop loads session audio clip into Sampler.
+            let session_drag = crate::editor::console_clip_drag::ConsoleClipDrag {
+                generation,
+                revision,
+                source_track: tracks[0],
+                scene,
+                clip: session_clip,
+            };
+            view.drop_session_clip_on_sampler(&session_drag, owner, sampler, cx);
+            assert!(
+                view.first_sampler_pending_matches(4),
+                "Session clip drop must load into Sampler: {:?}",
+                view.error
+            );
+            view.retire_first_sampler_load();
+            view.worker_requests_pending = 0;
+
+            // 5. Session audio clip `slice_to_sampler` succeeds.
+            view.slice_to_sampler(generation, revision, session_clip, cx)
+                .expect("Session audio clip must be sliceable to Sampler");
+            assert!(view.first_sampler_pending_matches(5));
+        });
+    })
+    .unwrap();
+}

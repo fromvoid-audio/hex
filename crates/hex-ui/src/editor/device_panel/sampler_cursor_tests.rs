@@ -82,11 +82,12 @@ pub(super) fn fixture(
 #[test]
 fn sampler_cursor_original_frame_mapping_bounds_and_time() {
     for width in [1.0, 113.5, 1200.0] {
-        assert_eq!(frame_at_x(0.0, width, 441), Some(0));
-        assert_eq!(frame_at_x(width * 0.5, width, 441), Some(221));
-        assert_eq!(frame_at_x(width, width, 441), Some(441));
-        assert_eq!(frame_at_x(width * 0.5, width, 1), Some(1));
-        assert_eq!(frame_at_x(width, width, u64::MAX), Some(u64::MAX));
+        let full = ViewRange::default();
+        assert_eq!(frame_at_x(0.0, width, 441, full), Some(0));
+        assert_eq!(frame_at_x(width * 0.5, width, 441, full), Some(221));
+        assert_eq!(frame_at_x(width, width, 441, full), Some(441));
+        assert_eq!(frame_at_x(width * 0.5, width, 1, full), Some(1));
+        assert_eq!(frame_at_x(width, width, u64::MAX, full), Some(u64::MAX));
     }
     for (x, width, frames) in [
         (f32::NAN, 1.0, 1),
@@ -96,7 +97,7 @@ fn sampler_cursor_original_frame_mapping_bounds_and_time() {
         (11.0, 10.0, 1),
         (0.0, 1.0, 0),
     ] {
-        assert_eq!(frame_at_x(x, width, frames), None);
+        assert_eq!(frame_at_x(x, width, frames, ViewRange::default()), None);
     }
     assert_eq!(
         cursor_label(22_050, 44_100),
@@ -133,6 +134,7 @@ fn sampler_cursor_clicks_original_frames_without_project_or_audio_edits(cx: &mut
                 f32::from(click.x - bounds.left()),
                 f32::from(bounds.size.width),
                 44_100,
+                ViewRange::default(),
             )
             .unwrap();
             let marker = visual.debug_bounds("sampler-source-cursor").unwrap();

@@ -67,15 +67,17 @@ impl Source {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-struct Key([u32; 5]);
+struct Key([u32; 7]);
 impl Key {
-    fn new(bounds: Bounds<Pixels>, scale: f32) -> Self {
+    fn new(bounds: Bounds<Pixels>, scale: f32, view_range: (f64, f64)) -> Self {
         Self([
             f32::from(bounds.origin.x).to_bits(),
             f32::from(bounds.origin.y).to_bits(),
             f32::from(bounds.size.width).to_bits(),
             f32::from(bounds.size.height).to_bits(),
             scale.to_bits(),
+            (view_range.0 as f32).to_bits(),
+            (view_range.1 as f32).to_bits(),
         ])
     }
 }
@@ -113,7 +115,7 @@ impl Cache {
         scale: f32,
     ) -> Option<usize> {
         let (identity, _) = source.identity()?;
-        let key = Key::new(bounds, scale);
+        let key = Key::new(bounds, scale, (0.0, 1.0));
         self.entries
             .iter()
             .find(|entry| entry.key == key && entry.identity.same(&identity))
@@ -125,9 +127,10 @@ impl Cache {
         source: &Source,
         bounds: Bounds<Pixels>,
         scale: f32,
+        view_range: (f64, f64),
     ) -> Option<Rc<Geometry>> {
         let (identity, frames) = source.identity()?;
-        let key = Key::new(bounds, scale);
+        let key = Key::new(bounds, scale, view_range);
         if let Some(index) = self
             .entries
             .iter()
@@ -138,9 +141,13 @@ impl Cache {
             self.entries.push_back(entry);
             return Some(result);
         }
-        let geometry = Rc::new(prepare(frames, bounds, scale, |start, end| {
-            source.peaks(start, end)
-        })?);
+        let geometry = Rc::new(prepare_range(
+            frames,
+            view_range,
+            bounds,
+            scale,
+            |start, end| source.peaks(start, end),
+        )?);
         while self.entries.len() >= 2 {
             self.entries.pop_front();
         }
@@ -156,8 +163,19 @@ impl Cache {
 /// Source-relative pixel columns include every original frame, with conservative
 /// cached extrema at leaf boundaries. Stereo remains signed and independently
 /// scaled; connecting the envelopes avoids the old widely spaced block bars.
+#[cfg(test)]
 fn prepare(
     frames: u64,
+    bounds: Bounds<Pixels>,
+    scale: f32,
+    peaks: impl FnMut(u64, u64) -> Option<[CachedPeak; 2]>,
+) -> Option<Geometry> {
+    prepare_range(frames, (0.0, 1.0), bounds, scale, peaks)
+}
+
+fn prepare_range(
+    frames: u64,
+    view_range: (f64, f64),
     bounds: Bounds<Pixels>,
     scale: f32,
     mut peaks: impl FnMut(u64, u64) -> Option<[CachedPeak; 2]>,
@@ -174,13 +192,22 @@ fn prepare(
     {
         return None;
     }
+    let view_start = view_range.0.clamp(0.0, 1.0);
+    let view_end = view_range.1.clamp(view_start, 1.0);
+    let start_frame = ((view_start * frames as f64).floor() as u64).min(frames.saturating_sub(1));
+    let end_frame = ((view_end * frames as f64).ceil() as u64)
+        .max(start_frame.saturating_add(1))
+        .min(frames);
+    let visible_frames = end_frame.saturating_sub(start_frame).max(1);
     let columns = waveform_column_count(width, scale);
     let mut sampled = Vec::with_capacity(columns);
     for column in 0..columns {
-        let start = (u128::from(frames) * column as u128 / columns as u128) as u64;
-        let end = ((u128::from(frames) * (column + 1) as u128).div_ceil(columns as u128) as u64)
+        let start =
+            start_frame + (u128::from(visible_frames) * column as u128 / columns as u128) as u64;
+        let end = (start_frame
+            + (u128::from(visible_frames) * (column + 1) as u128).div_ceil(columns as u128) as u64)
             .max(start + 1)
-            .min(frames);
+            .min(end_frame);
         sampled.push(peaks(start, end)?);
     }
     let mut channels = Vec::with_capacity(2);
@@ -272,12 +299,30 @@ fn prepare(
 }
 
 pub(super) fn render(source: Source, cache: Rc<RefCell<Cache>>, active: Option<(f64, f64)>) -> Div {
+    render_zoomed(source, cache, active, (0.0, 1.0))
+}
+
+pub(super) fn render_zoomed(
+    source: Source,
+    cache: Rc<RefCell<Cache>>,
+    active: Option<(f64, f64)>,
+    view_range: (f64, f64),
+) -> Div {
+    let view_start = view_range.0.clamp(0.0, 1.0);
+    let view_end = view_range.1.clamp(view_start, 1.0);
+    let view_span = (view_end - view_start).max(1e-6);
     let emphasis = match active {
         Some((start, end)) => {
-            let Some(range) = WaveformRange::new(start, end) else {
-                return div().absolute().inset_0();
-            };
-            WaveformEmphasis::Range(Some(range))
+            let mapped_start = ((start - view_start) / view_span).clamp(0.0, 1.0);
+            let mapped_end = ((end - view_start) / view_span).clamp(0.0, 1.0);
+            if mapped_end <= mapped_start {
+                WaveformEmphasis::Range(None)
+            } else {
+                let Some(range) = WaveformRange::new(mapped_start, mapped_end) else {
+                    return div().absolute().inset_0();
+                };
+                WaveformEmphasis::Range(Some(range))
+            }
         }
         None => WaveformEmphasis::Range(None),
     };
@@ -289,11 +334,9 @@ pub(super) fn render(source: Source, cache: Rc<RefCell<Cache>>, active: Option<(
                 if !scale.is_finite() || scale <= 0.0 {
                     return;
                 }
-                let Some(geometry) = cache
-                    .try_borrow_mut()
-                    .ok()
-                    .and_then(|mut cache| cache.geometry(&source, bounds, scale))
-                else {
+                let Some(geometry) = cache.try_borrow_mut().ok().and_then(|mut cache| {
+                    cache.geometry(&source, bounds, scale, (view_start, view_end))
+                }) else {
                     return;
                 };
                 let active_theme = theme::ActiveTheme::get(cx);
@@ -524,22 +567,29 @@ mod tests {
     fn cached_paths_reuse_only_exact_source_geometry_and_device_scale() {
         let mut cache = Cache::default();
         let source = source();
-        let first = cache.geometry(&source, bounds(700.0), 1.0).unwrap();
+        let full = (0.0, 1.0);
+        let first = cache.geometry(&source, bounds(700.0), 1.0, full).unwrap();
         assert!(Rc::ptr_eq(
             &first,
-            &cache.geometry(&source, bounds(700.0), 1.0).unwrap()
+            &cache.geometry(&source, bounds(700.0), 1.0, full).unwrap()
         ));
-        let retina = cache.geometry(&source, bounds(700.0), 2.0).unwrap();
+        let zoomed = cache
+            .geometry(&source, bounds(700.0), 1.0, (0.25, 0.75))
+            .unwrap();
+        assert!(!Rc::ptr_eq(&first, &zoomed));
+        let retina = cache.geometry(&source, bounds(700.0), 2.0, full).unwrap();
         assert!(!Rc::ptr_eq(&first, &retina));
         assert!(!Rc::ptr_eq(
             &retina,
-            &cache.geometry(&source, bounds(701.0), 2.0).unwrap()
+            &cache.geometry(&source, bounds(701.0), 2.0, full).unwrap()
         ));
         assert_eq!(cache.entries.len(), 2);
         let replacement = self::source();
         assert!(!Rc::ptr_eq(
             &retina,
-            &cache.geometry(&replacement, bounds(700.0), 2.0).unwrap()
+            &cache
+                .geometry(&replacement, bounds(700.0), 2.0, full)
+                .unwrap()
         ));
     }
 
@@ -570,7 +620,8 @@ mod tests {
             asset,
         };
         let mut cache = Cache::default();
-        let first = cache.geometry(&source, bounds(700.0), 2.0).unwrap();
+        let full = (0.0, 1.0);
+        let first = cache.geometry(&source, bounds(700.0), 2.0, full).unwrap();
         drop(source);
         fixture.drop_table();
         fixture.drop_overview();
@@ -590,7 +641,7 @@ mod tests {
         assert!(
             Rc::ptr_eq(
                 &first,
-                &cache.geometry(&source, bounds(700.0), 2.0).unwrap()
+                &cache.geometry(&source, bounds(700.0), 2.0, full).unwrap()
             ),
             "same verified content is independent of document generation"
         );
@@ -608,7 +659,7 @@ mod tests {
         };
         assert!(!Rc::ptr_eq(
             &first,
-            &cache.geometry(&source, bounds(700.0), 2.0).unwrap()
+            &cache.geometry(&source, bounds(700.0), 2.0, full).unwrap()
         ));
         let rate = Fixture::new(asset, &[[0.1, -0.2]; 3], 16000, facts, None).unwrap();
         let source = Source::Sampler {
@@ -617,7 +668,7 @@ mod tests {
         };
         assert!(!Rc::ptr_eq(
             &first,
-            &cache.geometry(&source, bounds(700.0), 2.0).unwrap()
+            &cache.geometry(&source, bounds(700.0), 2.0, full).unwrap()
         ));
     }
 
@@ -673,7 +724,7 @@ mod tests {
         for (name, source) in sources {
             let (_, frames) = source.identity().unwrap();
             let mut cache = Cache::default();
-            let geometry = cache.geometry(&source, extent, 2.0).unwrap();
+            let geometry = cache.geometry(&source, extent, 2.0, (0.0, 1.0)).unwrap();
             let started = Instant::now();
             for _ in 0..rounds {
                 black_box(
@@ -683,7 +734,7 @@ mod tests {
             let cold = started.elapsed();
             let started = Instant::now();
             for _ in 0..rounds {
-                let hit = cache.geometry(&source, extent, 2.0).unwrap();
+                let hit = cache.geometry(&source, extent, 2.0, (0.0, 1.0)).unwrap();
                 assert!(Rc::ptr_eq(&hit, &geometry));
                 black_box(hit);
             }

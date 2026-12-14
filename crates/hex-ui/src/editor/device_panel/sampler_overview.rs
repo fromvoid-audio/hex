@@ -100,12 +100,99 @@ impl SourceTarget {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct ViewRange {
+    pub(super) start: f64,
+    pub(super) span: f64,
+}
+
+impl Default for ViewRange {
+    fn default() -> Self {
+        Self {
+            start: 0.0,
+            span: 1.0,
+        }
+    }
+}
+
+impl ViewRange {
+    pub(super) fn end(self) -> f64 {
+        (self.start + self.span).min(1.0)
+    }
+
+    pub(super) fn is_zoomed(self) -> bool {
+        self.span < 0.9999
+    }
+
+    pub(super) fn zoom_around(self, anchor_norm: f64, factor: f64) -> Self {
+        let anchor = anchor_norm.clamp(0.0, 1.0);
+        let source_pos = self.start + anchor * self.span;
+        let next_span = (self.span * factor).clamp(0.02, 1.0);
+        let next_start = (source_pos - anchor * next_span).clamp(0.0, (1.0 - next_span).max(0.0));
+        Self {
+            start: next_start,
+            span: next_span,
+        }
+    }
+
+    pub(super) fn pan_by(self, delta_view_fraction: f64) -> Self {
+        let next_start =
+            (self.start + delta_view_fraction * self.span).clamp(0.0, (1.0 - self.span).max(0.0));
+        Self {
+            start: next_start,
+            span: self.span,
+        }
+    }
+
+    pub(super) fn source_to_view(self, source_frac: f64) -> f64 {
+        (source_frac - self.start) / self.span
+    }
+
+    pub(super) fn view_to_source(self, view_frac: f64) -> f64 {
+        (self.start + view_frac * self.span).clamp(0.0, 1.0)
+    }
+
+    fn map_span(self, span: hex_widgets::RegionSpan) -> Option<hex_widgets::RegionSpan> {
+        let s = self.source_to_view(span.start()).clamp(0.0, 1.0);
+        let e = self.source_to_view(span.end()).clamp(0.0, 1.0);
+        (e > s)
+            .then(|| {
+                hex_widgets::RegionSpan::from_frames(s * 1_000_000.0, e * 1_000_000.0, 1_000_000)
+            })
+            .flatten()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct CursorState {
     cursor: Option<(SourceTarget, u64)>,
     selected_slice: Option<(SourceTarget, usize)>,
+    zoom: Option<(SourceTarget, ViewRange)>,
+    snap_zero: bool,
     boundary: Option<boundary::Gesture>,
     playhead: Option<(SourceTarget, Entity<playhead::Playhead>)>,
+}
+
+impl CursorState {
+    fn view_range_for(&self, target: Option<SourceTarget>) -> ViewRange {
+        self.zoom
+            .filter(|(t, _)| Some(*t) == target)
+            .map_or_else(ViewRange::default, |(_, r)| r)
+    }
+}
+
+pub(in crate::editor) fn nudge_sampler_cursor(view: &mut EditorView, delta: i64) -> bool {
+    let Some((target, frame)) = view
+        .device_panel
+        .sampler_cursor
+        .cursor
+        .filter(|(t, _)| t.current(view))
+    else {
+        return false;
+    };
+    let next = (frame as i64 + delta).clamp(0, target.frames as i64) as u64;
+    view.device_panel.sampler_cursor.cursor = Some((target, next));
+    true
 }
 
 pub(super) fn reconcile_cursor(view: &mut EditorView) {
@@ -129,6 +216,14 @@ pub(super) fn reconcile_cursor(view: &mut EditorView) {
     if view
         .device_panel
         .sampler_cursor
+        .zoom
+        .is_some_and(|(target, _)| !target.current(view))
+    {
+        view.device_panel.sampler_cursor.zoom = None;
+    }
+    if view
+        .device_panel
+        .sampler_cursor
         .playhead
         .as_ref()
         .is_some_and(|(target, _)| !target.current(view))
@@ -137,8 +232,16 @@ pub(super) fn reconcile_cursor(view: &mut EditorView) {
     }
 }
 
-fn frame_at_x(x: f32, width: f32, frames: u64) -> Option<u64> {
-    hex_widgets::region_frame_at_x(x, width, frames)
+fn frame_at_x(x: f32, width: f32, frames: u64, view_range: ViewRange) -> Option<u64> {
+    if !view_range.is_zoomed() {
+        return hex_widgets::region_frame_at_x(x, width, frames);
+    }
+    if !x.is_finite() || !width.is_finite() || width <= 0.0 || frames == 0 {
+        return None;
+    }
+    let view_frac = (f64::from(x) / f64::from(width)).clamp(0.0, 1.0);
+    let source_frac = view_range.view_to_source(view_frac);
+    Some(((source_frac * frames as f64).round() as u64).min(frames))
 }
 
 struct SourceRender<'a> {
@@ -307,6 +410,7 @@ fn render_source(
         frames as f64 / rate
     );
 
+    let view_range = view.device_panel.sampler_cursor.view_range_for(target);
     let cursor = view
         .device_panel
         .sampler_cursor
@@ -317,12 +421,13 @@ fn render_source(
     let measured_bounds = Rc::clone(&hit_bounds);
     let active_theme = theme::ActiveTheme::get(cx);
     let pointer_entity = cx.entity();
-    let overlay = target.and_then(|source| {
+    let visible_region = view_range.map_span(region_span);
+    let overlay = target.zip(visible_region).and_then(|(source, vis_span)| {
         envelope::overlay(
             view,
             source,
             (device, envelope_values),
-            region_span,
+            vis_span,
             reverse,
             Rc::clone(&hit_bounds),
             cx,
@@ -335,8 +440,19 @@ fn render_source(
         RULER_HEIGHT
     };
     let right_click_bounds = Rc::clone(&hit_bounds);
+    let wheel_bounds = Rc::clone(&hit_bounds);
     let right_click_slices = slices.as_ref().map(|(_, s)| s.clone());
     let dbl_click_slice_mode = slices.is_some();
+    let sample_path = view
+        .state
+        .as_ref()
+        .and_then(|s| s.project.asset(asset_id))
+        .map(|a| a.path().to_path_buf());
+    let auditioning = sample_path
+        .as_deref()
+        .is_some_and(|path| view.relink_candidate_playing(path));
+    let drag_readout = target.and_then(|source| boundary::drag_readout(view, source.destination));
+    let snap_zero = view.device_panel.sampler_cursor.snap_zero;
     let waveform = div()
         .relative()
         .w_full()
@@ -348,6 +464,42 @@ fn render_source(
         )))
         .when(target.is_some(), |waveform| waveform.cursor_crosshair())
         .debug_selector(|| "sampler-source-waveform".into())
+        .on_scroll_wheel(
+            cx.listener(move |view, event: &gpui::ScrollWheelEvent, _, cx| {
+                let Some(target) = target.filter(|target| target.current(view)) else {
+                    return;
+                };
+                let delta = event.delta.pixel_delta(px(16.0));
+                let dx = f32::from(delta.x);
+                let dy = f32::from(delta.y);
+                let current = view
+                    .device_panel
+                    .sampler_cursor
+                    .view_range_for(Some(target));
+                let next = if event.modifiers.shift || dx.abs() > dy.abs() {
+                    let pan = if dx.abs() > dy.abs() { -dx } else { -dy };
+                    current.pan_by(f64::from(pan) / 240.0)
+                } else if dy.abs() > 0.01 {
+                    let anchor = wheel_bounds
+                        .get()
+                        .filter(|b| b.size.width > px(0.0))
+                        .map_or(0.5, |b| {
+                            (f64::from(f32::from(event.position.x - b.left()))
+                                / f64::from(f32::from(b.size.width)))
+                            .clamp(0.0, 1.0)
+                        });
+                    let factor = if dy > 0.0 { 0.8 } else { 1.25 };
+                    current.zoom_around(anchor, factor)
+                } else {
+                    current
+                };
+                if next != current {
+                    view.device_panel.sampler_cursor.zoom = Some((target, next));
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }),
+        )
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |view, event: &MouseDownEvent, window, cx| {
@@ -360,6 +512,17 @@ fn render_source(
                 if !bounds.contains(&event.position) {
                     return;
                 }
+                let current_view = view
+                    .device_panel
+                    .sampler_cursor
+                    .view_range_for(Some(target));
+                if boundary::begin(view, target, bounds, event, current_view, window, cx) {
+                    view.focus.focus(window);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
                 if dbl_click_slice_mode
                     && event.click_count >= 2
                     && !view.edit_pending()
@@ -368,6 +531,7 @@ fn render_source(
                         f32::from(event.position.x - bounds.left()),
                         f32::from(bounds.size.width),
                         target.frames,
+                        current_view,
                     )
                 {
                     view.submit_sampler_slice_edit(
@@ -383,17 +547,11 @@ fn render_source(
                     cx.notify();
                     return;
                 }
-                if boundary::begin(view, target, bounds, event.position, window, cx) {
-                    view.focus.focus(window);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
-                }
                 let Some(frame) = frame_at_x(
                     f32::from(event.position.x - bounds.left()),
                     f32::from(bounds.size.width),
                     target.frames,
+                    current_view,
                 ) else {
                     return;
                 };
@@ -422,10 +580,14 @@ fn render_source(
                 if !bounds.contains(&event.position) || view.edit_pending() {
                     return;
                 }
+                let current_view = view
+                    .device_panel
+                    .sampler_cursor
+                    .view_range_for(Some(target));
                 let x = f32::from(event.position.x - bounds.left());
                 let width = f32::from(bounds.size.width);
                 if let Some(index) =
-                    boundary::hit_test_slice_marker(starts, target.frames, x, width)
+                    boundary::hit_test_slice_marker(starts, target.frames, current_view, x, width)
                 {
                     view.device_panel.sampler_cursor.selected_slice = None;
                     view.submit_sampler_slice_edit(
@@ -440,51 +602,63 @@ fn render_source(
                 }
             }),
         )
-        .child(hex_widgets::region_active_band(
-            "sampler-source-active-region",
-            region_span,
-            RULER_HEIGHT,
-            theme::color_in(active_theme, theme::PaletteRole::Surface),
-        ))
+        .when_some(visible_region, |wf, span| {
+            wf.child(hex_widgets::region_active_band(
+                "sampler-source-active-region",
+                span,
+                RULER_HEIGHT,
+                theme::color_in(active_theme, theme::PaletteRole::Surface),
+            ))
+        })
         .child(
-            super::super::overview_waveform::render(
+            super::super::overview_waveform::render_zoomed(
                 super::super::overview_waveform::Source::Sampler {
                     table,
                     asset: asset_id,
                 },
                 Rc::clone(&view.timeline_caches.overview_waveform_cache),
                 Some((region_span.start(), region_span.end())),
+                (view_range.start, view_range.end()),
             )
             .absolute()
             .top_0()
             .left_0()
             .right_0()
             .bottom(px(RULER_HEIGHT)),
-        )
-        .child(source_marker(
-            active_theme,
-            "sampler-source-start",
-            region_span.start(),
-            theme::PaletteRole::Primary,
-        ))
-        .child(source_marker(
-            active_theme,
-            "sampler-source-end",
-            region_span.end(),
-            theme::PaletteRole::Primary,
-        ))
-        .child(boundary::handle(
-            true,
-            region_span.start(),
-            edge_handle_bottom,
-            !view.edit_pending(),
-        ))
-        .child(boundary::handle(
-            false,
-            region_span.end(),
-            edge_handle_bottom,
-            !view.edit_pending(),
-        ));
+        );
+    let start_view = view_range.source_to_view(region_span.start());
+    let end_view = view_range.source_to_view(region_span.end());
+    let waveform = waveform
+        .when((0.0..=1.0).contains(&start_view), |wf| {
+            wf.child(source_marker(
+                active_theme,
+                "sampler-source-start",
+                start_view,
+                theme::PaletteRole::Primary,
+            ))
+            .child(boundary::handle(
+                active_theme,
+                true,
+                start_view,
+                edge_handle_bottom,
+                !view.edit_pending(),
+            ))
+        })
+        .when((0.0..=1.0).contains(&end_view), |wf| {
+            wf.child(source_marker(
+                active_theme,
+                "sampler-source-end",
+                end_view,
+                theme::PaletteRole::Primary,
+            ))
+            .child(boundary::handle(
+                active_theme,
+                false,
+                end_view,
+                edge_handle_bottom,
+                !view.edit_pending(),
+            ))
+        });
     let waveform = if let (Some(enabled), Some(loop_start), Some(loop_end), fade_ms) = loop_params
         && loop_start.is_finite()
         && loop_end.is_finite()
@@ -506,6 +680,9 @@ fn render_source(
             fade_ms * rate / 1000.,
             reverse,
         );
+        let loop_start_view = view_range.source_to_view(span.start());
+        let loop_end_view = view_range.source_to_view(span.end());
+        let vis_loop_span = view_range.map_span(span);
         let mut lane = div()
             .absolute()
             .left_0()
@@ -513,21 +690,27 @@ fn render_source(
             .bottom(px(RULER_HEIGHT))
             .h(px(LOOP_LANE))
             .debug_selector(|| "sampler-loop-lane".into())
-            .child(
-                hex_widgets::region_active_band("sampler-loop-band", span, 0., ink).opacity(0.18),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(gpui::relative(span.start() as f32))
-                    .w(gpui::relative(span.width() as f32))
-                    .h(px(2.))
-                    .bg(rgb(ink)),
-            );
+            .when_some(vis_loop_span, |lane, lspan| {
+                lane.child(
+                    hex_widgets::region_active_band("sampler-loop-band", lspan, 0., ink)
+                        .opacity(0.18),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(gpui::relative(lspan.start() as f32))
+                        .w(gpui::relative(lspan.width() as f32))
+                        .h(px(2.))
+                        .bg(rgb(ink)),
+                )
+            });
         for (selector, position) in [
-            ("sampler-loop-in", span.start()),
-            ("sampler-loop-out", span.end()),
+            ("sampler-loop-in", loop_start_view),
+            ("sampler-loop-out", loop_end_view),
         ] {
+            if !(0.0..=1.0).contains(&position) {
+                continue;
+            }
             lane = lane.child(
                 hex_widgets::region_edge_handle(
                     selector,
@@ -547,6 +730,35 @@ fn render_source(
                 ),
             );
         }
+        if enabled == 1.0 {
+            let xfade_frame = if reverse { fade.end } else { fade.start };
+            let xfade_pos = view_range.source_to_view(xfade_frame / frames as f64);
+            if (0.0..=1.0).contains(&xfade_pos) {
+                lane = lane.child(
+                    div()
+                        .debug_selector(|| "sampler-loop-crossfade-handle".into())
+                        .absolute()
+                        .bottom_0()
+                        .h(px(6.))
+                        .left(gpui::relative(xfade_pos as f32))
+                        .ml(px(-hex_widgets::REGION_EDGE_HIT_TOLERANCE_PX))
+                        .w(px(hex_widgets::REGION_EDGE_HIT_TOLERANCE_PX * 2.))
+                        .when(!view.edit_pending(), |el| el.cursor_col_resize())
+                        .child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left(px(hex_widgets::REGION_EDGE_HIT_TOLERANCE_PX - 2.))
+                                .w(px(4.))
+                                .h(px(6.))
+                                .bg(rgb(theme::color_in(
+                                    active_theme,
+                                    theme::PaletteRole::WarmAccent,
+                                ))),
+                        ),
+                );
+            }
+        }
         let label = if enabled == 0. {
             "loop off".to_owned()
         } else {
@@ -556,7 +768,8 @@ fn render_source(
                 (fade.end - fade.start) * 1000. / rate
             )
         };
-        let fade_span = hex_widgets::RegionSpan::from_frames(fade.start, fade.end, frames);
+        let fade_span = hex_widgets::RegionSpan::from_frames(fade.start, fade.end, frames)
+            .and_then(|s| view_range.map_span(s));
         waveform
             .when_some(fade_span.filter(|_| enabled == 1.), |waveform, span| {
                 waveform.child(
@@ -569,18 +782,22 @@ fn render_source(
                     .opacity(0.24),
                 )
             })
-            .child(source_marker(
-                active_theme,
-                "sampler-source-loop-start",
-                span.start(),
-                color,
-            ))
-            .child(source_marker(
-                active_theme,
-                "sampler-source-loop-end",
-                span.end(),
-                color,
-            ))
+            .when((0.0..=1.0).contains(&loop_start_view), |wf| {
+                wf.child(source_marker(
+                    active_theme,
+                    "sampler-source-loop-start",
+                    loop_start_view,
+                    color,
+                ))
+            })
+            .when((0.0..=1.0).contains(&loop_end_view), |wf| {
+                wf.child(source_marker(
+                    active_theme,
+                    "sampler-source-loop-end",
+                    loop_end_view,
+                    color,
+                ))
+            })
             .child(lane)
             .child(
                 div()
@@ -614,7 +831,9 @@ fn render_source(
                 slice_start as f64,
                 slice_end.max(slice_start + 1).min(frames as usize) as f64,
                 frames,
-            ) {
+            )
+            .and_then(|s| view_range.map_span(s))
+            {
                 let band_role = if selected_slice == Some(i) {
                     theme::PaletteRole::WarmAccent
                 } else if i % 2 == 0 {
@@ -639,7 +858,11 @@ fn render_source(
                     .opacity(band_alpha),
                 );
             }
-            let fraction = (slice_start as f64 / frames as f64).clamp(0.0, 1.0);
+            let raw_fraction = (slice_start as f64 / frames as f64).clamp(0.0, 1.0);
+            if raw_fraction < view_range.start || raw_fraction > view_range.end() {
+                continue;
+            }
+            let fraction = view_range.source_to_view(raw_fraction);
             let marker_role = if selected_slice == Some(i) {
                 theme::PaletteRole::WarmAccent
             } else {
@@ -722,18 +945,73 @@ fn render_source(
             boundary::slice_remove_action(view, source, starts.len(), cx),
         )
     });
+    let direct_owner = target.and_then(|t| match t.destination {
+        Destination::Direct(owner, device_id) => Some((owner, device_id)),
+        Destination::Pad(_) => None,
+    });
+    let zero_style = {
+        let mut s = theme::action_style(&*cx);
+        if snap_zero {
+            s.background = theme::color_in(active_theme, theme::PaletteRole::Secondary);
+            s.text = theme::readable_text(s.background, s.text);
+        }
+        s
+    };
+    let audition_style = {
+        let mut s = theme::action_style(&*cx);
+        if auditioning {
+            s.background = theme::color_in(active_theme, theme::PaletteRole::WarmAccent);
+            s.text = theme::readable_text(s.background, s.text);
+        }
+        s
+    };
+    let ruler_btn = |id: &'static str, label: &'static str, style: hex_widgets::ActionStyle| {
+        hex_widgets::action(theme::text(label), style)
+            .id(id)
+            .debug_selector(move || id.into())
+            .px(px(3.0))
+            .h(px(RULER_HEIGHT))
+            .text_size(px(9.0))
+    };
     let waveform = waveform
         .children(overlay)
         .when_some(target, |waveform, source| {
-            waveform.child(playhead::overlay(view, source, cx))
+            waveform.child(playhead::overlay(view, source, view_range, cx))
         })
         .when_some(cursor, |waveform, frame| {
-            waveform.child(source_marker(
-                active_theme,
-                "sampler-source-cursor",
-                frame as f64 / frames as f64,
-                theme::PaletteRole::Text,
-            ))
+            let pos = view_range.source_to_view(frame as f64 / frames as f64);
+            if (0.0..=1.0).contains(&pos) {
+                waveform.child(source_marker(
+                    active_theme,
+                    "sampler-source-cursor",
+                    pos,
+                    theme::PaletteRole::Text,
+                ))
+            } else {
+                waveform
+            }
+        })
+        .when_some(drag_readout, |waveform, readout| {
+            waveform.child(
+                div()
+                    .debug_selector(|| "sampler-drag-readout".into())
+                    .absolute()
+                    .top(px(3.))
+                    .left(gpui::relative(0.5))
+                    .ml(px(-80.))
+                    .px(px(5.))
+                    .text_size(px(10.))
+                    .line_height(px(14.))
+                    .bg(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::WaveBackground,
+                    )))
+                    .text_color(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::WarmAccent,
+                    )))
+                    .child(theme::text(readout)),
+            )
         })
         .child(
             canvas(
@@ -764,7 +1042,7 @@ fn render_source(
                 .h(px(RULER_HEIGHT))
                 .flex()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(4.0))
                 .px(px(3.0))
                 .text_size(px(9.0))
                 .line_height(px(RULER_HEIGHT))
@@ -773,7 +1051,6 @@ fn render_source(
                     theme::PaletteRole::WaveBackground,
                 )))
                 .child(theme::text(duration))
-                .child(theme::text("amp · log time"))
                 .child(
                     div()
                         .flex_1()
@@ -788,6 +1065,125 @@ fn render_source(
                             cursor.map_or(facts, |frame| cursor_label(frame, rate_u32)),
                         )),
                 )
+                .when_some(sample_path, |ruler, path| {
+                    ruler.child(
+                        ruler_btn(
+                            "sampler-audition",
+                            if auditioning { "■" } else { "▶" },
+                            audition_style,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |view, _, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                view.toggle_sampler_audition(path.clone(), cx);
+                                view.focus.focus(window);
+                            }),
+                        ),
+                    )
+                })
+                .when_some(target, |ruler, source| {
+                    let action_style = theme::action_style(&*cx);
+                    ruler
+                        .child(
+                            ruler_btn("sampler-zoom-out", "−", action_style)
+                                .when(!view_range.is_zoomed(), |b| b.opacity(0.4))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |view, _, window, cx| {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                        let cur = view
+                                            .device_panel
+                                            .sampler_cursor
+                                            .view_range_for(Some(source));
+                                        view.device_panel.sampler_cursor.zoom =
+                                            Some((source, cur.zoom_around(0.5, 1.5)));
+                                        view.focus.focus(window);
+                                        cx.notify();
+                                    }),
+                                ),
+                        )
+                        .child(
+                            ruler_btn("sampler-zoom-in", "+", action_style).on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |view, _, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    let cur = view
+                                        .device_panel
+                                        .sampler_cursor
+                                        .view_range_for(Some(source));
+                                    view.device_panel.sampler_cursor.zoom =
+                                        Some((source, cur.zoom_around(0.5, 0.5)));
+                                    view.focus.focus(window);
+                                    cx.notify();
+                                }),
+                            ),
+                        )
+                        .when(view_range.is_zoomed(), |r| {
+                            r.child(
+                                ruler_btn("sampler-pan-left", "<", action_style).on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |view, _, window, cx| {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                        let cur = view
+                                            .device_panel
+                                            .sampler_cursor
+                                            .view_range_for(Some(source));
+                                        view.device_panel.sampler_cursor.zoom =
+                                            Some((source, cur.pan_by(-0.25)));
+                                        view.focus.focus(window);
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                ruler_btn("sampler-pan-right", ">", action_style).on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |view, _, window, cx| {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                        let cur = view
+                                            .device_panel
+                                            .sampler_cursor
+                                            .view_range_for(Some(source));
+                                        view.device_panel.sampler_cursor.zoom =
+                                            Some((source, cur.pan_by(0.25)));
+                                        view.focus.focus(window);
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                            .child(
+                                ruler_btn("sampler-zoom-reset", "1:1", action_style).on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |view, _, window, cx| {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                        view.device_panel.sampler_cursor.zoom = None;
+                                        view.focus.focus(window);
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                        })
+                })
+                .child(
+                    ruler_btn("sampler-zero-snap-toggle", "0x", zero_style).on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|view, _, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            view.device_panel.sampler_cursor.snap_zero =
+                                !view.device_panel.sampler_cursor.snap_zero;
+                            view.focus.focus(window);
+                            cx.notify();
+                        }),
+                    ),
+                )
                 .when_some(slice_actions, |ruler, (add, remove)| {
                     ruler.child(add).child(remove)
                 })
@@ -800,7 +1196,34 @@ fn render_source(
                     view,
                     hex_engine::SamplerParameter::EndFrame,
                     cx,
-                )),
+                ))
+                .when_some(direct_owner, |ruler, (owner, device_id)| {
+                    let action_style = theme::action_style(&*cx);
+                    ruler
+                        .child(
+                            ruler_btn("sampler-file-picker", "load", action_style).on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |view, _, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    view.focus.focus(window);
+                                    view.prompt_sampler_file_picker(owner, device_id, cx);
+                                }),
+                            ),
+                        )
+                        .child(
+                            ruler_btn("sampler-clear-sample", "clr", action_style).on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |view, _, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    view.focus.focus(window);
+                                    view.submit_sampler_clear(owner, device_id);
+                                    cx.notify();
+                                }),
+                            ),
+                        )
+                }),
         );
     shell.child(waveform)
 }

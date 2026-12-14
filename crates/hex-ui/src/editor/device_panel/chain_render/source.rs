@@ -136,11 +136,35 @@ pub(in crate::editor) fn render_source(
             theme::PaletteRole::Surface,
         )))
         .when(sampler_source, |panel| {
-            panel.on_drop(
-                cx.listener(move |view, drag: &drag::BrowserAudioDrag, _, cx| {
-                    view.drop_browser_sample_on_source(drag, source, cx);
-                }),
-            )
+            let sampler_owner = hex_session::service::SamplerParameterOwner::Source(source);
+            let sampler_id = device.id();
+            panel
+                .on_drop(
+                    cx.listener(move |view, drag: &drag::BrowserAudioDrag, _, cx| {
+                        view.drop_browser_sample_on_source(drag, source, cx);
+                    }),
+                )
+                .on_drop(
+                    cx.listener(move |view, paths: &gpui::ExternalPaths, _, cx| {
+                        view.drop_external_paths_on_sampler(
+                            paths.paths(),
+                            sampler_owner,
+                            sampler_id,
+                            cx,
+                        );
+                    }),
+                )
+                .on_drop(cx.listener(move |view, payload: &drag::ClipDrag, _, cx| {
+                    view.drop_arrangement_clip_on_sampler(payload, sampler_owner, sampler_id, cx);
+                }))
+                .on_drop(cx.listener(
+                    move |view,
+                          payload: &crate::editor::console_clip_drag::ConsoleClipDrag,
+                          _,
+                          cx| {
+                        view.drop_session_clip_on_sampler(payload, sampler_owner, sampler_id, cx);
+                    },
+                ))
         })
         .child(
             div()

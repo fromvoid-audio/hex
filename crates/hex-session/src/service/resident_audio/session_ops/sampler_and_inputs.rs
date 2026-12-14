@@ -389,6 +389,53 @@ impl Session {
                     Some(&edit.cancel),
                 )
             }
+            SamplerEdit::LoopRegion(edit) => {
+                let original = self
+                    .project()
+                    .device(edit.device)
+                    .ok_or(SessionError::Invalid("sampler target is unavailable"))?
+                    .state();
+                let state = crate::service::sampler_parameter::patch_sampler_loop_region_state(
+                    original,
+                    edit.loop_start,
+                    edit.loop_end,
+                )?;
+                self.resident_transition(
+                    Transition::Command(Box::new(Command::from(
+                        hex_project::DeviceCommand::ReplaceDeviceState {
+                            device: edit.device,
+                            state,
+                        },
+                    ))),
+                    context,
+                    sink,
+                    admission,
+                    current,
+                    Some(&edit.cancel),
+                )
+            }
+            SamplerEdit::Clear(edit) => {
+                let original = self
+                    .project()
+                    .device(edit.device)
+                    .ok_or(SessionError::Invalid("sampler target is unavailable"))?
+                    .state();
+                let state = crate::service::sampler_parameter::clear_sampler_state(original)
+                    .map_err(|_| SessionError::Invalid("sampler cannot be cleared"))?;
+                self.resident_transition(
+                    Transition::Command(Box::new(Command::from(
+                        hex_project::DeviceCommand::ReplaceDeviceState {
+                            device: edit.device,
+                            state,
+                        },
+                    ))),
+                    context,
+                    sink,
+                    admission,
+                    current,
+                    Some(&edit.cancel),
+                )
+            }
             SamplerEdit::Midi(edit) => self.resident_transition(
                 Transition::MidiCommand(edit.command),
                 context,
