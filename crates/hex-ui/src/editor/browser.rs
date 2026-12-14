@@ -229,6 +229,40 @@ enum BrowserItemKey {
     ProjectSample(u64, u64, hex_project::AssetId),
 }
 
+/// Canonical persistent tag identity for any browser item (file/folder/preset/project
+/// path or non-path native device / VST3 / CLAP plug-in key).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum BrowserTagTarget {
+    Path(PathBuf),
+    Item(String),
+}
+
+pub(super) fn device_tag_key(
+    class: hex_engine::NativeDeviceClass,
+    type_id: hex_engine::DeviceTypeId,
+) -> Option<String> {
+    layout::collection_device_key(class, type_id).map(|key| format!("device:{key}"))
+}
+
+pub(super) fn plugin_tag_key(
+    module: &std::path::Path,
+    class: &hex_plugin_catalog::RowClass,
+) -> String {
+    let module_str = module.to_string_lossy();
+    match class {
+        hex_plugin_catalog::RowClass::Vst3(cid) => {
+            let mut hex = String::with_capacity(32);
+            for byte in cid {
+                use std::fmt::Write as _;
+                let _ = write!(&mut hex, "{byte:02x}");
+            }
+            format!("plugin:vst3:{hex}:{module_str}")
+        }
+        hex_plugin_catalog::RowClass::Clap(id) => format!("plugin:clap:{id}:{module_str}"),
+        hex_plugin_catalog::RowClass::Module => format!("plugin:module:{module_str}"),
+    }
+}
+
 struct ProjectSample {
     asset: hex_project::AssetId,
     name: String,
@@ -317,6 +351,8 @@ pub(super) struct BrowserState {
     // Selection/highlight activity, independent of actual query/navigation focus.
     results_focused: bool,
     selected_index: usize,
+    selected_indices: std::collections::BTreeSet<usize>,
+    selection_anchor: Option<usize>,
     project_sample_selection: Option<BrowserItemKey>,
     replacement: Option<replacement::Target>,
     replacement_file: Option<PathBuf>,
@@ -431,6 +467,8 @@ impl BrowserState {
             results_focus: cx.focus_handle(),
             results_focused: false,
             selected_index: 0,
+            selected_indices: std::collections::BTreeSet::new(),
+            selection_anchor: None,
             project_sample_selection: None,
             replacement: None,
             replacement_file: None,
@@ -500,6 +538,8 @@ impl BrowserState {
     fn reset_results(&mut self) {
         self.scrollbar.invalidate();
         self.selected_index = 0;
+        self.selected_indices.clear();
+        self.selection_anchor = None;
         self.project_sample_selection = None;
         self.random_context_sample = None;
         self.results_focused = false;

@@ -36,6 +36,18 @@ impl EditorView {
                 .mini_tag_input
                 .as_ref()
                 .is_some_and(|(_, input)| input.read(cx).focus_handle().is_focused(window))
+            || self
+                .browser
+                .layout
+                .tag_create_input
+                .as_ref()
+                .is_some_and(|(_, input)| input.read(cx).focus_handle().is_focused(window))
+            || self
+                .browser
+                .layout
+                .tag_rename_input
+                .as_ref()
+                .is_some_and(|(_, input)| input.read(cx).focus_handle().is_focused(window))
     }
 
     pub(in crate::editor) fn browser_key_context(&self, window: &Window, cx: &App) -> &'static str {
@@ -157,6 +169,8 @@ impl EditorView {
                 .results_focused
                 .then_some(self.browser.selected_index)
         };
+        self.browser.selected_indices.clear();
+        self.browser.selection_anchor = None;
         self.browser.selected_index = current.filter(|_| count > 0).map_or(0, |index| {
             let index = if next {
                 index.saturating_add(1)
@@ -352,6 +366,103 @@ impl EditorView {
             self.browser.results_focused = true;
         }
         cx.notify();
+    }
+
+    pub(super) fn browser_row_selected(&self, index: usize) -> bool {
+        self.browser.results_focused
+            && (self.browser.selected_index == index
+                || self.browser.selected_indices.contains(&index))
+    }
+
+    pub(super) fn select_browser_row(&mut self, index: usize, modifiers: gpui::Modifiers) {
+        if modifiers.shift {
+            let anchor = self
+                .browser
+                .selection_anchor
+                .unwrap_or(self.browser.selected_index);
+            self.browser.selection_anchor = Some(anchor);
+            let (lo, hi) = if anchor <= index {
+                (anchor, index)
+            } else {
+                (index, anchor)
+            };
+            self.browser.selected_indices.clear();
+            for row in lo..=hi {
+                self.browser.selected_indices.insert(row);
+            }
+            self.browser.selected_index = index;
+        } else if modifiers.platform {
+            if self.browser.selected_indices.is_empty() && self.browser.results_focused {
+                self.browser
+                    .selected_indices
+                    .insert(self.browser.selected_index);
+            }
+            if !self.browser.selected_indices.remove(&index) {
+                self.browser.selected_indices.insert(index);
+                self.browser.selected_index = index;
+            } else if let Some(&first) = self.browser.selected_indices.iter().next() {
+                self.browser.selected_index = first;
+            } else {
+                self.browser.selected_indices.insert(index);
+                self.browser.selected_index = index;
+            }
+            self.browser.selection_anchor = Some(index);
+        } else {
+            self.browser.selected_indices.clear();
+            self.browser.selected_indices.insert(index);
+            self.browser.selection_anchor = Some(index);
+            self.browser.selected_index = index;
+        }
+        self.browser.results_focused = true;
+    }
+
+    pub(super) fn browser_tag_target_for_item(
+        &self,
+        item: &BrowserItemKey,
+    ) -> Option<BrowserTagTarget> {
+        match item {
+            BrowserItemKey::Entry(path, _) => Some(BrowserTagTarget::Path(path.clone())),
+            BrowserItemKey::ProjectSample(_, _, asset) => self
+                .state
+                .as_ref()
+                .and_then(|state| state.project.asset(*asset))
+                .map(|asset| BrowserTagTarget::Path(asset.path().to_path_buf())),
+            BrowserItemKey::Device(class, type_id) => {
+                device_tag_key(*class, *type_id).map(BrowserTagTarget::Item)
+            }
+            BrowserItemKey::Plugin(module, class) => {
+                Some(BrowserTagTarget::Item(plugin_tag_key(module, class)))
+            }
+        }
+    }
+
+    pub(super) fn browser_selected_tag_targets(&self, cx: &App) -> Vec<BrowserTagTarget> {
+        if !self.browser.results_focused {
+            return Vec::new();
+        }
+        if let Some(sample) = &self.browser.random_context_sample {
+            return vec![BrowserTagTarget::Path(sample.path.clone())];
+        }
+        if self.browser.selected_indices.len() > 1
+            && self.browser.section != BrowserSection::ProjectSamples
+        {
+            let mut out = Vec::with_capacity(self.browser.selected_indices.len());
+            for &idx in &self.browser.selected_indices {
+                if let Some(item) = self.browser_item_at(idx, cx)
+                    && let Some(target) = self.browser_tag_target_for_item(&item)
+                    && !out.contains(&target)
+                {
+                    out.push(target);
+                }
+            }
+            if !out.is_empty() {
+                return out;
+            }
+        }
+        self.browser_selected_item(cx)
+            .and_then(|item| self.browser_tag_target_for_item(&item))
+            .into_iter()
+            .collect()
     }
 
     pub(super) fn browser_selected_item(&self, cx: &App) -> Option<BrowserItemKey> {
@@ -726,9 +837,6 @@ impl EditorView {
         let collection_devices = match self.browser.section {
             BrowserSection::All | BrowserSection::Instruments => None,
             BrowserSection::Collection(index) => {
-                if self.browser.samples.has_active_tags() {
-                    return Vec::new();
-                }
                 let Some(item) = self.browser.layout.collections.get(index) else {
                     return Vec::new();
                 };
@@ -739,7 +847,9 @@ impl EditorView {
             }
             _ => return Vec::new(),
         };
-        let query = self.browser.search.read(cx).text().to_lowercase();
+        let query = self.browser.search.read(cx).text();
+        let tag_groups = self.browser.samples.tag_groups_for_query();
+        let active_tag = self.browser.samples.tag_filter.as_deref();
         self.browser
             .device_catalog
             .as_ref()
@@ -747,11 +857,23 @@ impl EditorView {
             .into_iter()
             .flatten()
             .filter(|(class, entry)| {
-                (query.is_empty() || entry.name.to_lowercase().contains(&query))
-                    && collection_devices.is_none_or(|allowed| {
-                        layout::collection_device_key(*class, entry.type_id)
-                            .is_some_and(|key| allowed.contains(&key))
-                    })
+                let collection_ok = collection_devices.is_none_or(|allowed| {
+                    layout::collection_device_key(*class, entry.type_id)
+                        .is_some_and(|key| allowed.contains(&key))
+                });
+                if !collection_ok {
+                    return false;
+                }
+                let Some(tag_key) = device_tag_key(*class, entry.type_id) else {
+                    return false;
+                };
+                self.browser.samples.catalog.item_matches_query(
+                    &tag_key,
+                    &entry.name,
+                    query,
+                    active_tag,
+                    &tag_groups,
+                )
             })
             .cloned()
             .collect()

@@ -399,30 +399,55 @@ impl EditorView {
         self.browser.plugins.test_roots = Some(roots);
     }
     pub(super) fn browser_visible_plugins(&self, cx: &App) -> Arc<Vec<Row>> {
-        match self.browser.section {
+        let query = self.browser.search.read(cx).text();
+        let tag_groups = self.browser.samples.tag_groups_for_query();
+        let active_tag = self.browser.samples.tag_filter.as_deref();
+        let has_tag_filter = self.browser.samples.has_active_tags() || query.contains("tag:");
+        // When tag filters or tag search are active, query all plugin rows and
+        // let `item_matches_query` match both plugin names and assigned tags.
+        let catalog_query =
+            if has_tag_filter || !self.browser.samples.catalog.tagged_items().is_empty() {
+                ""
+            } else {
+                query
+            };
+        let base = match self.browser.section {
             BrowserSection::Plugins | BrowserSection::All => self.browser.plugins.rows(
-                self.browser.search.read(cx).text(),
+                catalog_query,
                 self.browser.section == BrowserSection::Plugins,
                 None,
             ),
             BrowserSection::Collection(index) => {
-                if self.browser.samples.has_active_tags() {
-                    return Arc::new(Vec::new());
-                }
                 let Some(item) = self.browser.layout.collections.get(index) else {
                     return Arc::new(Vec::new());
                 };
                 if item.plugins.is_empty() {
                     return Arc::new(Vec::new());
                 }
-                self.browser.plugins.rows(
-                    self.browser.search.read(cx).text(),
-                    false,
-                    Some(&item.plugins),
-                )
+                self.browser
+                    .plugins
+                    .rows(catalog_query, false, Some(&item.plugins))
             }
-            _ => Arc::new(Vec::new()),
+            _ => return Arc::new(Vec::new()),
+        };
+        if !has_tag_filter && catalog_query == query {
+            return base;
         }
+        Arc::new(
+            base.iter()
+                .filter(|row| {
+                    let key = plugin_tag_key(&row.module, &row.class);
+                    self.browser.samples.catalog.item_matches_query(
+                        &key,
+                        &row.name,
+                        query,
+                        active_tag,
+                        &tag_groups,
+                    )
+                })
+                .cloned()
+                .collect(),
+        )
     }
 
     pub(super) fn browser_scroll_row(&self, index: usize, cx: &App) -> usize {

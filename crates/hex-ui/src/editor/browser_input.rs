@@ -52,6 +52,22 @@ pub(super) fn tag_input(cx: &mut Context<TextInput>) -> TextInput {
     settings.max_bytes = hex_library::catalog::MAX_TAG_BYTES;
     TextInput::new(cx, settings)
 }
+pub(super) fn taxonomy_tag_input(
+    initial: Option<&str>,
+    placeholder: &'static str,
+    cx: &mut Context<TextInput>,
+) -> TextInput {
+    let mut settings = config(theme::ActiveTheme::get(cx), TextInputKind::Value);
+    settings.id = "browser-taxonomy-tag-text".into();
+    settings.placeholder = theme::text(placeholder);
+    settings.max_bytes = hex_library::catalog::MAX_TAG_BYTES * 2 + 1;
+    let mut input = TextInput::new(cx, settings);
+    if let Some(text) = initial {
+        input.set_text(text, cx);
+        input.select_all_text(cx);
+    }
+    input
+}
 pub(super) fn file_name_input(initial: &str, cx: &mut Context<TextInput>) -> TextInput {
     let mut settings = config(theme::ActiveTheme::get(cx), TextInputKind::Value);
     settings.id = "browser-file-name".into();
