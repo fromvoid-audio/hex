@@ -77,62 +77,10 @@ fn eq_curve_drag_and_burst_reach_the_actual_callback() {
         },
     }));
     assert!(began.gesture_ack.as_ref().is_some_and(|ack| ack.accepted));
-    let mut last = h.render()[63];
-    assert!(last.iter().all(|sample| (*sample - 0.25).abs() < 0.001));
-    for (sequence, frequency, gain) in [(1, 1000.0, 12.0), (2, 400.0, -12.0), (3, 750.0, 0.0)] {
-        h.service
-            .submit(Request::device_gesture(GestureRequest::ChangePair {
-                key,
-                sequence,
-                value: ParameterPairValue {
-                    first: ParameterValue::Float(frequency),
-                    second: ParameterValue::Float(gain),
-                },
-            }))
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut event = None;
-        let mut blocks = 0;
-        loop {
-            h.pump();
-            for frame in h.render() {
-                assert!(
-                    frame
-                        .iter()
-                        .all(|sample| sample.is_finite() && sample.abs() < 4.0)
-                );
-                last = frame;
-            }
-            blocks += 1;
-            if event.is_none() {
-                event = h.service.try_event().ok();
-            }
-            let active = h
-                .audio
-                .as_ref()
-                .unwrap()
-                .status()
-                .unwrap()
-                .applied_revision
-                .load(Acquire);
-            if let (Some(event), Some((revision, metadata))) = (&event, h.submitted)
-                && event.gesture_ack.as_ref().is_some_and(|ack| ack.accepted)
-                && metadata
-                    .device_preview
-                    .is_some_and(|preview| preview.sequence == sequence)
-                && active == revision
-                && revision > applied
-            {
-                applied = revision;
-                break;
-            }
-            assert!(blocks < 450, "source exhausted waiting for EQ preview");
-            assert!(
-                Instant::now() < deadline,
-                "EQ preview did not reach the active graph"
-            );
-            std::thread::yield_now();
-        }
+    let initial = h.render()[63];
+    assert!(initial.iter().all(|sample| (*sample - 0.25).abs() < 0.001));
+    let settled_sample = |h: &ResidentHarness| {
+        let mut last = 0.0;
         for _ in 0..12 {
             for frame in h.render() {
                 assert!(
@@ -140,14 +88,33 @@ fn eq_curve_drag_and_burst_reach_the_actual_callback() {
                         .iter()
                         .all(|sample| sample.is_finite() && sample.abs() < 4.0)
                 );
-                last = frame;
+                last = frame[0];
             }
         }
+        last
+    };
+    for (sequence, frequency, gain) in [(1, 1000.0, 12.0), (2, 400.0, -12.0), (3, 750.0, 0.0)] {
+        let event = h.run(Request::device_gesture(GestureRequest::ChangePair {
+            key,
+            sequence,
+            value: ParameterPairValue {
+                first: ParameterValue::Float(frequency),
+                second: ParameterValue::Float(gain),
+            },
+        }));
+        // A live pair changes the installed graph in place. The acknowledgement
+        // orders the following renders, which verify the actual audible value.
+        let ack = event.gesture_ack.unwrap();
+        assert!(
+            ack.accepted && ack.key == key && ack.sequence == sequence,
+            "{ack:?}"
+        );
+        let last = settled_sample(&h);
         let expected = 0.25 * 10.0_f32.powf(gain / 20.0);
         assert!(
-            (last[0] - expected).abs() < 0.015,
+            (last - expected).abs() < 0.015,
             "EQ preview sequence {sequence}: {} vs {expected}",
-            last[0]
+            last
         );
     }
     // Queue repeated pointer moves before pumping the callback, then verify
@@ -170,72 +137,46 @@ fn eq_curve_drag_and_burst_reach_the_actual_callback() {
             }))
             .unwrap();
     }
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut acknowledged = 0;
-    let mut blocks = 0;
-    loop {
-        h.pump();
-        for frame in h.render() {
-            assert!(
-                frame
-                    .iter()
-                    .all(|sample| sample.is_finite() && sample.abs() < 4.0)
-            );
-            last = frame;
-        }
-        blocks += 1;
-        while let Ok(event) = h.service.try_event() {
-            let ack = event.gesture_ack.expect("gesture acknowledgement");
-            assert!(ack.accepted, "{ack:?}");
-            acknowledged += 1;
-        }
-        let active = h
-            .audio
-            .as_ref()
-            .unwrap()
-            .status()
-            .unwrap()
-            .applied_revision
-            .load(Acquire);
-        if let Some((revision, metadata)) = h.submitted
-            && acknowledged == 8
-            && revision > applied
-            && active == revision
-            && metadata
-                .device_preview
-                .is_some_and(|preview| preview.sequence == 11)
-        {
-            break;
-        }
+    for sequence in 4..=11 {
+        let ack = h.next().gesture_ack.unwrap();
         assert!(
-            blocks < 450,
-            "EQ gesture burst not applied: acknowledged={acknowledged}, active={active}, prior={applied}, submitted={:?}",
-            h.submitted
+            ack.accepted && ack.key == key && ack.sequence == sequence,
+            "{ack:?}"
         );
-        assert!(
-            Instant::now() < deadline,
-            "final EQ burst preview did not reach the active graph"
-        );
-        // A headless callback can outrun the worker by many times the device
-        // rate; give control-side preparation a chance to publish the burst.
-        std::thread::sleep(Duration::from_micros(200));
     }
-    for _ in 0..12 {
-        for frame in h.render() {
-            assert!(
-                frame
-                    .iter()
-                    .all(|sample| sample.is_finite() && sample.abs() < 4.0)
-            );
-            last = frame;
-        }
-    }
+    assert_eq!(h.submitted.unwrap().0, applied);
+    let last = settled_sample(&h);
     let expected = 0.25 * 10.0_f32.powf(6.0 / 20.0);
     assert!(
-        (last[0] - expected).abs() < 0.015,
+        (last - expected).abs() < 0.015,
         "EQ burst final level {} vs {expected}",
-        last[0]
+        last
     );
+    let committed = h.run(Request::device_gesture(GestureRequest::CommitPair {
+        key,
+        sequence: 12,
+        manual_edit: true,
+        value: ParameterPairValue {
+            first: ParameterValue::Float(1200.0),
+            second: ParameterValue::Float(6.0),
+        },
+    }));
+    (applied, _) = h.applied(applied);
+    for (request, target, amplitude) in [
+        (Request::Undo, &inserted, 0.25),
+        (Request::Redo, &committed, expected),
+    ] {
+        let restored = h.run(request);
+        assert_eq!(
+            restored.state.project.device(device),
+            target.state.project.device(device)
+        );
+        let (revision, metadata) = h.applied(applied);
+        applied = revision;
+        assert_eq!(metadata.context.editor_revision, restored.state.revision);
+        let last = settled_sample(&h);
+        assert!((last - amplitude).abs() < 0.015, "{last:?} vs {amplitude}");
+    }
 }
 
 #[test]
@@ -497,20 +438,20 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
                 );
                 // Verify the section fence after live EQ edits, both playing
                 // and paused (the latter matches the supplied failure log).
+                // Import already created a full-bar section over the source.
+                let section_id = redone.state.project.arrangement_sections()[0].id();
                 let mut section = h.run(Request::EditArrangementSection {
                     project_generation: 0,
                     revision: redone.state.revision,
-                    command: Command::from(hex_project::SectionCommand::AddArrangementSection {
-                        name: "copy".into(),
-                        color: hex_project::ElementColor::Cyan,
-                        start: hex_project::BeatTime::ZERO,
-                        end: hex_project::BeatTime::ONE,
-                    }),
+                    command: Command::from(
+                        hex_project::SectionCommand::SetArrangementSectionRange {
+                            section: section_id,
+                            start: hex_project::BeatTime::ZERO,
+                            end: hex_project::BeatTime::ONE,
+                        },
+                    ),
                 });
                 (applied, _) = h.applied(applied);
-                let Some(Created::ArrangementSection(section_id)) = section.created else {
-                    panic!("section");
-                };
                 // The captured report included both a copy after a different
                 // section and a copy after the source itself. Exercise both
                 // through the same applied-EQ and section-fence owner.
