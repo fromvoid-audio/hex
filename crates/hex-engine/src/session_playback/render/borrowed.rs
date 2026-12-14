@@ -6,34 +6,60 @@ impl SessionPlayback {
     // Keyboard and sequencer voices commit separately. Sample them together
     // only after the whole block succeeds, including stopped monitoring.
     fn publish_sample_playheads(&self) {
-        let keyboard = self
+        const EMPTY_HEAD: hex_lattice::SamplePlayhead = hex_lattice::SamplePlayhead {
+            frame: 0,
+            age: 0,
+            pad_note: None,
+        };
+        let mut kb_buf = [EMPTY_HEAD; hex_lattice::PLAYHEAD_SLOTS];
+        let kb_info = self
             .live_input
             .computer_keyboard
             .as_ref()
-            .and_then(|k| k.sample_playhead());
+            .and_then(|k| k.sample_playheads(&mut kb_buf));
         // The current selection bank admits one active keyboard epoch at a time.
-        let current = self
-            .live_input
-            .current_sampler_keyboards
-            .iter()
-            .find_map(|k| k.sample_playhead());
+        let mut cur_buf = [EMPTY_HEAD; hex_lattice::PLAYHEAD_SLOTS];
+        let mut cur_info = None;
+        for k in &self.live_input.current_sampler_keyboards {
+            if let Some(info) = k.sample_playheads(&mut cur_buf) {
+                cur_info = Some(info);
+                break;
+            }
+        }
+        let mut seq_buf = [EMPTY_HEAD; hex_lattice::PLAYHEAD_SLOTS];
         for (index, track) in self.revision.arrangement().tracks().iter().enumerate() {
             if track.instrument_id.is_none() || track.instrument_bypassed {
                 continue;
             }
-            let sequenced = self
-                .mutable_instruments
-                .get(index)
-                .and_then(Option::as_ref)
-                .and_then(|r| r.sample_playhead());
-            let head = [keyboard, current]
-                .into_iter()
-                .flatten()
-                .filter(|(id, _)| Some(*id) == track.canonical_track_id())
-                .map(|(_, head)| head)
-                .chain(sequenced)
-                .min_by_key(|head| head.age);
-            track.instrument_meter.observe_sample_playhead(head);
+            let mut merged = [EMPTY_HEAD; hex_lattice::PLAYHEAD_SLOTS];
+            let mut merged_len = 0_usize;
+            let mut total_voices = 0_u32;
+            if let Some((id, count, voices)) = kb_info
+                && Some(id) == track.canonical_track_id()
+            {
+                total_voices = total_voices.saturating_add(voices);
+                for &head in &kb_buf[..count] {
+                    hex_lattice::insert_playhead_youngest(&mut merged, &mut merged_len, head);
+                }
+            }
+            if let Some((id, count, voices)) = cur_info
+                && Some(id) == track.canonical_track_id()
+            {
+                total_voices = total_voices.saturating_add(voices);
+                for &head in &cur_buf[..count] {
+                    hex_lattice::insert_playhead_youngest(&mut merged, &mut merged_len, head);
+                }
+            }
+            if let Some(runtime) = self.mutable_instruments.get(index).and_then(Option::as_ref) {
+                let (count, voices) = runtime.sample_playheads(&mut seq_buf);
+                total_voices = total_voices.saturating_add(voices);
+                for &head in &seq_buf[..count] {
+                    hex_lattice::insert_playhead_youngest(&mut merged, &mut merged_len, head);
+                }
+            }
+            track
+                .instrument_meter
+                .observe_sample_playheads(&merged[..merged_len], total_voices);
         }
     }
 

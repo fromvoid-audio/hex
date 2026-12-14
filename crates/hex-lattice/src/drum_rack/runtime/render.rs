@@ -18,6 +18,27 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
             .min_by_key(|head| head.age)
     }
 
+    fn sample_playheads(&self, out: &mut [crate::SamplePlayhead]) -> (usize, u32) {
+        let mut total_voices = 0_u32;
+        let mut written = 0_usize;
+        let mut pad_buf = [crate::SamplePlayhead {
+            frame: 0,
+            age: 0,
+            pad_note: None,
+        }; 1];
+        for pad in &self.pads {
+            let (n, voices) = pad.runtime.sample_playheads(&mut pad_buf);
+            total_voices = total_voices.saturating_add(voices);
+            if n == 0 || out.is_empty() {
+                continue;
+            }
+            let mut head = pad_buf[0];
+            head.pad_note = Some(pad.receive_note);
+            crate::insert_playhead_youngest(out, &mut written, head);
+        }
+        (written, total_voices)
+    }
+
     fn supports_active_occurrence_ids(&self) -> bool {
         self.supports_active_occurrence_ids
     }

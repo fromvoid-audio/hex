@@ -86,8 +86,10 @@ impl ControlSamplerSources {
             .iter()
             .filter(|track| track.receives_source_audio())
             .filter(|t| {
-                t.instrument()
-                    .is_some_and(|d| hex_devices::sampler::state::requires_source(d.state()))
+                t.instrument().is_some_and(|d| {
+                    hex_devices::sampler::state::requires_source(d.state())
+                        && !super::device_has_offline_asset(project, d.state())
+                })
             })
             .count();
         if count == 0 {
@@ -102,7 +104,10 @@ impl ControlSamplerSources {
             .iter()
             .filter(|track| track.receives_source_audio())
             .filter_map(|t| t.instrument())
-            .filter(|d| hex_devices::sampler::state::requires_source(d.state()))
+            .filter(|d| {
+                hex_devices::sampler::state::requires_source(d.state())
+                    && !super::device_has_offline_asset(project, d.state())
+            })
         {
             let state = device.state();
             minimum = minimum
@@ -145,10 +150,10 @@ impl ControlSamplerSources {
             .iter()
             .filter(|track| track.receives_source_audio())
         {
-            let Some(device) = track
-                .instrument()
-                .filter(|d| hex_devices::sampler::state::requires_source(d.state()))
-            else {
+            let Some(device) = track.instrument().filter(|d| {
+                hex_devices::sampler::state::requires_source(d.state())
+                    && !super::device_has_offline_asset(project, d.state())
+            }) else {
                 continue;
             };
             let state = device.state();
@@ -235,10 +240,10 @@ impl ControlSamplerSources {
             .iter()
             .filter(|track| track.receives_source_audio())
         {
-            let Some(device) = track
-                .instrument()
-                .filter(|d| hex_devices::sampler::state::requires_source(d.state()))
-            else {
+            let Some(device) = track.instrument().filter(|d| {
+                hex_devices::sampler::state::requires_source(d.state())
+                    && !super::device_has_offline_asset(project, d.state())
+            }) else {
                 continue;
             };
             if !self
@@ -405,12 +410,19 @@ impl InstrumentResourcePreparation for ControlSamplerSources {
     }
 }
 pub(crate) fn prepare_instrument(
+    project: &hex_project::Project,
     registry: &hex_lattice::NativeInstrumentRegistry<'_>,
     device: DeviceId,
     state: &NativeDeviceState,
     context: &hex_lattice::DevicePreparationContext<'_>,
     resources: Option<&dyn InstrumentResourcePreparation>,
 ) -> Result<Box<dyn hex_lattice::PreparedNativeInstrument>, crate::Invalid> {
+    if super::device_has_offline_asset(project, state) {
+        registry
+            .migrate_state(state)
+            .map_err(|_| crate::Invalid("track instrument state is unsupported"))?;
+        return Ok(Box::new(super::OfflineSilentInstrument));
+    }
     match resources {
         Some(resources) => resources.prepare(registry, device, state, context),
         None => registry

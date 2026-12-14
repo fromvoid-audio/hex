@@ -442,22 +442,19 @@ impl Project {
     }
 
     /// Mark assets whose media is missing as offline before the project is
-    /// published. Only ordinary file assets used by Arrangement clips (or unused)
-    /// may be offline: device-original sources and Session-grid audio cells
-    /// still need their media, so they are refused. Paths and clips are kept.
+    /// published. Ordinary file assets (Arrangement clips or unused) and
+    /// device-original sources (e.g. Sampler / Drum Rack) may be offline and
+    /// play silence until relinked in place; Session-grid audio cells still
+    /// need their media, so they are refused. Paths, devices, and clips are kept.
     pub fn with_offline_assets(
         mut self,
         ids: impl IntoIterator<Item = AssetId>,
     ) -> Result<Self, Invalid> {
         let mut missing = BTreeSet::new();
         for id in ids {
-            let asset = self
-                .assets
+            self.assets
                 .get(&id)
                 .ok_or(Invalid("offline media refers to an unknown asset"))?;
-            if asset.original_source().is_some() {
-                return Err(Invalid("device media cannot be offline"));
-            }
             missing.insert(id);
         }
         if !missing.is_empty() {

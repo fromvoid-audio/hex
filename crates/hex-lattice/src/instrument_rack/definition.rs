@@ -1,5 +1,35 @@
 use super::*;
 
+/// Zero-allocation stack view presenting one Instrument Rack branch's expected
+/// child asset slots backed by the host-retained outer `DeviceResources`.
+pub(super) struct BranchDeviceResources<'a> {
+    pub(super) parent: &'a dyn DeviceResources,
+    pub(super) mappings: &'a [(DeviceAssetSlot, DeviceAssetSlot)],
+}
+
+impl DeviceResources for BranchDeviceResources<'_> {
+    fn len(&self) -> usize {
+        self.mappings.len()
+    }
+
+    fn get(&self, index: usize) -> Option<DeviceResourceView<'_>> {
+        let &(outer_slot, child_slot) = self.mappings.get(index)?;
+        let mut view = self.parent.slot(outer_slot)?;
+        view.slot = child_slot;
+        Some(view)
+    }
+
+    fn is_verified_finite(&self, index: usize) -> bool {
+        let Some(&(outer_slot, _)) = self.mappings.get(index) else {
+            return false;
+        };
+        let parent_len = self.parent.len().min(MAX_DEVICE_ASSET_REFERENCES);
+        (0..parent_len)
+            .find(|&i| self.parent.get(i).is_some_and(|v| v.slot == outer_slot))
+            .is_some_and(|i| self.parent.is_verified_finite(i))
+    }
+}
+
 /// Registered native Instrument Rack definition delegating child preparation
 /// directly to an existing `NativeInstrumentRegistry` (no parallel registry).
 pub struct InstrumentRackDefinition<'a> {
@@ -20,6 +50,7 @@ impl<'a> InstrumentRackDefinition<'a> {
         context: &DevicePreparationContext<'_>,
         limits: Option<NativeInstrumentRuntimeLimits>,
     ) -> Result<Box<dyn PreparedNativeInstrument>, DeviceContractError> {
+        context.validate_for(state)?;
         let spec = InstrumentRackSpec::decode_and_migrate_state(state)?;
         self.prepare_spec_at_depth(&spec, context, limits, 1)
     }
@@ -64,28 +95,45 @@ impl<'a> InstrumentRackDefinition<'a> {
         if depth == 0 || depth > INSTRUMENT_RACK_MAX_DEPTH {
             return Err(DeviceContractError::UnsupportedProcessingClass);
         }
+        let bindings = spec.compute_asset_bindings()?;
         let mut prepared_branches: [Option<PreparedBranchFactory>; INSTRUMENT_RACK_BRANCH_COUNT] =
             [None, None];
         let mut branch_latencies = [0_u32; INSTRUMENT_RACK_BRANCH_COUNT];
 
-        for (index, branch) in spec.branches.iter().enumerate() {
+        for (index, (branch, slot_map)) in spec
+            .branches
+            .iter()
+            .zip(bindings.per_branch_maps)
+            .enumerate()
+        {
             let Some(child_state) = &branch.state else {
                 continue;
+            };
+            let branch_resources = BranchDeviceResources {
+                parent: context.resources,
+                mappings: &slot_map,
+            };
+            let branch_context = DevicePreparationContext {
+                sample_rate: context.sample_rate,
+                tuning: context.tuning,
+                resources: &branch_resources,
             };
             let prepared_inst = if child_state.type_id() == INSTRUMENT_RACK_TYPE_ID {
                 if depth >= INSTRUMENT_RACK_MAX_DEPTH {
                     return Err(DeviceContractError::UnsupportedProcessingClass);
                 }
                 let nested_spec = InstrumentRackSpec::decode_and_migrate_state(child_state)?;
-                self.prepare_spec_at_depth(&nested_spec, context, limits, depth + 1)?
+                self.prepare_spec_at_depth(&nested_spec, &branch_context, limits, depth + 1)?
             } else {
                 match limits {
                     Some(host_limits) => self.children.prepare_instrument_with_runtime_limits(
                         child_state,
-                        context,
+                        &branch_context,
                         host_limits,
                     )?,
-                    None => self.children.prepare_instrument(child_state, context)?,
+                    None => self
+                        .children
+                        .prepare_instrument(child_state, &branch_context)?,
                 }
             };
             let factory = prepared_inst
@@ -106,6 +154,7 @@ impl<'a> InstrumentRackDefinition<'a> {
                 bypassed: branch.bypassed,
                 zone: branch.zone,
                 compensation_delay_frames: 0,
+                asset_slot_map: slot_map,
                 factory,
             });
         }
@@ -164,9 +213,15 @@ impl<'a> InstrumentRackDefinition<'a> {
                 .map_err(|_| DeviceContractError::RuntimeBudgetExceeded)?
                 .checked_mul(std::mem::size_of::<StereoFrame>())
                 .ok_or(DeviceContractError::RuntimeBudgetExceeded)?;
+            let map_bytes = branch
+                .asset_slot_map
+                .len()
+                .checked_mul(std::mem::size_of::<(DeviceAssetSlot, DeviceAssetSlot)>())
+                .ok_or(DeviceContractError::RuntimeBudgetExceeded)?;
             twin_bytes = twin_bytes
                 .checked_add(branch.factory.declared_twin_bytes())
                 .and_then(|sum| sum.checked_add(delay_bytes))
+                .and_then(|sum| sum.checked_add(map_bytes))
                 .ok_or(DeviceContractError::RuntimeBudgetExceeded)?;
         }
 
@@ -336,6 +391,14 @@ impl NativeDeviceMetadata for InstrumentRackDefinition<'_> {
 }
 
 impl NativeInstrumentDefinition for InstrumentRackDefinition<'_> {
+    fn supports_asset_resources(&self) -> bool {
+        true
+    }
+
+    fn resource_factory_inline_bound(&self) -> Option<usize> {
+        Some(std::mem::size_of::<PreparedInstrumentRackRuntime>())
+    }
+
     fn prepare_instrument(
         &self,
         state: &NativeDeviceState,
@@ -361,6 +424,7 @@ struct PreparedBranchFactory {
     bypassed: bool,
     zone: InstrumentRackZone,
     compensation_delay_frames: u32,
+    asset_slot_map: Vec<(DeviceAssetSlot, DeviceAssetSlot)>,
     factory: Box<dyn PreparedMutableInstrumentRuntime>,
 }
 
@@ -443,6 +507,10 @@ impl PreparedInstrumentHistoryRetarget for InstrumentRackZoneRetargetProof {
 }
 
 impl PreparedMutableInstrumentRuntime for PreparedInstrumentRackRuntime {
+    fn resource_factory_inline_bytes(&self) -> Option<usize> {
+        Some(std::mem::size_of::<Self>())
+    }
+
     fn supports_active_occurrence_ids(&self) -> bool {
         self.supports_active_occurrence_ids
     }
@@ -493,12 +561,15 @@ impl PreparedMutableInstrumentRuntime for PreparedInstrumentRackRuntime {
                 } else {
                     None
                 };
+                let mut asset_slot_map = Vec::with_capacity(prepared.asset_slot_map.len());
+                asset_slot_map.extend_from_slice(&prepared.asset_slot_map);
                 branch_runtimes[index] = Some(BranchRuntime {
                     branch_id: prepared.branch_id,
                     device_id: prepared.device_id,
                     gain: prepared.gain,
                     zone: prepared.zone,
                     compensation_delay_frames: prepared.compensation_delay_frames,
+                    asset_slot_map,
                     runtime: prepared.factory.create_runtime(),
                     delay,
                     routed_occurrences: [RoutedOccurrence::EMPTY;
@@ -534,5 +605,78 @@ impl PreparedMutableInstrumentRuntime for PreparedInstrumentRackRuntime {
                 sample_rate: self.sample_rate,
             },
         )))
+    }
+}
+
+impl InstrumentRackRuntime {
+    /// Control-side ceiling for the shared branch table, slot maps, and inline
+    /// child factories (including bounded depth-2 nested Instrument Racks).
+    /// PCM is owned and charged separately by the resource provider.
+    pub const FACTORY_BACKING_LIMIT: usize =
+        (INSTRUMENT_RACK_BRANCH_COUNT * INSTRUMENT_RACK_MAX_DEPTH) * 128 * 1024;
+    pub const RETARGET_BYTES: usize = std::mem::size_of::<InstrumentRackZoneRetargetProof>();
+
+    /// Charge the complete shared branch table conservatively to each retained rack.
+    pub fn resource_factory_bytes(
+        factory: &dyn PreparedMutableInstrumentRuntime,
+        bound: usize,
+    ) -> Option<usize> {
+        let rack = factory
+            .as_any()
+            .downcast_ref::<PreparedInstrumentRackRuntime>()?;
+        let inline = std::mem::size_of::<PreparedInstrumentRackRuntime>();
+        if inline != std::mem::size_of_val(factory) || inline > bound {
+            return None;
+        }
+        let backing = Self::backing_bytes(rack, 1)?;
+        (backing <= Self::FACTORY_BACKING_LIMIT).then_some(inline + backing)
+    }
+
+    fn backing_bytes(rack: &PreparedInstrumentRackRuntime, depth: usize) -> Option<usize> {
+        if depth == 0 || depth > INSTRUMENT_RACK_MAX_DEPTH {
+            return None;
+        }
+        let arc_header = 2 * std::mem::size_of::<usize>();
+        let mut bytes = arc_header.checked_add(std::mem::size_of::<
+            [Option<PreparedBranchFactory>; INSTRUMENT_RACK_BRANCH_COUNT],
+        >())?;
+        for branch in rack.branches.iter().flatten() {
+            bytes = bytes.checked_add(
+                branch
+                    .asset_slot_map
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<(DeviceAssetSlot, DeviceAssetSlot)>())?,
+            )?;
+            let child = branch.factory.as_ref();
+            bytes = bytes.checked_add(std::mem::size_of_val(child))?;
+            if let Some(nested) = child
+                .as_any()
+                .downcast_ref::<PreparedInstrumentRackRuntime>()
+            {
+                bytes = bytes.checked_add(Self::backing_bytes(nested, depth + 1)?)?;
+            } else if child.resource_factory_inline_bytes() != Some(std::mem::size_of_val(child)) {
+                return None;
+            }
+        }
+        Some(bytes)
+    }
+
+    /// The rack proof owns only the target rack identity and sample rate.
+    pub fn history_retarget_inline_bytes(
+        factory: &dyn PreparedMutableInstrumentRuntime,
+        proof: &dyn PreparedInstrumentHistoryRetarget,
+    ) -> Option<usize> {
+        let rack = factory
+            .as_any()
+            .downcast_ref::<PreparedInstrumentRackRuntime>()?;
+        let target = proof
+            .as_any()
+            .downcast_ref::<InstrumentRackZoneRetargetProof>()?;
+        (proof.type_id() == std::any::TypeId::of::<InstrumentRackZoneRetargetProof>()
+            && std::mem::size_of_val(proof) == Self::RETARGET_BYTES
+            && proof.declared_fixed_storage_bytes() == Self::RETARGET_BYTES
+            && target.rack_id == rack.rack_id
+            && target.sample_rate == rack.sample_rate)
+            .then_some(Self::RETARGET_BYTES)
     }
 }

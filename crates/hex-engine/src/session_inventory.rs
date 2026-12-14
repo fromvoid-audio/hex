@@ -101,6 +101,12 @@ fn resource_retarget_inline_bytes(
             entry.factory.as_ref(),
             proof,
         )
+        .or_else(|| {
+            hex_lattice::instrument_rack::InstrumentRackRuntime::history_retarget_inline_bytes(
+                entry.factory.as_ref(),
+                proof,
+            )
+        })
     }
     .filter(|bytes| {
         *bytes > 0 && *bytes <= crate::mutable_instrument::MAX_INSTRUMENT_RETARGET_PROOF_BYTES

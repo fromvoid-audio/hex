@@ -23,6 +23,7 @@ pub(super) struct BranchRuntime {
     pub(super) gain: f32,
     pub(super) zone: InstrumentRackZone,
     pub(super) compensation_delay_frames: u32,
+    pub(super) asset_slot_map: Vec<(DeviceAssetSlot, DeviceAssetSlot)>,
     pub(super) runtime: Box<dyn MutableInstrumentRuntime>,
     pub(super) delay: Option<RackCompensationDelay>,
     pub(super) routed_occurrences: [RoutedOccurrence; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES],
@@ -30,7 +31,7 @@ pub(super) struct BranchRuntime {
     pub(super) attenuated_count: usize,
 }
 
-pub(super) struct InstrumentRackRuntime {
+pub struct InstrumentRackRuntime {
     pub(super) rack_id: NonZeroU64,
     pub(super) overlap_policy: InstrumentRackOverlapPolicy,
     pub(super) sample_rate: u32,
@@ -283,6 +284,10 @@ impl InstrumentRackRuntime {
             .delay
             .as_ref()
             .is_none_or(RackCompensationDelay::is_quiet);
+        let branch_resources = BranchDeviceResources {
+            parent: ctx.resources,
+            mappings: &branch.asset_slot_map,
+        };
         if zero_event_quiescent && delay_quiet {
             if *scratch_dirty_len > 0 {
                 branch_scratch[..*scratch_dirty_len].fill([0.0; 2]);
@@ -295,7 +300,7 @@ impl InstrumentRackRuntime {
                     &mut branch_scratch[..chunk_len],
                     ctx.clock,
                     &[],
-                    ctx.resources,
+                    &branch_resources,
                 );
             *scratch_dirty_len = chunk_len;
             Self::prune_finished_routed(branch);
@@ -328,7 +333,7 @@ impl InstrumentRackRuntime {
                         scratch,
                         ctx.clock,
                         &branch_gains_buf[..b_gains_len],
-                        ctx.resources,
+                        &branch_resources,
                     );
             } else {
                 return;
@@ -341,7 +346,7 @@ impl InstrumentRackRuntime {
                     scratch,
                     ctx.clock,
                     &[],
-                    ctx.resources,
+                    &branch_resources,
                 );
         }
         Self::prune_finished_routed(branch);

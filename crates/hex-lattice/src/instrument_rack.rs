@@ -24,25 +24,28 @@ mod spec;
 mod tests;
 
 pub use definition::InstrumentRackDefinition;
-use definition::InstrumentRackZoneRetargetProof;
+use definition::{BranchDeviceResources, InstrumentRackZoneRetargetProof};
 use delay::RackCompensationDelay;
+pub use runtime::InstrumentRackRuntime;
 #[cfg(test)]
 use runtime::shift_event_offset;
-use runtime::{BranchRuntime, InstrumentRackRuntime, RoutedOccurrence};
+use runtime::{BranchRuntime, RoutedOccurrence};
 pub use spec::{
     InstrumentRackBranchSpec, InstrumentRackOverlapPolicy, InstrumentRackSpec, InstrumentRackZone,
 };
 
 use crate::{
-    DevicePreparationContext, InstrumentHistoryRetargetPreparation, MAX_MAIN_PASS_DELAY_FRAMES,
-    MutableInstrumentRuntime, NativeInstrumentClock, NativeInstrumentDefinition,
-    NativeInstrumentEvent, NativeInstrumentOccurrenceGain, NativeInstrumentRegistry,
-    NativeInstrumentRuntimeError, NativeInstrumentRuntimeLimits, OffsetClock, PreparedAnalyticNote,
+    DevicePreparationContext, DeviceResourceView, DeviceResources,
+    InstrumentHistoryRetargetPreparation, MAX_MAIN_PASS_DELAY_FRAMES, MutableInstrumentRuntime,
+    NativeInstrumentClock, NativeInstrumentDefinition, NativeInstrumentEvent,
+    NativeInstrumentOccurrenceGain, NativeInstrumentRegistry, NativeInstrumentRuntimeError,
+    NativeInstrumentRuntimeLimits, OffsetClock, PreparedAnalyticNote,
     PreparedInstrumentHistoryRetarget, PreparedMutableInstrumentRuntime, PreparedNativeInstrument,
-    StereoFrame,
+    SamplePlayhead, StereoFrame,
 };
 use hex_lattice_contract::{
-    DeviceContractError, DeviceTypeId, MAX_NATIVE_DEVICE_STATE_BYTES, NativeDeviceMetadata,
+    DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot, DeviceContractError, DeviceTypeId,
+    MAX_DEVICE_ASSET_REFERENCES, MAX_NATIVE_DEVICE_STATE_BYTES, NativeDeviceMetadata,
     NativeDeviceState, ParameterDescriptor, ParameterId, ParameterKind, ParameterPresentation,
     ParameterValue,
 };
@@ -52,8 +55,13 @@ use std::{any::Any, num::NonZeroU64};
 pub const INSTRUMENT_RACK_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.rack.instrument");
 /// Prior v1 wire format (full-range layer routing) migrated cleanly to v2.
 pub const INSTRUMENT_RACK_STATE_VERSION_V1: u32 = 1;
-/// Current v2 wire format adding per-branch key/velocity zones and overlap policy.
+/// v2 wire format adding per-branch key/velocity zones and overlap policy.
 pub const INSTRUMENT_RACK_STATE_VERSION: u32 = 2;
+/// v3 wire format extending v2 with per-branch child asset references so
+/// asset-backed instruments (such as Sampler) can be hosted inside an
+/// Instrument Rack. Encoded automatically whenever any branch carries asset
+/// references; asset-free racks continue encoding as v2.
+pub const INSTRUMENT_RACK_STATE_VERSION_V3: u32 = 3;
 pub const INSTRUMENT_RACK_RUNTIME_VERSION: u32 = 2;
 pub const INSTRUMENT_RACK_BRANCH_COUNT: usize = 2;
 /// Explicit nesting ceiling: outer Instrument Rack (depth 1) may host nested

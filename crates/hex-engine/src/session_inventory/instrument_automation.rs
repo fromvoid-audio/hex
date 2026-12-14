@@ -467,6 +467,7 @@ pub(super) fn prepare_for_receiver(
     let armed = armed_parameter(device, native_input);
     let external = external_parameters(device, external_inputs);
     if !track.receives_source_audio()
+        || crate::native_device_resources::device_has_offline_asset(project, device.state())
         || device.automation().is_empty()
             && armed.is_none()
             && external.is_empty()

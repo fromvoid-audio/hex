@@ -18,16 +18,19 @@ impl ComputerKeyboardRuntime {
             .ok_or(Invalid("select a track with an enabled instrument"))?;
         let registry = hex_devices::native_instrument_registry()
             .map_err(|_| Invalid("instrument registry is unavailable"))?;
-        let instrument = registry
-            .prepare_instrument(
-                device.state(),
-                &hex_lattice::DevicePreparationContext {
-                    sample_rate: project.sample_rate(),
-                    tuning: &project.tuning().table().map_err(|e| Invalid(e.0))?,
-                    resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
-                },
-            )
-            .map_err(|_| Invalid("computer keyboard instrument preparation failed"))?;
+        let instrument = crate::native_device_resources::prepare_instrument(
+            project,
+            &registry,
+            device.id(),
+            device.state(),
+            &hex_lattice::DevicePreparationContext {
+                sample_rate: project.sample_rate(),
+                tuning: &project.tuning().table().map_err(|e| Invalid(e.0))?,
+                resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            },
+            None,
+        )
+        .map_err(|_| Invalid("computer keyboard instrument preparation failed"))?;
         let mut runtime =
             Self::prepare_instrument(track, input, project.sample_rate(), instrument.as_ref())?;
         runtime.tuning = project.tuning().table().map_err(|e| Invalid(e.0))?;
@@ -367,16 +370,19 @@ impl ComputerKeyboardRuntime {
         let tuning = project.tuning().table().map_err(|e| Invalid(e.0))?;
         let registry = hex_devices::native_instrument_registry()
             .map_err(|_| Invalid("instrument registry is unavailable"))?;
-        let instrument = registry
-            .prepare_instrument(
-                device.state(),
-                &hex_lattice::DevicePreparationContext {
-                    sample_rate: project.sample_rate(),
-                    tuning: &tuning,
-                    resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
-                },
-            )
-            .map_err(|_| Invalid("computer keyboard tuning preparation failed"))?;
+        let instrument = crate::native_device_resources::prepare_instrument(
+            project,
+            &registry,
+            device.id(),
+            device.state(),
+            &hex_lattice::DevicePreparationContext {
+                sample_rate: project.sample_rate(),
+                tuning: &tuning,
+                resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            },
+            None,
+        )
+        .map_err(|_| Invalid("computer keyboard tuning preparation failed"))?;
         let mut result = Self::prepare_instrument_with_continuation(
             track,
             input,

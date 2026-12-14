@@ -167,10 +167,65 @@ impl InstrumentRackSeenIds {
     }
 }
 
+pub(super) struct InstrumentRackAssetBindings {
+    pub(super) outer_refs: Vec<DeviceAssetReference>,
+    pub(super) per_branch_maps:
+        [Vec<(DeviceAssetSlot, DeviceAssetSlot)>; INSTRUMENT_RACK_BRANCH_COUNT],
+}
+
 impl InstrumentRackSpec {
     pub fn validate(&self) -> Result<(), DeviceContractError> {
         let mut seen = InstrumentRackSeenIds::new();
         self.validate_at_depth(1, &mut seen)
+    }
+
+    pub(super) fn has_asset_references(&self) -> bool {
+        self.branches.iter().any(|branch| {
+            branch
+                .state
+                .as_ref()
+                .is_some_and(|state| !state.asset_references().is_empty())
+        })
+    }
+
+    /// Collect deduplicated outer `DeviceAssetReference`s and per-branch
+    /// `(outer_slot, child_slot)` remap tables across both branches.
+    pub(super) fn compute_asset_bindings(
+        &self,
+    ) -> Result<InstrumentRackAssetBindings, DeviceContractError> {
+        let mut outer_refs: Vec<DeviceAssetReference> = Vec::new();
+        let mut per_branch_maps: [Vec<(DeviceAssetSlot, DeviceAssetSlot)>;
+            INSTRUMENT_RACK_BRANCH_COUNT] = [Vec::new(), Vec::new()];
+        for (index, branch) in self.branches.iter().enumerate() {
+            let Some(state) = &branch.state else {
+                continue;
+            };
+            for reference in state.asset_references() {
+                let outer_slot = if let Some(existing) =
+                    outer_refs.iter().find(|r| r.asset == reference.asset)
+                {
+                    existing.slot
+                } else {
+                    let next_index = outer_refs.len() + 1;
+                    if next_index > MAX_DEVICE_ASSET_REFERENCES {
+                        return Err(DeviceContractError::StateTooLarge);
+                    }
+                    let raw = u32::try_from(next_index)
+                        .map_err(|_| DeviceContractError::StateTooLarge)?;
+                    let slot = DeviceAssetSlot::new(raw)?;
+                    outer_refs.push(DeviceAssetReference {
+                        slot,
+                        asset: reference.asset,
+                    });
+                    slot
+                };
+                per_branch_maps[index].push((outer_slot, reference.slot));
+            }
+        }
+        Ok(InstrumentRackAssetBindings {
+            outer_refs,
+            per_branch_maps,
+        })
     }
 
     fn validate_at_depth(
@@ -210,9 +265,6 @@ impl InstrumentRackSpec {
                 if state.state_version() == 0 {
                     return Err(DeviceContractError::InvalidStateVersion);
                 }
-                if !state.asset_references().is_empty() {
-                    return Err(DeviceContractError::AssetResourcesUnavailable);
-                }
                 if state.type_id() == INSTRUMENT_RACK_TYPE_ID {
                     if depth >= INSTRUMENT_RACK_MAX_DEPTH {
                         return Err(DeviceContractError::UnsupportedProcessingClass);
@@ -222,21 +274,30 @@ impl InstrumentRackSpec {
                 }
             }
         }
+        let _ = self.compute_asset_bindings()?;
         Ok(())
     }
 
-    /// Encode this rack spec into a strictly validated v2 `NativeDeviceState`
+    /// Encode this rack spec into a strictly validated `NativeDeviceState`
     /// envelope compatible with `hex-project`'s retained `NativeSource` storage.
+    /// Uses v2 when branches carry no asset references and v3 when any branch
+    /// binds device asset resources.
     pub fn encode_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
         self.validate()?;
-        self.encode_state_version(INSTRUMENT_RACK_STATE_VERSION)
+        let version = if self.has_asset_references() {
+            INSTRUMENT_RACK_STATE_VERSION_V3
+        } else {
+            INSTRUMENT_RACK_STATE_VERSION
+        };
+        self.encode_state_version(version)
     }
 
     /// Encode a default-zone layer rack into the prior v1 wire format for
-    /// migration testing. Refuses non-default zones or overlap policies.
+    /// migration testing. Refuses non-default zones, overlap policies, or asset references.
     pub fn encode_v1_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
         self.validate()?;
         if self.overlap_policy != InstrumentRackOverlapPolicy::Layer
+            || self.has_asset_references()
             || self
                 .branches
                 .iter()
@@ -291,23 +352,39 @@ impl InstrumentRackSpec {
                     bytes.extend_from_slice(&state.output_gain_millidb().to_le_bytes());
                     bytes.extend_from_slice(&payload_len.to_le_bytes());
                     bytes.extend_from_slice(state.payload());
+                    if version >= INSTRUMENT_RACK_STATE_VERSION_V3 {
+                        let refs = state.asset_references();
+                        let ref_count = u16::try_from(refs.len())
+                            .map_err(|_| DeviceContractError::StateTooLarge)?;
+                        bytes.extend_from_slice(&ref_count.to_le_bytes());
+                        for r in refs {
+                            bytes.extend_from_slice(&r.slot.value().to_le_bytes());
+                            bytes.extend_from_slice(&r.asset.value().to_le_bytes());
+                        }
+                    }
                 }
             }
             if bytes.len() > MAX_NATIVE_DEVICE_STATE_BYTES {
                 return Err(DeviceContractError::StateTooLarge);
             }
         }
-        NativeDeviceState::new(INSTRUMENT_RACK_TYPE_ID, version, bytes)
+        let encoded = NativeDeviceState::new(INSTRUMENT_RACK_TYPE_ID, version, bytes)?;
+        if version >= INSTRUMENT_RACK_STATE_VERSION_V3 {
+            let bindings = self.compute_asset_bindings()?;
+            encoded.with_asset_references(bindings.outer_refs)
+        } else {
+            Ok(encoded)
+        }
     }
 
-    /// Strictly decode and validate a current v2 Instrument Rack `NativeDeviceState`.
+    /// Strictly decode and validate a current (v2/v3) Instrument Rack `NativeDeviceState`.
     pub fn decode_state(state: &NativeDeviceState) -> Result<Self, DeviceContractError> {
         let spec = Self::decode_state_raw(state, false)?;
         spec.validate()?;
         Ok(spec)
     }
 
-    /// Decode and migrate a v1 or v2 Instrument Rack `NativeDeviceState` into
+    /// Decode and migrate a v1, v2, or v3 Instrument Rack `NativeDeviceState` into
     /// the current canonical `InstrumentRackSpec`.
     pub fn decode_and_migrate_state(
         state: &NativeDeviceState,
@@ -326,9 +403,13 @@ impl InstrumentRackSpec {
         }
         let version = state.state_version();
         let valid_version = version == INSTRUMENT_RACK_STATE_VERSION
+            || version == INSTRUMENT_RACK_STATE_VERSION_V3
             || (allow_v1 && version == INSTRUMENT_RACK_STATE_VERSION_V1);
         if !valid_version {
             return Err(DeviceContractError::UnsupportedStateVersion);
+        }
+        if version < INSTRUMENT_RACK_STATE_VERSION_V3 && !state.asset_references().is_empty() {
+            return Err(DeviceContractError::MalformedState);
         }
         let payload = state.payload();
         let mut cursor = 0_usize;
@@ -437,9 +518,39 @@ impl InstrumentRackSpec {
                 ))
                 .map_err(|_| DeviceContractError::MalformedState)?;
                 let child_payload = read_bytes(&mut cursor, child_payload_len)?.to_vec();
-                let decoded = NativeDeviceState::new(child_type, child_version, child_payload)?
+                let mut decoded = NativeDeviceState::new(child_type, child_version, child_payload)?
                     .with_input_gain_millidb(input_gain_millidb)?
                     .with_output_gain_millidb(output_gain_millidb)?;
+                if version >= INSTRUMENT_RACK_STATE_VERSION_V3 {
+                    let ref_count = usize::from(u16::from_le_bytes(
+                        read_bytes(&mut cursor, 2)?
+                            .try_into()
+                            .map_err(|_| DeviceContractError::MalformedState)?,
+                    ));
+                    if ref_count > MAX_DEVICE_ASSET_REFERENCES {
+                        return Err(DeviceContractError::MalformedState);
+                    }
+                    if ref_count > 0 {
+                        let mut refs = Vec::with_capacity(ref_count);
+                        for _ in 0..ref_count {
+                            let slot_raw = u32::from_le_bytes(
+                                read_bytes(&mut cursor, 4)?
+                                    .try_into()
+                                    .map_err(|_| DeviceContractError::MalformedState)?,
+                            );
+                            let asset_raw = u64::from_le_bytes(
+                                read_bytes(&mut cursor, 8)?
+                                    .try_into()
+                                    .map_err(|_| DeviceContractError::MalformedState)?,
+                            );
+                            refs.push(DeviceAssetReference {
+                                slot: DeviceAssetSlot::new(slot_raw)?,
+                                asset: DeviceAssetKey::new(asset_raw)?,
+                            });
+                        }
+                        decoded = decoded.with_asset_references(refs)?;
+                    }
+                }
                 Some(decoded)
             } else {
                 None
@@ -460,10 +571,17 @@ impl InstrumentRackSpec {
             branches
                 .try_into()
                 .map_err(|_| DeviceContractError::MalformedState)?;
-        Ok(Self {
+        let spec = Self {
             rack_id,
             overlap_policy,
             branches: [branch_a, branch_b],
-        })
+        };
+        if version >= INSTRUMENT_RACK_STATE_VERSION_V3 {
+            let expected = spec.compute_asset_bindings()?;
+            if state.asset_references() != expected.outer_refs.as_slice() {
+                return Err(DeviceContractError::MalformedState);
+            }
+        }
+        Ok(spec)
     }
 }

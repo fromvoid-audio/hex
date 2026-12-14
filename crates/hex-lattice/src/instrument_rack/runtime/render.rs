@@ -3,6 +3,33 @@
 use super::*;
 
 impl MutableInstrumentRuntime for InstrumentRackRuntime {
+    fn sample_playhead(&self) -> Option<SamplePlayhead> {
+        self.branches
+            .iter()
+            .flatten()
+            .filter_map(|branch| branch.runtime.sample_playhead())
+            .min_by_key(|head| head.age)
+    }
+
+    fn sample_playheads(&self, out: &mut [SamplePlayhead]) -> (usize, u32) {
+        let mut total_voices = 0_u32;
+        let mut written = 0_usize;
+        let mut branch_buf = [SamplePlayhead {
+            frame: 0,
+            age: 0,
+            pad_note: None,
+        }; crate::PLAYHEAD_SLOTS];
+        let cap = out.len().min(branch_buf.len());
+        for branch in self.branches.iter().flatten() {
+            let (n, voices) = branch.runtime.sample_playheads(&mut branch_buf[..cap]);
+            total_voices = total_voices.saturating_add(voices);
+            for &head in &branch_buf[..n] {
+                crate::insert_playhead_youngest(out, &mut written, head);
+            }
+        }
+        (written, total_voices)
+    }
+
     fn supports_active_occurrence_ids(&self) -> bool {
         self.supports_active_occurrence_ids
     }
@@ -83,9 +110,13 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
         }
         if events.is_empty() {
             for branch in self.branches.iter().flatten() {
+                let branch_resources = BranchDeviceResources {
+                    parent: resources,
+                    mappings: &branch.asset_slot_map,
+                };
                 branch
                     .runtime
-                    .preflight_events(&[], frame_count, resources)?;
+                    .preflight_events(&[], frame_count, &branch_resources)?;
             }
             return Ok(());
         }
@@ -106,10 +137,14 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
                         events,
                         branch_events,
                     )?;
+                    let branch_resources = BranchDeviceResources {
+                        parent: resources,
+                        mappings: &branch.asset_slot_map,
+                    };
                     branch.runtime.preflight_events(
                         &branch_events[..len],
                         frame_count,
-                        resources,
+                        &branch_resources,
                     )?;
                 }
             }
@@ -136,7 +171,13 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
         resources: &dyn crate::DeviceResources,
     ) -> Result<(), NativeInstrumentRuntimeError> {
         for branch in self.branches.iter().flatten() {
-            branch.runtime.preflight_clock(clock, frames, resources)?;
+            let branch_resources = BranchDeviceResources {
+                parent: resources,
+                mappings: &branch.asset_slot_map,
+            };
+            branch
+                .runtime
+                .preflight_clock(clock, frames, &branch_resources)?;
         }
         Ok(())
     }
@@ -340,6 +381,7 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
                         && a.gain.to_bits() == b.gain.to_bits()
                         && a.zone == b.zone
                         && a.compensation_delay_frames == b.compensation_delay_frames
+                        && a.asset_slot_map == b.asset_slot_map
                         && a.runtime.can_copy_history_from(b.runtime.as_ref())
                 }
                 _ => false,
@@ -421,6 +463,7 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
                         && a.device_id == b.device_id
                         && a.gain.to_bits() == b.gain.to_bits()
                         && a.compensation_delay_frames == b.compensation_delay_frames
+                        && a.asset_slot_map == b.asset_slot_map
                         && child_compatible
                 }
                 _ => false,
@@ -465,6 +508,12 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
         let mut total = std::mem::size_of::<Self>();
         for branch in self.branches.iter().flatten() {
             total = total.saturating_add(branch.runtime.fixed_storage_bytes());
+            total = total.saturating_add(
+                branch
+                    .asset_slot_map
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<(DeviceAssetSlot, DeviceAssetSlot)>()),
+            );
             if let Some(delay) = &branch.delay {
                 total = total.saturating_add(delay.storage_bytes());
             }
