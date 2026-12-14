@@ -209,6 +209,7 @@ impl EditorView {
                                         == take.target.recording_epoch.checked_sub(1)
                                 }
                                 hex_engine::MixerRecordingControl::Balance
+                                | hex_engine::MixerRecordingControl::Mute
                                 | hex_engine::MixerRecordingControl::Send(_) => true,
                             })
                 })
@@ -317,11 +318,13 @@ impl EditorView {
                 (Proposal::Gain { spans, lane }, request)
             }
             hex_engine::MixerRecordingControl::Balance
+            | hex_engine::MixerRecordingControl::Mute
             | hex_engine::MixerRecordingControl::Send(_) => {
                 let mixer_target = match take.target.control {
                     hex_engine::MixerRecordingControl::Balance => {
                         hex_project::MixerLaneTarget::Balance
                     }
+                    hex_engine::MixerRecordingControl::Mute => hex_project::MixerLaneTarget::Mute,
                     hex_engine::MixerRecordingControl::Send(raw) => {
                         let Some(return_id) = state
                             .project

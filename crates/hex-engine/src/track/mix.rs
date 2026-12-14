@@ -375,16 +375,24 @@ impl<'a> MixInspection<'a> {
             .ok_or(Invalid("mixer track is missing"))?;
         let gates = self.solo.gates(self.project, index, track)?;
         let tempo = self.project.tempo_map();
-        let automated_mute =
+        let reads_auto = track.automation_mode().reads_automation();
+        let automated_mute = if reads_auto {
             crate::mixer_envelope::PreparedMixerLane::prepare(track.mute_lane(), tempo)?
-                .map(|e| e.value_at(frame) >= 0.5);
-        let automated_gain = crate::gain_envelope::PreparedGainEnvelope::prepare(
-            track.gain_lane(),
-            tempo,
-            PreparedTrackMix::new(1.0, 0.0, false)?,
-            track.gain(),
-        )?
-        .map(|e| e.value_at(frame));
+                .map(|e| e.value_at(frame) >= 0.5)
+        } else {
+            None
+        };
+        let automated_gain = if reads_auto {
+            crate::gain_envelope::PreparedGainEnvelope::prepare(
+                track.gain_lane(),
+                tempo,
+                PreparedTrackMix::new(1.0, 0.0, false)?,
+                track.gain(),
+            )?
+            .map(|e| e.value_at(frame))
+        } else {
+            None
+        };
         Ok(TrackMixFacts {
             explicit_mute: gates.explicit_mute,
             excluded_by_solo: gates.excluded_by_solo,

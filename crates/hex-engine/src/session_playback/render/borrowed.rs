@@ -117,6 +117,13 @@ impl SessionPlayback {
                     self.revision.arrangement().main_latency_frames(),
                 )
             });
+        self.native_input
+            .live_native_input
+            .prepare_multi_processing(
+                self.clocks.playing,
+                self.clocks.performance_frame,
+                self.revision.arrangement().main_latency_frames(),
+            );
         self.native_input.live_native_input.live_preview_processing = self
             .native_input
             .live_native_input
@@ -465,6 +472,9 @@ impl SessionPlayback {
                 .processing
                 .as_ref()
                 .and_then(|input| input.applied);
+            self.native_input
+                .live_native_input
+                .finalize_multi_processing();
             self.seal_midi_capture_render();
         }
         result

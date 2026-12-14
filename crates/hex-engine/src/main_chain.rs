@@ -9,7 +9,7 @@ pub(crate) fn process_with_native_input_and_external(
     frames: &mut [Frame],
     offset: usize,
     clock: Option<&dyn NativeInstrumentClock>,
-    input: Option<&mut crate::native_parameter_input::Processing>,
+    input: Option<crate::native_parameter_input::ProcessingRef<'_>>,
     external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
     observer: &mut Option<&mut NodeSignalObserver<'_>>,
 ) -> Result<(), crate::Invalid> {

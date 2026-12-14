@@ -254,11 +254,12 @@ impl PreparedSessionInventory {
                     .map_err(|_| {
                         crate::Invalid("track midi processor state is unsupported or malformed")
                     })?;
-                let bypass_automation = if track.processing_bypassed() {
-                    None
-                } else {
-                    crate::device_automation::prepare_host_bypass_only(midi_device)?
-                };
+                let bypass_automation =
+                    if track.processing_bypassed() || !track.automation_mode().reads_automation() {
+                        None
+                    } else {
+                        crate::device_automation::prepare_host_bypass_only(midi_device)?
+                    };
                 Some(PreparedTrackMidiProcessor {
                     identity,
                     bypassed: midi_device.bypassed() || track.processing_bypassed(),
@@ -296,15 +297,19 @@ impl PreparedSessionInventory {
                     .then(|| prepared.mutable_runtime.take())
                     .flatten()
             });
-            let automation = instrument_automation::prepare_for_receiver(
-                project,
-                track,
-                mutable_runtime.as_deref(),
-                instrument_registry,
-                native_input,
-                external_inputs,
-                &mut instrument_automation_storage_bytes,
-            )?;
+            let automation = if track.automation_mode().reads_automation() {
+                instrument_automation::prepare_for_receiver(
+                    project,
+                    track,
+                    mutable_runtime.as_deref(),
+                    instrument_registry,
+                    native_input,
+                    external_inputs,
+                    &mut instrument_automation_storage_bytes,
+                )?
+            } else {
+                None
+            };
             if let Some(target) = native_input
                 && let Some(program) = automation.as_ref()
                 && program.device == target.device()

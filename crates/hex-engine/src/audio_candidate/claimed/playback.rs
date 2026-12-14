@@ -620,6 +620,17 @@ impl ClaimedAudioCandidateRuntime {
             .ok_or(crate::Invalid("candidate runtime is not current"))?
             .set_mixer_recording_override(track, control, value)
     }
+    pub fn set_mixer_recording_override_with_release(
+        &mut self,
+        track: u64,
+        control: crate::MixerRecordingControl,
+        value: f32,
+        release: crate::LiveOverrideRelease,
+    ) -> Result<(), crate::Invalid> {
+        self.current_playback_mut()
+            .ok_or(crate::Invalid("candidate runtime is not current"))?
+            .set_mixer_recording_override_with_release(track, control, value, release)
+    }
     pub fn clear_mixer_recording_override(&mut self) -> bool {
         let Some(playback) = self.current_playback_mut() else {
             return false;
@@ -632,6 +643,89 @@ impl ClaimedAudioCandidateRuntime {
             return false;
         };
         playback.release_mixer_recording_override();
+        true
+    }
+    pub fn release_mixer_recording_override_target(
+        &mut self,
+        track: u64,
+        control: crate::MixerRecordingControl,
+    ) -> bool {
+        let Some(playback) = self.current_playback_mut() else {
+            return false;
+        };
+        playback.release_mixer_recording_override_target(track, control);
+        true
+    }
+    pub fn flush_mixer_recording_override_target(
+        &mut self,
+        track: u64,
+        control: crate::MixerRecordingControl,
+    ) -> bool {
+        let Some(playback) = self.current_playback_mut() else {
+            return false;
+        };
+        playback.flush_mixer_recording_override_target(track, control);
+        true
+    }
+    pub fn flush_mixer_recording_overrides_for_track(&mut self, track: u64) -> bool {
+        let Some(playback) = self.current_playback_mut() else {
+            return false;
+        };
+        playback.flush_mixer_recording_overrides_for_track(track);
+        true
+    }
+    pub fn flush_all_mixer_recording_overrides(&mut self) -> bool {
+        let Some(playback) = self.current_playback_mut() else {
+            return false;
+        };
+        playback.flush_all_mixer_recording_overrides();
+        true
+    }
+    pub fn set_native_parameter_override(
+        &mut self,
+        target: crate::NativeParameterInputTarget,
+        operation: hex_lattice::NativeTransientOperation,
+        release: crate::LiveOverrideRelease,
+    ) -> Result<(), crate::Invalid> {
+        self.current_playback_mut()
+            .ok_or(crate::Invalid("candidate runtime is not current"))?
+            .set_native_parameter_override(target, operation, release)
+    }
+    pub fn release_native_parameter_override(
+        &mut self,
+        target: crate::NativeParameterInputTarget,
+    ) -> bool {
+        let Some(playback) = self.current_playback_mut() else {
+            return false;
+        };
+        playback.release_native_parameter_override(target);
+        true
+    }
+    pub fn flush_native_parameter_override(
+        &mut self,
+        target: crate::NativeParameterInputTarget,
+    ) -> bool {
+        let Some(playback) = self.current_playback_mut() else {
+            return false;
+        };
+        playback.flush_native_parameter_override(target);
+        true
+    }
+    pub fn flush_native_parameter_overrides_for_owner(
+        &mut self,
+        owner: hex_lattice::ProcessorChainOwner,
+    ) -> bool {
+        let Some(playback) = self.current_playback_mut() else {
+            return false;
+        };
+        playback.flush_native_parameter_overrides_for_owner(owner);
+        true
+    }
+    pub fn flush_all_native_parameter_overrides(&mut self) -> bool {
+        let Some(playback) = self.current_playback_mut() else {
+            return false;
+        };
+        playback.flush_all_native_parameter_overrides();
         true
     }
     pub fn select_processor_audition(

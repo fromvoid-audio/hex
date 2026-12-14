@@ -562,10 +562,15 @@ impl SignalRuntime {
         index: usize,
         gain_override: Option<f32>,
         balance_override: Option<f32>,
+        mute_override: Option<bool>,
     ) -> Option<(crate::PreparedTrackMix, crate::PreparedTrackMix)> {
         let stamp = self.fader_content_stamp(index)?;
-        let audible =
-            track.mix_with_live_override(stamp.arrangement_frame, gain_override, balance_override);
+        let audible = track.mix_with_live_override(
+            stamp.arrangement_frame,
+            gain_override,
+            balance_override,
+            mute_override,
+        );
         Some(self.finish_fader_mix_split(track, index, stamp, audible))
     }
     fn finish_fader_mix_split(

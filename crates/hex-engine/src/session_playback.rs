@@ -667,7 +667,9 @@ fn append_release(
 }
 
 mod gain_recording;
-pub use gain_recording::MixerRecordingControl;
+pub use gain_recording::{
+    LiveOverrideRelease, MAX_CONCURRENT_MIXER_OVERRIDES, MixerRecordingControl,
+};
 mod native_parameter_input;
 mod quantized_jump;
 use quantized_jump::{ArrangementJumpCrossfade, SourceFrameBits};

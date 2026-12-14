@@ -194,6 +194,45 @@ impl Playback {
             .ok_or(Invalid("native parameter input requires session playback"))?
             .set_native_parameter_input_for_target(target, operation)
     }
+    pub fn set_native_parameter_override(
+        &mut self,
+        target: crate::NativeParameterInputTarget,
+        operation: hex_lattice::NativeTransientOperation,
+        release: crate::LiveOverrideRelease,
+    ) -> Result<(), Invalid> {
+        self.runtime
+            .session_mut()
+            .ok_or(Invalid("native parameter input requires session playback"))?
+            .set_native_parameter_override(target, operation, release)
+    }
+    pub fn release_native_parameter_override(&mut self, target: crate::NativeParameterInputTarget) {
+        if let Some(runtime) = self.runtime.session_mut() {
+            runtime.release_native_parameter_override(target);
+        }
+    }
+    pub fn flush_native_parameter_override(&mut self, target: crate::NativeParameterInputTarget) {
+        if let Some(runtime) = self.runtime.session_mut() {
+            runtime.flush_native_parameter_override(target);
+        }
+    }
+    pub fn flush_native_parameter_overrides_for_owner(
+        &mut self,
+        owner: hex_lattice::ProcessorChainOwner,
+    ) {
+        if let Some(runtime) = self.runtime.session_mut() {
+            runtime.flush_native_parameter_overrides_for_owner(owner);
+        }
+    }
+    pub fn flush_all_native_parameter_overrides(&mut self) {
+        if let Some(runtime) = self.runtime.session_mut() {
+            runtime.flush_all_native_parameter_overrides();
+        }
+    }
+    pub fn active_native_override_count(&self) -> usize {
+        self.runtime
+            .session()
+            .map_or(0, crate::SessionPlayback::active_native_override_count)
+    }
     pub fn invalidate_native_parameter_input(&mut self) {
         if let Some(runtime) = self.runtime.session_mut() {
             runtime.invalidate_native_parameter_input();
@@ -294,6 +333,18 @@ impl Playback {
             .ok_or(Invalid("mixer recording requires session playback"))?
             .set_mixer_recording_override(track, control, value)
     }
+    pub fn set_mixer_recording_override_with_release(
+        &mut self,
+        track: u64,
+        control: crate::MixerRecordingControl,
+        value: f32,
+        release: crate::LiveOverrideRelease,
+    ) -> Result<(), Invalid> {
+        self.runtime
+            .session_mut()
+            .ok_or(Invalid("mixer recording requires session playback"))?
+            .set_mixer_recording_override_with_release(track, control, value, release)
+    }
     pub fn clear_mixer_recording_override(&mut self) {
         if let Some(runtime) = self.runtime.session_mut() {
             runtime.clear_mixer_recording_override();
@@ -303,6 +354,39 @@ impl Playback {
         if let Some(runtime) = self.runtime.session_mut() {
             runtime.release_mixer_recording_override();
         }
+    }
+    pub fn release_mixer_recording_override_target(
+        &mut self,
+        track: u64,
+        control: crate::MixerRecordingControl,
+    ) {
+        if let Some(runtime) = self.runtime.session_mut() {
+            runtime.release_mixer_recording_override_target(track, control);
+        }
+    }
+    pub fn flush_mixer_recording_override_target(
+        &mut self,
+        track: u64,
+        control: crate::MixerRecordingControl,
+    ) {
+        if let Some(runtime) = self.runtime.session_mut() {
+            runtime.flush_mixer_recording_override_target(track, control);
+        }
+    }
+    pub fn flush_mixer_recording_overrides_for_track(&mut self, track: u64) {
+        if let Some(runtime) = self.runtime.session_mut() {
+            runtime.flush_mixer_recording_overrides_for_track(track);
+        }
+    }
+    pub fn flush_all_mixer_recording_overrides(&mut self) {
+        if let Some(runtime) = self.runtime.session_mut() {
+            runtime.flush_all_mixer_recording_overrides();
+        }
+    }
+    pub fn active_mixer_override_count(&self) -> usize {
+        self.runtime
+            .session()
+            .map_or(0, crate::SessionPlayback::active_mixer_override_count)
     }
 
     /// Set or smoothly release one transient post-node processor audition on

@@ -332,14 +332,14 @@ pub fn build_live_parameter_preview_batch(
     Ok(Some(batch))
 }
 /// Collect all automatable native device parameter targets owned by `tracks`
-/// (track effects, receiving native instruments, and post-instrument source
-/// effects) so armed tracks can capture callback-timed live automation without
-/// per-parameter graph re-arming. Capped at `MAX_EXTERNAL_PARAMETER_TARGETS`.
+/// or by any Track, Return, or Main whose console automation mode is writing
+/// (`Touch`, `Latch`, or `Write`) so live callback-timed automation capture
+/// works without per-parameter graph re-arming. Capped at `MAX_EXTERNAL_PARAMETER_TARGETS`.
 pub fn armed_track_native_parameter_targets(
     project: &hex_project::Project,
     tracks: &[hex_project::TrackId],
 ) -> Result<Vec<NativeParameterInputTarget>, Invalid> {
-    if tracks.is_empty() {
+    if tracks.is_empty() && !project.has_writing_automation_modes() {
         return Ok(Vec::new());
     }
     let effect_registry =
@@ -410,10 +410,11 @@ pub fn armed_track_native_parameter_targets(
         }
         Ok(())
     };
-    for &track_id in tracks {
-        let Some(track) = project.track(track_id) else {
+    for track in project.tracks() {
+        let track_id = track.id();
+        if !tracks.contains(&track_id) && !track.automation_mode().is_writing() {
             continue;
-        };
+        }
         if let Some(source_id) = track.source_id()
             && let Some(source) = project.native_source(source_id)
             && source.receiver() == Some(track_id)
@@ -424,6 +425,19 @@ pub fn armed_track_native_parameter_targets(
             }
         }
         for device in track.devices() {
+            push_device_params(device, false)?;
+        }
+    }
+    for bus in project.return_tracks() {
+        if !bus.automation_mode().is_writing() {
+            continue;
+        }
+        for device in bus.devices() {
+            push_device_params(device, false)?;
+        }
+    }
+    if project.main_automation_mode().is_writing() {
+        for device in project.main_devices() {
             push_device_params(device, false)?;
         }
     }
@@ -568,6 +582,35 @@ fn source_effect_target_supported(
         && crate::source_effect_stage::metadata::validate_authored(device.state(), registry).is_ok()
         && target_supported(registry, device.state(), target)
 }
+/// True when `owner`'s console automation mode evaluates authored envelopes
+/// during playback (`!= AutomationMode::Off`). Source chains inherit the
+/// automation mode of their bound audio receiver track.
+pub(crate) fn owner_reads_automation(
+    project: &hex_project::Project,
+    owner: hex_lattice::ProcessorChainOwner,
+) -> bool {
+    match owner {
+        hex_lattice::ProcessorChainOwner::Main => project.main_automation_mode().reads_automation(),
+        hex_lattice::ProcessorChainOwner::Return(id) => project
+            .return_tracks()
+            .iter()
+            .find(|bus| bus.id().value() == id)
+            .is_none_or(|bus| bus.automation_mode().reads_automation()),
+        hex_lattice::ProcessorChainOwner::Track(id) => project
+            .tracks()
+            .iter()
+            .find(|track| track.id().value() == id)
+            .is_none_or(|track| track.automation_mode().reads_automation()),
+        hex_lattice::ProcessorChainOwner::Source(id) => project
+            .native_sources()
+            .iter()
+            .find(|source| source.id().value() == id)
+            .and_then(|source| source.receiver())
+            .and_then(|track_id| project.track(track_id))
+            .is_none_or(|track| track.automation_mode().reads_automation()),
+    }
+}
+
 /// Canonical track-local, Return and Main effects, excluding retained sources.
 pub(crate) fn effect_devices(
     project: &hex_project::Project,

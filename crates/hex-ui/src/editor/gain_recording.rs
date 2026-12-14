@@ -303,7 +303,9 @@ impl EditorView {
                 .recording_epoch()
                 .checked_add(1)
                 .ok_or("gain recording epoch exhausted")?,
-            MixerRecordingControl::Balance | MixerRecordingControl::Send(_) => 1,
+            MixerRecordingControl::Balance
+            | MixerRecordingControl::Mute
+            | MixerRecordingControl::Send(_) => 1,
         };
         let serial = self
             .recording

@@ -57,9 +57,7 @@ fn needs_pre_fader(
         .sends()
         .iter()
         .any(|send| return_buses[send.return_index].pre_fader)
-        || mixer
-            .extra_return_send_index(id, return_buses, track)
-            .is_some_and(|target| return_buses[target].pre_fader)
+        || mixer.has_pre_fader_extra_return_send(id, return_buses, track)
 }
 
 fn apply_compensated_track_fader(
@@ -164,7 +162,12 @@ fn apply_compensated_track_fader(
         let mut mix = if let Some(gain) = live_gain_sample {
             track.recording_mix(gain)
         } else if live_mixer.has_mix_override() {
-            track.mix_with_live_override(arrangement_frame, live_mixer.gain, live_mixer.balance)
+            track.mix_with_live_override(
+                arrangement_frame,
+                live_mixer.gain,
+                live_mixer.balance,
+                live_mixer.muted,
+            )
         } else {
             track.mix_at(arrangement_frame)
         };
@@ -558,14 +561,14 @@ impl SessionPlayback {
 
         let audio_feed_count = compensation.graph.tracks[index].audio_feeds.len();
         let send_count = compensation.graph.tracks[index].sends.len();
-        let extra_return_target =
+        let has_extra_return_sends =
             self.scratch
                 .mixer_recording
-                .extra_return_send_index(route.id, return_buses, track);
+                .has_extra_return_sends(route.id, return_buses, track);
         let split_audible = !matches!(audible_mode, TrackAudibleMode::SameAsKey);
         let use_generator_for_key_sends = if !split_audible
             && let Some(tails) = ctx.detached_sends
-            && (audio_feed_count != 0 || send_count != 0 || extra_return_target.is_some())
+            && (audio_feed_count != 0 || send_count != 0 || has_extra_return_sends)
         {
             generator.copy_from_slice(&self.scratch.resident_sources[index][..count]);
             add_main_track(generator, &tails[index * count..(index + 1) * count]);
@@ -633,9 +636,7 @@ impl SessionPlayback {
         if let Some(tails) = ctx.detached_pre {
             add_main_track(pre, &tails[index * count..(index + 1) * count]);
         }
-        let send_audio: &[Frame] = if split_audible
-            && (send_count != 0 || extra_return_target.is_some())
-        {
+        let send_audio: &[Frame] = if split_audible && (send_count != 0 || has_extra_return_sends) {
             audible_mode.write_audible(&self.scratch.resident_sources[index][..count], generator);
             if let Some(tails) = ctx.detached_sends {
                 add_main_track(generator, &tails[index * count..(index + 1) * count]);
@@ -663,23 +664,27 @@ impl SessionPlayback {
                 mixer_recording: &mut self.scratch.mixer_recording,
             },
         )?;
-        if let Some(target) = extra_return_target {
-            let send_audio = if return_buses[target].pre_fader {
-                &*pre
-            } else {
-                send_audio
-            };
-            if target < 64 && (*return_written_mask & (1_u64 << target)) == 0 {
-                self.scratch.returns[target][..count].fill([0.0; 2]);
-                *return_written_mask |= 1_u64 << target;
-            }
-            for (dst, &src) in self.scratch.returns[target][..count]
-                .iter_mut()
-                .zip(send_audio)
-            {
-                let gain = self.scratch.mixer_recording.next_extra_send(sample_rate);
-                dst[0] += src[0] * gain;
-                dst[1] += src[1] * gain;
+        if has_extra_return_sends {
+            for sample_idx in 0..count {
+                let extra_sends = self.scratch.mixer_recording.next_extra_sends_for_track(
+                    route.id,
+                    return_buses,
+                    track,
+                    sample_rate,
+                );
+                for &(target, gain) in extra_sends.as_slice() {
+                    if target < 64 && (*return_written_mask & (1_u64 << target)) == 0 {
+                        self.scratch.returns[target][..count].fill([0.0; 2]);
+                        *return_written_mask |= 1_u64 << target;
+                    }
+                    let src = if return_buses[target].pre_fader {
+                        pre[sample_idx]
+                    } else {
+                        send_audio[sample_idx]
+                    };
+                    self.scratch.returns[target][sample_idx][0] += src[0] * gain;
+                    self.scratch.returns[target][sample_idx][1] += src[1] * gain;
+                }
             }
         }
         // After sends and feeds have read `send_audio` (`mixed + detached_sends`),

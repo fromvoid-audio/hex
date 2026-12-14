@@ -86,14 +86,14 @@ pub(super) fn render_mutable_instrument_chunk<
     mut context: MutableInstrumentChunkContext<'_, T>,
     index: usize,
     output: &mut [Frame],
-    processing: Option<&mut crate::native_parameter_input::Processing>,
+    processing: Option<crate::native_parameter_input::ProcessingRef<'_>>,
 ) -> Result<(), SessionPlaybackError> {
     let origin = (
         context.arrangement_frame,
         context.arrangement_loop_pass,
         context.performance_frame,
     );
-    context.transient = processing.as_deref().and_then(|processing| {
+    context.transient = processing.as_ref().and_then(|processing| {
         let track = context.revision.arrangement().tracks().get(index)?;
         if output.is_empty()
             || !track.receives_source_audio()
@@ -109,7 +109,7 @@ pub(super) fn render_mutable_instrument_chunk<
     });
     let applied = context.transient.is_some();
     render_mutable_instrument_inner(context, index, output)?;
-    if applied && let Some(processing) = processing {
+    if applied && let Some(mut processing) = processing {
         processing
             .source_applied(origin.0, origin.1, origin.2)
             .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;

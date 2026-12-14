@@ -79,7 +79,7 @@ impl SessionPlayback {
         let mut base_max_delay = 0usize;
         let mut high_delays = [0u32; crate::wave_executor::WAVE_CLOCK_HIGH_DELAY_WINDOWS];
         let mut high_delay_count = 0usize;
-        let active_drag_owner = native_parameter_input::active_processing_owner(
+        let source_dragged = native_parameter_input::processing_targets_any_source(
             &self.native_input.native_parameter_state,
             &self.native_input.live_native_input,
         );
@@ -158,15 +158,16 @@ impl SessionPlayback {
                         }
                         let route = self.scratch.routes[index];
                         let chain_owner = crate::ProcessorChainOwner::Track(route.id.value());
-                        let dragged = match active_drag_owner {
-                            Some(drag_owner) if drag_owner == chain_owner => true,
-                            Some(crate::ProcessorChainOwner::Source(_)) => self
+                        let dragged = native_parameter_input::processing_targets_owner(
+                            &self.native_input.native_parameter_state,
+                            &self.native_input.live_native_input,
+                            chain_owner,
+                        ) || (source_dragged
+                            && self
                                 .mutable_instruments
                                 .get(index)
                                 .and_then(Option::as_ref)
-                                .is_some(),
-                            _ => false,
-                        };
+                                .is_some());
                         if dragged {
                             continue;
                         }
@@ -213,7 +214,11 @@ impl SessionPlayback {
                         }
                         let bus_id = self.revision.arrangement().return_buses()[index].id.value();
                         let chain_owner = crate::ProcessorChainOwner::Return(bus_id);
-                        if active_drag_owner == Some(chain_owner) {
+                        if native_parameter_input::processing_targets_owner(
+                            &self.native_input.native_parameter_state,
+                            &self.native_input.live_native_input,
+                            chain_owner,
+                        ) {
                             continue;
                         }
                         let observed = observer

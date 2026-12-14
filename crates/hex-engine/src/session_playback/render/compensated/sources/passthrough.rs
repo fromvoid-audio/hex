@@ -56,10 +56,6 @@ impl SessionPlayback {
                 routed_receivers[target] = true;
             });
         }
-        let active_drag_owner = native_parameter_input::active_processing_owner(
-            &self.native_input.native_parameter_state,
-            &self.native_input.live_native_input,
-        );
         let precompute = self.revision.wave_precompute;
         for (index, (route, done)) in self.scratch.routes.iter().zip(passthrough).enumerate() {
             let track = &self.revision.arrangement().tracks()[index];
@@ -72,7 +68,11 @@ impl SessionPlayback {
                 )
                 || observer.is_some_and(|obs| obs.observes_owner(chain_owner))
                 || (has_scalar && precompute.track_has_scalar_automation(index))
-                || active_drag_owner == Some(chain_owner)
+                || native_parameter_input::processing_targets_owner(
+                    &self.native_input.native_parameter_state,
+                    &self.native_input.live_native_input,
+                    chain_owner,
+                )
                 || self.revision.gain_recording_track() == Some(route.id)
                 || self.scratch.mixer_recording.affects_track(route.id)
                 || track.has_gain_automation()
