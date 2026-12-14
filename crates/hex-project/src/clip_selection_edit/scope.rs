@@ -428,6 +428,7 @@ impl Command {
                 | TrackCommand::SetReferenceTrack { .. }
                 | TrackCommand::ClearReferenceTrack
                 | TrackCommand::SetReferenceGain { .. }
+                | TrackCommand::CaptureReferenceSlot { .. }
                 | TrackCommand::SetReferenceSlot { .. }
                 | TrackCommand::SetReferenceActiveSlot { .. } => ClipCommandScope::Unrelated,
             },

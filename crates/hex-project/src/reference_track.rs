@@ -356,12 +356,21 @@ mod tests {
                 label: format!("section {}", idx + 1),
             };
             editor
-                .execute(Command::from(TrackCommand::SetReferenceSlot {
+                .execute(Command::from(TrackCommand::CaptureReferenceSlot {
                     index: idx,
-                    slot: Some(slot),
+                    slot,
                 }))
                 .unwrap();
         }
+        assert_eq!(
+            editor.project().reference_track().unwrap().active_slot,
+            Some(3)
+        );
+        assert!(editor.undo());
+        let reference = editor.project().reference_track().unwrap();
+        assert_eq!(reference.active_slot, Some(2));
+        assert!(reference.slot(3).is_none());
+        assert!(editor.redo());
         editor
             .execute(Command::from(TrackCommand::SetReferenceActiveSlot {
                 slot: Some(2),

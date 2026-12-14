@@ -269,6 +269,10 @@ impl Project {
             TrackCommand::SetReferenceGain { gain_millidb } => {
                 self.set_reference_gain(gain_millidb)
             }
+            TrackCommand::CaptureReferenceSlot { index, slot } => {
+                self.set_reference_slot(index, Some(slot))?;
+                self.set_reference_active_slot(Some(index))
+            }
             TrackCommand::SetReferenceSlot { index, slot } => self.set_reference_slot(index, slot),
             TrackCommand::SetReferenceActiveSlot { slot } => self.set_reference_active_slot(slot),
             TrackCommand::InsertTrackWithDevice {

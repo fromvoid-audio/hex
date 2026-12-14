@@ -173,6 +173,7 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
         assert!(visual.debug_bounds(slot_id).is_some(), "missing {slot_id}");
     }
 
+    let before = editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().revision);
     // Store loop region into slot 1 (index 0) and distinct cue into slot 2 (index 1).
     editor.update(&mut visual, |view, cx| {
         view.apply_reference_loop(true, 4_800, 14_400, cx);
@@ -198,6 +199,11 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
         assert_eq!(s1.end_frame, Some(32_000));
         assert!(!s1.loop_enabled);
         assert_eq!(track.active_slot, Some(1));
+        assert_eq!(
+            view.state.as_ref().unwrap().revision,
+            before + 2,
+            "one edit per cue"
+        );
     });
 
     // Recall slot 1 -> restores loop enabled & [4_800, 14_400).
