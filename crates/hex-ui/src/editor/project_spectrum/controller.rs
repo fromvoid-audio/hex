@@ -12,7 +12,46 @@ impl EditorView {
         ids
     }
 
-    pub(super) fn update_max_peak_from(&mut self, master: &SpectrumFrame) {
+    fn active_peak_hold_frame<'a>(
+        &self,
+        result: &'a PublishedProjectSpectrum,
+    ) -> Option<&'a SpectrumFrame> {
+        if self.device_panel.reference_player.monitor_reference
+            && !self.device_panel.project_spectrum.options.compare_reference
+        {
+            result.reference_frame.as_deref()
+        } else {
+            result.frames().first()
+        }
+    }
+
+    fn spectrum_peak_curve(
+        &self,
+        frame: &SpectrumFrame,
+        rate: u32,
+        options: DisplayOptions,
+    ) -> Option<Vec<[f32; 2]>> {
+        match options.peak_mode {
+            PeakMode::Off => None,
+            PeakMode::Decay => {
+                let bands =
+                    process_display_bands(&frame.peak_dbfs, rate, options.slope, options.smoothing);
+                Some(map_bands_to_curve(&bands, rate, options.range))
+            }
+            PeakMode::Hold => {
+                let raw_hold = self
+                    .device_panel
+                    .project_spectrum
+                    .max_peak_dbfs
+                    .as_ref()
+                    .unwrap_or(&frame.peak_dbfs);
+                let bands = process_display_bands(raw_hold, rate, options.slope, options.smoothing);
+                Some(map_bands_to_curve(&bands, rate, options.range))
+            }
+        }
+    }
+
+    pub(super) fn update_max_peak_from(&mut self, frame: &SpectrumFrame) {
         if self.device_panel.project_spectrum.options.peak_mode != PeakMode::Hold {
             return;
         }
@@ -22,7 +61,7 @@ impl EditorView {
             .max_peak_dbfs
             .get_or_insert([FLOOR_DBFS; SPECTRUM_BANDS]);
         let mut changed = false;
-        for (slot, &candidate) in peaks.iter_mut().zip(master.peak_dbfs.iter()) {
+        for (slot, &candidate) in peaks.iter_mut().zip(frame.peak_dbfs.iter()) {
             if candidate.is_finite() && candidate > *slot {
                 *slot = candidate;
                 changed = true;
@@ -137,6 +176,11 @@ impl EditorView {
                         (None, None) => true,
                         _ => false,
                     }
+                    && match (&a.reference_insight, &b.reference_insight) {
+                        (Some(ra), Some(rb)) => Arc::ptr_eq(ra, rb),
+                        (None, None) => true,
+                        _ => false,
+                    }
                     && a.processed_at == b.processed_at
                     && a.captured_at == b.captured_at
                     && a.selection == b.selection
@@ -148,8 +192,8 @@ impl EditorView {
         if !same_result || self.device_panel.project_spectrum.output_identity != output_identity {
             self.device_panel.project_spectrum.plot_cache = None;
             self.device_panel.project_spectrum.insight_cache = None;
-            if let Some(master) = result.as_ref().and_then(|r| r.frames().first()) {
-                self.update_max_peak_from(master);
+            if let Some(peak_frame) = result.as_ref().and_then(|r| self.active_peak_hold_frame(r)) {
+                self.update_max_peak_from(peak_frame);
             }
             self.device_panel.project_spectrum.result = result;
             self.device_panel.project_spectrum.output_identity = output_identity;
@@ -190,16 +234,23 @@ impl EditorView {
     }
 
     fn project_waveform_scroll_live(&self) -> bool {
-        self.device_panel.project_spectrum.visible
+        let base_ready = self.device_panel.project_spectrum.visible
             && !self.device_panel.project_spectrum.options.frozen
             && self.device_panel.project_spectrum.expanded
-            && self.device_panel.project_spectrum.result.is_some()
-            && self.audio.as_ref().is_some_and(|audio| {
+            && self.device_panel.project_spectrum.result.is_some();
+        if !base_ready {
+            return false;
+        }
+        if self.device_panel.reference_player.monitor_reference {
+            self.device_panel.reference_player.is_playing()
+        } else {
+            self.audio.as_ref().is_some_and(|audio| {
                 audio
                     .control
                     .status()
                     .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Acquire))
             })
+        }
     }
 
     pub(in crate::editor) fn sync_project_spectrum_canvas(
@@ -269,6 +320,12 @@ impl EditorView {
         &mut self,
         now: std::time::Instant,
     ) -> (MultibandWaveformData, StereoMeterData) {
+        let monitor_reference = self.device_panel.reference_player.monitor_reference;
+        let label = Some(theme::text(if monitor_reference {
+            "reference"
+        } else {
+            "main"
+        }));
         let threshold_dbfs = Some(self.settings.waveform_threshold.active_threshold_dbfs());
         let empty = || {
             (
@@ -277,7 +334,7 @@ impl EditorView {
                     capacity: MAIN_WAVEFORM_COLUMNS,
                     column_cursor: 0,
                     sub_column_phase: 0.0,
-                    label: Some(theme::text("main")),
+                    label: label.clone(),
                     threshold_dbfs,
                 },
                 StereoMeterData::default(),
@@ -313,53 +370,66 @@ impl EditorView {
         if result.selection.sample_rate_hz != state.project.sample_rate() {
             return empty();
         }
-        let source_ptr = Arc::as_ptr(&result.main_insight);
+        let insight = if monitor_reference {
+            let Some(reference) = result.reference_insight.as_ref() else {
+                return empty();
+            };
+            reference
+        } else {
+            &result.main_insight
+        };
+        let source_ptr = Arc::as_ptr(insight);
         if let Some(cache) = self.device_panel.project_spectrum.insight_cache.as_ref()
             && cache.source_ptr == source_ptr
+            && cache.monitor_reference == monitor_reference
         {
             let mut waveform = cache.waveform.clone();
             waveform.threshold_dbfs = threshold_dbfs;
             return (waveform, cache.stereo.clone());
         }
-        // Direct taps precede group processing, returns and Main. Their timing and
-        // gain can differ even when the selection accounts for the entire mix.
-        // Only apply the current solo state to audio from its published revision.
-        let tracks = state.project.tracks();
-        let mut solos = tracks
-            .iter()
-            .filter(|t| t.soloed() || t.solo_locked())
-            .peekable();
-        let full_mix = !ids.is_empty()
-            && self
-                .audio_pub
-                .audio_admission
-                .published_audio_revision(self.project_generation, state.revision)
-                == Some(result.applied_revision)
-            && (ids.len() == tracks.len()
-                || (solos.peek().is_some()
-                    && solos.all(|t| ids.binary_search(&t.id().value()).is_ok())));
-        let insight = &result.main_insight;
+        let full_mix = if monitor_reference {
+            false
+        } else {
+            // Direct taps precede group processing, returns and Main. Their timing and
+            // gain can differ even when the selection accounts for the entire mix.
+            // Only apply the current solo state to audio from its published revision.
+            let tracks = state.project.tracks();
+            let mut solos = tracks
+                .iter()
+                .filter(|t| t.soloed() || t.solo_locked())
+                .peekable();
+            !ids.is_empty()
+                && self
+                    .audio_pub
+                    .audio_admission
+                    .published_audio_revision(self.project_generation, state.revision)
+                    == Some(result.applied_revision)
+                && (ids.len() == tracks.len()
+                    || (solos.peek().is_some()
+                        && solos.all(|t| ids.binary_search(&t.id().value()).is_ok())))
+        };
         let columns: Arc<[MultibandWaveformSample]> = insight
             .waveform_columns()
             .iter()
-            .map(|c| MultibandWaveformSample {
-                peak_l: c.peak_l,
-                peak_r: c.peak_r,
-                rms: c.rms,
-                low: c.low,
-                mid: c.mid,
-                high: c.high,
-                selected_peak_l: if full_mix {
-                    c.peak_l
+            .map(|c| {
+                let (selected_peak_l, selected_peak_r, selected_rms) = if monitor_reference {
+                    (0.0, 0.0, 0.0)
+                } else if full_mix {
+                    (c.peak_l, c.peak_r, c.rms)
                 } else {
-                    c.selected_peak_l
-                },
-                selected_peak_r: if full_mix {
-                    c.peak_r
-                } else {
-                    c.selected_peak_r
-                },
-                selected_rms: if full_mix { c.rms } else { c.selected_rms },
+                    (c.selected_peak_l, c.selected_peak_r, c.selected_rms)
+                };
+                MultibandWaveformSample {
+                    peak_l: c.peak_l,
+                    peak_r: c.peak_r,
+                    rms: c.rms,
+                    low: c.low,
+                    mid: c.mid,
+                    high: c.high,
+                    selected_peak_l,
+                    selected_peak_r,
+                    selected_rms,
+                }
             })
             .collect();
         let waveform = MultibandWaveformData {
@@ -367,7 +437,7 @@ impl EditorView {
             capacity: MAIN_WAVEFORM_COLUMNS,
             column_cursor: insight.column_cursor,
             sub_column_phase: insight.sub_column_phase,
-            label: Some(theme::text("main")),
+            label,
             threshold_dbfs,
         };
         let stereo = StereoMeterData {
@@ -382,6 +452,7 @@ impl EditorView {
         };
         self.device_panel.project_spectrum.insight_cache = Some(InsightCache {
             source_ptr,
+            monitor_reference,
             waveform: waveform.clone(),
             stereo: stereo.clone(),
         });
@@ -433,7 +504,7 @@ impl EditorView {
                 .project_spectrum
                 .result
                 .as_ref()
-                .and_then(|r| r.frames().first())
+                .and_then(|r| self.active_peak_hold_frame(r))
                 .map(|m| m.peak_dbfs);
             self.device_panel.project_spectrum.max_peak_epoch = self
                 .device_panel
@@ -600,6 +671,7 @@ impl EditorView {
         let active_theme = theme.active_theme();
         let palette = active_theme.preferences();
         let options = self.device_panel.project_spectrum.options;
+        let monitor_reference = self.device_panel.reference_player.monitor_reference;
         let max_peak_epoch = self.device_panel.project_spectrum.max_peak_epoch;
         if let Some(cache) = self.device_panel.project_spectrum.plot_cache.as_ref()
             && cache.generation == self.project_generation
@@ -607,9 +679,48 @@ impl EditorView {
             && cache.revision == state.revision
             && cache.theme == palette
             && cache.options == options
+            && cache.monitor_reference == monitor_reference
             && cache.max_peak_epoch == max_peak_epoch
         {
             return (cache.layers.clone(), cache.legend.clone());
+        }
+        let reference_color =
+            theme::element_colors(active_theme, hex_project::ElementColor::Amber).accent;
+        if monitor_reference && !options.compare_reference {
+            let legend = vec![SpectrumPlotLegendItem {
+                label: "reference".into(),
+                color: reference_color,
+            }];
+            let rate = result.selection.sample_rate_hz;
+            let layers = if let Some(ref_frame) = result.reference_frame.as_deref() {
+                let ref_live = process_display_bands(
+                    &ref_frame.bins_dbfs,
+                    rate,
+                    options.slope,
+                    options.smoothing,
+                );
+                let ref_peak = self.spectrum_peak_curve(ref_frame, rate, options);
+                SpectrumPlotLayers::new(vec![SpectrumPlotLayer {
+                    points: map_bands_to_curve(&ref_live, rate, options.range),
+                    peak: ref_peak,
+                    color: reference_color,
+                }])
+                .unwrap_or_default()
+            } else {
+                SpectrumPlotLayers::default()
+            };
+            self.device_panel.project_spectrum.plot_cache = Some(PlotCache {
+                generation: self.project_generation,
+                revision: state.revision,
+                theme: palette,
+                options,
+                monitor_reference,
+                max_peak_epoch,
+                source,
+                layers: layers.clone(),
+                legend: legend.clone(),
+            });
+            return (layers, legend);
         }
         // One canonical traversal per revision/theme/result change, with bounded
         // binary lookup. Never a separate full project scan for each layer.
@@ -626,8 +737,6 @@ impl EditorView {
             return (SpectrumPlotLayers::default(), Vec::new());
         };
         let master_color = theme::device_analyzer_style(active_theme).output;
-        let reference_color =
-            theme::element_colors(active_theme, hex_project::ElementColor::Amber).accent;
         let show_reference_layer = options.compare_reference && result.reference_frame.is_some();
         let mut colors: Vec<u32> = track_meta.iter().map(|(c, _)| *c).collect();
         if show_reference_layer {
@@ -666,6 +775,7 @@ impl EditorView {
             && cache.generation == self.project_generation
             && cache.source == source
             && cache.options == options
+            && cache.monitor_reference == monitor_reference
             && cache.max_peak_epoch == max_peak_epoch
             && cache
                 .layers
@@ -719,28 +829,7 @@ impl EditorView {
             options.slope,
             options.smoothing,
         );
-        let master_peak = match options.peak_mode {
-            PeakMode::Off => None,
-            PeakMode::Decay => {
-                let bands = process_display_bands(
-                    &master_frame.peak_dbfs,
-                    rate,
-                    options.slope,
-                    options.smoothing,
-                );
-                Some(map_bands_to_curve(&bands, rate, options.range))
-            }
-            PeakMode::Hold => {
-                let raw_hold = self
-                    .device_panel
-                    .project_spectrum
-                    .max_peak_dbfs
-                    .as_ref()
-                    .unwrap_or(&master_frame.peak_dbfs);
-                let bands = process_display_bands(raw_hold, rate, options.slope, options.smoothing);
-                Some(map_bands_to_curve(&bands, rate, options.range))
-            }
-        };
+        let master_peak = self.spectrum_peak_curve(master_frame, rate, options);
         layers.push(SpectrumPlotLayer {
             points: map_bands_to_curve(&master_live, rate, options.range),
             peak: master_peak,
@@ -752,6 +841,7 @@ impl EditorView {
             revision: state.revision,
             theme: palette,
             options,
+            monitor_reference,
             max_peak_epoch,
             source,
             layers: layers.clone(),

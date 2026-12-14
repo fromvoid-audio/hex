@@ -351,13 +351,16 @@ impl ProjectWaveformCanvas {
         now: std::time::Instant,
         live_playing: bool,
     ) -> bool {
-        let new_snapshot = !Arc::ptr_eq(&self.data.columns, &data.columns)
+        let source_changed = self.data.label != data.label;
+        let new_snapshot = source_changed
+            || !Arc::ptr_eq(&self.data.columns, &data.columns)
             || self.data.column_cursor != data.column_cursor
             || self.raw_phase.to_bits() != data.sub_column_phase.to_bits();
         self.raw_phase = data.sub_column_phase;
-        if data.columns.is_empty() {
+        if source_changed || data.columns.is_empty() {
             self.scroll_pll.reset();
-        } else {
+        }
+        if !data.columns.is_empty() {
             data.sub_column_phase = self.scroll_pll.update(
                 data.column_cursor,
                 data.sub_column_phase,

@@ -361,6 +361,13 @@ impl EditorView {
         cx.notify();
     }
 
+    fn refresh_project_insight_display(&mut self, cx: &mut Context<Self>) {
+        self.device_panel
+            .project_spectrum
+            .invalidate_display_caches();
+        self.sync_project_spectrum_canvas(std::time::Instant::now(), cx);
+    }
+
     /// Quick A/B monitor toggle (`ref` / `mix`), also triggered by `shift-r`.
     pub(in crate::editor) fn toggle_reference_audition(&mut self, cx: &mut Context<Self>) {
         if !self.has_reference_track() {
@@ -387,8 +394,7 @@ impl EditorView {
             self.device_panel.reference_player.snapshot = audio.control.reference_snapshot();
         }
         self.device_panel.reference_player.monitor_reference = next;
-        self.device_panel.project_spectrum.invalidate_plot_cache();
-        self.sync_project_spectrum_canvas(std::time::Instant::now(), cx);
+        self.refresh_project_insight_display(cx);
         cx.notify();
     }
 
@@ -658,6 +664,7 @@ impl EditorView {
         self.device_panel
             .project_spectrum
             .set_compare_reference(false);
+        self.refresh_project_insight_display(cx);
         self.enqueue(Request::Edit(Command::from(
             TrackCommand::ClearReferenceTrack,
         )));
@@ -819,18 +826,24 @@ impl EditorView {
                 self.device_panel
                     .project_spectrum
                     .set_compare_reference(false);
+                self.refresh_project_insight_display(cx);
             }
             return had_any;
         };
 
         if offline {
+            let was_monitoring = self.device_panel.reference_player.monitor_reference;
             let changed = self.device_panel.reference_player.loaded_key.is_some()
+                || was_monitoring
                 || self.device_panel.reference_player.error.is_none();
-            if self.device_panel.reference_player.loaded_key.is_some() {
+            if self.device_panel.reference_player.loaded_key.is_some() || was_monitoring {
                 if let Some(audio) = self.audio.as_mut() {
                     audio.control.reference_clear();
                 }
                 self.device_panel.reference_player.reset_media();
+                if was_monitoring {
+                    self.refresh_project_insight_display(cx);
+                }
             }
             self.device_panel.reference_player.error =
                 Some("reference track is offline · relink missing media".into());
@@ -946,12 +959,17 @@ impl EditorView {
             .as_ref()
             .and_then(|audio| audio.control.reference_snapshot());
         let changed = self.device_panel.reference_player.snapshot != snapshot;
+        let prev_monitor = self.device_panel.reference_player.monitor_reference;
         if changed {
             self.device_panel.reference_player.snapshot = snapshot;
             if let Some(snap) = snapshot {
                 self.device_panel.reference_player.monitor_reference = snap.monitor_reference;
             }
         }
-        (changed || lufs_changed) && self.device_panel.reference_player.visible
+        let monitor_changed = self.device_panel.reference_player.monitor_reference != prev_monitor;
+        if monitor_changed {
+            self.refresh_project_insight_display(cx);
+        }
+        monitor_changed || ((changed || lufs_changed) && self.device_panel.reference_player.visible)
     }
 }
