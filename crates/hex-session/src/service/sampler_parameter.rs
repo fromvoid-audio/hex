@@ -75,11 +75,61 @@ pub(super) fn validate(
         .map_err(|e| e.to_string())
 }
 
+pub(super) fn patch_sampler_loop_region_state(
+    original: &hex_lattice_contract::NativeDeviceState,
+    loop_start: u64,
+    loop_end: u64,
+) -> Result<hex_lattice_contract::NativeDeviceState, hex_engine::Invalid> {
+    let old_end = hex_engine::sampler_parameter_value_on_control(
+        hex_engine::SamplerParameter::LoopEndFrame,
+        original,
+    )?;
+    if loop_end as f64 > old_end {
+        let expanded = hex_engine::patch_sampler_parameter_on_control(
+            hex_engine::SamplerParameter::LoopEndFrame,
+            original,
+            loop_end as f64,
+        )?;
+        hex_engine::patch_sampler_parameter_on_control(
+            hex_engine::SamplerParameter::LoopStartFrame,
+            &expanded,
+            loop_start as f64,
+        )
+    } else {
+        let expanded = hex_engine::patch_sampler_parameter_on_control(
+            hex_engine::SamplerParameter::LoopStartFrame,
+            original,
+            loop_start as f64,
+        )?;
+        hex_engine::patch_sampler_parameter_on_control(
+            hex_engine::SamplerParameter::LoopEndFrame,
+            &expanded,
+            loop_end as f64,
+        )
+    }
+}
+
+pub(super) fn clear_sampler_state(
+    original: &hex_lattice_contract::NativeDeviceState,
+) -> Result<hex_lattice_contract::NativeDeviceState, String> {
+    if original.type_id().as_str().ok() != Some("hex.instrument.sampler")
+        || hex_engine::is_empty_sampler_state_on_control(original)
+    {
+        return Err("sampler is already empty".into());
+    }
+    hex_devices::sampler::state::empty_state()
+        .and_then(|empty| empty.with_input_gain_millidb(original.input_gain_millidb()))
+        .and_then(|empty| empty.with_output_gain_millidb(original.output_gain_millidb()))
+        .map_err(|e| e.to_string())
+}
+
 /// The sole pending native edit: one fence, serial and final completion.
 #[derive(Debug)]
 pub enum SamplerEdit {
     Parameter(SamplerParameterEdit),
     Slice(SamplerSliceEditRequest),
+    LoopRegion(SamplerLoopRegionEdit),
+    Clear(SamplerClearEdit),
     Midi(SamplerMidiEdit),
     History(SamplerHistoryEdit),
     Replacement(Box<SamplerReplacementEdit>),
@@ -89,6 +139,8 @@ impl SamplerEdit {
         match self {
             Self::Parameter(e) => e.request_id,
             Self::Slice(e) => e.request_id,
+            Self::LoopRegion(e) => e.request_id,
+            Self::Clear(e) => e.request_id,
             Self::Midi(e) => e.request_id,
             Self::History(e) => e.request_id,
             Self::Replacement(e) => e.request_id,
@@ -98,6 +150,8 @@ impl SamplerEdit {
         match self {
             Self::Parameter(e) => &e.cancel,
             Self::Slice(e) => &e.cancel,
+            Self::LoopRegion(e) => &e.cancel,
+            Self::Clear(e) => &e.cancel,
             Self::Midi(e) => &e.cancel,
             Self::History(e) => &e.cancel,
             Self::Replacement(e) => &e.cancel,
@@ -158,6 +212,36 @@ impl SamplerEdit {
                         .map_err(|e| e.to_string())?;
                 Ok(patched != *device.state())
             }
+            Self::LoopRegion(edit) => {
+                if edit.request_id == 0
+                    || edit.project_generation != generation
+                    || edit.revision != revision
+                    || edit.cancel.load(Ordering::Acquire)
+                {
+                    return Err("sampler loop target changed or edit was cancelled".into());
+                }
+                let device =
+                    owned_sampler_device(session.project(), edit.owner, edit.device, false)
+                        .ok_or("sampler loop target is unavailable")?;
+                let patched =
+                    patch_sampler_loop_region_state(device.state(), edit.loop_start, edit.loop_end)
+                        .map_err(|e| e.to_string())?;
+                Ok(patched != *device.state())
+            }
+            Self::Clear(edit) => {
+                if edit.request_id == 0
+                    || edit.project_generation != generation
+                    || edit.revision != revision
+                    || edit.cancel.load(Ordering::Acquire)
+                {
+                    return Err("sampler clear target changed or edit was cancelled".into());
+                }
+                let device =
+                    owned_sampler_device(session.project(), edit.owner, edit.device, false)
+                        .ok_or("sampler target is unavailable")?;
+                let cleared = clear_sampler_state(device.state())?;
+                Ok(cleared != *device.state())
+            }
             Self::Replacement(edit) => {
                 if edit.request_id == 0
                     || edit.project_generation != generation
@@ -206,6 +290,8 @@ impl SamplerEdit {
         let (request, expected_generation, expected_revision) = match self {
             Self::Parameter(edit) => (edit.request_id, edit.project_generation, edit.revision),
             Self::Slice(edit) => (edit.request_id, edit.project_generation, edit.revision),
+            Self::LoopRegion(edit) => (edit.request_id, edit.project_generation, edit.revision),
+            Self::Clear(edit) => (edit.request_id, edit.project_generation, edit.revision),
             Self::Midi(edit) => (edit.request_id, edit.project_generation, edit.revision),
             Self::History(edit) => (edit.request_id, edit.project_generation, edit.revision),
             Self::Replacement(edit) => (edit.request_id, edit.project_generation, edit.revision),
@@ -236,6 +322,20 @@ impl SamplerEdit {
                     hex_engine::patch_sampler_slices_on_control(edit.edit.clone(), device.state())
                         .map_err(|error| error.to_string())?;
                 Ok(patched != *device.state())
+            }
+            Self::LoopRegion(edit) => {
+                let device = owned_sampler_device(session.project(), edit.owner, edit.device, true)
+                    .ok_or("sampler loop target is unavailable")?;
+                let patched =
+                    patch_sampler_loop_region_state(device.state(), edit.loop_start, edit.loop_end)
+                        .map_err(|error| error.to_string())?;
+                Ok(patched != *device.state())
+            }
+            Self::Clear(edit) => {
+                let device = owned_sampler_device(session.project(), edit.owner, edit.device, true)
+                    .ok_or("sampler target is unavailable")?;
+                let cleared = clear_sampler_state(device.state())?;
+                Ok(cleared != *device.state())
             }
             Self::Replacement(edit) => {
                 let device = replacement_device(session.project(), edit, true)
@@ -294,6 +394,40 @@ impl SamplerEdit {
                     .ok_or(SessionError::Invalid("sampler target is unavailable"))?
                     .state();
                 let state = hex_engine::patch_sampler_slices_on_control(edit.edit, original)?;
+                session.command_service_snapshot_with_native(
+                    Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
+                        device: edit.device,
+                        state,
+                    }),
+                    admission,
+                    Some((context, audio, &edit.cancel)),
+                )
+            }
+            Self::LoopRegion(edit) => {
+                let original = session
+                    .project()
+                    .device(edit.device)
+                    .ok_or(SessionError::Invalid("sampler target is unavailable"))?
+                    .state();
+                let state =
+                    patch_sampler_loop_region_state(original, edit.loop_start, edit.loop_end)?;
+                session.command_service_snapshot_with_native(
+                    Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
+                        device: edit.device,
+                        state,
+                    }),
+                    admission,
+                    Some((context, audio, &edit.cancel)),
+                )
+            }
+            Self::Clear(edit) => {
+                let original = session
+                    .project()
+                    .device(edit.device)
+                    .ok_or(SessionError::Invalid("sampler target is unavailable"))?
+                    .state();
+                let state = clear_sampler_state(original)
+                    .map_err(|_| SessionError::Invalid("sampler cannot be cleared"))?;
                 session.command_service_snapshot_with_native(
                     Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
                         device: edit.device,

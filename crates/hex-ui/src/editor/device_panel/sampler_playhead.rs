@@ -65,6 +65,7 @@ fn reading(view: &EditorView, source: SourceTarget) -> Telemetry {
 
 pub(super) struct Playhead {
     frames: u64,
+    view_range: ViewRange,
     displayed: Telemetry,
     latest: Telemetry,
     refreshed: Instant,
@@ -97,7 +98,11 @@ impl Render for Playhead {
         let mut layer = div().relative().size_full();
         for i in 0..self.displayed.count {
             let frame = self.displayed.heads[i].0;
-            let fraction = frame as f64 / self.frames as f64;
+            let raw = frame as f64 / self.frames as f64;
+            if raw < self.view_range.start || raw > self.view_range.end() {
+                continue;
+            }
+            let fraction = self.view_range.source_to_view(raw);
             let marker = if i == 0 {
                 source_marker(
                     &*cx,
@@ -149,18 +154,27 @@ impl Render for Playhead {
 pub(super) fn overlay(
     view: &mut EditorView,
     source: SourceTarget,
+    view_range: ViewRange,
     cx: &mut Context<EditorView>,
 ) -> Div {
     let entity = if let Some((existing_target, existing_entity)) =
         view.device_panel.sampler_cursor.playhead.as_ref()
         && *existing_target == source
     {
-        existing_entity.clone()
+        let existing = existing_entity.clone();
+        if existing.read(cx).view_range != view_range {
+            existing.update(cx, |this, cx| {
+                this.view_range = view_range;
+                cx.notify();
+            });
+        }
+        existing
     } else {
         let editor = cx.entity();
         let latest = reading(view, source);
         let created = cx.new(|cx: &mut Context<Playhead>| Playhead {
             frames: source.frames,
+            view_range,
             displayed: latest,
             latest,
             refreshed: Instant::now(),

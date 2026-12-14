@@ -183,6 +183,28 @@ pub struct SamplerSliceEditRequest {
     pub edit: hex_engine::SamplerSliceEdit,
     pub cancel: Arc<AtomicBool>,
 }
+/// Atomic Classic loop window shift (moves start and end together in one Undo step).
+#[derive(Clone, Debug)]
+pub struct SamplerLoopRegionEdit {
+    pub request_id: u64,
+    pub project_generation: u64,
+    pub revision: u64,
+    pub owner: SamplerParameterOwner,
+    pub device: hex_project::DeviceId,
+    pub loop_start: u64,
+    pub loop_end: u64,
+    pub cancel: Arc<AtomicBool>,
+}
+/// Clear a loaded sampler back to its explicit empty state in one Undo step.
+#[derive(Clone, Debug)]
+pub struct SamplerClearEdit {
+    pub request_id: u64,
+    pub project_generation: u64,
+    pub revision: u64,
+    pub owner: SamplerParameterOwner,
+    pub device: hex_project::DeviceId,
+    pub cancel: Arc<AtomicBool>,
+}
 /// One captured existing-device source replacement; all file work stays on control.
 #[derive(Clone, Debug)]
 pub struct SamplerReplacementEdit {

@@ -549,6 +549,56 @@ pub(in crate::editor) fn pending_slice_request(
     })
 }
 
+pub(in crate::editor) fn pending_loop_region_request(
+    view: &EditorView,
+) -> Option<hex_session::service::SamplerLoopRegionEdit> {
+    let pending = view.device_panel.sampler_parameter.pending.as_ref()?;
+    let PendingTarget::LoopRegion {
+        generation,
+        revision,
+        owner,
+        device,
+        loop_start,
+        loop_end,
+    } = pending.target
+    else {
+        return None;
+    };
+    Some(hex_session::service::SamplerLoopRegionEdit {
+        request_id: pending.id,
+        project_generation: generation,
+        revision,
+        owner,
+        device,
+        loop_start,
+        loop_end,
+        cancel: Arc::clone(&pending.cancel),
+    })
+}
+
+pub(in crate::editor) fn pending_clear_request(
+    view: &EditorView,
+) -> Option<hex_session::service::SamplerClearEdit> {
+    let pending = view.device_panel.sampler_parameter.pending.as_ref()?;
+    let PendingTarget::Clear {
+        generation,
+        revision,
+        owner,
+        device,
+    } = pending.target
+    else {
+        return None;
+    };
+    Some(hex_session::service::SamplerClearEdit {
+        request_id: pending.id,
+        project_generation: generation,
+        revision,
+        owner,
+        device,
+        cancel: Arc::clone(&pending.cancel),
+    })
+}
+
 pub(in crate::editor) fn pending_request(
     view: &EditorView,
 ) -> Option<hex_session::service::SamplerParameterEdit> {

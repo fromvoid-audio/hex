@@ -157,6 +157,7 @@ pub(in crate::editor) fn render_device_card_target(
         .children(after_slot)
         .child(insertion_gap_in_section(cx, section, device));
     if is_sampler {
+        let sampler_owner = hex_session::service::SamplerParameterOwner::Track(track);
         wrapper = wrapper
             .drag_over::<drag::BrowserAudioDrag>(move |style, _, _, _| {
                 style.border_1().border_color(rgb(theme::color_in(
@@ -168,7 +169,20 @@ pub(in crate::editor) fn render_device_card_target(
                 cx.listener(move |view, payload: &drag::BrowserAudioDrag, _, cx| {
                     view.drop_browser_sample_on_sampler(payload, track, device, cx);
                 }),
-            );
+            )
+            .on_drop(
+                cx.listener(move |view, paths: &gpui::ExternalPaths, _, cx| {
+                    view.drop_external_paths_on_sampler(paths.paths(), sampler_owner, device, cx);
+                }),
+            )
+            .on_drop(cx.listener(move |view, payload: &drag::ClipDrag, _, cx| {
+                view.drop_arrangement_clip_on_sampler(payload, sampler_owner, device, cx);
+            }))
+            .on_drop(cx.listener(
+                move |view, payload: &crate::editor::console_clip_drag::ConsoleClipDrag, _, cx| {
+                    view.drop_session_clip_on_sampler(payload, sampler_owner, device, cx);
+                },
+            ));
     }
     if active_left
         || view

@@ -174,7 +174,7 @@ mod sampler_overview;
 pub(in crate::editor) use modulators::MappingOutput;
 pub(in crate::editor) use modulators::note_snapshot_capture::note_name;
 pub(super) use sampler_overview::{
-    cancel_sampler_boundary, sampler_boundary_preview, sampler_slice_preview,
+    cancel_sampler_boundary, nudge_sampler_cursor, sampler_boundary_preview, sampler_slice_preview,
 };
 mod saturator_panel;
 mod send_controls;

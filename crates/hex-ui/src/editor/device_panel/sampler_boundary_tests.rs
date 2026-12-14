@@ -5,6 +5,7 @@ use super::*;
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point};
 use hex_project::{Command, Editor};
 use hex_session::service::SamplerParameterEdit;
+use hex_session::service::SamplerParameterOwner;
 
 fn rendered_start(visual: &mut VisualTestContext) -> f32 {
     let waveform = visual.debug_bounds("sampler-source-waveform").unwrap();
@@ -965,4 +966,379 @@ fn sampler_polyphonic_playheads_and_voice_count_badge_render_from_telemetry(
     assert!(visual.debug_bounds("sampler-playhead-1").is_some());
     assert!(visual.debug_bounds("sampler-playhead-2").is_some());
     assert!(visual.debug_bounds("sampler-voice-count").is_some());
+}
+
+#[gpui::test]
+fn sampler_zoom_pan_tabs_readout_shift_fine_double_click_reset_and_zero_snap(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (handle, editor, track, device) = fixture(cx, 1024, true);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1600.), px(700.)));
+
+    // Pre-set StartFrame=200 and AttackMs=250 so double-click resets are observable.
+    editor.update(&mut visual, |view, cx| {
+        let old = view.state.as_ref().unwrap();
+        let mut state = copy_fixture_state(old);
+        let cur = state.project.device(device).unwrap().state();
+        let patched = hex_engine::patch_sampler_parameter_on_control(
+            SamplerParameter::StartFrame,
+            cur,
+            200.0,
+        )
+        .unwrap();
+        let patched = hex_engine::patch_sampler_parameter_on_control(
+            SamplerParameter::AttackMs,
+            &patched,
+            250.0,
+        )
+        .unwrap();
+        let mut model = Editor::new((*state.project).clone(), 16).unwrap();
+        model
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: patched,
+                },
+            ))
+            .unwrap();
+        state.project = Arc::new(model.project().clone());
+        view.state = Some(Arc::new(state));
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    // 1. Visible grab tabs and ruler controls render.
+    for selector in [
+        "sampler-start-tab",
+        "sampler-end-tab",
+        "sampler-audition",
+        "sampler-zoom-out",
+        "sampler-zoom-in",
+        "sampler-zero-snap-toggle",
+        "sampler-file-picker",
+        "sampler-clear-sample",
+    ] {
+        assert!(
+            visual.debug_bounds(selector).is_some(),
+            "missing Slice 8 selector {selector}"
+        );
+    }
+
+    // 2. Horizontal zoom in -> pan buttons appear -> pan right -> zoom reset restores 1:1.
+    assert!(visual.debug_bounds("sampler-zoom-reset").is_none());
+    let zoom_in = visual.debug_bounds("sampler-zoom-in").unwrap();
+    visual.simulate_click(zoom_in.center(), Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("sampler-pan-left").is_some());
+    assert!(visual.debug_bounds("sampler-pan-right").is_some());
+    assert!(visual.debug_bounds("sampler-zoom-reset").is_some());
+    let zoomed = editor.read_with(&visual, |view, _| {
+        view.device_panel.sampler_cursor.zoom.unwrap().1
+    });
+    assert!(zoomed.span < 0.6 && zoomed.is_zoomed());
+
+    let pan_right = visual.debug_bounds("sampler-pan-right").unwrap();
+    visual.simulate_click(pan_right.center(), Modifiers::default());
+    visual.run_until_parked();
+    let panned = editor.read_with(&visual, |view, _| {
+        view.device_panel.sampler_cursor.zoom.unwrap().1
+    });
+    assert!(panned.start > zoomed.start);
+
+    let zoom_reset = visual.debug_bounds("sampler-zoom-reset").unwrap();
+    visual.simulate_click(zoom_reset.center(), Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("sampler-zoom-reset").is_none());
+
+    // Wheel zoom on waveform zooms in around pointer, then reset back to 1:1.
+    let wave = visual.debug_bounds("sampler-source-waveform").unwrap();
+    visual.simulate_event(gpui::ScrollWheelEvent {
+        position: wave.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(40.0))),
+        ..Default::default()
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("sampler-zoom-reset").is_some());
+    let zoom_reset = visual.debug_bounds("sampler-zoom-reset").unwrap();
+    visual.simulate_click(zoom_reset.center(), Modifiers::default());
+    visual.run_until_parked();
+
+    // 3. Dragging Start handle shows live `sampler-drag-readout` and Shift scales delta by 0.1x.
+    let start_handle = visual.debug_bounds("sampler-source-start-handle").unwrap();
+    let down = point(start_handle.center().x, wave.top() + px(28.0));
+    let drag_target = point(down.x + px(100.0), down.y);
+    visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        drag_target,
+        Some(MouseButton::Left),
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("sampler-drag-readout").is_some());
+    let fine_val = editor.read_with(&visual, |view, _| {
+        view.device_panel
+            .sampler_cursor
+            .boundary
+            .as_ref()
+            .unwrap()
+            .value
+    });
+    visual.simulate_keystrokes("escape");
+    visual.simulate_mouse_up(drag_target, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+
+    visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(drag_target, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+    let coarse_val = editor.read_with(&visual, |view, _| {
+        view.device_panel
+            .sampler_cursor
+            .boundary
+            .as_ref()
+            .unwrap()
+            .value
+    });
+    visual.simulate_keystrokes("escape");
+    visual.simulate_mouse_up(drag_target, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(
+        (fine_val - 200.0) < (coarse_val - 200.0) * 0.25,
+        "shift fine drag ({fine_val}) must move much less than coarse drag ({coarse_val})"
+    );
+
+    // 4. Double-clicking Start handle resets StartFrame to 0.0.
+    visual.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: down,
+        click_count: 2,
+        ..Default::default()
+    });
+    visual.run_until_parked();
+    let reset_req = submitted_request(&editor, &mut visual);
+    assert_eq!(reset_req.parameter, SamplerParameter::StartFrame);
+    assert_eq!(reset_req.value, 0.0);
+
+    // Clear pending and double-click Attack envelope node to reset AttackMs to 0.0.
+    editor.update(&mut visual, |view, cx| {
+        view.finish_sampler_parameter(Some(reset_req.request_id));
+        view.worker_requests_pending = 0;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let attack_node = visual.debug_bounds("sampler-node-a").unwrap();
+    visual.simulate_event(gpui::MouseDownEvent {
+        button: MouseButton::Left,
+        position: attack_node.center(),
+        click_count: 2,
+        ..Default::default()
+    });
+    visual.run_until_parked();
+    let env_reset = submitted_request(&editor, &mut visual);
+    assert_eq!(env_reset.parameter, SamplerParameter::AttackMs);
+    assert_eq!(env_reset.value, 0.0);
+    editor.update(&mut visual, |view, cx| {
+        view.finish_sampler_parameter(Some(env_reset.request_id));
+        view.worker_requests_pending = 0;
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    // 5. Snap-to-zero-crossing toggle & deterministic peak-crossing snap check.
+    let snap_btn = visual.debug_bounds("sampler-zero-snap-toggle").unwrap();
+    visual.simulate_click(snap_btn.center(), Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.device_panel.sampler_cursor.snap_zero);
+    });
+    {
+        let mut samples = vec![[0.8f32, 0.8f32]; 256];
+        // Create an explicit zero crossing between frames 119 and 120.
+        for s in samples.iter_mut().take(120) {
+            *s = [0.6, 0.6];
+        }
+        for s in samples.iter_mut().skip(120) {
+            *s = [-0.6, -0.6];
+        }
+        let asset_id = editor.read_with(&visual, |view, _| {
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .assets()
+                .next()
+                .unwrap()
+                .id()
+        });
+        let facts = hex_project::OriginalSourceFacts::new(1, [9; 32]).unwrap();
+        let synth = hex_session::source_overview_test_support::Fixture::new(
+            asset_id, &samples, 44_100, facts, None,
+        )
+        .unwrap();
+        let view_tbl = synth.view(hex_engine::AudioSourceContext {
+            project_generation: 1,
+            editor_revision: 1,
+        });
+        let ov = view_tbl.get(asset_id).unwrap();
+        let snapped = super::snap_to_zero_crossing(ov, 126, 0, 255);
+        assert!(
+            (snapped as i64 - 120).abs() <= 2,
+            "expected zero crossing near 120, snapped to {snapped}"
+        );
+    }
+
+    // 6. Keyboard cursor nudging moves sampler cursor without modifying project.
+    let click_wave = point(wave.left() + wave.size.width * 0.5, wave.top() + px(40.0));
+    visual.simulate_click(click_wave, Modifiers::default());
+    visual.run_until_parked();
+    let initial_cursor = editor.read_with(&visual, |view, _| {
+        view.device_panel.sampler_cursor.cursor.unwrap().1
+    });
+    editor.update(&mut visual, |view, _| {
+        assert!(crate::editor::device_panel::nudge_sampler_cursor(view, 10));
+        assert_eq!(
+            view.device_panel.sampler_cursor.cursor.unwrap().1,
+            initial_cursor + 10
+        );
+        assert!(crate::editor::device_panel::nudge_sampler_cursor(view, -1));
+        assert_eq!(
+            view.device_panel.sampler_cursor.cursor.unwrap().1,
+            initial_cursor + 9
+        );
+    });
+
+    // 7. Clicking `clr` submits `SamplerEdit::Clear` for the owning track & device.
+    let clr_btn = visual.debug_bounds("sampler-clear-sample").unwrap();
+    visual.simulate_click(clr_btn.center(), Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let req = crate::editor::sampler_parameter::tests::pending_clear_request(view)
+            .expect("clear request submitted");
+        assert_eq!(req.owner, SamplerParameterOwner::Track(track));
+        assert_eq!(req.device, device);
+    });
+}
+
+#[gpui::test]
+fn sampler_loop_band_drag_and_crossfade_handle_preserve_delayed_ack_preview(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (handle, editor, track, device) = fixture(cx, 1024, false);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1600.), px(700.)));
+
+    // Switch fixture sampler to Classic mode with loop [100..300].
+    editor.update(&mut visual, |view, cx| {
+        let old = view.state.as_ref().unwrap();
+        let mut state = copy_fixture_state(old);
+        let cur = state.project.device(device).unwrap().state();
+        let s = hex_engine::patch_sampler_parameter_on_control(SamplerParameter::Mode, cur, 0.0)
+            .unwrap();
+        let s =
+            hex_engine::patch_sampler_parameter_on_control(SamplerParameter::LoopEnabled, &s, 1.0)
+                .unwrap();
+        let s = hex_engine::patch_sampler_parameter_on_control(
+            SamplerParameter::LoopStartFrame,
+            &s,
+            100.0,
+        )
+        .unwrap();
+        let s = hex_engine::patch_sampler_parameter_on_control(
+            SamplerParameter::LoopEndFrame,
+            &s,
+            300.0,
+        )
+        .unwrap();
+        let mut model = Editor::new((*state.project).clone(), 16).unwrap();
+        model
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state: s },
+            ))
+            .unwrap();
+        state.project = Arc::new(model.project().clone());
+        view.state = Some(Arc::new(state));
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    // 1. Direct crossfade handle renders and dragging it left submits LoopCrossfadeMs.
+    let wave = visual.debug_bounds("sampler-source-waveform").unwrap();
+    let xfade = visual
+        .debug_bounds("sampler-loop-crossfade-handle")
+        .unwrap();
+    let xfade_down = xfade.center();
+    let xfade_drag = point(xfade_down.x - px(40.0), xfade_down.y);
+    visual.simulate_mouse_down(xfade_down, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(xfade_drag, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("sampler-drag-readout").is_some());
+    visual.simulate_mouse_up(xfade_drag, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let xfade_req = submitted_request(&editor, &mut visual);
+    assert_eq!(xfade_req.parameter, SamplerParameter::LoopCrossfadeMs);
+    assert!(xfade_req.value > 0.0);
+
+    // Clear pending and drag the loop band body right by 25% of waveform width.
+    editor.update(&mut visual, |view, cx| {
+        view.finish_sampler_parameter(Some(xfade_req.request_id));
+        view.worker_requests_pending = 0;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let band_before = visual.debug_bounds("sampler-loop-band").unwrap();
+    let band_down = band_before.center();
+    let shift_px = wave.size.width * 0.25;
+    let band_drag = point(band_down.x + shift_px, band_down.y);
+    visual.simulate_mouse_down(band_down, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(band_drag, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("sampler-drag-readout").is_some());
+    visual.simulate_mouse_up(band_drag, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+
+    let loop_req = editor.read_with(&visual, |view, _| {
+        crate::editor::sampler_parameter::tests::pending_loop_region_request(view)
+            .expect("loop region shift submitted")
+    });
+    assert_eq!(loop_req.owner, SamplerParameterOwner::Track(track));
+    assert_eq!(loop_req.device, device);
+    assert_eq!(
+        loop_req.loop_end - loop_req.loop_start,
+        200,
+        "loop length must be preserved: {:?}",
+        loop_req
+    );
+    assert!(loop_req.loop_start > 300);
+
+    // Delayed-ACK stability: 3 repaints before terminal must keep loop band shifted.
+    let expected_left = f32::from(band_before.left() + shift_px);
+    for _ in 0..3 {
+        editor.update(&mut visual, |_, cx| cx.notify());
+        visual.run_until_parked();
+        let band_now = visual.debug_bounds("sampler-loop-band").unwrap();
+        assert!(
+            (f32::from(band_now.left()) - expected_left).abs() < 4.0,
+            "delayed-ACK loop band flickered from {expected_left} to {:?}",
+            band_now.left()
+        );
+    }
+
+    // Refusal terminal atomically restores canonical loop band position.
+    editor.update(&mut visual, |view, cx| {
+        let old = view.state.as_ref().unwrap();
+        let mut event = crate::editor::arrangement_main_track_ui_test::completed_event(old);
+        event.state = Arc::new(copy_fixture_state(old));
+        event.error = Some("loop shift refused".into());
+        event.sampler_edit_complete = Some(loop_req.request_id);
+        view.receive(event);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let band_restored = visual.debug_bounds("sampler-loop-band").unwrap();
+    assert!((f32::from(band_restored.left()) - f32::from(band_before.left())).abs() < 2.0);
 }

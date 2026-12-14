@@ -300,7 +300,7 @@ if audio files moved since a project was saved, hex opens the **missing files** 
 - **locate project folder…**: choose a moved project folder to match saved paths beneath it, including older bounces kept in separate subfolders.
 - **search folders…**: recursively scan chosen folders. where saved, an exact audio-file fingerprint can find a renamed copy. older files use the saved name, length, and sample rate. use **audition** to compare candidates before choosing. save as adds fingerprints for readable sources within the save’s fingerprint budget.
 - **relink all found**: matches missing files against folders already indexed in the browser's sample library when a unique match exists (ambiguous multi-matches let you choose).
-- **open with missing offline**: opens the project immediately with missing arrangement clips playing silence and a **missing files: n** status pill. click the pill later to relink in a single undoable edit. note: missing sampler/device samples or session-clip files must still be located before opening.
+- **open with missing offline**: opens the project immediately with missing arrangement clips and missing sampler/device samples playing silence and a **missing files: n** status pill. click the pill later to relink clips or sampler assets in place in a single undoable edit. note: missing session-clip files must still be located before opening.
 - hex only reads your media files; it never renames, moves, or deletes them during relinking.
 
 ## explicit multi-tier recovery
@@ -865,26 +865,18 @@ open the device panel `+` picker to choose an instrument. use presets and a/b co
 
 ## sampler
 
-right-click an arrangement audio clip and choose **slice transients to sampler**.
-hex adds a sampler track with an editable midi pattern at the same time.
-solo the new track to hear it by itself. the original stays active. each
-key triggers a slice through to the next marker, even if you shorten its
-note. the first key is usually midi note 36 and moves lower for long
-patterns. one undo removes the new track and its imported asset.
+right-click an arrangement or session audio clip and choose **slice transients to sampler**.
+hex detects transients in memory (resampling when needed) and adds a sampler track in slice mode with an editable midi pattern at the same time.
+solo the new track to hear it by itself; the original clip stays active. each key triggers a slice through to the next marker, with the base note starting at midi note 36 (`c1`) and shifting lower for long patterns up to 128 slices. one undo removes the new track and its imported asset.
 
-use a plain, non-looping resident wav at the project rate. bounce edited
-or converted audio first. hex checks the file against the loaded audio
-and refuses changed samples. if the pattern exceeds 128 keys, shorten the
-clip and try again.
+drop a sample onto a standalone sampler from the sample browser, **project samples**, finder, or an online arrangement or session audio clip—or click **load** / **load sample…** to choose a file from disk. click **clr** to clear a loaded sample back to an empty sampler in one undo step, and click **▶** / **■** to audition the loaded file. sample replacement works in classic, one-shot, and slice modes.
 
-drop a browser sample on the sampler. turn **gain** or **pitch** to adjust the level and transpose by up to 48 semitones in either direction. the lower strip shows gain in db and the playback ratio at the root note.
-
-- drag the edges of the waveform to trim the sample. for precise placement, click the waveform and use the start or end button beside the cursor time. the frame fields use the original sample rate.
-- in classic mode, click **loop** to switch looping on or off. drag the handles on the lower strip of the waveform to move the loop edges independently of trim. press escape during a drag to cancel it.
-- increase **crossfade** to blend the loop seam. the shading and fade time show how much fits within both the loop and the audio before it in playback order. move the loop start inward if there is no pre-roll.
-- adjust **attack**, **decay**, **sustain** and **release** below the amp graph. the graph compresses long stages to keep short ones visible. trigger mode ignores release.
-- supports automation, user presets, and device-local modulators in loaded resident state.
-- *limitation*: replacing the currently loaded sample via the instrument panel currently requires classic mode.
+- **waveform navigation & editing**: scroll vertically (or click **+** / **−** / **1:1**) to zoom the waveform horizontally, and scroll horizontally (or click **<** / **>**) to pan. click to place the edit cursor and use **left** / **right** (**shift** for 1-frame fine nudging, **option** for 100-frame steps) plus the `[←` / `→]` buttons to set start and end at the cursor.
+- **direct handles & snap**: drag the visible **start** / **end** grab tabs to trim the sample, hold **shift** for fine adjustment, and double-click a handle to reset it to its default. toggle **0x** in the ruler to snap dragged trim, loop, and slice boundaries to nearby zero-crossings. a live readout shows the exact frame, time, or envelope value during drags.
+- **classic looping**: click **loop on** / **loop off** to toggle looping. drag the loop-in and loop-out tabs on the 16 px lower strip, drag the loop band body to shift the loop window atomically, or drag the warm-accent **crossfade** handle directly to adjust seam crossfade length. press **escape** during any drag to cancel.
+- **direct adsr & slice editing**: drag the **a**, **d**, **s**, and **r** nodes directly on the waveform (double-click a node to reset; trigger mode disables release and labels it **release off**). in **slice** mode, slice regions, markers, and midi key labels (`s1 c1`, …) render on the waveform: drag any slice marker, double-click the waveform or click **+slice** to add a slice, right-click a marker or click **-slice** to remove it, and edit **slice base** in the main tab.
+- **five compact control tabs**: switch between **main** (gain in db, transpose, trim, loop or slice controls, adsr), **playback** (mode: classic/one-shot/slice, gate/trigger, reverse, root note, detune, pan, velocity, fade in/out, loop mode forward/ping-pong, linear/equal-power crossfade law), **voice** (voices, poly/mono/legato, glide, choke, pitch bend range, amp hold/curve, interpolation, sustain-loop release tail), **filter** (off/lp/hp/bp/notch svf, cutoff, resonance, drive, keytrack, velocity, filter adsr), and **mod** (pitch envelope, internal lfo shape/retrigger/rate/pitch/filter/amp/pan depths, mod wheel).
+- **live playheads, presets & modulators**: up to 8 active polyphonic playheads and an active voice count badge animate directly over the waveform. loaded samplers support automation, user presets, a/b compare, and device-local modulators targeting all 18 modulatable sampler parameters across both track and unassigned source views.
 
 ## fm4
 
@@ -918,7 +910,7 @@ drop **filter** or another supported stereo effect after the instrument to proce
 
 drag a sound to move it. drop it on another sound to swap them. option-drag to an empty pad to make an independent copy. choose a swatch below **name** and **solo** to colour the pad and the brackets around its devices. **×** resets the colour. shift-click loaded pads to apply a colour, **mute** or **solo** together. click a single pad to clear the group. use **name** to rename the selected sound. the small waveform uses the sample’s original peak overview when available.
 
-the **gain** dial sets the whole rack’s level. the controls below it set the selected pad’s level, choke group and output. a loaded sampler shows the source waveform, trim controls and amp envelope. use **−** and **+** to adjust values, hold shift for fine adjustments and double-click a slider to reset it. click a switch to toggle it. scroll the parameter list for more controls.
+the **gain** dial sets the whole rack’s level. the controls below it set the selected pad’s level, choke group and output. a loaded pad sampler shares the standalone sampler’s waveform view, direct trim/loop/adsr handles, live per-pad playheads, and five control tabs (**main**, **playback**, **voice**, **filter**, **mod**). click or drag any numeric field (hold shift for fine adjustments, double-click to reset), and click toggles to switch discrete modes.
 
 for open and closed hats, click **choke** on both pads until they show the same number. shift-click steps backwards. playing one sends a note-off to the other. choose **aux** only when the rack’s auxiliary output is routed. **main** restores the normal output.
 

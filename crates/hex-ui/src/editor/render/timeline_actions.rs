@@ -22,6 +22,18 @@ impl EditorView {
     pub(super) fn attach_timeline_actions(root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
         root.on_action(cx.trace(|view, _: &MoveLeft, window, cx| {
             view.cancel_duplicate_chain();
+            if !view.midi_editor.focus.is_focused(window)
+                && !view.device_panel.sampler_parameter.is_text_editing()
+                && view.device_panel.active
+                && view.audio_detail.clip_view_open
+                && super::super::device_panel::nudge_sampler_cursor(
+                    view,
+                    if window.modifiers().alt { -100 } else { -10 },
+                )
+            {
+                cx.notify();
+                return;
+            }
             match super::super::session_navigation::arrow_target(
                 view.mode,
                 view.midi_editor.focus.is_focused(window),
@@ -48,6 +60,18 @@ impl EditorView {
         }))
         .on_action(cx.trace(|view, _: &MoveRight, window, cx| {
             view.cancel_duplicate_chain();
+            if !view.midi_editor.focus.is_focused(window)
+                && !view.device_panel.sampler_parameter.is_text_editing()
+                && view.device_panel.active
+                && view.audio_detail.clip_view_open
+                && super::super::device_panel::nudge_sampler_cursor(
+                    view,
+                    if window.modifiers().alt { 100 } else { 10 },
+                )
+            {
+                cx.notify();
+                return;
+            }
             match super::super::session_navigation::arrow_target(
                 view.mode,
                 view.midi_editor.focus.is_focused(window),
@@ -74,6 +98,15 @@ impl EditorView {
         }))
         .on_action(cx.trace(|view, _: &TrimLeft, window, cx| {
             view.cancel_duplicate_chain();
+            if !view.midi_editor.focus.is_focused(window)
+                && !view.device_panel.sampler_parameter.is_text_editing()
+                && view.device_panel.active
+                && view.audio_detail.clip_view_open
+                && super::super::device_panel::nudge_sampler_cursor(view, -1)
+            {
+                cx.notify();
+                return;
+            }
             if view.midi_editor.focus.is_focused(window) {
                 if view.midi_editor.selection.len() == 1 {
                     if let Some(note) = view.midi_editor.selection.primary()
@@ -105,6 +138,15 @@ impl EditorView {
         }))
         .on_action(cx.trace(|view, _: &TrimRight, window, cx| {
             view.cancel_duplicate_chain();
+            if !view.midi_editor.focus.is_focused(window)
+                && !view.device_panel.sampler_parameter.is_text_editing()
+                && view.device_panel.active
+                && view.audio_detail.clip_view_open
+                && super::super::device_panel::nudge_sampler_cursor(view, 1)
+            {
+                cx.notify();
+                return;
+            }
             if view.midi_editor.focus.is_focused(window) {
                 if view.midi_editor.selection.len() == 1 {
                     if let Some(note) = view.midi_editor.selection.primary()

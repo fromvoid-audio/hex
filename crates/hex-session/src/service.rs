@@ -226,11 +226,11 @@ pub use protocol::{
     AudioPreviewWaveform, BusyReason, DeviceClipboardAction, DeviceInsertCompletion,
     DeviceInsertOutcome, DevicePreview, DevicePreviewIdentity, EffectBusDestination, Event,
     ExportEvent, GainLaneEdit, MidiTakeCompletion, NativeDeviceDropSource, Request,
-    SamplerHistoryEdit, SamplerLoadCompletion, SamplerLoadSlot, SamplerLoadTarget, SamplerMidiEdit,
-    SamplerParameterEdit, SamplerParameterOwner, SamplerReplacementEdit, SamplerSliceEditRequest,
-    SaveCorrelation, ServiceError, SourceUtilityMove, SubmitError, TrackCatalogPlacement,
-    TrackClipboardAction, TrackSwitchState, TrackSwitchViewObservation, TuningPreview,
-    TuningPreviewIdentity, ViewState,
+    SamplerClearEdit, SamplerHistoryEdit, SamplerLoadCompletion, SamplerLoadSlot,
+    SamplerLoadTarget, SamplerLoopRegionEdit, SamplerMidiEdit, SamplerParameterEdit,
+    SamplerParameterOwner, SamplerReplacementEdit, SamplerSliceEditRequest, SaveCorrelation,
+    ServiceError, SourceUtilityMove, SubmitError, TrackCatalogPlacement, TrackClipboardAction,
+    TrackSwitchState, TrackSwitchViewObservation, TuningPreview, TuningPreviewIdentity, ViewState,
 };
 use protocol::{
     ControlledExport, EVENT_CAPACITY, EXPORT_EVENT_CAPACITY, REQUEST_CAPACITY,
