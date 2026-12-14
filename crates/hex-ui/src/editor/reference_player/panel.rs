@@ -290,6 +290,27 @@ impl EditorView {
                         ),
                 );
             }
+            let lufs_readout = match (
+                rp.displayed_mix_lufs(),
+                rp.displayed_reference_lufs(track.gain_millidb),
+            ) {
+                (Some(mix), Some(ref_lufs)) => {
+                    Some(format!("mix {mix:.1} · ref {ref_lufs:.1} lufs"))
+                }
+                (Some(mix), None) => Some(format!("mix {mix:.1} lufs")),
+                (None, Some(ref_lufs)) => Some(format!("ref {ref_lufs:.1} lufs")),
+                (None, None) => None,
+            }
+            .map(|lufs_text| {
+                div()
+                    .id("reference-lufs-readout")
+                    .debug_selector(|| "reference-lufs-readout".into())
+                    .ml(px(4.0))
+                    .text_size(px(9.0))
+                    .text_color(rgb(muted))
+                    .whitespace_nowrap()
+                    .child(theme::text(lufs_text))
+            });
             header = header
                 .child(slot_group)
                 .child(
@@ -339,8 +360,31 @@ impl EditorView {
                                 cx.stop_propagation();
                                 view.reference_adjust_gain_millidb(GAIN_STEP_MILLIDB, cx);
                             })),
+                        )
+                        .child(
+                            pill(
+                                "reference-lufs-match",
+                                if rp.volume_match_pending {
+                                    "match…".into()
+                                } else {
+                                    "match".into()
+                                },
+                                if rp.volume_match_pending {
+                                    "waiting for project playback to measure mix lufs · click to cancel"
+                                } else {
+                                    "match reference volume to project mix based on lufs"
+                                },
+                                rp.volume_match_active || rp.volume_match_pending,
+                                amber.accent,
+                                bg,
+                            )
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                cx.stop_propagation();
+                                view.reference_toggle_lufs_match(cx);
+                            })),
                         ),
                 )
+                .when_some(lufs_readout, |el, readout| el.child(readout))
                 .child(
                     div()
                         .ml(px(4.0))
