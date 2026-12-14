@@ -116,6 +116,7 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::SamplerEdit(_)
         | Request::SetDeviceParameter { .. }
         | Request::Import(_)
+        | Request::ImportReferenceTrack { .. }
         | Request::RecoverTruncatedImport(_)
         | Request::RelinkMedia(_)
         | Request::ImportDeviceAsset { .. }

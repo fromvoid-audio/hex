@@ -776,15 +776,18 @@ pub(in crate::service) fn decode_device_relinks(
 pub(in crate::service) struct PartitionedRelinks {
     pub(in crate::service) clip: BTreeMap<hex_project::AssetId, PathBuf>,
     pub(in crate::service) device: BTreeMap<hex_project::AssetId, PathBuf>,
+    pub(in crate::service) reference: BTreeMap<hex_project::AssetId, PathBuf>,
 }
 
-/// Partition incoming relinks into ordinary clip assets and device-original assets.
+/// Partition incoming relinks into ordinary clip assets, device-original assets,
+/// and reference-only assets.
 pub(in crate::service) fn partition_relinks(
     project: &Project,
     relinks: BTreeMap<hex_project::AssetId, PathBuf>,
 ) -> Result<PartitionedRelinks, SessionError> {
     let mut clip = BTreeMap::new();
     let mut device = BTreeMap::new();
+    let mut reference = BTreeMap::new();
     for (id, path) in relinks {
         let asset = project
             .asset(id)
@@ -794,11 +797,44 @@ pub(in crate::service) fn partition_relinks(
         }
         if asset.original_source().is_some() {
             device.insert(id, path);
+        } else if crate::service::reference_audio::is_reference_only_asset(project, id) {
+            reference.insert(id, path);
         } else {
             clip.insert(id, path);
         }
     }
-    Ok(PartitionedRelinks { clip, device })
+    Ok(PartitionedRelinks {
+        clip,
+        device,
+        reference,
+    })
+}
+
+/// Validate found files for in-place relinking of offline reference-only assets.
+pub(in crate::service) fn verify_reference_relinks(
+    session: &Session,
+    relinks: BTreeMap<hex_project::AssetId, PathBuf>,
+) -> Result<Vec<(hex_project::AssetId, PathBuf)>, SessionError> {
+    let mut paths = Vec::new();
+    paths
+        .try_reserve_exact(relinks.len())
+        .map_err(|_| SessionError::Allocation)?;
+    for (asset, path) in relinks {
+        if session.shutdown.load(Ordering::Acquire) {
+            return Err(SessionError::Invalid("relink cancelled"));
+        }
+        let metadata = session
+            .project()
+            .asset(asset)
+            .ok_or(SessionError::Invalid("relinked media no longer exists"))?;
+        let path = absolute_document_path(&path).map_err(SessionError::NativeAudio)?;
+        crate::service::reference_audio::verify_reference_file(metadata, &path, || {
+            session.shutdown.load(Ordering::Acquire)
+        })
+        .map_err(SessionError::NativeAudio)?;
+        paths.push((asset, path));
+    }
+    Ok(paths)
 }
 
 /// Relink offline media through the resident native publication path.
@@ -813,6 +849,7 @@ pub(in crate::service) fn relink_files(
     let PartitionedRelinks {
         clip: clip_relinks,
         device: device_relinks,
+        reference: reference_relinks,
     } = partition_relinks(session.project(), relinks)?;
     let mut last_revision = None;
     if !device_relinks.is_empty() {
@@ -876,6 +913,23 @@ pub(in crate::service) fn relink_files(
         )?;
         *current = accepted;
         last_revision = Some(revision);
+    }
+    if !reference_relinks.is_empty() {
+        let paths = verify_reference_relinks(session, reference_relinks)?;
+        let command = Command::from(hex_project::ClipCommand::RelinkAssets(paths));
+        let (_, snapshot) = session.execute_resident_command_with_originals(
+            command,
+            Vec::new(),
+            ResidentSinkContext {
+                context,
+                sink,
+                admission,
+            },
+            current.as_ref(),
+        )?;
+        let prepared = Arc::clone(&snapshot.prepared);
+        *current = Some(snapshot);
+        last_revision = Some(prepared);
     }
     last_revision.ok_or(SessionError::Invalid("relink must contain 1..4096 files"))
 }

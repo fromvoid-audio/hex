@@ -292,6 +292,7 @@ impl WorkerLoop {
                 | Request::GroupClips { .. }
                 | Request::GroupTimeRange { .. }
                 | Request::Import(..)
+                | Request::ImportReferenceTrack { .. }
                 | Request::ImportAudioBatch { .. }
                 | Request::ImportToNewTrack { .. }
                 | Request::ImportToNewTrackWithGain { .. }

@@ -8,6 +8,24 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             ctx.outcome.error = Some("clip paint target was not resolved".into());
         }
 
+        Request::ImportReferenceTrack { path } => {
+            let cancel = Arc::clone(&ctx.worker.doc.session.shutdown);
+            match reference_audio::prepare_reference_import_command(
+                ctx.worker.doc.session.project(),
+                &path,
+                &cancel,
+            ) {
+                Ok(command) => {
+                    let flow = handle(ctx, Request::Edit(command));
+                    if ctx.outcome.error.is_none() {
+                        ctx.outcome.status = Some("reference track loaded".into());
+                    }
+                    return flow;
+                }
+                Err(reason) => ctx.outcome.error = Some(reason),
+            }
+        }
+
         Request::Edit(_)
             if ctx.meta.failed_plugin_adoption.is_some()
                 && (!ctx.worker.io.events.resident_publication_enabled()

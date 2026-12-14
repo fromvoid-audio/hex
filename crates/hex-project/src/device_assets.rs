@@ -14,10 +14,12 @@ impl Project {
             .tracks()
             .iter()
             .filter_map(|track| track.frozen().map(|f| f.asset));
+        let reference = self.reference_track.as_ref().map(|r| r.asset);
         let used: BTreeSet<_> = self
             .clip_asset_ids()
             .chain(self.device_asset_ids())
             .chain(frozen)
+            .chain(reference)
             .collect();
         if used.len() < self.assets.len() {
             self.assets.retain(|id, _| used.contains(id));

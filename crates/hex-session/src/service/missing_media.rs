@@ -86,6 +86,9 @@ pub enum MediaUsage {
     FrozenTrack {
         track: String,
     },
+    ReferenceTrack {
+        name: String,
+    },
 }
 
 impl MediaUsage {
@@ -96,6 +99,7 @@ impl MediaUsage {
             Self::SessionClip { track, scene, clip } => format!("{track} · {scene} · {clip}"),
             Self::Device { track, device } => format!("{track} · {device}"),
             Self::FrozenTrack { track } => format!("{track} · frozen"),
+            Self::ReferenceTrack { name } => format!("{name} · reference"),
         }
     }
 }
@@ -316,6 +320,13 @@ fn with_usages(project: &Project, mut missing: Vec<MissingMedia>) -> Vec<Missing
                 }
             });
         }
+    }
+    if let Some(reference) = project.reference_track()
+        && let Some(item) = by_asset.get_mut(&reference.asset.value())
+    {
+        item.record_usage(|| MediaUsage::ReferenceTrack {
+            name: reference.name.clone(),
+        });
     }
     missing
 }
