@@ -498,6 +498,7 @@ pub(super) fn same_shell(
         main_processing_bypassed,
         main_mono,
         main_automation_mode,
+        reference_track,
         tempo_map,
         meter_map,
         offline_assets,
@@ -577,6 +578,7 @@ pub(super) fn same_shell(
         || main_processing_bypassed != &b.main_processing_bypassed
         || main_mono != &b.main_mono
         || main_automation_mode != &b.main_automation_mode
+        || reference_track != &b.reference_track
         || tempo_map != &b.tempo_map
         || meter_map != &b.meter_map
         || tracks.len() != b.tracks.len()

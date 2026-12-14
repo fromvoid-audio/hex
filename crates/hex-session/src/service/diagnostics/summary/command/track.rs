@@ -248,6 +248,24 @@ pub(super) fn track_command(value: &TrackCommand) -> Description {
         TrackCommand::MasterGainBy { amount } => {
             describe!("master_gain_by"; ["amount" => amount]; omitted="")
         }
+        TrackCommand::SetReferenceTrackWithAsset(_) => {
+            describe!("set_reference_track_with_asset"; []; omitted="path,name")
+        }
+        TrackCommand::SetReferenceTrack { asset, .. } => {
+            describe!("set_reference_track"; ["asset" => asset.value()]; omitted="name")
+        }
+        TrackCommand::ClearReferenceTrack => {
+            describe!("clear_reference_track"; []; omitted="")
+        }
+        TrackCommand::SetReferenceGain { gain_millidb } => {
+            describe!("set_reference_gain"; ["gain_millidb" => gain_millidb]; omitted="")
+        }
+        TrackCommand::SetReferenceSlot { index, slot } => {
+            describe!("set_reference_slot"; ["index" => index, "present" => slot.is_some()]; omitted="label")
+        }
+        TrackCommand::SetReferenceActiveSlot { slot } => {
+            describe!("set_reference_active_slot"; ["present" => slot.is_some(), "slot" => slot.unwrap_or(u8::MAX)]; omitted="")
+        }
         TrackCommand::ToggleMute(value0) => {
             describe!("toggle_mute"; ["value0" => value0.value()]; omitted="")
         }

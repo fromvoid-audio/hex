@@ -63,6 +63,7 @@ impl Project {
         let main_processing_bypassed = snapshot.main_processing_bypassed;
         let main_mono = snapshot.main_mono;
         let automation_mode_entries = std::mem::take(&mut snapshot.automation_modes);
+        let reference_track_snapshot = snapshot.reference_track.take();
         let track_focal_range_entries = std::mem::take(&mut snapshot.track_focal_ranges);
         if solo_locked_track_entries.len() > MAX_TRACKS
             || solo_locked_track_entries
@@ -543,6 +544,9 @@ impl Project {
         project.main_processing_bypassed = main_processing_bypassed;
         project.main_mono = main_mono;
         project.main_automation_mode = main_automation_mode;
+        project.reference_track = reference_track_snapshot
+            .map(|entry| entry.into_track(&project.assets).map(Box::new))
+            .transpose()?;
         project.session = session.into();
         project.loop_region = snapshot.loop_region;
         project.master_gain = snapshot.master_gain;
@@ -574,6 +578,7 @@ impl Project {
         std::sync::Arc::clone(&project.aliases).validate_and_bind(&mut project)?;
         project.validate_retained_audio_roots()?;
         project.validate_device_asset_references()?;
+        project.validate_reference_track()?;
         project.validate_device_automation()?;
         project.validate_device_modulation()?;
         for track in &project.tracks {

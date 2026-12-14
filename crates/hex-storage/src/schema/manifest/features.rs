@@ -7,8 +7,8 @@ use super::capabilities::{
     contains_device_output_routes, contains_fade_endpoint_floors, contains_group_track_limit,
     contains_linked_scene_placements, contains_main_mono, contains_midi_expression,
     contains_midi_processor, contains_processing_bypass, contains_project_target_gain,
-    contains_session_follow_action, contains_solo_lock, contains_track_focal_ranges,
-    contains_track_io_routing, contains_track_mark_types,
+    contains_reference_track, contains_session_follow_action, contains_solo_lock,
+    contains_track_focal_ranges, contains_track_io_routing, contains_track_mark_types,
 };
 use super::dto::ProjectDe;
 use crate::{CAPABILITY_MANIFEST_SCHEMA_VERSION, Project, StorageError};
@@ -637,6 +637,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         crate::RAMP_MODULATOR_SCHEMA_VERSION,
         "older schema cannot save ramp modulation",
         crate::schema::device_modulation::contains_ramp,
+    ),
+    SchemaFeature::manifest(
+        "reference_track",
+        crate::REFERENCE_TRACK_SCHEMA_VERSION,
+        "older schema cannot save a project reference track",
+        contains_reference_track,
+        ManifestGate::Dto {
+            refusal: "schemas before 160 cannot carry reference_track",
+            present: |project| project.reference_track.is_some(),
+        },
     ),
     SchemaFeature::legacy(
         "retained_receiver",

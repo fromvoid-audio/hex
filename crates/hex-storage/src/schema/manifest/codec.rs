@@ -9,8 +9,8 @@ use super::devices::{
 };
 use super::dto::{
     AutoFirstSectionDto, AutomationModeEntryDto, DeviceChainOutSectionDto, DocumentDe, DocumentSer,
-    FocalRangeDto, GroupTrackLimitDto, MarkTypeDto, ProjectSer, SceneFollowActionDto,
-    TrackFocalRangesDto, TrackMidiProcessorSer,
+    FocalRangeDto, GroupTrackLimitDto, MarkTypeDto, ProjectSer, ReferenceTrackDto,
+    SceneFollowActionDto, TrackFocalRangesDto, TrackMidiProcessorSer,
 };
 use super::features::{validate_manifest_post_decode, validate_manifest_pre_decode};
 use super::{SliceSeq, invalid};
@@ -216,6 +216,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             .into_iter()
             .map(AutomationModeEntryDto::from)
             .collect(),
+        reference_track: project.reference_track().map(ReferenceTrackDto::from),
         device_output_routes: project
             .device_output_routes()
             .iter()
@@ -462,6 +463,7 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
         main_processing_bypassed: body.main_processing_bypassed,
         main_mono: body.main_mono,
         automation_modes: body.automation_modes.into_iter().map(Into::into).collect(),
+        reference_track: body.reference_track.map(Into::into),
         mark_types,
         track_focal_ranges,
         audio_feeds: body.audio_feeds.into_iter().map(Into::into).collect(),

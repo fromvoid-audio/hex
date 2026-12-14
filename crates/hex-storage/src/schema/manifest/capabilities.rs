@@ -182,6 +182,12 @@ pub(crate) fn contains_automation_modes(project: &Project) -> bool {
     project.has_non_default_automation_modes()
 }
 
+/// True when `project` carries a stored reference track, requiring schema 160
+/// (`reference_track`).
+pub(crate) fn contains_reference_track(project: &Project) -> bool {
+    project.reference_track().is_some()
+}
+
 fn clip_has_audio_clip_loop_lead_in(clip: &hex_project::Clip) -> bool {
     clip.audio_edit()
         .is_some_and(|edit| edit.loop_range.is_some() || edit.repeat_lead_in.is_some())

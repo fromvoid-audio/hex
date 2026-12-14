@@ -44,6 +44,8 @@ pub struct Snapshot {
     pub main_mono: bool,
     /// Strictly ascending non-`Read` console automation modes across Main, returns, and tracks.
     pub automation_modes: Vec<crate::AutomationModeSnapshot>,
+    /// Optional project-stored reference track and cue/loop slots.
+    pub reference_track: Option<crate::ReferenceTrackSnapshot>,
     /// Ordered project-defined visual mark types.
     pub mark_types: Vec<crate::MarkTypeSnapshot>,
     /// Strictly ascending track IDs carrying visual Arrangement focal ranges.

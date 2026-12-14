@@ -223,6 +223,7 @@ impl Editor {
         candidate.validate_changed_arrangement_occupancy(&self.project)?;
         candidate.validate_changed_retained_audio_roots(&self.project)?;
         candidate.validate_device_asset_references()?;
+        candidate.validate_reference_track()?;
         candidate.validate_device_automation()?;
         candidate.validate_device_modulation()?;
         candidate.validate_changed_midi_volumes(&self.project)?;

@@ -73,6 +73,12 @@ pub use audio_event_fade::AudioEventFade;
 mod project_rate;
 pub use project_rate::SampleRateMode;
 mod project_tempo;
+mod reference_track;
+pub use reference_track::{
+    MAX_REFERENCE_SLOT_LABEL_BYTES, REFERENCE_GAIN_MAX_MILLIDB, REFERENCE_GAIN_MIN_MILLIDB,
+    REFERENCE_SLOT_COUNT, ReferenceSlot, ReferenceTrack, ReferenceTrackAssetImport,
+    ReferenceTrackSnapshot,
+};
 mod track_gain_group;
 pub use track_gain_group::RelativeTrackGains;
 mod retained_audio;

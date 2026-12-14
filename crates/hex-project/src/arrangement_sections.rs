@@ -365,6 +365,7 @@ impl Project {
             main_processing_bypassed,
             main_mono,
             main_automation_mode,
+            reference_track,
             tempo_map,
             meter_map,
         } = self;
@@ -396,6 +397,7 @@ impl Project {
             && *main_processing_bypassed == other.main_processing_bypassed
             && *main_mono == other.main_mono
             && *main_automation_mode == other.main_automation_mode
+            && *reference_track == other.reference_track
             && *tracks == other.tracks
     }
     pub fn preview_section_reorder(

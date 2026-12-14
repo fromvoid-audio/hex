@@ -3498,3 +3498,97 @@ fn schema158_preserves_sampler_v4_and_keeps_v2_v3_on_older_schemas() {
     downgraded["version"] = serde_json::json!(crate::DRUM_PAD_EFFECTS_SCHEMA_VERSION);
     assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
 }
+
+#[test]
+fn schema160_reference_track_round_trips_migrates_159_and_refuses_downgrade() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    // Baseline schema 159 fixture (automation mode only, no reference track)
+    // stays at schema 159 and decodes with `reference_track == None`.
+    editor
+        .execute(Command::from(
+            hex_project::AutomationCommand::SetAutomationMode {
+                owner: hex_project::AutomationModeOwner::Main,
+                mode: hex_project::AutomationMode::Latch,
+            },
+        ))
+        .unwrap();
+    assert_eq!(
+        crate::schema_version_for(editor.project()),
+        crate::AUTOMATION_MODES_SCHEMA_VERSION
+    );
+    let schema159_bytes = crate::encode(editor.project()).unwrap();
+    let migrated = crate::decode(&schema159_bytes).unwrap();
+    assert_eq!(&migrated, editor.project());
+    assert!(migrated.reference_track().is_none());
+
+    // Loading a reference track with 4 cue/loop slots, gain trim, and active
+    // slot promotes to schema 160 (`reference_track` capability).
+    editor
+        .execute(Command::from(
+            hex_project::TrackCommand::SetReferenceTrackWithAsset(Box::new(
+                hex_project::ReferenceTrackAssetImport {
+                    path: "references/master_ref.wav".into(),
+                    name: "master ref".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 480_000,
+                    playback_frames: 480_000,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                    source_fingerprint: None,
+                    original_source: None,
+                },
+            )),
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetReferenceGain {
+            gain_millidb: -3_500,
+        }))
+        .unwrap();
+    for index in 0..4_u8 {
+        let start_frame = u64::from(index) * 96_000;
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetReferenceSlot {
+                index,
+                slot: Some(hex_project::ReferenceSlot {
+                    start_frame,
+                    end_frame: Some(start_frame + 48_000),
+                    loop_enabled: index % 2 == 0,
+                    label: format!("cue {}", index + 1),
+                }),
+            }))
+            .unwrap();
+    }
+    editor
+        .execute(Command::from(
+            hex_project::TrackCommand::SetReferenceActiveSlot { slot: Some(1) },
+        ))
+        .unwrap();
+
+    let project = editor.project();
+    assert_eq!(
+        crate::schema_version_for(project),
+        crate::REFERENCE_TRACK_SCHEMA_VERSION
+    );
+    let encoded = crate::encode(project).unwrap();
+    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::REFERENCE_TRACK_SCHEMA_VERSION);
+    assert!(
+        json["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "reference_track")
+    );
+    let decoded = crate::decode(&encoded).unwrap();
+    assert_eq!(&decoded, project);
+    assert_eq!(decoded.reference_track(), project.reference_track());
+
+    // Downgrading schema 160 to 159 while carrying reference_track must fail.
+    json["version"] = serde_json::json!(crate::AUTOMATION_MODES_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+
+    // Missing asset reference inside reference_track must fail cleanly.
+    json["version"] = serde_json::json!(crate::REFERENCE_TRACK_SCHEMA_VERSION);
+    json["project"]["reference_track"]["asset"] = serde_json::json!(999_999);
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+}
