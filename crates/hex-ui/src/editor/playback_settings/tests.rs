@@ -1068,6 +1068,7 @@ fn start_playback_on_record_settings_toggle_persists_and_reloads(cx: &mut TestAp
             live_mode: false,
             automation_record_with_record: true,
             start_playback_on_record: true,
+            ..PlaybackPreferences::default()
         };
         cx.notify();
     });

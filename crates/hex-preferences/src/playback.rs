@@ -7,9 +7,36 @@ use crate::storage::{
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// Post-pass safety behavior applied to tracks, returns, and Main in
+/// `AutomationMode::Write` after playback stops or finishes a loop pass.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WriteEndBehavior {
+    /// Downgrade `Write` owners to `Latch` after a pass (default classic console safety).
+    #[default]
+    SwitchToLatch,
+    /// Downgrade `Write` owners to `Touch` after a pass.
+    SwitchToTouch,
+    /// Keep owners in `Write` mode across passes.
+    StayInWrite,
+}
+
+impl WriteEndBehavior {
+    pub const ALL: [Self; 3] = [Self::SwitchToLatch, Self::SwitchToTouch, Self::StayInWrite];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::SwitchToLatch => "switch to latch",
+            Self::SwitchToTouch => "switch to touch",
+            Self::StayInWrite => "stay in write",
+        }
+    }
+}
+
 /// Application playback and recording policy choices, including held-MIDI note chase,
-/// Live Mode, automatic automation record with normal record, and whether enabling
-/// normal record starts playback automatically.
+/// Live Mode, automatic automation record with normal record, whether enabling
+/// normal record starts playback automatically, Write-mode auto-drop behavior,
+/// and whether console automation modes require transport Record to write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PlaybackPreferences {
@@ -23,6 +50,11 @@ pub struct PlaybackPreferences {
     /// When enabled, turning on normal record starts playback automatically if
     /// stopped; when disabled, record mode arms without starting playback.
     pub start_playback_on_record: bool,
+    /// Safety behavior applied to `Write`-mode owners after a pass ends (stop or loop wrap).
+    pub write_end_behavior: WriteEndBehavior,
+    /// When disabled (default), console `Touch`/`Latch`/`Write` modes write during
+    /// ordinary playback; when enabled, writing also requires transport Record armed.
+    pub automation_follows_transport_record: bool,
 }
 
 impl Default for PlaybackPreferences {
@@ -32,6 +64,8 @@ impl Default for PlaybackPreferences {
             live_mode: true,
             automation_record_with_record: true,
             start_playback_on_record: true,
+            write_end_behavior: WriteEndBehavior::SwitchToLatch,
+            automation_follows_transport_record: false,
         }
     }
 }
@@ -94,13 +128,13 @@ mod tests {
         assert!(PlaybackPreferences::default().automation_record_with_record);
         assert!(PlaybackPreferences::default().start_playback_on_record);
         assert_eq!(
+            PlaybackPreferences::default().write_end_behavior,
+            WriteEndBehavior::SwitchToLatch
+        );
+        assert!(!PlaybackPreferences::default().automation_follows_transport_record);
+        assert_eq!(
             load_playback_preferences(&path).unwrap(),
-            PlaybackPreferences {
-                note_chase: true,
-                live_mode: true,
-                automation_record_with_record: true,
-                start_playback_on_record: true,
-            }
+            PlaybackPreferences::default()
         );
         assert!(!app_support_dir_from(&dir.0).exists());
 
@@ -108,48 +142,50 @@ mod tests {
         for (bytes, expected) in [
             (
                 br#"{"version":1,"preferences":{}}"#.as_slice(),
-                PlaybackPreferences {
-                    note_chase: true,
-                    live_mode: true,
-                    automation_record_with_record: true,
-                    start_playback_on_record: true,
-                },
+                PlaybackPreferences::default(),
             ),
             (
                 br#"{"version":1,"preferences":{"note_chase":false}}"#.as_slice(),
                 PlaybackPreferences {
                     note_chase: false,
-                    live_mode: true,
-                    automation_record_with_record: true,
-                    start_playback_on_record: true,
+                    ..PlaybackPreferences::default()
                 },
             ),
             (
                 br#"{"version":1,"preferences":{"live_mode":false}}"#.as_slice(),
                 PlaybackPreferences {
-                    note_chase: true,
                     live_mode: false,
-                    automation_record_with_record: true,
-                    start_playback_on_record: true,
+                    ..PlaybackPreferences::default()
                 },
             ),
             (
                 br#"{"version":1,"preferences":{"automation_record_with_record":false}}"#
                     .as_slice(),
                 PlaybackPreferences {
-                    note_chase: true,
-                    live_mode: true,
                     automation_record_with_record: false,
-                    start_playback_on_record: true,
+                    ..PlaybackPreferences::default()
                 },
             ),
             (
                 br#"{"version":1,"preferences":{"start_playback_on_record":false}}"#.as_slice(),
                 PlaybackPreferences {
-                    note_chase: true,
-                    live_mode: true,
-                    automation_record_with_record: true,
                     start_playback_on_record: false,
+                    ..PlaybackPreferences::default()
+                },
+            ),
+            (
+                br#"{"version":1,"preferences":{"write_end_behavior":"switch_to_touch","automation_follows_transport_record":true}}"#.as_slice(),
+                PlaybackPreferences {
+                    write_end_behavior: WriteEndBehavior::SwitchToTouch,
+                    automation_follows_transport_record: true,
+                    ..PlaybackPreferences::default()
+                },
+            ),
+            (
+                br#"{"version":1,"preferences":{"write_end_behavior":"stay_in_write"}}"#.as_slice(),
+                PlaybackPreferences {
+                    write_end_behavior: WriteEndBehavior::StayInWrite,
+                    ..PlaybackPreferences::default()
                 },
             ),
         ] {
@@ -175,6 +211,14 @@ mod tests {
                             live_mode,
                             automation_record_with_record,
                             start_playback_on_record,
+                            write_end_behavior: if note_chase {
+                                WriteEndBehavior::SwitchToLatch
+                            } else if live_mode {
+                                WriteEndBehavior::SwitchToTouch
+                            } else {
+                                WriteEndBehavior::StayInWrite
+                            },
+                            automation_follows_transport_record: !start_playback_on_record,
                         };
                         save_playback_preferences(&path, preferences).unwrap();
                         assert_eq!(load_playback_preferences(&path).unwrap(), preferences);

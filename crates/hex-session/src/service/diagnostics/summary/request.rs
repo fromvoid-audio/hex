@@ -455,6 +455,26 @@ pub(in super::super) fn request(value: &Request) -> Description {
         } => {
             describe!("set_automation_record_tracks"; ["project_generation" => project_generation, "revision" => revision, "track_count" => tracks.len()]; omitted="tracks")
         }
+        Request::FlushAutomationPass {
+            project_generation,
+            revision,
+        } => {
+            describe!("flush_automation_pass"; ["project_generation" => project_generation, "revision" => revision]; omitted="")
+        }
+        Request::FlushOwnerAutomation {
+            project_generation,
+            revision,
+            ..
+        } => {
+            describe!("flush_owner_automation"; ["project_generation" => project_generation, "revision" => revision]; omitted="owner")
+        }
+        Request::CommitAutomationPass {
+            project_generation,
+            revision,
+            pass,
+        } => {
+            describe!("commit_automation_pass"; ["project_generation" => project_generation, "revision" => revision, "command_count" => pass.automation_commands.len(), "mode_downgrade" => pass.mode_downgrade.is_some()]; omitted="pass")
+        }
         Request::PreparePausedInputMonitor { request, .. } => {
             describe!("prepare_paused_input_monitor"; ["project_generation" => request.source.context.project_generation, "revision" => request.source.context.editor_revision, "audio_revision" => request.source.audio_revision, "transport_epoch" => request.transport_epoch, "track" => request.track.value()]; omitted="reply channel")
         }

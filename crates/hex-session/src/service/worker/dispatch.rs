@@ -313,6 +313,9 @@ impl WorkerLoop {
                 | Request::AppendSourceUtility { .. }
                 | Request::ArmNativeParameterRecording { .. }
                 | Request::SetAutomationRecordTracks { .. }
+                | Request::FlushAutomationPass { .. }
+                | Request::FlushOwnerAutomation { .. }
+                | Request::CommitAutomationPass { .. }
                 | Request::AssignSampler { .. }
                 | Request::BindUnassignedNativeSource { .. }
                 | Request::ChooseNativeSourceReceiver { .. }

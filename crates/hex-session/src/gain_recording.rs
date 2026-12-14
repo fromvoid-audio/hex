@@ -236,14 +236,27 @@ pub fn finish_mixer_take(
             }
             0.0_f32..=2.0_f32
         }
-        MixerLaneTarget::Mute => return Err("mute lane does not use continuous mixer capture"),
+        MixerLaneTarget::Mute => 0.0_f32..=1.0_f32,
     };
     let existing = match target {
         MixerLaneTarget::Balance => owner.balance_lane().points(),
         MixerLaneTarget::Send(return_id) => owner
             .send_lane(return_id)
             .map_or(&[][..], hex_project::MixerAutomationLane::points),
-        MixerLaneTarget::Mute => &[],
+        MixerLaneTarget::Mute => owner.mute_lane().points(),
+    };
+    let is_mute = target == MixerLaneTarget::Mute;
+    let outgoing = if is_mute {
+        AutomationInterpolation::Step
+    } else {
+        AutomationInterpolation::Linear
+    };
+    let normalize_value = |value: f32| {
+        if is_mute {
+            if value >= 0.5 { 1.0 } else { 0.0 }
+        } else {
+            value
+        }
     };
     if events.is_empty() {
         return Ok(existing.to_vec());
@@ -317,7 +330,13 @@ pub fn finish_mixer_take(
             .iter()
             .find(|send| send.return_track() == return_id)
             .map_or(0.0, hex_project::SendLevel::gain),
-        MixerLaneTarget::Mute => 0.0,
+        MixerLaneTarget::Mute => {
+            if owner.muted() {
+                1.0
+            } else {
+                0.0
+            }
+        }
     };
     let eval_at = |points: &[MixerAutomationPoint], beat: hex_project::BeatTime| -> f32 {
         hex_project::MixerAutomationLane::new(target, points.to_vec())
@@ -356,16 +375,18 @@ pub fn finish_mixer_take(
             }
         }
         let mut push_dedup = |beat: hex_project::BeatTime, value: f32| {
+            let value = normalize_value(value);
             if let Some(last) = next_points.last_mut()
                 && last.beat == beat
             {
                 last.value = value;
+                last.outgoing = outgoing;
                 return;
             }
             next_points.push(MixerAutomationPoint {
                 beat,
                 value,
-                outgoing: AutomationInterpolation::Linear,
+                outgoing,
             });
         };
         push_dedup(start_beat, held);
@@ -624,5 +645,65 @@ mod mixer_take_tests {
         )
         .unwrap();
         assert!(!mixer_points.is_empty());
+    }
+
+    #[test]
+    fn finish_mixer_take_supports_mute_with_step_breakpoints_and_rejoin() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let events = [
+            AppliedGain {
+                sequence: 1,
+                performance_frame: 24_000,
+                content_frame: 24_000,
+                loop_pass: 0,
+                gain: 1.0,
+            },
+            AppliedGain {
+                sequence: 2,
+                performance_frame: 48_000,
+                content_frame: 48_000,
+                loop_pass: 0,
+                gain: 0.0,
+            },
+            AppliedGain {
+                sequence: 3,
+                performance_frame: 72_000,
+                content_frame: 72_000,
+                loop_pass: 0,
+                gain: 0.8,
+            },
+        ];
+        let end = GainTakeEnd {
+            performance_frame: 96_000,
+            content_frame: 96_000,
+            loop_pass: 0,
+        };
+        let mute_points = finish_mixer_take(
+            editor.project(),
+            track,
+            hex_project::MixerLaneTarget::Mute,
+            48_000,
+            &events,
+            end,
+        )
+        .unwrap();
+        assert_eq!(mute_points.len(), 4);
+        assert!(
+            mute_points
+                .iter()
+                .all(|pt| pt.outgoing == hex_project::AutomationInterpolation::Step)
+        );
+        assert_eq!(mute_points[0].value, 1.0);
+        assert_eq!(mute_points[1].value, 0.0);
+        assert_eq!(mute_points[2].value, 1.0);
+        assert_eq!(mute_points[3].value, 0.0);
     }
 }

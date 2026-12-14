@@ -446,6 +446,26 @@ pub enum Request {
         revision: u64,
         tracks: Vec<hex_project::TrackId>,
     },
+    /// Explicit synchronization barrier to flush all active/latched console
+    /// automation lanes for the current project generation and revision.
+    FlushAutomationPass {
+        project_generation: u64,
+        revision: u64,
+    },
+    /// Explicit synchronization barrier to flush active/latched console
+    /// automation lanes belonging to a single owner (`Track`, `Return`, or `Main`).
+    FlushOwnerAutomation {
+        project_generation: u64,
+        revision: u64,
+        owner: hex_project::AutomationModeOwner,
+    },
+    /// Atomically commit a flushed multi-lane Touch, Latch, or Write automation
+    /// pass as one Undo/Redo step (followed by any `WriteEndBehavior` downgrade).
+    CommitAutomationPass {
+        project_generation: u64,
+        revision: u64,
+        pass: crate::automation_pass::AutomationPassCommit,
+    },
     ArmGainRecording {
         project_generation: u64,
         revision: u64,
