@@ -377,7 +377,7 @@ mod tests {
         let temp = crate::test_temp::TempFile::new("analysis-reopen", "wav");
         let cache = crate::test_temp::TempDir::new("analysis-reopen");
         let mut bytes = Vec::new();
-        let data = 16_384u32;
+        let data = 131_072u32;
         bytes.extend(b"RIFF");
         bytes.extend((36 + data).to_le_bytes());
         bytes.extend(b"WAVEfmt ");
@@ -422,6 +422,27 @@ mod tests {
             reopened.cached_waveform().unwrap().has_identical_channels(),
             first.cached_waveform().unwrap().has_identical_channels()
         );
+        if reopened.has_unchanged_durable_source_stamp() {
+            let mut warm = reopened.clone();
+            assert!(warm.reuse_waveform_on_control(&first, || true).is_err());
+            let mut polls = 0;
+            assert!(
+                warm.reuse_waveform_on_control(&first, || {
+                    polls += 1;
+                    false
+                })
+                .unwrap()
+            );
+            // A second verification pass polls cancellation for every page.
+            assert!(
+                polls < warm.verified_manifest().page_digests().len(),
+                "{polls} polls"
+            );
+            assert!(Arc::ptr_eq(
+                warm.cached_waveform().unwrap(),
+                first.cached_waveform().unwrap()
+            ));
+        }
         let other_rate =
             VerifiedAudioFile::load_analysis(&cache, path, 48_000, None, limits, || false).unwrap();
         assert!(other_rate.cached_waveform().is_none());
