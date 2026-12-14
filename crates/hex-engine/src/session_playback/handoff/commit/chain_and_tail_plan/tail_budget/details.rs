@@ -235,7 +235,7 @@ impl SessionPlayback {
                     .ok_or(SessionPlaybackError::ReleaseBankFull)?;
             }
             tail_processor_count = tail_processor_count
-                .checked_add(1 + usize::from(runtime.has_midi_processor()))
+                .checked_add(1 + runtime.midi_processor_count())
                 .ok_or(SessionPlaybackError::ReleaseBankFull)?;
             tail_runtime_bytes = tail_runtime_bytes
                 .checked_add(runtime.declared_pair_bytes())

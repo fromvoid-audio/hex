@@ -121,7 +121,29 @@ pub(super) fn render_mutable_instrument_chunk<
     } else {
         None
     };
-    let applied = context.transient.is_some();
+    let mut source_midi_applied = false;
+    if !output.is_empty()
+        && let Some(track) = context.revision.arrangement().tracks().get(index)
+        && track.receives_source_audio()
+        && let Some(runtime) = context.runtimes.get_mut(index).and_then(Option::as_mut)
+        && let Some(processing) = processing.as_ref()
+    {
+        let mut matched: Option<(
+            std::num::NonZeroU64,
+            Option<hex_lattice::NativeTransientValue>,
+        )> = None;
+        for id in runtime.source_midi_processor_identities() {
+            if let Some(input) = processing.for_source_device_id(track.source_id(), Some(id.get()))
+            {
+                matched = Some((id, input.operation.value()));
+                break;
+            }
+        }
+        if let Some((id, value)) = matched {
+            source_midi_applied = runtime.set_source_midi_processor_transient(id, value);
+        }
+    }
+    let applied = context.transient.is_some() || source_midi_applied;
     render_mutable_instrument_inner(context, index, output)?;
     if let Some(mut processing) = processing {
         if applied {

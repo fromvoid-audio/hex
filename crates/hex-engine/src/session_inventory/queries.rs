@@ -171,14 +171,19 @@ impl PreparedSessionInventory {
             .map(|program| &program.values)
     }
 
-    /// Look up any track MIDI processor automation program by canonical device ID.
+    /// Look up any track or source-prefix MIDI processor automation program by canonical device ID.
     pub(crate) fn midi_processor_automation_for_device(
         &self,
         device: DeviceId,
     ) -> Option<&hex_lattice::PreparedParameterAutomation> {
         self.mutable_instruments
             .iter()
-            .filter_map(|entry| entry.midi_processor.as_ref())
+            .flat_map(|entry| {
+                entry
+                    .midi_processor
+                    .iter()
+                    .chain(entry.source_midi_processors.iter())
+            })
             .find(|proc| proc.identity.get() == device.value())
             .and_then(|proc| proc.bypass_automation.as_ref())
     }
@@ -554,6 +559,32 @@ impl PreparedSessionInventory {
             .iter()
             .find(|instrument| instrument.track == track)
             .and_then(|instrument| instrument.midi_processor.as_ref())
+            .map(|proc| {
+                (
+                    proc.identity,
+                    proc.bypassed,
+                    proc.bypass_automation.as_ref(),
+                    proc.factory.as_ref(),
+                )
+            })
+    }
+
+    pub(crate) fn mutable_source_midi_processors(
+        &self,
+        track: TrackId,
+    ) -> impl Iterator<
+        Item = (
+            std::num::NonZeroU64,
+            bool,
+            Option<&hex_lattice::PreparedParameterAutomation>,
+            &dyn hex_lattice::midi_processor::PreparedNativeMidiProcessor,
+        ),
+    > + '_ {
+        self.mutable_instruments
+            .iter()
+            .find(|instrument| instrument.track == track)
+            .into_iter()
+            .flat_map(|instrument| instrument.source_midi_processors.iter())
             .map(|proc| {
                 (
                     proc.identity,

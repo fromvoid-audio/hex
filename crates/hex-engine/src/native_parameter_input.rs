@@ -339,12 +339,20 @@ impl MultiProcessing {
         source: Option<hex_project::SourceId>,
         device: Option<hex_project::DeviceId>,
     ) -> Option<NativeTransientInput> {
+        self.for_source_device_id(source, device.map(hex_project::DeviceId::value))
+    }
+
+    pub(crate) fn for_source_device_id(
+        &self,
+        source: Option<hex_project::SourceId>,
+        device_id: Option<u64>,
+    ) -> Option<NativeTransientInput> {
         self.active_slice().iter().flatten().copied().find(|input| {
             let hex_lattice::ProcessorChainOwner::Source(owner) = input.identity.owner() else {
                 return false;
             };
             source.is_some_and(|source| source.value() == owner)
-                && device.is_some_and(|device| device.value() == input.identity.device_id())
+                && device_id.is_some_and(|id| id == input.identity.device_id())
         })
     }
 
@@ -586,6 +594,17 @@ impl ProcessingRef<'_> {
         }
     }
 
+    pub(crate) fn for_source_device_id(
+        &self,
+        source: Option<hex_project::SourceId>,
+        device_id: Option<u64>,
+    ) -> Option<NativeTransientInput> {
+        match self {
+            Self::Single(p) => p.for_source_device_id(source, device_id),
+            Self::Multi(p) => p.for_source_device_id(source, device_id),
+        }
+    }
+
     pub(crate) fn for_track_device(
         &self,
         track: hex_project::TrackId,
@@ -721,6 +740,14 @@ impl Processing {
         source: Option<hex_project::SourceId>,
         device: Option<hex_project::DeviceId>,
     ) -> Option<NativeTransientInput> {
+        self.for_source_device_id(source, device.map(hex_project::DeviceId::value))
+    }
+
+    pub(crate) fn for_source_device_id(
+        &self,
+        source: Option<hex_project::SourceId>,
+        device_id: Option<u64>,
+    ) -> Option<NativeTransientInput> {
         let input = match self.payload {
             ProcessingPayload::Recording(input) => input,
             ProcessingPayload::LivePreview(batch) => {
@@ -738,7 +765,7 @@ impl Processing {
             return None;
         };
         (source.is_some_and(|source| source.value() == owner)
-            && device.is_some_and(|device| device.value() == input.identity.device_id()))
+            && device_id.is_some_and(|id| id == input.identity.device_id()))
         .then_some(input)
     }
 

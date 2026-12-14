@@ -41,6 +41,7 @@ impl SessionAssembly {
                 track: config.track,
                 factory: Box::new(config.prepared.clone()),
                 midi_processor: None,
+                source_midi_processors: Vec::new(),
                 history_retarget_target: None,
                 history_retarget_requires_quiescence: false,
             });

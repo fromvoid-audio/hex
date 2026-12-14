@@ -337,8 +337,13 @@ pub(super) fn native_source_effects(
     project
         .native_sources()
         .iter()
-        .filter(|source| source.instrument_index() == 0)
-        .flat_map(|source| source.post_instrument_effects())
+        .filter(|source| source.has_valid_midi_prefix())
+        .flat_map(|source| {
+            source
+                .pre_instrument_devices()
+                .iter()
+                .chain(source.post_instrument_effects().iter())
+        })
 }
 
 pub(crate) fn contains_native_source_effect(project: &Project) -> bool {
