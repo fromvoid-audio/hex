@@ -93,6 +93,9 @@ pub struct MainInsight {
     pub rms_l: f32,
     /// Smoothed linear RMS magnitude of right channel (`>= 0`).
     pub rms_r: f32,
+    /// ITU-R BS.1770-4 K-weighted sliding short-term loudness of the Main mix
+    /// in LUFS (3.0 s window with 400 ms minimum onset; `None` when silent).
+    pub short_term_lufs: Option<f32>,
 }
 
 impl Default for MainInsight {
@@ -111,6 +114,7 @@ impl Default for MainInsight {
             peak_r: 0.0,
             rms_l: 0.0,
             rms_r: 0.0,
+            short_term_lufs: None,
         }
     }
 }
@@ -229,6 +233,9 @@ impl StereoThreeBand {
 
 /// Preallocated worker-side analyzer for Main multiband waveform + stereometer.
 mod analyzer;
+mod lufs;
+
+pub(in crate::spectrum_worker::project) use lufs::ShortTermLufsMeter;
 
 pub(super) use analyzer::{InsightBlock, MainInsightAnalyzer};
 

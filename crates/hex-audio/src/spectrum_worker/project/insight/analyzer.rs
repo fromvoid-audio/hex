@@ -47,6 +47,7 @@ pub(in super::super) struct MainInsightAnalyzer {
     peak_r: f32,
     corr_alpha: f32,
     peak_decay_per_sample: f32,
+    lufs: ShortTermLufsMeter,
     generation: Option<u64>,
 }
 
@@ -115,6 +116,7 @@ impl MainInsightAnalyzer {
             peak_r: 0.0,
             corr_alpha,
             peak_decay_per_sample,
+            lufs: ShortTermLufsMeter::new(rate),
             generation: None,
         })
     }
@@ -157,6 +159,7 @@ impl MainInsightAnalyzer {
         self.corr_rr = 0.0;
         self.peak_l = 0.0;
         self.peak_r = 0.0;
+        self.lufs.reset();
         self.generation = None;
     }
 
@@ -227,6 +230,10 @@ impl MainInsightAnalyzer {
                 .iter()
                 .any(|f| !f[0].is_finite() || !f[1].is_finite())
         {
+            self.reset();
+            return false;
+        }
+        if !self.lufs.ingest(&samples[..frames]) {
             self.reset();
             return false;
         }
@@ -502,6 +509,7 @@ impl MainInsightAnalyzer {
             peak_r: self.peak_r,
             rms_l,
             rms_r,
+            short_term_lufs: self.lufs.short_term_lufs(),
         }
     }
 
@@ -548,6 +556,7 @@ impl MainInsightAnalyzer {
             peak_r: _,
             corr_alpha: _,
             peak_decay_per_sample: _,
+            lufs: _,
             generation: _,
         } = self;
         std::mem::size_of_val(columns.as_ref())
