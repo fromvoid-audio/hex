@@ -81,6 +81,18 @@ fn repeated_bounces_publish_flat_track_named_files() {
         }))
         .unwrap();
 
+    // Unused project assets need not have backing media in the session.
+    let Created::Asset(unbound) = session
+        .editor
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
+            path: "unbound.wav".into(),
+            sample_rate: 8_000,
+            frames: 32,
+        }))
+        .unwrap()
+    else {
+        panic!("expected an asset")
+    };
     let mut paths = Vec::new();
     for _ in 0..2 {
         session
@@ -92,6 +104,7 @@ fn repeated_bounces_publish_flat_track_named_files() {
                 None,
             )
             .unwrap();
+        assert!(session.audio(unbound).is_none());
         let path = session
             .project()
             .snapshot()

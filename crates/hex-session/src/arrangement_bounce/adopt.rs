@@ -160,6 +160,8 @@ impl Session {
         let max_frames = self.max_resident_frames;
         let shutdown = &self.shutdown;
         let wake = &self.wake_signal;
+        // Unloaded project assets are absent from the media bank, but still predate the bounce.
+        let original = self.editor.project_arc();
         let (created, (ids, artifact)) = self.editor.execute_prepared(
             Command::from(hex_project::ClipCommand::CommitArrangementBounce {
                 target,
@@ -171,7 +173,7 @@ impl Session {
             |candidate| {
                 let mut ids = candidate
                     .assets()
-                    .filter(|a| !media.contains_key(&a.id()))
+                    .filter(|a| original.asset(a.id()).is_none() && !media.contains_key(&a.id()))
                     .map(|a| a.id())
                     .collect::<Vec<_>>();
                 ids.sort();
