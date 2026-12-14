@@ -80,14 +80,17 @@ impl ProjectSpectrumState {
         std::mem::take(&mut self.tick_activity)
     }
 
-    pub(in crate::editor) fn invalidate_plot_cache(&mut self) {
+    pub(in crate::editor) fn invalidate_display_caches(&mut self) {
         self.plot_cache = None;
+        self.insight_cache = None;
+        self.clear_max_peak();
     }
 
     pub(in crate::editor) fn set_compare_reference(&mut self, compare: bool) {
         if self.options.compare_reference != compare {
             self.options.compare_reference = compare;
             self.plot_cache = None;
+            self.clear_max_peak();
         }
     }
 
@@ -132,6 +135,7 @@ struct PlotCache {
     revision: u64,
     theme: hex_preferences::ThemePreferences,
     options: DisplayOptions,
+    monitor_reference: bool,
     max_peak_epoch: u64,
     source: (
         std::time::Instant,
@@ -145,6 +149,7 @@ struct PlotCache {
 
 struct InsightCache {
     source_ptr: *const MainInsight,
+    monitor_reference: bool,
     waveform: MultibandWaveformData,
     stereo: StereoMeterData,
 }

@@ -591,3 +591,221 @@ fn shift_r_reference_audition_is_global_across_focus_surfaces_and_yields_to_text
         assert_eq!(v.browser.search.read(cx).text(), "r");
     });
 }
+
+#[gpui::test]
+fn reference_audition_switches_waveform_stereo_insight_and_spectrum_to_ref_data(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let rate = 48_000_u32;
+    let (window, editor) = editor_window(cx, Project::new(rate).unwrap(), Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    let dir = TestDir::new("hex-ref-insight-switch");
+    let wav_path = dir.path().join("ref_insight.wav");
+    std::fs::write(&wav_path, wav_mono(rate, 24_000)).unwrap();
+    editor.update(&mut visual, |view, cx| {
+        view.import_reference_track_path(wav_path.clone(), cx);
+    });
+    pump(&editor, &mut visual);
+    visual.run_until_parked();
+
+    let now = Instant::now();
+    let make_published = |view: &EditorView, with_reference: bool| {
+        let ids = view.project_spectrum_ids();
+        let mut selection = ProjectSelection::new(&ids, view.project_generation, 1, rate).unwrap();
+        selection.token = 3;
+        let master = SpectrumFrame {
+            sample_rate_hz: rate,
+            bins_dbfs: [-24.0; SPECTRUM_BANDS],
+            peak_dbfs: [-22.0; SPECTRUM_BANDS],
+        };
+        let reference = SpectrumFrame {
+            sample_rate_hz: rate,
+            bins_dbfs: [-6.0; SPECTRUM_BANDS],
+            peak_dbfs: [-4.0; SPECTRUM_BANDS],
+        };
+        let mut main_insight = hex_audio::spectrum_worker::MainInsight::default();
+        main_insight.waveform[0] = hex_audio::spectrum_worker::MainWaveformColumn {
+            peak_l: 0.30,
+            peak_r: 0.25,
+            rms: 0.18,
+            low: 0.12,
+            mid: 0.08,
+            high: 0.04,
+            selected_peak_l: 0.22,
+            selected_peak_r: 0.19,
+            selected_rms: 0.14,
+        };
+        main_insight.waveform_len = 1;
+        main_insight.column_cursor = 12;
+        main_insight.scope_points[0] = [0.2, 0.2];
+        main_insight.scope_len = 1;
+        main_insight.correlation = 0.85;
+        main_insight.balance = -0.15;
+        main_insight.peak_l = 0.30;
+        main_insight.peak_r = 0.25;
+        main_insight.rms_l = 0.18;
+        main_insight.rms_r = 0.16;
+        main_insight.short_term_lufs = Some(-18.0);
+
+        let reference_insight = with_reference.then(|| {
+            let mut ref_insight = hex_audio::spectrum_worker::MainInsight::default();
+            ref_insight.waveform[0] = hex_audio::spectrum_worker::MainWaveformColumn {
+                peak_l: 0.88,
+                peak_r: 0.72,
+                rms: 0.55,
+                low: 0.40,
+                mid: 0.30,
+                high: 0.20,
+                selected_peak_l: 0.50,
+                selected_peak_r: 0.50,
+                selected_rms: 0.50,
+            };
+            ref_insight.waveform_len = 1;
+            ref_insight.column_cursor = 48;
+            ref_insight.scope_points[0] = [0.8, -0.4];
+            ref_insight.scope_points[1] = [-0.7, 0.6];
+            ref_insight.scope_len = 2;
+            ref_insight.correlation = -0.35;
+            ref_insight.balance = 0.42;
+            ref_insight.peak_l = 0.88;
+            ref_insight.peak_r = 0.72;
+            ref_insight.rms_l = 0.55;
+            ref_insight.rms_r = 0.48;
+            ref_insight.short_term_lufs = Some(-9.5);
+            Arc::new(ref_insight)
+        });
+
+        PublishedProjectSpectrum {
+            selection,
+            applied_revision: 1,
+            captured_at: now,
+            processed_at: now,
+            frames: (0..MAX_PROJECT_LAYERS).map(|_| master.clone()).collect(),
+            main_insight: Arc::new(main_insight),
+            reference_frame: with_reference.then(|| Arc::new(reference)),
+            reference_insight,
+            reference_lufs: with_reference.then_some(-9.5),
+        }
+    };
+
+    // 1. In `mix` mode, waveform, stereo insight, and spectrum show project Main data.
+    editor.update(&mut visual, |view, cx| {
+        let published = make_published(view, true);
+        view.push_project_spectrum_for_test(published, now, cx);
+        let active_theme = theme::ActiveTheme::get(cx);
+        let master_color = theme::device_analyzer_style(active_theme).output;
+        let (wf, st) = view.project_insight_data(now);
+        assert_eq!(wf.label.as_ref().map(AsRef::as_ref), Some("main"));
+        assert_eq!(wf.column_cursor, 12);
+        assert_eq!(wf.columns.len(), 1);
+        assert!((wf.columns[0].peak_l - 0.30).abs() < 1e-6);
+        assert!((wf.columns[0].selected_peak_l - 0.22).abs() < 1e-6);
+        assert_eq!(st.scope_points.len(), 1);
+        assert!((st.correlation - 0.85).abs() < 1e-6);
+        assert!((st.balance - (-0.15)).abs() < 1e-6);
+        assert!((st.peak_l - 0.30).abs() < 1e-6);
+
+        let (layers, legend) = view.project_spectrum_layers_and_legend(now, active_theme);
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].color, master_color);
+        assert!(legend.is_empty());
+    });
+
+    // 2. Toggle to `ref`: waveform, stereo insight, and spectrum switch to live reference data.
+    visual.simulate_keystrokes("shift-r");
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.device_panel.reference_player.monitor_reference);
+        let active_theme = theme::ActiveTheme::get(cx);
+        let reference_color =
+            theme::element_colors(active_theme, hex_project::ElementColor::Amber).accent;
+        let (wf, st) = view.project_insight_data(now);
+        assert_eq!(wf.label.as_ref().map(AsRef::as_ref), Some("reference"));
+        assert_eq!(wf.column_cursor, 48);
+        assert_eq!(wf.columns.len(), 1);
+        assert!((wf.columns[0].peak_l - 0.88).abs() < 1e-6);
+        assert!((wf.columns[0].peak_r - 0.72).abs() < 1e-6);
+        assert_eq!(
+            wf.columns[0].selected_peak_l, 0.0,
+            "reference waveform must not overlay selected mix track"
+        );
+        assert_eq!(wf.columns[0].selected_peak_r, 0.0);
+        assert_eq!(wf.columns[0].selected_rms, 0.0);
+        assert_eq!(st.scope_points.len(), 2);
+        assert!((st.correlation - (-0.35)).abs() < 1e-6);
+        assert!((st.balance - 0.42).abs() < 1e-6);
+        assert!((st.peak_l - 0.88).abs() < 1e-6);
+        assert!((st.peak_r - 0.72).abs() < 1e-6);
+        assert!((st.rms_l - 0.55).abs() < 1e-6);
+        assert!((st.rms_r - 0.48).abs() < 1e-6);
+
+        let (layers, legend) = view.project_spectrum_layers_and_legend(now, active_theme);
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].color, reference_color);
+        let labels: Vec<&str> = legend.iter().map(|item| item.label.as_ref()).collect();
+        assert_eq!(labels, vec!["reference"]);
+
+        // LUFS telemetry still reads uncontaminated project mix vs reference loudness.
+        let _ = view.tick_reference_player(cx);
+        assert_eq!(view.device_panel.reference_player.mix_lufs, Some(-18.0));
+        assert_eq!(
+            view.device_panel.reference_player.reference_lufs,
+            Some(-9.5)
+        );
+    });
+
+    // 3. Enabling `cmp` while monitoring `ref` overlays Master + Reference in spectrum,
+    // while waveform and stereo insight continue displaying the monitored reference track.
+    editor.update(&mut visual, |view, cx| {
+        view.toggle_reference_spectrum_compare(cx);
+        let active_theme = theme::ActiveTheme::get(cx);
+        let (layers, legend) = view.project_spectrum_layers_and_legend(now, active_theme);
+        assert_eq!(layers.len(), 2);
+        let labels: Vec<&str> = legend.iter().map(|item| item.label.as_ref()).collect();
+        assert_eq!(labels, vec!["master", "reference"]);
+        let (wf, st) = view.project_insight_data(now);
+        assert_eq!(wf.label.as_ref().map(AsRef::as_ref), Some("reference"));
+        assert!((st.peak_l - 0.88).abs() < 1e-6);
+        view.toggle_reference_spectrum_compare(cx);
+    });
+
+    // 4. When reference track is paused (`reference_insight`/`reference_frame` = None) while
+    // monitoring `ref`, insight views show silent `"reference"` without leaking Main mix.
+    editor.update(&mut visual, |view, cx| {
+        let paused = make_published(view, false);
+        view.push_project_spectrum_for_test(paused, now, cx);
+        let active_theme = theme::ActiveTheme::get(cx);
+        let (wf, st) = view.project_insight_data(now);
+        assert_eq!(wf.label.as_ref().map(AsRef::as_ref), Some("reference"));
+        assert!(wf.columns.is_empty());
+        assert!(st.scope_points.is_empty());
+        assert_eq!(st.peak_l, 0.0);
+        assert_eq!(st.correlation, 0.0);
+
+        let (layers, legend) = view.project_spectrum_layers_and_legend(now, active_theme);
+        assert!(layers.is_empty());
+        let labels: Vec<&str> = legend.iter().map(|item| item.label.as_ref()).collect();
+        assert_eq!(labels, vec!["reference"]);
+    });
+
+    // 5. Toggle back to `mix`: waveform, stereo insight, and spectrum immediately return to Main.
+    visual.simulate_keystrokes("shift-r");
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        assert!(!view.device_panel.reference_player.monitor_reference);
+        let active_theme = theme::ActiveTheme::get(cx);
+        let master_color = theme::device_analyzer_style(active_theme).output;
+        let (wf, st) = view.project_insight_data(now);
+        assert_eq!(wf.label.as_ref().map(AsRef::as_ref), Some("main"));
+        assert_eq!(wf.columns.len(), 1);
+        assert!((wf.columns[0].peak_l - 0.30).abs() < 1e-6);
+        assert!((st.correlation - 0.85).abs() < 1e-6);
+        let (layers, _) = view.project_spectrum_layers_and_legend(now, active_theme);
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].color, master_color);
+    });
+}
