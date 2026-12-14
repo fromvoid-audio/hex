@@ -49,7 +49,9 @@ impl Command {
                 | AutomationCommand::ReplaceDeviceAutomationTarget { .. }
                 | AutomationCommand::ReplaceDeviceAutomation { .. }
                 | AutomationCommand::SetDeviceAutomationReadSelection { .. }
-                | AutomationCommand::ReenableDeviceAutomation => ClipCommandScope::Unrelated,
+                | AutomationCommand::ReenableDeviceAutomation
+                | AutomationCommand::SetAutomationMode { .. }
+                | AutomationCommand::SetAutomationModes { .. } => ClipCommandScope::Unrelated,
             },
             Self::Clip(c) => match c.as_ref() {
                 ClipCommand::SetClipActive { clip, active } => ClipCommandScope::Property {

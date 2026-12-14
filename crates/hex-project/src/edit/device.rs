@@ -108,6 +108,12 @@ impl Project {
                 selection,
             } => self.set_device_automation_read_selection(device, target, selection),
             AutomationCommand::ReenableDeviceAutomation => self.reenable_device_automation(),
+            AutomationCommand::SetAutomationMode { owner, mode } => {
+                self.set_automation_mode(owner, mode)
+            }
+            AutomationCommand::SetAutomationModes { changes } => {
+                self.set_automation_modes(&changes)
+            }
             AutomationCommand::SpliceDeviceAutomationTouch {
                 device,
                 target,

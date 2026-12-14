@@ -93,6 +93,7 @@ impl Project {
             main_out_device_count,
             main_processing_bypassed,
             main_mono,
+            main_automation_mode,
             tempo_map,
             meter_map,
             offline_assets,
@@ -124,6 +125,7 @@ impl Project {
             || main_out_device_count != &target.main_out_device_count
             || main_processing_bypassed != &target.main_processing_bypassed
             || main_mono != &target.main_mono
+            || main_automation_mode != &target.main_automation_mode
             || tempo_map != &target.tempo_map
             || meter_map != &target.meter_map
             || tracks.len() != target.tracks.len()
@@ -160,6 +162,7 @@ impl Project {
                 soloed,
                 solo_locked,
                 processing_bypassed,
+                automation_mode,
                 devices,
                 out_device_count,
                 midi_processor,
@@ -192,6 +195,7 @@ impl Project {
                 || soloed != &next.soloed
                 || solo_locked != &next.solo_locked
                 || processing_bypassed != &next.processing_bypassed
+                || automation_mode != &next.automation_mode
                 || devices != &next.devices
                 || out_device_count != &next.out_device_count
                 || midi_processor != &next.midi_processor

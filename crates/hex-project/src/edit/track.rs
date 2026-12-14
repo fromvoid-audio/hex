@@ -95,6 +95,7 @@ pub(crate) fn new_track(
         soloed: false,
         solo_locked: false,
         processing_bypassed: false,
+        automation_mode: crate::AutomationMode::Read,
         devices: Vec::new(),
         out_device_count: 0,
         midi_processor: None,

@@ -2,7 +2,7 @@
 //! and unified capability-manifest version gates.
 use super::capabilities::{
     contains_audio_clip_loop_lead_in, contains_auto_first_section,
-    contains_automation_curves_and_freeze, contains_clap_device_state,
+    contains_automation_curves_and_freeze, contains_automation_modes, contains_clap_device_state,
     contains_device_bypass_automation, contains_device_chain_out_section,
     contains_device_output_routes, contains_fade_endpoint_floors, contains_group_track_limit,
     contains_linked_scene_placements, contains_main_mono, contains_midi_expression,
@@ -230,6 +230,16 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         contains_automation_curves_and_freeze,
         ManifestGate::CapabilityOnly {
             refusal: "schemas before 128 cannot declare automation_curves_and_freeze capability",
+        },
+    ),
+    SchemaFeature::manifest(
+        "automation_modes",
+        crate::AUTOMATION_MODES_SCHEMA_VERSION,
+        "older schema cannot save console automation modes",
+        contains_automation_modes,
+        ManifestGate::Dto {
+            refusal: "schemas before 159 cannot carry automation_modes",
+            present: |project| !project.automation_modes.is_empty(),
         },
     ),
     SchemaFeature::legacy(

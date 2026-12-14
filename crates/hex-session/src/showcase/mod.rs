@@ -220,6 +220,7 @@ pub fn build_showcase_project(
         processing_bypassed_tracks: Vec::new(),
         main_processing_bypassed: false,
         main_mono: false,
+        automation_modes: Vec::new(),
         mark_types,
         track_focal_ranges,
         retained_source_paths: Vec::new(),

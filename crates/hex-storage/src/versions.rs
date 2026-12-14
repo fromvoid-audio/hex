@@ -39,7 +39,13 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = SAMPLER_V4_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = AUTOMATION_MODES_SCHEMA_VERSION;
+/// Schema 159 persists non-default (`!= Read`) console automation modes
+/// (`Off`, `Touch`, `Latch`, `Write`) for tracks, return buses, and Main
+/// (`automation_modes` capability). Historical schemas `<= 158` migrate with
+/// every owner in `Read`, and all-`Read` projects retain their prior minimum
+/// schema version.
+pub const AUTOMATION_MODES_SCHEMA_VERSION: u32 = 159;
 /// Sampler v4 persists filter/env, pitch env, mono/legato/glide, choke,
 /// ping-pong loop, equal-power crossfade, cubic down-pitch, curved ADSR/hold,
 /// source fades, internal LFO, Mod Wheel routing, and trimmed `source_frames`.
