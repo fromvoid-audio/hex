@@ -175,6 +175,7 @@ impl Control {
         self.status.sampler_keyboard.revoke_all();
         self.status.closing.store(true, Release);
         self.sample_preview.shutdown();
+        self.reference_player.shutdown();
         self.input_monitor.stop();
         self.stop();
     }
@@ -182,6 +183,7 @@ impl Control {
     /// Resident compatibility reclamation; Verified clients never own preview PCM.
     pub fn reclaim(&mut self) -> usize {
         self.sample_preview.reclaim();
+        self.reference_player.reclaim();
         self.publication.reclaim()
     }
 

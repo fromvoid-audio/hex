@@ -42,6 +42,7 @@ impl Callback {
         }
         self.transport.set_recovery_seek_pending(None);
         self.capture.sample_preview_mut().invalidate_on_fault();
+        self.capture.reference_player_mut().invalidate_on_fault();
         self.capture
             .sample_recording_mut()
             .end(crate::sample_recording::End::OutputFailed);

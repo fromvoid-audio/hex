@@ -198,3 +198,137 @@ fn actual_callback_project_and_eq_capture_preserve_pcm_and_final_context_validat
     drop(reader);
     reaper.shutdown_and_join().unwrap();
 }
+
+#[test]
+fn reference_player_and_master_spectrum_capture_concurrently_without_callback_allocation() {
+    let rate = 48_000_u32;
+    let initial = SpectrumStamp {
+        target: SpectrumTargetId(0),
+        generation: 0,
+        sample_rate_hz: rate,
+        applied_revision: 0,
+    };
+    let (capture, mut reader, reaper) = spawn_native_spectrum_worker(initial).unwrap();
+    reader.set_worker_active(true);
+    let (mut control, mut callback) = channel_with_spectrum(rate, Some(capture)).unwrap();
+    let (playback, _) = super::tests::spectrum_eq8_graph_with_params(true, 0, 0.0, 1.0);
+    let revision = control
+        .publish_with_policy_and_context_generation(
+            playback,
+            PublicationPolicy::InstallFreshRuntime,
+            7,
+        )
+        .unwrap();
+    let selection = control
+        .status
+        .project_spectrum
+        .select(&[], 7, revision, rate)
+        .unwrap();
+
+    // Load a 4000 Hz reference sine wave (well separated from the fixture's master tone).
+    let ref_frames: Vec<Frame> = (0..rate as usize)
+        .map(|i| {
+            let v = (std::f32::consts::TAU * 4_000.0 * i as f32 / rate as f32).sin() * 0.5;
+            [v, v]
+        })
+        .collect();
+    let ref_audio = Arc::new(hex_engine::Audio::new(rate, ref_frames).unwrap());
+    control.reference_player.load(ref_audio).unwrap();
+    control.reference_player.set_loop(true, 0, 0).unwrap();
+    control.reference_player.set_playing(true).unwrap();
+    control.reference_player.set_monitor(true).unwrap();
+
+    let mut actual = [[0.0; 2]; 256];
+    let now = Instant::now();
+    // Run 18 blocks (4608 frames > 4096 FFT_SIZE) under allocation probe.
+    let mut pump = || {
+        for _ in 0..18 {
+            callback.begin_block();
+            callback.render(&mut actual).unwrap();
+            let (_, project) = callback.finish_analysis_block(now, true);
+            assert!(matches!(project, Some(CaptureOutcome::Queued { .. })));
+        }
+    };
+    #[cfg(feature = "allocation-probe")]
+    {
+        let info = allocation_counter::measure(&mut pump);
+        assert_eq!(
+            (
+                info.count_total,
+                info.bytes_total,
+                info.count_current,
+                info.bytes_current
+            ),
+            (0, 0, 0, 0),
+            "reference player + dual spectrum callback must perform zero allocations"
+        );
+    }
+    #[cfg(not(feature = "allocation-probe"))]
+    pump();
+
+    let deadline = Instant::now() + DELIVERY_BOUND;
+    let published = loop {
+        if let Some(published) = reader.try_latest_project_at(now, selection)
+            && published.reference_frame.is_some()
+        {
+            break published;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for dual master + reference spectrum"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let master_peak = crate::spectrum::without_default_slope(&published.frames()[0])
+        .iter()
+        .copied()
+        .fold(f32::NEG_INFINITY, f32::max);
+    let ref_frame = published
+        .reference_frame
+        .as_deref()
+        .expect("reference spectrum frame");
+    let ref_peak = crate::spectrum::without_default_slope(ref_frame)
+        .iter()
+        .copied()
+        .fold(f32::NEG_INFINITY, f32::max);
+    assert!(
+        master_peak > -70.0 && master_peak < -35.0,
+        "master spectrum must reflect uncontaminated project mix while monitoring reference (peak={master_peak})"
+    );
+    assert!(
+        ref_peak > -20.0,
+        "reference spectrum must capture active reference sine (peak={ref_peak})"
+    );
+
+    // Pausing reference clears reference_frame cleanly on subsequent packets.
+    control.reference_player.set_playing(false).unwrap();
+    let later = now + Duration::from_millis(50);
+    for _ in 0..8 {
+        callback.begin_block();
+        callback.render(&mut actual).unwrap();
+        let (_, project) = callback.finish_analysis_block(later, true);
+        assert!(matches!(project, Some(CaptureOutcome::Queued { .. })));
+    }
+    let deadline_clear = Instant::now() + DELIVERY_BOUND;
+    loop {
+        if let Some(published) = reader.try_latest_project_at(later, selection)
+            && published.captured_at == later
+            && published.reference_frame.is_none()
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline_clear,
+            "timed out waiting for reference spectrum to clear after pause"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    control.request_shutdown();
+    callback.begin_block();
+    control.reclaim();
+    drop(callback);
+    drop(control);
+    drop(reader);
+    reaper.shutdown_and_join().unwrap();
+}

@@ -279,11 +279,35 @@ impl Callback {
         }
         self.report_sampler_keyboard_rejection();
         if !self.transport.status().closing.load(Acquire) {
+            self.render_reference_player(output);
             self.capture.sample_preview_mut().mix(output);
         }
         Ok(RenderOutcome {
             audible_recorded: matches!(scheduled, section_launch::ScheduledCutRender::Switched),
             start: render_start,
         })
+    }
+
+    fn render_reference_player(&mut self, output: &mut [Frame]) {
+        let mut ref_buf = [[0.0_f32; 2]; crate::spectrum_worker::MAX_CAPTURE_FRAMES];
+        let mut offset = 0usize;
+        while offset < output.len() {
+            let chunk_len = (output.len() - offset).min(ref_buf.len());
+            let out_chunk = &mut output[offset..offset + chunk_len];
+            let ref_chunk = &mut ref_buf[..chunk_len];
+            let active = self
+                .capture
+                .reference_player_mut()
+                .render_and_mix(out_chunk, ref_chunk);
+            if active
+                && let Some(project) = self
+                    .capture
+                    .spectrum_capture_mut()
+                    .and_then(|c| c.project.as_mut())
+            {
+                project.observe_reference(offset, ref_chunk);
+            }
+            offset += chunk_len;
+        }
     }
 }

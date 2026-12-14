@@ -3,6 +3,7 @@ use super::*;
 
 pub(in super::super) struct CaptureAndPreviewInit {
     pub(in super::super) sample_preview: crate::sample_preview::Callback,
+    pub(in super::super) reference_player: crate::reference_player::Callback,
     pub(in super::super) sample_recording: crate::sample_recording::Callback,
     pub(in super::super) rolling_recorder: crate::rolling_recorder::Callback,
     pub(in super::super) input_monitor: input_monitor::Callback,
@@ -24,6 +25,7 @@ pub(in super::super) struct CaptureRenderParts<'a> {
 
 pub(in crate::prepared) struct CaptureAndPreview {
     sample_preview: crate::sample_preview::Callback,
+    reference_player: crate::reference_player::Callback,
     sample_recording: crate::sample_recording::Callback,
     rolling_recorder: crate::rolling_recorder::Callback,
     input_monitor: input_monitor::Callback,
@@ -41,6 +43,7 @@ impl CaptureAndPreview {
     pub(in super::super) fn new(init: CaptureAndPreviewInit) -> Result<Self, Invalid> {
         Ok(Self {
             sample_preview: init.sample_preview,
+            reference_player: init.reference_player,
             sample_recording: init.sample_recording,
             rolling_recorder: init.rolling_recorder,
             input_monitor: init.input_monitor,
@@ -63,6 +66,16 @@ impl CaptureAndPreview {
     #[inline]
     pub fn sample_preview_mut(&mut self) -> &mut crate::sample_preview::Callback {
         &mut self.sample_preview
+    }
+
+    #[inline]
+    pub fn reference_player(&self) -> &crate::reference_player::Callback {
+        &self.reference_player
+    }
+
+    #[inline]
+    pub fn reference_player_mut(&mut self) -> &mut crate::reference_player::Callback {
+        &mut self.reference_player
     }
 
     #[inline]
