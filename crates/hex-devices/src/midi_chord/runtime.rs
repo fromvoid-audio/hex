@@ -47,7 +47,18 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
         input: &[NativeInstrumentEvent],
         frame_count: usize,
         output_capacity: usize,
+        clock: Option<&dyn NativeInstrumentClock>,
+    ) -> Result<usize, NativeMidiProcessorError> {
+        self.preflight_block_with_automation(input, frame_count, output_capacity, clock, None)
+    }
+
+    fn preflight_block_with_automation(
+        &self,
+        input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output_capacity: usize,
         _clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn NativeParameterAutomation>,
     ) -> Result<usize, NativeMidiProcessorError> {
         if frame_count == 0 {
             return Err(NativeMidiProcessorError::InvalidInputEventBatch);
@@ -74,10 +85,10 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
                 .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
             match event {
                 NativeInstrumentEvent::NoteOn {
+                    frame_offset,
                     occurrence_id,
                     pitch,
                     velocity,
-                    ..
                 } => {
                     if Self::find_slot(&simulated[..sim_len], occurrence_id).is_some() {
                         return Err(NativeMidiProcessorError::DuplicateOccurrence);
@@ -85,7 +96,10 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
                     if sim_len >= CHORD_MAX_ACTIVE_OCCURRENCES {
                         return Err(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded);
                     }
-                    let (_, count) = self.config.settings.expand_note(pitch, velocity);
+                    let (_, count) = self
+                        .config
+                        .settings_at(automation, frame_offset)
+                        .expand_note(pitch, velocity);
                     let new_total = active_voices
                         .checked_add(count)
                         .ok_or(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded)?;
@@ -160,9 +174,20 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
     fn process_block(
         &mut self,
         input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output: &mut MidiProcessorOutput<'_>,
+        clock: Option<&dyn NativeInstrumentClock>,
+    ) {
+        self.process_block_with_automation(input, frame_count, output, clock, None);
+    }
+
+    fn process_block_with_automation(
+        &mut self,
+        input: &[NativeInstrumentEvent],
         _frame_count: usize,
         output: &mut MidiProcessorOutput<'_>,
         _clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn NativeParameterAutomation>,
     ) {
         if input.is_empty() {
             return;
@@ -176,7 +201,10 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
                     pitch,
                     velocity,
                 } => {
-                    let (voices, count) = self.config.settings.expand_note(pitch, velocity);
+                    let (voices, count) = self
+                        .config
+                        .settings_at(automation, frame_offset)
+                        .expand_note(pitch, velocity);
                     let mut generated = [0_u64; MAX_CHORD_VOICES];
                     for (slot, &(voice_pitch, voice_vel)) in voices[..count].iter().enumerate() {
                         let gen_id = self.next_generated_id;

@@ -17,6 +17,7 @@ pub(super) const EMPTY_RANDOM_OCCURRENCE: TrackedRandomOccurrence = TrackedRando
 pub(super) struct RandomMidiRuntime {
     pub(super) config: PreparedRandomMidiProcessor,
     pub(super) rng_state: u64,
+    pub(super) last_seed: u16,
     pub(super) active: [TrackedRandomOccurrence; RANDOM_MAX_ACTIVE_OCCURRENCES],
     pub(super) active_len: usize,
 }
@@ -46,7 +47,18 @@ impl MutableMidiProcessorRuntime for RandomMidiRuntime {
         input: &[NativeInstrumentEvent],
         frame_count: usize,
         output_capacity: usize,
+        clock: Option<&dyn NativeInstrumentClock>,
+    ) -> Result<usize, NativeMidiProcessorError> {
+        self.preflight_block_with_automation(input, frame_count, output_capacity, clock, None)
+    }
+
+    fn preflight_block_with_automation(
+        &self,
+        input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output_capacity: usize,
         _clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn NativeParameterAutomation>,
     ) -> Result<usize, NativeMidiProcessorError> {
         if frame_count == 0 {
             return Err(NativeMidiProcessorError::InvalidInputEventBatch);
@@ -63,6 +75,7 @@ impl MutableMidiProcessorRuntime for RandomMidiRuntime {
             simulated[..sim_len].copy_from_slice(&self.active[..sim_len]);
         }
         let mut sim_rng = self.rng_state;
+        let mut sim_seed = self.last_seed;
         let active_cap = self.config.max_active_occurrences;
         let mut output_count = 0_usize;
         let mut work_units = 0_usize;
@@ -73,6 +86,7 @@ impl MutableMidiProcessorRuntime for RandomMidiRuntime {
                 .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
             match event {
                 NativeInstrumentEvent::NoteOn {
+                    frame_offset,
                     occurrence_id,
                     pitch,
                     ..
@@ -83,11 +97,12 @@ impl MutableMidiProcessorRuntime for RandomMidiRuntime {
                     if sim_len >= active_cap {
                         return Err(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded);
                     }
-                    let emitted = self
-                        .config
-                        .settings
-                        .next_pitch(pitch, &mut sim_rng)
-                        .is_some();
+                    let settings = self.config.settings_at(automation, frame_offset);
+                    if settings.seed != sim_seed {
+                        sim_seed = settings.seed;
+                        sim_rng = initial_rng_state(sim_seed);
+                    }
+                    let emitted = settings.next_pitch(pitch, &mut sim_rng).is_some();
                     simulated[sim_len] = TrackedRandomOccurrence {
                         occurrence_id,
                         emitted,
@@ -154,9 +169,20 @@ impl MutableMidiProcessorRuntime for RandomMidiRuntime {
     fn process_block(
         &mut self,
         input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output: &mut MidiProcessorOutput<'_>,
+        clock: Option<&dyn NativeInstrumentClock>,
+    ) {
+        self.process_block_with_automation(input, frame_count, output, clock, None);
+    }
+
+    fn process_block_with_automation(
+        &mut self,
+        input: &[NativeInstrumentEvent],
         _frame_count: usize,
         output: &mut MidiProcessorOutput<'_>,
         _clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn NativeParameterAutomation>,
     ) {
         if input.is_empty() {
             return;
@@ -171,7 +197,12 @@ impl MutableMidiProcessorRuntime for RandomMidiRuntime {
                     pitch,
                     velocity,
                 } => {
-                    let mapped = self.config.settings.next_pitch(pitch, &mut self.rng_state);
+                    let settings = self.config.settings_at(automation, frame_offset);
+                    if settings.seed != self.last_seed {
+                        self.last_seed = settings.seed;
+                        self.rng_state = initial_rng_state(self.last_seed);
+                    }
+                    let mapped = settings.next_pitch(pitch, &mut self.rng_state);
                     if self.active_len < active_cap {
                         self.active[self.active_len] = TrackedRandomOccurrence {
                             occurrence_id,
@@ -279,7 +310,8 @@ impl MutableMidiProcessorRuntime for RandomMidiRuntime {
 
     fn reset(&mut self) {
         self.active_len = 0;
-        self.rng_state = initial_rng_state(self.config.settings.seed);
+        self.last_seed = self.config.settings.seed;
+        self.rng_state = initial_rng_state(self.last_seed);
     }
 
     fn can_copy_history_from(&self, previous: &dyn MutableMidiProcessorRuntime) -> bool {
@@ -304,8 +336,10 @@ impl MutableMidiProcessorRuntime for RandomMidiRuntime {
         // explicitly reseed when the authored seed changes.
         if self.config.settings.seed == other.config.settings.seed {
             self.rng_state = other.rng_state;
+            self.last_seed = other.last_seed;
         } else {
-            self.rng_state = initial_rng_state(self.config.settings.seed);
+            self.last_seed = self.config.settings.seed;
+            self.rng_state = initial_rng_state(self.last_seed);
         }
     }
 

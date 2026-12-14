@@ -16,9 +16,10 @@
 //! terminal note-offs, and zero stuck notes.
 
 use hex_lattice::{
-    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::MidiProcessorOutput,
-    midi_processor::MutableMidiProcessorRuntime, midi_processor::NativeMidiProcessorDefinition,
-    midi_processor::NativeMidiProcessorError, midi_processor::PreparedNativeMidiProcessor,
+    NativeInstrumentClock, NativeInstrumentEvent, NativeParameterAutomation,
+    midi_processor::MidiProcessorOutput, midi_processor::MutableMidiProcessorRuntime,
+    midi_processor::NativeMidiProcessorDefinition, midi_processor::NativeMidiProcessorError,
+    midi_processor::PreparedNativeMidiProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
@@ -261,6 +262,22 @@ impl NativeDeviceMetadata for ChordMidiProcessorDefinition {
     fn descriptors(&self) -> &'static [ParameterDescriptor] {
         &DESCRIPTORS
     }
+
+    fn parameter_semantics_for_state(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
+        let _ = ChordSettings::decode(state)?;
+        let descriptor = DESCRIPTORS
+            .iter()
+            .find(|descriptor| descriptor.id == parameter)
+            .copied()
+            .ok_or(DeviceContractError::UnknownParameter)?;
+        Ok(Some(
+            crate::parameter_binding::descriptor_envelope_semantics(descriptor),
+        ))
+    }
     fn static_descriptors_for_state(
         &self,
         _: &hex_lattice_contract::NativeDeviceState,
@@ -401,6 +418,51 @@ impl PreparedChordMidiProcessor {
 
     pub const fn settings(self) -> ChordSettings {
         self.settings
+    }
+
+    pub(super) fn settings_at(
+        self,
+        automation: Option<&dyn NativeParameterAutomation>,
+        offset: usize,
+    ) -> ChordSettings {
+        let Some(values) = automation else {
+            return self.settings;
+        };
+        const SHIFT_PARAMS: [ParameterId; CHORD_SHIFT_COUNT] = [
+            parameter::SHIFT_1,
+            parameter::SHIFT_2,
+            parameter::SHIFT_3,
+            parameter::SHIFT_4,
+            parameter::SHIFT_5,
+            parameter::SHIFT_6,
+        ];
+        const VELOCITY_PARAMS: [ParameterId; CHORD_SHIFT_COUNT] = [
+            parameter::VELOCITY_1,
+            parameter::VELOCITY_2,
+            parameter::VELOCITY_3,
+            parameter::VELOCITY_4,
+            parameter::VELOCITY_5,
+            parameter::VELOCITY_6,
+        ];
+        let mut settings = self.settings;
+        for (i, &param) in SHIFT_PARAMS.iter().enumerate() {
+            if let Some(ParameterValue::Float(v)) = values.value_at(param, offset)
+                && v.is_finite()
+            {
+                settings.shifts[i] = v.round().clamp(
+                    f32::from(MIN_SHIFT_SEMITONES),
+                    f32::from(MAX_SHIFT_SEMITONES),
+                ) as i8;
+            }
+        }
+        for (i, &param) in VELOCITY_PARAMS.iter().enumerate() {
+            if let Some(ParameterValue::Float(v)) = values.value_at(param, offset)
+                && v.is_finite()
+            {
+                settings.velocity_percent[i] = (v * 100.0).round().clamp(0.0, 200.0) as u8;
+            }
+        }
+        settings
     }
 }
 

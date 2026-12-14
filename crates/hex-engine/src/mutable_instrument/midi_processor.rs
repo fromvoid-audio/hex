@@ -45,6 +45,7 @@ pub(crate) struct MidiProcessorStage {
     identity: NonZeroU64,
     bypassed: bool,
     bypass_automation: Option<PreparedParameterAutomation>,
+    pending_transient: Option<hex_lattice::NativeTransientValue>,
     pair: NativeMidiProcessorRuntimePair,
     bypassed_primary: [Option<u64>; MAX_SIMULTANEOUS_VOICES_PER_TRACK],
     bypassed_scratch: [Option<u64>; MAX_SIMULTANEOUS_VOICES_PER_TRACK],
@@ -70,6 +71,7 @@ impl MidiProcessorStage {
             identity,
             bypassed,
             bypass_automation,
+            pending_transient: None,
             pair,
             bypassed_primary: [None; MAX_SIMULTANEOUS_VOICES_PER_TRACK],
             bypassed_scratch: [None; MAX_SIMULTANEOUS_VOICES_PER_TRACK],
@@ -77,6 +79,17 @@ impl MidiProcessorStage {
             bypass_output: [default_event; MAX_MUTABLE_EVENTS_PER_QUERY],
             output_events: [default_event; MAX_MUTABLE_EVENTS_PER_QUERY],
         })
+    }
+
+    pub(crate) const fn identity(&self) -> NonZeroU64 {
+        self.identity
+    }
+
+    pub(crate) fn set_pending_transient(
+        &mut self,
+        value: Option<hex_lattice::NativeTransientValue>,
+    ) {
+        self.pending_transient = value;
     }
 
     pub(crate) fn storage_bytes(&self) -> Option<usize> {
@@ -96,6 +109,7 @@ impl MidiProcessorStage {
     pub(crate) fn begin_block(&mut self) {
         self.pair.begin_block();
         self.bypassed_scratch = self.bypassed_primary;
+        self.pending_transient = None;
     }
 
     fn find_bypassed(slots: &[Option<u64>], occurrence_id: u64) -> Option<usize> {
@@ -117,29 +131,47 @@ impl MidiProcessorStage {
         arrangement_clock: Option<&dyn NativeInstrumentClock>,
     ) -> Result<(), MutableInstrumentRuntimeError> {
         let capacity = events.capacity().min(self.output_events.len());
-        if self.bypass_automation.is_none()
-            && !self.bypassed
-            && !Self::has_bypassed(&self.bypassed_scratch)
-        {
+        let has_host_bypass_lane = self
+            .bypass_automation
+            .as_ref()
+            .is_some_and(|program| program.has_host_bypass());
+        let automation_block = match self.bypass_automation.as_ref() {
+            Some(program) => {
+                if let Some(transient) = self.pending_transient
+                    && program.supports_transient_input(transient.target())
+                {
+                    program
+                        .block_with_input(arrangement_clock, frame_count, Some(transient))
+                        .ok()
+                } else {
+                    Some(program.block(arrangement_clock, frame_count))
+                }
+            }
+            None => None,
+        };
+        let parameter_values = automation_block
+            .as_ref()
+            .filter(|block| {
+                !hex_lattice::NativeParameterAutomation::parameter_ids(*block).is_empty()
+            })
+            .map(|block| block as &dyn hex_lattice::NativeParameterAutomation);
+        if !has_host_bypass_lane && !self.bypassed && !Self::has_bypassed(&self.bypassed_scratch) {
             let written = self
                 .pair
-                .process_block(
+                .process_block_with_automation(
                     events.as_slice(),
                     frame_count,
                     &mut self.output_events[..capacity],
                     clock,
+                    parameter_values,
                 )
                 .map_err(MutableInstrumentRuntimeError::MidiProcessor)?;
             events.clear();
             events.extend_from_slice(&self.output_events[..written]);
             return Ok(());
         }
-        let bypass_block = self
-            .bypass_automation
-            .as_ref()
-            .map(|program| program.block(arrangement_clock, frame_count));
         let bypassed_at = |offset: usize| -> bool {
-            bypass_block
+            automation_block
                 .as_ref()
                 .and_then(|block| block.host_bypass_at(offset))
                 .unwrap_or(self.bypassed)
@@ -302,14 +334,18 @@ impl MidiProcessorStage {
         // Advance the underlying processor pair at most once per audio block so
         // clock-driven future events (e.g., pending generated NoteOffs) drain
         // at exact offsets without double-advancing during bypass transitions.
-        let pair_out_len = if pair_in_len > 0 || !self.pair.speculative_is_quiescent() {
+        let pair_out_len = if pair_in_len > 0
+            || !self.pair.speculative_is_quiescent()
+            || (parameter_values.is_some() && !bypassed_at(0))
+        {
             let remaining = capacity.saturating_sub(bypass_out_len);
             self.pair
-                .process_block(
+                .process_block_with_automation(
                     &self.pair_input[..pair_in_len],
                     frame_count,
                     &mut self.output_events[..remaining],
                     clock,
+                    parameter_values,
                 )
                 .map_err(MutableInstrumentRuntimeError::MidiProcessor)?
         } else {
@@ -337,12 +373,14 @@ impl MidiProcessorStage {
     pub(crate) fn rollback_block(&mut self) {
         self.pair.rollback_block();
         self.bypassed_scratch = self.bypassed_primary;
+        self.pending_transient = None;
     }
 
     pub(crate) fn reset(&mut self) {
         self.pair.reset();
         self.bypassed_primary.fill(None);
         self.bypassed_scratch.fill(None);
+        self.pending_transient = None;
     }
 
     pub(crate) fn committed_is_quiescent(&self) -> bool {

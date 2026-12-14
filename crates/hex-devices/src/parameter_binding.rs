@@ -117,6 +117,25 @@ pub(crate) const CHOICE_ENVELOPE: ParameterSemantics = ParameterSemantics {
     stepping: hex_lattice_contract::ParameterStepping::Choice,
     ..SCALAR_ENVELOPE
 };
+
+/// Derive canonical `DeviceArrangementEnvelope` semantics from a descriptor's
+/// kind and presentation (used by built-in MIDI processors).
+pub(crate) fn descriptor_envelope_semantics(descriptor: ParameterDescriptor) -> ParameterSemantics {
+    match descriptor.kind {
+        hex_lattice_contract::ParameterKind::Float { .. } => ParameterSemantics {
+            normalization: if descriptor.presentation
+                == hex_lattice_contract::ParameterPresentation::Logarithmic
+            {
+                hex_lattice_contract::ParameterNormalization::PositiveLogarithmic
+            } else {
+                hex_lattice_contract::ParameterNormalization::Linear
+            },
+            ..SCALAR_ENVELOPE
+        },
+        hex_lattice_contract::ParameterKind::Bool => BOOLEAN_ENVELOPE,
+        hex_lattice_contract::ParameterKind::Choice { .. } => CHOICE_ENVELOPE,
+    }
+}
 pub(crate) const fn descriptors<C, const N: usize>(
     bindings: &[Binding<C>; N],
     seed: ParameterDescriptor,

@@ -163,6 +163,18 @@ impl PreparedSessionInventory {
             .map(|program| &program.values)
     }
 
+    /// Look up any track MIDI processor automation program by canonical device ID.
+    pub(crate) fn midi_processor_automation_for_device(
+        &self,
+        device: DeviceId,
+    ) -> Option<&hex_lattice::PreparedParameterAutomation> {
+        self.mutable_instruments
+            .iter()
+            .filter_map(|entry| entry.midi_processor.as_ref())
+            .find(|proc| proc.identity.get() == device.value())
+            .and_then(|proc| proc.bypass_automation.as_ref())
+    }
+
     pub(crate) fn resource_factory_inline_bytes(&self) -> Result<usize, crate::AudioStorageError> {
         self.mutable_instruments
             .iter()

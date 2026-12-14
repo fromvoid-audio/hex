@@ -129,6 +129,7 @@ impl NoteLengthMidiRuntime {
 
     fn trigger_generated_note(
         &mut self,
+        settings: NoteLengthSettings,
         frame_offset: usize,
         pitch: u8,
         velocity: u8,
@@ -136,7 +137,7 @@ impl NoteLengthMidiRuntime {
         batch: &mut EmitBatch<'_>,
     ) -> Result<(), NativeMidiProcessorError> {
         let active_cap = self.config.max_active_occurrences;
-        if self.config.settings.retrigger == NoteLengthRetrigger::Cut {
+        if settings.retrigger == NoteLengthRetrigger::Cut {
             let mut idx = 0_usize;
             while idx < self.active_generated_len {
                 let existing = self.active_generated[idx];
@@ -156,12 +157,7 @@ impl NoteLengthMidiRuntime {
                 }
             }
         }
-        let due = Self::compute_due(
-            self.config.settings,
-            self.config.sample_rate,
-            frame_offset,
-            clock,
-        )?;
+        let due = Self::compute_due(settings, self.config.sample_rate, frame_offset, clock)?;
         let gen_id = self.next_generated_id;
         self.next_generated_id = gen_id
             .checked_add(1)
@@ -252,6 +248,7 @@ impl NoteLengthMidiRuntime {
         frame_count: usize,
         output_capacity: usize,
         clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn NativeParameterAutomation>,
         emit: Option<&mut MidiProcessorOutput<'_>>,
     ) -> Result<usize, NativeMidiProcessorError> {
         if frame_count == 0 {
@@ -319,7 +316,8 @@ impl NoteLengthMidiRuntime {
                         velocity,
                     };
                     self.active_inputs_len += 1;
-                    if self.config.settings.trigger == NoteLengthTrigger::NoteOn {
+                    let settings = self.config.settings_at(automation, frame_offset);
+                    if settings.trigger == NoteLengthTrigger::NoteOn {
                         let mut batch = EmitBatch {
                             small: &mut small_merged,
                             large: &mut large_merged_storage,
@@ -329,6 +327,7 @@ impl NoteLengthMidiRuntime {
                             work_units: &mut work_units,
                         };
                         self.trigger_generated_note(
+                            settings,
                             frame_offset,
                             pitch,
                             velocity,
@@ -347,7 +346,8 @@ impl NoteLengthMidiRuntime {
                     )
                     .ok_or(NativeMidiProcessorError::OrphanedNoteOff)?;
                     let tracked = self.remove_input(slot);
-                    if self.config.settings.trigger == NoteLengthTrigger::NoteOff {
+                    let settings = self.config.settings_at(automation, frame_offset);
+                    if settings.trigger == NoteLengthTrigger::NoteOff {
                         let mut batch = EmitBatch {
                             small: &mut small_merged,
                             large: &mut large_merged_storage,
@@ -357,6 +357,7 @@ impl NoteLengthMidiRuntime {
                             work_units: &mut work_units,
                         };
                         self.trigger_generated_note(
+                            settings,
                             frame_offset,
                             tracked.pitch,
                             tracked.velocity,
@@ -431,6 +432,17 @@ impl MutableMidiProcessorRuntime for NoteLengthMidiRuntime {
         output_capacity: usize,
         clock: Option<&dyn NativeInstrumentClock>,
     ) -> Result<usize, NativeMidiProcessorError> {
+        self.preflight_block_with_automation(input, frame_count, output_capacity, clock, None)
+    }
+
+    fn preflight_block_with_automation(
+        &self,
+        input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output_capacity: usize,
+        clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn NativeParameterAutomation>,
+    ) -> Result<usize, NativeMidiProcessorError> {
         if frame_count == 0 {
             return Err(NativeMidiProcessorError::InvalidInputEventBatch);
         }
@@ -441,7 +453,7 @@ impl MutableMidiProcessorRuntime for NoteLengthMidiRuntime {
             return Ok(0);
         }
         let mut sim = self.clone();
-        sim.run_block_in_place(input, frame_count, output_capacity, clock, None)
+        sim.run_block_in_place(input, frame_count, output_capacity, clock, automation, None)
     }
 
     fn process_block(
@@ -451,8 +463,19 @@ impl MutableMidiProcessorRuntime for NoteLengthMidiRuntime {
         output: &mut MidiProcessorOutput<'_>,
         clock: Option<&dyn NativeInstrumentClock>,
     ) {
+        self.process_block_with_automation(input, frame_count, output, clock, None);
+    }
+
+    fn process_block_with_automation(
+        &mut self,
+        input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output: &mut MidiProcessorOutput<'_>,
+        clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn NativeParameterAutomation>,
+    ) {
         let cap = output.remaining_capacity();
-        let _ = self.run_block_in_place(input, frame_count, cap, clock, Some(output));
+        let _ = self.run_block_in_place(input, frame_count, cap, clock, automation, Some(output));
     }
 
     fn preflight_flush_active_note_offs(

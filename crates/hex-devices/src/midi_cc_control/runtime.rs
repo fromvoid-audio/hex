@@ -28,16 +28,20 @@ impl CcControlMidiRuntime {
 
     /// Compute the next CC value to emit for `lane_index`, if any, applying the
     /// explicit per-block `slew` step ceiling.
-    fn next_lane_emission(&self, lane_index: usize) -> Option<(u8, u8)> {
-        if self.config.settings.conflict == CcConflictPolicy::Block {
+    fn next_lane_emission(
+        &self,
+        settings: CcControlSettings,
+        lane_index: usize,
+    ) -> Option<(u8, u8)> {
+        if settings.conflict == CcConflictPolicy::Block {
             return None;
         }
-        let lane = self.config.settings.lanes[lane_index];
+        let lane = settings.lanes[lane_index];
         if !lane.enabled {
             return None;
         }
         let target = lane.target_value();
-        let slew = self.config.settings.slew;
+        let slew = settings.slew;
         match self.last_emitted[lane_index] {
             Some(prev) if prev.cc == lane.cc && prev.value == target => None,
             Some(prev) if prev.cc == lane.cc && slew > 0 => {
@@ -59,7 +63,18 @@ impl MutableMidiProcessorRuntime for CcControlMidiRuntime {
         input: &[NativeInstrumentEvent],
         frame_count: usize,
         output_capacity: usize,
+        clock: Option<&dyn NativeInstrumentClock>,
+    ) -> Result<usize, NativeMidiProcessorError> {
+        self.preflight_block_with_automation(input, frame_count, output_capacity, clock, None)
+    }
+
+    fn preflight_block_with_automation(
+        &self,
+        input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output_capacity: usize,
         _clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn NativeParameterAutomation>,
     ) -> Result<usize, NativeMidiProcessorError> {
         if frame_count == 0 {
             return Err(NativeMidiProcessorError::InvalidInputEventBatch);
@@ -69,12 +84,16 @@ impl MutableMidiProcessorRuntime for CcControlMidiRuntime {
         }
         let mut output_count = 0_usize;
         let mut work_units = 0_usize;
+        let block_start_settings = self.config.settings_at(automation, 0);
 
         for lane_index in 0..CC_SLOT_COUNT {
             work_units = work_units
                 .checked_add(1)
                 .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
-            if self.next_lane_emission(lane_index).is_some() {
+            if self
+                .next_lane_emission(block_start_settings, lane_index)
+                .is_some()
+            {
                 output_count = output_count
                     .checked_add(1)
                     .ok_or(NativeMidiProcessorError::OutputEventCapacityExceeded)?;
@@ -131,11 +150,18 @@ impl MutableMidiProcessorRuntime for CcControlMidiRuntime {
                     }
                     true
                 }
-                NativeInstrumentEvent::ControlChange { cc, value, .. } => {
+                NativeInstrumentEvent::ControlChange {
+                    frame_offset,
+                    cc,
+                    value,
+                } => {
                     if cc > MAX_MIDI_VALUE || value > MAX_MIDI_VALUE {
                         return Err(NativeMidiProcessorError::InvalidEventPayload);
                     }
-                    !self.config.settings.suppresses_incoming_cc(cc)
+                    !self
+                        .config
+                        .settings_at(automation, frame_offset)
+                        .suppresses_incoming_cc(cc)
                 }
                 NativeInstrumentEvent::Expression { .. }
                 | NativeInstrumentEvent::PitchBend { .. } => true,
@@ -167,14 +193,26 @@ impl MutableMidiProcessorRuntime for CcControlMidiRuntime {
     fn process_block(
         &mut self,
         input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output: &mut MidiProcessorOutput<'_>,
+        clock: Option<&dyn NativeInstrumentClock>,
+    ) {
+        self.process_block_with_automation(input, frame_count, output, clock, None);
+    }
+
+    fn process_block_with_automation(
+        &mut self,
+        input: &[NativeInstrumentEvent],
         _frame_count: usize,
         output: &mut MidiProcessorOutput<'_>,
         _clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn NativeParameterAutomation>,
     ) {
+        let block_start_settings = self.config.settings_at(automation, 0);
         // Emit any lane CC updates at frame_offset 0 ahead of same-offset NoteOn events.
         for lane_index in 0..CC_SLOT_COUNT {
             let _ = output.charge_work(1);
-            if let Some((cc, value)) = self.next_lane_emission(lane_index) {
+            if let Some((cc, value)) = self.next_lane_emission(block_start_settings, lane_index) {
                 self.last_emitted[lane_index] = Some(EmittedLaneState { cc, value });
                 let _ = output.charge_work(1);
                 let _ = output.push(NativeInstrumentEvent::ControlChange {
@@ -207,9 +245,12 @@ impl MutableMidiProcessorRuntime for CcControlMidiRuntime {
                     }
                     true
                 }
-                NativeInstrumentEvent::ControlChange { cc, .. } => {
-                    !self.config.settings.suppresses_incoming_cc(cc)
-                }
+                NativeInstrumentEvent::ControlChange {
+                    frame_offset, cc, ..
+                } => !self
+                    .config
+                    .settings_at(automation, frame_offset)
+                    .suppresses_incoming_cc(cc),
                 _ => true,
             };
             if emit {
@@ -264,7 +305,10 @@ impl MutableMidiProcessorRuntime for CcControlMidiRuntime {
     }
 
     fn has_pending_empty_input_work(&self) -> bool {
-        (0..CC_SLOT_COUNT).any(|lane_index| self.next_lane_emission(lane_index).is_some())
+        (0..CC_SLOT_COUNT).any(|lane_index| {
+            self.next_lane_emission(self.config.settings, lane_index)
+                .is_some()
+        })
     }
 
     fn reset(&mut self) {

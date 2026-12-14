@@ -12,8 +12,9 @@
 //! Seek, loop wrap, or bypass.
 
 use hex_lattice::{
-    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::BoundedFutureMidiQueue,
-    midi_processor::DueMidiEvent, midi_processor::FUTURE_MIDI_EVENT_QUEUE_CAPACITY,
+    NativeInstrumentClock, NativeInstrumentEvent, NativeParameterAutomation,
+    midi_processor::BoundedFutureMidiQueue, midi_processor::DueMidiEvent,
+    midi_processor::FUTURE_MIDI_EVENT_QUEUE_CAPACITY,
     midi_processor::FUTURE_MIDI_RESERVED_NOTE_OFF_SLOTS, midi_processor::FutureMidiTime,
     midi_processor::GENERATED_OCCURRENCE_ID_BASE, midi_processor::MidiProcessorOutput,
     midi_processor::MutableMidiProcessorRuntime, midi_processor::NativeMidiProcessorDefinition,
@@ -328,6 +329,22 @@ impl NativeDeviceMetadata for NoteLengthMidiProcessorDefinition {
     fn descriptors(&self) -> &'static [ParameterDescriptor] {
         &DESCRIPTORS
     }
+
+    fn parameter_semantics_for_state(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
+        let _ = NoteLengthSettings::decode(state)?;
+        let descriptor = DESCRIPTORS
+            .iter()
+            .find(|descriptor| descriptor.id == parameter)
+            .copied()
+            .ok_or(DeviceContractError::UnknownParameter)?;
+        Ok(Some(
+            crate::parameter_binding::descriptor_envelope_semantics(descriptor),
+        ))
+    }
     fn static_descriptors_for_state(
         &self,
         _: &hex_lattice_contract::NativeDeviceState,
@@ -499,6 +516,53 @@ impl PreparedNoteLengthMidiProcessor {
 
     pub const fn settings(self) -> NoteLengthSettings {
         self.settings
+    }
+
+    pub(super) fn settings_at(
+        self,
+        automation: Option<&dyn NativeParameterAutomation>,
+        offset: usize,
+    ) -> NoteLengthSettings {
+        let Some(values) = automation else {
+            return self.settings;
+        };
+        let mut settings = self.settings;
+        if let Some(ParameterValue::Choice(choice)) = values.value_at(parameter::TRIGGER, offset)
+            && let Some(trigger) = NoteLengthTrigger::from_choice(choice)
+        {
+            settings.trigger = trigger;
+        }
+        if let Some(ParameterValue::Choice(choice)) = values.value_at(parameter::MODE, offset)
+            && let Some(mode) = NoteLengthMode::from_choice(choice)
+        {
+            settings.mode = mode;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::TIME_MS, offset)
+            && v.is_finite()
+        {
+            settings.time_ms =
+                v.round()
+                    .clamp(f32::from(MIN_TIME_MS), f32::from(MAX_TIME_MS)) as u16;
+        }
+        if let Some(ParameterValue::Choice(choice)) = values.value_at(parameter::SYNC_RATE, offset)
+            && (choice as usize) < SYNC_BEATS_Q32.len()
+        {
+            settings.sync_rate = choice as u8;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::GATE, offset)
+            && v.is_finite()
+        {
+            settings.gate_percent = v
+                .round()
+                .clamp(f32::from(MIN_GATE_PERCENT), f32::from(MAX_GATE_PERCENT))
+                as u8;
+        }
+        if let Some(ParameterValue::Choice(choice)) = values.value_at(parameter::RETRIGGER, offset)
+            && let Some(retrigger) = NoteLengthRetrigger::from_choice(choice)
+        {
+            settings.retrigger = retrigger;
+        }
+        settings
     }
 }
 

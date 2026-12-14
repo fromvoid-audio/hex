@@ -11,9 +11,10 @@
 //! PRNG to its authored `seed` without owning any project clock.
 
 use hex_lattice::{
-    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::MidiProcessorOutput,
-    midi_processor::MutableMidiProcessorRuntime, midi_processor::NativeMidiProcessorDefinition,
-    midi_processor::NativeMidiProcessorError, midi_processor::PreparedNativeMidiProcessor,
+    NativeInstrumentClock, NativeInstrumentEvent, NativeParameterAutomation,
+    midi_processor::MidiProcessorOutput, midi_processor::MutableMidiProcessorRuntime,
+    midi_processor::NativeMidiProcessorDefinition, midi_processor::NativeMidiProcessorError,
+    midi_processor::PreparedNativeMidiProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
@@ -354,6 +355,22 @@ impl NativeDeviceMetadata for RandomMidiProcessorDefinition {
     fn descriptors(&self) -> &'static [ParameterDescriptor] {
         &DESCRIPTORS
     }
+
+    fn parameter_semantics_for_state(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
+        let _ = RandomSettings::decode(state)?;
+        let descriptor = DESCRIPTORS
+            .iter()
+            .find(|descriptor| descriptor.id == parameter)
+            .copied()
+            .ok_or(DeviceContractError::UnknownParameter)?;
+        Ok(Some(
+            crate::parameter_binding::descriptor_envelope_semantics(descriptor),
+        ))
+    }
     fn static_descriptors_for_state(
         &self,
         _: &hex_lattice_contract::NativeDeviceState,
@@ -520,6 +537,50 @@ impl PreparedRandomMidiProcessor {
     pub const fn settings(self) -> RandomSettings {
         self.settings
     }
+
+    pub(super) fn settings_at(
+        self,
+        automation: Option<&dyn NativeParameterAutomation>,
+        offset: usize,
+    ) -> RandomSettings {
+        let Some(values) = automation else {
+            return self.settings;
+        };
+        let mut settings = self.settings;
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::CHANCE, offset)
+            && v.is_finite()
+        {
+            settings.chance_bps = (v.clamp(0.0, 100.0) * 100.0).round() as u16;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::CHOICES, offset)
+            && v.is_finite()
+        {
+            settings.choices =
+                v.round()
+                    .clamp(f32::from(MIN_CHOICES), f32::from(MAX_CHOICES)) as u8;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::SCALE, offset)
+            && v.is_finite()
+        {
+            settings.scale = v.round().clamp(f32::from(MIN_SCALE), f32::from(MAX_SCALE)) as u8;
+        }
+        if let Some(ParameterValue::Choice(choice)) = values.value_at(parameter::SIGN, offset)
+            && let Some(sign) = RandomSign::from_choice(choice)
+        {
+            settings.sign = sign;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::SEED, offset)
+            && v.is_finite()
+        {
+            settings.seed = v.round().clamp(0.0, f32::from(u16::MAX)) as u16;
+        }
+        if let Some(ParameterValue::Choice(choice)) = values.value_at(parameter::OVERFLOW, offset)
+            && let Some(overflow) = RandomOverflowPolicy::from_choice(choice)
+        {
+            settings.overflow = overflow;
+        }
+        settings
+    }
 }
 
 impl PreparedNativeMidiProcessor for PreparedRandomMidiProcessor {
@@ -551,6 +612,7 @@ impl PreparedNativeMidiProcessor for PreparedRandomMidiProcessor {
         Box::new(RandomMidiRuntime {
             config: *self,
             rng_state: initial_rng_state(self.settings.seed),
+            last_seed: self.settings.seed,
             active: [EMPTY_RANDOM_OCCURRENCE; RANDOM_MAX_ACTIVE_OCCURRENCES],
             active_len: 0,
         })

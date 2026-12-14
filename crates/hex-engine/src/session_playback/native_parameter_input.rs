@@ -214,6 +214,13 @@ impl crate::SessionPlayback {
                 .instrument_automation_for_device(target.device())
                 .is_some_and(|program| program.supports_transient_input(target.target()));
         }
+        if target.device_class() == crate::NativeDeviceClass::MidiProcessor {
+            return self
+                .revision
+                .session()
+                .midi_processor_automation_for_device(target.device())
+                .is_some_and(|program| program.supports_transient_input(target.target()));
+        }
         let Some(chain) = self.effect_chain_for_target(target) else {
             return false;
         };
@@ -325,6 +332,26 @@ impl crate::SessionPlayback {
             self.native_input.live_native_input.application = None;
             return Ok(());
         }
+        if target.device_class() == crate::NativeDeviceClass::MidiProcessor {
+            let program = self
+                .revision
+                .session()
+                .midi_processor_automation_for_device(target.device())
+                .ok_or(Invalid("native midi processor input is not prepared"))?;
+            if !program.supports_transient_input(operation.target())
+                || program
+                    .block_with_input(None, 0, operation.value())
+                    .is_err()
+            {
+                return Err(Invalid(
+                    "native midi processor input is invalid or unsupported",
+                ));
+            }
+            self.native_input.live_native_input.target = Some(target);
+            self.native_input.live_native_input.input = Some(input);
+            self.native_input.live_native_input.application = None;
+            return Ok(());
+        }
         let chain = self
             .effect_chain_for_target(target)
             .ok_or(Invalid("native parameter input owner no longer exists"))?;
@@ -368,6 +395,21 @@ impl crate::SessionPlayback {
                     .is_err()
             {
                 return Err(Invalid("native instrument input is invalid or unsupported"));
+            }
+        } else if target.device_class() == crate::NativeDeviceClass::MidiProcessor {
+            let program = self
+                .revision
+                .session()
+                .midi_processor_automation_for_device(target.device())
+                .ok_or(Invalid("native midi processor input is not prepared"))?;
+            if !program.supports_transient_input(operation.target())
+                || program
+                    .block_with_input(None, 0, operation.value())
+                    .is_err()
+            {
+                return Err(Invalid(
+                    "native midi processor input is invalid or unsupported",
+                ));
             }
         } else {
             let chain = self
@@ -527,6 +569,30 @@ impl crate::SessionPlayback {
                     .is_err()
             {
                 return Err(Invalid("native instrument input is invalid or unsupported"));
+            }
+            let state = self
+                .native_input
+                .native_parameter_state
+                .as_deref_mut()
+                .ok_or(Invalid("native parameter input state is not prepared"))?;
+            state.input = Some(input);
+            state.application = None;
+            return Ok(());
+        }
+        if target.device_class() == crate::NativeDeviceClass::MidiProcessor {
+            let program = self
+                .revision
+                .session()
+                .midi_processor_automation_for_device(target.device())
+                .ok_or(Invalid("native midi processor input is not prepared"))?;
+            if program.input_target() != Some(operation.target())
+                || program
+                    .block_with_input(None, 0, operation.value())
+                    .is_err()
+            {
+                return Err(Invalid(
+                    "native midi processor input is invalid or unsupported",
+                ));
             }
             let state = self
                 .native_input

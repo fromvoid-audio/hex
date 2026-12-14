@@ -122,6 +122,29 @@ impl NativeDeviceMetadata for MidiRackDefinition<'_> {
         &DESCRIPTORS
     }
 
+    fn parameter_semantics_for_state(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
+        MidiRackSpec::decode_state(state)?;
+        match parameter {
+            PARAM_MIDI_RACK_BRANCH_1_BYPASS | PARAM_MIDI_RACK_BRANCH_2_BYPASS => {
+                Ok(Some(hex_lattice_contract::ParameterSemantics {
+                    access: hex_lattice_contract::ParameterAccess::ReadWrite,
+                    normalization: hex_lattice_contract::ParameterNormalization::Discrete,
+                    stepping: hex_lattice_contract::ParameterStepping::Boolean,
+                    automation:
+                        hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope,
+                    modulation: hex_lattice_contract::ParameterModulation::Unsupported,
+                    smoothing: hex_lattice_contract::ParameterSmoothing::None,
+                    change_impact: hex_lattice_contract::ParameterChangeImpact::ValueOnly,
+                }))
+            }
+            _ => Err(DeviceContractError::UnknownParameter),
+        }
+    }
+
     fn ports(&self) -> &'static [hex_lattice_contract::DevicePortDescriptor] {
         hex_lattice_contract::MIDI_EFFECT_PORTS
     }

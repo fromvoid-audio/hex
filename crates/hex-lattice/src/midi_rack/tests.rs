@@ -643,3 +643,125 @@ fn bypassed_branch_does_not_leak_pending_empty_input_work() {
     rt.process_block(&[], 64, &mut out, None);
     assert_eq!(out.len(), 0);
 }
+
+#[test]
+fn midi_rack_branch_bypass_automation_and_semantics() {
+    use crate::NativeParameterAutomation;
+    use hex_lattice_contract::{
+        DeviceContractError, NativeDeviceMetadata, ParameterAccess, ParameterAutomation,
+        ParameterId, ParameterValue,
+    };
+
+    struct BranchBypassStepAutomation {
+        ids: [ParameterId; 2],
+        split_offset: usize,
+    }
+
+    impl NativeParameterAutomation for BranchBypassStepAutomation {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.ids
+        }
+
+        fn value_at(&self, parameter: ParameterId, sample_offset: usize) -> Option<ParameterValue> {
+            if parameter == PARAM_MIDI_RACK_BRANCH_1_BYPASS {
+                // Active before split_offset, bypassed from split_offset onward.
+                Some(ParameterValue::Bool(sample_offset >= self.split_offset))
+            } else if parameter == PARAM_MIDI_RACK_BRANCH_2_BYPASS {
+                // Bypassed before split_offset, active from split_offset onward.
+                Some(ParameterValue::Bool(sample_offset < self.split_offset))
+            } else {
+                None
+            }
+        }
+    }
+
+    let empty = crate::midi_processor::NativeMidiProcessorRegistry::new(&[]).unwrap();
+    let def = MidiRackDefinition::new(empty).unwrap();
+    let state = def.default_state().unwrap();
+    for id in [
+        PARAM_MIDI_RACK_BRANCH_1_BYPASS,
+        PARAM_MIDI_RACK_BRANCH_2_BYPASS,
+    ] {
+        let semantics = def
+            .parameter_semantics_for_state(&state, id)
+            .unwrap()
+            .expect("branch bypass semantics must be declared");
+        assert_eq!(semantics.access, ParameterAccess::ReadWrite);
+        assert_eq!(
+            semantics.automation,
+            ParameterAutomation::DeviceArrangementEnvelope
+        );
+    }
+    assert_eq!(
+        def.parameter_semantics_for_state(&state, ParameterId::from_static(999)),
+        Err(DeviceContractError::UnknownParameter)
+    );
+
+    // Branch 0: +5 st, Branch 1: +12 st, both statically unbypassed.
+    let b0 = PreparedTransposeMidiProcessor::new(5, TransposeOutOfRangePolicy::Refuse).unwrap();
+    let b1 = PreparedTransposeMidiProcessor::new(12, TransposeOutOfRangePolicy::Refuse).unwrap();
+    let rack = PreparedMidiRack::new(
+        NonZeroU64::new(1).unwrap(),
+        [NonZeroU64::new(10).unwrap(), NonZeroU64::new(20).unwrap()],
+        [false, false],
+        [Some(Box::new(b0)), Some(Box::new(b1))],
+    )
+    .unwrap();
+    let mut pair = NativeMidiProcessorRuntimePair::new(&rack, test_limits()).unwrap();
+    let mut out_buf = [NativeInstrumentEvent::NoteOff {
+        frame_offset: 0,
+        occurrence_id: 1,
+    }; 32];
+    let automation = BranchBypassStepAutomation {
+        ids: [
+            PARAM_MIDI_RACK_BRANCH_1_BYPASS,
+            PARAM_MIDI_RACK_BRANCH_2_BYPASS,
+        ],
+        split_offset: 16,
+    };
+
+    // Note 1 at offset 4 (only branch 0 active -> +5 = 65);
+    // Note 2 at offset 20 (only branch 1 active -> +12 = 72);
+    // Both released cleanly at offsets 32 and 40.
+    let events = [
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 4,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 100,
+        },
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 20,
+            occurrence_id: 2,
+            pitch: 60,
+            velocity: 100,
+        },
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 32,
+            occurrence_id: 1,
+        },
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 40,
+            occurrence_id: 2,
+        },
+    ];
+    pair.begin_block();
+    let n = pair
+        .process_block_with_automation(&events, 64, &mut out_buf, None, Some(&automation))
+        .unwrap();
+    pair.commit_block();
+    assert_eq!(n, 4);
+    let note_ons: Vec<(usize, u8)> = out_buf[..n]
+        .iter()
+        .filter_map(|e| match *e {
+            NativeInstrumentEvent::NoteOn {
+                frame_offset,
+                pitch,
+                ..
+            } => Some((frame_offset, pitch)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(note_ons, vec![(4, 65), (20, 72)]);
+    assert!(pair.committed_is_quiescent());
+}
