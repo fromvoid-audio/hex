@@ -38,6 +38,7 @@ impl EditorView {
         if event.project_replaced {
             self.settings.project_target_gain.clear_all();
             self.pending_edits.pending_project_tempo = None;
+            self.pending_edits.pending_drum_sampler = None;
             self.session_grid.send_menu_track = None;
             self.session_grid.focused_return = None;
             self.tracks.io.menu = None;

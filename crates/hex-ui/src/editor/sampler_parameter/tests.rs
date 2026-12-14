@@ -643,3 +643,119 @@ pub(in crate::editor) fn control_editing(
         .get(&parameter)
         .is_some_and(|control| control.entity.read(cx).is_editing())
 }
+
+#[gpui::test]
+fn sampler_formatting_gain_db_envelope_adaptive_drag_and_missing_overview_layout(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, _, _) = numeric_sampler_fixture(cx);
+    visual.simulate_resize(gpui::size(gpui::px(1600.0), gpui::px(700.0)));
+    visual.run_until_parked();
+
+    editor.read_with(&visual, |view, cx| {
+        let gain_text = view
+            .device_panel
+            .sampler_parameter
+            .controls
+            .get(&SamplerParameter::Gain)
+            .unwrap()
+            .entity
+            .read(cx)
+            .display_text()
+            .to_owned();
+        assert!(
+            gain_text.contains("db"),
+            "gain must render in dB, got {gain_text}"
+        );
+
+        let attack_text = sampler_text(view, cx);
+        assert!(
+            !attack_text.contains("0.000000"),
+            "envelope must not format with 6 decimals, got {attack_text}"
+        );
+        assert!(
+            attack_text.ends_with("ms"),
+            "short attack should render in ms, got {attack_text}"
+        );
+
+        let sustain_text = view
+            .device_panel
+            .sampler_parameter
+            .controls
+            .get(&SamplerParameter::SustainPercent)
+            .unwrap()
+            .entity
+            .read(cx)
+            .display_text()
+            .to_owned();
+        assert_eq!(sustain_text, "100.0 %");
+    });
+
+    // Missing source overview keeps StartFrame styled at SAMPLER_INLINE_VALUE_WIDTH (80 px).
+    let start_bounds = visual.debug_bounds("sampler-start-control").unwrap();
+    assert!(
+        (f32::from(start_bounds.size.width) - SAMPLER_INLINE_VALUE_WIDTH).abs() <= 1.0,
+        "missing-overview start control width was {:?}",
+        start_bounds.size.width
+    );
+
+    // Adaptive log envelope drag traverses > 200 ms in a 60 px drag (instead of 60 ms linear),
+    // and seconds formatting/parsing round-trips cleanly.
+    let device = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(view.selected_track.unwrap())
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id()
+    });
+    let attack_selector: &'static str = format!("sampler-attack-{}-value", device.value()).leak();
+    let attack_center = visual.debug_bounds(attack_selector).unwrap().center();
+    visual.simulate_mouse_down(
+        attack_center,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    let dragged_up = attack_center - gpui::point(gpui::px(0.0), gpui::px(60.0));
+    visual.simulate_mouse_move(
+        dragged_up,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::default(),
+    );
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, cx| {
+        let value = view
+            .device_panel
+            .sampler_parameter
+            .controls
+            .get(&SamplerParameter::AttackMs)
+            .unwrap()
+            .entity
+            .read(cx)
+            .value();
+        assert!(
+            value > 200.0,
+            "adaptive log drag should travel past 200 ms in 60 px, got {value}"
+        );
+    });
+    visual.simulate_keystrokes("escape");
+    visual.simulate_mouse_up(
+        dragged_up,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    visual.run_until_parked();
+
+    visual.simulate_click(attack_center, gpui::Modifiers::default());
+    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_input("1.5 s");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let pending = pending_request(view).expect("1.5 s envelope input submitted");
+        assert!((pending.value - 1500.0).abs() < 1e-6);
+    });
+}

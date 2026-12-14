@@ -61,6 +61,7 @@ pub(super) struct PendingKinds {
     project_rate: bool,
     project_target_gain: bool,
     project_tempo: bool,
+    drum_sampler: bool,
 }
 
 impl PendingKinds {
@@ -108,6 +109,7 @@ impl PendingKinds {
             project_rate,
             project_target_gain,
             project_tempo,
+            drum_sampler,
         } = *self;
         if trim {
             visit(PendingEditCategory::Trim);
@@ -211,6 +213,9 @@ impl PendingKinds {
         if project_tempo {
             visit(PendingEditCategory::ProjectTempo);
         }
+        if drum_sampler {
+            visit(PendingEditCategory::DrumSampler);
+        }
     }
 }
 
@@ -293,6 +298,11 @@ impl EditorView {
                     .pending_project_tempo
                     .as_ref()
                     .is_some_and(|pending| pending.matches(request)),
+                drum_sampler: self
+                    .pending_edits
+                    .pending_drum_sampler
+                    .as_ref()
+                    .is_some_and(|pending| pending.matches(request)),
             },
             import_intent: ImportIntent::capture(request),
         }
@@ -347,6 +357,11 @@ impl EditorView {
         }
         if kinds.project_tempo
             && let Some(pending) = &mut self.pending_edits.pending_project_tempo
+        {
+            pending.submitted(self.worker_requests_pending);
+        }
+        if kinds.drum_sampler
+            && let Some(pending) = &mut self.pending_edits.pending_drum_sampler
         {
             pending.submitted(self.worker_requests_pending);
         }
@@ -675,6 +690,9 @@ impl EditorView {
         }
         if kinds.project_tempo {
             visible |= self.pending_edits.pending_project_tempo.take().is_some();
+        }
+        if kinds.drum_sampler {
+            visible |= self.pending_edits.pending_drum_sampler.take().is_some();
         }
         visible
     }

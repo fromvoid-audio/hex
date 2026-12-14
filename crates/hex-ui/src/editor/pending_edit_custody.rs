@@ -70,6 +70,7 @@ pub(in crate::editor) enum PendingEditCategory {
     ProjectRate,
     ProjectTargetGain,
     ProjectTempo,
+    DrumSampler,
 }
 
 impl PendingEditCategory {
@@ -118,6 +119,7 @@ impl PendingEditCategory {
         Self::ProjectRate,
         Self::ProjectTargetGain,
         Self::ProjectTempo,
+        Self::DrumSampler,
     ];
 
     /// Subset of categories that support idle-queue abandonment retirement during tick.
@@ -155,6 +157,7 @@ pub(in crate::editor) struct PendingEditCustody {
     pub(in crate::editor) committed_paste_view: Option<Arc<ViewState>>,
     pub(in crate::editor) committed_time_range_copy_view: Option<Arc<ViewState>>,
     pub(in crate::editor) pending_project_tempo: Option<super::tempo_input::PendingProjectTempo>,
+    pub(in crate::editor) pending_drum_sampler: Option<super::device_panel::PendingDrumSampler>,
     // Once a move has been submitted, a callback may outrun its metadata even
     // after input is canceled. Keep conservative revision tracking until reset.
     pub(in crate::editor) clip_preview_may_apply: bool,
@@ -275,6 +278,14 @@ impl EditorView {
             .is_some_and(|pending| pending.observe(self.project_generation, event))
         {
             self.pending_edits.pending_project_tempo = None;
+        }
+        if self
+            .pending_edits
+            .pending_drum_sampler
+            .as_mut()
+            .is_some_and(|pending| pending.observe(self.project_generation, event))
+        {
+            self.pending_edits.pending_drum_sampler = None;
         }
         self.track_reorder_complete(event);
         self.sample_drop_complete(event);
@@ -430,6 +441,9 @@ impl EditorView {
             PendingEditCategory::ProjectTempo => {
                 self.pending_edits.pending_project_tempo.take().is_some()
             }
+            PendingEditCategory::DrumSampler => {
+                self.pending_edits.pending_drum_sampler.take().is_some()
+            }
         }
     }
 
@@ -492,7 +506,8 @@ impl EditorView {
             | PendingEditCategory::SampleDrop
             | PendingEditCategory::ProjectRate
             | PendingEditCategory::ProjectTargetGain
-            | PendingEditCategory::ProjectTempo => false,
+            | PendingEditCategory::ProjectTempo
+            | PendingEditCategory::DrumSampler => false,
         }
     }
 }
