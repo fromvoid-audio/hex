@@ -660,6 +660,9 @@ pub(in super::super) fn request(value: &Request) -> Description {
         Request::Import(value0) => {
             describe!("import"; ["value0_redacted_bytes" => value0.as_os_str().len()]; omitted="")
         }
+        Request::ImportReferenceTrack { path } => {
+            describe!("import_reference_track"; ["path_redacted_bytes" => path.as_os_str().len()]; omitted="")
+        }
         Request::ImportDeviceAsset { path, .. } => {
             describe!("import_device_asset"; ["path_redacted_bytes" => path.as_os_str().len()]; omitted="cancel")
         }

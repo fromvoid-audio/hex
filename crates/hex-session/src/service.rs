@@ -34,6 +34,7 @@ mod clip_paint;
 mod track_switch_views;
 pub use clip_paint::PaintMidiClip;
 mod browser_preview;
+pub mod reference_audio;
 pub mod take_audio;
 pub use browser_preview::{
     AudioPreview, BROWSER_PREVIEW_WINDOW_FRAMES, PreviewFailure, PreviewSources,

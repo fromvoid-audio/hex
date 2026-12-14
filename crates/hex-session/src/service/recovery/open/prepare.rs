@@ -274,7 +274,9 @@ pub(in crate::service) fn prepare_project_with_file_backing(
         let mut preverify_ids = Vec::new();
         let mut preverify_items = Vec::new();
         for (asset, meta) in online_asset_list.iter().zip(&online_meta) {
-            if asset.original_source().is_some() {
+            if asset.original_source().is_some()
+                || crate::service::reference_audio::is_reference_only_asset(&project, asset.id())
+            {
                 continue;
             }
             let eligible = !resident_processing_assets.contains(&asset.id())
@@ -322,6 +324,17 @@ pub(in crate::service) fn prepare_project_with_file_backing(
         let media_path = &meta.media_path;
         if is_cancelled() {
             return Err(open_progress::PROJECT_OPEN_CANCELLED.into());
+        }
+        if crate::service::reference_audio::is_reference_only_asset(&project, asset.id()) {
+            crate::service::reference_audio::verify_reference_file(
+                asset,
+                media_path,
+                &is_cancelled,
+            )?;
+            if let Some(guard) = progress {
+                guard.record_completed_file();
+            }
+            continue;
         }
         let required_frames = asset_resident_frames(asset)?;
         let keep_file_backed_with_windows = mode == DocumentAudioMode::Resident

@@ -343,8 +343,22 @@ impl Session {
             source_overviews = source_overviews.inserted(&overview_budget, id, overview)?;
         }
         device_comparison::validate_project(&project)?;
-        // Offline assets (missing at open) intentionally have no media.
-        let asset_count = project.assets().count() - project.offline_assets().count();
+        // Offline assets (missing at open) and reference-only assets
+        // intentionally have no engine clip media.
+        let reference_only_count = usize::from(
+            project
+                .reference_track()
+                .map(|reference| reference.asset)
+                .is_some_and(|id| {
+                    !project.asset_offline(id)
+                        && crate::service::reference_audio::is_reference_only_asset(&project, id)
+                        && !prepared_assets.iter().any(|(asset_id, _)| *asset_id == id)
+                        && !native_assets.contains(id)
+                        && !verified_sources.contains_key(&id)
+                }),
+        );
+        let asset_count =
+            project.assets().count() - project.offline_assets().count() - reference_only_count;
         let editor = Editor::new(project, history_capacity)?;
         if prepared_assets
             .len()

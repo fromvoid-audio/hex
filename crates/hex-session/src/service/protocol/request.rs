@@ -556,6 +556,10 @@ pub enum Request {
         value: hex_lattice_contract::ParameterValue,
     },
     Import(PathBuf),
+    /// Validate and import an audio file as the project's reference track in one undoable edit.
+    ImportReferenceTrack {
+        path: PathBuf,
+    },
     /// Repeat one single-file import, explicitly recovering the readable whole
     /// frames of a truncated WAV into resident media; see `truncated_import`.
     RecoverTruncatedImport(TruncatedImportRecovery),

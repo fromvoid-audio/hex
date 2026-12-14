@@ -169,6 +169,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                     .and_then(|partitioned| {
                         let clip_relinks = partitioned.clip;
                         let device_relinks = partitioned.device;
+                        let reference_relinks = partitioned.reference;
                         let mut last_revision = None;
                         if !device_relinks.is_empty() {
                             let allowance = ctx
@@ -313,6 +314,24 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                                     .as_ref()
                                     .map(|(_, artifact)| artifact.as_ref()),
                             )?;
+                            last_revision = Some(revision);
+                        }
+                        if !reference_relinks.is_empty() {
+                            let paths = resident_audio::verify_reference_relinks(
+                                &ctx.worker.doc.session,
+                                reference_relinks,
+                            )?;
+                            let command =
+                                Command::from(hex_project::ClipCommand::RelinkAssets(paths));
+                            let (_, revision) =
+                                ctx.worker.doc.session.command_prepared_revision(
+                                    command,
+                                    ctx.worker
+                                        .media
+                                        .compiled
+                                        .as_ref()
+                                        .map(|(_, artifact)| artifact.as_ref()),
+                                )?;
                             last_revision = Some(revision);
                         }
                         last_revision
