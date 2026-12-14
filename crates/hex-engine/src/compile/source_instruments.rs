@@ -105,6 +105,11 @@ pub(crate) fn prepare_source_instruments_with_cache(
             None
         };
         if let Some(factory) = mutable_runtime.as_mut() {
+            for lane in device.automation() {
+                if let Some(parameter) = lane.target.provider_parameter() {
+                    factory.configure_modulation_target(parameter);
+                }
+            }
             for route in device.modulation().routes() {
                 if let hex_project::ModulationDestination::Device { target, .. } = route.destination
                     && let Some(parameter) = target.provider_parameter()

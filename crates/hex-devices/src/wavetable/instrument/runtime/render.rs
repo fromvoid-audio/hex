@@ -142,13 +142,73 @@ impl WavetableInstrumentRuntime {
         true
     }
 
+    fn sample_targets_at(
+        prepared: &PreparedWavetableInstrumentRuntime,
+        base: [ParameterValue; 5],
+        values: &dyn NativeParameterAutomation,
+        offset: usize,
+    ) -> ([ParameterValue; 5], PreparedWavetableInstrumentRuntime) {
+        let mut effective = *prepared;
+        let mut targets = base;
+        if let Some(ParameterValue::Float(pos)) = values.value_at(TABLE_POSITION, offset)
+            && pos.is_finite()
+        {
+            let clamped = pos.clamp(0.0, 1.0);
+            targets[0] = ParameterValue::Float(clamped);
+            effective.table_position = f64::from(clamped);
+        }
+        if let Some(ParameterValue::Float(gain)) = values.value_at(GAIN, offset)
+            && gain.is_finite()
+        {
+            let clamped = gain.clamp(0.0, 4.0);
+            targets[1] = ParameterValue::Float(clamped);
+            effective.master_gain = f64::from(clamped);
+        }
+        let sr = f64::from(prepared.output_sample_rate);
+        if let Some(ParameterValue::Float(attack)) = values.value_at(ATTACK, offset)
+            && attack.is_finite()
+        {
+            let clamped = attack.clamp(0.0, 10.0);
+            targets[2] = ParameterValue::Float(clamped);
+            effective.attack_frames = (f64::from(clamped) * sr).round() as u64;
+        }
+        if let Some(ParameterValue::Float(release)) = values.value_at(RELEASE, offset)
+            && release.is_finite()
+        {
+            let clamped = release.clamp(0.0, 10.0);
+            targets[3] = ParameterValue::Float(clamped);
+            effective.release_frames =
+                ((f64::from(clamped) * sr).round() as u64).min(prepared.release_frames);
+        }
+        if let Some(ParameterValue::Choice(raw)) = values.value_at(INTERPOLATION, offset)
+            && let Ok(raw_u8) = u8::try_from(raw)
+            && let Ok(interp) = interp_from_u8(raw_u8)
+        {
+            targets[4] = ParameterValue::Choice(raw);
+            effective.interpolation = interp;
+        }
+        (targets, effective)
+    }
+
     fn render_block(
         &mut self,
         events: &[NativeInstrumentEvent],
         frames: &mut [StereoFrame],
         gains: &[NativeInstrumentOccurrenceGain],
+        values: Option<&dyn NativeParameterAutomation>,
         resources: &dyn DeviceResources,
     ) {
+        let total_frames = frames.len();
+        let base_targets = Self::base_targets(&self.prepared);
+        if total_frames > 0 {
+            if let Some(v) = values.filter(|v| !v.parameter_ids().is_empty()) {
+                let (targets, _) =
+                    Self::sample_targets_at(&self.prepared, base_targets, v, total_frames - 1);
+                self.last_targets = targets;
+            } else {
+                self.last_targets = base_targets;
+            }
+        }
         if events.is_empty() && self.is_quiescent() {
             return;
         }
@@ -157,31 +217,29 @@ impl WavetableInstrumentRuntime {
         };
         let layout = self.prepared.source.layout();
         let frame_size = layout.frame_size();
-        let (table_a, table_b, morph) =
-            table_indices(layout.table_count(), self.prepared.table_position);
-        let slice = TableSampleSlice {
-            base_a: table_a * frame_size,
-            base_b: table_b * frame_size,
-            morph,
-            frame_size,
-            mask: frame_size - 1,
-            phase_scale: (frame_size as f64) / TWO_POW_64,
-        };
-        let morphing = slice.base_a != slice.base_b && slice.morph != 0.0;
-        let tables = DirectTables::from_pcm(view.pcm, slice);
         let voice_limit = self.prepared.voice_limit;
-        let total_frames = frames.len();
         let mut cursor = 0_usize;
         let mut span_start = 0_usize;
         let mut acc = [[0.0_f64; 2]; RENDER_CHUNK_FRAMES];
+        let active_values = values.filter(|v| !v.parameter_ids().is_empty());
 
         while span_start < total_frames {
+            let (event_prepared_storage, event_prepared) = if let Some(v) = active_values {
+                let (_, eff) = Self::sample_targets_at(&self.prepared, base_targets, v, span_start);
+                (Some(eff), None)
+            } else {
+                (None, Some(&self.prepared))
+            };
+            let ev_prep = event_prepared_storage
+                .as_ref()
+                .or(event_prepared)
+                .unwrap_or(&self.prepared);
             while let Some(&event) = events.get(cursor)
                 && event.frame_offset() <= span_start
             {
                 let gain_lookup = |occ_id: u64| Self::occurrence_gain_at(gains, occ_id, span_start);
                 let _ = Self::apply_event(
-                    &self.prepared,
+                    ev_prep,
                     &mut self.active,
                     &mut self.fading,
                     &mut self.midi,
@@ -230,29 +288,62 @@ impl WavetableInstrumentRuntime {
                 }
             }
 
-            let prepared = &self.prepared;
             let midi_gain = self.midi.gain_multiplier();
-            let active = &mut self.active;
-            let fading = &mut self.fading;
-            tables.with_precomputed_cubic(
-                prepared.interpolation,
-                morphing,
-                active_len + fading_len,
-                |precomputed| {
-                    let ctx = VoiceChunkContext {
-                        prepared,
-                        tables: &tables,
-                        slice,
-                        morphing,
-                        precomputed,
-                        midi_gain,
-                    };
-                    let mut chunk_start = span_start;
-                    while chunk_start < span_end {
-                        let chunk_len = (span_end - chunk_start).min(RENDER_CHUNK_FRAMES);
-                        let chunk_acc = &mut acc[..chunk_len];
-                        chunk_acc.fill([0.0; 2]);
-
+            let mut chunk_start = span_start;
+            while chunk_start < span_end {
+                let (run_len, eff_prepared) = if let Some(v) = active_values {
+                    let (first_targets, eff) =
+                        Self::sample_targets_at(&self.prepared, base_targets, v, chunk_start);
+                    let max_len = (span_end - chunk_start).min(RENDER_CHUNK_FRAMES);
+                    let mut len = 1_usize;
+                    while len < max_len {
+                        let (next_targets, _) = Self::sample_targets_at(
+                            &self.prepared,
+                            base_targets,
+                            v,
+                            chunk_start + len,
+                        );
+                        if next_targets != first_targets {
+                            break;
+                        }
+                        len += 1;
+                    }
+                    (len, eff)
+                } else {
+                    (
+                        (span_end - chunk_start).min(RENDER_CHUNK_FRAMES),
+                        self.prepared,
+                    )
+                };
+                let (table_a, table_b, morph) =
+                    table_indices(layout.table_count(), eff_prepared.table_position);
+                let slice = TableSampleSlice {
+                    base_a: table_a * frame_size,
+                    base_b: table_b * frame_size,
+                    morph,
+                    frame_size,
+                    mask: frame_size - 1,
+                    phase_scale: (frame_size as f64) / TWO_POW_64,
+                };
+                let morphing = slice.base_a != slice.base_b && slice.morph != 0.0;
+                let tables = DirectTables::from_pcm(view.pcm, slice);
+                let active = &mut self.active;
+                let fading = &mut self.fading;
+                let chunk_acc = &mut acc[..run_len];
+                chunk_acc.fill([0.0; 2]);
+                tables.with_precomputed_cubic(
+                    eff_prepared.interpolation,
+                    morphing,
+                    active_len + fading_len,
+                    |precomputed| {
+                        let ctx = VoiceChunkContext {
+                            prepared: &eff_prepared,
+                            tables: &tables,
+                            slice,
+                            morphing,
+                            precomputed,
+                            midi_gain,
+                        };
                         for k in 0..active_len {
                             let slot_idx = active_indices[k];
                             if let Some(mut voice) = active[slot_idx] {
@@ -274,18 +365,17 @@ impl WavetableInstrumentRuntime {
                                 fading[slot_idx] = if alive { Some(fv) } else { None };
                             }
                         }
-
-                        for (out_slot, &[l, r]) in frames[chunk_start..chunk_start + chunk_len]
-                            .iter_mut()
-                            .zip(chunk_acc.iter())
-                        {
-                            out_slot[0] += if l.is_finite() { l as f32 } else { 0.0 };
-                            out_slot[1] += if r.is_finite() { r as f32 } else { 0.0 };
-                        }
-                        chunk_start += chunk_len;
-                    }
-                },
-            );
+                    },
+                );
+                for (out_slot, &[l, r]) in frames[chunk_start..chunk_start + run_len]
+                    .iter_mut()
+                    .zip(chunk_acc.iter())
+                {
+                    out_slot[0] += if l.is_finite() { l as f32 } else { 0.0 };
+                    out_slot[1] += if r.is_finite() { r as f32 } else { 0.0 };
+                }
+                chunk_start += run_len;
+            }
 
             span_start = span_end;
         }
@@ -293,6 +383,14 @@ impl WavetableInstrumentRuntime {
 }
 
 impl MutableInstrumentRuntime for WavetableInstrumentRuntime {
+    fn parameter_automation(&mut self) -> Option<&mut dyn InstrumentParameterRuntime> {
+        Some(self)
+    }
+
+    fn parameter_automation_readonly(&self) -> Option<&dyn InstrumentParameterRuntime> {
+        Some(self)
+    }
+
     fn supports_active_occurrence_ids(&self) -> bool {
         true
     }
@@ -408,7 +506,7 @@ impl MutableInstrumentRuntime for WavetableInstrumentRuntime {
         frames: &mut [StereoFrame],
         resources: &dyn DeviceResources,
     ) {
-        self.render_block(events, frames, &[], resources);
+        self.render_block(events, frames, &[], None, resources);
     }
 
     fn process_block_with_clock_and_occurrence_gains(
@@ -419,13 +517,14 @@ impl MutableInstrumentRuntime for WavetableInstrumentRuntime {
         gains: &[NativeInstrumentOccurrenceGain],
         resources: &dyn DeviceResources,
     ) {
-        self.render_block(events, frames, gains, resources);
+        self.render_block(events, frames, gains, None, resources);
     }
 
     fn reset(&mut self) {
         self.active.fill(None);
         self.fading.fill(None);
         self.midi = MidiState::default();
+        self.last_targets = Self::base_targets(&self.prepared);
     }
 
     fn is_quiescent(&self) -> bool {
@@ -451,6 +550,7 @@ impl MutableInstrumentRuntime for WavetableInstrumentRuntime {
             self.active = prev.active;
             self.fading = prev.fading;
             self.midi = prev.midi;
+            self.last_targets = prev.last_targets;
         }
     }
 
@@ -460,5 +560,49 @@ impl MutableInstrumentRuntime for WavetableInstrumentRuntime {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+impl InstrumentParameterRuntime for WavetableInstrumentRuntime {
+    fn descriptors(&self) -> &[ParameterDescriptor] {
+        &DESCRIPTORS[..5]
+    }
+
+    fn copy_targets(
+        &self,
+        output: &mut [Option<ParameterValue>],
+    ) -> Result<(), NativeInstrumentRuntimeError> {
+        if output.len() != 5 {
+            return Err(NativeInstrumentRuntimeError::InvalidParameterAutomation);
+        }
+        for (dst, src) in output.iter_mut().zip(self.last_targets) {
+            *dst = Some(src);
+        }
+        Ok(())
+    }
+
+    fn preflight(
+        &self,
+        events: &[NativeInstrumentEvent],
+        frame_count: usize,
+        _clock: Option<&dyn NativeInstrumentClock>,
+        gains: &[NativeInstrumentOccurrenceGain],
+        _values: &dyn NativeParameterAutomation,
+        resources: &dyn DeviceResources,
+    ) -> Result<(), NativeInstrumentRuntimeError> {
+        self.preflight_events(events, frame_count, resources)?;
+        self.preflight_occurrence_gains(events, gains)
+    }
+
+    fn process(
+        &mut self,
+        events: &[NativeInstrumentEvent],
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn NativeInstrumentClock>,
+        gains: &[NativeInstrumentOccurrenceGain],
+        values: &dyn NativeParameterAutomation,
+        resources: &dyn DeviceResources,
+    ) {
+        self.render_block(events, frames, gains, Some(values), resources);
     }
 }

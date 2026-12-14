@@ -365,6 +365,27 @@ impl NativeDeviceMetadata for DrumRackDefinition<'_> {
         &DESCRIPTORS
     }
 
+    fn parameter_semantics_for_state(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
+        DrumRackSpec::decode_and_migrate_state(state)?;
+        if parameter == PARAM_DRUM_RACK_GAIN {
+            Ok(Some(hex_lattice_contract::ParameterSemantics {
+                access: hex_lattice_contract::ParameterAccess::ReadWrite,
+                normalization: hex_lattice_contract::ParameterNormalization::Linear,
+                stepping: hex_lattice_contract::ParameterStepping::Continuous,
+                automation: hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope,
+                modulation: hex_lattice_contract::ParameterModulation::Unsupported,
+                smoothing: hex_lattice_contract::ParameterSmoothing::None,
+                change_impact: hex_lattice_contract::ParameterChangeImpact::ValueOnly,
+            }))
+        } else {
+            Err(DeviceContractError::UnknownParameter)
+        }
+    }
+
     fn ports(&self) -> &'static [hex_lattice_contract::DevicePortDescriptor] {
         hex_lattice_contract::STEREO_INSTRUMENT_PORTS
     }
@@ -580,6 +601,7 @@ impl PreparedDrumRack {
             signals: PadSignals::new(signal_capacity(&self.pads)),
             rack_id: self.rack_id,
             gain: self.gain,
+            last_gain: self.gain,
             sample_rate: self.sample_rate,
             port_descriptors: self.port_descriptors,
             port_count: self.port_count,
@@ -728,6 +750,10 @@ impl PreparedInstrumentHistoryRetarget for DrumRackRetargetProof {
 }
 
 impl PreparedMutableInstrumentRuntime for PreparedDrumRackRuntime {
+    fn parameter_automation_descriptors(&self) -> &[ParameterDescriptor] {
+        &DESCRIPTORS
+    }
+
     fn supports_active_occurrence_ids(&self) -> bool {
         self.supports_active_occurrence_ids
     }

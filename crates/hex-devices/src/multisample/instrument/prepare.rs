@@ -54,6 +54,19 @@ impl NativeDeviceMetadata for MultisampleDefinition {
         Ok(Some(self.descriptors()))
     }
 
+    fn parameter_semantics_for_state(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
+        MultisampleState::from_native(state)?;
+        match parameter {
+            GAIN => Ok(Some(crate::parameter_binding::SCALAR_ENVELOPE)),
+            OVERLAP_POLICY | VOICE_LIMIT => Ok(None),
+            _ => Err(DeviceContractError::UnknownParameter),
+        }
+    }
+
     fn ports(&self) -> &'static [hex_lattice_contract::DevicePortDescriptor] {
         hex_lattice_contract::STEREO_INSTRUMENT_PORTS
     }
@@ -404,6 +417,10 @@ impl PreparedMultisampleInstrumentRuntime {
 }
 
 impl PreparedMutableInstrumentRuntime for PreparedMultisampleInstrumentRuntime {
+    fn parameter_automation_descriptors(&self) -> &[ParameterDescriptor] {
+        &DESCRIPTORS[..1]
+    }
+
     fn supports_active_occurrence_ids(&self) -> bool {
         true
     }
@@ -450,6 +467,7 @@ impl PreparedMutableInstrumentRuntime for PreparedMultisampleInstrumentRuntime {
             active: [None; MAX_VOICES],
             fading: [None; MAX_VOICES],
             midi: MidiState::default(),
+            last_gain: self.master_gain as f32,
         })
     }
 

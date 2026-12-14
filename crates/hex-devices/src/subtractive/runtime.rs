@@ -90,6 +90,11 @@ pub(super) struct Runtime {
     pub(super) cutoff_hz: SmoothParam,
     pub(super) resonance_pct: SmoothParam,
     pub(super) active_filter: FilterCoeffs,
+    pub(super) active_waves: [Waveform; 2],
+    pub(super) active_semitones: [f32; 2],
+    pub(super) active_detune: [f32; 2],
+    pub(super) active_envelope: PreparedAdsr,
+    pub(super) last_targets: [ParameterValue; FIELD_COUNT],
 }
 
 static SILENT_TABLE: [f32; operator_waveform::TABLE_LEN] = [0.0; operator_waveform::TABLE_LEN];

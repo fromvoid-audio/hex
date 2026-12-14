@@ -416,7 +416,7 @@ fn registered_event_validation_matches_inline_pitch_and_velocity_domain() {
 }
 
 #[test]
-fn default_state_grants_oscillator_levels_phases_and_carriers() {
+fn default_state_grants_all_editable_fm4_parameters() {
     let state = FM4_DEFINITION.default_state().unwrap();
     for descriptor in PARAMETERS {
         let semantics = hex_lattice_contract::validated_parameter_semantics(
@@ -424,27 +424,19 @@ fn default_state_grants_oscillator_levels_phases_and_carriers() {
             &state,
             descriptor.id,
         )
-        .unwrap();
+        .unwrap()
+        .expect("default FM4 state grants every editable parameter");
         assert_eq!(
-            semantics.is_some(),
-            matches!(
-                descriptor.id.value(),
-                2 | 3 | 5 | 6 | 8 | 9 | 11 | 12 | 29..=32
-            )
+            semantics.automation,
+            hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope
         );
-        if let Some(semantics) = semantics {
-            assert_eq!(
-                semantics.automation,
-                hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope
-            );
-            assert_eq!(
-                semantics.smoothing,
-                if (29..=32).contains(&descriptor.id.value()) {
-                    hex_lattice_contract::ParameterSmoothing::DeviceManaged
-                } else {
-                    hex_lattice_contract::ParameterSmoothing::None
-                }
-            );
-        }
+        assert_eq!(
+            semantics.smoothing,
+            if (29..=32).contains(&descriptor.id.value()) {
+                hex_lattice_contract::ParameterSmoothing::DeviceManaged
+            } else {
+                hex_lattice_contract::ParameterSmoothing::None
+            }
+        );
     }
 }

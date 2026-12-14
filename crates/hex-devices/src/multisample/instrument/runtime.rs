@@ -97,6 +97,7 @@ pub struct MultisampleInstrumentRuntime {
     pub(super) active: ActivePool,
     pub(super) fading: FadingPool,
     pub(super) midi: MidiState,
+    pub(super) last_gain: f32,
 }
 
 impl MultisampleInstrumentRuntime {
@@ -404,6 +405,16 @@ impl MultisampleInstrumentRuntime {
 }
 
 impl MutableInstrumentRuntime for MultisampleInstrumentRuntime {
+    fn parameter_automation(&mut self) -> Option<&mut dyn hex_lattice::InstrumentParameterRuntime> {
+        Some(self)
+    }
+
+    fn parameter_automation_readonly(
+        &self,
+    ) -> Option<&dyn hex_lattice::InstrumentParameterRuntime> {
+        Some(self)
+    }
+
     fn supports_active_occurrence_ids(&self) -> bool {
         true
     }
@@ -518,7 +529,7 @@ impl MutableInstrumentRuntime for MultisampleInstrumentRuntime {
         frames: &mut [StereoFrame],
         resources: &dyn DeviceResources,
     ) {
-        self.render_block(events, frames, &[], resources);
+        self.render_block(events, frames, &[], None, resources);
     }
 
     fn process_block_with_clock_and_occurrence_gains(
@@ -529,13 +540,14 @@ impl MutableInstrumentRuntime for MultisampleInstrumentRuntime {
         gains: &[NativeInstrumentOccurrenceGain],
         resources: &dyn DeviceResources,
     ) {
-        self.render_block(events, frames, gains, resources);
+        self.render_block(events, frames, gains, None, resources);
     }
 
     fn reset(&mut self) {
         self.active.fill(None);
         self.fading.fill(None);
         self.midi = MidiState::default();
+        self.last_gain = self.prepared.master_gain as f32;
     }
 
     fn is_quiescent(&self) -> bool {
@@ -561,6 +573,7 @@ impl MutableInstrumentRuntime for MultisampleInstrumentRuntime {
             self.active = prev.active;
             self.fading = prev.fading;
             self.midi = prev.midi;
+            self.last_gain = prev.last_gain;
         }
     }
 
@@ -570,5 +583,47 @@ impl MutableInstrumentRuntime for MultisampleInstrumentRuntime {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+impl hex_lattice::InstrumentParameterRuntime for MultisampleInstrumentRuntime {
+    fn descriptors(&self) -> &[hex_lattice_contract::ParameterDescriptor] {
+        &super::DESCRIPTORS[..1]
+    }
+
+    fn copy_targets(
+        &self,
+        output: &mut [Option<hex_lattice_contract::ParameterValue>],
+    ) -> Result<(), NativeInstrumentRuntimeError> {
+        if output.len() != 1 {
+            return Err(NativeInstrumentRuntimeError::InvalidParameterAutomation);
+        }
+        output[0] = Some(hex_lattice_contract::ParameterValue::Float(self.last_gain));
+        Ok(())
+    }
+
+    fn preflight(
+        &self,
+        events: &[NativeInstrumentEvent],
+        frame_count: usize,
+        _clock: Option<&dyn NativeInstrumentClock>,
+        gains: &[NativeInstrumentOccurrenceGain],
+        _values: &dyn hex_lattice::NativeParameterAutomation,
+        resources: &dyn DeviceResources,
+    ) -> Result<(), NativeInstrumentRuntimeError> {
+        self.preflight_events(events, frame_count, resources)?;
+        self.preflight_occurrence_gains(events, gains)
+    }
+
+    fn process(
+        &mut self,
+        events: &[NativeInstrumentEvent],
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn NativeInstrumentClock>,
+        gains: &[NativeInstrumentOccurrenceGain],
+        values: &dyn hex_lattice::NativeParameterAutomation,
+        resources: &dyn DeviceResources,
+    ) {
+        self.render_block(events, frames, gains, Some(values), resources);
     }
 }

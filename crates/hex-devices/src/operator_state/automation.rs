@@ -157,7 +157,7 @@ pub(super) const COPY_ORDER: [usize; TARGET_COUNT] = {
 };
 
 pub(super) fn parameter_semantics(id: ParameterId) -> Option<ParameterSemantics> {
-    let index = target_index(id)?;
+    target_index(id)?;
     let normalization =
         if id == parameter::LFO_RATE || id == parameter::GLIDE_TIME || id == FILTER_FREQUENCY {
             ParameterNormalization::PositiveLogarithmic
@@ -168,11 +168,7 @@ pub(super) fn parameter_semantics(id: ParameterId) -> Option<ParameterSemantics>
         access: ParameterAccess::ReadWrite,
         normalization,
         stepping: ParameterStepping::Continuous,
-        automation: if index < CORE_COUNT {
-            ParameterAutomation::DeviceArrangementEnvelope
-        } else {
-            ParameterAutomation::Unsupported
-        },
+        automation: ParameterAutomation::DeviceArrangementEnvelope,
         modulation: ParameterModulation::SampleRate,
         smoothing: ParameterSmoothing::None,
         change_impact: ParameterChangeImpact::ValueOnly,

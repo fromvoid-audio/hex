@@ -189,7 +189,7 @@ fn retained_storage_fits_quote_and_visits_once_independently_of_inventory_marker
 #[test]
 fn real_factory_grants_refuse_other_parameters_and_host_targets() {
     for target in [
-        DeviceAutomationTarget::Parameter(ParameterId::from_static(1)),
+        DeviceAutomationTarget::Parameter(ParameterId::from_static(28)),
         DeviceAutomationTarget::HostOutputGain,
     ] {
         let (mut editor, id) = fixture();

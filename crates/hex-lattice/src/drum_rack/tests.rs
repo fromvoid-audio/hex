@@ -2292,3 +2292,79 @@ fn pad_preflight_and_release_reach_beyond_the_first_sixteen_loaded_chains() {
     assert_ne!(frames[0], [0.; 2]);
     assert_eq!(frames[7], [0.; 2]);
 }
+
+#[test]
+fn drum_rack_automates_master_gain_per_sample_and_copies_targets() {
+    struct GainRamp;
+    impl crate::NativeParameterAutomation for GainRamp {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            static IDS: [ParameterId; 1] = [PARAM_DRUM_RACK_GAIN];
+            &IDS
+        }
+        fn value_at(&self, parameter: ParameterId, offset: usize) -> Option<ParameterValue> {
+            (parameter == PARAM_DRUM_RACK_GAIN).then_some(ParameterValue::Float(if offset < 4 {
+                0.25
+            } else {
+                2.0
+            }))
+        }
+    }
+
+    static TEST_SYNTH: TestPadSynthDef = TestPadSynthDef;
+    static DEFS: [&dyn NativeInstrumentDefinition; 1] = [&TEST_SYNTH];
+    let children = NativeInstrumentRegistry::new(&DEFS).unwrap();
+    let rack_def = DrumRackDefinition::new(&children).unwrap();
+
+    let mut spec = DrumRackSpec::empty_grid(id(1), 36, 4).unwrap();
+    spec.pads[0].state = Some(TEST_SYNTH.default_state().unwrap());
+    let state = spec.encode_state().unwrap();
+
+    let semantics = rack_def
+        .parameter_semantics_for_state(&state, PARAM_DRUM_RACK_GAIN)
+        .unwrap()
+        .expect("gain semantics");
+    assert_eq!(
+        semantics.automation,
+        hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope
+    );
+
+    let prepared = rack_def
+        .prepare_instrument(&state, &context(&EMPTY_DEVICE_RESOURCES))
+        .unwrap();
+    let factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
+    assert_eq!(factory.parameter_automation_descriptors().len(), 1);
+    let mut pair = crate::NativeInstrumentRuntimePair::new(
+        factory.as_ref(),
+        NativeInstrumentRuntimeLimits {
+            max_pair_bytes: 2 * 1024 * 1024,
+            max_events_per_block: 64,
+            max_active_occurrences: 64,
+            max_tail_frames: 48_000,
+        },
+    )
+    .unwrap();
+    let events = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 36,
+        velocity: 127,
+    }];
+    let mut out = [[0.0_f32; 2]; 8];
+    pair.begin_block();
+    pair.process_block_with_clock_and_automation(
+        &events,
+        &mut out,
+        None,
+        &[],
+        &GainRamp,
+        &EMPTY_DEVICE_RESOURCES,
+    )
+    .unwrap();
+    pair.commit_block();
+    assert!(out[0][0].abs() > 0.0);
+    assert!((out[4][0] / out[0][0] - 8.0).abs() < 1e-4);
+    let mut copied = [None; 1];
+    pair.copy_committed_parameter_targets(&[PARAM_DRUM_RACK_GAIN], &mut copied)
+        .unwrap();
+    assert_eq!(copied[0], Some(ParameterValue::Float(2.0)));
+}

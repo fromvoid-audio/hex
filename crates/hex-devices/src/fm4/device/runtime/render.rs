@@ -11,8 +11,11 @@ impl Runtime {
                 target: value,
                 remaining: 0,
             }),
+            ratios: config.authored_ratios,
             levels: config.full.levels,
             phase_targets: config.authored_phases,
+            envelope_targets: config.authored_envelope,
+            effective_envelope: config.envelope,
             edge_values_selected: false,
             effective: config.base,
             unclamped_pressure_target: None,
@@ -21,8 +24,38 @@ impl Runtime {
             cold: true,
         }
     }
+
+    #[inline]
+    fn steps_for_pitch(config: &Config, pitch: u8, ratios: [f32; 4]) -> Option<[u64; 4]> {
+        if ratios == config.authored_ratios {
+            return config.steps.get(usize::from(pitch)).copied().flatten();
+        }
+        let frequency = *config.tuning.frequencies().get(usize::from(pitch))?;
+        let nyquist = 0.5 * f64::from(config.sample_rate);
+        if !frequency.is_finite() || frequency <= 0.0 || frequency >= nyquist {
+            return None;
+        }
+        const MAX_STEP: u64 = (1_u64 << 63) - 1;
+        const TWO_POW_64: f64 = 18_446_744_073_709_551_616.0;
+        let inv_sr = 1.0 / f64::from(config.sample_rate);
+        Some(ratios.map(|ratio| {
+            let op_freq = frequency * f64::from(ratio);
+            if !op_freq.is_finite() || op_freq <= 0.0 || op_freq >= nyquist {
+                0
+            } else {
+                let scaled = op_freq * inv_sr * TWO_POW_64;
+                if scaled >= (1_u64 << 63) as f64 {
+                    MAX_STEP
+                } else {
+                    (scaled.round() as u64).clamp(1, MAX_STEP)
+                }
+            }
+        }))
+    }
+
     pub(super) fn apply(
         config: &Config,
+        ratios: [f32; 4],
         voices: &mut [Voice; VOICES],
         channel_pitch_bend: &mut i16,
         cc_timbre: &mut u8,
@@ -35,8 +68,7 @@ impl Runtime {
                 velocity,
                 ..
             } => {
-                let Some(base_steps) = config.steps.get(usize::from(pitch)).copied().flatten()
-                else {
+                let Some(base_steps) = Self::steps_for_pitch(config, pitch, ratios) else {
                     return Err(Error::InvalidEventBatch);
                 };
                 if !(1..=127).contains(&velocity)
@@ -99,7 +131,7 @@ impl Runtime {
                     && voice.pitch_offset_cents != cents
                 {
                     voice.pitch_offset_cents = cents;
-                    if let Some(base_steps) = config.steps[usize::from(voice.pitch)] {
+                    if let Some(base_steps) = Self::steps_for_pitch(config, voice.pitch, ratios) {
                         voice.retarget_steps(base_steps, *channel_pitch_bend);
                     }
                 }
@@ -129,7 +161,7 @@ impl Runtime {
                     *cc_timbre = 0;
                     if *channel_pitch_bend != 0 {
                         *channel_pitch_bend = 0;
-                        Self::retarget_all_voice_steps(config, voices, 0);
+                        Self::retarget_all_voice_steps(config, ratios, voices, 0);
                     }
                 }
             }
@@ -139,7 +171,7 @@ impl Runtime {
                 }
                 if *channel_pitch_bend != value {
                     *channel_pitch_bend = value;
-                    Self::retarget_all_voice_steps(config, voices, value);
+                    Self::retarget_all_voice_steps(config, ratios, voices, value);
                 }
             }
             NativeInstrumentEvent::Expression { expression, .. } => {
@@ -150,7 +182,7 @@ impl Runtime {
                     hex_lattice::NativeInstrumentExpression::PitchBend(value) => {
                         if *channel_pitch_bend != value {
                             *channel_pitch_bend = value;
-                            Self::retarget_all_voice_steps(config, voices, value);
+                            Self::retarget_all_voice_steps(config, ratios, voices, value);
                         }
                     }
                     hex_lattice::NativeInstrumentExpression::ModWheel(value) => {
@@ -164,26 +196,32 @@ impl Runtime {
     }
     pub(super) fn retarget_all_voice_steps(
         config: &Config,
+        ratios: [f32; 4],
         voices: &mut [Voice; VOICES],
         channel_pitch_bend: i16,
     ) {
         for voice in voices.iter_mut().filter(|voice| voice.id != 0) {
-            if let Some(base_steps) = config.steps[usize::from(voice.pitch)] {
+            if let Some(base_steps) = Self::steps_for_pitch(config, voice.pitch, ratios) {
                 voice.retarget_steps(base_steps, channel_pitch_bend);
             }
         }
     }
-    pub(super) fn set_controls(&mut self, levels: [f64; 4], carriers: [f64; 4]) {
-        self.levels = levels;
-        self.effective = self.config.full;
-        self.effective.levels = levels;
-        self.effective.routing.set_carriers(carriers);
+    fn refresh_pruned_levels(&mut self) {
+        self.effective.levels = self.levels;
         let audible = audible_operator_ancestors(&self.effective.levels, &self.effective.routing);
         for (index, audible) in audible.into_iter().enumerate() {
             if !audible {
                 self.effective.levels[index] = 0.0;
             }
         }
+    }
+    pub(super) fn set_controls(&mut self, levels: [f64; 4], carriers: [f64; 4]) {
+        self.levels = levels;
+        let mut routing = self.effective.routing;
+        routing.set_carriers(carriers);
+        self.effective = self.config.full;
+        self.effective.routing = routing;
+        self.refresh_pruned_levels();
     }
     pub(super) fn active_slots(&self, slots: &mut [usize; VOICES]) -> usize {
         let mut count = 0;
@@ -268,6 +306,29 @@ impl Runtime {
         let steady_base = values.is_none()
             && self.levels == self.config.full.levels
             && self.has_steady_base_carriers();
+        let ratio_values = values.filter(|values| {
+            RATIOS
+                .iter()
+                .any(|descriptor| values.parameter_ids().binary_search(&descriptor.id).is_ok())
+        });
+        if ratio_values.is_none() && self.ratios != self.config.authored_ratios {
+            self.ratios = self.config.authored_ratios;
+            Self::retarget_all_voice_steps(
+                &self.config,
+                self.ratios,
+                &mut self.voices,
+                self.channel_pitch_bend,
+            );
+        }
+        let envelope_values = values.filter(|values| {
+            ENVELOPES
+                .iter()
+                .any(|descriptor| values.parameter_ids().binary_search(&descriptor.id).is_ok())
+        });
+        if envelope_values.is_none() && self.envelope_targets != self.config.authored_envelope {
+            self.envelope_targets = self.config.authored_envelope;
+            self.effective_envelope = self.config.envelope;
+        }
         let level_lanes = LEVELS.map(|descriptor| {
             values
                 .is_some_and(|values| values.parameter_ids().binary_search(&descriptor.id).is_ok())
@@ -287,8 +348,7 @@ impl Runtime {
         if let Some(values) = values {
             let active = values.parameter_ids().iter().filter_map(|&id| {
                 let (source, target) = modulation_edge(id)?;
-                (self.config.full.routing.modulation_weight(source, target) != 0.0)
-                    .then_some((id, source, target))
+                Some((id, source, target))
             });
             for (slot, lane) in edge_lanes.iter_mut().zip(active) {
                 *slot = lane;
@@ -299,10 +359,17 @@ impl Runtime {
             self.effective
                 .routing
                 .copy_modulation_from(&self.config.full.routing);
+            self.refresh_pruned_levels();
         }
         self.edge_values_selected = edge_lane_count != 0;
         let edge_values = values.filter(|_| self.edge_values_selected);
-        if steady_base && phase_values.is_none() && edge_values.is_none() && !PRESSURE {
+        if steady_base
+            && ratio_values.is_none()
+            && envelope_values.is_none()
+            && phase_values.is_none()
+            && edge_values.is_none()
+            && !PRESSURE
+        {
             if active_count == 0 && events.is_empty() {
                 if !frames.is_empty() {
                     self.cold = false;
@@ -354,15 +421,59 @@ impl Runtime {
                     }
                 }
             }
+            if let Some(values) = ratio_values {
+                let mut next_ratios = self.config.authored_ratios;
+                for (index, descriptor) in RATIOS.into_iter().enumerate() {
+                    if let Some(ParameterValue::Float(r)) = values.value_at(descriptor.id, offset) {
+                        next_ratios[index] = r;
+                    }
+                }
+                if next_ratios != self.ratios {
+                    self.ratios = next_ratios;
+                    Self::retarget_all_voice_steps(
+                        &self.config,
+                        self.ratios,
+                        &mut self.voices,
+                        self.channel_pitch_bend,
+                    );
+                }
+            }
+            if let Some(values) = envelope_values {
+                let mut next_env = self.config.authored_envelope;
+                for (index, descriptor) in ENVELOPES.into_iter().enumerate() {
+                    if let Some(ParameterValue::Float(v)) = values.value_at(descriptor.id, offset) {
+                        next_env[index] = v;
+                    }
+                }
+                if next_env != self.envelope_targets {
+                    self.envelope_targets = next_env;
+                    let sr = f64::from(self.config.sample_rate);
+                    self.effective_envelope = PreparedEnvelope {
+                        attack: (f64::from(next_env[0]) * sr).round() as u64,
+                        decay: (f64::from(next_env[1]) * sr).round() as u64,
+                        sustain: f64::from(next_env[2]),
+                        release: ((f64::from(next_env[3]) * sr).round() as u64)
+                            .min(self.config.envelope.release),
+                    };
+                }
+            }
             if let Some(values) = edge_values {
+                let mut changed = false;
                 for &(id, source, target) in &edge_lanes[..edge_lane_count] {
                     let weight = match values.value_at(id, offset) {
                         Some(ParameterValue::Float(value)) => f64::from(value),
                         _ => self.config.full.routing.modulation_weight(source, target),
                     };
-                    self.effective
-                        .routing
-                        .set_modulation_weight(source, target, weight);
+                    if self.effective.routing.modulation_weight(source, target) != weight {
+                        self.effective
+                            .routing
+                            .set_modulation_weight(source, target, weight);
+                        changed = true;
+                    }
+                }
+                if changed {
+                    let _ = self.effective.routing.try_recompute_order();
+                    self.refresh_pruned_levels();
                 }
             }
             self.cold = false;
@@ -374,6 +485,7 @@ impl Runtime {
                 // Complete preflight proved this infallible for this exact batch.
                 let _ = Self::apply(
                     &self.config,
+                    self.ratios,
                     &mut self.voices,
                     &mut self.channel_pitch_bend,
                     &mut self.cc_timbre,
@@ -406,8 +518,8 @@ impl Runtime {
                 }
                 let steps = voice.effective_steps;
                 let timbre_amount = voice.timbre.max(self.cc_timbre);
-                let mut envelope = self.config.envelope;
-                envelope.release = voice.release_ceiling;
+                let mut envelope = self.effective_envelope;
+                envelope.release = voice.release_ceiling.min(self.effective_envelope.release);
                 let amplitude = envelope.level(voice.age, voice.gate.unwrap_or(u64::MAX))
                     * (f64::from(voice.velocity) / 127.0);
                 let sample = if amplitude == 0.0 {
@@ -521,6 +633,7 @@ impl Runtime {
             {
                 let _ = Self::apply(
                     &self.config,
+                    self.ratios,
                     &mut self.voices,
                     &mut self.channel_pitch_bend,
                     &mut self.cc_timbre,

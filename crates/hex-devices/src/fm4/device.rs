@@ -359,6 +359,29 @@ fn modulation_semantics(id: ParameterId) -> Option<hex_lattice_contract::Paramet
     })
 }
 
+fn automation_semantics(id: ParameterId) -> Option<hex_lattice_contract::ParameterSemantics> {
+    if let Some(semantics) = modulation_semantics(id) {
+        return Some(semantics);
+    }
+    let is_ratio = (1..=4).any(|operator| id == parameter::oscillator_ratio(operator));
+    let is_envelope = matches!(
+        id,
+        parameter::ATTACK | parameter::DECAY | parameter::SUSTAIN | parameter::RELEASE
+    );
+    if !is_ratio && !is_envelope {
+        return None;
+    }
+    Some(hex_lattice_contract::ParameterSemantics {
+        access: hex_lattice_contract::ParameterAccess::ReadWrite,
+        normalization: hex_lattice_contract::ParameterNormalization::Linear,
+        stepping: hex_lattice_contract::ParameterStepping::Continuous,
+        automation: hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope,
+        modulation: hex_lattice_contract::ParameterModulation::Unsupported,
+        smoothing: hex_lattice_contract::ParameterSmoothing::None,
+        change_impact: hex_lattice_contract::ParameterChangeImpact::ValueOnly,
+    })
+}
+
 impl NativeDeviceMetadata for Fm4Definition {
     fn type_id(&self) -> DeviceTypeId {
         FM4_TYPE_ID
@@ -396,12 +419,13 @@ impl NativeDeviceMetadata for Fm4Definition {
     ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
         let settings = Fm4Settings::from_state(state)?;
         settings.read_parameter(id)?;
-        if modulation_edge(id)
-            .is_some_and(|(source, target)| settings.modulation[source][target] == 0.0)
+        if let Some((source, target)) = modulation_edge(id)
+            && settings.modulation[source][target] == 0.0
+            && super::Routing::would_create_cycle(settings.modulation, source, target)
         {
             return Ok(None);
         }
-        Ok(modulation_semantics(id))
+        Ok(automation_semantics(id))
     }
 
     fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {

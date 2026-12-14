@@ -51,6 +51,22 @@ impl NativeDeviceMetadata for WavetableDefinition {
         Ok(Some(self.descriptors()))
     }
 
+    fn parameter_semantics_for_state(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
+        WavetableState::from_native(state)?;
+        match parameter {
+            TABLE_POSITION | GAIN | ATTACK | RELEASE => {
+                Ok(Some(crate::parameter_binding::SCALAR_ENVELOPE))
+            }
+            INTERPOLATION => Ok(Some(crate::parameter_binding::CHOICE_ENVELOPE)),
+            VOICE_LIMIT => Ok(None),
+            _ => Err(DeviceContractError::UnknownParameter),
+        }
+    }
+
     fn ports(&self) -> &'static [hex_lattice_contract::DevicePortDescriptor] {
         hex_lattice_contract::STEREO_INSTRUMENT_PORTS
     }
@@ -314,6 +330,10 @@ impl PreparedWavetableInstrumentRuntime {
 }
 
 impl PreparedMutableInstrumentRuntime for PreparedWavetableInstrumentRuntime {
+    fn parameter_automation_descriptors(&self) -> &[ParameterDescriptor] {
+        &DESCRIPTORS[..5]
+    }
+
     fn supports_active_occurrence_ids(&self) -> bool {
         true
     }
