@@ -17,6 +17,9 @@ impl EditorView {
         let Some(state) = &self.state else {
             return false;
         };
+        let Some(owner) = lane_owner(&state.project, owner) else {
+            return false;
+        };
         let Some(entry) = Entry::read(&state.project, self.project_generation, owner, device, kind)
         else {
             return false;
@@ -354,6 +357,9 @@ impl EditorView {
                 let Some(state) = &self.state else {
                     return;
                 };
+                let Some(owner) = lane_owner(&state.project, owner) else {
+                    return;
+                };
                 let mut actions = Vec::new();
                 for (index, (device, class)) in
                     devices(&state.project, owner).into_iter().enumerate()
@@ -411,6 +417,9 @@ impl EditorView {
                 ..
             } => {
                 let Some(state) = &self.state else {
+                    return;
+                };
+                let Some(owner) = lane_owner(&state.project, owner) else {
                     return;
                 };
                 let Some((source, _)) = devices(&state.project, owner)

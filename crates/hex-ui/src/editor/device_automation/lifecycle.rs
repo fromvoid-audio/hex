@@ -67,6 +67,7 @@ impl EditorView {
             return None;
         }
         let owner = self.device_panel.owner?;
+        let owner = lane_owner(&self.state.as_ref()?.project, owner)?;
         self.tracks
             .automation_view
             .devices
@@ -87,6 +88,9 @@ impl EditorView {
             return false;
         };
         let Some(state) = &self.state else {
+            return false;
+        };
+        let Some(owner) = lane_owner(&state.project, owner) else {
             return false;
         };
         let Some(entry) = Entry::read(&state.project, self.project_generation, owner, device, kind)

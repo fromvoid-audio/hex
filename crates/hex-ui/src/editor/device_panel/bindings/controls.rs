@@ -226,6 +226,20 @@ pub(super) fn create_parameter_control(
                                 && location.device.state().type_id().as_str() == Ok("hex.utility"))
                     });
                 if source_matrix_switch {
+                    let value = ParameterValue::Bool(event.checked);
+                    let target = GestureTarget::DeviceParameter { device: key.device, parameter: key.parameter };
+                    match view.begin_native_automation_step(target, value) {
+                        Ok(true) => {
+                            cx.notify();
+                            return;
+                        }
+                        Err(reason) => {
+                            view.error = Some(reason.into());
+                            cx.notify();
+                            return;
+                        }
+                        Ok(false) => {}
+                    }
                     let eligible = view.state.as_ref().is_some_and(|state| {
                         if key.parameter == super::utility_panel::MUTE {
                             hex_engine::project_source_utility_mute_edit_supported(&state.project, key.device)
@@ -233,8 +247,6 @@ pub(super) fn create_parameter_control(
                             hex_engine::project_source_utility_matrix_edit_supported(&state.project, key.device, key.parameter)
                         }
                     });
-                    let value = ParameterValue::Bool(event.checked);
-                    let target = GestureTarget::DeviceParameter { device: key.device, parameter: key.parameter };
                     let result = if eligible {
                         match view.begin_device_gesture(target, value) {
                             Ok(()) => {
@@ -325,10 +337,22 @@ pub(super) fn create_parameter_control(
                             matches!(location.owner, hex_project::DeviceOwner::Source(_))
                                 && location.device.state().type_id().as_str() == Ok("hex.utility")));
                     if source_channel {
-                        let eligible = view.state.as_ref().is_some_and(|state|
-                            hex_engine::project_source_utility_matrix_edit_supported(&state.project, key.device, key.parameter));
                         let value = ParameterValue::Choice(value);
                         let target = GestureTarget::DeviceParameter { device: key.device, parameter: key.parameter };
+                        match view.begin_native_automation_step(target, value) {
+                            Ok(true) => {
+                                cx.notify();
+                                return;
+                            }
+                            Err(reason) => {
+                                view.error = Some(reason.into());
+                                cx.notify();
+                                return;
+                            }
+                            Ok(false) => {}
+                        }
+                        let eligible = view.state.as_ref().is_some_and(|state|
+                            hex_engine::project_source_utility_matrix_edit_supported(&state.project, key.device, key.parameter));
                         let result = if eligible {
                             match view.begin_device_gesture(target, value) {
                                 Ok(()) => {

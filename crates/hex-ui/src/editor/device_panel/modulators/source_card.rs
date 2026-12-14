@@ -53,9 +53,6 @@ pub(in crate::editor) fn source_effect_card(
         .flex()
         .flex_row()
         .flex_shrink_0();
-    let Some(state) = view.state.as_ref() else {
-        return outer;
-    };
     let Some(mut metadata) = view
         .device_panel
         .views
@@ -64,6 +61,10 @@ pub(in crate::editor) fn source_effect_card(
         .cloned()
     else {
         return outer.child(theme::text("source effect unavailable"));
+    };
+    automation_playback::sample(view, device, NativeDeviceClass::Effect, Some(&metadata));
+    let Some(state) = view.state.as_ref() else {
+        return outer;
     };
     // The housing owns scrolling; let this compact card contribute its full
     // content height so its lower mapping targets are not clipped.
@@ -79,12 +80,21 @@ pub(in crate::editor) fn source_effect_card(
     .flex_col()
     .gap(px(1.0));
     body = body.child(theme::text("source effect"));
+    let is_utility =
+        metadata.type_id == hex_lattice_contract::DeviceTypeId::from_static("hex.utility");
+    let playing = view
+        .audio_status()
+        .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Acquire));
+    let live_writing_device = playing && view.device_writes_live_automation(id).is_some();
+    let live_record_eligible = |parameter: ParameterId| -> bool {
+        if !playing {
+            return false;
+        }
+        let kind = DeviceAutomationTarget::Parameter(parameter);
+        (live_writing_device || view.native_automation_arm_selected(id, kind))
+            && hex_engine::native_parameter_input_target(&state.project, id, kind).is_ok()
+    };
     let mode_parameter = utility_panel::MID_SIDE_ENABLED;
-    let mode_eligible = hex_engine::project_source_utility_matrix_edit_supported(
-        &state.project,
-        id,
-        mode_parameter,
-    );
     let pending_mode = view.device_panel.gesture.snapshot().and_then(|snapshot| {
         match (snapshot.target, snapshot.value) {
             (GestureTarget::DeviceParameter { device, parameter }, ParameterValue::Bool(value))
@@ -95,80 +105,45 @@ pub(in crate::editor) fn source_effect_card(
             _ => None,
         }
     });
-    let mode_row = mode_eligible
-        .then(|| {
-            metadata
-                .parameters
-                .iter()
-                .find(|row| row.enabled && row.descriptor.id == mode_parameter)
-                .copied()
-        })
-        .flatten();
-    let mono_row = hex_engine::project_source_utility_matrix_edit_supported(
-        &state.project,
-        id,
-        utility_panel::MONO,
-    )
-    .then(|| {
+    let utility_row = |parameter: ParameterId, static_eligible: bool| {
+        is_utility
+            .then(|| {
+                metadata
+                    .parameters
+                    .iter()
+                    .find(|row| row.descriptor.id == parameter)
+                    .copied()
+            })
+            .flatten()
+            .map(|mut row| {
+                row.enabled &= static_eligible || live_record_eligible(parameter);
+                row
+            })
+    };
+    let matrix_row = |parameter: ParameterId| {
+        utility_row(
+            parameter,
+            hex_engine::project_source_utility_matrix_edit_supported(&state.project, id, parameter),
+        )
+    };
+    let mode_row = matrix_row(mode_parameter);
+    let mono_row = matrix_row(utility_panel::MONO);
+    let polarity_rows = [utility_panel::INVERT_LEFT, utility_panel::INVERT_RIGHT].map(matrix_row);
+    let mute_row = utility_row(
+        utility_panel::MUTE,
+        hex_engine::project_source_utility_mute_edit_supported(&state.project, id),
+    );
+    let channel_row = matrix_row(utility_panel::CHANNEL);
+    let canonical_mid_side = matches!(
         metadata
             .parameters
             .iter()
-            .find(|row| row.enabled && row.descriptor.id == utility_panel::MONO)
-            .copied()
-    })
-    .flatten();
-    let polarity_rows =
-        [utility_panel::INVERT_LEFT, utility_panel::INVERT_RIGHT].map(|parameter| {
-            (metadata.type_id == hex_lattice_contract::DeviceTypeId::from_static("hex.utility"))
-                .then(|| {
-                    metadata
-                        .parameters
-                        .iter()
-                        .find(|row| row.descriptor.id == parameter)
-                        .copied()
-                })
-                .flatten()
-                .map(|mut row| {
-                    row.enabled &= hex_engine::project_source_utility_matrix_edit_supported(
-                        &state.project,
-                        id,
-                        parameter,
-                    );
-                    row
-                })
-        });
-    let mute_row = (metadata.type_id
-        == hex_lattice_contract::DeviceTypeId::from_static("hex.utility"))
-    .then(|| {
-        metadata
-            .parameters
-            .iter()
-            .find(|row| row.descriptor.id == utility_panel::MUTE)
-            .copied()
-    })
-    .flatten()
-    .map(|mut row| {
-        row.enabled &= hex_engine::project_source_utility_mute_edit_supported(&state.project, id);
-        row
-    });
-    let channel_row = (metadata.type_id
-        == hex_lattice_contract::DeviceTypeId::from_static("hex.utility"))
-    .then(|| {
-        metadata
-            .parameters
-            .iter()
-            .find(|row| row.descriptor.id == utility_panel::CHANNEL)
-            .copied()
-    })
-    .flatten()
-    .map(|mut row| {
-        row.enabled &= hex_engine::project_source_utility_matrix_edit_supported(
-            &state.project,
-            id,
-            utility_panel::CHANNEL,
-        );
-        row
-    });
+            .find(|row| row.descriptor.id == mode_parameter)
+            .map(|row| row.value),
+        Some(ParameterValue::Bool(true))
+    );
+    let mid_side_active = pending_mode.unwrap_or(canonical_mid_side);
+    let modulated = !device.modulation().is_empty();
     let controls = [
         (utility_panel::GAIN, "gain", None),
         (
@@ -188,6 +163,9 @@ pub(in crate::editor) fn source_effect_card(
         ),
     ]
     .map(|(parameter, label, codec)| {
+        if !is_utility || modulated {
+            return None;
+        }
         let is_mode_value = matches!(
             parameter,
             utility_panel::WIDTH | utility_panel::MID_SIDE_BALANCE
@@ -195,27 +173,22 @@ pub(in crate::editor) fn source_effect_card(
         let selected_pending = pending_mode.is_some_and(|mid_side| {
             is_mode_value && mid_side == (parameter == utility_panel::MID_SIDE_BALANCE)
         });
-        if is_mode_value && pending_mode.is_some() && !selected_pending {
+        if is_mode_value && mid_side_active != (parameter == utility_panel::MID_SIDE_BALANCE) {
             return None;
         }
-        if !selected_pending
-            && !hex_engine::project_source_utility_matrix_edit_supported(
+        let editable = !selected_pending
+            && (hex_engine::project_source_utility_matrix_edit_supported(
                 &state.project,
                 id,
                 parameter,
-            )
-        {
-            return None;
-        }
+            ) || live_record_eligible(parameter));
         metadata
             .parameters
             .iter()
-            .find(|row| row.enabled && row.descriptor.id == parameter)
+            .find(|row| row.descriptor.id == parameter)
             .copied()
             .map(|mut row| {
-                if selected_pending {
-                    row.enabled = false;
-                }
+                row.enabled &= editable;
                 (row, label, codec)
             })
     });
@@ -348,14 +321,35 @@ pub(in crate::editor) fn source_effect_card(
     }
     for row in &metadata.parameters {
         if controls.iter().all(Option::is_none) {
-            body = body.child(
+            let param_id = row.descriptor.id;
+            let kind = DeviceAutomationTarget::Parameter(param_id);
+            let automation_state = super::automation_tint::state(
+                view,
+                super::automation_tint::native_device(view, id, NativeDeviceClass::Effect)
+                    .or(Some(device)),
+                kind,
+                None,
+            );
+            let label_row = super::automation_tint::mark(
+                active_theme,
                 div()
                     .relative()
                     .px(px(4.0))
                     .h(px(15.0))
                     .child(theme::text(row.descriptor.label))
                     .children(target_overlay(view, cx, id, row)),
-            );
+                automation_state,
+            )
+            .capture_any_mouse_down(cx.listener(
+                move |view, event: &gpui::MouseDownEvent, window, cx| {
+                    if event.button == gpui::MouseButton::Right
+                        && view.open_parameter_automation_menu(event.position, id, kind, window, cx)
+                    {
+                        cx.stop_propagation();
+                    }
+                },
+            ));
+            body = body.child(label_row);
         }
     }
     let modulation = panel(view, cx, device, &metadata, true);

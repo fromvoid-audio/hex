@@ -241,6 +241,33 @@ pub(in crate::editor) fn device_display_name(class: NativeDeviceClass, device: &
         .unwrap_or_else(|_| "device".to_string())
 }
 
+fn source_prefix_devices(source: &hex_project::NativeSource) -> &[Device] {
+    if source.has_valid_midi_prefix() {
+        source.pre_instrument_devices()
+    } else {
+        &[]
+    }
+}
+
+/// Arrangement lane row owner for a panel owner: a bound `Owner::Source(id)`
+/// resolves to its receiving `Owner::Track(receiver)`; an unassigned source
+/// has no Arrangement lane row.
+pub(super) fn lane_owner(project: &Project, owner: Owner) -> Option<Owner> {
+    match owner {
+        Owner::Main => Some(Owner::Main),
+        Owner::Track(id) => project.track(id).map(|_| Owner::Track(id)),
+        Owner::Return(id) => project
+            .return_tracks()
+            .iter()
+            .any(|track| track.id() == id)
+            .then_some(Owner::Return(id)),
+        Owner::Source(id) => project
+            .native_source(id)
+            .and_then(hex_project::NativeSource::receiver)
+            .map(Owner::Track),
+    }
+}
+
 pub(in crate::editor) fn devices(
     project: &Project,
     owner: Owner,
@@ -249,6 +276,12 @@ pub(in crate::editor) fn devices(
         Owner::Track(id) => project
             .track(id)
             .map(|track| {
+                let source = track
+                    .source_id()
+                    .and_then(|source_id| project.native_source(source_id));
+                let source_prefix = source.map_or(&[][..], source_prefix_devices);
+                let source_effects =
+                    source.map_or(&[][..], hex_project::NativeSource::post_instrument_effects);
                 track
                     .devices()
                     .iter()
@@ -262,6 +295,16 @@ pub(in crate::editor) fn devices(
                         track
                             .midi_processor()
                             .map(|device| (device, NativeDeviceClass::MidiProcessor)),
+                    )
+                    .chain(
+                        source_prefix
+                            .iter()
+                            .map(|device| (device, NativeDeviceClass::MidiProcessor)),
+                    )
+                    .chain(
+                        source_effects
+                            .iter()
+                            .map(|device| (device, NativeDeviceClass::Effect)),
                     )
                     .collect()
             })
@@ -283,17 +326,31 @@ pub(in crate::editor) fn devices(
                     .collect()
             })
             .unwrap_or_default(),
-        Owner::Source(_) => Vec::new(),
+        Owner::Source(id) => project
+            .native_source(id)
+            .filter(|source| source.receiver().is_some())
+            .map(|source| {
+                source_prefix_devices(source)
+                    .iter()
+                    .map(|device| (device, NativeDeviceClass::MidiProcessor))
+                    .chain(std::iter::once((
+                        source.instrument(),
+                        NativeDeviceClass::Instrument,
+                    )))
+                    .chain(
+                        source
+                            .post_instrument_effects()
+                            .iter()
+                            .map(|device| (device, NativeDeviceClass::Effect)),
+                    )
+                    .collect()
+            })
+            .unwrap_or_default(),
     }
 }
 
 pub(super) fn owner_exists(project: &Project, owner: Owner) -> bool {
-    match owner {
-        Owner::Main => true,
-        Owner::Track(id) => project.track(id).is_some(),
-        Owner::Return(id) => project.return_tracks().iter().any(|track| track.id() == id),
-        Owner::Source(_) => false,
-    }
+    lane_owner(project, owner).is_some()
 }
 
 impl Target {
@@ -315,13 +372,27 @@ impl Target {
                     .filter(|device| device.id() == self.device)
                 {
                     (device, NativeDeviceClass::Instrument)
+                } else if let Some(device) = track
+                    .midi_processor()
+                    .filter(|device| device.id() == self.device)
+                {
+                    (device, NativeDeviceClass::MidiProcessor)
                 } else {
-                    (
-                        track
-                            .midi_processor()
-                            .filter(|device| device.id() == self.device)?,
-                        NativeDeviceClass::MidiProcessor,
-                    )
+                    let source = project.native_source(track.source_id()?)?;
+                    if let Some(device) = source_prefix_devices(source)
+                        .iter()
+                        .find(|device| device.id() == self.device)
+                    {
+                        (device, NativeDeviceClass::MidiProcessor)
+                    } else {
+                        (
+                            source
+                                .post_instrument_effects()
+                                .iter()
+                                .find(|device| device.id() == self.device)?,
+                            NativeDeviceClass::Effect,
+                        )
+                    }
                 }
             }
             Owner::Main => (
@@ -341,7 +412,27 @@ impl Target {
                     .find(|device| device.id() == self.device)?,
                 NativeDeviceClass::Effect,
             ),
-            Owner::Source(_) => return None,
+            Owner::Source(id) => {
+                let source = project
+                    .native_source(id)
+                    .filter(|source| source.receiver().is_some())?;
+                if source.instrument().id() == self.device {
+                    (source.instrument(), NativeDeviceClass::Instrument)
+                } else if let Some(device) = source_prefix_devices(source)
+                    .iter()
+                    .find(|device| device.id() == self.device)
+                {
+                    (device, NativeDeviceClass::MidiProcessor)
+                } else {
+                    (
+                        source
+                            .post_instrument_effects()
+                            .iter()
+                            .find(|device| device.id() == self.device)?,
+                        NativeDeviceClass::Effect,
+                    )
+                }
+            }
         };
         (class == self.class
             && self

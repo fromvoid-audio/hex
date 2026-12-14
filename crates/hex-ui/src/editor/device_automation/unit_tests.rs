@@ -134,7 +134,7 @@ fn receiving_fm4_exposes_granted_assignments_and_retires_unrouted_targets() {
     let source = editor.project().track(track).unwrap().source_id().unwrap();
     let before = editor.project().clone();
     let mut targets = Vec::new();
-    for id in [2, 5, 8, 11, 29, 30, 31, 32] {
+    for id in [1, 2, 5, 8, 11, 29, 30, 31, 32, 33, 36] {
         let entry = Entry::read(
             editor.project(),
             4,
@@ -147,7 +147,8 @@ fn receiving_fm4_exposes_granted_assignments_and_retires_unrouted_targets() {
         assert!(entry.target.current(editor.project(), 5).is_none());
         targets.push(entry.target);
     }
-    for id in [1, 28, 33, 36] {
+    // Diagonal self-modulation edges would create a cycle and remain excluded.
+    for id in [13, 18, 23, 28] {
         assert!(
             Entry::read(
                 editor.project(),

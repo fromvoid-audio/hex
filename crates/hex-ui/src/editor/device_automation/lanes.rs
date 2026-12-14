@@ -242,16 +242,23 @@ impl Lanes {
         owner: Option<Owner>,
         used_only: bool,
     ) {
+        let resolved_owner = match owner {
+            Some(owner) => match lane_owner(project, owner) {
+                Some(resolved) => Some(resolved),
+                None => return,
+            },
+            None => None,
+        };
         if used_only {
             self.extra.retain(|entry| {
-                owner.is_some_and(|owner| entry.target.owner != owner)
+                resolved_owner.is_some_and(|owner| entry.target.owner != owner)
                     || project
                         .device(entry.target.device)
                         .and_then(|device| device.automation_target(entry.target.kind))
                         .is_some()
             });
         }
-        let owners = match owner {
+        let owners = match resolved_owner {
             Some(owner) => vec![owner],
             None => std::iter::once(Owner::Main)
                 .chain(
@@ -274,7 +281,21 @@ impl Lanes {
         };
         let mut visible: std::collections::HashSet<_> = self.extra.iter().map(lane_key).collect();
         for owner in owners {
+            let skip_shared_source = resolved_owner.is_none()
+                && matches!(owner, Owner::Track(track_id)
+                if project.track(track_id).is_some_and(|track| {
+                    track.source_id().is_some() && !track.receives_source_audio()
+                }));
             for (device, _) in devices(project, owner) {
+                if skip_shared_source
+                    && project
+                        .device_location(device.id())
+                        .is_some_and(|location| {
+                            matches!(location.owner, hex_project::DeviceOwner::Source(_))
+                        })
+                {
+                    continue;
+                }
                 let authored = device.automation().iter().filter_map(|lane| {
                     Entry::read(project, generation, owner, device.id(), lane.target)
                 });
@@ -288,7 +309,7 @@ impl Lanes {
                     .iter()
                     .chain(&self.main)
                     .filter(|entry| {
-                        owner.is_none_or(|owner| entry.target.owner == owner)
+                        resolved_owner.is_none_or(|owner| entry.target.owner == owner)
                             && visible.insert(lane_key(entry))
                     })
                     .cloned(),

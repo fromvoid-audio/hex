@@ -35,7 +35,21 @@ fn locate_device_in_panel(
     let class = match location.class {
         DeviceUnitClass::MidiProcessor => NativeDeviceClass::MidiProcessor,
         DeviceUnitClass::Instrument => NativeDeviceClass::Instrument,
-        DeviceUnitClass::Effect => NativeDeviceClass::Effect,
+        DeviceUnitClass::Effect => {
+            if let hex_project::DeviceOwner::Source(source_id) = location.owner
+                && project.native_source(source_id).is_some_and(|source| {
+                    source.has_valid_midi_prefix()
+                        && source
+                            .pre_instrument_devices()
+                            .iter()
+                            .any(|prefix| prefix.id() == id)
+                })
+            {
+                NativeDeviceClass::MidiProcessor
+            } else {
+                NativeDeviceClass::Effect
+            }
+        }
     };
     Some((location.device, class))
 }

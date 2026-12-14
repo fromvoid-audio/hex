@@ -817,6 +817,21 @@ fn target_supported(
         }
     }
 }
+fn has_arrangement_envelope_semantics<D: hex_lattice_contract::NativeDeviceMetadata + ?Sized>(
+    definition: &D,
+    state: &NativeDeviceState,
+    parameter: ParameterId,
+) -> bool {
+    hex_lattice_contract::validated_parameter_semantics(definition, state, parameter).is_ok_and(
+        |value| {
+            value.is_some_and(|semantics| {
+                semantics.access == hex_lattice_contract::ParameterAccess::ReadWrite
+                    && semantics.automation
+                        == hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope
+            })
+        },
+    )
+}
 fn supported(
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     state: &NativeDeviceState,
@@ -825,17 +840,13 @@ fn supported(
     let Some(definition) = registry.definition(state.type_id()) else {
         return false;
     };
+    let Ok(migrated) = definition.migrate_state(state) else {
+        return false;
+    };
     definition
-        .supports_parameter_automation(state, parameter)
+        .supports_parameter_automation(&migrated, parameter)
         .unwrap_or(false)
-        && hex_lattice_contract::validated_parameter_semantics(definition, state, parameter)
-            .is_ok_and(|semantics| {
-                semantics.is_some_and(|s| {
-                    s.access == hex_lattice_contract::ParameterAccess::ReadWrite
-                        && s.automation
-                            == hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope
-                })
-            })
+        && has_arrangement_envelope_semantics(definition, &migrated, parameter)
 }
 fn instrument_target_supported(state: &NativeDeviceState, target: DeviceAutomationTarget) -> bool {
     if target == DeviceAutomationTarget::HostBypass {
@@ -850,13 +861,10 @@ fn instrument_target_supported(state: &NativeDeviceState, target: DeviceAutomati
     let Some(definition) = registry.definition(state.type_id()) else {
         return false;
     };
-    hex_lattice_contract::validated_parameter_semantics(definition, state, id).is_ok_and(|value| {
-        value.is_some_and(|semantics| {
-            semantics.access == hex_lattice_contract::ParameterAccess::ReadWrite
-                && semantics.automation
-                    == hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope
-        })
-    })
+    let Ok(migrated) = definition.migrate_state(state) else {
+        return false;
+    };
+    has_arrangement_envelope_semantics(definition, &migrated, id)
 }
 fn midi_processor_target_supported(
     state: &NativeDeviceState,
@@ -874,13 +882,10 @@ fn midi_processor_target_supported(
     let Some(definition) = registry.definition(state.type_id()) else {
         return false;
     };
-    hex_lattice_contract::validated_parameter_semantics(definition, state, id).is_ok_and(|value| {
-        value.is_some_and(|semantics| {
-            semantics.access == hex_lattice_contract::ParameterAccess::ReadWrite
-                && semantics.automation
-                    == hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope
-        })
-    })
+    let Ok(migrated) = definition.migrate_state(state) else {
+        return false;
+    };
+    has_arrangement_envelope_semantics(definition, &migrated, id)
 }
 
 pub(crate) fn validate_project(project: &hex_project::Project) -> Result<(), Invalid> {
