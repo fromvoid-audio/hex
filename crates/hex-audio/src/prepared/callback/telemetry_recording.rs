@@ -314,6 +314,100 @@ impl Callback {
             active.playback.invalidate_native_parameter_input();
         }
     }
+    /// Coordinated flush-before-stop: if Control queued `FlushAll` on either
+    /// mixer or native automation channels (or slots are already flushing),
+    /// seals those slots at the exact current pre-stop playback clock and emits
+    /// valid `Finished` receipts before transport teardown. Uncoordinated
+    /// transport changes leave the rings untouched so `abort_transport_inputs`
+    /// still emits `AbortReason::TransportChanged`.
+    pub(in crate::prepared) fn flush_coordinated_recording_inputs(&mut self) {
+        if self.transport.status().closing.load(Acquire)
+            || self.transport.status().render_fault.load(Acquire)
+        {
+            return;
+        }
+        let transport_epoch = self.transport.status().transport_epoch.load(Acquire);
+        let source = self.transport.status().recording_source();
+        let status = self.transport.status();
+        let active = self
+            .custody
+            .active_mut()
+            .and_then(ActivePublication::current_mut);
+        let gain_flushed = {
+            use crate::gain_recording::{AbortReason, Clock};
+            self.capture
+                .gain_recording_mut()
+                .try_coordinated_flush(|target| {
+                    if status.render_fault.load(Acquire)
+                        || target.transport_epoch <= status.last_output_fault_epoch.load(Acquire)
+                    {
+                        return Err(AbortReason::OutputFailed);
+                    }
+                    let active = active.as_ref().ok_or(AbortReason::SourceChanged)?;
+                    if active.revision != target.audio_revision
+                        || active.control_context_generation != target.project_generation
+                        || active.playback.sample_rate() != target.sample_rate
+                    {
+                        return Err(AbortReason::SourceChanged);
+                    }
+                    let (content_frame, delivery_delay, loop_pass) = active
+                        .playback
+                        .mixer_recording_clock(target.track_id, target.control)
+                        .ok_or(AbortReason::SourceChanged)?;
+                    if transport_epoch != target.transport_epoch || !active.playback.playing() {
+                        return Err(AbortReason::TransportChanged);
+                    }
+                    Ok(Clock {
+                        performance_frame: active.playback.performance_frame(),
+                        content_frame,
+                        delivery_delay,
+                        loop_pass,
+                    })
+                })
+        };
+        let native_flushed = {
+            use crate::native_parameter_input::AbortReason;
+            let unsupported_output = self.plugins.output_transport().is_some();
+            self.plugins
+                .native_parameter_input_mut()
+                .try_coordinated_flush(|target| {
+                    if status.render_fault.load(Acquire)
+                        || target.transport_epoch <= status.last_output_fault_epoch.load(Acquire)
+                    {
+                        return Err(AbortReason::OutputFailed);
+                    }
+                    if unsupported_output {
+                        return Err(AbortReason::UnsupportedOutput);
+                    }
+                    let active = active.as_ref().ok_or(AbortReason::SourceChanged)?;
+                    if source != Some(target.source)
+                        || active.revision != target.source.audio_revision
+                        || active.control_context_generation
+                            != target.source.context.project_generation
+                    {
+                        return Err(AbortReason::SourceChanged);
+                    }
+                    if transport_epoch != target.transport_epoch || !active.playback.playing() {
+                        return Err(AbortReason::TransportChanged);
+                    }
+                    Ok((
+                        active.playback.position(),
+                        0,
+                        active.playback.performance_frame(),
+                    ))
+                })
+        };
+        if let Some(mut active) = active {
+            if gain_flushed {
+                active.playback.flush_all_mixer_recording_overrides();
+            }
+            if native_flushed {
+                active.playback.flush_all_native_parameter_overrides();
+                active.playback.finish_native_parameter_input();
+            }
+        }
+    }
+
     pub(in crate::prepared) fn prepare_native_parameter_quantum(&mut self) {
         use crate::native_parameter_input::AbortReason;
         let source = self.transport.status().recording_source();
@@ -325,54 +419,73 @@ impl Callback {
             .active_mut()
             .and_then(ActivePublication::current_mut);
         let had_input = self.plugins.native_parameter_input().has_input();
-        let live = self.plugins.native_parameter_input_mut().prepare(|target| {
-            if status.render_fault.load(Acquire)
-                || target.transport_epoch <= status.last_output_fault_epoch.load(Acquire)
-            {
-                return Err(AbortReason::OutputFailed);
-            }
-            if status.native_parameter_input_revoked(target.gesture_serial) {
-                return Err(AbortReason::Cancelled);
-            }
-            if unsupported_output {
-                return Err(AbortReason::UnsupportedOutput);
-            }
-            let active = active.as_ref().ok_or(AbortReason::SourceChanged)?;
-            if source != Some(target.source)
-                || active.revision != target.source.audio_revision
-                || active.control_context_generation != target.source.context.project_generation
-                || !active
-                    .playback
-                    .supports_native_parameter_input(target.input)
-            {
-                return Err(AbortReason::SourceChanged);
-            }
-            if transport_epoch != target.transport_epoch || !active.playback.playing() {
-                return Err(AbortReason::TransportChanged);
-            }
-            Ok(())
-        });
-        if let Some(mut active) = active {
-            if let Some(operation) = live {
-                let target = self
-                    .plugins
-                    .native_parameter_input()
-                    .owner()
-                    .map(|owner| owner.input);
-                let applied = match target {
-                    Some(target) => active
+        let prepared = self
+            .plugins
+            .native_parameter_input_mut()
+            .prepare_slots(|target| {
+                if status.render_fault.load(Acquire)
+                    || target.transport_epoch <= status.last_output_fault_epoch.load(Acquire)
+                {
+                    return Err(AbortReason::OutputFailed);
+                }
+                if status.native_parameter_input_revoked(target.gesture_serial) {
+                    return Err(AbortReason::Cancelled);
+                }
+                if unsupported_output {
+                    return Err(AbortReason::UnsupportedOutput);
+                }
+                let active = active.as_ref().ok_or(AbortReason::SourceChanged)?;
+                if source != Some(target.source)
+                    || active.revision != target.source.audio_revision
+                    || active.control_context_generation != target.source.context.project_generation
+                    || !active
                         .playback
-                        .set_native_parameter_input_for_target(target, operation),
-                    None => active.playback.set_native_parameter_input(operation),
-                };
+                        .supports_native_parameter_input(target.input)
+                {
+                    return Err(AbortReason::SourceChanged);
+                }
+                if transport_epoch != target.transport_epoch || !active.playback.playing() {
+                    return Err(AbortReason::TransportChanged);
+                }
+                Ok(())
+            });
+        if let Some(mut active) = active {
+            if prepared.is_empty() {
+                if had_input {
+                    active.playback.invalidate_native_parameter_input();
+                }
+            } else if !prepared.use_multi
+                && prepared.len() == 1
+                && let Some(slot) = prepared.first()
+            {
+                let applied = active
+                    .playback
+                    .set_native_parameter_input_for_target(slot.target.input, slot.operation);
                 if applied.is_err() {
                     self.plugins
                         .native_parameter_input_mut()
-                        .abort(AbortReason::TargetUnavailable);
+                        .abort_target(slot.target, AbortReason::TargetUnavailable);
                     active.playback.invalidate_native_parameter_input();
                 }
-            } else if had_input {
-                active.playback.invalidate_native_parameter_input();
+            } else {
+                for slot in prepared.iter() {
+                    if active
+                        .playback
+                        .set_native_parameter_override(
+                            slot.target.input,
+                            slot.operation,
+                            slot.release,
+                        )
+                        .is_err()
+                    {
+                        self.plugins
+                            .native_parameter_input_mut()
+                            .abort_target(slot.target, AbortReason::TargetUnavailable);
+                        active
+                            .playback
+                            .flush_native_parameter_override(slot.target.input);
+                    }
+                }
             }
         }
     }
@@ -455,60 +568,83 @@ impl Callback {
     /// Final checked host write, not physical loudspeaker delivery. Both Set
     /// and Clear wait for the actual processed sample plus remaining Main delay.
     pub fn finish_native_parameter_quantum(&mut self, valid: bool) {
-        use crate::native_parameter_input::AbortReason;
-        let invalidated = self
-            .plugins
-            .native_parameter_input()
-            .owner()
-            .and_then(|target| {
-                if self.transport.status().closing.load(Acquire)
-                    || self
-                        .transport
-                        .status()
-                        .native_parameter_input_revoked(target.gesture_serial)
-                {
-                    Some(AbortReason::Cancelled)
-                } else if self.transport.status().pending_stop_marker.load(Acquire) != 0
-                    || self.transport.status().transport_epoch.load(Acquire)
-                        != target.transport_epoch
-                {
-                    Some(AbortReason::TransportChanged)
-                } else if self.transport.status().recording_source() != Some(target.source) {
-                    Some(AbortReason::SourceChanged)
-                } else {
-                    None
+        use crate::native_parameter_input::{AbortReason, MAX_CONCURRENT_TARGETS};
+        let closing = self.transport.status().closing.load(Acquire);
+        let pending_stop = self.transport.status().pending_stop_marker.load(Acquire) != 0;
+        let current_epoch = self.transport.status().transport_epoch.load(Acquire);
+        let current_source = self.transport.status().recording_source();
+        let mut invalidated_global = None;
+        let mut revoked_targets = [None; MAX_CONCURRENT_TARGETS];
+        let mut revoked_len = 0usize;
+        for target in self.plugins.native_parameter_input().active_targets() {
+            if closing {
+                invalidated_global = Some(AbortReason::Cancelled);
+                break;
+            }
+            if self
+                .transport
+                .status()
+                .native_parameter_input_revoked(target.gesture_serial)
+            {
+                if revoked_len < MAX_CONCURRENT_TARGETS {
+                    revoked_targets[revoked_len] = Some(target);
+                    revoked_len += 1;
                 }
-            });
-        if let Some(reason) = invalidated {
+                continue;
+            }
+            if pending_stop || current_epoch != target.transport_epoch {
+                invalidated_global = Some(AbortReason::TransportChanged);
+                break;
+            }
+            if current_source != Some(target.source) {
+                invalidated_global = Some(AbortReason::SourceChanged);
+                break;
+            }
+        }
+        if let Some(reason) = invalidated_global {
             self.invalidate_native_parameter_input(reason);
             return;
         }
-        let cancelled = self
-            .plugins
-            .native_parameter_input()
-            .owner()
-            .is_some_and(|target| {
-                self.transport
-                    .status()
-                    .native_parameter_input_revoked(target.gesture_serial)
-            });
+        for target in revoked_targets[..revoked_len].iter().flatten().copied() {
+            self.plugins
+                .native_parameter_input_mut()
+                .abort_target(target, AbortReason::Cancelled);
+            if let Some(mut active) = self
+                .custody
+                .active_mut()
+                .and_then(ActivePublication::current_mut)
+            {
+                active
+                    .playback
+                    .flush_native_parameter_override(target.input);
+            }
+        }
         let mut active = self
             .custody
             .active_mut()
             .and_then(ActivePublication::current_mut);
-        let application = active
-            .as_mut()
-            .and_then(|active| active.playback.take_native_parameter_application());
+        let mut applications = [None; MAX_CONCURRENT_TARGETS];
+        let mut app_len = 0usize;
+        if let Some(active) = active.as_mut() {
+            while app_len < MAX_CONCURRENT_TARGETS {
+                let Some(app) = active.playback.take_native_parameter_application() else {
+                    break;
+                };
+                applications[app_len] = Some(app);
+                app_len += 1;
+            }
+        }
         let end = active
             .as_ref()
             .map_or(0, |active| active.playback.performance_frame());
         let had_input = self.plugins.native_parameter_input().has_input();
-        let cleared = self.plugins.native_parameter_input_mut().finish_quantum(
-            application,
-            end,
-            valid,
-            cancelled,
-        );
+        let status = self.transport.status();
+        let cleared = self
+            .plugins
+            .native_parameter_input_mut()
+            .finish_quantum_multi(&applications[..app_len], end, valid, |target| {
+                status.native_parameter_input_revoked(target.gesture_serial)
+            });
         if had_input
             && !self.plugins.native_parameter_input().has_input()
             && let Some(active) = &mut active
@@ -527,14 +663,14 @@ impl Callback {
         }
     }
     pub(in crate::prepared) fn prepare_gain_recording_quantum(&mut self) {
-        use crate::gain_recording::{AbortReason, Clock};
+        use crate::gain_recording::{AbortReason, Clock, PreparedAction};
         let transport_epoch = self.transport.status().transport_epoch.load(Acquire);
         let status = self.transport.status();
         let active = self
             .custody
             .active_mut()
             .and_then(ActivePublication::current_mut);
-        let live = self.capture.gain_recording_mut().prepare(|target| {
+        let prepared = self.capture.gain_recording_mut().prepare_slots(|target| {
             if status.render_fault.load(Acquire)
                 || target.transport_epoch <= status.last_output_fault_epoch.load(Acquire)
             {
@@ -561,13 +697,47 @@ impl Callback {
                 loop_pass,
             })
         });
-        if let Some(mut active) = active
-            && active.playback.set_mixer_recording_input(live).is_err()
-        {
-            active.playback.clear_gain_recording_override();
-            self.capture
-                .gain_recording_mut()
-                .abort(AbortReason::SourceChanged);
+        if let Some(mut active) = active {
+            if prepared.is_empty() {
+                if !self.capture.gain_recording().has_take() {
+                    active.playback.release_gain_recording_override();
+                }
+            } else {
+                for action in prepared.iter() {
+                    match action {
+                        PreparedAction::Set {
+                            track_id,
+                            control,
+                            value,
+                            release,
+                        } => {
+                            if active
+                                .playback
+                                .set_mixer_recording_override_with_release(
+                                    track_id, control, value, release,
+                                )
+                                .is_err()
+                            {
+                                active.playback.clear_gain_recording_override();
+                                self.capture
+                                    .gain_recording_mut()
+                                    .abort(AbortReason::SourceChanged);
+                                break;
+                            }
+                        }
+                        PreparedAction::Release { track_id, control } => {
+                            active
+                                .playback
+                                .release_mixer_recording_override_target(track_id, control);
+                        }
+                        PreparedAction::Flush { track_id, control } => {
+                            active
+                                .playback
+                                .flush_mixer_recording_override_target(track_id, control);
+                        }
+                    }
+                }
+            }
         }
     }
     /// Confirm the exact converted output quantum; this is sink delivery, not

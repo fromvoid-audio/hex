@@ -46,15 +46,14 @@ impl PublicationAdmission {
     pub(super) fn reserve_gain(&self) -> bool {
         self.0
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-                (current & (PUBLICATION | NATIVE_EPOCH | GAIN | PARAMETER_INPUT) == 0)
-                    .then_some(current | GAIN)
+                (current & (PUBLICATION | NATIVE_EPOCH | GAIN) == 0).then_some(current | GAIN)
             })
             .is_ok()
     }
     pub(super) fn reserve_legacy_gain(&self) -> bool {
         self.0
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-                (current & (GAIN | NATIVE_EPOCH | PARAMETER_INPUT) == 0).then_some(current | GAIN)
+                (current & (GAIN | NATIVE_EPOCH) == 0).then_some(current | GAIN)
             })
             .is_ok()
     }
@@ -64,7 +63,7 @@ impl PublicationAdmission {
     pub(super) fn reserve_parameter_input(&self) -> bool {
         self.0
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-                (current & (PUBLICATION | NATIVE_EPOCH | GAIN | PARAMETER_INPUT) == 0)
+                (current & (PUBLICATION | NATIVE_EPOCH | PARAMETER_INPUT) == 0)
                     .then_some(current | PARAMETER_INPUT)
             })
             .is_ok()

@@ -146,6 +146,7 @@ impl Callback {
                 self.flush_session_route_transitions();
                 self.prepare_priority_stop_output(through_ticket);
                 self.finish_midi_before_stop();
+                self.flush_coordinated_recording_inputs();
                 self.revoke_output_transport_for_stop();
                 self.revoke_current_sampler_keyboard();
                 self.invalidate_gain_recording(
@@ -289,6 +290,18 @@ impl Callback {
                 let mut fading = false;
                 let outcome;
                 let closing = self.transport.status().closing.load(Acquire);
+                if !closing
+                    && (action_invalidates_processor_audition(queued.action)
+                        || matches!(
+                            queued.action,
+                            PlaybackAction::Transport(PlaybackCommand::Pause)
+                                | PlaybackAction::Session(
+                                    hex_engine::SessionPlaybackCommand::Pause
+                                )
+                        ))
+                {
+                    self.flush_coordinated_recording_inputs();
+                }
                 if let Some(mut active) = self
                     .custody
                     .active_mut()

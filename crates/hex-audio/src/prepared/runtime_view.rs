@@ -357,15 +357,6 @@ impl RuntimeMut<'_> {
     ) -> bool {
         self.read().supports_native_parameter_input(target)
     }
-    pub(super) fn set_native_parameter_input(
-        &mut self,
-        operation: hex_lattice::NativeTransientOperation,
-    ) -> Result<(), Invalid> {
-        match self {
-            Self::Ordinary(p) => p.set_native_parameter_input(operation),
-            Self::Eligible(p) => p.set_native_parameter_input(operation),
-        }
-    }
     pub(super) fn set_native_parameter_input_for_target(
         &mut self,
         target: hex_engine::NativeParameterInputTarget,
@@ -374,6 +365,36 @@ impl RuntimeMut<'_> {
         match self {
             Self::Ordinary(p) => p.set_native_parameter_input_for_target(target, operation),
             Self::Eligible(p) => p.set_native_parameter_input_for_target(target, operation),
+        }
+    }
+    pub(super) fn set_native_parameter_override(
+        &mut self,
+        target: hex_engine::NativeParameterInputTarget,
+        operation: hex_lattice::NativeTransientOperation,
+        release: hex_engine::LiveOverrideRelease,
+    ) -> Result<(), Invalid> {
+        match self {
+            Self::Ordinary(p) => p.set_native_parameter_override(target, operation, release),
+            Self::Eligible(p) => p.set_native_parameter_override(target, operation, release),
+        }
+    }
+    pub(super) fn flush_native_parameter_override(
+        &mut self,
+        target: hex_engine::NativeParameterInputTarget,
+    ) {
+        match self {
+            Self::Ordinary(p) => p.flush_native_parameter_override(target),
+            Self::Eligible(p) => {
+                let _ = p.flush_native_parameter_override(target);
+            }
+        }
+    }
+    pub(super) fn flush_all_native_parameter_overrides(&mut self) {
+        match self {
+            Self::Ordinary(p) => p.flush_all_native_parameter_overrides(),
+            Self::Eligible(p) => {
+                let _ = p.flush_all_native_parameter_overrides();
+            }
         }
     }
     pub(super) fn invalidate_native_parameter_input(&mut self) {
@@ -616,6 +637,62 @@ impl RuntimeMut<'_> {
             Self::Eligible(p) => p.clear_gain_recording_override(),
         }
     }
+    pub(super) fn release_gain_recording_override(&mut self) {
+        match self {
+            Self::Ordinary(p) => p.release_gain_recording_override(),
+            Self::Eligible(p) => {
+                let _ = p.release_gain_recording_override();
+            }
+        }
+    }
+    pub(super) fn set_mixer_recording_override_with_release(
+        &mut self,
+        track: u64,
+        control: hex_engine::MixerRecordingControl,
+        value: f32,
+        release: hex_engine::LiveOverrideRelease,
+    ) -> Result<(), Invalid> {
+        match self {
+            Self::Ordinary(p) => {
+                p.set_mixer_recording_override_with_release(track, control, value, release)
+            }
+            Self::Eligible(p) => {
+                p.set_mixer_recording_override_with_release(track, control, value, release)
+            }
+        }
+    }
+    pub(super) fn release_mixer_recording_override_target(
+        &mut self,
+        track: u64,
+        control: hex_engine::MixerRecordingControl,
+    ) {
+        match self {
+            Self::Ordinary(p) => p.release_mixer_recording_override_target(track, control),
+            Self::Eligible(p) => {
+                let _ = p.release_mixer_recording_override_target(track, control);
+            }
+        }
+    }
+    pub(super) fn flush_mixer_recording_override_target(
+        &mut self,
+        track: u64,
+        control: hex_engine::MixerRecordingControl,
+    ) {
+        match self {
+            Self::Ordinary(p) => p.flush_mixer_recording_override_target(track, control),
+            Self::Eligible(p) => {
+                let _ = p.flush_mixer_recording_override_target(track, control);
+            }
+        }
+    }
+    pub(super) fn flush_all_mixer_recording_overrides(&mut self) {
+        match self {
+            Self::Ordinary(p) => p.flush_all_mixer_recording_overrides(),
+            Self::Eligible(p) => {
+                let _ = p.flush_all_mixer_recording_overrides();
+            }
+        }
+    }
     #[cfg(test)]
     pub(super) fn set_gain_recording_override(
         &mut self,
@@ -625,29 +702,6 @@ impl RuntimeMut<'_> {
         match self {
             Self::Ordinary(p) => p.set_gain_recording_override(track, gain),
             Self::Eligible(p) => p.set_gain_recording_override(track, gain),
-        }
-    }
-    /// Apply one desired mixer input (Gain, Balance, or Return Send) without
-    /// requiring `ArmGainRecording` or clearing a still-active override.
-    pub(super) fn set_mixer_recording_input(
-        &mut self,
-        input: Option<(u64, hex_engine::MixerRecordingControl, f32)>,
-    ) -> Result<(), Invalid> {
-        match input {
-            Some((track, control, value)) => match self {
-                Self::Ordinary(p) => p.set_mixer_recording_override(track, control, value),
-                Self::Eligible(p) => p.set_mixer_recording_override(track, control, value),
-            },
-            None => match self {
-                Self::Ordinary(p) => {
-                    p.release_gain_recording_override();
-                    Ok(())
-                }
-                Self::Eligible(p) => p
-                    .release_gain_recording_override()
-                    .then_some(())
-                    .ok_or(Invalid("candidate runtime is not current")),
-            },
         }
     }
     /// Apply one desired input without clearing a still-active override.
