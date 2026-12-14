@@ -35,6 +35,7 @@ fn result(view: &EditorView, now: Instant) -> PublishedProjectSpectrum {
     selection.token = 2;
     PublishedProjectSpectrum {
         reference_frame: None,
+        reference_insight: None,
         reference_lufs: None,
         selection,
         applied_revision: 1,

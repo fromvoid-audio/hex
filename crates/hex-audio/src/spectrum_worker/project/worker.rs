@@ -5,7 +5,7 @@ use super::super::{
     SpectrumWorkerError,
 };
 use super::capture::{LatestProjectSlot, ProjectPacket};
-use super::insight::{MainInsight, MainInsightAnalyzer, ShortTermLufsMeter};
+use super::insight::{MainInsight, MainInsightAnalyzer};
 use super::{
     MAX_PROJECT_CONTRIBUTION_FRAMES, MAX_PROJECT_LAYERS, MAX_PROJECT_PAYLOAD_BYTES,
     PROJECT_CAPTURE_QUEUE_CAPACITY, PROJECT_PACKET_OWNERS, ProjectCapture, ProjectReader,
@@ -104,6 +104,7 @@ impl ProjectWorker {
                     // latter used to be included inline in the client owner.
                     .checked_add(2 * std::mem::size_of::<[SpectrumFrame; MAX_PROJECT_LAYERS]>())?
                     .checked_add(2 * std::mem::size_of::<MainInsight>())?
+                    .checked_add(2 * std::mem::size_of::<MainInsight>())?
                     .checked_add(2 * std::mem::size_of::<SpectrumFrame>())?,
                 shared_groups: 1,
                 shared_handles: 2,
@@ -119,7 +120,7 @@ pub(super) struct ProjectCore {
     ballistics: Box<[SpectrumBallistics]>,
     reference_window: SpectrumWindow,
     reference_ballistics: SpectrumBallistics,
-    reference_lufs: ShortTermLufsMeter,
+    reference_insight: MainInsightAnalyzer,
     reference_filled: usize,
     reference_active: bool,
     insight: MainInsightAnalyzer,
@@ -164,7 +165,7 @@ impl ProjectCore {
     fn clear_reference(&mut self) {
         self.reference_window.clear();
         self.reference_ballistics.reset();
-        self.reference_lufs.reset();
+        self.reference_insight.reset();
         self.reference_filled = 0;
         self.reference_active = false;
     }
@@ -222,7 +223,18 @@ impl ProjectCore {
         }
         if packet.reference_valid {
             let input = &packet.reference[..packet.frames];
-            if self.reference_window.push(input).is_err() || !self.reference_lufs.ingest(input) {
+            if self.reference_window.push(input).is_err()
+                || !self.reference_insight.ingest(super::insight::InsightBlock {
+                    generation: packet.selection.generation,
+                    samples: &packet.reference,
+                    layer_count: 1,
+                    frames: packet.frames,
+                    layer_stride: MAX_CAPTURE_FRAMES,
+                    pre_main: None,
+                    main_latency_frames: 0,
+                    route_delays: &[],
+                })
+            {
                 self.clear_reference();
             } else {
                 self.reference_filled = (self.reference_filled + packet.frames).min(FFT_SIZE);
@@ -323,10 +335,12 @@ impl ProjectCore {
             } else {
                 None
             };
-            let reference_lufs = self
+            let reference_insight = self
                 .reference_active
-                .then(|| self.reference_lufs.short_term_lufs())
-                .flatten();
+                .then(|| Arc::new(self.reference_insight.snapshot()));
+            let reference_lufs = reference_insight
+                .as_deref()
+                .and_then(|insight| insight.short_term_lufs);
             Some(PublishedProjectSpectrum {
                 selection: pending.selection,
                 applied_revision: pending.applied_revision,
@@ -335,6 +349,7 @@ impl ProjectCore {
                 frames: Arc::from(pending.frames),
                 main_insight: Arc::new(self.insight.snapshot()),
                 reference_frame,
+                reference_insight,
                 reference_lufs,
             })
         } else {
@@ -350,7 +365,7 @@ impl ProjectCore {
             ballistics,
             reference_window,
             reference_ballistics: _,
-            reference_lufs: _,
+            reference_insight,
             reference_filled: _,
             reference_active: _,
             insight,
@@ -376,6 +391,7 @@ impl ProjectCore {
             .checked_add(kernel.heap_data_bytes()?)?
             .checked_add(std::mem::size_of_val(ballistics.as_ref()))?
             .checked_add(insight.heap_bytes()?)?
+            .checked_add(reference_insight.heap_bytes()?)?
             // Reserve the pending result payload even before analysis starts.
             .checked_add(std::mem::size_of::<[SpectrumFrame; MAX_PROJECT_LAYERS]>())
     }
@@ -473,7 +489,7 @@ pub(super) fn channel_with_return_capacity(
         reference_window: SpectrumWindow::new(rate)
             .map_err(|_| SpectrumWorkerError::InvalidSampleRate(rate))?,
         reference_ballistics: SpectrumBallistics::default(),
-        reference_lufs: ShortTermLufsMeter::new(rate),
+        reference_insight: MainInsightAnalyzer::new_without_overlay(rate)?,
         reference_filled: 0,
         reference_active: false,
         insight: MainInsightAnalyzer::new(rate)?,
@@ -546,6 +562,7 @@ pub(in crate::spectrum_worker) fn constructor_storage_quote() -> Option<usize> {
         .checked_add(SpectrumKernel::heap_storage_quote()?)?
         .checked_add(MAX_PROJECT_LAYERS.checked_mul(std::mem::size_of::<SpectrumBallistics>())?)?
         .checked_add(MainInsightAnalyzer::heap_storage_quote()?)?
+        .checked_add(MainInsightAnalyzer::heap_storage_quote_without_overlay()?)?
         .checked_add(std::mem::size_of::<[SpectrumFrame; MAX_PROJECT_LAYERS]>())?;
     let bytes = ChannelStorage::ring_bytes::<Box<ProjectPacket>>(PROJECT_CAPTURE_QUEUE_CAPACITY)?
         .checked_add(ChannelStorage::ring_bytes::<Box<ProjectPacket>>(
@@ -558,6 +575,7 @@ pub(in crate::spectrum_worker) fn constructor_storage_quote() -> Option<usize> {
         .checked_add(
             2usize.checked_mul(std::mem::size_of::<[SpectrumFrame; MAX_PROJECT_LAYERS]>())?,
         )?
+        .checked_add(2usize.checked_mul(std::mem::size_of::<MainInsight>())?)?
         .checked_add(2usize.checked_mul(std::mem::size_of::<MainInsight>())?)?
         .checked_add(2usize.checked_mul(std::mem::size_of::<SpectrumFrame>())?)?;
     (bytes <= MAX_PROJECT_PAYLOAD_BYTES).then_some(bytes)

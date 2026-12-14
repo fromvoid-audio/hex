@@ -53,6 +53,16 @@ pub(in super::super) struct InsightBlock<'a> {
 
 impl MainInsightAnalyzer {
     pub(in super::super) fn new(rate: u32) -> Result<Self, SpectrumWorkerError> {
+        Self::new_with_overlay(rate, true)
+    }
+
+    /// Lightweight single-stream analyzer (no pre-Main delay ring or selected-track
+    /// overlay buffers) used for the independent reference track insight view.
+    pub(in super::super) fn new_without_overlay(rate: u32) -> Result<Self, SpectrumWorkerError> {
+        Self::new_with_overlay(rate, false)
+    }
+
+    fn new_with_overlay(rate: u32, with_overlay: bool) -> Result<Self, SpectrumWorkerError> {
         if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
             return Err(SpectrumWorkerError::InvalidSampleRate(rate));
         }
@@ -63,7 +73,16 @@ impl MainInsightAnalyzer {
             10.0_f64.powf(-f64::from(PEAK_DECAY_PER_SEC_DB) / (20.0 * f64::from(rate))) as f32;
         let columns = try_boxed_array([MainWaveformColumn::default(); MAIN_WAVEFORM_COLUMNS])?;
         let scope = try_boxed_array([[0.0; 2]; MAIN_STEREO_SCOPE_POINTS])?;
-        let delay_ring = try_boxed_slice([0.; 2], DELAY_SLOTS)?;
+        let delay_ring = if with_overlay {
+            try_boxed_slice([0.; 2], DELAY_SLOTS)?
+        } else {
+            Box::new([])
+        };
+        let overlay = if with_overlay {
+            try_boxed_slice(OverlayColumn::default(), OVERLAY_COLUMNS)?
+        } else {
+            Box::new([])
+        };
         Ok(Self {
             rate,
             samples_per_column,
@@ -79,7 +98,7 @@ impl MainInsightAnalyzer {
             acc_low_sq: 0.0,
             acc_mid_sq: 0.0,
             acc_high_sq: 0.0,
-            overlay: try_boxed_slice(OverlayColumn::default(), OVERLAY_COLUMNS)?,
+            overlay,
             overlay_read: 0,
             delay_ring,
             delay_write: 0,
@@ -170,6 +189,7 @@ impl MainInsightAnalyzer {
             .and_then(|offset| offset.checked_add(frames));
         let main_delay = main_latency_frames as usize;
         if layer_count == 0
+            || (layer_count > 1 && (self.delay_ring.is_empty() || self.overlay.is_empty()))
             || route_delays.len() != layer_count - 1
             || main_delay >= DELAY_SLOTS
             || route_delays
@@ -300,8 +320,13 @@ impl MainInsightAnalyzer {
             if self.acc_frames >= self.samples_per_column {
                 let inv = 1.0 / self.acc_frames as f32;
                 let rms = (self.acc_sum_sq * inv).sqrt();
-                let aligned = std::mem::take(&mut self.overlay[self.overlay_read]);
-                self.overlay_read = (self.overlay_read + 1) % OVERLAY_COLUMNS;
+                let aligned = if !self.overlay.is_empty() {
+                    let aligned = std::mem::take(&mut self.overlay[self.overlay_read]);
+                    self.overlay_read = (self.overlay_read + 1) % self.overlay.len();
+                    aligned
+                } else {
+                    OverlayColumn::default()
+                };
                 self.unselected_active_hold = if aligned.diff_sum_sq > 1.0e-12 {
                     hold_frames
                 } else {
@@ -488,10 +513,14 @@ impl MainInsightAnalyzer {
     }
 
     pub(in super::super) fn heap_storage_quote() -> Option<usize> {
-        std::mem::size_of::<[MainWaveformColumn; MAIN_WAVEFORM_COLUMNS]>()
-            .checked_add(std::mem::size_of::<[[f32; 2]; MAIN_STEREO_SCOPE_POINTS]>())?
+        Self::heap_storage_quote_without_overlay()?
             .checked_add(OVERLAY_COLUMNS.checked_mul(std::mem::size_of::<OverlayColumn>())?)?
             .checked_add(DELAY_SLOTS.checked_mul(std::mem::size_of::<Frame>())?)
+    }
+
+    pub(in super::super) fn heap_storage_quote_without_overlay() -> Option<usize> {
+        std::mem::size_of::<[MainWaveformColumn; MAIN_WAVEFORM_COLUMNS]>()
+            .checked_add(std::mem::size_of::<[[f32; 2]; MAIN_STEREO_SCOPE_POINTS]>())
     }
 }
 

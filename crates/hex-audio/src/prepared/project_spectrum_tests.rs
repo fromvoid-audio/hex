@@ -334,12 +334,27 @@ fn reference_player_and_master_spectrum_capture_concurrently_without_callback_al
     let ref_lufs = with_lufs
         .reference_lufs
         .expect("reference short-term LUFS must publish when reference is active");
+    let ref_insight = with_lufs
+        .reference_insight
+        .as_deref()
+        .expect("reference insight must publish when reference is active");
+    assert_eq!(ref_insight.short_term_lufs, Some(ref_lufs));
+    assert!(
+        !ref_insight.waveform_columns().is_empty() && !ref_insight.scope().is_empty(),
+        "reference insight must populate multiband waveform columns and stereo scope"
+    );
+    assert!(
+        ref_insight.peak_l > with_lufs.main_insight.peak_l * 3.0,
+        "reference insight peak ({}) must stay isolated from quieter main mix ({})",
+        ref_insight.peak_l,
+        with_lufs.main_insight.peak_l
+    );
     assert!(
         ref_lufs > main_lufs + 10.0,
         "loud reference ({ref_lufs} LUFS) must remain isolated from quieter project mix ({main_lufs} LUFS)"
     );
 
-    // Pausing reference clears reference_frame and reference_lufs cleanly.
+    // Pausing reference clears reference_frame, reference_insight, and reference_lufs cleanly.
     control.reference_player.set_playing(false).unwrap();
     let later = lufs_time + Duration::from_millis(50);
     for _ in 0..8 {
@@ -353,6 +368,7 @@ fn reference_player_and_master_spectrum_capture_concurrently_without_callback_al
         if let Some(published) = reader.try_latest_project_at(later, selection)
             && published.captured_at == later
             && published.reference_frame.is_none()
+            && published.reference_insight.is_none()
             && published.reference_lufs.is_none()
         {
             break;
