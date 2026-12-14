@@ -52,6 +52,26 @@ impl SignalGraph {
         })
     }
 
+    /// Track capture runs *after* compensation on the first output edge.
+    /// Only the remaining group/bus path belongs in the selection overlay.
+    pub(crate) fn capture_to_pre_main_frames(&self, id: u64) -> Option<u32> {
+        let slot = self
+            .track_indices
+            .binary_search_by_key(&id, |(track, _)| track.value())
+            .ok()?;
+        let track = self.tracks.get(self.track_indices.get(slot)?.1)?;
+        let edge_delay = match track.output {
+            TrackOutput::Main { .. } => return Some(0),
+            TrackOutput::Group { edge, .. }
+            | TrackOutput::Track { edge, .. }
+            | TrackOutput::Return { edge, .. } => self.route_delay(edge)?,
+            TrackOutput::SendsOnly => 0,
+        };
+        let arrival = self.plan.nodes().get(track.fader)?.output_arrival_frames;
+        self.main_latency()
+            .checked_sub(arrival.checked_add(edge_delay)?)
+    }
+
     pub(crate) fn track_latency(
         &self,
         index: usize,
@@ -234,6 +254,15 @@ mod tests {
         assert_eq!(reading.track_latency(groups[1]), facts(0, 8, 4));
         assert_eq!(reading.return_latency(bus), facts(4, 12, 0));
         assert_eq!(reading.main_latency(), facts(7, 19, 0));
+        let graph = revision.arrangement().signal_graph.as_ref().unwrap();
+        // Both children have already reached frame 8 at their taps. The
+        // direct track has already reached 12. Main's 7 frames are separate.
+        for id in [f.tracks[0], f.tracks[1], groups[0]] {
+            assert_eq!(graph.capture_to_pre_main_frames(id.value()), Some(4));
+        }
+        for id in [f.tracks[2], groups[1]] {
+            assert_eq!(graph.capture_to_pre_main_frames(id.value()), Some(0));
+        }
         assert_eq!(revision.arrangement().main_latency_frames(), 19);
         assert_eq!(baseline.return_latency(bus), None);
 
@@ -263,6 +292,23 @@ mod tests {
             reading.main_latency(),
             facts(7, 19, 0),
             "an existing observation stays immutable"
+        );
+
+        for (track, delay) in [(groups[0], 11), (groups[1], 13)] {
+            f.editor
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state: state(delay).unwrap(),
+                }))
+                .unwrap();
+        }
+        let processed = prepare(&f).unwrap();
+        let graph = processed.arrangement().signal_graph.as_ref().unwrap();
+        // Both group inserts and the return alignment remain downstream.
+        assert_eq!(
+            graph.capture_to_pre_main_frames(f.tracks[1].value()),
+            Some(28)
         );
     }
 

@@ -123,6 +123,8 @@ pub(super) struct ProjectCore {
     reference_filled: usize,
     reference_active: bool,
     insight: MainInsightAnalyzer,
+    route_delays: [u32; super::MAX_PROJECT_TRACKS],
+    main_latency_frames: u32,
     selection: Option<ProjectSelection>,
     pub(super) write: usize,
     pub(super) filled: usize,
@@ -192,6 +194,8 @@ impl ProjectCore {
                 self.insight.reset();
             } else if tracks_changed {
                 self.insight.clear_selected();
+            } else if gap {
+                self.insight.clear_pending_overlay();
             }
         }
         self.sequence = Some(packet.sequence);
@@ -227,6 +231,14 @@ impl ProjectCore {
         } else if self.reference_active {
             self.clear_reference();
         }
+        let route_delays = &packet.route_delays[..packet.selection.tracks().len()];
+        let previous = &mut self.route_delays[..route_delays.len()];
+        if self.main_latency_frames != packet.main_latency_frames || previous != route_delays {
+            // Samples scheduled under the old route cannot be mixed into the new one.
+            self.insight.clear_pending_overlay();
+            self.main_latency_frames = packet.main_latency_frames;
+            previous.copy_from_slice(route_delays);
+        }
         if !self.insight.ingest(super::insight::InsightBlock {
             generation: packet.selection.generation,
             samples: &packet.samples,
@@ -237,6 +249,7 @@ impl ProjectCore {
                 .pre_main_valid
                 .then_some(&packet.pre_main[..packet.frames]),
             main_latency_frames: packet.main_latency_frames,
+            route_delays,
         }) {
             self.clear_all();
             return;
@@ -341,6 +354,8 @@ impl ProjectCore {
             reference_filled: _,
             reference_active: _,
             insight,
+            route_delays: _,
+            main_latency_frames: _,
             selection: _,
             write: _,
             filled: _,
@@ -409,6 +424,7 @@ pub(super) fn channel_with_return_capacity(
             pre_main,
             pre_main_valid: false,
             main_latency_frames: 0,
+            route_delays: [0; super::MAX_PROJECT_TRACKS],
             reference,
             reference_valid: false,
         });
@@ -461,6 +477,8 @@ pub(super) fn channel_with_return_capacity(
         reference_filled: 0,
         reference_active: false,
         insight: MainInsightAnalyzer::new(rate)?,
+        route_delays: [0; super::MAX_PROJECT_TRACKS],
+        main_latency_frames: 0,
         selection: None,
         write: 0,
         filled: 0,
@@ -483,6 +501,7 @@ pub(super) fn channel_with_return_capacity(
         seen: [false; MAX_CAPTURE_FRAMES],
         valid: false,
         validated_revision: None,
+        route_delays: [0; super::MAX_PROJECT_TRACKS],
         contribution_frames_left: MAX_PROJECT_CONTRIBUTION_FRAMES,
     };
     let worker = ProjectWorker {

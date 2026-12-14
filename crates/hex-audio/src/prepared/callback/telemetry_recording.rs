@@ -27,7 +27,9 @@ impl Callback {
             {
                 if project.needs_source_validation(selection, active.revision) {
                     if active.playback.project_output_supported(selection.tracks()) {
-                        project.source_validated(selection, active.revision);
+                        project.source_validated(selection, active.revision, |id| {
+                            active.playback.capture_to_pre_main_frames(id)
+                        });
                         true
                     } else {
                         false

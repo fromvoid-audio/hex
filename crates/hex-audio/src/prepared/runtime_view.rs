@@ -92,6 +92,12 @@ impl RuntimeRef<'_> {
         }
     }
 
+    pub(super) fn capture_to_pre_main_frames(&self, track: u64) -> u32 {
+        match self {
+            Self::Ordinary(p) => p.capture_to_pre_main_frames(track),
+            Self::Eligible(p) => p.capture_to_pre_main_frames(track),
+        }
+    }
     pub(super) fn project_output_supported(&self, tracks: &[u64]) -> bool {
         match self {
             Self::Ordinary(p) => p.project_output_supported(tracks),

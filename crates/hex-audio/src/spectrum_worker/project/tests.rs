@@ -191,6 +191,52 @@ fn selection_preserves_every_identity_and_refuses_partial_or_wrapped_snapshots()
     assert!(mailbox.read().is_none());
 }
 #[test]
+fn routed_layers_sum_at_final_arrival_across_capture_packets() {
+    let (mut capture, mut reader, mut worker) = channel(48_000).unwrap();
+    let selection = selected(&[1, 6]);
+    let now = Instant::now();
+    // The grouped kick still has 671 frames of transit after its tap.
+    // The direct track has already passed through its alignment delay.
+    capture.source_validated(selection, 11, |id| if id == 1 { 671 } else { 0 });
+    for start in (0..FFT_SIZE).step_by(MAX_CAPTURE_FRAMES) {
+        let signal = |frame, level, bed| -> [Frame; MAX_CAPTURE_FRAMES] {
+            std::array::from_fn(|i| [if start + i == frame { level } else { bed }; 2])
+        };
+        // Change routing while the second hit is still in flight.
+        if start == 1536 {
+            capture.source_validated(selection, 12, |_| 0);
+        }
+        capture.begin(Some(selection), MAX_CAPTURE_FRAMES, true);
+        let hit = if start < 1024 { 128 } else { 1450 };
+        capture.observe(ProjectSignal::Track(1), 0, &signal(hit, 0.4, 0.));
+        capture.observe(ProjectSignal::Track(6), 0, &signal(799, 0.2, 0.));
+        capture.observe(
+            ProjectSignal::PreMain {
+                main_latency_frames: 1,
+            },
+            0,
+            &signal(799, 0.7, 0.1),
+        );
+        capture.observe(ProjectSignal::Master, 0, &signal(800, 0.35, 0.05));
+        assert!(matches!(
+            capture.finish(now, if start < 1536 { 11 } else { 12 }, true),
+            Some(CaptureOutcome::Queued { .. })
+        ));
+        worker.poll(now);
+    }
+    let result = reader.latest_at(now, selection).unwrap();
+    let columns = result.main_insight.waveform_columns();
+    for (index, column) in columns.iter().enumerate() {
+        let expected = if index == 2 { 0.3 } else { 0. };
+        assert!(
+            (column.selected_peak_l - expected).abs() < 1e-5,
+            "{index}: {column:?}"
+        );
+    }
+    assert_eq!(columns[2].peak_l, 0.35);
+}
+
+#[test]
 fn real_independent_tones_keep_stereo_power_and_master_on_one_window() {
     let (mut capture, mut reader, mut worker) = channel(48_000).unwrap();
     let selection = selected(&[1, 6]);
