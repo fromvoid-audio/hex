@@ -563,6 +563,16 @@ impl Playback {
         self.runtime.session().is_some() && self.project.project_track_ids.contains(tracks, || {})
     }
 
+    /// Remaining delay from a validated project track tap to the Main input.
+    /// A graph without compensation has no intervening alignment delay.
+    pub fn capture_to_pre_main_frames(&self, track: u64) -> u32 {
+        self.project
+            .signal_graph
+            .as_ref()
+            .and_then(|graph| graph.capture_to_pre_main_frames(track))
+            .unwrap_or(0)
+    }
+
     /// Check selected sources against the current canonical render graph.
     pub fn project_sample_sources_supported(
         &self,

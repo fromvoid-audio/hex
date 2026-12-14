@@ -303,6 +303,10 @@ impl ClaimedAudioCandidateRuntime {
             output, pages, observer, project, foreign, wave,
         )
     }
+    pub fn capture_to_pre_main_frames(&self, track: u64) -> u32 {
+        self.current_playback()
+            .map_or(0, |p| p.capture_to_pre_main_frames(track))
+    }
     pub fn project_output_supported(&self, tracks: &[u64]) -> bool {
         self.current_playback()
             .is_some_and(|p| p.project_output_supported(tracks))

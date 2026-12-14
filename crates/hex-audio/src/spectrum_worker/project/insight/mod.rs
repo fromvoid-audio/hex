@@ -22,22 +22,24 @@ const SCOPE_DECIMATION: usize = 4;
 const CORRELATION_TIME_CONSTANT_SEC: f32 = 0.14;
 const PEAK_DECAY_PER_SEC_DB: f32 = 24.0;
 const DENORMAL_FLUSH: f32 = 1.0e-20;
-/// 16-sample sub-column buckets (0.33 ms at 48 kHz) × 4096 entries cover the
-/// engine's entire `65_536`-frame maximum compensation latency in 128 KiB.
-const DELAY_BUCKET_FRAMES: usize = 16;
-const MAIN_DELAY_BUCKETS: usize = 4_096;
+/// Allow both the maximum compensation path and a retained Main pass delay.
+const MAX_DELAY: usize = hex_engine::compensation::MAX_COMPENSATION_FRAMES as usize
+    + hex_lattice::MAX_MAIN_PASS_DELAY_FRAMES as usize;
+const DELAY_SLOTS: usize = MAX_DELAY + 1;
+const MIN_COLUMN_FRAMES: usize =
+    (hex_lattice_contract::MIN_DEVICE_SAMPLE_RATE / MAIN_WAVEFORM_COLUMNS_PER_SEC) as usize;
+const OVERLAY_COLUMNS: usize = MAX_DELAY.div_ceil(MIN_COLUMN_FRAMES) + 1;
 
-#[derive(Clone, Copy, Debug, Default)]
-struct PreMainDelayBucket {
+#[derive(Clone, Copy, Default)]
+struct OverlayColumn {
+    selected_peak_l: f32,
+    selected_peak_r: f32,
+    selected_sum_sq: f32,
     pre_peak_l: f32,
     pre_peak_r: f32,
     pre_sum_sq: f32,
-    sel_peak_l: f32,
-    sel_peak_r: f32,
-    sel_sum_sq: f32,
     diff_sum_sq: f32,
-    /// Number of valid pre-Main frames in this bucket (`0..=DELAY_BUCKET_FRAMES`).
-    pre_valid_frames: u32,
+    pre_valid_frames: usize,
 }
 
 /// One time-slice of Main stereo amplitude and 3-band spectral energy.
@@ -265,6 +267,7 @@ mod tests {
             generation,
             samples: block,
             layer_count: 1,
+            route_delays: &[0; 0],
             frames: block.len(),
             layer_stride: block.len(),
             pre_main: None,
@@ -370,6 +373,7 @@ mod tests {
             generation: 1,
             samples: &packed,
             layer_count: 3,
+            route_delays: &[0; 2],
             frames: stride,
             layer_stride: stride,
             pre_main: None,
@@ -405,12 +409,38 @@ mod tests {
             generation: 1,
             samples: &packed,
             layer_count: 3,
+            route_delays: &[0; 2],
             frames: stride,
             layer_stride: stride,
             pre_main: None,
             main_latency_frames: 0,
         }));
         assert!(analyzer.snapshot().waveform_columns().is_empty());
+    }
+
+    #[test]
+    fn selected_transient_crosses_the_same_column_boundary_as_main() {
+        let mut analyzer = MainInsightAnalyzer::new(48_000).unwrap();
+        let mut samples = vec![[0.0; 2]; 1600];
+        let mut pre = vec![[0.1; 2]; 800];
+        samples[..800].fill([0.1; 2]);
+        samples[800 + 399] = [0.6; 2];
+        pre[399] = [0.7; 2];
+        samples[400] = [0.7; 2];
+        assert!(analyzer.ingest(InsightBlock {
+            generation: 1,
+            samples: &samples,
+            layer_count: 2,
+            route_delays: &[0; 1],
+            frames: 800,
+            layer_stride: 800,
+            pre_main: Some(&pre),
+            main_latency_frames: 1,
+        }));
+        let snapshot = analyzer.snapshot();
+        let cols = snapshot.waveform_columns();
+        assert_eq!(cols[0].selected_peak_l, 0.);
+        assert!((cols[1].selected_peak_l - 0.6).abs() < 1e-5);
     }
 
     #[test]
@@ -442,6 +472,7 @@ mod tests {
             generation: 1,
             samples: &packed,
             layer_count: 2,
+            route_delays: &[0; 1],
             frames: total,
             layer_stride: total,
             pre_main: Some(&pre_track),
@@ -487,6 +518,7 @@ mod tests {
             generation: 1,
             samples: &mix_packed,
             layer_count: 2,
+            route_delays: &[0; 1],
             frames: total,
             layer_stride: total,
             pre_main: Some(&pre_mix),

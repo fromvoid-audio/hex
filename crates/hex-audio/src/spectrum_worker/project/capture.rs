@@ -17,6 +17,7 @@ pub(super) struct ProjectPacket {
     pub(super) pre_main: Box<[Frame]>,
     pub(super) pre_main_valid: bool,
     pub(super) main_latency_frames: u32,
+    pub(super) route_delays: [u32; super::MAX_PROJECT_TRACKS],
     pub(super) reference: Box<[Frame]>,
     pub(super) reference_valid: bool,
 }
@@ -33,6 +34,7 @@ impl ProjectPacket {
             pre_main,
             pre_main_valid: _,
             main_latency_frames: _,
+            route_delays: _,
             reference,
             reference_valid: _,
         } = self;
@@ -54,6 +56,7 @@ pub(crate) struct ProjectCapture {
     pub(super) seen: [bool; MAX_CAPTURE_FRAMES],
     pub(super) valid: bool,
     pub(super) validated_revision: Option<(u64, u64)>,
+    pub(super) route_delays: [u32; super::MAX_PROJECT_TRACKS],
     pub(super) contribution_frames_left: usize,
 }
 impl ProjectCapture {
@@ -93,7 +96,16 @@ impl ProjectCapture {
     ) -> bool {
         self.validated_revision != Some((selection.token, revision))
     }
-    pub(crate) fn source_validated(&mut self, selection: ProjectSelection, revision: u64) {
+    pub(crate) fn source_validated(
+        &mut self,
+        selection: ProjectSelection,
+        revision: u64,
+        delay: impl Fn(u64) -> u32,
+    ) {
+        // Only look up graph timing when the selection or playback changes.
+        for (slot, &id) in self.route_delays.iter_mut().zip(selection.tracks()) {
+            *slot = delay(id);
+        }
         self.validated_revision = Some((selection.token, revision));
     }
     pub(crate) fn begin(
@@ -122,6 +134,8 @@ impl ProjectCapture {
             packet.pre_main[..packet.frames].fill([0.0; 2]);
             packet.pre_main_valid = false;
             packet.main_latency_frames = 0;
+            let count = selection.tracks().len();
+            packet.route_delays[..count].copy_from_slice(&self.route_delays[..count]);
             packet.reference[..packet.frames].fill([0.0; 2]);
             packet.reference_valid = false;
         } else {
