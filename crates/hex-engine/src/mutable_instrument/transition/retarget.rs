@@ -124,6 +124,13 @@ impl MutableInstrumentTrackRuntime {
         {
             next.inherit_from(old)?;
         }
+        for (next, old) in self
+            .source_midi_processors
+            .iter_mut()
+            .zip(previous.source_midi_processors.iter())
+        {
+            next.inherit_from(old)?;
+        }
         self.inherit_modulation(previous);
         self.bypass_state.inherit_from(&previous.bypass_state);
         self.primary.clear();
@@ -203,6 +210,10 @@ impl MutableInstrumentTrackRuntime {
                 .midi_processor
                 .as_ref()
                 .is_none_or(|stage| stage.speculative_is_quiescent())
+            && self
+                .source_midi_processors
+                .iter()
+                .all(|stage| stage.speculative_is_quiescent())
     }
 
     pub(crate) fn declared_pair_bytes(&self) -> usize {

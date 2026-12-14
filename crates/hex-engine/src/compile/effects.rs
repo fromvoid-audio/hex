@@ -166,7 +166,12 @@ pub(crate) fn prepare_source_effect_recipes(
         let definition = arrangement
             .native_source(source)
             .ok_or(Invalid("compiled receiver source no longer exists"))?;
-        if definition.instrument_index() == 0 && definition.post_instrument_effects().is_empty() {
+        if !definition.has_valid_midi_prefix() {
+            return Err(Invalid(
+                "source effects before the instrument are not supported",
+            ));
+        }
+        if definition.post_instrument_effects().is_empty() {
             continue;
         }
         use crate::source_effect_stage::metadata;
@@ -221,7 +226,7 @@ fn prepare_source_effect_suffix_with_input(
     let source = arrangement
         .native_source(source_id)
         .ok_or(Invalid("native source no longer exists"))?;
-    if source.instrument_index() != 0 {
+    if !source.has_valid_midi_prefix() {
         return Err(Invalid(
             "source effects before the instrument are not supported",
         ));

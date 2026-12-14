@@ -367,11 +367,20 @@ fn valid_source_touch(
     if device.id() == source.instrument().id() {
         return matches!(target, DeviceAutomationTarget::Parameter(_));
     }
-    source.instrument_index() == 0
-        && source
-            .post_instrument_effects()
-            .iter()
-            .any(|entry| entry.id() == device.id())
+    if !source.has_valid_midi_prefix() {
+        return false;
+    }
+    if source
+        .pre_instrument_devices()
+        .iter()
+        .any(|entry| entry.id() == device.id())
+    {
+        return matches!(target, DeviceAutomationTarget::Parameter(_));
+    }
+    source
+        .post_instrument_effects()
+        .iter()
+        .any(|entry| entry.id() == device.id())
 }
 
 fn splice_touch_lane(

@@ -1024,3 +1024,219 @@ fn all_nine_midi_processors_admit_parameter_automation_loop_wraps_and_live_overr
     playback.render(&mut override_block).unwrap();
     assert!(override_block.iter().flatten().all(|s| s.is_finite()));
 }
+
+#[test]
+fn midi_source_prefix_binds_automates_renders_and_supports_live_overrides() {
+    use hex_lattice_contract::{DeviceAutomationTarget, ParameterValue};
+
+    let sample_rate = 48_000;
+    let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 32).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "source-prefix".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+
+    let pitch_state = hex_devices::midi_pitch::PITCH_DEFINITION
+        .default_state()
+        .unwrap();
+    let sub_state = hex_devices::subtractive::SUBTRACTIVE_DEFINITION
+        .default_state()
+        .unwrap();
+    let utility_state = hex_devices::utility::UTILITY_DEFINITION
+        .default_state()
+        .unwrap();
+
+    // Audio-effect prefix before instrument remains refused.
+    let Created::NativeSource(bad_source) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "bad-audio-prefix".into(),
+                devices: vec![utility_state.clone(), sub_state.clone()],
+                instrument_index: 1,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("bad_source");
+    };
+    assert!(
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
+                track,
+                source: Some(bad_source),
+            }))
+            .is_err()
+    );
+
+    // Valid pre-instrument MIDI processor prefix + Subtractive + post-instrument Utility.
+    let Created::NativeSource(source_id) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "midi-prefix-source".into(),
+                devices: vec![pitch_state, sub_state, utility_state],
+                instrument_index: 1,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("source");
+    };
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
+            track,
+            source: Some(source_id),
+        }))
+        .unwrap();
+
+    let src = editor.project().native_source(source_id).unwrap();
+    let prefix_id = src.pre_instrument_devices()[0].id();
+    let instrument_id = src.instrument().id();
+    let suffix_id = src.post_instrument_effects()[0].id();
+
+    let pitch_target = DeviceAutomationTarget::Parameter(hex_devices::midi_pitch::parameter::PITCH);
+    let inst_target =
+        DeviceAutomationTarget::Parameter(hex_devices::subtractive::parameter::FILTER_CUTOFF);
+    let suffix_target = DeviceAutomationTarget::HostOutputGain;
+    assert!(crate::project_device_automation_target_supported(
+        editor.project(),
+        prefix_id,
+        pitch_target,
+    ));
+    assert!(crate::project_device_automation_target_supported(
+        editor.project(),
+        instrument_id,
+        inst_target,
+    ));
+    assert!(crate::project_device_automation_target_supported(
+        editor.project(),
+        suffix_id,
+        suffix_target,
+    ));
+
+    // Place two quarter notes at beats 0 and 1, automate prefix Pitch: 0 st -> +24 st.
+    let tempo = editor.project().tempo_map().clone();
+    let beat = |frame: u64| tempo.frame_to_beat(frame).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(2).unwrap(),
+                notes: vec![
+                    hex_project::MidiNoteInsert {
+                        active: true,
+                        start: beat(0),
+                        duration: beat(20_000),
+                        pitch: 60,
+                        channel: 0,
+                        velocity: 110,
+                    },
+                    hex_project::MidiNoteInsert {
+                        active: true,
+                        start: beat(24_000),
+                        duration: beat(20_000),
+                        pitch: 60,
+                        channel: 0,
+                        velocity: 110,
+                    },
+                ],
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device: prefix_id,
+                parameter: hex_devices::midi_pitch::parameter::PITCH,
+                points: vec![
+                    AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.5).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                    AutomationPoint {
+                        beat: BeatTime::from_quarters(1).unwrap(),
+                        value: AutomationValue::new(0.75).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+        ))
+        .unwrap();
+    crate::device_automation::validate_project(editor.project()).unwrap();
+
+    // Enable Touch mode and prepare armed targets for live overrides on the prefix MIDI processor.
+    editor
+        .execute(Command::from(
+            hex_project::AutomationCommand::SetAutomationMode {
+                owner: hex_project::AutomationModeOwner::Track(track),
+                mode: hex_project::AutomationMode::Touch,
+            },
+        ))
+        .unwrap();
+    let armed_targets =
+        crate::device_automation::armed_track_native_parameter_targets(editor.project(), &[])
+            .unwrap();
+    let prefix_input =
+        crate::native_parameter_input_target(editor.project(), prefix_id, pitch_target).unwrap();
+    assert!(armed_targets.contains(&prefix_input));
+
+    let media = std::collections::BTreeMap::new();
+    let transforms = crate::audio_transform::AudioTransformPreparation::default();
+    let revision = std::sync::Arc::new(
+        crate::PreparedRevision::prepare_with_armed_automation_tracks(
+            editor.project(),
+            &media,
+            std::sync::Arc::new(crate::SineTable::new()),
+            None,
+            &transforms,
+            &[],
+        )
+        .unwrap(),
+    );
+    assert!(revision.supports_native_parameter_input(prefix_input));
+
+    let mut playback = crate::SessionPlayback::new(revision).unwrap();
+    assert!(playback.supports_native_parameter_input(prefix_input));
+    playback.apply(crate::SessionPlaybackCommand::Play).unwrap();
+
+    let beat_frames = 24_000_usize;
+    let mut rendered = vec![[0.0_f32; 2]; beat_frames * 2];
+    for chunk in rendered.chunks_mut(256) {
+        playback.render(chunk).unwrap();
+    }
+    let zero_crossings = |slice: &[[f32; 2]]| -> usize {
+        slice
+            .windows(2)
+            .filter(|w| w[0][0] <= 0.0 && w[1][0] > 0.0)
+            .count()
+    };
+    let zc_beat0 = zero_crossings(&rendered[2000..10_000]);
+    let zc_beat1 = zero_crossings(&rendered[beat_frames + 2000..beat_frames + 10_000]);
+    assert!(zc_beat0 > 20, "beat 0 should render audible pitched tone");
+    assert!(
+        zc_beat1 > zc_beat0 * 2 && zc_beat1 >= 150,
+        "source-prefix Pitch automation (+24 st) should transpose beat 1 ({zc_beat1} vs {zc_beat0})"
+    );
+
+    // Live Touch/Latch/Write override on bound source-prefix MIDI processor succeeds cleanly.
+    playback
+        .set_native_parameter_override(
+            prefix_input,
+            hex_lattice::NativeTransientOperation::Set(
+                hex_lattice::NativeTransientValue::Parameter {
+                    id: hex_devices::midi_pitch::parameter::PITCH,
+                    value: ParameterValue::Float(12.0),
+                },
+            ),
+            crate::LiveOverrideRelease::HoldLatch,
+        )
+        .unwrap();
+    let mut block = vec![[0.0_f32; 2]; 256];
+    playback.render(&mut block).unwrap();
+    assert!(block.iter().flatten().all(|s| s.is_finite()));
+}

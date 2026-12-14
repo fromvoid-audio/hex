@@ -274,6 +274,52 @@ impl PreparedSessionInventory {
             } else {
                 None
             };
+            let mut prepared_source_midi_processors = Vec::new();
+            if track.receives_source_audio()
+                && let Some(source_id) = track.source_id()
+                && let Some(source) = project.native_source(source_id)
+                && source.receiver() == Some(track.id())
+                && !source.pre_instrument_devices().is_empty()
+            {
+                if !source.has_valid_midi_prefix() {
+                    return Err(crate::Invalid(
+                        "source effects before the instrument are not supported",
+                    ));
+                }
+                prepared_source_midi_processors
+                    .try_reserve_exact(source.pre_instrument_devices().len())
+                    .map_err(|_| crate::Invalid("could not reserve source midi processors"))?;
+                for prefix_device in source.pre_instrument_devices() {
+                    let identity = std::num::NonZeroU64::new(prefix_device.id().value()).ok_or(
+                        crate::Invalid("source midi processor identity must be nonzero"),
+                    )?;
+                    let factory = midi_processor_registry
+                        .prepare_midi_processor(prefix_device.state(), project.sample_rate())
+                        .map_err(|_| {
+                            crate::Invalid(
+                                "source prefix midi processor state is unsupported or malformed",
+                            )
+                        })?;
+                    let bypass_automation = if track.processing_bypassed()
+                        || !track.automation_mode().reads_automation()
+                    {
+                        None
+                    } else {
+                        crate::device_automation::prepare_midi_processor(
+                            prefix_device,
+                            &midi_processor_registry,
+                            native_input,
+                            external_inputs,
+                        )?
+                    };
+                    prepared_source_midi_processors.push(PreparedTrackMidiProcessor {
+                        identity,
+                        bypassed: prefix_device.bypassed() || track.processing_bypassed(),
+                        bypass_automation,
+                        factory,
+                    });
+                }
+            }
             let slot = track.instrument();
             let source_config = slot.and_then(|device| source_instruments.get_mut(&device.id()));
             let has_receiver = track
@@ -391,6 +437,11 @@ impl PreparedSessionInventory {
                     prepared_midi_processor
                 } else {
                     None
+                },
+                source_midi_processors: if mutable_runtime.is_some() {
+                    prepared_source_midi_processors
+                } else {
+                    Vec::new()
                 },
                 mutable_runtime,
                 resource_factory_inline_bound,

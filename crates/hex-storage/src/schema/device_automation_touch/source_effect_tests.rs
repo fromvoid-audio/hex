@@ -418,3 +418,73 @@ fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
     vector_doc["native_source_effect_touch_base_version"] = ARRANGEMENT_STEPS_SCHEMA_VERSION.into();
     assert!(crate::decode(&serde_json::to_vec(&vector_doc).unwrap()).is_err());
 }
+
+#[test]
+fn bound_midi_source_prefix_touch_spans_round_trip_cleanly() {
+    use hex_lattice_contract::{
+        DeviceAutomationTarget, DeviceTypeId, NativeDeviceState, ParameterId,
+    };
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "synth".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    let midi_pitch = NativeDeviceState::new(
+        DeviceTypeId::from_static("hex.midi.pitch"),
+        1,
+        vec![0, 0, 127, 0],
+    )
+    .unwrap();
+    let inst = hex_project::default_instrument_state().unwrap();
+    let Created::NativeSource(source_id) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "prefix-source".into(),
+                devices: vec![midi_pitch, inst],
+                instrument_index: 1,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("source");
+    };
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
+            track,
+            source: Some(source_id),
+        }))
+        .unwrap();
+    let prefix_id = editor
+        .project()
+        .native_source(source_id)
+        .unwrap()
+        .pre_instrument_devices()[0]
+        .id();
+    let span = hex_project::DeviceAutomationTouchSpan {
+        start: hex_project::BeatTime::ZERO,
+        end: hex_project::BeatTime::from_quarters(1).unwrap(),
+        steps: vec![hex_project::DeviceAutomationTouchStep {
+            beat: hex_project::BeatTime::ZERO,
+            value: hex_project::AutomationValue::new(0.75).unwrap(),
+        }],
+    };
+    editor
+        .execute(Command::from(
+            hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
+                device: prefix_id,
+                target: DeviceAutomationTarget::Parameter(ParameterId::from_static(1)),
+                vst3_class: None,
+                spans: vec![span],
+            },
+        ))
+        .unwrap();
+
+    let encoded = crate::encode(editor.project()).unwrap();
+    let decoded = crate::decode(&encoded).unwrap();
+    assert_eq!(decoded, *editor.project());
+}

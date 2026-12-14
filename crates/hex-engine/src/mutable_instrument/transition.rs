@@ -39,6 +39,7 @@ impl MutableInstrumentTrackRuntime {
             frozen_parameters,
             modulation,
             midi_processor,
+            source_midi_processors,
             output_trim,
             bypass_state: _,
             resources,
@@ -58,6 +59,7 @@ impl MutableInstrumentTrackRuntime {
             || resources.is_some()
             || modulation.is_some()
             || midi_processor.is_some()
+            || !source_midi_processors.is_empty()
             || output_trim.is_some()
         {
             return Err(crate::AudioStorageError::UnsupportedGraph);
@@ -156,6 +158,7 @@ impl MutableInstrumentTrackRuntime {
             frozen_parameters,
             modulation: None,
             midi_processor: None,
+            source_midi_processors: Vec::new(),
             output_trim: None,
             bypass_state: super::InstrumentBypassState::new(),
             resources: None,
@@ -257,20 +260,41 @@ impl MutableInstrumentTrackRuntime {
         self.midi_processor = Some(Box::new(stage));
     }
 
+    pub(crate) fn install_prepared_source_midi_processors(
+        &mut self,
+        stages: Vec<midi_processor::MidiProcessorStage>,
+    ) {
+        self.source_midi_processors = stages;
+    }
+
     pub(crate) fn midi_processor_storage_bytes(&self) -> Option<usize> {
-        self.midi_processor
+        let mut total = self
+            .midi_processor
             .as_ref()
-            .map_or(Some(0), |stage| stage.storage_bytes())
+            .map_or(Some(0), |stage| stage.storage_bytes())?;
+        for stage in &self.source_midi_processors {
+            total = total.checked_add(stage.storage_bytes()?)?;
+        }
+        Some(total)
     }
 
     pub(crate) fn midi_processor_declared_bytes(&self) -> Option<usize> {
-        self.midi_processor
+        let mut total = self
+            .midi_processor
             .as_ref()
-            .map(|stage| stage.declared_pair_bytes())
+            .map_or(0, |stage| stage.declared_pair_bytes());
+        for stage in &self.source_midi_processors {
+            total = total.checked_add(stage.declared_pair_bytes())?;
+        }
+        Some(total)
     }
 
     pub(crate) fn has_midi_processor(&self) -> bool {
-        self.midi_processor.is_some()
+        self.midi_processor_count() > 0
+    }
+
+    pub(crate) fn midi_processor_count(&self) -> usize {
+        usize::from(self.midi_processor.is_some()) + self.source_midi_processors.len()
     }
 
     pub(crate) fn midi_processor_identity(&self) -> Option<std::num::NonZeroU64> {
@@ -286,12 +310,44 @@ impl MutableInstrumentTrackRuntime {
         }
     }
 
+    pub(crate) fn source_midi_processor_identities(
+        &self,
+    ) -> impl Iterator<Item = std::num::NonZeroU64> + '_ {
+        self.source_midi_processors
+            .iter()
+            .map(|stage| stage.identity())
+    }
+
+    pub(crate) fn set_source_midi_processor_transient(
+        &mut self,
+        identity: std::num::NonZeroU64,
+        value: Option<hex_lattice::NativeTransientValue>,
+    ) -> bool {
+        if let Some(stage) = self
+            .source_midi_processors
+            .iter_mut()
+            .find(|stage| stage.identity() == identity)
+        {
+            stage.set_pending_transient(value);
+            true
+        } else {
+            false
+        }
+    }
+
     pub(crate) fn midi_processor_matches(&self, previous: &Self) -> bool {
-        match (&self.midi_processor, &previous.midi_processor) {
+        let track_matches = match (&self.midi_processor, &previous.midi_processor) {
             (None, None) => true,
             (Some(current), Some(old)) => current.can_inherit_from(old),
             _ => false,
-        }
+        };
+        track_matches
+            && self.source_midi_processors.len() == previous.source_midi_processors.len()
+            && self
+                .source_midi_processors
+                .iter()
+                .zip(previous.source_midi_processors.iter())
+                .all(|(current, old)| current.can_inherit_from(old))
     }
 
     pub(crate) fn committed_is_quiescent(&self) -> bool {
@@ -302,6 +358,10 @@ impl MutableInstrumentTrackRuntime {
                 .midi_processor
                 .as_ref()
                 .is_none_or(|stage| stage.committed_is_quiescent())
+            && self
+                .source_midi_processors
+                .iter()
+                .all(|stage| stage.committed_is_quiescent())
     }
 
     pub(crate) fn committed_state_available(&self) -> bool {
@@ -407,6 +467,13 @@ impl MutableInstrumentTrackRuntime {
             .midi_processor
             .as_mut()
             .zip(previous.midi_processor.as_ref())
+        {
+            next.inherit_from(old)?;
+        }
+        for (next, old) in self
+            .source_midi_processors
+            .iter_mut()
+            .zip(previous.source_midi_processors.iter())
         {
             next.inherit_from(old)?;
         }

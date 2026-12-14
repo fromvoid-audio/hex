@@ -251,7 +251,7 @@ impl SessionPlayback {
                 .filter(|tail| !tail.committed_is_quiescent())
             {
                 tail_processor_count = tail_processor_count
-                    .checked_add(1 + usize::from(tail.runtime.has_midi_processor()))
+                    .checked_add(1 + tail.runtime.midi_processor_count())
                     .ok_or(SessionPlaybackError::ReleaseBankFull)?;
                 tail_runtime_bytes = tail_runtime_bytes
                     .checked_add(tail.runtime.declared_pair_bytes())

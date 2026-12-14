@@ -481,3 +481,127 @@ fn explicit_track_duplication_copies_source_but_instrument_move_preserves_its_id
     assert_eq!(e.project().native_sources().len(), 2);
     assert!(copy.receives_source_audio());
 }
+
+#[test]
+fn midi_processor_source_prefix_binds_and_admits_touch_while_audio_prefix_stays_refused() {
+    use hex_lattice_contract::{
+        DeviceAutomationTarget, DeviceTypeId, NativeDeviceState, ParameterId,
+    };
+
+    let mut e = editor();
+    let t = track(&mut e, "synth");
+    let midi_pitch = NativeDeviceState::new(
+        DeviceTypeId::from_static("hex.midi.pitch"),
+        1,
+        vec![0, 0, 127, 0],
+    )
+    .unwrap();
+    let utility =
+        NativeDeviceState::new(DeviceTypeId::from_static("hex.utility"), 1, vec![0; 16]).unwrap();
+    let inst = default_instrument_state().unwrap();
+
+    // 1. Valid pre-instrument MIDI processor prefix + instrument + post-instrument effect binds cleanly.
+    let Created::NativeSource(valid_source) = e
+        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+            name: "midi-prefix".into(),
+            devices: vec![midi_pitch.clone(), inst.clone(), utility.clone()],
+            instrument_index: 1,
+        }))
+        .unwrap()
+    else {
+        panic!("valid_source");
+    };
+    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
+        track: t,
+        source: Some(valid_source),
+    }))
+    .unwrap();
+    let src = e.project().native_source(valid_source).unwrap();
+    assert!(src.has_valid_midi_prefix());
+    assert_eq!(src.pre_instrument_devices().len(), 1);
+    assert_eq!(src.post_instrument_effects().len(), 1);
+    let prefix_id = src.pre_instrument_devices()[0].id();
+    let suffix_id = src.post_instrument_effects()[0].id();
+
+    let span = crate::DeviceAutomationTouchSpan {
+        start: crate::BeatTime::ZERO,
+        end: crate::BeatTime::from_quarters(1).unwrap(),
+        steps: vec![crate::DeviceAutomationTouchStep {
+            beat: crate::BeatTime::ZERO,
+            value: crate::AutomationValue::new(0.75).unwrap(),
+        }],
+    };
+    // Touch splice succeeds on prefix MIDI processor parameter and suffix effect target.
+    e.execute(Command::from(
+        crate::AutomationCommand::SpliceDeviceAutomationTouch {
+            device: prefix_id,
+            target: DeviceAutomationTarget::Parameter(ParameterId::from_static(1)),
+            vst3_class: None,
+            spans: vec![span.clone()],
+        },
+    ))
+    .unwrap();
+    e.execute(Command::from(
+        crate::AutomationCommand::SpliceDeviceAutomationTouch {
+            device: suffix_id,
+            target: DeviceAutomationTarget::HostOutputGain,
+            vst3_class: None,
+            spans: vec![span.clone()],
+        },
+    ))
+    .unwrap();
+    // Prefix MIDI processor still refuses host gain touch targets.
+    assert!(
+        e.execute(Command::from(
+            crate::AutomationCommand::SpliceDeviceAutomationTouch {
+                device: prefix_id,
+                target: DeviceAutomationTarget::HostInputGain,
+                vst3_class: None,
+                spans: vec![span.clone()],
+            },
+        ))
+        .is_err()
+    );
+
+    // 2. Audio effect before instrument remains refused on bind and touch splice.
+    let Created::NativeSource(bad_source) = e
+        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
+            name: "audio-prefix".into(),
+            devices: vec![utility, inst],
+            instrument_index: 1,
+        }))
+        .unwrap()
+    else {
+        panic!("bad_source");
+    };
+    assert!(
+        !e.project()
+            .native_source(bad_source)
+            .unwrap()
+            .has_valid_midi_prefix()
+    );
+    assert!(
+        e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
+            track: t,
+            source: Some(bad_source),
+        }))
+        .is_err()
+    );
+    let bad_prefix_id = e
+        .project()
+        .native_source(bad_source)
+        .unwrap()
+        .pre_instrument_devices()[0]
+        .id();
+    assert!(
+        e.execute(Command::from(
+            crate::AutomationCommand::SpliceDeviceAutomationTouch {
+                device: bad_prefix_id,
+                target: DeviceAutomationTarget::Parameter(ParameterId::from_static(1)),
+                vst3_class: None,
+                spans: vec![span],
+            },
+        ))
+        .is_err()
+    );
+}

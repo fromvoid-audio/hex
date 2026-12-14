@@ -83,6 +83,7 @@ impl MutableInstrumentTrackRuntime {
             && self.expression.is_none()
             && self.modulation.is_none()
             && self.midi_processor.is_none()
+            && self.source_midi_processors.is_empty()
             && self.output_trim.is_none()
             && !self.bypass_state.is_active()
             && !self.has_volume_gain()
@@ -120,6 +121,9 @@ impl MutableInstrumentTrackRuntime {
         }
         self.pair.begin_block();
         if let Some(stage) = &mut self.midi_processor {
+            stage.begin_block();
+        }
+        for stage in &mut self.source_midi_processors {
             stage.begin_block();
         }
         if let Some(trim) = &mut self.output_trim {
@@ -362,6 +366,9 @@ impl MutableInstrumentTrackRuntime {
         if let Some(stage) = &mut self.midi_processor {
             stage.process_block(events, frames.len(), clock, arrangement_clock)?;
         }
+        for stage in &mut self.source_midi_processors {
+            stage.process_block(events, frames.len(), clock, arrangement_clock)?;
+        }
         let resources = self
             .resources
             .as_ref()
@@ -539,6 +546,9 @@ impl MutableInstrumentTrackRuntime {
         if let Some(stage) = &mut self.midi_processor {
             stage.commit_block();
         }
+        for stage in &mut self.source_midi_processors {
+            stage.commit_block();
+        }
         if let Some(trim) = &mut self.output_trim {
             trim.committed = trim.scratch;
         }
@@ -558,6 +568,10 @@ impl MutableInstrumentTrackRuntime {
                 .midi_processor
                 .as_ref()
                 .is_none_or(|stage| stage.committed_is_quiescent())
+            && self
+                .source_midi_processors
+                .iter()
+                .all(|stage| stage.committed_is_quiescent())
         {
             self.primary.clear();
             if let Some(live) = &mut self.live {
@@ -571,6 +585,9 @@ impl MutableInstrumentTrackRuntime {
         if let Some(stage) = &mut self.midi_processor {
             stage.rollback_block();
         }
+        for stage in &mut self.source_midi_processors {
+            stage.rollback_block();
+        }
         if let Some(modulation) = &mut self.modulation {
             modulation.rollback();
         }
@@ -580,6 +597,9 @@ impl MutableInstrumentTrackRuntime {
     pub(crate) fn reset(&mut self) {
         self.pair.reset();
         if let Some(stage) = &mut self.midi_processor {
+            stage.reset();
+        }
+        for stage in &mut self.source_midi_processors {
             stage.reset();
         }
         if let Some(trim) = &mut self.output_trim {

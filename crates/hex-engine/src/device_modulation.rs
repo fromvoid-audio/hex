@@ -342,7 +342,7 @@ pub fn project_device_instrument_output_modulation_supported(
         source.receiver().is_some()
             && instrument_modulation_supported(state)
             && (state.output_gain_millidb() == 0
-                || (source.instrument_index() == 0 && source.post_instrument_effects().is_empty()))
+                || (source.has_valid_midi_prefix() && source.post_instrument_effects().is_empty()))
     })
 }
 

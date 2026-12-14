@@ -299,6 +299,21 @@ impl SessionPlayback {
                     )?;
                     runtime.install_prepared_midi_processor(stage);
                 }
+                let mut source_stages = Vec::new();
+                for (identity, bypassed, bypass_automation, prepared) in
+                    revision.session().mutable_source_midi_processors(id)
+                {
+                    let stage = runtime.prepare_midi_processor_with_bypass_and_automation(
+                        identity,
+                        prepared,
+                        bypassed,
+                        bypass_automation.cloned(),
+                    )?;
+                    source_stages.push(stage);
+                }
+                if !source_stages.is_empty() {
+                    runtime.install_prepared_source_midi_processors(source_stages);
+                }
                 if let Some(modulation) = revision.session().instrument_modulation(id) {
                     runtime.install_modulation(modulation)?;
                 }

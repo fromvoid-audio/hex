@@ -59,6 +59,14 @@ impl SourceBinding {
         self.0.devices()
     }
 }
+/// True when `type_id` identifies a built-in native MIDI processor (`hex.midi.*`
+/// or `hex.rack.midi`) that can legally precede an instrument in a `NativeSource`.
+pub fn is_native_midi_processor_type(type_id: hex_lattice_contract::DeviceTypeId) -> bool {
+    type_id
+        .as_str()
+        .is_ok_and(|id| id.starts_with("hex.midi.") || id == "hex.rack.midi")
+}
+
 impl NativeSource {
     pub fn id(&self) -> SourceId {
         self.definition.id
@@ -74,6 +82,19 @@ impl NativeSource {
     }
     pub fn receiver(&self) -> Option<TrackId> {
         self.definition.receiver
+    }
+    /// Devices in authored order before the designated instrument.
+    pub fn pre_instrument_devices(&self) -> &[Device] {
+        &self.definition.effects[..self.instrument_index()]
+    }
+    /// True when every device placed before the instrument is an asset-free
+    /// built-in native MIDI processor (`hex.midi.*` or `hex.rack.midi`).
+    /// An empty prefix (`instrument_index == 0`) is always valid.
+    pub fn has_valid_midi_prefix(&self) -> bool {
+        self.pre_instrument_devices().iter().all(|device| {
+            is_native_midi_processor_type(device.state().type_id())
+                && device.state().require_asset_free_processing().is_ok()
+        })
     }
     /// Effects in authored order after the designated instrument.
     pub fn post_instrument_effects(&self) -> &[Device] {
@@ -117,23 +138,28 @@ impl NativeSource {
         if self.is_singleton() {
             return Ok(());
         }
-        if self.instrument_index() != 0 {
+        if !self.has_valid_midi_prefix() {
             return Err(Invalid(
                 "source effects before the instrument are not supported",
             ));
         }
         let instrument = self.instrument().state();
-        if instrument.type_id() == hex_lattice_contract::VST3_DEVICE_TYPE_ID
-            || instrument.require_asset_free_processing().is_err()
-        {
+        if instrument.type_id() == hex_lattice_contract::VST3_DEVICE_TYPE_ID {
             return Err(Invalid(
                 "source effect units require an asset-free native instrument",
             ));
         }
-        if instrument.input_gain_millidb() != 0 || instrument.output_gain_millidb() != 0 {
-            return Err(Invalid(
-                "source effect units require neutral instrument trims",
-            ));
+        if !self.post_instrument_effects().is_empty() {
+            if instrument.require_asset_free_processing().is_err() {
+                return Err(Invalid(
+                    "source effect units require an asset-free native instrument",
+                ));
+            }
+            if instrument.input_gain_millidb() != 0 || instrument.output_gain_millidb() != 0 {
+                return Err(Invalid(
+                    "source effect units require neutral instrument trims",
+                ));
+            }
         }
         Ok(())
     }

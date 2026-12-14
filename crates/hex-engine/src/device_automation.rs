@@ -148,7 +148,7 @@ pub fn native_parameter_input_target(
         let instrument = source.instrument();
         let registry = hex_devices::native_registry()
             .map_err(|_| Invalid("native effect registry is invalid"))?;
-        let (state, source_effect_receiver) = if instrument.id() == device {
+        let (state, device_class, source_effect_receiver) = if instrument.id() == device {
             if (instrument.bypassed() && target != DeviceAutomationTarget::HostBypass)
                 || !instrument_automation_chain_supported(source, &registry)
                 || !instrument_target_supported(instrument.state(), target)
@@ -157,7 +157,21 @@ pub fn native_parameter_input_target(
                     "receiving instrument parameter input is unsupported",
                 ));
             }
-            (instrument.state(), None)
+            (instrument.state(), NativeDeviceClass::Instrument, None)
+        } else if let Some(prefix) = source
+            .pre_instrument_devices()
+            .iter()
+            .find(|prefix| prefix.id() == device)
+        {
+            if (instrument.bypassed() || prefix.bypassed())
+                && target != DeviceAutomationTarget::HostBypass
+                || !source_prefix_target_supported(source, prefix, target)
+            {
+                return Err(Invalid(
+                    "native source prefix midi processor parameter input is unsupported",
+                ));
+            }
+            (prefix.state(), NativeDeviceClass::MidiProcessor, None)
         } else {
             let effect = source
                 .post_instrument_effects()
@@ -176,7 +190,7 @@ pub fn native_parameter_input_target(
             }
             let receiver = NonZeroU64::new(receiver.value())
                 .ok_or(Invalid("native source effect receiver identity is invalid"))?;
-            (effect.state(), Some(receiver))
+            (effect.state(), NativeDeviceClass::Effect, Some(receiver))
         };
         return Ok(NativeParameterInputTarget {
             device,
@@ -187,11 +201,7 @@ pub fn native_parameter_input_target(
             )
             .map_err(|_| Invalid("native source input identity is invalid"))?,
             device_type: state.type_id(),
-            device_class: if source_effect_receiver.is_some() {
-                NativeDeviceClass::Effect
-            } else {
-                NativeDeviceClass::Instrument
-            },
+            device_class,
             source_effect_receiver,
         });
     }
@@ -300,7 +310,7 @@ pub fn build_live_parameter_preview_batch(
             let registry = hex_devices::native_registry()
                 .map_err(|_| Invalid("native effect registry is invalid"))?;
             if effect.bypassed()
-                || source.instrument_index() != 0
+                || !source_prefix_supported(source)
                 || crate::source_effect_stage::metadata::validate_authored(
                     effect.state(),
                     &registry,
@@ -534,6 +544,9 @@ pub fn armed_track_native_parameter_targets(
             && let Some(source) = project.native_source(source_id)
             && source.receiver() == Some(track_id)
         {
+            for prefix in source.pre_instrument_devices() {
+                push_device_params(prefix, NativeDeviceClass::MidiProcessor)?;
+            }
             push_device_params(source.instrument(), NativeDeviceClass::Instrument)?;
             for effect in source.post_instrument_effects() {
                 push_device_params(effect, NativeDeviceClass::Effect)?;
@@ -662,7 +675,13 @@ pub fn project_device_automation_target_supported(
         hex_project::DeviceOwner::Source(source) => {
             project.native_source(source).is_some_and(|source| {
                 source.receiver().is_some()
-                    && source_effect_target_supported(source, location.device, target, &registry)
+                    && (source_prefix_target_supported(source, location.device, target)
+                        || source_effect_target_supported(
+                            source,
+                            location.device,
+                            target,
+                            &registry,
+                        ))
             })
         }
         hex_project::DeviceOwner::Track(track_id)
@@ -677,6 +696,35 @@ pub fn project_device_automation_target_supported(
     }
 }
 
+fn source_prefix_supported(source: &hex_project::NativeSource) -> bool {
+    if !source.has_valid_midi_prefix() {
+        return false;
+    }
+    if source.pre_instrument_devices().is_empty() {
+        return true;
+    }
+    let Ok(midi_registry) = hex_devices::native_midi_processor_registry() else {
+        return false;
+    };
+    source
+        .pre_instrument_devices()
+        .iter()
+        .all(|device| midi_registry.definition(device.state().type_id()).is_some())
+}
+
+fn source_prefix_target_supported(
+    source: &hex_project::NativeSource,
+    device: &hex_project::Device,
+    target: DeviceAutomationTarget,
+) -> bool {
+    source_prefix_supported(source)
+        && source
+            .pre_instrument_devices()
+            .iter()
+            .any(|member| member.id() == device.id())
+        && midi_processor_target_supported(device.state(), target)
+}
+
 /// The source recipe still validates the actual provider factory, zero latency
 /// and graph budget. This query shares its authored suffix eligibility without
 /// opening a second processor or granting any callback custody.
@@ -684,7 +732,7 @@ fn instrument_automation_chain_supported(
     source: &hex_project::NativeSource,
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
 ) -> bool {
-    source.instrument_index() == 0
+    source_prefix_supported(source)
         && source.post_instrument_effects().iter().all(|effect| {
             crate::source_effect_stage::metadata::validate_authored(effect.state(), registry)
                 .is_ok()
@@ -697,7 +745,7 @@ fn source_effect_target_supported(
     target: DeviceAutomationTarget,
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
 ) -> bool {
-    source.instrument_index() == 0
+    source_prefix_supported(source)
         && source
             .post_instrument_effects()
             .iter()
@@ -856,6 +904,12 @@ pub(crate) fn validate_project_with_registry(
                         && matches!(lane.target, DeviceAutomationTarget::Vst3 { .. })
                         || instrument_automation_chain_supported(source, registry)
                             && instrument_target_supported(device.state(), lane.target))
+                } else if source
+                    .pre_instrument_devices()
+                    .iter()
+                    .any(|member| member.id() == device.id())
+                {
+                    !source_prefix_target_supported(source, device, lane.target)
                 } else {
                     !source_effect_target_supported(source, device, lane.target, registry)
                 }

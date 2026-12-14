@@ -175,6 +175,19 @@ pub(crate) fn validate_prepared_graph_budget(
                 )
                 .ok_or(MutableInstrumentRuntimeError::Budget)?;
         }
+        for (_, _, _, prepared) in session.mutable_source_midi_processors(track_id) {
+            midi_count = midi_count
+                .checked_add(1)
+                .ok_or(MutableInstrumentRuntimeError::Budget)?;
+            midi_bytes = midi_bytes
+                .checked_add(
+                    prepared
+                        .declared_twin_bytes()
+                        .checked_mul(2)
+                        .ok_or(MutableInstrumentRuntimeError::Budget)?,
+                )
+                .ok_or(MutableInstrumentRuntimeError::Budget)?;
+        }
     }
     validate_prepared_graph_with_midi_processors(arrangement, session, midi_count, midi_bytes)
 }
