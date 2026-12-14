@@ -904,6 +904,56 @@ mod tests {
                 .is_err()
         );
     }
+
+    #[test]
+    fn all_seven_newly_admitted_zero_latency_effects_declare_source_effect_factory_bytes() {
+        let registry = native_registry().unwrap();
+        let tuning = hex_lattice::TuningTable::default();
+        let context = hex_lattice::DevicePreparationContext {
+            sample_rate: 48_000,
+            tuning: &tuning,
+            resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
+        };
+        let admitted = [
+            eq_three::EQ_THREE_TYPE_ID,
+            channel_eq::CHANNEL_EQ_TYPE_ID,
+            transient_shaper::TYPE_ID,
+            phaser_flanger::PHASER_FLANGER_TYPE_ID,
+            redux::REDUX_TYPE_ID,
+            erosion::EROSION_TYPE_ID,
+            kiln::KILN_TYPE_ID,
+        ];
+        for id in admitted {
+            let def = registry.definition(id).expect("registered native effect");
+            let bound = def
+                .source_effect_factory_bytes()
+                .expect("zero-latency effect must declare source_effect_factory_bytes");
+            assert!(bound > 0 && bound <= 32 * 1024, "{id:?} bound={bound}");
+            let state = def.default_state().unwrap();
+            let factory = def
+                .prepare_runtime_factory(&state, &context)
+                .unwrap()
+                .expect("native runtime factory");
+            let actual = factory
+                .native_factory_arc_bytes()
+                .expect("inline native factory arc bytes");
+            assert!(
+                actual <= bound,
+                "{id:?} actual factory bytes {actual} exceeded bound {bound}"
+            );
+            let processor = def.prepare_processor(&state, &context).unwrap().unwrap();
+            assert_eq!(
+                processor.algorithmic_latency_frames(),
+                Some(0),
+                "{id:?} must be zero-latency for source effect stage"
+            );
+        }
+        // Non-zero-latency scalar effects remain excluded from zero-latency source stage.
+        for excluded in [declick::TYPE_ID, clipper::TYPE_ID] {
+            let def = registry.definition(excluded).unwrap();
+            assert_eq!(def.source_effect_factory_bytes(), None);
+        }
+    }
 }
 
 // Isolated harmonic-kernel proof pending canonical/host dependency integration.

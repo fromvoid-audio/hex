@@ -84,6 +84,9 @@ impl EqThreeDefinition {
 }
 
 impl NativeDeviceDefinition for EqThreeDefinition {
+    fn source_effect_factory_bytes(&self) -> Option<usize> {
+        Some(crate::source_effect_arc_bytes::<PreparedEqThree>())
+    }
     fn supports_parameter_automation(
         &self,
         state: &NativeDeviceState,

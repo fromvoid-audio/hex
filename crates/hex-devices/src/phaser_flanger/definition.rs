@@ -122,6 +122,9 @@ impl PhaserFlangerDefinition {
 }
 
 impl NativeDeviceDefinition for PhaserFlangerDefinition {
+    fn source_effect_factory_bytes(&self) -> Option<usize> {
+        Some(crate::source_effect_arc_bytes::<PreparedPhaserFlanger>())
+    }
     fn supports_parameter_automation(
         &self,
         state: &NativeDeviceState,

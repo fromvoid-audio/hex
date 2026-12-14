@@ -721,8 +721,18 @@ impl Processing {
         source: Option<hex_project::SourceId>,
         device: Option<hex_project::DeviceId>,
     ) -> Option<NativeTransientInput> {
-        let ProcessingPayload::Recording(input) = self.payload else {
-            return None;
+        let input = match self.payload {
+            ProcessingPayload::Recording(input) => input,
+            ProcessingPayload::LivePreview(batch) => {
+                if batch.len() != 1 {
+                    return None;
+                }
+                let operation = batch.get(0)?;
+                NativeTransientInput {
+                    identity: batch.identity,
+                    operation,
+                }
+            }
         };
         let hex_lattice::ProcessorChainOwner::Source(owner) = input.identity.owner() else {
             return None;

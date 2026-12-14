@@ -156,10 +156,18 @@ impl PreparedSessionInventory {
         &self,
         device: DeviceId,
     ) -> Option<&hex_lattice::PreparedParameterAutomation> {
+        self.instrument_automation_for_device_id(device.value())
+    }
+
+    /// Look up any receiving instrument automation program by raw device ID.
+    pub(crate) fn instrument_automation_for_device_id(
+        &self,
+        device_id: u64,
+    ) -> Option<&hex_lattice::PreparedParameterAutomation> {
         self.mutable_instruments
             .iter()
             .filter_map(|entry| entry.automation.as_ref())
-            .find(|program| program.device == device)
+            .find(|program| program.device.value() == device_id)
             .map(|program| &program.values)
     }
 

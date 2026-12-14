@@ -356,6 +356,9 @@ impl ErosionDefinition {
 }
 
 impl NativeDeviceDefinition for ErosionDefinition {
+    fn source_effect_factory_bytes(&self) -> Option<usize> {
+        Some(crate::source_effect_arc_bytes::<PreparedErosion>())
+    }
     fn supports_parameter_automation(
         &self,
         state: &NativeDeviceState,
