@@ -6,14 +6,19 @@
 
 use crate::{
     inline_owned::InlinePreparedProcessor,
-    scalar_effect::{PrepareScalars, ScalarEffectDefinition, float_parameter},
+    scalar_effect::{
+        PrepareScalars, ScalarEffectDefinition, float_parameter, parameter_index,
+        resolve_automated_slots, sample_automated_scalars, scalar_semantics,
+    },
 };
 use hex_dsp::{OnePoleSmoother, one_pole_coefficient};
 use hex_lattice::{
-    DeviceResources, NativeProcessorRuntime, OutputTail, PreparedNativeProcessor, StereoFrame,
+    DeviceResources, NativeInstrumentClock, NativeParameterAutomation, NativeProcessorRuntime,
+    OutputTail, PreparedNativeProcessor, StereoFrame,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceState, ParameterDescriptor, ParameterId,
+    ParameterSemantics,
 };
 use std::any::Any;
 
@@ -44,6 +49,8 @@ impl Follower {
 #[derive(Clone, Copy)]
 pub struct PreparedTransientShaper {
     rate: u32,
+    authored: [f32; 2],
+    admitted: [bool; 2],
     envelopes: [Follower; 3],
     attack: OnePoleSmoother,
     sustain: OnePoleSmoother,
@@ -57,7 +64,11 @@ impl PrepareScalars<2> for PreparedTransientShaper {
         float_parameter(2, "sustain", -100.0, 100.0, 0.0, "%"),
     ];
 
-    fn prepare([attack, sustain]: [f32; 2], rate: u32) -> Result<Self, DeviceContractError> {
+    fn prepare_with_automation(
+        [attack, sustain]: [f32; 2],
+        rate: u32,
+        admitted: [bool; 2],
+    ) -> Result<Self, DeviceContractError> {
         let smoothing = one_pole_coefficient(rate, 0.005)
             .map_err(|_| DeviceContractError::InvalidParameterValue)?;
         let smoother = |value| {
@@ -67,6 +78,8 @@ impl PrepareScalars<2> for PreparedTransientShaper {
         };
         Ok(Self {
             rate,
+            authored: [attack, sustain],
+            admitted,
             envelopes: [
                 Follower::new(rate, 0.0005, 0.022)?,
                 Follower::new(rate, 0.012, 0.022)?,
@@ -90,6 +103,18 @@ impl PreparedTransientShaper {
 }
 
 impl PreparedNativeProcessor for PreparedTransientShaper {
+    fn supports_parameter_automation(&self, id: ParameterId) -> bool {
+        parameter_index(Self::PARAMETERS, id).is_some_and(|index| self.admitted[index])
+    }
+    fn parameter_automation_descriptor(&self, id: ParameterId) -> Option<ParameterDescriptor> {
+        parameter_index(Self::PARAMETERS, id)
+            .filter(|&index| self.admitted[index])
+            .map(|index| Self::PARAMETERS[index])
+    }
+    fn parameter_modulation_semantics(&self, id: ParameterId) -> Option<ParameterSemantics> {
+        self.supports_parameter_automation(id)
+            .then_some(scalar_semantics(Self::SMOOTHING))
+    }
     fn runtime_version(&self) -> u32 {
         1
     }
@@ -153,9 +178,70 @@ impl TransientShaperRuntime {
         let sustain = (held - fast).max(0.0) / held.max(1e-9);
         (1.0 + 0.9 * (self.attack.advance() * attack + self.sustain.advance() * sustain)).max(0.1)
     }
+    fn apply_scalars(&mut self, [attack, sustain]: [f32; 2]) {
+        self.attack.set_target(f64::from(attack) / 100.0);
+        self.sustain.set_target(f64::from(sustain) / 100.0);
+    }
+
+    fn process_automated(
+        &mut self,
+        frames: &mut [StereoFrame],
+        values: &dyn NativeParameterAutomation,
+        bypassed: bool,
+    ) -> Result<(), DeviceContractError> {
+        let (slots, len) = resolve_automated_slots(
+            PreparedTransientShaper::PARAMETERS,
+            &self.config.admitted,
+            values,
+        )?;
+        let active_slots = &slots[..len];
+        for (offset, frame) in frames.iter_mut().enumerate() {
+            let effective = sample_automated_scalars(
+                PreparedTransientShaper::PARAMETERS,
+                self.config.authored,
+                active_slots,
+                values,
+                offset,
+            )?;
+            self.apply_scalars(effective);
+            let gain = self.gain(*frame);
+            if !bypassed {
+                for sample in frame {
+                    *sample = (f64::from(*sample) * gain)
+                        .clamp(f64::from(f32::MIN), f64::from(f32::MAX))
+                        as f32;
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl NativeProcessorRuntime for TransientShaperRuntime {
+    fn supports_parameter_automation(&self, id: ParameterId) -> bool {
+        self.config.supports_parameter_automation(id)
+    }
+
+    fn process_block_with_automation(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn NativeInstrumentClock>,
+        values: &dyn NativeParameterAutomation,
+        _resources: &dyn DeviceResources,
+    ) -> Result<(), DeviceContractError> {
+        self.process_automated(frames, values, false)
+    }
+
+    fn process_bypassed_block_with_automation(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn NativeInstrumentClock>,
+        values: &dyn NativeParameterAutomation,
+        _resources: &dyn DeviceResources,
+    ) -> Result<(), DeviceContractError> {
+        self.process_automated(frames, values, true)
+    }
+
     fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn DeviceResources) {
         for frame in frames {
             let gain = self.gain(*frame);
@@ -287,5 +373,67 @@ mod tests {
         assert!(less_tail[4_000][0] < input[4_000][0] * 0.7);
         assert_eq!(thrust[270][1], thrust[270][0] * 0.5);
         assert_eq!(more_tail[4_000][1], more_tail[4_000][0] * 0.5);
+    }
+
+    #[test]
+    fn automates_attack_and_sustain_over_audio_blocks() {
+        use hex_lattice::NativeDeviceDefinition;
+        use hex_lattice_contract::{NativeDeviceMetadata, ParameterAutomation, ParameterValue};
+        struct Fixed {
+            ids: [ParameterId; 2],
+            attack: f32,
+            sustain: f32,
+        }
+        impl NativeParameterAutomation for Fixed {
+            fn parameter_ids(&self) -> &[ParameterId] {
+                &self.ids
+            }
+            fn value_at(&self, parameter: ParameterId, _offset: usize) -> Option<ParameterValue> {
+                match parameter.value() {
+                    1 => Some(ParameterValue::Float(self.attack)),
+                    2 => Some(ParameterValue::Float(self.sustain)),
+                    _ => None,
+                }
+            }
+        }
+
+        let ids = [ParameterId::from_static(1), ParameterId::from_static(2)];
+        let state = DEFINITION.default_state().unwrap();
+        for id in ids {
+            assert_eq!(
+                DEFINITION.supports_parameter_automation(&state, id),
+                Ok(true)
+            );
+            assert_eq!(
+                DEFINITION
+                    .parameter_semantics_for_state(&state, id)
+                    .unwrap()
+                    .unwrap()
+                    .automation,
+                ParameterAutomation::DeviceArrangementEnvelope
+            );
+        }
+
+        let prepared = PreparedTransientShaper::prepare_owned(&state, 48_000, &ids).unwrap();
+        let mut input = [[0.0; 2]; 2048];
+        for frame in &mut input[512..1024] {
+            *frame = [0.5, 0.5];
+        }
+        let mut output = input;
+        prepared
+            .create_inline_runtime()
+            .process_block_with_automation(
+                &mut output,
+                None,
+                &Fixed {
+                    ids,
+                    attack: 100.0,
+                    sustain: 0.0,
+                },
+                &EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        assert!(output[526][0] > input[526][0] * 1.4);
+        assert!(output.iter().flatten().all(|s| s.is_finite()));
     }
 }

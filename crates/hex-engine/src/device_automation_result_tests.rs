@@ -696,3 +696,91 @@ fn host_bypass_automation_drives_effects_nested_chains_instruments_midi_processo
         assert!(prepared.has_host_bypass());
     }
 }
+
+#[test]
+fn scalar_effects_and_filter_all_parameters_are_supported_and_prepare() {
+    use hex_lattice_contract::DeviceAutomationTarget;
+
+    let sample_rate = 48_000;
+    let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "fx".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+
+    let cases: [(&dyn NativeDeviceMetadata, usize); 4] = [
+        (&hex_devices::declick::DEFINITION, 1),
+        (&hex_devices::clipper::DEFINITION, 2),
+        (&hex_devices::transient_shaper::DEFINITION, 2),
+        (&hex_devices::filter::DEFINITION, 22),
+    ];
+
+    for (definition, expected_count) in cases {
+        let state = definition.default_state().unwrap();
+        let descriptors = definition.descriptors();
+        assert_eq!(descriptors.len(), expected_count);
+        let Created::Device(device_id) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: state.clone(),
+            }))
+            .unwrap()
+        else {
+            panic!("device");
+        };
+        for descriptor in descriptors {
+            let target = DeviceAutomationTarget::Parameter(descriptor.id);
+            assert!(
+                crate::native_device_automation_target_supported(
+                    crate::NativeDeviceClass::Effect,
+                    &state,
+                    target,
+                ),
+                "expected {:?} parameter {} ({}) to be automatable",
+                state.type_id(),
+                descriptor.id.value(),
+                descriptor.label.as_str()
+            );
+            assert!(crate::project_device_automation_target_supported(
+                editor.project(),
+                device_id,
+                target,
+            ));
+            editor
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                        device: device_id,
+                        parameter: descriptor.id,
+                        points: vec![
+                            AutomationPoint {
+                                beat: BeatTime::ZERO,
+                                value: AutomationValue::new(0.0).unwrap(),
+                                outgoing: AutomationInterpolation::Linear,
+                            },
+                            AutomationPoint {
+                                beat: BeatTime::from_quarters(1).unwrap(),
+                                value: AutomationValue::new(1.0).unwrap(),
+                                outgoing: AutomationInterpolation::Linear,
+                            },
+                        ],
+                    },
+                ))
+                .unwrap();
+        }
+    }
+
+    // Whole-project validation, compilation, and rendering must succeed with every parameter automated.
+    crate::device_automation::validate_project(editor.project()).unwrap();
+    let media = std::collections::BTreeMap::new();
+    let graph = compile::project(editor.project(), &media).unwrap();
+    let mut renderer = Renderer::new(&graph);
+    renderer.play();
+    let mut output: Vec<[f32; 2]> = vec![[0.0; 2]; 256];
+    renderer.render(&mut output).unwrap();
+    assert!(output.iter().flatten().all(|sample| sample.is_finite()));
+}

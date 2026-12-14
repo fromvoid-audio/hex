@@ -7,7 +7,7 @@ impl FilterRuntime {
         clock: Option<&dyn NativeInstrumentClock>,
         len: usize,
     ) -> Option<f64> {
-        if !self.base.lfo_sync {
+        if !self.lfo_sync {
             return Some(self.phase_step);
         }
         let bpm = if let Some(clock) = clock {
@@ -21,7 +21,7 @@ impl FilterRuntime {
         } else {
             DEFAULT_BPM
         };
-        Some((bpm / 60.0) / self.base.lfo_sync_beats.max(1e-6) / f64::from(self.base.rate))
+        Some((bpm / 60.0) / self.lfo_sync_beats.max(1e-6) / f64::from(self.base.rate))
     }
 
     pub(in crate::filter::runtime) fn advance_lfo_phases_n(&mut self, step_l: f64, count: usize) {
@@ -29,7 +29,7 @@ impl FilterRuntime {
             return;
         }
         if step_l == 0.0 {
-            if !self.base.lfo_spin_mode {
+            if !self.lfo_spin_mode {
                 self.phase_r = if self.phase_offset == 0.0 {
                     self.phase_l
                 } else {
@@ -45,7 +45,7 @@ impl FilterRuntime {
         if count <= 1024 && step_l > 0.0 && step_l < 1.0 && self.phase_l >= 0.0 {
             let span_l = (count as f64) * step_l;
             if self.phase_l + span_l < 0.999 {
-                if !self.base.lfo_spin_mode {
+                if !self.lfo_spin_mode {
                     let off = self.phase_offset;
                     let r_no_wrap = off == 0.0
                         || (off >= 0.0
@@ -82,7 +82,7 @@ impl FilterRuntime {
                 }
             }
         }
-        if !self.base.lfo_spin_mode && self.phase_offset == 0.0 && step_l < 1.0 {
+        if !self.lfo_spin_mode && self.phase_offset == 0.0 && step_l < 1.0 {
             let mut p = self.phase_l;
             for _ in 0..count {
                 let next = p + step_l;

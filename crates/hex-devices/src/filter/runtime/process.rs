@@ -7,7 +7,7 @@ impl FilterRuntime {
     pub(super) fn detector_peak(&self, input: [f32; 2]) -> f64 {
         let l = f64::from(input[0]);
         let r = f64::from(input[1]);
-        let raw = match self.base.env_key_routing {
+        let raw = match self.env_key_routing {
             0 => l.abs().max(r.abs()),  // stereo linked
             1 => l.abs(),               // left
             2 => r.abs(),               // right
@@ -24,7 +24,7 @@ impl FilterRuntime {
         clock: Option<&dyn NativeInstrumentClock>,
         offset: usize,
     ) -> f64 {
-        if !self.base.lfo_sync {
+        if !self.lfo_sync {
             return self.phase_step;
         }
         let bpm = clock
@@ -33,7 +33,7 @@ impl FilterRuntime {
             .filter(|b| b.is_finite() && *b >= 20.0 && *b <= 999.0)
             .unwrap_or(DEFAULT_BPM);
         let beats_per_sec = bpm / 60.0;
-        let hz = beats_per_sec / self.base.lfo_sync_beats.max(1e-6);
+        let hz = beats_per_sec / self.lfo_sync_beats.max(1e-6);
         hz / f64::from(self.base.rate)
     }
 
@@ -45,7 +45,7 @@ impl FilterRuntime {
         }
         self.phase_l = wrap_unit_nonneg(next_l);
 
-        if self.base.lfo_spin_mode {
+        if self.lfo_spin_mode {
             let step_r = step_l * (1.0 + self.lfo_spin_ratio);
             let next_r = self.phase_r + step_r;
             if next_r >= 1.0 {
@@ -74,7 +74,7 @@ impl FilterRuntime {
         {
             return false;
         }
-        let step_l = if !self.base.lfo_sync {
+        let step_l = if !self.lfo_sync {
             self.phase_step
         } else if let Some(clock) = clock {
             let Some(u) = clock.constant_tempo_micro_bpm(0, frames.len()) else {
@@ -86,9 +86,9 @@ impl FilterRuntime {
             } else {
                 DEFAULT_BPM
             };
-            (bpm / 60.0) / self.base.lfo_sync_beats.max(1e-6) / f64::from(self.base.rate)
+            (bpm / 60.0) / self.lfo_sync_beats.max(1e-6) / f64::from(self.base.rate)
         } else {
-            (DEFAULT_BPM / 60.0) / self.base.lfo_sync_beats.max(1e-6) / f64::from(self.base.rate)
+            (DEFAULT_BPM / 60.0) / self.lfo_sync_beats.max(1e-6) / f64::from(self.base.rate)
         };
         self.advance_lfo_phases_n(step_l, frames.len());
         true
@@ -98,12 +98,12 @@ impl FilterRuntime {
     fn eval_stereo_mod_oct(&mut self, envelope: f64) -> [f64; 2] {
         let (lfo0, lfo1) = if self.lfo_depth == 0.0 {
             (0.0, 0.0)
-        } else if self.base.is_sample_and_hold {
+        } else if self.is_sample_and_hold {
             (
                 self.sh_value[0] * self.lfo_depth,
                 self.sh_value[1] * self.lfo_depth,
             )
-        } else if let Some(osc) = self.base.oscillator {
+        } else if let Some(osc) = self.oscillator {
             let w0 = osc.lfo(self.phase_l);
             let l0 = (2.0 * w0 - 1.0) * self.lfo_depth;
             let l1 = if self.phase_r == self.phase_l {
@@ -191,8 +191,8 @@ impl FilterRuntime {
         let mod_oct = self.eval_stereo_mod_oct(envelope);
         let dry0 = f64::from(input[0]);
         let dry1 = f64::from(input[1]);
-        let driven0 = apply_circuit_drive(dry0, self.base.circuit, self.drive_lin);
-        let driven1 = apply_circuit_drive(dry1, self.base.circuit, self.drive_lin);
+        let driven0 = apply_circuit_drive(dry0, self.circuit, self.drive_lin);
+        let driven1 = apply_circuit_drive(dry1, self.circuit, self.drive_lin);
 
         let modulated_cutoff = |m: f64| -> f64 {
             let scaled = if m == 0.0 {
@@ -449,7 +449,7 @@ impl FilterRuntime {
         cache: &StaticModeCache,
         bypassed: bool,
     ) {
-        match (ModeKind::from_mode(self.base.mode), bypassed) {
+        match (ModeKind::from_mode(self.mode), bypassed) {
             (ModeKind::Svf, false) => {
                 self.process_frame_with_cache::<0, false>(frame, clock, offset, cache)
             }
@@ -545,7 +545,7 @@ impl FilterRuntime {
                 return;
             }
         }
-        match (ModeKind::from_mode(self.base.mode), bypassed) {
+        match (ModeKind::from_mode(self.mode), bypassed) {
             (ModeKind::Svf, false) => {
                 for (offset, frame) in frames.iter_mut().enumerate() {
                     self.process_frame_with_cache::<0, false>(frame, clock, offset, &cache);
@@ -619,11 +619,8 @@ impl FilterRuntime {
             return;
         }
         let sample_rate = f64::from(self.base.rate);
-        let cache = StaticModeCache::from_settings(
-            self.controls.effective_ref(),
-            sample_rate,
-            self.base.mode,
-        );
+        let cache =
+            StaticModeCache::from_settings(self.controls.effective_ref(), sample_rate, self.mode);
         for (offset, frame) in frames.iter_mut().enumerate() {
             self.dispatch_frame(frame, None, offset, &cache, bypassed);
         }

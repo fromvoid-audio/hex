@@ -27,12 +27,12 @@ impl FilterRuntime {
         scratch: &mut FilterBlockScratch,
     ) {
         let env_coeffs = EnvelopeCoeffs {
-            key_routing: self.base.env_key_routing,
+            key_routing: self.env_key_routing,
             hold_frames: self.env_hold_frames,
             attack_coeff: self.env_attack_coeff,
             release_coeff: self.env_release_coeff,
         };
-        let circuit = self.base.circuit;
+        let circuit = self.circuit;
         let drive_lin = self.drive_lin;
         let st0 = self.lane[0].states();
         let st1 = self.lane[1].states();
@@ -133,12 +133,12 @@ impl FilterRuntime {
         coeffs: UnmodulatedNotchLpCoeffs,
     ) {
         let env_coeffs = EnvelopeCoeffs {
-            key_routing: self.base.env_key_routing,
+            key_routing: self.env_key_routing,
             hold_frames: self.env_hold_frames,
             attack_coeff: self.env_attack_coeff,
             release_coeff: self.env_release_coeff,
         };
-        let circuit = self.base.circuit;
+        let circuit = self.circuit;
         let drive_lin = self.drive_lin;
         let st0 = self.lane[0].states();
         let st1 = self.lane[1].states();
@@ -266,12 +266,12 @@ impl FilterRuntime {
         dry_mix: f64,
     ) {
         let env_coeffs = EnvelopeCoeffs {
-            key_routing: self.base.env_key_routing,
+            key_routing: self.env_key_routing,
             hold_frames: self.env_hold_frames,
             attack_coeff: self.env_attack_coeff,
             release_coeff: self.env_release_coeff,
         };
-        let circuit = self.base.circuit;
+        let circuit = self.circuit;
         let drive_lin = self.drive_lin;
         let fb_pol = cache.comb_polarity * cache.comb_feedback;
         let d = cache.comb_static_delay as usize;
@@ -346,12 +346,12 @@ impl FilterRuntime {
         dry_mix: f64,
     ) {
         let env_coeffs = EnvelopeCoeffs {
-            key_routing: self.base.env_key_routing,
+            key_routing: self.env_key_routing,
             hold_frames: self.env_hold_frames,
             attack_coeff: self.env_attack_coeff,
             release_coeff: self.env_release_coeff,
         };
-        let circuit = self.base.circuit;
+        let circuit = self.circuit;
         let drive_lin = self.drive_lin;
         let b0 = [
             self.vowel_banks[0][0].state(),
@@ -476,10 +476,10 @@ impl FilterRuntime {
 
         let mix_norm = self.frame.wet();
         let dry_mix = 1.0 - mix_norm;
-        let identity_drive = self.base.circuit == 0 && (self.drive_lin - 1.0).abs() < 1e-6;
+        let identity_drive = self.circuit == 0 && (self.drive_lin - 1.0).abs() < 1e-6;
 
         let mix = WetDryMix { mix_norm, dry_mix };
-        match ModeKind::from_mode(self.base.mode) {
+        match ModeKind::from_mode(self.mode) {
             ModeKind::Svf => {
                 let full_wet = self.frame.with_full_wet();
                 let svf_a = full_wet.norm();
@@ -567,12 +567,12 @@ impl FilterRuntime {
             ModeKind::Resample => {
                 let step = cache.resample_static_step;
                 let env_coeffs = EnvelopeCoeffs {
-                    key_routing: self.base.env_key_routing,
+                    key_routing: self.env_key_routing,
                     hold_frames: self.env_hold_frames,
                     attack_coeff: self.env_attack_coeff,
                     release_coeff: self.env_release_coeff,
                 };
-                let circuit = self.base.circuit;
+                let circuit = self.circuit;
                 let drive_lin = self.drive_lin;
                 let mut env_level = self.env_level;
                 let mut env_hold_remaining = self.env_hold_remaining;
@@ -621,7 +621,7 @@ impl FilterRuntime {
             }
             ModeKind::Bypass => {
                 let env_coeffs = EnvelopeCoeffs {
-                    key_routing: self.base.env_key_routing,
+                    key_routing: self.env_key_routing,
                     hold_frames: self.env_hold_frames,
                     attack_coeff: self.env_attack_coeff,
                     release_coeff: self.env_release_coeff,
