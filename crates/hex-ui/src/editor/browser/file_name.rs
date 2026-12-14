@@ -59,7 +59,7 @@ impl EditorView {
         self.browser
             .search
             .update(cx, |input, cx| input.set_text("", cx));
-        self.browser.samples.clear_active_tags();
+        self.browser.samples.clear_active_filters();
         self.apply_browser_source(BrowserSection::Place(root), cx);
         if self.browser.directory != directory {
             self.request_browser_scan(directory.to_owned(), cx);

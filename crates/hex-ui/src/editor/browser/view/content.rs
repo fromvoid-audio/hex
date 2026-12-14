@@ -274,7 +274,7 @@ impl EditorView {
                 );
                 if row_count == 0 {
                     let query_non_empty = !self.browser.search.read(cx).text().is_empty()
-                        || self.browser.samples.has_active_tags();
+                        || self.browser.samples.has_active_filters();
                     let empty_text = if missing > 0 && available == 0 {
                         format!(
                             "no available items · {missing} missing from library · relocate folder"

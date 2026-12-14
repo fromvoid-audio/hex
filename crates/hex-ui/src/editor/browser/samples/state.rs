@@ -1,7 +1,7 @@
 //! In-memory sample browsing and catalog publication state.
 use hex_library::{
     DirectoryListing, EntryKind, LibraryEntry,
-    catalog::{CatalogQuery, CatalogSort, SampleCatalog},
+    catalog::{AudioCodec, CatalogQuery, CatalogSort, SampleCatalog},
 };
 use std::{
     cell::{OnceCell, RefCell},
@@ -38,12 +38,58 @@ impl ResultsMode {
     }
 }
 
+/// Predefined audio duration ranges for browser metadata filtering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::editor::browser) enum DurationFilter {
+    Under1s,
+    OneTo5s,
+    FiveTo30s,
+    Over30s,
+}
+
+impl DurationFilter {
+    pub(in crate::editor::browser) const ALL: [Self; 4] =
+        [Self::Under1s, Self::OneTo5s, Self::FiveTo30s, Self::Over30s];
+
+    pub(in crate::editor::browser) const fn label(self) -> &'static str {
+        match self {
+            Self::Under1s => "< 1s",
+            Self::OneTo5s => "1-5s",
+            Self::FiveTo30s => "5-30s",
+            Self::Over30s => "> 30s",
+        }
+    }
+
+    pub(in crate::editor::browser) const fn selector_id(self) -> &'static str {
+        match self {
+            Self::Under1s => "under1s",
+            Self::OneTo5s => "1to5s",
+            Self::FiveTo30s => "5to30s",
+            Self::Over30s => "over30s",
+        }
+    }
+
+    /// Inclusive `(min_ms, max_ms)` bounds forwarded to `CatalogQuery`.
+    pub(in crate::editor::browser) const fn bounds_ms(self) -> (Option<u64>, Option<u64>) {
+        match self {
+            Self::Under1s => (None, Some(999)),
+            Self::OneTo5s => (Some(1_000), Some(5_000)),
+            Self::FiveTo30s => (Some(5_001), Some(30_000)),
+            Self::Over30s => (Some(30_001), None),
+        }
+    }
+}
+
 struct VisibleCache {
     query: String,
     source: Option<PathBuf>,
     directory: Option<PathBuf>,
     tag: Option<String>,
     collection: Option<String>,
+    codec: Option<AudioCodec>,
+    sample_rate: Option<u32>,
+    channels: Option<u16>,
+    duration: Option<DurationFilter>,
     sort: CatalogSort,
     entries: Arc<Vec<LibraryEntry>>,
 }
@@ -92,6 +138,10 @@ pub(in crate::editor::browser) struct SampleBrowser {
     /// Indices 0..6 are the built-in groups; index 6 is the dynamic `custom` group.
     active_tag_groups: [BTreeSet<String>; TAG_GROUP_COUNT],
     pub(in crate::editor::browser) collection_filter: Option<String>,
+    pub(in crate::editor::browser) codec_filter: Option<AudioCodec>,
+    pub(in crate::editor::browser) sample_rate_filter: Option<u32>,
+    pub(in crate::editor::browser) channels_filter: Option<u16>,
+    pub(in crate::editor::browser) duration_filter: Option<DurationFilter>,
     pub(in crate::editor::browser) sort: CatalogSort,
     /// Current catalog membership and availability, populated on demand.
     collection_counts: RefCell<BTreeMap<String, (usize, usize)>>,
@@ -135,7 +185,7 @@ impl RescanBackoff {
 
 impl SampleBrowser {
     pub(in crate::editor::browser) fn results_mode(&self, query: &str) -> ResultsMode {
-        if query.is_empty() && !self.has_active_tags() {
+        if query.is_empty() && !self.has_active_filters() {
             ResultsMode::Hierarchy
         } else {
             ResultsMode::Indexed
@@ -146,12 +196,93 @@ impl SampleBrowser {
         self.tag_filter.is_some() || self.active_tag_groups.iter().any(|g| !g.is_empty())
     }
 
+    pub(in crate::editor::browser) fn has_active_metadata_filters(&self) -> bool {
+        self.codec_filter.is_some()
+            || self.sample_rate_filter.is_some()
+            || self.channels_filter.is_some()
+            || self.duration_filter.is_some()
+    }
+
+    pub(in crate::editor::browser) fn active_metadata_and_sort_count(&self) -> usize {
+        usize::from(self.codec_filter.is_some())
+            + usize::from(self.sample_rate_filter.is_some())
+            + usize::from(self.channels_filter.is_some())
+            + usize::from(self.duration_filter.is_some())
+            + usize::from(self.sort != CatalogSort::NameAsc)
+    }
+
+    pub(in crate::editor::browser) fn has_active_filters(&self) -> bool {
+        self.has_active_tags()
+            || self.has_active_metadata_filters()
+            || self.sort != CatalogSort::NameAsc
+    }
+
     pub(in crate::editor::browser) fn active_tag_count(&self) -> usize {
         self.active_tag_groups
             .iter()
             .map(BTreeSet::len)
             .sum::<usize>()
             + usize::from(self.tag_filter.is_some())
+    }
+
+    pub(in crate::editor::browser) fn active_filter_count(&self) -> usize {
+        self.active_tag_count() + self.active_metadata_and_sort_count()
+    }
+
+    pub(in crate::editor::browser) fn toggle_codec_filter(&mut self, codec: AudioCodec) {
+        self.codec_filter = if self.codec_filter == Some(codec) {
+            None
+        } else {
+            Some(codec)
+        };
+        self.invalidate_visible();
+    }
+
+    pub(in crate::editor::browser) fn toggle_sample_rate_filter(&mut self, rate: u32) {
+        self.sample_rate_filter = if self.sample_rate_filter == Some(rate) {
+            None
+        } else {
+            Some(rate)
+        };
+        self.invalidate_visible();
+    }
+
+    pub(in crate::editor::browser) fn toggle_channels_filter(&mut self, channels: u16) {
+        self.channels_filter = if self.channels_filter == Some(channels) {
+            None
+        } else {
+            Some(channels)
+        };
+        self.invalidate_visible();
+    }
+
+    pub(in crate::editor::browser) fn toggle_duration_filter(&mut self, duration: DurationFilter) {
+        self.duration_filter = if self.duration_filter == Some(duration) {
+            None
+        } else {
+            Some(duration)
+        };
+        self.invalidate_visible();
+    }
+
+    pub(in crate::editor::browser) fn set_sort(&mut self, sort: CatalogSort) {
+        if self.sort != sort {
+            self.sort = sort;
+            self.invalidate_visible();
+        }
+    }
+
+    pub(in crate::editor::browser) fn clear_active_filters(&mut self) {
+        self.tag_filter = None;
+        for group in &mut self.active_tag_groups {
+            group.clear();
+        }
+        self.codec_filter = None;
+        self.sample_rate_filter = None;
+        self.channels_filter = None;
+        self.duration_filter = None;
+        self.sort = CatalogSort::NameAsc;
+        self.invalidate_visible();
     }
 
     pub(in crate::editor::browser) fn group_tag_count(&self, group: usize) -> usize {
@@ -173,6 +304,7 @@ impl SampleBrowser {
         }
     }
 
+    #[cfg_attr(not(all(test, feature = "ui-test-support")), allow(dead_code))]
     pub(in crate::editor::browser) fn clear_active_tags(&mut self) {
         self.tag_filter = None;
         for group in &mut self.active_tag_groups {
@@ -236,18 +368,29 @@ impl SampleBrowser {
             && previous.directory.is_none()
             && previous.tag == self.tag_filter
             && previous.collection.as_deref() == Some(collection)
+            && previous.codec == self.codec_filter
+            && previous.sample_rate == self.sample_rate_filter
+            && previous.channels == self.channels_filter
+            && previous.duration == self.duration_filter
             && previous.sort == self.sort
         {
             return previous.entries.clone();
         }
+        let (min_duration_ms, max_duration_ms) = self
+            .duration_filter
+            .map_or((None, None), DurationFilter::bounds_ms);
         let entries = Arc::new(self.catalog.query(&CatalogQuery {
             text: query,
             source: None,
             tag: self.tag_filter.as_deref(),
             tag_groups: &self.tag_groups_for_query(),
             collection: Some(collection),
+            codec: self.codec_filter,
+            sample_rate: self.sample_rate_filter,
+            channels: self.channels_filter,
+            min_duration_ms,
+            max_duration_ms,
             sort: self.sort,
-            ..CatalogQuery::default()
         }));
         *cache = Some(VisibleCache {
             query: query.to_owned(),
@@ -255,6 +398,10 @@ impl SampleBrowser {
             directory: None,
             tag: self.tag_filter.clone(),
             collection: Some(collection.to_owned()),
+            codec: self.codec_filter,
+            sample_rate: self.sample_rate_filter,
+            channels: self.channels_filter,
+            duration: self.duration_filter,
             sort: self.sort,
             entries: entries.clone(),
         });
@@ -298,30 +445,40 @@ impl SampleBrowser {
             && previous.directory.as_deref() == directory
             && previous.tag == self.tag_filter
             && previous.collection == self.collection_filter
+            && previous.codec == self.codec_filter
+            && previous.sample_rate == self.sample_rate_filter
+            && previous.channels == self.channels_filter
+            && previous.duration == self.duration_filter
             && previous.sort == self.sort
         {
             return previous.entries.clone();
         }
-        let has_metadata_filters = self.has_active_tags()
-            || self.collection_filter.is_some()
-            || self.sort != CatalogSort::NameAsc;
+        let has_metadata_filters = self.has_active_filters() || self.collection_filter.is_some();
         let entries = Arc::new(if listing.is_some() && !has_metadata_filters {
             self.catalog.search_with_listing_in(query, source, listing)
         } else {
             let tag_groups = self.tag_groups_for_query();
+            let (min_duration_ms, max_duration_ms) = self
+                .duration_filter
+                .map_or((None, None), DurationFilter::bounds_ms);
             let mut matches = self.catalog.query(&CatalogQuery {
                 text: query,
                 source,
                 tag: self.tag_filter.as_deref(),
                 tag_groups: &tag_groups,
                 collection: self.collection_filter.as_deref(),
+                codec: self.codec_filter,
+                sample_rate: self.sample_rate_filter,
+                channels: self.channels_filter,
+                min_duration_ms,
+                max_duration_ms,
                 sort: self.sort,
-                ..CatalogQuery::default()
             });
-            // When browsing a folder or All with active tags, also include
-            // tagged non-audio entries (folders, presets, packages, projects)
-            // from the current bounded folder listing.
+            // When browsing a folder or All with active tags (and no audio-only
+            // metadata filters), also include tagged non-audio entries (folders,
+            // presets, packages, projects) from the current bounded folder listing.
             if self.collection_filter.is_none()
+                && !self.has_active_metadata_filters()
                 && let Some(listing) = listing
             {
                 let mut seen: HashSet<&std::path::Path> =
@@ -357,6 +514,10 @@ impl SampleBrowser {
             directory: directory.map(PathBuf::from),
             tag: self.tag_filter.clone(),
             collection: self.collection_filter.clone(),
+            codec: self.codec_filter,
+            sample_rate: self.sample_rate_filter,
+            channels: self.channels_filter,
+            duration: self.duration_filter,
             sort: self.sort,
             entries: entries.clone(),
         });

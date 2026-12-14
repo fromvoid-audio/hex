@@ -92,7 +92,7 @@ impl EditorView {
         // When browsing an unindexed place (such as Home) or before the first
         // catalog scan completes with no active filter, still honor expanded rows.
         if query.is_empty()
-            && !self.browser.samples.has_active_tags()
+            && !self.browser.samples.has_active_filters()
             && self.browser.samples.collection_filter.is_none()
         {
             return self.browser_visible_entries(cx);
