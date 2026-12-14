@@ -3,10 +3,12 @@
 use crate::service::absolute_document_path;
 use crate::service::missing_media::verify_relink_fingerprint;
 use hex_engine::Audio;
+use hex_export::{ExportControl, measure_integrated_lufs};
 use hex_media::{Limits, ResampleLimits, ResampleVersion};
 use hex_project::{
-    Asset, AssetId, Command, IDENTITY_CONVERSION, Project, ReferenceTrackAssetImport,
-    SINC_CONVERSION_V2, TrackCommand, converted_frame_count,
+    Asset, AssetId, Command, IDENTITY_CONVERSION, Project, REFERENCE_GAIN_MAX_MILLIDB,
+    REFERENCE_GAIN_MIN_MILLIDB, ReferenceTrackAssetImport, SINC_CONVERSION_V2, TrackCommand,
+    converted_frame_count,
 };
 use std::{
     path::{Path, PathBuf},
@@ -25,15 +27,17 @@ pub const MAX_REFERENCE_FRAMES: usize = 32_000_000;
 pub const REFERENCE_PEAK_BINS: usize = 2048;
 
 const CANCEL_CHECK_STRIDE: usize = 32_768;
+const LUFS_FLOOR_GATE: f32 = -70.0;
 
-/// Decoded output-rate stereo audio and downsampled peak overview for the UI
-/// reference player.
+/// Decoded output-rate stereo audio, downsampled peak overview, and BS.1770-4
+/// integrated loudness for the UI reference player.
 #[derive(Clone, Debug)]
 pub struct LoadedReferenceAudio {
     pub audio: Arc<Audio>,
     pub peaks: Arc<[f32]>,
     pub total_frames: u64,
     pub sample_rate: u32,
+    pub integrated_lufs: Option<f32>,
 }
 
 /// Resolve a project reference asset path against the saved project's parent folder.
@@ -95,12 +99,80 @@ pub fn load_reference_audio(
     let total_frames = u64::try_from(audio.frames().len())
         .map_err(|_| "reference track frame count overflow".to_owned())?;
     let peaks = compute_peaks(audio.frames(), REFERENCE_PEAK_BINS, cancel)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("reference track load cancelled".into());
+    }
+    let integrated_lufs =
+        measure_integrated_lufs(audio.frames(), output_rate, &ExportControl::default())
+            .ok()
+            .flatten()
+            .filter(|value| value.is_finite())
+            .map(|value| value as f32);
+    if cancel.load(Ordering::Relaxed) {
+        return Err("reference track load cancelled".into());
+    }
     Ok(LoadedReferenceAudio {
         audio: Arc::new(audio),
         peaks: Arc::from(peaks),
         total_frames,
         sample_rate: output_rate,
+        integrated_lufs,
     })
+}
+
+/// Measure ITU-R BS.1770-4 integrated loudness of a clamped `[start_frame, end_frame)`
+/// section of `audio` (with `end_frame == 0` meaning the end of the track).
+/// Returns `None` for empty, silent, below-gate, or non-finite sections.
+pub fn measure_reference_range_lufs(
+    audio: &Audio,
+    start_frame: u64,
+    end_frame: u64,
+) -> Option<f32> {
+    let frames = audio.frames();
+    let len = frames.len();
+    if len == 0 {
+        return None;
+    }
+    let start = usize::try_from(start_frame).unwrap_or(len).min(len);
+    let end = if end_frame == 0 {
+        len
+    } else {
+        usize::try_from(end_frame).unwrap_or(len).min(len)
+    };
+    if end <= start {
+        return None;
+    }
+    measure_integrated_lufs(
+        &frames[start..end],
+        audio.sample_rate(),
+        &ExportControl::default(),
+    )
+    .ok()
+    .flatten()
+    .filter(|value| value.is_finite())
+    .map(|value| value as f32)
+}
+
+/// Compute the reference monitor trim gain in millidecibels required to match
+/// a reference section measured at `ref_lufs` (at unity gain) to a project mix
+/// measured at `mix_lufs`, clamped to the canonical `ReferenceTrack` gain bounds.
+pub fn compute_lufs_match_gain_millidb(mix_lufs: f32, ref_lufs: f32) -> Option<i32> {
+    if !mix_lufs.is_finite()
+        || !ref_lufs.is_finite()
+        || mix_lufs <= LUFS_FLOOR_GATE
+        || ref_lufs <= LUFS_FLOOR_GATE
+    {
+        return None;
+    }
+    let delta_millidb = (f64::from(mix_lufs) - f64::from(ref_lufs)) * 1_000.0;
+    if !delta_millidb.is_finite() {
+        return None;
+    }
+    let clamped = delta_millidb.round().clamp(
+        f64::from(REFERENCE_GAIN_MIN_MILLIDB),
+        f64::from(REFERENCE_GAIN_MAX_MILLIDB),
+    );
+    Some(clamped as i32)
 }
 
 fn compute_peaks(
