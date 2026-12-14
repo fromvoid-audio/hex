@@ -672,17 +672,36 @@ press **`a`** (or click the toolbar **`a`** button) to toggle **arrangement auto
 - drag a device automation selection handle to scale, ramp or stretch the curve. the faint line shows the original shape over the starting selection until you release or cancel.
 - right-click a lane for **clear automation** (returns to base value) or **hide lane** (keeps the curve active while hiding its lane). parameters with authored curves display a red indicator on the device control and graph handle.
 
-## automation override, lock, and recording
+## console automation modes
 
-- manually editing an automated parameter overrides its curve without deleting points. right-click the control/lane and choose **re-enable automation**, or click the transport's global re-enable control to restore all overridden lanes.
+each track, return bus, and **main** has its own automation mode pill (`off`, `read`, `touch`, `latch`, or `write`) in arrangement headers and console strips. click a mode pill to switch modes; the transport also provides a global **`read all`** button whenever any channel is writing or latched so you can return every channel to `read` in one click.
+
+| mode | playback & writing behavior |
+| --- | --- |
+| **`off`** | bypasses authored automation playback and displays static base parameter values. |
+| **`read`** | plays back authored automation envelopes without writing live gestures. |
+| **`touch`** | writes while a control is held or adjusted, then smoothly rejoins the authored curve on release. |
+| **`latch`** | punches in on first touch and holds the latest value across the timeline until transport stop, seek, or mode switch, highlighting latched controls. supports concurrent multi-parameter latching across up to 32 active channels. |
+| **`write`** | punches in immediately when playback starts, overwriting existing automation across the pass. on stop, hex applies **write automation auto-drop** (default: **switch to latch**) so the next play pass does not overwrite by accident. |
+
+- **playback preferences**: under **settings → playback**, configure **write automation auto-drop** (**switch to latch**, **switch to touch**, or **stay in write**) and **automation requires transport record** (**off** by default so channels in `touch`/`latch`/`write` record during normal playback; turn **on** to require transport record to be active).
+- **graceful flush and atomic undo**: stopping, pausing, seeking, or switching modes flushes every active and latched automation lane before transport halts and commits the pass as a single undo step.
+- **discrete and mixer live capture**: live passes capture track **mute** and device **on/off** (host bypass) toggles alongside continuous track/return/main volume, pan, sends, host input/output trims, and device parameters.
+- **retrospective capture**: press **`command+option+a`** (**capture automation**) to write recent live parameter moves after the fact even when no writing mode was armed.
+
+## automatable parameter coverage
+
+- **native effects**: all built-in audio effects across tracks, returns, main, and bound zero-latency source chains support parameter automation—including `declick`, `clipper`, `transient shaper`, and `filter` discrete choice controls—alongside host **input gain**, **output gain**, and **on/off** (bypass).
+- **native instruments**: `fm4`, `vector` (`operator`), `sampler` (once a sample is loaded), `subtractive`, `wavetable`, `multisample`, and `drum rack` gain support parameter automation and host bypass.
+- **native midi processors**: all 9 built-in midi processors (`pitch`, `chord`, `velocity`, `scale`, `random`, `cc control`, `note length`, `arpeggiator`, and `midi rack` branch bypasses) support parameter automation and host bypass both in track slots and in pre-instrument source-prefix chains.
+- **source-owned chains**: bound native sources expose their pre-instrument midi prefix processors, instrument, and zero-latency post-instrument effects in the receiving track's **automatable parameters…** menu, **show used / all automation lanes**, and right-click device menus (keeping source controls visible with red automation indicators when automated).
+- **structural non-realtime settings**: controls that alter dsp latency or graph structure—such as latency-changing lookahead, hardware audio/midi port routing, dynamic chain topology, and cyclic `fm4` self-modulation edges—remain intentionally non-automatable.
+
+## automation override and lock
+
+- manually editing an automated parameter overrides its curve without deleting points. right-click the control/lane and choose **re-enable automation**, use the inline re-enable button on an overridden lane, or click the transport's global re-enable control to restore all overridden lanes. a device's automation indicator shows when its automation is overridden, and a device-level re-enable control restores its overridden automation.
 - **lock automation**: toggles whether automation envelopes move along with clip and time-range edits.
-- **live automation recording**: supports touch-style gesture recording (optionally linked to transport record via preferences) and retrospective **capture automation** (`command+option+a`).
-
-> [early / underdeveloped] **automation modes**: classic console **latch** and **write** automation modes are not yet implemented; live automation authoring currently uses touch-style gestures and retrospective capture. host **input gain** and **output gain** lanes are available on native effects across tracks, returns, and main; a few complex internal controls and source-prefix parameters remain non-automatable.
-
-- use the inline re-enable button on an overridden lane to restore that lane in one click. a device's automation indicator shows when its automation is overridden, and a device-level re-enable control restores its overridden automation.
-
-- while recording automation, delivered track-volume and native-device parameter changes appear in the arrangement lanes.
+- while recording automation, delivered mixer and native-device parameter changes appear live in the arrangement lanes.
 
 # bouncing, mixing and routing
 
@@ -1135,7 +1154,7 @@ hex is active alpha software on macos apple silicon. the table below summarizes 
 | **comping & take lanes** | partial | [record separate passes](#recording-and-comping-takes) and promote whole clips or selected phrases. finish each recording before a loop wraps. |
 | **groove pool / swing** | not implemented | no global groove extraction or swing quantization engine yet. |
 | **midi learn & control surface scripts** | not implemented | hardware midi input/recording and mpe work, but there is no daw-wide midi cc learn table or hardware controller scripting framework. |
-| **automation latch / write modes** | not implemented | touch-style gesture recording and retrospective capture work; latch and write modes are not implemented. |
+| **automation latch / write modes** | implemented | per-track, return, and main `off` / `read` / `touch` / `latch` / `write` modes, write auto-drop, global `read all`, concurrent multi-parameter latching, graceful flush-on-stop, and full native effect, instrument, midi processor, and source-chain automation coverage. see [console automation modes](#console-automation-modes). |
 | **video track** | not implemented | no video import or synchronized video playback. |
 | **factory preset library** | not implemented | user presets and save-as-default work on every native device, but no factory preset library is bundled yet. |
 | **export formats** | partial | wav (`16/24/32f`) and flac (`16/24`) supported; no mp3, aac, ogg, aiff, or `.mid` export. |
