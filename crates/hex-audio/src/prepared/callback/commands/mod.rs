@@ -47,9 +47,9 @@ impl Callback {
         } else if self.transport.status().pending_stop_marker.load(Acquire) != 0 {
             self.revoke_output_transport_for_stop();
         }
-        self.capture
-            .sample_preview_mut()
-            .begin_block(self.transport.status().closing.load(Acquire));
+        let closing = self.transport.status().closing.load(Acquire);
+        self.capture.sample_preview_mut().begin_block(closing);
+        self.capture.reference_player_mut().begin_block(closing);
         if self.transport.status().closing.load(Acquire) {
             self.invalidate_midi_recording(crate::midi_recording::AbortReason::Cancelled);
             self.invalidate_gain_recording(crate::gain_recording::AbortReason::Cancelled);
@@ -177,6 +177,7 @@ impl Callback {
                 && self.custody.held_retirement().is_none()
                 && native_endpoints_drained
                 && self.capture.sample_preview().is_empty()
+                && self.capture.reference_player().is_empty()
             {
                 self.transport
                     .status()

@@ -1,0 +1,151 @@
+use super::*;
+use hex_engine::{Audio, Frame};
+use std::sync::Arc;
+
+fn constant_audio(rate: u32, sample: Frame, frames: usize) -> Arc<Audio> {
+    Arc::new(Audio::new(rate, vec![sample; frames]).unwrap())
+}
+
+#[test]
+fn constructor_storage_quote_matches_callback_storage() {
+    let (_control, callback) = channel(48_000);
+    let storage = callback.constructor_channel_storage().unwrap();
+    assert_eq!(Some(storage.data_bytes), constructor_storage_quote());
+    assert_eq!((storage.shared_groups, storage.shared_handles), (3, 6));
+}
+
+#[test]
+fn play_pause_seek_loop_wrap_and_gain_slew() {
+    let rate = 8_000;
+    let (mut control, mut callback) = channel(rate);
+
+    // Rejects mismatched rate, bad gains, bad loop bounds, and commands before load.
+    assert!(control.load(constant_audio(44_100, [0.5; 2], 64)).is_err());
+    for bad_gain in [-0.01, f32::NAN, f32::INFINITY, 4.01] {
+        assert!(control.set_gain(bad_gain).is_err());
+    }
+    assert!(control.set_loop(true, 100, 100).is_err());
+    assert!(control.set_loop(true, 200, 100).is_err());
+    assert!(control.set_playing(true).is_err());
+    assert!(control.set_monitor(true).is_err());
+
+    // Build a 1000-frame ramp so exact positions are verifiable.
+    let ramp: Vec<Frame> = (0..1000)
+        .map(|i| {
+            let v = (i as f32 + 1.0) / 1000.0;
+            [v, -v]
+        })
+        .collect();
+    let gen1 = control
+        .load(Arc::new(Audio::new(rate, ramp).unwrap()))
+        .unwrap();
+    assert_eq!(gen1, 1);
+    assert!(control.snapshot().loaded);
+    assert!(!control.snapshot().playing);
+
+    callback.begin_block(false);
+    control.set_playing(true).unwrap();
+
+    // Render 64 frames (~8 ms at 8 kHz, well past ~3 ms micro-fade).
+    let mut out = [[0.0; 2]; 64];
+    let mut ref_buf = [[0.0; 2]; 64];
+    assert!(callback.render_and_mix(&mut out, &mut ref_buf));
+    // Micro-fade avoids a full jump on frame 0 and reaches exact value by frame 63.
+    assert!(ref_buf[0][0].abs() < 0.002);
+    assert!((ref_buf[63][0] - 64.0 / 1000.0).abs() < 1e-6);
+    assert_eq!(control.snapshot().position, 64);
+
+    // Instant seek updates snapshot immediately before the callback runs.
+    control.seek(500).unwrap();
+    assert_eq!(control.snapshot().position, 500);
+    assert!(callback.render_and_mix(&mut out, &mut ref_buf));
+    assert_eq!(control.snapshot().position, 564);
+    assert!((ref_buf[63][0] - 564.0 / 1000.0).abs() < 1e-6);
+
+    // Configure loop [100, 200), seek to 180, render 64 frames -> wraps to 100 + 44 = 144.
+    control.set_loop(true, 100, 200).unwrap();
+    control.seek(180).unwrap();
+    assert!(callback.render_and_mix(&mut out, &mut ref_buf));
+    assert_eq!(control.snapshot().position, 144);
+    // Steady-state sample at end of block matches frame 143 (value 144 / 1000).
+    assert!((ref_buf[63][0] - 144.0 / 1000.0).abs() < 1e-5);
+
+    // Gain trim slew to +6 dB (linear 2.0).
+    control.set_gain(2.0).unwrap();
+    let mut out_gain = [[0.0; 2]; 128];
+    let mut ref_gain = [[0.0; 2]; 128];
+    assert!(callback.render_and_mix(&mut out_gain, &mut ref_gain));
+    // After ~16 ms at 8 kHz, gain slew (5 ms/unit) has settled to 2.0.
+    let end_pos = control.snapshot().position as usize;
+    let expected = (end_pos as f32 / 1000.0) * 2.0;
+    assert!((ref_gain[127][0] - expected).abs() < 1e-5);
+
+    // Disable loop, seek near EOF (980), render 64 frames -> stops at 1000 cleanly.
+    control.set_loop(false, 0, 0).unwrap();
+    control.seek(980).unwrap();
+    assert!(callback.render_and_mix(&mut out, &mut ref_buf));
+    assert_eq!(control.snapshot().position, 1000);
+    assert!(!control.snapshot().playing);
+
+    // Pressing play at EOF auto-rewinds to 0.
+    control.set_playing(true).unwrap();
+    assert_eq!(control.snapshot().position, 0);
+    assert!(control.snapshot().playing);
+
+    // Pause freezes position and fades out to silence.
+    assert!(callback.render_and_mix(&mut out, &mut ref_buf));
+    let paused_at = control.snapshot().position;
+    control.set_playing(false).unwrap();
+    let _ = callback.render_and_mix(&mut out, &mut ref_buf);
+    assert_eq!(control.snapshot().position, paused_at);
+    assert_eq!(ref_buf[63], [0.0; 2]);
+}
+
+#[test]
+fn ab_monitor_crossfade_preserves_mix_and_reclaims_pcm_on_control() {
+    let rate = 8_000;
+    let (mut control, mut callback) = channel(rate);
+    let audio = constant_audio(rate, [0.75, 0.5], 512);
+    let weak = Arc::downgrade(&audio);
+    control.load(audio).unwrap();
+    callback.begin_block(false);
+    control.set_playing(true).unwrap();
+
+    // Warm past initial play micro-fade while monitoring mix (false).
+    let mut out = [[0.25, -0.25]; 64];
+    let mut ref_buf = [[0.0; 2]; 64];
+    assert!(callback.render_and_mix(&mut out, &mut ref_buf));
+    // Project output is bit-for-bit untouched while monitoring mix.
+    assert_eq!(out, [[0.25, -0.25]; 64]);
+    assert_eq!(ref_buf[63], [0.75, 0.5]);
+
+    // Switch A/B monitor to reference -> smooth ~5 ms crossfade (40 frames at 8 kHz).
+    control.set_monitor(true).unwrap();
+    let mut out = [[0.25, -0.25]; 64];
+    assert!(callback.render_and_mix(&mut out, &mut ref_buf));
+    let mut max_jump = 0.0_f32;
+    let mut prev = 0.25_f32;
+    for frame in &out {
+        max_jump = max_jump.max((frame[0] - prev).abs());
+        prev = frame[0];
+    }
+    // 5 ms crossfade of 0.5 delta across 40 samples -> ~0.0125 max step per sample.
+    assert!(
+        max_jump < 0.02,
+        "expected smooth crossfade, max_jump={max_jump}"
+    );
+    assert_eq!(out[63], [0.75, 0.5]);
+
+    // Switch back to project mix -> smooth crossfade back to [0.25, -0.25].
+    control.set_monitor(false).unwrap();
+    let mut out = [[0.25, -0.25]; 64];
+    assert!(callback.render_and_mix(&mut out, &mut ref_buf));
+    assert_eq!(out[63], [0.25, -0.25]);
+
+    // Clear retires PCM via ring; audio is NOT dropped on the callback thread.
+    control.clear();
+    callback.begin_block(false);
+    assert!(weak.upgrade().is_some(), "callback must never drop PCM");
+    control.reclaim();
+    assert!(weak.upgrade().is_none(), "control must reclaim retired PCM");
+}

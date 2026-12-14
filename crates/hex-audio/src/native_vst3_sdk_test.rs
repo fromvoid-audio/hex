@@ -41,6 +41,7 @@ pub mod output_devices;
 mod output_route;
 pub mod plugin_effects;
 pub mod plugin_worker;
+pub mod reference_player;
 mod render_fault;
 pub mod rolling_recorder;
 pub mod sample_preview;

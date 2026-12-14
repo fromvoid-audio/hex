@@ -422,6 +422,7 @@ pub struct Control {
     pub(super) diagnostics: audio_diagnostics::TraceReader,
     pub(super) action_admission: Option<action_outcomes::Admission>,
     pub sample_preview: crate::sample_preview::Control,
+    pub reference_player: crate::reference_player::Control,
     pub sample_recording: crate::sample_recording::Control,
     pub rolling_recorder: crate::rolling_recorder::Control,
     pub input_monitor: input_monitor::Control,

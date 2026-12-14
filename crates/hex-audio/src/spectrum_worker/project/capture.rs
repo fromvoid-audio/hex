@@ -17,6 +17,8 @@ pub(super) struct ProjectPacket {
     pub(super) pre_main: Box<[Frame]>,
     pub(super) pre_main_valid: bool,
     pub(super) main_latency_frames: u32,
+    pub(super) reference: Box<[Frame]>,
+    pub(super) reference_valid: bool,
 }
 
 impl ProjectPacket {
@@ -31,10 +33,13 @@ impl ProjectPacket {
             pre_main,
             pre_main_valid: _,
             main_latency_frames: _,
+            reference,
+            reference_valid: _,
         } = self;
         std::mem::size_of_val(self)
             .checked_add(std::mem::size_of_val(samples.as_ref()))?
-            .checked_add(std::mem::size_of_val(pre_main.as_ref()))
+            .checked_add(std::mem::size_of_val(pre_main.as_ref()))?
+            .checked_add(std::mem::size_of_val(reference.as_ref()))
     }
 }
 
@@ -117,6 +122,8 @@ impl ProjectCapture {
             packet.pre_main[..packet.frames].fill([0.0; 2]);
             packet.pre_main_valid = false;
             packet.main_latency_frames = 0;
+            packet.reference[..packet.frames].fill([0.0; 2]);
+            packet.reference_valid = false;
         } else {
             self.valid = false;
         }
@@ -180,6 +187,21 @@ impl ProjectCapture {
                 to[0] += from[0];
                 to[1] += from[1];
             }
+        }
+    }
+    pub(crate) fn observe_reference(&mut self, offset: usize, frames: &[Frame]) {
+        if !self.valid {
+            return;
+        }
+        let Some(end) = offset
+            .checked_add(frames.len())
+            .filter(|end| *end <= self.expected)
+        else {
+            return;
+        };
+        if let Some(packet) = self.packet.as_mut() {
+            packet.reference[offset..end].copy_from_slice(frames);
+            packet.reference_valid = true;
         }
     }
     pub(crate) fn finish(

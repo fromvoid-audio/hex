@@ -142,6 +142,7 @@ mod output_route;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub mod plugin_effects;
 pub mod plugin_worker;
+pub mod reference_player;
 mod render_fault;
 pub mod rolling_recorder;
 pub mod sample_preview;

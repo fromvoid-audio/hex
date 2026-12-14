@@ -226,6 +226,8 @@ pub struct PublishedProjectSpectrum {
     pub frames: Arc<[SpectrumFrame]>,
     /// Shared immutable Main multiband waveform history and stereo field snapshot.
     pub main_insight: Arc<MainInsight>,
+    /// Shared immutable reference track spectrum frame when the reference player is active.
+    pub reference_frame: Option<Arc<SpectrumFrame>>,
 }
 impl PublishedProjectSpectrum {
     /// Master first, followed by one independent layer per sorted selected ID.

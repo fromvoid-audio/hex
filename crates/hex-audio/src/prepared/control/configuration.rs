@@ -271,6 +271,7 @@ pub(crate) fn worker_boundary_storage_quote() -> Option<usize> {
         .checked_add(action_outcomes::storage_bytes())?
         .checked_add(SESSION_ROUTE_CAPACITY.checked_mul(std::mem::size_of::<AtomicRouteSlot>())?)?
         .checked_add(crate::sample_preview::constructor_storage_quote()?)?
+        .checked_add(crate::reference_player::constructor_storage_quote()?)?
         .checked_add(crate::sample_recording::storage_quote()?)?
         .checked_add(crate::rolling_recorder::storage_quote()?)?
         .checked_add(input_monitor::constructor_storage_quote()?)?

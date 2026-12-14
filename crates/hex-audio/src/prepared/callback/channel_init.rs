@@ -79,6 +79,7 @@ pub(crate) fn channel_with_interface_and_buffer(
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     let (paused_notes, callback_paused_notes) = input_monitor::channel(rate);
     let (mut sample_preview, callback_preview) = crate::sample_preview::channel(rate);
+    let (mut reference_player, callback_reference_player) = crate::reference_player::channel(rate);
     let (sample_recording, callback_recording) = crate::sample_recording::channel(rate);
     let (rolling_recorder, callback_rolling_recorder) = crate::rolling_recorder::channel(rate);
     let (publications, incoming) = RingBuffer::new(1);
@@ -110,6 +111,7 @@ pub(crate) fn channel_with_interface_and_buffer(
     let (mut midi_recording, callback_midi_recording) = crate::midi_recording::channel();
     let (route_transitions, callback_route_transitions) = route_transitions::channel();
     sample_preview.bind_status(status.clone());
+    reference_player.bind_status(status.clone());
     gain_recording.bind_status(status.clone());
     native_parameter_input.bind_status(status.clone());
     live_parameter_preview.bind_status(status.clone());
@@ -127,6 +129,7 @@ pub(crate) fn channel_with_interface_and_buffer(
             diagnostics: trace_reader,
             action_admission: None,
             sample_preview,
+            reference_player,
             sample_recording,
             rolling_recorder,
             input_monitor,
@@ -188,6 +191,7 @@ pub(crate) fn channel_with_interface_and_buffer(
             )?,
             capture: CaptureAndPreview::new(CaptureAndPreviewInit {
                 sample_preview: callback_preview,
+                reference_player: callback_reference_player,
                 sample_recording: callback_recording,
                 rolling_recorder: callback_rolling_recorder,
                 input_monitor: callback_input_monitor,
@@ -413,6 +417,11 @@ impl Callback {
             .capture
             .sample_preview()
             .constructor_channel_storage()?
+            .plus(
+                self.capture
+                    .reference_player()
+                    .constructor_channel_storage()?,
+            )?
             .plus(crate::sample_recording::Control::callback_storage(
                 self.capture.sample_recording(),
             )?)?

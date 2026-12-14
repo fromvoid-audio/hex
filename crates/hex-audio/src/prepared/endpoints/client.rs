@@ -94,6 +94,7 @@ impl Client {
             endpoints.sample_recording.stop();
             endpoints.rolling_recorder.stop();
             endpoints.input_monitor.stop();
+            endpoints.reference_player.shutdown();
             endpoints.status.closing.store(true, Release);
             endpoints.stop(false);
         }
@@ -384,6 +385,87 @@ impl Client {
     pub fn reclaim_preview(&mut self) {
         if let Some(e) = self.endpoints.owner_mut() {
             e.sample_preview.reclaim();
+            e.reference_player.reclaim();
+        }
+    }
+
+    /// Load decoded output-rate reference track audio onto the reference player.
+    pub fn reference_load(&mut self, audio: Arc<hex_engine::Audio>) -> Result<u64, Invalid> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?
+            .reference_player
+            .load(audio)
+    }
+
+    /// Unload the active reference track and return A/B monitoring to the project mix.
+    pub fn reference_clear(&mut self) {
+        if let Some(e) = self.endpoints.owner_mut() {
+            e.reference_player.clear();
+        }
+    }
+
+    /// Start or pause reference track playback.
+    pub fn reference_set_playing(&mut self, playing: bool) -> Result<(), Invalid> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?
+            .reference_player
+            .set_playing(playing)
+    }
+
+    /// Seek the reference track playhead immediately.
+    pub fn reference_seek(&mut self, frame: u64) -> Result<(), Invalid> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?
+            .reference_player
+            .seek(frame)
+    }
+
+    /// Configure the reference track loop region (`end == 0` means end of track).
+    pub fn reference_set_loop(
+        &mut self,
+        enabled: bool,
+        start: u64,
+        end: u64,
+    ) -> Result<(), Invalid> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?
+            .reference_player
+            .set_loop(enabled, start, end)
+    }
+
+    /// Set linear gain trim for the reference track (0.0..=4.0).
+    pub fn reference_set_gain(&mut self, gain: f32) -> Result<(), Invalid> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?
+            .reference_player
+            .set_gain(gain)
+    }
+
+    /// Switch A/B monitoring between project mix (`false`) and reference track (`true`).
+    pub fn reference_set_monitor(&mut self, monitor: bool) -> Result<(), Invalid> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?
+            .reference_player
+            .set_monitor(monitor)
+    }
+
+    /// Read a lock-free snapshot of the current reference player state.
+    pub fn reference_snapshot(&self) -> Option<crate::reference_player::Snapshot> {
+        self.endpoints
+            .owner_ref()
+            .map(|e| e.reference_player.snapshot())
+    }
+
+    /// Reclaim retired reference player PCM on the control thread.
+    pub fn reclaim_reference_player(&mut self) {
+        if let Some(e) = self.endpoints.owner_mut() {
+            e.reference_player.reclaim();
         }
     }
 }
