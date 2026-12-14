@@ -185,32 +185,7 @@ impl EditorView {
             widget.set_availability(availability, cx);
         });
         let root = div()
-            .id((
-                match parameter {
-                    SamplerParameter::AttackMs => "sampler-attack-control",
-                    SamplerParameter::DecayMs => "sampler-decay-control",
-                    SamplerParameter::SustainPercent => "sampler-sustain-control",
-                    SamplerParameter::ReleaseMs => "sampler-release-control",
-                    SamplerParameter::Gain => "sampler-gain-control",
-                    SamplerParameter::Pan => "sampler-pan-control",
-                    SamplerParameter::Transpose => "sampler-pitch-control",
-                    SamplerParameter::DetuneCents => "sampler-detune-control",
-                    SamplerParameter::RootNote => "sampler-root-note-control",
-                    SamplerParameter::VelocityAmount => "sampler-velocity-control",
-                    SamplerParameter::Voices => "sampler-voices-control",
-                    SamplerParameter::Mode => "sampler-mode-control",
-                    SamplerParameter::Gate => "sampler-gate-control",
-                    SamplerParameter::Reverse => "sampler-reverse-control",
-                    SamplerParameter::StartFrame => "sampler-start-control",
-                    SamplerParameter::EndFrame => "sampler-end-control",
-                    SamplerParameter::LoopEnabled => "sampler-loop-control",
-                    SamplerParameter::LoopStartFrame => "sampler-loop-start-control",
-                    SamplerParameter::LoopEndFrame => "sampler-loop-end-control",
-                    SamplerParameter::LoopCrossfadeMs => "sampler-loop-crossfade-control",
-                    SamplerParameter::SliceBaseNote => "sampler-slice-base-note-control",
-                },
-                device.id().value(),
-            ))
+            .id((parameter.control_id(), device.id().value()))
             .debug_selector(move || format!("sampler-{}-control", parameter.key()))
             .flex_shrink_0();
         if rotary {

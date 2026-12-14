@@ -39,7 +39,12 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = DRUM_PAD_EFFECTS_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = SAMPLER_V4_SCHEMA_VERSION;
+/// Sampler v4 persists filter/env, pitch env, mono/legato/glide, choke,
+/// ping-pong loop, equal-power crossfade, cubic down-pitch, curved ADSR/hold,
+/// source fades, internal LFO, Mod Wheel routing, and trimmed `source_frames`.
+/// Projects using only v1/v2/v3 sampler settings stay on their older schema.
+pub const SAMPLER_V4_SCHEMA_VERSION: u32 = 158;
 /// Rack v5 includes serial pad effects. Earlier racks open with empty chains.
 pub const DRUM_PAD_EFFECTS_SCHEMA_VERSION: u32 = 157;
 /// Schema 156 adds optional historical section origins to independent console

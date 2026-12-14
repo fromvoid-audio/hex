@@ -85,6 +85,7 @@ impl<'a> PreparedSamplerPlan<'a> {
             || !finite_range(settings.pan, -1.0, 1.0)
             || !finite_range(settings.velocity_amount, 0.0, 1.0)
             || !finite_range(settings.loop_crossfade_ms, 0.0, MAX_LOOP_CROSSFADE_MS)
+            || settings.v4.validate(settings.region.end).is_err()
         {
             return Err(Invalid("sampler settings are outside their finite domain"));
         }
@@ -120,7 +121,11 @@ impl<'a> PreparedSamplerPlan<'a> {
         Ok(Self {
             sample,
             output_rate,
-            envelope: settings.envelope.prepare(output_rate)?,
+            envelope: settings.envelope.prepare_with_v4(
+                output_rate,
+                settings.v4.amp_hold_seconds,
+                settings.v4.amp_curve,
+            )?,
             settings,
             interpolation_bank,
         })
@@ -204,11 +209,23 @@ impl<'a> PreparedSamplerPlan<'a> {
                 .round() as usize;
             frames.min(end - start).min(start)
         });
+        let fade_in_frames = ((settings.v4.fade_in_ms * f64::from(self.sample.sample_rate) / 1000.0)
+            .round() as u64)
+            .min(u64::from(u32::MAX)) as u32;
+        let fade_out_frames = ((settings.v4.fade_out_ms * f64::from(self.sample.sample_rate)
+            / 1000.0)
+            .round() as u64)
+            .min(u64::from(u32::MAX)) as u32;
         let shared = super::runtime::SharedVoiceCoefficients {
             expected_frames: self.sample.frames,
             channels: self.sample.channels,
             loop_offsets,
             loop_crossfade,
+            loop_mode: settings.v4.loop_mode,
+            crossfade_law: settings.v4.crossfade_law,
+            down_pitch_interp: settings.v4.down_pitch_interp,
+            fade_in_frames,
+            fade_out_frames,
             reverse: settings.reverse,
             channel_gain,
             gate,
@@ -350,12 +367,24 @@ impl<'a> PreparedSamplerPlan<'a> {
                 .round() as usize;
             frames.min(end - start).min(start)
         });
+        let fade_in_frames = ((settings.v4.fade_in_ms * f64::from(self.sample.sample_rate) / 1000.0)
+            .round() as u64)
+            .min(u64::from(u32::MAX)) as u32;
+        let fade_out_frames = ((settings.v4.fade_out_ms * f64::from(self.sample.sample_rate)
+            / 1000.0)
+            .round() as u64)
+            .min(u64::from(u32::MAX)) as u32;
         Ok(Some(VoiceCoefficients {
             expected_frames: self.sample.frames,
             channels: self.sample.channels,
             region,
             loop_offsets,
             loop_crossfade,
+            loop_mode: settings.v4.loop_mode,
+            crossfade_law: settings.v4.crossfade_law,
+            down_pitch_interp: settings.v4.down_pitch_interp,
+            fade_in_frames,
+            fade_out_frames,
             reverse: settings.reverse,
             step: step as u64,
             kernel: super::interpolation::Kernel::for_rate_with_bank(

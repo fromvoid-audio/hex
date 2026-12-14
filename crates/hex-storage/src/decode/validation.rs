@@ -9,6 +9,13 @@ pub(crate) fn contains_locator_review(p: &Project) -> bool {
         .iter()
         .any(|l| l.review().is_some())
 }
+pub(crate) fn contains_sampler_v4(project: &Project) -> bool {
+    const SAMPLER: hex_lattice_contract::DeviceTypeId =
+        hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sampler");
+    schema::device_assets::authored_states(project)
+        .any(|s| s.type_id() == SAMPLER && s.state_version() >= 4)
+}
+
 pub(crate) fn contains_drum_pad_effects(project: &Project) -> bool {
     schema::device_assets::authored_states(project)
         .any(|s| s.type_id() == hex_lattice_contract::DRUM_RACK_TYPE_ID && s.state_version() >= 5)
@@ -73,6 +80,9 @@ pub(super) fn validate_decoded_schema(
 ) -> Result<(), StorageError> {
     use schema::long_granular::{self, LongWarpSchema};
 
+    if version < SAMPLER_V4_SCHEMA_VERSION && contains_sampler_v4(project) {
+        return Err(StorageError::Invalid("sampler v4 requires schema 158"));
+    }
     if version < DRUM_PAD_EFFECTS_SCHEMA_VERSION && contains_drum_pad_effects(project) {
         return Err(StorageError::Invalid("drum rack v5 requires schema 157"));
     }

@@ -14,10 +14,14 @@ impl SamplerRuntime {
             return Ok(0);
         };
         let mut count = limit as u128;
-        if note.loop_offsets.is_none() {
+        if note.loop_offsets.is_none() || voice.loop_released {
             let end = (note.region.end - note.region.start) as u128 * ONE;
             let remaining = end.saturating_sub(voice.position);
-            let step = u128::from(midi.effective_step(note.step, voice.pitch_offset_cents));
+            let step = u128::from(midi.effective_step(
+                note.step,
+                voice.pitch_offset_cents,
+                self.prepared.v4.pitch_bend_range,
+            ));
             let whole = remaining
                 .checked_div(step)
                 .ok_or(Error::InvalidEventBatch)?;
@@ -65,7 +69,11 @@ impl SamplerRuntime {
             .age
             .checked_add(frames)
             .ok_or(Error::InvalidEventBatch)?;
-        let effective_step = midi.effective_step(note.step, voice.pitch_offset_cents);
+        let effective_step = midi.effective_step(
+            note.step,
+            voice.pitch_offset_cents,
+            self.prepared.v4.pitch_bend_range,
+        );
         let distance = u128::from(effective_step)
             .checked_mul(u128::from(frames))
             .ok_or(Error::InvalidEventBatch)?;
@@ -76,6 +84,7 @@ impl SamplerRuntime {
         if let Some(gate) = voice.gate {
             if note.gate == GateMode::Gate
                 && note.loop_offsets.is_some()
+                && !voice.loop_released
                 && gate.checked_add(note.release_frames()).is_none()
             {
                 return Err(Error::InvalidEventBatch);
@@ -99,7 +108,11 @@ impl SamplerRuntime {
             .age
             .checked_add(frames)
             .ok_or(Error::InvalidEventBatch)?;
-        let effective_step = midi.effective_step(note.step, voice.pitch_offset_cents);
+        let effective_step = midi.effective_step(
+            note.step,
+            voice.pitch_offset_cents,
+            self.prepared.v4.pitch_bend_range,
+        );
         let distance = u128::from(effective_step)
             .checked_mul(u128::from(frames))
             .ok_or(Error::InvalidEventBatch)?;
@@ -107,14 +120,14 @@ impl SamplerRuntime {
             .position
             .checked_add(distance)
             .ok_or(Error::InvalidEventBatch)?;
-        let source_ended = note.loop_offsets.is_none()
-            && voice.position >= (note.region.end - note.region.start) as u128 * ONE;
+        let looping = note.loop_offsets.is_some() && !voice.loop_released;
+        let source_ended =
+            !looping && voice.position >= (note.region.end - note.region.start) as u128 * ONE;
         let release_ended = match (note.gate, voice.gate) {
             (GateMode::Gate, Some(gate)) => {
                 // A looping release still needs a representable deadline,
                 // as before cursor-based source exhaustion was introduced.
-                if note.loop_offsets.is_some() && gate.checked_add(note.release_frames()).is_none()
-                {
+                if looping && gate.checked_add(note.release_frames()).is_none() {
                     return Err(Error::InvalidEventBatch);
                 }
                 voice
@@ -193,6 +206,7 @@ impl SamplerRuntime {
         Steal::Stolen
     }
     pub(super) fn apply_midi_control(
+        &self,
         active: &mut Active,
         midi: &mut MidiState,
         event: NativeInstrumentEvent,
@@ -213,10 +227,7 @@ impl SamplerRuntime {
                             for voice in active.iter_mut().flatten() {
                                 if voice.pedal_held {
                                     voice.pedal_held = false;
-                                    if voice.gate.is_none() {
-                                        voice.gate = Some(voice.age);
-                                        voice.released_level = Some(release_env.held(voice.age));
-                                    }
+                                    self.release_voice(voice, release_env);
                                 }
                             }
                         }
@@ -230,10 +241,7 @@ impl SamplerRuntime {
                             for voice in active.iter_mut().flatten() {
                                 if voice.pedal_held {
                                     voice.pedal_held = false;
-                                    if voice.gate.is_none() {
-                                        voice.gate = Some(voice.age);
-                                        voice.released_level = Some(release_env.held(voice.age));
-                                    }
+                                    self.release_voice(voice, release_env);
                                 }
                             }
                         }
@@ -304,15 +312,27 @@ impl SamplerRuntime {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn event(
         &self,
         active: &mut Active,
         fading: &mut Fading,
         midi: &mut MidiState,
+        last_pitch: &mut Option<u8>,
+        global_lfo_phase: f64,
         event: NativeInstrumentEvent,
         gain_at: &dyn Fn(u64) -> f64,
     ) -> Result<(), Error> {
-        self.event_with_modulation(active, fading, midi, event, gain_at, None)
+        self.event_with_modulation(
+            active,
+            fading,
+            midi,
+            last_pitch,
+            global_lfo_phase,
+            event,
+            gain_at,
+            None,
+        )
     }
 }
 impl MutableInstrumentRuntime for SamplerRuntime {
@@ -325,11 +345,12 @@ impl MutableInstrumentRuntime for SamplerRuntime {
         if let Some(region) = self.last_region {
             let frame = FrameModulation {
                 region: Some(region),
-                gain_pan: None,
-                pitch_factor: None,
-                envelope: None,
+                ..FrameModulation::default()
             };
             note = frame.apply_to(&self.prepared, &note, voice.gain, note.channel_gain);
+        }
+        if voice.loop_released {
+            note.loop_offsets = None;
         }
         Some(hex_lattice::SamplePlayhead {
             frame: note.source_frame(voice.position)?,
@@ -438,6 +459,7 @@ impl MutableInstrumentRuntime for SamplerRuntime {
         let mut active = self.active;
         let mut fading = self.fading;
         let mut midi = self.midi;
+        let mut last_pitch = self.last_pitch;
         let mut cursor = 0;
         // Gain values never affect admission; only processing freezes them.
         let unity = |_| 1.0;
@@ -447,7 +469,15 @@ impl MutableInstrumentRuntime for SamplerRuntime {
                 return Err(Error::InvalidEventBatch);
             }
             self.advance(&mut active, &mut fading, &midi, (offset - cursor) as u64)?;
-            self.event(&mut active, &mut fading, &mut midi, event, &unity)?;
+            self.event(
+                &mut active,
+                &mut fading,
+                &mut midi,
+                &mut last_pitch,
+                self.global_lfo_phase,
+                event,
+                &unity,
+            )?;
             cursor = offset;
         }
         self.advance(&mut active, &mut fading, &midi, (frames - cursor) as u64)
@@ -466,6 +496,8 @@ impl MutableInstrumentRuntime for SamplerRuntime {
         self.midi = MidiState::default();
         self.last_region = None;
         self.last_targets = self.prepared.base_targets();
+        self.last_pitch = None;
+        self.global_lfo_phase = 0.0;
     }
     fn is_quiescent(&self) -> bool {
         self.active.iter().all(Option::is_none) && self.fading.iter().all(Option::is_none)
@@ -487,6 +519,8 @@ impl MutableInstrumentRuntime for SamplerRuntime {
             self.midi = previous.midi;
             self.last_region = previous.last_region;
             self.last_targets = previous.last_targets;
+            self.last_pitch = previous.last_pitch;
+            self.global_lfo_phase = previous.global_lfo_phase;
         }
     }
     fn can_retarget_history_from(
@@ -524,6 +558,8 @@ impl MutableInstrumentRuntime for SamplerRuntime {
             self.midi = previous.midi;
             self.last_region = previous.last_region;
             self.last_targets = previous.last_targets;
+            self.last_pitch = previous.last_pitch;
+            self.global_lfo_phase = previous.global_lfo_phase;
         }
     }
     fn fixed_storage_bytes(&self) -> usize {
@@ -575,6 +611,7 @@ impl InstrumentParameterRuntime for SamplerRuntime {
         let mut active = self.active;
         let mut fading = self.fading;
         let mut midi = self.midi;
+        let mut last_pitch = self.last_pitch;
         let fade = self.prepared.steal_fade_frames();
         let unity = |_| 1.0;
         let mut next = 0;
@@ -588,6 +625,8 @@ impl InstrumentParameterRuntime for SamplerRuntime {
                     &mut active,
                     &mut fading,
                     &mut midi,
+                    &mut last_pitch,
+                    self.global_lfo_phase,
                     events[next],
                     &unity,
                     Some(&fm),

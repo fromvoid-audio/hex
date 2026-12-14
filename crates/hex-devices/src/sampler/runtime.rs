@@ -1,7 +1,8 @@
 //! Fixed-capacity mutable sampler host; PCM stays in the borrowed host scope.
 use super::catalog::{
-    ATTACK, DECAY, DESCRIPTORS, DETUNE, GAIN, LOOP_LENGTH, LOOP_START, PAN, PARAMETER_COUNT,
-    RELEASE, SAMPLE_END, SAMPLE_START, SUSTAIN, TRANSPOSE, parameter_index, parameter_semantics,
+    ATTACK, DECAY, DESCRIPTORS, DETUNE, FILTER_CUTOFF, FILTER_RESONANCE, GAIN, LFO_AMP, LFO_FILTER,
+    LFO_PITCH, LFO_RATE, LOOP_LENGTH, LOOP_START, PAN, PARAMETER_COUNT, RELEASE, SAMPLE_END,
+    SAMPLE_START, SUSTAIN, TRANSPOSE, parameter_index, parameter_semantics,
 };
 use super::*;
 use hex_lattice::{
@@ -52,6 +53,11 @@ pub(super) struct SharedVoiceCoefficients {
     pub(super) channels: SampleChannels,
     pub(super) loop_offsets: Option<(usize, usize)>,
     pub(super) loop_crossfade: usize,
+    pub(super) loop_mode: v4::LoopMode,
+    pub(super) crossfade_law: v4::CrossfadeLaw,
+    pub(super) down_pitch_interp: v4::DownPitchInterpolation,
+    pub(super) fade_in_frames: u32,
+    pub(super) fade_out_frames: u32,
     pub(super) reverse: bool,
     pub(super) channel_gain: [f64; 2],
     pub(super) gate: GateMode,
@@ -67,6 +73,11 @@ impl SharedVoiceCoefficients {
             region: note.region,
             loop_offsets: self.loop_offsets,
             loop_crossfade: self.loop_crossfade,
+            loop_mode: self.loop_mode,
+            crossfade_law: self.crossfade_law,
+            down_pitch_interp: self.down_pitch_interp,
+            fade_in_frames: self.fade_in_frames,
+            fade_out_frames: self.fade_out_frames,
             reverse: self.reverse,
             step: note.step.get(),
             kernel: note.kernel,
@@ -112,6 +123,7 @@ pub struct PreparedSamplerRuntime {
     expected_frames: usize,
     gain_modulation: bool,
     max_events: usize,
+    v4: v4::PreparedV4,
 }
 
 impl PartialEq for PreparedSamplerRuntime {
@@ -141,6 +153,7 @@ impl PartialEq for PreparedSamplerRuntime {
             expected_frames,
             gain_modulation,
             max_events,
+            v4,
         } = self;
         *shared == other.shared
             && *notes == other.notes
@@ -159,6 +172,7 @@ impl PartialEq for PreparedSamplerRuntime {
             && *expected_frames == other.expected_frames
             && *gain_modulation == other.gain_modulation
             && *max_events == other.max_events
+            && *v4 == other.v4
     }
 }
 
@@ -220,8 +234,14 @@ impl PreparedSamplerRuntime {
         note: &mut VoiceCoefficients,
         midi: &MidiState,
         pitch_offset_cents: i16,
+        extra_semitones: f64,
     ) -> u64 {
-        let step = midi.effective_step(note.step, pitch_offset_cents);
+        let step = midi.effective_step_with_extra(
+            note.step,
+            pitch_offset_cents,
+            self.v4.pitch_bend_range,
+            extra_semitones,
+        );
         if step != note.step {
             note.step = step;
             note.kernel = super::interpolation::Kernel::for_rate_with_bank(
@@ -253,6 +273,7 @@ impl PreparedSamplerRuntime {
             expected_frames,
             gain_modulation: _,
             max_events,
+            v4,
         } = self;
         *source == previous.source
             && *authored_pitch == previous.authored_pitch
@@ -262,6 +283,7 @@ impl PreparedSamplerRuntime {
             && *is_slice_mode == previous.is_slice_mode
             && *expected_frames == previous.expected_frames
             && *max_events == previous.max_events
+            && *v4 == previous.v4
             && shared_retarget_coordinates_match(shared, &previous.shared)
             && notes
                 .iter()
@@ -286,6 +308,11 @@ fn shared_retarget_coordinates_match(
         channels,
         loop_offsets,
         loop_crossfade,
+        loop_mode,
+        crossfade_law,
+        down_pitch_interp,
+        fade_in_frames,
+        fade_out_frames,
         reverse,
         channel_gain: _,
         gate,
@@ -295,6 +322,11 @@ fn shared_retarget_coordinates_match(
         && *channels == source.channels
         && *loop_offsets == source.loop_offsets
         && *loop_crossfade == source.loop_crossfade
+        && *loop_mode == source.loop_mode
+        && *crossfade_law == source.crossfade_law
+        && *down_pitch_interp == source.down_pitch_interp
+        && *fade_in_frames == source.fade_in_frames
+        && *fade_out_frames == source.fade_out_frames
         && *reverse == source.reverse
         && *gate == source.gate
         && envelope.release_frames() == source.envelope.release_frames()
@@ -316,6 +348,12 @@ impl BoundSamplerPlan<'_> {
             ));
         }
         let (shared, notes, tail) = self.plan.prepare_shared_and_notes(tuning)?;
+        let v4 = v4::PreparedV4::prepare(
+            self.plan.settings.v4,
+            self.plan.settings.root_note,
+            self.plan.sample.sample_rate(),
+            self.plan.output_rate(),
+        )?;
         Ok(PreparedSamplerRuntime {
             configuration: SamplerConfigurationId::prepare_on_control()?,
             shared,
@@ -347,6 +385,7 @@ impl BoundSamplerPlan<'_> {
             expected_frames: self.plan.sample.frames(),
             gain_modulation: false,
             max_events,
+            v4,
         })
     }
 }
@@ -368,6 +407,8 @@ impl PreparedSamplerRuntime {
             ),
             None => (0.0, 1.0),
         };
+        let lfo_rate_hz = (f64::from(self.v4.lfo_inc) * f64::from(self.v4.output_rate))
+            .clamp(v4::MIN_LFO_RATE_HZ, v4::MAX_LFO_RATE_HZ) as f32;
         [
             self.base_gain as f32,
             self.pan as f32,
@@ -381,6 +422,12 @@ impl PreparedSamplerRuntime {
             self.base_envelope.decay_seconds as f32,
             self.base_envelope.sustain as f32,
             self.base_envelope.release_seconds as f32,
+            self.v4.filter_cutoff_hz,
+            self.v4.filter_resonance,
+            lfo_rate_hz,
+            self.v4.lfo_pitch_semitones,
+            self.v4.lfo_filter_semitones,
+            self.v4.lfo_amp_depth,
         ]
     }
 }
@@ -412,8 +459,29 @@ impl Default for MidiState {
 
 impl MidiState {
     #[inline]
-    pub(super) fn effective_step(&self, base_step: u64, voice_pitch_offset_cents: i16) -> u64 {
-        if voice_pitch_offset_cents == 0 && self.channel_pitch_bend == 0 {
+    pub(super) fn effective_step(
+        &self,
+        base_step: u64,
+        voice_pitch_offset_cents: i16,
+        bend_range_semitones: u8,
+    ) -> u64 {
+        self.effective_step_with_extra(
+            base_step,
+            voice_pitch_offset_cents,
+            bend_range_semitones,
+            0.0,
+        )
+    }
+
+    #[inline]
+    pub(super) fn effective_step_with_extra(
+        &self,
+        base_step: u64,
+        voice_pitch_offset_cents: i16,
+        bend_range_semitones: u8,
+        extra_semitones: f64,
+    ) -> u64 {
+        if voice_pitch_offset_cents == 0 && self.channel_pitch_bend == 0 && extra_semitones == 0.0 {
             return base_step;
         }
         let channel_cents = if self.channel_pitch_bend == 0 {
@@ -425,15 +493,21 @@ impl MidiState {
                 } else {
                     8191.0
                 }
-                * 200.0
+                * (f64::from(bend_range_semitones) * 100.0)
         };
-        let ratio = 2.0_f64.powf((f64::from(voice_pitch_offset_cents) + channel_cents) / 1200.0);
+        let total_cents =
+            f64::from(voice_pitch_offset_cents) + channel_cents + extra_semitones * 100.0;
+        let ratio = 2.0_f64.powf(total_cents / 1200.0);
         ((base_step as f64) * ratio).round().max(1.0) as u64
     }
 
     #[inline]
-    pub(super) fn gain_multiplier(&self, voice_timbre: u8) -> f64 {
-        let timbre = voice_timbre.max(self.cc_timbre);
+    pub(super) fn gain_multiplier(&self, voice_timbre: u8, filter_active: bool) -> f64 {
+        let timbre = if filter_active {
+            0
+        } else {
+            voice_timbre.max(self.cc_timbre)
+        };
         if self.cc_volume == 127
             && self.cc_expression == 127
             && timbre == 0
@@ -463,6 +537,8 @@ struct ActiveVoice {
     pitch_offset_cents: i16,
     timbre: u8,
     pedal_held: bool,
+    loop_released: bool,
+    dsp: v4::VoiceDspState,
 }
 type Active = [Option<ActiveVoice>; MAX_SAMPLER_RUNTIME_VOICES];
 
@@ -517,6 +593,8 @@ pub struct SamplerRuntime {
     midi: MidiState,
     last_region: Option<modulation::RegionModulation>,
     last_targets: [f32; PARAMETER_COUNT],
+    last_pitch: Option<u8>,
+    global_lfo_phase: f64,
 }
 impl PreparedMutableInstrumentRuntime for PreparedSamplerRuntime {
     fn parameter_automation_descriptors(&self) -> &[ParameterDescriptor] {
@@ -569,6 +647,8 @@ impl PreparedMutableInstrumentRuntime for PreparedSamplerRuntime {
             midi: MidiState::default(),
             last_region: None,
             last_targets: self.base_targets(),
+            last_pitch: None,
+            global_lfo_phase: 0.0,
         })
     }
     fn as_any(&self) -> &dyn Any {

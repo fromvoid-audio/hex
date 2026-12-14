@@ -76,30 +76,80 @@ fn sampler_control_error(error: crate::sampler::control::ControlError) -> Device
         ControlError::State(error) => return sampler_state_error(error),
         ControlError::InvalidValue(parameter) => match parameter {
             SamplerParameter::AttackMs
+            | SamplerParameter::AmpHoldMs
             | SamplerParameter::DecayMs
-            | SamplerParameter::ReleaseMs => {
+            | SamplerParameter::ReleaseMs
+            | SamplerParameter::FilterAttackMs
+            | SamplerParameter::FilterDecayMs
+            | SamplerParameter::FilterReleaseMs
+            | SamplerParameter::PitchEnvAttackMs
+            | SamplerParameter::PitchEnvDecayMs => {
                 "sampler envelope time must be between zero and 60000 ms"
             }
-            SamplerParameter::SustainPercent => {
+            SamplerParameter::SustainPercent | SamplerParameter::FilterSustainPercent => {
                 "sampler sustain must be between zero and 100 percent"
             }
-            SamplerParameter::VelocityAmount => {
-                "sampler velocity sensitivity must be between zero and 100 percent"
+            SamplerParameter::VelocityAmount
+            | SamplerParameter::FilterKeytrack
+            | SamplerParameter::LfoAmpDepth
+            | SamplerParameter::LfoPanDepth
+            | SamplerParameter::ModWheelDepth => {
+                "sampler modulation amount must be between zero and 100 percent"
+            }
+            SamplerParameter::FilterVelAmount => {
+                "sampler filter velocity must be between -100 and 100 percent"
             }
             SamplerParameter::Gain => "sampler gain must be between zero and four",
             SamplerParameter::Pan => "sampler pan must be between -1 and 1",
-            SamplerParameter::Transpose => "sampler pitch must be between -48 and 48 semitones",
+            SamplerParameter::AmpCurve => "sampler envelope curve must be between -1 and 1",
+            SamplerParameter::Transpose | SamplerParameter::PitchEnvSemitones => {
+                "sampler pitch must be between -48 and 48 semitones"
+            }
             SamplerParameter::DetuneCents => "sampler detune must be between -100 and 100 cents",
             SamplerParameter::RootNote | SamplerParameter::SliceBaseNote => {
                 "sampler midi note must be between zero and 127"
             }
             SamplerParameter::Voices => "sampler voices must be between one and 32",
+            SamplerParameter::PitchBendRange => {
+                "sampler pitch bend range must be between 1 and 48 semitones"
+            }
             SamplerParameter::Mode => "sampler mode must be classic, one-shot or slice",
+            SamplerParameter::VoiceMode => "sampler voice mode must be poly, mono or legato",
             SamplerParameter::Gate => "sampler gate must be gate or trigger",
-            SamplerParameter::Reverse => "sampler reverse must be off or on",
-            SamplerParameter::LoopEnabled => "sampler loop must be off or on",
-            SamplerParameter::LoopCrossfadeMs => {
-                "sampler loop crossfade must be between zero and 10000 ms"
+            SamplerParameter::Reverse
+            | SamplerParameter::LoopEnabled
+            | SamplerParameter::ChokeSelf
+            | SamplerParameter::SustainLoopReleaseTail
+            | SamplerParameter::LfoRetrigger => "sampler switch must be off or on",
+            SamplerParameter::LoopMode => "sampler loop mode must be forward or ping-pong",
+            SamplerParameter::CrossfadeLaw => "sampler crossfade law must be linear or equal-power",
+            SamplerParameter::DownPitchInterp => "sampler interpolation must be linear or cubic",
+            SamplerParameter::LoopCrossfadeMs
+            | SamplerParameter::FadeInMs
+            | SamplerParameter::FadeOutMs
+            | SamplerParameter::GlideMs => "sampler duration must be between zero and 10000 ms",
+            SamplerParameter::FilterMode => {
+                "sampler filter mode must be off, low-pass, high-pass, band-pass or notch"
+            }
+            SamplerParameter::FilterCutoffHz => {
+                "sampler filter cutoff must be between 20 and 20000 hz"
+            }
+            SamplerParameter::FilterResonance => {
+                "sampler filter resonance must be between zero and 98 percent"
+            }
+            SamplerParameter::FilterDriveDb => {
+                "sampler filter drive must be between zero and 24 db"
+            }
+            SamplerParameter::FilterEnvAmount => {
+                "sampler filter envelope amount must be between -72 and 72 semitones"
+            }
+            SamplerParameter::LfoShape => "sampler lfo shape must be sine, triangle, saw or square",
+            SamplerParameter::LfoRateHz => "sampler lfo rate must be between 0.01 and 50 hz",
+            SamplerParameter::LfoPitchSemitones => {
+                "sampler lfo pitch depth must be between zero and 24 semitones"
+            }
+            SamplerParameter::LfoFilterSemitones => {
+                "sampler lfo filter depth must be between zero and 48 semitones"
             }
             SamplerParameter::StartFrame
             | SamplerParameter::EndFrame
@@ -151,6 +201,7 @@ pub fn sampler_replacement_template_on_control(
         .map_err(sampler_state_error)?
         .region;
     authored.region = whole;
+    authored.v4.source_frames = 0;
     authored.mode = match authored.mode {
         AuthoredMode::Classic { .. } => AuthoredMode::Classic {
             loop_enabled: false,
@@ -200,6 +251,7 @@ pub fn is_sampler_configuration_history_on_control(
     allowed.voices = next.voices;
     allowed.loop_crossfade_ms = next.loop_crossfade_ms;
     allowed.envelope = next.envelope;
+    allowed.v4 = next.v4;
     Ok(allowed.replace_in(current).map_err(sampler_state_error)? == *target)
 }
 

@@ -45,6 +45,11 @@ pub struct VoiceCoefficients {
     /// Effective seam crossfade in source frames (offset order). Zero is a
     /// hard seam; otherwise it never exceeds the loop length or its pre-roll.
     pub(super) loop_crossfade: usize,
+    pub(super) loop_mode: v4::LoopMode,
+    pub(super) crossfade_law: v4::CrossfadeLaw,
+    pub(super) down_pitch_interp: v4::DownPitchInterpolation,
+    pub(super) fade_in_frames: u32,
+    pub(super) fade_out_frames: u32,
     pub(super) reverse: bool,
     pub(super) step: u64,
     /// Band-limited reconstruction above unity rate; derived from `step`.
@@ -147,6 +152,40 @@ impl VoiceCoefficients {
         }
     }
 
+    /// Full-precision f64 sample query for per-voice v4 DSP stages (filter/LFO).
+    #[inline]
+    pub(super) fn sample_f64_at_position_with_release(
+        &self,
+        pcm: DeviceResourcePcm<'_>,
+        age_frames: u64,
+        gate_frames: u64,
+        released_level: Option<f64>,
+        position: u128,
+    ) -> [f64; 2] {
+        if !self.matches_pcm(pcm) {
+            return [0.0; 2];
+        }
+        let envelope = match self.gate {
+            GateMode::Gate => {
+                self.envelope
+                    .sample_with_release_level(age_frames, gate_frames, released_level)
+            }
+            GateMode::Trigger => self.envelope.held(age_frames),
+        };
+        if envelope == 0.0 {
+            return [0.0; 2];
+        }
+        let Some((wrapped_pos, wrapped)) = self.wrap_position(position) else {
+            return [0.0; 2];
+        };
+        let out = self.sample_f64_wrapped_inner::<false>(pcm, wrapped_pos, wrapped, envelope);
+        if out[0].is_finite() && out[1].is_finite() {
+            out
+        } else {
+            [0.0; 2]
+        }
+    }
+
     #[inline]
     fn matches_pcm(&self, pcm: DeviceResourcePcm<'_>) -> bool {
         let channels = match pcm {
@@ -196,13 +235,32 @@ impl VoiceCoefficients {
         Some(index as u64)
     }
 
-    fn wrap_position(&self, position: u128) -> Option<(u128, bool)> {
+    pub(super) fn wrap_position(&self, position: u128) -> Option<(u128, bool)> {
         if let Some((start, end)) = self.loop_offsets {
-            let end = end as u128 * ONE;
-            let start = start as u128 * ONE;
-            if position >= end {
+            let start_q = start as u128 * ONE;
+            let end_q = end as u128 * ONE;
+            if self.loop_mode == v4::LoopMode::PingPong {
+                let max_q = end.saturating_sub(1) as u128 * ONE;
+                if position <= max_q {
+                    return Some((position, false));
+                }
+                let bounce_span = max_q.saturating_sub(start_q);
+                if bounce_span == 0 {
+                    return Some((start_q, false));
+                }
+                let delta = position - max_q;
+                let period = bounce_span.saturating_mul(2);
+                let cycle = delta % period;
+                let mirrored = if cycle < bounce_span {
+                    max_q - cycle
+                } else {
+                    start_q + (cycle - bounce_span)
+                };
+                return Some((mirrored, false));
+            }
+            if position >= end_q {
                 Some((
-                    wrap_loop_position(position, start, end),
+                    wrap_loop_position(position, start_q, end_q),
                     // With a seam crossfade, playback reached the loop start
                     // through the faded-in pre-roll, so band-limited taps before
                     // the loop start read that pre-roll, not the loop end.
@@ -218,13 +276,37 @@ impl VoiceCoefficients {
     }
 
     #[inline]
-    fn sample_wrapped_inner<const CHECK_FINITE: bool>(
+    fn fade_gain(&self, wrapped_pos: u128, wrapped: bool) -> f64 {
+        if self.fade_in_frames == 0 && self.fade_out_frames == 0 {
+            return 1.0;
+        }
+        let length = self.region.end - self.region.start;
+        let pos_frames = wrapped_pos as f64 / ONE as f64;
+        let mut gain = 1.0;
+        if self.fade_in_frames > 0 && !wrapped {
+            let eff_in = (self.fade_in_frames as usize).min(length) as f64;
+            if eff_in > 0.0 && pos_frames < eff_in {
+                gain *= (pos_frames / eff_in).clamp(0.0, 1.0);
+            }
+        }
+        if self.fade_out_frames > 0 && self.loop_offsets.is_none() {
+            let eff_out = (self.fade_out_frames as usize).min(length) as f64;
+            let rem = length as f64 - pos_frames;
+            if eff_out > 0.0 && rem < eff_out {
+                gain *= (rem / eff_out).clamp(0.0, 1.0);
+            }
+        }
+        gain
+    }
+
+    #[inline]
+    fn sample_f64_wrapped_inner<const CHECK_FINITE: bool>(
         &self,
         pcm: DeviceResourcePcm<'_>,
         wrapped_pos: u128,
         wrapped: bool,
         envelope: f64,
-    ) -> StereoFrame {
+    ) -> [f64; 2] {
         let Some(value) = self.source_at_wrapped::<CHECK_FINITE>(pcm, wrapped_pos, wrapped) else {
             return [0.0; 2];
         };
@@ -232,12 +314,28 @@ impl VoiceCoefficients {
         else {
             return [0.0; 2];
         };
+        let env = envelope * self.fade_gain(wrapped_pos, wrapped);
+        [
+            value[0] * self.channel_gain[0] * env,
+            value[1] * self.channel_gain[1] * env,
+        ]
+    }
+
+    #[inline]
+    fn sample_wrapped_inner<const CHECK_FINITE: bool>(
+        &self,
+        pcm: DeviceResourcePcm<'_>,
+        wrapped_pos: u128,
+        wrapped: bool,
+        envelope: f64,
+    ) -> StereoFrame {
+        let value =
+            self.sample_f64_wrapped_inner::<CHECK_FINITE>(pcm, wrapped_pos, wrapped, envelope);
         // Gain in f64 so finite f32 sources do not overflow. Saturation at
         // the representation boundary avoids NaN/Inf from otherwise valid
         // finite PCM and the bounded gain domain.
         std::array::from_fn(|channel| {
-            let value = value[channel] * self.channel_gain[channel] * envelope;
-            value.clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32
+            value[channel].clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32
         })
     }
 
@@ -274,13 +372,59 @@ impl VoiceCoefficients {
         if let Some(kernel) = self.kernel {
             return self.band_limited::<CHECK_FINITE>(pcm, kernel, index, fraction, wrapped);
         }
-        let mut next = index + 1;
-        if let Some((start, end)) = self.loop_offsets
-            && next == end
-        {
-            next = start;
+        let step_next = |i: usize| -> usize {
+            let mut n = i + 1;
+            if let Some((start, end)) = self.loop_offsets {
+                if self.loop_mode == v4::LoopMode::Forward && n == end {
+                    n = start;
+                } else if self.loop_mode == v4::LoopMode::PingPong && n >= end {
+                    n = end.saturating_sub(1);
+                }
+            }
+            n.min(length - 1)
+        };
+        let next = step_next(index);
+        if self.down_pitch_interp == v4::DownPitchInterpolation::CubicHermite {
+            let prev = if index == 0 {
+                0
+            } else if wrapped
+                && self.loop_mode == v4::LoopMode::Forward
+                && let Some((start, end)) = self.loop_offsets
+                && index == start
+            {
+                end - 1
+            } else {
+                index - 1
+            };
+            let next2 = step_next(next);
+            let (Some(f0), Some(f1), Some(f2), Some(f3)) = (
+                pcm.frame(source_index(prev)),
+                pcm.frame(source_index(index)),
+                pcm.frame(source_index(next)),
+                pcm.frame(source_index(next2)),
+            ) else {
+                return None;
+            };
+            if CHECK_FINITE
+                && f0
+                    .iter()
+                    .chain(&f1)
+                    .chain(&f2)
+                    .chain(&f3)
+                    .any(|value| !value.is_finite())
+            {
+                return None;
+            }
+            return Some(std::array::from_fn(|channel| {
+                v4::cubic_hermite(
+                    f64::from(f0[channel]),
+                    f64::from(f1[channel]),
+                    f64::from(f2[channel]),
+                    f64::from(f3[channel]),
+                    fraction,
+                )
+            }));
         }
-        next = next.min(length - 1);
         let (Some(a), Some(b)) = (
             pcm.frame(source_index(index)),
             pcm.frame(source_index(next)),
@@ -311,7 +455,7 @@ impl VoiceCoefficients {
         phase: u128,
         direct: [f64; 2],
     ) -> Option<[f64; 2]> {
-        if self.loop_crossfade == 0 {
+        if self.loop_crossfade == 0 || self.loop_mode == v4::LoopMode::PingPong {
             return Some(direct);
         }
         let Some((start, end)) = self.loop_offsets else {
@@ -324,8 +468,15 @@ impl VoiceCoefficients {
         }
         let pre_roll = self.source_value::<CHECK_FINITE>(pcm, phase - (end - start))?;
         let weight = (phase - fade_start) as f64 / (self.loop_crossfade as u128 * ONE) as f64;
+        let (w_out, w_in) = match self.crossfade_law {
+            v4::CrossfadeLaw::Linear => (1.0 - weight, weight),
+            v4::CrossfadeLaw::EqualPower => {
+                let angle = weight * std::f64::consts::FRAC_PI_2;
+                (angle.cos(), angle.sin())
+            }
+        };
         Some(std::array::from_fn(|channel| {
-            direct[channel] * (1.0 - weight) + pre_roll[channel] * weight
+            direct[channel] * w_out + pre_roll[channel] * w_in
         }))
     }
 
@@ -487,7 +638,9 @@ impl VoiceCoefficients {
             valid.fill([0.0; 2]);
             return;
         }
-        if let Some((start, end)) = self.loop_offsets {
+        if self.loop_mode == v4::LoopMode::Forward
+            && let Some((start, end)) = self.loop_offsets
+        {
             let start_q = start as u128 * ONE;
             let end_q = end as u128 * ONE;
             let span_q = end_q - start_q;

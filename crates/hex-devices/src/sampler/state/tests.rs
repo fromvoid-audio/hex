@@ -687,7 +687,10 @@ fn sampler_v2_states_migrate_and_save_as_v2_until_a_crossfade_needs_v3() {
         assert_eq!(SamplerState::from_native(&v2).unwrap(), expected);
         let migrated = definition.migrate_state(&v2).unwrap();
         assert_eq!(migrated.state_version(), STATE_VERSION);
-        assert_eq!(migrated.payload().len(), v2.payload().len() + 8);
+        assert_eq!(
+            migrated.payload().len(),
+            v2.payload().len() + 8 + v4::V4_EXTENSION_BYTES
+        );
         assert_eq!(migrated.asset_references(), v2.asset_references());
         assert_eq!(migrated.input_gain_millidb(), -750);
         assert_eq!(migrated.output_gain_millidb(), 1250);
@@ -698,18 +701,52 @@ fn sampler_v2_states_migrate_and_save_as_v2_until_a_crossfade_needs_v3() {
         assert_eq!(saved_form(&v2).unwrap(), v2);
         assert_eq!(saved_form(&migrated).unwrap(), v2);
         assert_eq!(expected.replace_in(&v2).unwrap(), v2);
-        // An authored crossfade saves as v3 and reopens with the same state.
+        // An authored crossfade (with default v4 settings) saves as v3 and reopens cleanly.
         let mut edited = expected.clone();
         edited.loop_crossfade_ms = 250.0;
         let saved = edited.replace_in(&v2).unwrap();
-        assert_eq!(saved.state_version(), STATE_VERSION);
+        assert_eq!(saved.state_version(), V3_STATE_VERSION);
         assert_eq!(saved.payload().len(), v2.payload().len() + 8);
         assert_eq!(saved_form(&saved).unwrap(), saved);
-        let reopened = NativeDeviceState::new(TYPE_ID, STATE_VERSION, saved.payload().to_vec())
+        let reopened = NativeDeviceState::new(TYPE_ID, V3_STATE_VERSION, saved.payload().to_vec())
             .unwrap()
             .with_host_metadata_from(&saved)
             .unwrap();
         assert_eq!(SamplerState::from_native(&reopened).unwrap(), edited);
+        let migrated_v3 = definition.migrate_state(&reopened).unwrap();
+        assert_eq!(migrated_v3.state_version(), STATE_VERSION);
+        assert_eq!(SamplerState::from_native(&migrated_v3).unwrap(), edited);
+        assert_eq!(saved_form(&migrated_v3).unwrap(), saved);
+        // Any non-default v4 field saves as v4 and round-trips every field.
+        let mut v4_edited = edited.clone();
+        v4_edited.v4.filter_mode = v4::FilterMode::LowPass;
+        v4_edited.v4.filter_cutoff_hz = 1200.0;
+        v4_edited.v4.filter_resonance = 0.5;
+        v4_edited.v4.voice_mode = v4::VoiceMode::Legato;
+        v4_edited.v4.glide_ms = 45.0;
+        v4_edited.v4.loop_mode = v4::LoopMode::PingPong;
+        v4_edited.v4.crossfade_law = v4::CrossfadeLaw::EqualPower;
+        v4_edited.v4.down_pitch_interp = v4::DownPitchInterpolation::CubicHermite;
+        v4_edited.v4.lfo_shape = v4::LfoShape::Triangle;
+        v4_edited.v4.lfo_rate_hz = 4.5;
+        v4_edited.v4.mod_wheel_depth = 0.75;
+        let saved_v4 = v4_edited.replace_in(&v2).unwrap();
+        assert_eq!(saved_v4.state_version(), STATE_VERSION);
+        assert_eq!(
+            saved_v4.payload().len(),
+            v2.payload().len() + 8 + v4::V4_EXTENSION_BYTES
+        );
+        assert_eq!(saved_form(&saved_v4).unwrap(), saved_v4);
+        assert_eq!(SamplerState::from_native(&saved_v4).unwrap(), v4_edited);
+        // Malformed v4 payloads (bad enum or reserved byte) are explicitly refused.
+        let mut bad_enum = saved_v4.payload().to_vec();
+        bad_enum[PREFIX_V3 + 4] = 99;
+        let bad_state = NativeDeviceState::new(TYPE_ID, STATE_VERSION, bad_enum).unwrap();
+        assert!(SamplerState::from_native(&bad_state).is_err());
+        let mut bad_reserved = saved_v4.payload().to_vec();
+        bad_reserved[PREFIX_V3 + 14] = 1;
+        let bad_state = NativeDeviceState::new(TYPE_ID, STATE_VERSION, bad_reserved).unwrap();
+        assert!(SamplerState::from_native(&bad_state).is_err());
     }
     let empty = NativeDeviceState::new(TYPE_ID, 2, b"empty".to_vec())
         .unwrap()
