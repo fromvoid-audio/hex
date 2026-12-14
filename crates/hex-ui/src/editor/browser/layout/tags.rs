@@ -1,24 +1,208 @@
-//! Browser tag filter selector and sample tag editor drawer.
+//! Browser tag filter selector, universal item tag editor drawer, and taxonomy management UI.
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+static PRESET_TAGS: std::sync::LazyLock<BTreeSet<&'static str>> = std::sync::LazyLock::new(|| {
+    TAG_GROUPS
+        .iter()
+        .flat_map(|(_, tags)| tags.iter().copied())
+        .collect()
+});
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TagAssignState {
+    None,
+    Partial,
+    All,
+}
+
+impl TagAssignState {
+    fn glyph(self) -> &'static str {
+        match self {
+            Self::None => "☐",
+            Self::Partial => "⊟",
+            Self::All => "☑",
+        }
+    }
+}
+
+struct CustomTagRow {
+    name: String,
+    parent: Option<String>,
+    depth: usize,
+}
+
+/// Orders all non-preset tags (plus any taxonomy-defined tags whose parent or
+/// children are custom) in deterministic pre-order tree traversal so nested
+/// tags render directly below their parent.
+fn ordered_custom_tags(
+    all_tags: &[String],
+    taxonomy: &BTreeMap<String, Option<String>>,
+) -> Vec<CustomTagRow> {
+    let custom_set: BTreeSet<&str> = all_tags
+        .iter()
+        .map(String::as_str)
+        .filter(|tag| !PRESET_TAGS.contains(*tag))
+        .collect();
+    if custom_set.is_empty() {
+        return Vec::new();
+    }
+    let mut children_by_parent: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut roots: Vec<&str> = Vec::new();
+    for &tag in &custom_set {
+        let parent = taxonomy.get(tag).and_then(|p| p.as_deref());
+        if let Some(parent_name) = parent
+            && custom_set.contains(parent_name)
+        {
+            children_by_parent.entry(parent_name).or_default().push(tag);
+        } else {
+            roots.push(tag);
+        }
+    }
+    roots.sort_unstable();
+    for kids in children_by_parent.values_mut() {
+        kids.sort_unstable();
+    }
+    let mut out = Vec::with_capacity(custom_set.len());
+    let mut visited = BTreeSet::new();
+    fn visit<'a>(
+        node: &'a str,
+        depth: usize,
+        taxonomy: &BTreeMap<String, Option<String>>,
+        children: &BTreeMap<&'a str, Vec<&'a str>>,
+        visited: &mut BTreeSet<&'a str>,
+        out: &mut Vec<CustomTagRow>,
+    ) {
+        if !visited.insert(node) || depth > hex_library::boundary::MAX_TAXONOMY_DEPTH {
+            return;
+        }
+        let parent = taxonomy.get(node).and_then(|p| p.clone());
+        out.push(CustomTagRow {
+            name: node.to_owned(),
+            parent,
+            depth,
+        });
+        if let Some(kids) = children.get(node) {
+            for &kid in kids {
+                visit(kid, depth + 1, taxonomy, children, visited, out);
+            }
+        }
+    }
+    for root in roots {
+        visit(
+            root,
+            0,
+            taxonomy,
+            &children_by_parent,
+            &mut visited,
+            &mut out,
+        );
+    }
+    // Defensive fallback for any remaining entry.
+    for tag in custom_set {
+        if visited.insert(tag) {
+            out.push(CustomTagRow {
+                name: tag.to_owned(),
+                parent: taxonomy.get(tag).and_then(|p| p.clone()),
+                depth: 0,
+            });
+        }
+    }
+    out
+}
+
+fn render_tag_chip(
+    active_theme: theme::ActiveTheme,
+    id: (&'static str, usize),
+    selector: String,
+    label: String,
+    active: bool,
+    on_click: impl Fn(&mut EditorView, &MouseDownEvent, &mut Window, &mut Context<EditorView>) + 'static,
+    cx: &mut Context<EditorView>,
+) -> gpui::Stateful<Div> {
+    let chip_bg = if active {
+        active_theme.color(theme::PaletteRole::Secondary)
+    } else {
+        active_theme.color(theme::PaletteRole::Background)
+    };
+    let chip_ink = if active {
+        theme::readable_text(chip_bg, active_theme.color(theme::PaletteRole::Background))
+    } else {
+        active_theme.color(theme::PaletteRole::Text)
+    };
+    div()
+        .id(id)
+        .debug_selector(move || selector.clone())
+        .cursor_pointer()
+        .px_1()
+        .py(px(1.0))
+        .rounded(px(2.0))
+        .border_1()
+        .border_color(rgb(active_theme.color(if active {
+            theme::PaletteRole::Secondary
+        } else {
+            theme::PaletteRole::Border
+        })))
+        .bg(rgb(chip_bg))
+        .text_xs()
+        .text_color(rgb(chip_ink))
+        .on_mouse_down(MouseButton::Left, cx.listener(on_click))
+        .child(theme::text(label))
+}
+
+fn mini_action(
+    active_theme: theme::ActiveTheme,
+    id: (&'static str, usize),
+    selector: String,
+    glyph: &'static str,
+    tooltip: &'static str,
+    on_click: impl Fn(&mut EditorView, &MouseDownEvent, &mut Window, &mut Context<EditorView>) + 'static,
+    cx: &mut Context<EditorView>,
+) -> gpui::Stateful<Div> {
+    let description = theme::text(tooltip);
+    div()
+        .id(id)
+        .debug_selector(move || selector.clone())
+        .cursor_pointer()
+        .px(px(2.0))
+        .rounded(px(2.0))
+        .text_xs()
+        .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
+        .hover(move |s| {
+            s.bg(rgb(active_theme.color(theme::PaletteRole::Hover)))
+                .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
+        })
+        .tooltip(move |_, cx| {
+            cx.new(|_| super::super::super::transport::MiniTooltip {
+                kind: crate::tooltips::Kind::Identification,
+                description: description.clone(),
+            })
+            .into()
+        })
+        .on_mouse_down(MouseButton::Left, cx.listener(on_click))
+        .child(theme::text(glyph))
+}
 
 impl EditorView {
     pub(in crate::editor::browser) fn browser_tag_selector(&self, cx: &mut Context<Self>) -> Div {
         let active_theme = theme::ActiveTheme::get(cx);
-        let mut tags = div()
+        if !self.browser.layout.tags_visible {
+            return div();
+        }
+        let mut outer = div()
             .id("browser-tag-selector")
             .max_h(px(180.0))
             .flex_shrink_0()
             .min_h_0()
-            .overflow_y_scroll()
+            .flex()
+            .flex_col()
             .debug_selector(|| "browser-tag-selector".to_owned());
-        if !self.browser.layout.tags_visible {
-            return div();
-        }
         let active_count = self.browser.samples.active_tag_count();
         if active_count > 0 {
-            let matching = self.browser_visible_entries(cx).len();
-            tags = tags.child(
+            let matching = self.browser_result_count(cx);
+            outer = outer.child(
                 div()
+                    .flex_shrink_0()
                     .px_2()
                     .py(px(2.0))
                     .flex()
@@ -52,6 +236,7 @@ impl EditorView {
                                     view.browser.samples.clear_active_tags();
                                     view.browser.random_context_sample = None;
                                     view.browser.selected_index = 0;
+                                    view.browser.selected_indices.clear();
                                     cx.notify();
                                 }),
                             )
@@ -59,6 +244,11 @@ impl EditorView {
                     ),
             );
         }
+        let mut tags = div()
+            .id("browser-tag-selector-groups")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll();
         for (index, (name, values)) in TAG_GROUPS.into_iter().enumerate() {
             let open = self.browser.layout.group_open[index];
             let selected_in_group = self.browser.samples.group_tag_count(index);
@@ -91,53 +281,96 @@ impl EditorView {
                 group = group.child(div().px_2().pb_1().flex().flex_wrap().gap_1().children(
                     values.iter().enumerate().map(|(value_idx, &value)| {
                         let active = self.browser.samples.is_group_tag_active(index, value);
-                        let chip_bg = if active {
-                            active_theme.color(theme::PaletteRole::Secondary)
-                        } else {
-                            active_theme.color(theme::PaletteRole::Background)
-                        };
-                        let chip_ink = if active {
-                            theme::readable_text(
-                                chip_bg,
-                                active_theme.color(theme::PaletteRole::Background),
-                            )
-                        } else {
-                            active_theme.color(theme::PaletteRole::Text)
-                        };
-                        div()
-                            .id(("browser-tag-chip", index * 32 + value_idx))
-                            .debug_selector(move || format!("browser-tag-chip-{index}-{value}"))
-                            .cursor_pointer()
-                            .px_1()
-                            .py(px(1.0))
-                            .rounded(px(2.0))
-                            .border_1()
-                            .border_color(rgb(active_theme.color(if active {
-                                theme::PaletteRole::Secondary
-                            } else {
-                                theme::PaletteRole::Border
-                            })))
-                            .bg(rgb(chip_bg))
-                            .text_xs()
-                            .text_color(rgb(chip_ink))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |view, _, window, cx| {
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                    view.browser.samples.toggle_group_tag(index, value);
-                                    view.browser.random_context_sample = None;
-                                    view.browser.selected_index = 0;
-                                    cx.notify();
-                                }),
-                            )
-                            .child(theme::text(value))
+                        render_tag_chip(
+                            active_theme,
+                            ("browser-tag-chip", index * 32 + value_idx),
+                            format!("browser-tag-chip-{index}-{value}"),
+                            value.to_owned(),
+                            active,
+                            move |view, _, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                view.browser.samples.toggle_group_tag(index, value);
+                                view.browser.random_context_sample = None;
+                                view.browser.selected_index = 0;
+                                view.browser.selected_indices.clear();
+                                cx.notify();
+                            },
+                            cx,
+                        )
                     }),
                 ));
             }
             tags = tags.child(group);
         }
-        div().child(tags)
+        let custom_rows = ordered_custom_tags(
+            self.browser.samples.tag_names(),
+            self.browser.samples.catalog.tag_taxonomy(),
+        );
+        if !custom_rows.is_empty() {
+            let group_idx = samples::CUSTOM_TAG_GROUP;
+            let open = self.browser.layout.group_open[group_idx];
+            let selected_in_group = self.browser.samples.group_tag_count(group_idx);
+            let heading = if selected_in_group > 0 {
+                format!(
+                    "custom ({selected_in_group}) {}",
+                    if open { "▾" } else { "▸" }
+                )
+            } else {
+                format!("custom {}", if open { "▾" } else { "▸" })
+            };
+            let mut group = browser_divider(active_theme).child(
+                div()
+                    .id(("browser-tag-group", group_idx))
+                    .debug_selector(move || format!("browser-tag-group-{group_idx}"))
+                    .cursor_pointer()
+                    .px_2()
+                    .py(px(2.0))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, _, _, cx| {
+                            view.browser.layout.group_open[group_idx] =
+                                !view.browser.layout.group_open[group_idx];
+                            cx.notify();
+                        }),
+                    )
+                    .child(browser_caption(heading)),
+            );
+            if open {
+                group = group.child(div().px_2().pb_1().flex().flex_wrap().gap_1().children(
+                    custom_rows.into_iter().enumerate().map(|(val_idx, row)| {
+                        let active = self
+                            .browser
+                            .samples
+                            .is_group_tag_active(group_idx, &row.name);
+                        let label = match row.parent.as_deref() {
+                            Some(parent) => format!("{parent} › {}", row.name),
+                            None => row.name.clone(),
+                        };
+                        let tag_click = row.name.clone();
+                        render_tag_chip(
+                            active_theme,
+                            ("browser-tag-chip-custom", val_idx),
+                            format!("browser-tag-chip-{group_idx}-{}", row.name),
+                            label,
+                            active,
+                            move |view, _, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                view.browser.samples.toggle_group_tag(group_idx, &tag_click);
+                                view.browser.random_context_sample = None;
+                                view.browser.selected_index = 0;
+                                view.browser.selected_indices.clear();
+                                cx.notify();
+                            },
+                            cx,
+                        )
+                    }),
+                ));
+            }
+            tags = tags.child(group);
+        }
+        div().child(outer.child(tags))
     }
 
     pub(super) fn browser_tag_target_sample(&self, cx: &App) -> Option<PathBuf> {
@@ -145,14 +378,6 @@ impl EditorView {
             return None;
         }
         self.browser_selected_sample(cx)
-    }
-
-    pub(super) fn current_tag_sample<'a>(
-        &self,
-        painted: Option<&'a std::path::Path>,
-        cx: &App,
-    ) -> Option<&'a std::path::Path> {
-        painted.filter(|path| self.browser_tag_target_sample(cx).as_deref() == Some(*path))
     }
 
     fn browser_collection_assignment_target(&self, cx: &App) -> Option<BrowserItemKey> {
@@ -168,6 +393,26 @@ impl EditorView {
         })
     }
 
+    fn tag_assign_state(&self, targets: &[BrowserTagTarget], tag: &str) -> TagAssignState {
+        if targets.is_empty() {
+            return TagAssignState::None;
+        }
+        let count = targets
+            .iter()
+            .filter(|target| {
+                self.tags_for_browser_target(target)
+                    .is_some_and(|set| set.contains(tag))
+            })
+            .count();
+        if count == 0 {
+            TagAssignState::None
+        } else if count == targets.len() {
+            TagAssignState::All
+        } else {
+            TagAssignState::Partial
+        }
+    }
+
     pub(in crate::editor::browser) fn browser_tag_editor(
         &self,
         width: f32,
@@ -177,19 +422,17 @@ impl EditorView {
             return None;
         }
         let active_theme = theme::ActiveTheme::get(cx);
-        let target = self.browser_collection_assignment_target(cx).map(Rc::new);
-        let target_path = match target.as_deref() {
-            Some(BrowserItemKey::Entry(path, EntryKind::WaveAudio)) => Some(path),
-            _ => None,
-        };
-        let assigned_tags: std::collections::BTreeSet<String> = target_path
-            .and_then(|path| self.browser.samples.catalog.tags_for(path))
-            .cloned()
-            .unwrap_or_default();
-        let header_status = if target_path.is_some() {
-            format!("{} assigned", assigned_tags.len())
-        } else {
-            "select a sample to edit tags".into()
+        let collection_target = self.browser_collection_assignment_target(cx).map(Rc::new);
+        let targets = Rc::new(self.browser_selected_tag_targets(cx));
+        let header_status = match targets.len() {
+            0 => "select an item to edit tags".into(),
+            1 => {
+                let count = self
+                    .tags_for_browser_target(&targets[0])
+                    .map_or(0, BTreeSet::len);
+                format!("{count} assigned")
+            }
+            n => format!("{n} items selected"),
         };
         let mut editor = div()
             .id("browser-tag-editor")
@@ -236,187 +479,18 @@ impl EditorView {
             .min_h_0()
             .overflow_y_scroll();
         if !self.browser.layout.collections.is_empty() {
-            let mut col_section =
-                browser_divider(active_theme).child(browser_heading(active_theme, "collections"));
-            for (idx, item) in self
-                .browser
-                .layout
-                .collections
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| item.enabled)
-                .take(MAX_EDITABLE_COLLECTIONS)
-            {
-                let destination = item.target(idx);
-                let col_name = &destination.name;
-                let col_color = item.color;
-                let assigned = match target.as_deref() {
-                    Some(BrowserItemKey::Entry(path, EntryKind::WaveAudio)) => self
-                        .browser
-                        .samples
-                        .catalog
-                        .collection_members(col_name)
-                        .is_some_and(|members| members.contains(path)),
-                    Some(BrowserItemKey::Device(class, id)) => collection_device_key(*class, *id)
-                        .is_some_and(|key| item.devices.contains(&key)),
-                    Some(BrowserItemKey::Plugin(
-                        module,
-                        hex_plugin_catalog::RowClass::Vst3(cid),
-                    )) => item
-                        .plugins
-                        .iter()
-                        .any(|saved| &saved.module == module && &saved.cid == cid),
-                    _ => false,
-                };
-                let painted_target = target.clone();
-                let enabled = painted_target.is_some();
-                let label = format!("{} {col_name}", if assigned { "☑" } else { "☐" });
-                col_section = col_section.child(
-                    div()
-                        .id(("browser-collection-assign", idx))
-                        .debug_selector(move || format!("browser-collection-assign-{idx}"))
-                        .px_2()
-                        .py(px(2.0))
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .when(enabled, |row| {
-                            row.cursor_pointer().hover(move |s| {
-                                s.bg(rgb(active_theme.color(theme::PaletteRole::Hover)))
-                            })
-                        })
-                        .text_xs()
-                        .text_color(rgb(active_theme.color(if assigned {
-                            theme::PaletteRole::Secondary
-                        } else if enabled {
-                            theme::PaletteRole::Text
-                        } else {
-                            theme::PaletteRole::Muted
-                        })))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |view, _, window, cx| {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                if view
-                                    .browser
-                                    .layout
-                                    .collection_at_target(&destination)
-                                    .is_none_or(|item| !item.enabled)
-                                {
-                                    return;
-                                }
-                                let current = view.browser_collection_assignment_target(cx);
-                                if current.as_ref() != painted_target.as_deref() {
-                                    return;
-                                }
-                                let outcome = match current {
-                                    Some(BrowserItemKey::Entry(path, EntryKind::WaveAudio)) => {
-                                        view.toggle_sample_collection(&path, &destination.name, cx)
-                                    }
-                                    Some(BrowserItemKey::Device(class, id)) => {
-                                        view.toggle_device_collection(class, id, idx, cx)
-                                    }
-                                    Some(BrowserItemKey::Plugin(
-                                        module,
-                                        hex_plugin_catalog::RowClass::Vst3(cid),
-                                    )) => view.toggle_plugin_collection(module, cid, idx, cx),
-                                    _ => return,
-                                };
-                                if let Err(err) = outcome {
-                                    view.browser.layout.mini_tag_error = Some(err.into());
-                                }
-                                cx.notify();
-                            }),
-                        )
-                        .child(
-                            div()
-                                .size(px(6.0))
-                                .flex_shrink_0()
-                                .bg(rgb(theme::element_colors(active_theme, col_color).accent)),
-                        )
-                        .child(theme::text(label)),
-                );
-            }
-            if let Some(input) = self.browser.layout.collection_add_input.clone() {
-                let input_for_keys = input.clone();
-                col_section = col_section.child(
-                    div()
-                        .id("browser-collection-add-input")
-                        .debug_selector(|| "browser-collection-add-input".to_owned())
-                        .px_2()
-                        .py(px(2.0))
-                        .on_key_down(cx.listener(
-                            move |view, event: &gpui::KeyDownEvent, window, cx| {
-                                if event.keystroke.modifiers.modified() {
-                                    return;
-                                }
-                                match event.keystroke.key.as_str() {
-                                    "enter" => {
-                                        let raw = input_for_keys.read(cx).text().to_owned();
-                                        match view.create_browser_collection(
-                                            &raw,
-                                            hex_project::ElementColor::Amber,
-                                            cx,
-                                        ) {
-                                            Ok(_) => {
-                                                view.browser.layout.mini_tag_error = None;
-                                                view.browser.layout.collection_add_input = None;
-                                                view.browser.results_focus.focus(window);
-                                            }
-                                            Err(err) => {
-                                                view.browser.layout.mini_tag_error =
-                                                    Some(err.into());
-                                            }
-                                        }
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    }
-                                    "escape" => {
-                                        view.browser.layout.collection_add_input = None;
-                                        view.browser.results_focus.focus(window);
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    }
-                                    _ => {}
-                                }
-                            },
-                        ))
-                        .child(input),
-                );
-            } else if self.browser.layout.collections.len() < MAX_EDITABLE_COLLECTIONS {
-                col_section = col_section.child(
-                    div()
-                        .id("browser-collection-add")
-                        .debug_selector(|| "browser-collection-add".to_owned())
-                        .px_2()
-                        .py(px(2.0))
-                        .cursor_pointer()
-                        .text_xs()
-                        .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|view, _, window, cx| {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                let input =
-                                    cx.new(|cx| browser_input::collection_name_input(None, cx));
-                                let focus = input.read(cx).focus_handle().clone();
-                                view.browser.layout.collection_add_input = Some(input);
-                                focus.focus(window);
-                                cx.notify();
-                            }),
-                        )
-                        .child(theme::text("+ new collection…")),
-                );
-            }
-            groups = groups.child(col_section);
+            groups = groups.child(self.browser_tag_editor_collections(
+                active_theme,
+                collection_target,
+                cx,
+            ));
         }
         for (group_idx, (name, values)) in TAG_GROUPS.into_iter().enumerate() {
             let open = self.browser.layout.editor_group_open[group_idx];
             let mut section = browser_divider(active_theme).child(
                 div()
                     .id(("browser-tag-editor-group", group_idx))
+                    .debug_selector(move || format!("browser-tag-editor-group-{group_idx}"))
                     .cursor_pointer()
                     .px_2()
                     .py(px(2.0))
@@ -435,10 +509,10 @@ impl EditorView {
             );
             if open {
                 for (val_idx, &value) in values.iter().enumerate() {
-                    let checked = assigned_tags.contains(value);
-                    let path_for_click = target_path.cloned();
-                    let label = format!("{} {value}", if checked { "☑" } else { "☐" });
-                    let enabled = path_for_click.is_some();
+                    let state = self.tag_assign_state(&targets, value);
+                    let targets_for_click = Rc::clone(&targets);
+                    let label = format!("{} {value}", state.glyph());
+                    let enabled = !targets_for_click.is_empty();
                     section = section.child(
                         div()
                             .id(("browser-tag-editor-row", group_idx * 32 + val_idx))
@@ -453,21 +527,25 @@ impl EditorView {
                                 })
                             })
                             .text_xs()
-                            .text_color(rgb(active_theme.color(if checked {
-                                theme::PaletteRole::Secondary
-                            } else if enabled {
-                                theme::PaletteRole::Text
-                            } else {
-                                theme::PaletteRole::Muted
+                            .text_color(rgb(active_theme.color(match state {
+                                TagAssignState::All => theme::PaletteRole::Secondary,
+                                TagAssignState::Partial => theme::PaletteRole::Primary,
+                                TagAssignState::None if enabled => theme::PaletteRole::Text,
+                                TagAssignState::None => theme::PaletteRole::Muted,
                             })))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |view, _, window, cx| {
                                     window.prevent_default();
                                     cx.stop_propagation();
-                                    if let Some(path) =
-                                        view.current_tag_sample(path_for_click.as_deref(), cx)
-                                        && let Err(err) = view.toggle_sample_tag(path, value, cx)
+                                    if !targets_for_click.is_empty()
+                                        && view.browser_selected_tag_targets(cx)
+                                            == *targets_for_click
+                                        && let Err(err) = view.bulk_toggle_browser_targets_tag(
+                                            &targets_for_click,
+                                            value,
+                                            cx,
+                                        )
                                     {
                                         view.browser.layout.mini_tag_error = Some(err.into());
                                     }
@@ -480,62 +558,679 @@ impl EditorView {
             }
             groups = groups.child(section);
         }
-        // Custom tags not covered by preset groups.
-        static PRESET_TAGS: std::sync::LazyLock<std::collections::BTreeSet<&str>> =
-            std::sync::LazyLock::new(|| {
-                TAG_GROUPS
-                    .iter()
-                    .flat_map(|(_, tags)| tags.iter().copied())
-                    .collect()
-            });
-        let mut custom_tags = self
-            .browser
-            .samples
-            .tag_names()
-            .iter()
-            .filter(|tag| !PRESET_TAGS.contains(tag.as_str()))
-            .peekable();
-        if custom_tags.peek().is_some() {
-            let mut custom =
-                browser_divider(active_theme).child(browser_heading(active_theme, "custom"));
-            for (idx, tag) in custom_tags.cloned().enumerate() {
-                let checked = assigned_tags.contains(&tag);
-                let path_for_click = target_path.cloned();
-                let label = format!("{} {tag}", if checked { "☑" } else { "☐" });
-                let tag_click = tag.clone();
-                custom = custom.child(
-                    div()
-                        .id(("browser-tag-editor-custom", idx))
-                        .debug_selector(move || format!("browser-tag-editor-custom-{tag}"))
-                        .px_2()
-                        .py(px(2.0))
-                        .cursor_pointer()
-                        .text_xs()
-                        .text_color(rgb(active_theme.color(if checked {
-                            theme::PaletteRole::Secondary
-                        } else {
-                            theme::PaletteRole::Text
-                        })))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |view, _, window, cx| {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                                if let Some(path) =
-                                    view.current_tag_sample(path_for_click.as_deref(), cx)
-                                    && let Err(err) = view.toggle_sample_tag(path, &tag_click, cx)
-                                {
-                                    view.browser.layout.mini_tag_error = Some(err.into());
-                                }
-                                cx.notify();
-                            }),
-                        )
-                        .child(theme::text(label)),
-                );
-            }
-            groups = groups.child(custom);
-        }
+        groups = groups.child(self.browser_tag_editor_custom_taxonomy(active_theme, targets, cx));
         editor = editor.child(groups);
         Some(div().flex().flex_shrink_0().min_h_0().child(editor))
+    }
+
+    fn browser_tag_editor_collections(
+        &self,
+        active_theme: theme::ActiveTheme,
+        target: Option<Rc<BrowserItemKey>>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut col_section =
+            browser_divider(active_theme).child(browser_heading(active_theme, "collections"));
+        for (idx, item) in self
+            .browser
+            .layout
+            .collections
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.enabled)
+            .take(MAX_EDITABLE_COLLECTIONS)
+        {
+            let destination = item.target(idx);
+            let col_name = &destination.name;
+            let col_color = item.color;
+            let assigned = match target.as_deref() {
+                Some(BrowserItemKey::Entry(path, EntryKind::WaveAudio)) => self
+                    .browser
+                    .samples
+                    .catalog
+                    .collection_members(col_name)
+                    .is_some_and(|members| members.contains(path)),
+                Some(BrowserItemKey::Device(class, id)) => collection_device_key(*class, *id)
+                    .is_some_and(|key| item.devices.contains(&key)),
+                Some(BrowserItemKey::Plugin(module, hex_plugin_catalog::RowClass::Vst3(cid))) => {
+                    item.plugins
+                        .iter()
+                        .any(|saved| &saved.module == module && &saved.cid == cid)
+                }
+                _ => false,
+            };
+            let painted_target = target.clone();
+            let enabled = painted_target.is_some();
+            let label = format!("{} {col_name}", if assigned { "☑" } else { "☐" });
+            col_section = col_section.child(
+                div()
+                    .id(("browser-collection-assign", idx))
+                    .debug_selector(move || format!("browser-collection-assign-{idx}"))
+                    .px_2()
+                    .py(px(2.0))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .when(enabled, |row| {
+                        row.cursor_pointer().hover(move |s| {
+                            s.bg(rgb(active_theme.color(theme::PaletteRole::Hover)))
+                        })
+                    })
+                    .text_xs()
+                    .text_color(rgb(active_theme.color(if assigned {
+                        theme::PaletteRole::Secondary
+                    } else if enabled {
+                        theme::PaletteRole::Text
+                    } else {
+                        theme::PaletteRole::Muted
+                    })))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, _, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            if view
+                                .browser
+                                .layout
+                                .collection_at_target(&destination)
+                                .is_none_or(|item| !item.enabled)
+                            {
+                                return;
+                            }
+                            let current = view.browser_collection_assignment_target(cx);
+                            if current.as_ref() != painted_target.as_deref() {
+                                return;
+                            }
+                            let outcome = match current {
+                                Some(BrowserItemKey::Entry(path, EntryKind::WaveAudio)) => {
+                                    view.toggle_sample_collection(&path, &destination.name, cx)
+                                }
+                                Some(BrowserItemKey::Device(class, id)) => {
+                                    view.toggle_device_collection(class, id, idx, cx)
+                                }
+                                Some(BrowserItemKey::Plugin(
+                                    module,
+                                    hex_plugin_catalog::RowClass::Vst3(cid),
+                                )) => view.toggle_plugin_collection(module, cid, idx, cx),
+                                _ => return,
+                            };
+                            if let Err(err) = outcome {
+                                view.browser.layout.mini_tag_error = Some(err.into());
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .size(px(6.0))
+                            .flex_shrink_0()
+                            .bg(rgb(theme::element_colors(active_theme, col_color).accent)),
+                    )
+                    .child(theme::text(label)),
+            );
+        }
+        if let Some(input) = self.browser.layout.collection_add_input.clone() {
+            let input_for_keys = input.clone();
+            col_section = col_section.child(
+                div()
+                    .id("browser-collection-add-input")
+                    .debug_selector(|| "browser-collection-add-input".to_owned())
+                    .px_2()
+                    .py(px(2.0))
+                    .on_key_down(cx.listener(
+                        move |view, event: &gpui::KeyDownEvent, window, cx| {
+                            if event.keystroke.modifiers.modified() {
+                                return;
+                            }
+                            match event.keystroke.key.as_str() {
+                                "enter" => {
+                                    let raw = input_for_keys.read(cx).text().to_owned();
+                                    match view.create_browser_collection(
+                                        &raw,
+                                        hex_project::ElementColor::Amber,
+                                        cx,
+                                    ) {
+                                        Ok(_) => {
+                                            view.browser.layout.mini_tag_error = None;
+                                            view.browser.layout.collection_add_input = None;
+                                            view.browser.results_focus.focus(window);
+                                        }
+                                        Err(err) => {
+                                            view.browser.layout.mini_tag_error = Some(err.into());
+                                        }
+                                    }
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }
+                                "escape" => {
+                                    view.browser.layout.collection_add_input = None;
+                                    view.browser.results_focus.focus(window);
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }
+                                _ => {}
+                            }
+                        },
+                    ))
+                    .child(input),
+            );
+        } else if self.browser.layout.collections.len() < MAX_EDITABLE_COLLECTIONS {
+            col_section = col_section.child(
+                div()
+                    .id("browser-collection-add")
+                    .debug_selector(|| "browser-collection-add".to_owned())
+                    .px_2()
+                    .py(px(2.0))
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|view, _, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            let input = cx.new(|cx| browser_input::collection_name_input(None, cx));
+                            let focus = input.read(cx).focus_handle().clone();
+                            view.browser.layout.collection_add_input = Some(input);
+                            focus.focus(window);
+                            cx.notify();
+                        }),
+                    )
+                    .child(theme::text("+ new collection…")),
+            );
+        }
+        col_section
+    }
+
+    fn browser_tag_editor_custom_taxonomy(
+        &self,
+        active_theme: theme::ActiveTheme,
+        targets: Rc<Vec<BrowserTagTarget>>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let custom_rows = ordered_custom_tags(
+            self.browser.samples.tag_names(),
+            self.browser.samples.catalog.tag_taxonomy(),
+        );
+        let mut custom =
+            browser_divider(active_theme).child(browser_heading(active_theme, "custom tags"));
+        let all_tag_names = self.browser.samples.tag_names().to_vec();
+
+        for (idx, row) in custom_rows.into_iter().enumerate() {
+            let tag = row.name;
+            let state = self.tag_assign_state(&targets, &tag);
+            let enabled = !targets.is_empty();
+            let renaming_this = self
+                .browser
+                .layout
+                .tag_rename_input
+                .as_ref()
+                .is_some_and(|(old, _)| old == &tag);
+            if renaming_this
+                && let Some((old_name, input)) = self.browser.layout.tag_rename_input.clone()
+            {
+                let input_for_keys = input.clone();
+                custom = custom.child(
+                    div()
+                        .id("browser-tag-rename-input")
+                        .debug_selector(|| "browser-tag-rename-input".to_owned())
+                        .px_2()
+                        .py(px(2.0))
+                        .on_key_down(cx.listener(
+                            move |view, event: &gpui::KeyDownEvent, window, cx| {
+                                if event.keystroke.modifiers.modified() {
+                                    return;
+                                }
+                                match event.keystroke.key.as_str() {
+                                    "enter" => {
+                                        let raw = input_for_keys.read(cx).text().to_owned();
+                                        match view.rename_browser_tag(&old_name, &raw, cx) {
+                                            Ok(_) => {
+                                                view.browser.layout.mini_tag_error = None;
+                                                view.browser.layout.tag_rename_input = None;
+                                                view.browser.results_focus.focus(window);
+                                            }
+                                            Err(err) => {
+                                                view.browser.layout.mini_tag_error =
+                                                    Some(err.into());
+                                            }
+                                        }
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }
+                                    "escape" => {
+                                        view.browser.layout.tag_rename_input = None;
+                                        view.browser.results_focus.focus(window);
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }
+                                    _ => {}
+                                }
+                            },
+                        ))
+                        .child(input),
+                );
+                continue;
+            }
+            let indent = "  ".repeat(row.depth);
+            let branch = if row.depth > 0 { "↳ " } else { "" };
+            let label = format!("{indent}{branch}{} {tag}", state.glyph());
+            let targets_for_click = Rc::clone(&targets);
+            let tag_toggle = tag.clone();
+            let tag_selector = tag.clone();
+            let tag_child = tag.clone();
+            let tag_child_sel = tag.clone();
+            let tag_rename = tag.clone();
+            let tag_rename_sel = tag.clone();
+            let tag_reparent = tag.clone();
+            let tag_reparent_sel = tag.clone();
+            let tag_merge = tag.clone();
+            let tag_merge_sel = tag.clone();
+            let tag_delete = tag.clone();
+            let tag_delete_sel = tag.clone();
+
+            custom = custom.child(
+                div()
+                    .px_2()
+                    .py(px(1.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .id(("browser-tag-editor-custom", idx))
+                            .debug_selector(move || {
+                                format!("browser-tag-editor-custom-{tag_selector}")
+                            })
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .when(enabled, |r| {
+                                r.cursor_pointer().hover(move |s| {
+                                    s.bg(rgb(active_theme.color(theme::PaletteRole::Hover)))
+                                })
+                            })
+                            .text_xs()
+                            .text_color(rgb(active_theme.color(match state {
+                                TagAssignState::All => theme::PaletteRole::Secondary,
+                                TagAssignState::Partial => theme::PaletteRole::Primary,
+                                TagAssignState::None if enabled => theme::PaletteRole::Text,
+                                TagAssignState::None => theme::PaletteRole::Muted,
+                            })))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |view, _, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    if !targets_for_click.is_empty()
+                                        && view.browser_selected_tag_targets(cx)
+                                            == *targets_for_click
+                                        && let Err(err) = view.bulk_toggle_browser_targets_tag(
+                                            &targets_for_click,
+                                            &tag_toggle,
+                                            cx,
+                                        )
+                                    {
+                                        view.browser.layout.mini_tag_error = Some(err.into());
+                                    }
+                                    cx.notify();
+                                }),
+                            )
+                            .child(theme::text(label)),
+                    )
+                    .child(mini_action(
+                        active_theme,
+                        ("browser-tag-add-child", idx),
+                        format!("browser-tag-add-child-{tag_child_sel}"),
+                        "+",
+                        "add child tag",
+                        move |view, _, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            let input = cx
+                                .new(|cx| browser_input::taxonomy_tag_input(None, "child tag", cx));
+                            let focus = input.read(cx).focus_handle().clone();
+                            view.browser.layout.tag_rename_input = None;
+                            view.browser.layout.tag_reparent_source = None;
+                            view.browser.layout.tag_merge_source = None;
+                            view.browser.layout.tag_create_input =
+                                Some((Some(tag_child.clone()), input));
+                            focus.focus(window);
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .child(mini_action(
+                        active_theme,
+                        ("browser-tag-rename", idx),
+                        format!("browser-tag-rename-{tag_rename_sel}"),
+                        "✎",
+                        "rename tag",
+                        move |view, _, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            let input = cx.new(|cx| {
+                                browser_input::taxonomy_tag_input(Some(&tag_rename), "tag name", cx)
+                            });
+                            let focus = input.read(cx).focus_handle().clone();
+                            view.browser.layout.tag_create_input = None;
+                            view.browser.layout.tag_reparent_source = None;
+                            view.browser.layout.tag_merge_source = None;
+                            view.browser.layout.tag_rename_input =
+                                Some((tag_rename.clone(), input));
+                            focus.focus(window);
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .child(mini_action(
+                        active_theme,
+                        ("browser-tag-reparent", idx),
+                        format!("browser-tag-reparent-{tag_reparent_sel}"),
+                        "⤴",
+                        "move under parent tag",
+                        move |view, _, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            view.browser.layout.tag_merge_source = None;
+                            view.browser.layout.tag_reparent_source =
+                                if view.browser.layout.tag_reparent_source.as_deref()
+                                    == Some(tag_reparent.as_str())
+                                {
+                                    None
+                                } else {
+                                    Some(tag_reparent.clone())
+                                };
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .child(mini_action(
+                        active_theme,
+                        ("browser-tag-merge", idx),
+                        format!("browser-tag-merge-{tag_merge_sel}"),
+                        "⑂",
+                        "merge into another tag",
+                        move |view, _, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            view.browser.layout.tag_reparent_source = None;
+                            view.browser.layout.tag_merge_source =
+                                if view.browser.layout.tag_merge_source.as_deref()
+                                    == Some(tag_merge.as_str())
+                                {
+                                    None
+                                } else {
+                                    Some(tag_merge.clone())
+                                };
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .child(mini_action(
+                        active_theme,
+                        ("browser-tag-delete", idx),
+                        format!("browser-tag-delete-{tag_delete_sel}"),
+                        "×",
+                        "delete tag",
+                        move |view, _, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            if view.browser.layout.tag_reparent_source.as_deref()
+                                == Some(tag_delete.as_str())
+                            {
+                                view.browser.layout.tag_reparent_source = None;
+                            }
+                            if view.browser.layout.tag_merge_source.as_deref()
+                                == Some(tag_delete.as_str())
+                            {
+                                view.browser.layout.tag_merge_source = None;
+                            }
+                            view.delete_browser_tag(&tag_delete, cx);
+                            cx.notify();
+                        },
+                        cx,
+                    )),
+            );
+
+            if self.browser.layout.tag_reparent_source.as_deref() == Some(tag.as_str()) {
+                custom = custom.child(self.browser_tag_reparent_picker(
+                    active_theme,
+                    &tag,
+                    &all_tag_names,
+                    cx,
+                ));
+            }
+            if self.browser.layout.tag_merge_source.as_deref() == Some(tag.as_str()) {
+                custom = custom.child(self.browser_tag_merge_picker(
+                    active_theme,
+                    &tag,
+                    &all_tag_names,
+                    cx,
+                ));
+            }
+        }
+
+        if let Some((parent, input)) = self.browser.layout.tag_create_input.clone() {
+            let input_for_keys = input.clone();
+            let caption = match parent.as_deref() {
+                Some(p) => format!("new child under {p}:"),
+                None => "new tag (or parent/child):".into(),
+            };
+            custom = custom.child(
+                div()
+                    .id("browser-tag-create-input")
+                    .debug_selector(|| "browser-tag-create-input".to_owned())
+                    .px_2()
+                    .py(px(2.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        browser_caption(caption)
+                            .text_color(rgb(active_theme.color(theme::PaletteRole::Muted))),
+                    )
+                    .on_key_down(cx.listener(
+                        move |view, event: &gpui::KeyDownEvent, window, cx| {
+                            if event.keystroke.modifiers.modified() {
+                                return;
+                            }
+                            match event.keystroke.key.as_str() {
+                                "enter" => {
+                                    let raw = input_for_keys.read(cx).text().to_owned();
+                                    let outcome = if let Some(explicit_parent) = parent.as_deref() {
+                                        view.define_browser_tag(&raw, Some(explicit_parent), cx)
+                                    } else if let Some((p, c)) = raw.split_once('/') {
+                                        view.define_browser_tag(p, None, cx)
+                                            .and_then(|_| view.define_browser_tag(c, Some(p), cx))
+                                    } else {
+                                        view.define_browser_tag(&raw, None, cx)
+                                    };
+                                    match outcome {
+                                        Ok(_) => {
+                                            view.browser.layout.mini_tag_error = None;
+                                            view.browser.layout.tag_create_input = None;
+                                            view.browser.results_focus.focus(window);
+                                        }
+                                        Err(err) => {
+                                            view.browser.layout.mini_tag_error = Some(err.into());
+                                        }
+                                    }
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }
+                                "escape" => {
+                                    view.browser.layout.tag_create_input = None;
+                                    view.browser.results_focus.focus(window);
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }
+                                _ => {}
+                            }
+                        },
+                    ))
+                    .child(input),
+            );
+        } else {
+            custom = custom.child(
+                div()
+                    .id("browser-tag-create")
+                    .debug_selector(|| "browser-tag-create".to_owned())
+                    .px_2()
+                    .py(px(2.0))
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|view, _, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            let input = cx.new(|cx| {
+                                browser_input::taxonomy_tag_input(None, "tag or parent/child", cx)
+                            });
+                            let focus = input.read(cx).focus_handle().clone();
+                            view.browser.layout.tag_rename_input = None;
+                            view.browser.layout.tag_reparent_source = None;
+                            view.browser.layout.tag_merge_source = None;
+                            view.browser.layout.tag_create_input = Some((None, input));
+                            focus.focus(window);
+                            cx.notify();
+                        }),
+                    )
+                    .child(theme::text("+ new tag…")),
+            );
+        }
+        custom
+    }
+
+    fn browser_tag_reparent_picker(
+        &self,
+        active_theme: theme::ActiveTheme,
+        source: &str,
+        all_tags: &[String],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let blocked = self.browser.samples.catalog.tag_descendants(source);
+        let source_root = source.to_owned();
+        let mut picker = div()
+            .mx_2()
+            .my(px(2.0))
+            .p_1()
+            .rounded(px(2.0))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Background)))
+            .border_1()
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+            .flex()
+            .flex_wrap()
+            .gap(px(3.0))
+            .child(
+                browser_caption(format!("parent for {source}:"))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted))),
+            )
+            .child(render_tag_chip(
+                active_theme,
+                ("browser-tag-reparent-root", 0),
+                "browser-tag-reparent-root".into(),
+                "top level".into(),
+                false,
+                move |view, _, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    if let Err(err) = view.define_browser_tag(&source_root, None, cx) {
+                        view.browser.layout.mini_tag_error = Some(err.into());
+                    } else {
+                        view.browser.layout.mini_tag_error = None;
+                        view.browser.layout.tag_reparent_source = None;
+                    }
+                    cx.notify();
+                },
+                cx,
+            ));
+        for (idx, candidate) in all_tags
+            .iter()
+            .filter(|name| !blocked.contains(name.as_str()))
+            .enumerate()
+        {
+            let source_move = source.to_owned();
+            let parent_name = candidate.clone();
+            let selector = format!("browser-tag-reparent-to-{candidate}");
+            picker = picker.child(render_tag_chip(
+                active_theme,
+                ("browser-tag-reparent-opt", idx),
+                selector,
+                candidate.clone(),
+                false,
+                move |view, _, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    if let Err(err) = view.define_browser_tag(&source_move, Some(&parent_name), cx)
+                    {
+                        view.browser.layout.mini_tag_error = Some(err.into());
+                    } else {
+                        view.browser.layout.mini_tag_error = None;
+                        view.browser.layout.tag_reparent_source = None;
+                    }
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
+        picker
+    }
+
+    fn browser_tag_merge_picker(
+        &self,
+        active_theme: theme::ActiveTheme,
+        source: &str,
+        all_tags: &[String],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let blocked = self.browser.samples.catalog.tag_descendants(source);
+        let mut picker = div()
+            .mx_2()
+            .my(px(2.0))
+            .p_1()
+            .rounded(px(2.0))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Background)))
+            .border_1()
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+            .flex()
+            .flex_wrap()
+            .gap(px(3.0))
+            .child(
+                browser_caption(format!("merge {source} into:"))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted))),
+            );
+        for (idx, candidate) in all_tags
+            .iter()
+            .filter(|name| !blocked.contains(name.as_str()))
+            .enumerate()
+        {
+            let source_merge = source.to_owned();
+            let target_name = candidate.clone();
+            let selector = format!("browser-tag-merge-to-{candidate}");
+            picker = picker.child(render_tag_chip(
+                active_theme,
+                ("browser-tag-merge-opt", idx),
+                selector,
+                candidate.clone(),
+                false,
+                move |view, _, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    if let Err(err) = view.merge_browser_tag(&source_merge, &target_name, cx) {
+                        view.browser.layout.mini_tag_error = Some(err.into());
+                    } else {
+                        view.browser.layout.mini_tag_error = None;
+                        view.browser.layout.tag_merge_source = None;
+                    }
+                    cx.notify();
+                },
+                cx,
+            ));
+        }
+        picker
     }
 }

@@ -289,3 +289,336 @@ fn inline_and_full_tag_editors_share_canonical_state_support_bulk_and_resize_wit
         "audition/waveform row must stay completely stationary and unresized"
     );
 }
+
+#[gpui::test]
+fn universal_item_tagging_multi_selection_bulk_and_taxonomy_crud_ui(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let dir = PreferencesTestDirectory::new();
+    let samples = dir.0.join("samples");
+    let subfolder = samples.join("kits");
+    std::fs::create_dir_all(&subfolder).unwrap();
+    let kick = samples.join("kick.wav");
+    let snare = samples.join("snare.wav");
+    let preset = samples.join("warm.hexpreset");
+    std::fs::write(&kick, minimal_wav()).unwrap();
+    std::fs::write(&snare, minimal_wav()).unwrap();
+    std::fs::write(&preset, b"{}").unwrap();
+
+    let handle = *cx.add_window(|_, _| Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            window.replace_root(cx, |window, cx| {
+                EditorView::new_for_test_with_browser_directory(
+                    window,
+                    cx,
+                    Service::new(48_000, 16, 8_000_000).unwrap(),
+                    &dir.0,
+                )
+            })
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1400.0), px(900.0)));
+    visual.run_until_parked();
+
+    let catalog = scan_samples(std::slice::from_ref(&samples)).catalog;
+    let listing = hex_library::scan_directory(&samples).unwrap();
+    editor.update(&mut visual, |view, cx| {
+        view.browser.directory = samples.clone();
+        view.browser.listing = Some(listing);
+        view.browser.section = BrowserSection::Place(samples.clone());
+        view.browser.samples.replace(catalog);
+        view.browser.samples.invalidate_listing();
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    let click_selector =
+        |visual: &mut VisualTestContext, selector: &'static str, mods: Modifiers| {
+            let bounds = visual
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("missing selector {selector}"));
+            visual.simulate_click(bounds.center(), mods);
+            visual.run_until_parked();
+        };
+    click_selector(&mut visual, "browser-control-⋯", Modifiers::default());
+
+    // 1. Tag a folder (entry 0 is `kits/` since directories sort first) and a preset (entry 3).
+    click_selector(&mut visual, "browser-entry-0", Modifiers::default());
+    click_selector(
+        &mut visual,
+        "browser-tag-editor-toggle-3-kick",
+        Modifiers::default(),
+    );
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.browser
+                .samples
+                .catalog
+                .tags_for(&subfolder)
+                .is_some_and(|tags| tags.contains("kick")),
+            "folder must accept tags"
+        );
+    });
+
+    // Entry order: 0=kits/, 1=kick.wav, 2=snare.wav, 3=warm.hexpreset.
+    click_selector(&mut visual, "browser-entry-3", Modifiers::default());
+    click_selector(
+        &mut visual,
+        "browser-tag-editor-toggle-0-preset",
+        Modifiers::default(),
+    );
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.browser
+                .samples
+                .catalog
+                .tags_for(&preset)
+                .is_some_and(|tags| tags.contains("preset")),
+            "device preset must accept tags"
+        );
+    });
+
+    // 2. Cmd+click multi-selection on kick.wav (1) and snare.wav (2) enables live bulk tagging.
+    click_selector(&mut visual, "browser-entry-1", Modifiers::default());
+    click_selector(
+        &mut visual,
+        "browser-entry-2",
+        Modifiers {
+            platform: true,
+            ..Default::default()
+        },
+    );
+    editor.read_with(&visual, |view, cx| {
+        assert_eq!(view.browser_selected_tag_targets(cx).len(), 2);
+        assert_eq!(view.browser_selected_label(cx), "2 items selected");
+    });
+    // Tagging "loop" assigns to BOTH kick and snare; clicking again removes from BOTH.
+    click_selector(
+        &mut visual,
+        "browser-tag-editor-toggle-1-loop",
+        Modifiers::default(),
+    );
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.browser
+                .samples
+                .catalog
+                .tags_for(&kick)
+                .unwrap()
+                .contains("loop")
+        );
+        assert!(
+            view.browser
+                .samples
+                .catalog
+                .tags_for(&snare)
+                .unwrap()
+                .contains("loop")
+        );
+    });
+    click_selector(
+        &mut visual,
+        "browser-tag-editor-toggle-1-loop",
+        Modifiers::default(),
+    );
+    editor.read_with(&visual, |view, _| {
+        assert!(view.browser.samples.catalog.tags_for(&kick).is_none());
+        assert!(view.browser.samples.catalog.tags_for(&snare).is_none());
+    });
+
+    // 3. Switch to Devices section and tag a native instrument (Sampler) via editor + mini-tags.
+    // Collapse built-in editor groups 0..5 so group 5 (`devices`) and custom taxonomy stay inside viewport.
+    for selector in [
+        "browser-tag-editor-group-0",
+        "browser-tag-editor-group-1",
+        "browser-tag-editor-group-2",
+        "browser-tag-editor-group-3",
+        "browser-tag-editor-group-4",
+    ] {
+        click_selector(&mut visual, selector, Modifiers::default());
+    }
+    editor.update(&mut visual, |view, cx| {
+        view.browser.section = BrowserSection::Instruments;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    click_selector(
+        &mut visual,
+        "browser-device-instrument-hex.instrument.sampler",
+        Modifiers::default(),
+    );
+    click_selector(
+        &mut visual,
+        "browser-tag-editor-toggle-5-instrument",
+        Modifiers::default(),
+    );
+    click_selector(&mut visual, "browser-mini-tag-add", Modifiers::default());
+    visual.simulate_input("favorite-synth");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    let sampler_key = "device:instrument:hex.instrument.sampler";
+    editor.read_with(&visual, |view, _| {
+        let tags = view
+            .browser
+            .samples
+            .catalog
+            .tags_for_item(sampler_key)
+            .expect("native device tags");
+        assert!(tags.contains("instrument") && tags.contains("favorite-synth"));
+    });
+
+    // 4. Taxonomy Management UI: create root, add child, parent/child shorthand, rename,
+    //    re-parent (to root and back), merge, and delete.
+    click_selector(
+        &mut visual,
+        "browser-tag-editor-group-5",
+        Modifiers::default(),
+    );
+
+    click_selector(&mut visual, "browser-tag-create", Modifiers::default());
+    visual.simulate_input("synths");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds("browser-tag-editor-custom-synths")
+            .is_some()
+    );
+
+    click_selector(
+        &mut visual,
+        "browser-tag-add-child-synths",
+        Modifiers::default(),
+    );
+    visual.simulate_input("acid");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.browser
+                .samples
+                .catalog
+                .tag_taxonomy()
+                .get("acid")
+                .and_then(|p| p.as_deref()),
+            Some("synths")
+        );
+    });
+
+    // parent/child shorthand in `+ new tag…`.
+    click_selector(&mut visual, "browser-tag-create", Modifiers::default());
+    visual.simulate_input("perc/breaks");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.browser
+                .samples
+                .catalog
+                .tag_taxonomy()
+                .get("breaks")
+                .and_then(|p| p.as_deref()),
+            Some("perc")
+        );
+    });
+
+    // Rename `acid` -> `tb303`.
+    click_selector(&mut visual, "browser-tag-rename-acid", Modifiers::default());
+    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_input("tb303");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.browser
+                .samples
+                .catalog
+                .tag_taxonomy()
+                .get("tb303")
+                .and_then(|p| p.as_deref()),
+            Some("synths")
+        );
+    });
+
+    // Re-parent `tb303` to top level, then under `perc`.
+    click_selector(
+        &mut visual,
+        "browser-tag-reparent-tb303",
+        Modifiers::default(),
+    );
+    click_selector(
+        &mut visual,
+        "browser-tag-reparent-root",
+        Modifiers::default(),
+    );
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.browser.samples.catalog.tag_taxonomy().get("tb303"),
+            Some(&None)
+        );
+    });
+    click_selector(
+        &mut visual,
+        "browser-tag-reparent-tb303",
+        Modifiers::default(),
+    );
+    click_selector(
+        &mut visual,
+        "browser-tag-reparent-to-perc",
+        Modifiers::default(),
+    );
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.browser
+                .samples
+                .catalog
+                .tag_taxonomy()
+                .get("tb303")
+                .and_then(|p| p.as_deref()),
+            Some("perc")
+        );
+    });
+
+    // Merge `tb303` into `synths`.
+    click_selector(&mut visual, "browser-tag-merge-tb303", Modifiers::default());
+    click_selector(
+        &mut visual,
+        "browser-tag-merge-to-synths",
+        Modifiers::default(),
+    );
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            !view
+                .browser
+                .samples
+                .catalog
+                .tag_taxonomy()
+                .contains_key("tb303")
+        );
+        assert!(
+            view.browser
+                .samples
+                .catalog
+                .tag_taxonomy()
+                .contains_key("synths")
+        );
+    });
+
+    // Delete `perc` -> promotes child `breaks` to top level.
+    click_selector(&mut visual, "browser-tag-delete-perc", Modifiers::default());
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            !view
+                .browser
+                .samples
+                .catalog
+                .tag_taxonomy()
+                .contains_key("perc")
+        );
+        assert_eq!(
+            view.browser.samples.catalog.tag_taxonomy().get("breaks"),
+            Some(&None)
+        );
+    });
+}

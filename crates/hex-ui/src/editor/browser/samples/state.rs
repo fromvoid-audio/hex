@@ -48,10 +48,16 @@ struct VisibleCache {
     entries: Arc<Vec<LibraryEntry>>,
 }
 
+/// Six built-in tag groups plus the dynamic `custom` group at index 6.
+pub(in crate::editor::browser) const TAG_GROUP_COUNT: usize = 7;
+pub(in crate::editor::browser) const CUSTOM_TAG_GROUP: usize = 6;
+
 struct FolderCache {
     query: String,
     directory: Option<PathBuf>,
     projects_only: bool,
+    tag_filter: Option<String>,
+    tag_groups: [BTreeSet<String>; TAG_GROUP_COUNT],
     entries: Arc<Vec<LibraryEntry>>,
 }
 
@@ -83,7 +89,8 @@ pub(in crate::editor::browser) struct SampleBrowser {
     /// Active browser tag/collection filters and sort order (evaluated purely in memory).
     pub(in crate::editor::browser) tag_filter: Option<String>,
     /// Selected tag chips per top tag-selector group (OR within group, AND across groups).
-    active_tag_groups: [BTreeSet<String>; 6],
+    /// Indices 0..6 are the built-in groups; index 6 is the dynamic `custom` group.
+    active_tag_groups: [BTreeSet<String>; TAG_GROUP_COUNT],
     pub(in crate::editor::browser) collection_filter: Option<String>,
     pub(in crate::editor::browser) sort: CatalogSort,
     /// Current catalog membership and availability, populated on demand.
@@ -162,7 +169,7 @@ impl SampleBrowser {
             if !set.remove(tag) {
                 set.insert(tag.to_owned());
             }
-            *self.visible.borrow_mut() = None;
+            self.invalidate_visible();
         }
     }
 
@@ -171,14 +178,37 @@ impl SampleBrowser {
         for group in &mut self.active_tag_groups {
             group.clear();
         }
-        *self.visible.borrow_mut() = None;
+        self.invalidate_visible();
+    }
+
+    pub(in crate::editor::browser) fn rename_active_tag(&mut self, old: &str, new: &str) {
+        if self.tag_filter.as_deref() == Some(old) {
+            self.tag_filter = Some(new.to_owned());
+        }
+        for group in &mut self.active_tag_groups {
+            if group.remove(old) {
+                group.insert(new.to_owned());
+            }
+        }
+        self.invalidate_visible();
+    }
+
+    pub(in crate::editor::browser) fn remove_active_tag(&mut self, name: &str) {
+        if self.tag_filter.as_deref() == Some(name) {
+            self.tag_filter = None;
+        }
+        for group in &mut self.active_tag_groups {
+            group.remove(name);
+        }
+        self.invalidate_visible();
     }
 
     pub(in crate::editor::browser) fn invalidate_visible(&self) {
         *self.visible.borrow_mut() = None;
+        *self.folder_visible.borrow_mut() = None;
     }
 
-    fn tag_groups_for_query(&self) -> Vec<Vec<String>> {
+    pub(in crate::editor::browser) fn tag_groups_for_query(&self) -> Vec<Vec<String>> {
         self.active_tag_groups
             .iter()
             .filter(|g| !g.is_empty())
@@ -278,15 +308,48 @@ impl SampleBrowser {
         let entries = Arc::new(if listing.is_some() && !has_metadata_filters {
             self.catalog.search_with_listing_in(query, source, listing)
         } else {
-            self.catalog.query(&CatalogQuery {
+            let tag_groups = self.tag_groups_for_query();
+            let mut matches = self.catalog.query(&CatalogQuery {
                 text: query,
                 source,
                 tag: self.tag_filter.as_deref(),
-                tag_groups: &self.tag_groups_for_query(),
+                tag_groups: &tag_groups,
                 collection: self.collection_filter.as_deref(),
                 sort: self.sort,
                 ..CatalogQuery::default()
-            })
+            });
+            // When browsing a folder or All with active tags, also include
+            // tagged non-audio entries (folders, presets, packages, projects)
+            // from the current bounded folder listing.
+            if self.collection_filter.is_none()
+                && let Some(listing) = listing
+            {
+                let mut seen: HashSet<&std::path::Path> =
+                    matches.iter().map(|entry| entry.path.as_path()).collect();
+                let mut extra = Vec::new();
+                for entry in &listing.entries {
+                    if entry.kind == EntryKind::WaveAudio {
+                        continue;
+                    }
+                    if !source.is_none_or(|root| entry.path.starts_with(root)) {
+                        continue;
+                    }
+                    if !seen.contains(entry.path.as_path())
+                        && self.catalog.path_matches_query(
+                            &entry.path,
+                            &entry.name,
+                            query,
+                            self.tag_filter.as_deref(),
+                            &tag_groups,
+                        )
+                    {
+                        seen.insert(entry.path.as_path());
+                        extra.push(entry.clone());
+                    }
+                }
+                matches.extend(extra);
+            }
+            matches
         });
         *cache = Some(VisibleCache {
             query: query.to_owned(),
@@ -312,9 +375,13 @@ impl SampleBrowser {
             && previous.query == query
             && previous.directory.as_ref() == directory
             && previous.projects_only == projects_only
+            && previous.tag_filter == self.tag_filter
+            && previous.tag_groups == self.active_tag_groups
         {
             return previous.entries.clone();
         }
+        let tag_groups = self.tag_groups_for_query();
+        let has_tags = self.has_active_tags();
         let entries = Arc::new(
             listing
                 .into_iter()
@@ -323,7 +390,24 @@ impl SampleBrowser {
                     !projects_only
                         || matches!(entry.kind, EntryKind::Project | EntryKind::Directory)
                 })
-                .filter(|entry| query.is_empty() || entry.name.to_lowercase().contains(query))
+                .filter(|entry| {
+                    if has_tags || query.contains("tag:") {
+                        self.catalog.path_matches_query(
+                            &entry.path,
+                            &entry.name,
+                            query,
+                            self.tag_filter.as_deref(),
+                            &tag_groups,
+                        )
+                    } else {
+                        query.is_empty()
+                            || entry.name.to_lowercase().contains(query)
+                            || self
+                                .catalog
+                                .tags_for(&entry.path)
+                                .is_some_and(|tags| tags.iter().any(|t| t.contains(query)))
+                    }
+                })
                 .cloned()
                 .collect::<Vec<_>>(),
         );
@@ -331,6 +415,8 @@ impl SampleBrowser {
             query: query.into(),
             directory: directory.cloned(),
             projects_only,
+            tag_filter: self.tag_filter.clone(),
+            tag_groups: self.active_tag_groups.clone(),
             entries: entries.clone(),
         });
         entries
@@ -367,7 +453,7 @@ impl SampleBrowser {
     pub(in crate::editor::browser) fn replace(&mut self, catalog: SampleCatalog) {
         self.catalog = Arc::new(catalog);
         self.invalidate_catalog_metadata();
-        *self.visible.borrow_mut() = None;
+        self.invalidate_visible();
     }
 }
 

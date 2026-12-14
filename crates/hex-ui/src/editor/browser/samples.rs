@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod persistence;
 mod state;
-pub(super) use state::{ResultsMode, SampleBrowser};
+pub(super) use state::{CUSTOM_TAG_GROUP, ResultsMode, SampleBrowser, TAG_GROUP_COUNT};
 mod collections_and_ui;
 
 #[cfg(target_os = "macos")]
@@ -382,14 +382,164 @@ impl EditorView {
         Err(message)
     }
 
+    #[cfg_attr(not(all(test, feature = "ui-test-support")), allow(dead_code))]
     pub(super) fn add_sample_tag(
         &mut self,
         path: &std::path::Path,
         tag: &str,
         cx: &mut Context<Self>,
     ) -> Result<bool, &'static str> {
+        self.bulk_add_browser_targets_tag(&[BrowserTagTarget::Path(path.to_path_buf())], tag, cx)
+    }
+
+    #[cfg_attr(not(all(test, feature = "ui-test-support")), allow(dead_code))]
+    pub(super) fn remove_sample_tag(
+        &mut self,
+        path: &std::path::Path,
+        tag: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.bulk_remove_browser_targets_tag(&[BrowserTagTarget::Path(path.to_path_buf())], tag, cx)
+    }
+
+    pub(super) fn tags_for_browser_target(
+        &self,
+        target: &BrowserTagTarget,
+    ) -> Option<&std::collections::BTreeSet<String>> {
+        match target {
+            BrowserTagTarget::Path(path) => self.browser.samples.catalog.tags_for(path),
+            BrowserTagTarget::Item(key) => self.browser.samples.catalog.tags_for_item(key),
+        }
+    }
+
+    /// Atomic bulk tag update across one or more universal browser targets
+    /// (audio samples, folders, presets, packages, projects, native devices, or plug-ins).
+    /// If every target already carries `tag`, removes it from all; otherwise assigns it to all.
+    pub(super) fn bulk_toggle_browser_targets_tag(
+        &mut self,
+        targets: &[BrowserTagTarget],
+        tag: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, &'static str> {
         self.require_sample_catalog(cx)?;
-        let changed = self.browser.samples.catalog_mut().add_tag(path, tag)?;
+        if targets.is_empty() {
+            return Ok(false);
+        }
+        let normalized = tag.trim().to_lowercase();
+        let all_assigned = targets.iter().all(|target| {
+            self.tags_for_browser_target(target)
+                .is_some_and(|set| set.contains(&normalized))
+        });
+        let snapshot = Arc::clone(&self.browser.samples.catalog);
+        let mut any_changed = false;
+        for target in targets {
+            let result = match (all_assigned, target) {
+                (true, BrowserTagTarget::Path(path)) => {
+                    Ok(self.browser.samples.catalog_mut().remove_tag(path, tag))
+                }
+                (true, BrowserTagTarget::Item(key)) => {
+                    Ok(self.browser.samples.catalog_mut().remove_item_tag(key, tag))
+                }
+                (false, BrowserTagTarget::Path(path)) => {
+                    self.browser.samples.catalog_mut().add_tag(path, tag)
+                }
+                (false, BrowserTagTarget::Item(key)) => {
+                    self.browser.samples.catalog_mut().add_item_tag(key, tag)
+                }
+            };
+            match result {
+                Ok(changed) => any_changed |= changed,
+                Err(err) => {
+                    self.browser.samples.catalog = snapshot;
+                    return Err(err);
+                }
+            }
+        }
+        if any_changed {
+            self.browser.samples.invalidate_visible();
+            self.browser.samples.status = None;
+            self.persist_sample_catalog(cx);
+        }
+        Ok(any_changed)
+    }
+
+    pub(super) fn bulk_add_browser_targets_tag(
+        &mut self,
+        targets: &[BrowserTagTarget],
+        tag: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, &'static str> {
+        self.require_sample_catalog(cx)?;
+        if targets.is_empty() {
+            return Ok(false);
+        }
+        let snapshot = Arc::clone(&self.browser.samples.catalog);
+        let mut any_changed = false;
+        for target in targets {
+            let result = match target {
+                BrowserTagTarget::Path(path) => {
+                    self.browser.samples.catalog_mut().add_tag(path, tag)
+                }
+                BrowserTagTarget::Item(key) => {
+                    self.browser.samples.catalog_mut().add_item_tag(key, tag)
+                }
+            };
+            match result {
+                Ok(changed) => any_changed |= changed,
+                Err(err) => {
+                    self.browser.samples.catalog = snapshot;
+                    return Err(err);
+                }
+            }
+        }
+        if any_changed {
+            self.browser.samples.invalidate_visible();
+            self.browser.samples.status = None;
+            self.persist_sample_catalog(cx);
+        }
+        Ok(any_changed)
+    }
+
+    pub(super) fn bulk_remove_browser_targets_tag(
+        &mut self,
+        targets: &[BrowserTagTarget],
+        tag: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.require_sample_catalog(cx).is_err() || targets.is_empty() {
+            return false;
+        }
+        let mut any_changed = false;
+        for target in targets {
+            any_changed |= match target {
+                BrowserTagTarget::Path(path) => {
+                    self.browser.samples.catalog_mut().remove_tag(path, tag)
+                }
+                BrowserTagTarget::Item(key) => {
+                    self.browser.samples.catalog_mut().remove_item_tag(key, tag)
+                }
+            };
+        }
+        if any_changed {
+            self.browser.samples.invalidate_visible();
+            self.browser.samples.status = None;
+            self.persist_sample_catalog(cx);
+        }
+        any_changed
+    }
+
+    pub(super) fn define_browser_tag(
+        &mut self,
+        name: &str,
+        parent: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, &'static str> {
+        self.require_sample_catalog(cx)?;
+        let changed = self
+            .browser
+            .samples
+            .catalog_mut()
+            .define_tag(name, parent)?;
         if changed {
             self.browser.samples.invalidate_visible();
             self.browser.samples.status = None;
@@ -398,42 +548,62 @@ impl EditorView {
         Ok(changed)
     }
 
-    pub(super) fn remove_sample_tag(
+    pub(super) fn rename_browser_tag(
         &mut self,
-        path: &std::path::Path,
-        tag: &str,
+        old: &str,
+        new: &str,
         cx: &mut Context<Self>,
-    ) -> bool {
+    ) -> Result<bool, &'static str> {
+        self.require_sample_catalog(cx)?;
+        let old_norm = old.trim().to_lowercase();
+        let new_norm = new.trim().to_lowercase();
+        let changed = self
+            .browser
+            .samples
+            .catalog_mut()
+            .rename_tag(&old_norm, &new_norm)?;
+        if changed {
+            self.browser.samples.rename_active_tag(&old_norm, &new_norm);
+            self.browser.samples.status = None;
+            self.persist_sample_catalog(cx);
+        }
+        Ok(changed)
+    }
+
+    pub(super) fn merge_browser_tag(
+        &mut self,
+        source: &str,
+        target: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, &'static str> {
+        self.require_sample_catalog(cx)?;
+        let src_norm = source.trim().to_lowercase();
+        let dst_norm = target.trim().to_lowercase();
+        let changed = self
+            .browser
+            .samples
+            .catalog_mut()
+            .merge_tag(&src_norm, &dst_norm)?;
+        if changed {
+            self.browser.samples.rename_active_tag(&src_norm, &dst_norm);
+            self.browser.samples.status = None;
+            self.persist_sample_catalog(cx);
+        }
+        Ok(changed)
+    }
+
+    pub(super) fn delete_browser_tag(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
         if self.require_sample_catalog(cx).is_err() {
             return false;
         }
-        let changed = self.browser.samples.catalog_mut().remove_tag(path, tag);
+        let norm = name.trim().to_lowercase();
+        let changed = self.browser.samples.catalog_mut().delete_tag(&norm);
         if changed {
-            self.browser.samples.invalidate_visible();
+            self.browser.samples.remove_active_tag(&norm);
             self.browser.samples.status = None;
             self.persist_sample_catalog(cx);
         }
         changed
-    }
-
-    pub(super) fn toggle_sample_tag(
-        &mut self,
-        path: &std::path::Path,
-        tag: &str,
-        cx: &mut Context<Self>,
-    ) -> Result<bool, &'static str> {
-        self.require_sample_catalog(cx)?;
-        let assigned = self
-            .browser
-            .samples
-            .catalog
-            .tags_for(path)
-            .is_some_and(|set| set.contains(tag));
-        if assigned {
-            Ok(self.remove_sample_tag(path, tag, cx))
-        } else {
-            self.add_sample_tag(path, tag, cx)
-        }
     }
 
     /// Atomic bulk tag update across multiple sample paths. If every item already
@@ -446,38 +616,8 @@ impl EditorView {
         tag: &str,
         cx: &mut Context<Self>,
     ) -> Result<bool, &'static str> {
-        self.require_sample_catalog(cx)?;
-        if paths.is_empty() {
-            return Ok(false);
-        }
-        let all_assigned = paths.iter().all(|path| {
-            self.browser
-                .samples
-                .catalog
-                .tags_for(path)
-                .is_some_and(|set| set.contains(tag))
-        });
-        let snapshot = Arc::clone(&self.browser.samples.catalog);
-        let mut any_changed = false;
-        for path in paths {
-            if all_assigned {
-                any_changed |= self.browser.samples.catalog_mut().remove_tag(path, tag);
-            } else {
-                match self.browser.samples.catalog_mut().add_tag(path, tag) {
-                    Ok(changed) => any_changed |= changed,
-                    Err(err) => {
-                        self.browser.samples.catalog = snapshot;
-                        return Err(err);
-                    }
-                }
-            }
-        }
-        if any_changed {
-            self.browser.samples.invalidate_visible();
-            self.browser.samples.status = None;
-            self.persist_sample_catalog(cx);
-        }
-        Ok(any_changed)
+        let targets: Vec<_> = paths.iter().cloned().map(BrowserTagTarget::Path).collect();
+        self.bulk_toggle_browser_targets_tag(&targets, tag, cx)
     }
 
     pub(super) fn toggle_sample_collection(

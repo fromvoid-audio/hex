@@ -182,7 +182,7 @@ impl EditorView {
             None
         };
         let active_theme = theme::ActiveTheme::get(cx);
-        let selected = self.browser.results_focused && self.browser.selected_index == index;
+        let selected = self.browser_row_selected(index);
         let click_path = path.clone();
         let click_kind = entry.kind;
         let mut row = result_row(active_theme, selected)
@@ -207,14 +207,14 @@ impl EditorView {
                     };
                     view.checkpoint_browser_history(cx);
                     view.browser.random_context_sample = None;
-                    view.browser.selected_index = current;
-                    view.browser.results_focused = true;
+                    view.select_browser_row(current, event.modifiers);
                     view.browser_selection_audition(
                         (click_kind == EntryKind::WaveAudio).then(|| click_path.clone()),
                         cx,
                     );
                     cx.notify();
-                    if event.click_count >= 2 {
+                    if event.click_count >= 2 && !event.modifiers.shift && !event.modifiers.platform
+                    {
                         match click_kind {
                             EntryKind::Directory => view.toggle_browser_folder(
                                 click_path.clone(),
@@ -380,7 +380,7 @@ impl EditorView {
         });
         let label_id = format!("browser-device-label-{class_label}-{debug_type}");
         let active_theme = theme::ActiveTheme::get(cx);
-        let selected = self.browser.results_focused && self.browser.selected_index == index;
+        let selected = self.browser_row_selected(index);
         let row = result_row(active_theme, selected)
             .id(gpui::SharedString::from(format!(
                 "browser-device-{class_label}-{debug_type}"
@@ -396,11 +396,11 @@ impl EditorView {
                     };
                     view.checkpoint_browser_history(cx);
                     view.browser.random_context_sample = None;
-                    view.browser.selected_index = current;
-                    view.browser.results_focused = true;
+                    view.select_browser_row(current, event.modifiers);
                     view.browser.results_focus.focus(window);
                     window.prevent_default();
-                    if event.click_count == 2 {
+                    if event.click_count == 2 && !event.modifiers.shift && !event.modifiers.platform
+                    {
                         let request = view
                             .selected_track
                             .ok_or("select a track before adding a device")

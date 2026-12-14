@@ -4,6 +4,12 @@ use super::*;
 impl EditorView {
     pub(in crate::editor::browser) fn browser_selected_label(&self, cx: &App) -> String {
         if self.browser.results_focused
+            && self.browser.selected_indices.len() > 1
+            && self.browser.section != BrowserSection::ProjectSamples
+        {
+            return format!("{} items selected", self.browser.selected_indices.len());
+        }
+        if self.browser.results_focused
             && let Some(sample) = &self.browser.random_context_sample
         {
             return hex_session::service::text::verbatim(&sample.name);
@@ -53,12 +59,14 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Div {
         let active_theme = theme::ActiveTheme::get(cx);
-        let target_path = self.browser_tag_target_sample(cx);
-        let assigned_tags: Vec<String> = target_path
-            .as_deref()
-            .and_then(|path| self.browser.samples.catalog.tags_for(path))
-            .map(|set| set.iter().cloned().collect())
-            .unwrap_or_default();
+        let targets = self.browser_selected_tag_targets(cx);
+        let mut assigned_set = std::collections::BTreeSet::new();
+        for target in &targets {
+            if let Some(tags) = self.tags_for_browser_target(target) {
+                assigned_set.extend(tags.iter().cloned());
+            }
+        }
+        let assigned_tags: Vec<String> = assigned_set.into_iter().collect();
         let mini_height = self.browser.layout.mini_tags_height;
         let resize_entity = cx.entity();
         let resize_handle = div()
@@ -109,7 +117,7 @@ impl EditorView {
             .items_center()
             .gap_1();
         for (idx, tag) in assigned_tags.into_iter().enumerate() {
-            let path_for_remove = target_path.clone();
+            let targets_for_remove = targets.clone();
             let tag_remove = tag.clone();
             let selector_tag = tag.clone();
             chips = chips.child(
@@ -129,10 +137,14 @@ impl EditorView {
                         cx.listener(move |view, _, window, cx| {
                             window.prevent_default();
                             cx.stop_propagation();
-                            if let Some(path) =
-                                view.current_tag_sample(path_for_remove.as_deref(), cx)
+                            if !targets_for_remove.is_empty()
+                                && view.browser_selected_tag_targets(cx) == targets_for_remove
                             {
-                                view.remove_sample_tag(path, &tag_remove, cx);
+                                view.bulk_remove_browser_targets_tag(
+                                    &targets_for_remove,
+                                    &tag_remove,
+                                    cx,
+                                );
                             }
                             cx.notify();
                         }),
@@ -145,12 +157,12 @@ impl EditorView {
             .layout
             .mini_tag_input
             .as_ref()
-            .is_some_and(|(path, _)| Some(path) != target_path.as_ref())
+            .is_some_and(|(saved_targets, _)| saved_targets != &targets)
         {
             self.browser.layout.mini_tag_input = None;
             self.browser.layout.mini_tag_error = None;
         }
-        if let Some((path_for_commit, input)) = self.browser.layout.mini_tag_input.clone() {
+        if let Some((targets_for_commit, input)) = self.browser.layout.mini_tag_input.clone() {
             let input_for_keys = input.clone();
             chips = chips.child(
                 div()
@@ -165,10 +177,15 @@ impl EditorView {
                             match event.keystroke.key.as_str() {
                                 "enter" => {
                                     let raw = input_for_keys.read(cx).text().to_owned();
-                                    if view.browser_tag_target_sample(cx).as_ref()
-                                        == Some(&path_for_commit)
+                                    if !targets_for_commit.is_empty()
+                                        && view.browser_selected_tag_targets(cx)
+                                            == targets_for_commit
                                     {
-                                        match view.add_sample_tag(&path_for_commit, &raw, cx) {
+                                        match view.bulk_add_browser_targets_tag(
+                                            &targets_for_commit,
+                                            &raw,
+                                            cx,
+                                        ) {
                                             Ok(_) => {
                                                 view.browser.layout.mini_tag_error = None;
                                                 view.browser.layout.mini_tag_input = None;
@@ -200,7 +217,8 @@ impl EditorView {
                     .child(input),
             );
         } else {
-            let can_add = target_path.is_some();
+            let can_add = !targets.is_empty();
+            let targets_for_add = targets.clone();
             chips = chips.child(
                 div()
                     .id("browser-mini-tag-add")
@@ -224,13 +242,15 @@ impl EditorView {
                         cx.listener(move |view, _, window, cx| {
                             window.prevent_default();
                             cx.stop_propagation();
-                            let Some(path) = view.current_tag_sample(target_path.as_deref(), cx)
-                            else {
+                            if targets_for_add.is_empty()
+                                || view.browser_selected_tag_targets(cx) != targets_for_add
+                            {
                                 return;
-                            };
+                            }
                             let input = cx.new(browser_input::tag_input);
                             let focus = input.read(cx).focus_handle().clone();
-                            view.browser.layout.mini_tag_input = Some((path.to_owned(), input));
+                            view.browser.layout.mini_tag_input =
+                                Some((targets_for_add.clone(), input));
                             view.browser.layout.mini_tag_error = None;
                             focus.focus(window);
                             cx.notify();
