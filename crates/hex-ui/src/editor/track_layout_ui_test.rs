@@ -125,7 +125,7 @@ fn track_meter_uses_own_peak_and_stays_inside_compact_header(cx: &mut TestAppCon
     assert!(meter.left() >= header.left() && meter.right() <= header.right());
     assert!(meter.top() >= header.top() && meter.bottom() <= header.bottom());
     assert!(first_fill.size.height > other_fill.size.height);
-    for width in [176.0, 320.0, 256.0] {
+    for width in [176.0, 364.0, TRACK_HEADER_WIDTH] {
         let header = bounds(&mut visual, "arrangement-track-header", tracks[0]);
         let handle = bounds(&mut visual, "track-width-resize", tracks[0]).center();
         drag(
@@ -140,6 +140,11 @@ fn track_meter_uses_own_peak_and_stays_inside_compact_header(cx: &mut TestAppCon
             "track-volume",
             "track-pan",
             "track-mute",
+            "gain-lane-show",
+            "track-return-sends",
+            "track-processing-bypass",
+            "automation-mode-track",
+            "sample-arm-track",
             "track-solo",
             "track-audio-arm",
         ] {
@@ -731,12 +736,17 @@ fn minimum_track_height_fits_compact_controls_and_resize_hit(cx: &mut TestAppCon
         "track-mute",
         "gain-lane-show",
         "track-return-sends",
+        "track-processing-bypass",
+        "automation-mode-track",
         "sample-arm-track",
         "track-solo",
         "track-audio-arm",
     ] {
         let control = bounds(&mut visual, prefix, track);
-        assert!(control.left() >= left && control.right() <= meter.left());
+        assert!(
+            control.left() >= left && control.right() <= meter.left(),
+            "{prefix} {control:?} should fit between {left:?} and {meter:?}"
+        );
         assert!(control.top() >= header.top() && control.bottom() <= resize.top());
         left = control.right();
     }

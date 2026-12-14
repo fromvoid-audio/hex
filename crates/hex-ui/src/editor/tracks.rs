@@ -53,7 +53,10 @@ use drag_ghost::{
 pub(super) const TRACK_ROW_HEIGHT: f32 = 2.0 * super::track_layout::HEADER_ONLY_HEIGHT;
 /// Reserve a readable label beside the compact mixer and meter, even at the
 /// minimum header width. The remaining workspace stays available to the lane.
-pub(super) const TRACK_HEADER_WIDTH: f32 = 256.0;
+pub(super) const TRACK_HEADER_WIDTH: f32 = TRACK_CONTROLS_WIDTH + 128.0;
+/// Activator, automation, sends, FX, mode, three switches, and eight gaps
+/// (including the spacer before the arm and solo switches).
+const TRACK_CONTROLS_WIDTH: f32 = 34.0 + 14.0 + 14.0 + 18.0 + 36.0 + 3.0 * 16.0 + 8.0 * 2.0;
 pub(super) const DEFAULT_TRACK_HEADER_WIDTH: f32 = TRACK_HEADER_WIDTH;
 
 pub(super) struct ClipViewTimeline<'a> {
