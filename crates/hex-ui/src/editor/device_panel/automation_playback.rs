@@ -44,6 +44,25 @@ impl Frame {
         })
     }
 
+    fn owner_reads_automation(&self, owner: DevicePanelOwner) -> bool {
+        let mode_owner = match owner {
+            DevicePanelOwner::Track(id) => hex_project::AutomationModeOwner::Track(id),
+            DevicePanelOwner::Return(id) => hex_project::AutomationModeOwner::Return(id),
+            DevicePanelOwner::Main => hex_project::AutomationModeOwner::Main,
+            DevicePanelOwner::Source(source) => self
+                .project
+                .tracks()
+                .iter()
+                .find(|t| t.source_id() == Some(source))
+                .map_or(hex_project::AutomationModeOwner::Main, |t| {
+                    hex_project::AutomationModeOwner::Track(t.id())
+                }),
+        };
+        self.project
+            .automation_mode(mode_owner)
+            .is_some_and(hex_project::AutomationMode::reads_automation)
+    }
+
     fn device_any(
         &self,
         owner: DevicePanelOwner,
@@ -108,6 +127,9 @@ pub(super) fn sample(
     let Some(frame) = &values.frame else {
         return;
     };
+    if !frame.owner_reads_automation(owner) {
+        return;
+    }
     let id = device.id();
     let Some(device) = frame.device_any(owner, id, class, device.state().type_id()) else {
         return;
@@ -178,6 +200,9 @@ impl Values {
         target: DeviceAutomationTarget,
     ) -> Option<ParameterValue> {
         let frame = self.frame.as_ref()?;
+        if !frame.owner_reads_automation(owner) {
+            return None;
+        }
         let device = frame.device(owner, key.device, identity.class, identity.type_id)?;
         let lane = device
             .automation_target(target)
@@ -239,5 +264,91 @@ mod tests {
         assert_eq!(values.vst3(device, 17, [2; 16], 2), Some(0.5));
         assert_eq!(values.vst3(device, 17, [3; 16], 2), None);
         assert_eq!(values.vst3(device, 18, [2; 16], 2), None);
+    }
+
+    #[test]
+    fn off_mode_suppresses_device_panel_trim_and_automation_readout() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "off-fallback".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Effect,
+                    state: hex_engine::default_native_device_state_for_class(
+                        NativeDeviceClass::Effect,
+                        DeviceTypeId::from_static("hex.rattle"),
+                    )
+                    .unwrap(),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let device = editor.project().track(track).unwrap().devices()[0].id();
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target: DeviceAutomationTarget::HostInputGain,
+                    points: vec![hex_project::AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: hex_project::AutomationValue::new(0.75).unwrap(),
+                        outgoing: hex_project::AutomationInterpolation::Linear,
+                    }],
+                },
+            ))
+            .unwrap();
+        let key = ParameterKey {
+            device,
+            parameter: hex_engine::DEVICE_INPUT_GAIN.id,
+        };
+        let identity = DeviceControlIdentity {
+            class: NativeDeviceClass::Effect,
+            type_id: DeviceTypeId::from_static("hex.rattle"),
+        };
+
+        let mut values = Values {
+            frame: Some(Frame {
+                project: Arc::new(editor.project().clone()),
+                beat: BeatTime::ZERO,
+            }),
+            ..Values::default()
+        };
+        assert!(
+            values
+                .trim(
+                    DevicePanelOwner::Track(track),
+                    key,
+                    identity,
+                    DeviceAutomationTarget::HostInputGain,
+                )
+                .is_some(),
+            "read mode should evaluate device trim automation"
+        );
+
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::SetAutomationMode {
+                    owner: hex_project::AutomationModeOwner::Track(track),
+                    mode: hex_project::AutomationMode::Off,
+                },
+            ))
+            .unwrap();
+        values.frame = Some(Frame {
+            project: Arc::new(editor.project().clone()),
+            beat: BeatTime::ZERO,
+        });
+        assert_eq!(
+            values.trim(
+                DevicePanelOwner::Track(track),
+                key,
+                identity,
+                DeviceAutomationTarget::HostInputGain,
+            ),
+            None,
+            "off mode must suppress automated device trim readout so static authored value shows"
+        );
     }
 }

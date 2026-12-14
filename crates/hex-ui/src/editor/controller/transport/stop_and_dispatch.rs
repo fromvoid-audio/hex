@@ -77,6 +77,17 @@ impl EditorView {
                 return;
             }
         };
+        if matches!(
+            action,
+            PlaybackAction::Transport(
+                PlaybackCommand::Pause | PlaybackCommand::Stop | PlaybackCommand::Seek(_)
+            ) | PlaybackAction::Session(
+                hex_engine::SessionPlaybackCommand::Pause
+                    | hex_engine::SessionPlaybackCommand::Stop
+            )
+        ) {
+            let _ = self.finish_automation_pass_before_stop();
+        }
         let pending = PendingPlaybackAction {
             action,
             generation: self.project_generation,
@@ -97,6 +108,9 @@ impl EditorView {
                         self.audio_pub.pending_metronome_ticket = Some(ticket);
                     }
                     self.admit_play_intent(pending, desired_playing, Some(ticket));
+                    if desired_playing == Some(true) {
+                        self.begin_write_mode_pass_if_needed();
+                    }
                     if desired_playing == Some(true) && self.has_live_vst3_for_restore() {
                         self.audio_pub.vst3_dsp_dirty = true;
                         self.audio_pub.vst3_pause_reset_attempted = false;
@@ -217,6 +231,7 @@ impl EditorView {
         if self.finish_audio_recording_before_stop() {
             return;
         }
+        let _ = self.finish_automation_pass_before_stop();
         self.stop_transport(true);
     }
 
@@ -245,7 +260,9 @@ impl EditorView {
         self.settings.playback.pending = None;
         self.recording.mode.disarm_normal_record();
         self.audio_pub.paused_republish = None;
-        self.cancel_native_automation_touch();
+        if !self.finish_automation_pass_before_stop() {
+            self.cancel_native_automation_touch();
+        }
         use crate::editor::audio_admission::LatencyRebuild;
         let native_restore = matches!(
             self.audio_pub.latency_rebuild.take(),

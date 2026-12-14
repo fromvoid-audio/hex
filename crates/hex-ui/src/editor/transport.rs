@@ -268,6 +268,7 @@ impl EditorView {
                 Self::toggle_automation_record,
                 cx,
             ))
+            .child(self.transport_automation_mode_control(cx))
             .child(flag_button(
                 TransportIcon::MidiOverdub,
                 "midi-overdub-toggle",

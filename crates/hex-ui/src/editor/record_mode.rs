@@ -1,7 +1,9 @@
 //! Transport recording orchestration (normal record + persistent MIDI,
 //! automation, and overdub flags) and unified track arming.
 use super::{EditorMode, EditorView};
-use hex_project::{DeviceId, Project, Track, TrackId};
+#[cfg(all(test, feature = "ui-test-support"))]
+use hex_project::DeviceId;
+use hex_project::{Project, Track, TrackId};
 use std::sync::{Arc, Weak, atomic::Ordering::Acquire};
 
 /// A take keeps the exact applied source. Only an audio-equivalent comparison
@@ -362,6 +364,7 @@ impl EditorView {
 
     /// True when `device` is an instrument, MIDI processor, or effect owned by
     /// a currently armed arrangement track.
+    #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) fn device_belongs_to_armed_track(&self, device: DeviceId) -> bool {
         let Some(state) = self.state.as_ref() else {
             return false;

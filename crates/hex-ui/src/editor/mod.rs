@@ -25,6 +25,7 @@ mod arrangement_seek;
 mod audio_admission;
 mod audio_event_editor;
 mod audio_unavailable;
+mod automation_modes;
 mod automation_take_recovery;
 mod automation_view;
 mod bounce;

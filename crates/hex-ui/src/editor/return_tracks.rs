@@ -288,6 +288,11 @@ impl EditorView {
                 .gap(px(3.0))
                 .child(gain_control)
                 .child(self.return_tap_button(track, cx))
+                .child(self.automation_mode_pill(
+                    hex_project::AutomationModeOwner::Return(id),
+                    false,
+                    cx,
+                ))
                 .child(self.sample_arm_button(
                     super::sample_recorder::Arm::Output(hex_engine::OutputCaptureId::Return(id)),
                     cx,

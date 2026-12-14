@@ -288,6 +288,7 @@ impl Render for EditorView {
             .children(self.import_progress_panel(cx))
             .children(self.return_send_menu_overlay(window, cx))
             .children(self.track_io_menu_overlay(window, cx))
+            .children(self.automation_mode_menu_overlay(cx))
             .when(
                 cx.active_drag_cursor_style() != Some(gpui::CursorStyle::OperationNotAllowed),
                 |root| {
