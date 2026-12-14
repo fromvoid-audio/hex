@@ -36,19 +36,32 @@ pub(super) fn release_floor_frames(rate: u32) -> u64 {
 
 impl Envelope {
     pub(super) fn prepare(self, rate: u32) -> Result<PreparedEnvelope, Invalid> {
+        self.prepare_with_v4(rate, 0.0, 0.0)
+    }
+
+    pub(super) fn prepare_with_v4(
+        self,
+        rate: u32,
+        hold_seconds: f64,
+        curve: f64,
+    ) -> Result<PreparedEnvelope, Invalid> {
         if !finite_range(self.attack_seconds, 0.0, 60.0)
+            || !finite_range(hold_seconds, 0.0, 60.0)
             || !finite_range(self.decay_seconds, 0.0, 60.0)
             || !finite_range(self.sustain, 0.0, 1.0)
             || !finite_range(self.release_seconds, 0.0, 60.0)
+            || !finite_range(curve, -1.0, 1.0)
         {
             return Err(Invalid("sample envelope is outside its finite domain"));
         }
         let frames = |seconds: f64| (seconds * f64::from(rate)).round() as u64;
         Ok(PreparedEnvelope {
             attack: frames(self.attack_seconds),
+            hold: frames(hold_seconds),
             decay: frames(self.decay_seconds),
             sustain: self.sustain,
             release: frames(self.release_seconds).max(release_floor_frames(rate)),
+            curve,
         })
     }
 }
@@ -56,9 +69,11 @@ impl Envelope {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PreparedEnvelope {
     attack: u64,
+    hold: u64,
     decay: u64,
     sustain: f64,
     release: u64,
+    curve: f64,
 }
 
 impl PreparedEnvelope {
@@ -81,7 +96,11 @@ impl PreparedEnvelope {
         gate: u64,
         is_trigger: bool,
     ) -> bool {
-        let Some(sustain_start) = self.attack.checked_add(self.decay) else {
+        let Some(sustain_start) = self
+            .attack
+            .checked_add(self.hold)
+            .and_then(|v| v.checked_add(self.decay))
+        else {
             return false;
         };
         if start_age < sustain_start {
@@ -102,11 +121,26 @@ impl PreparedEnvelope {
 
     pub(super) fn held(self, age: u64) -> f64 {
         if age < self.attack {
-            return age as f64 / self.attack as f64;
+            let t = age as f64 / self.attack as f64;
+            return if self.curve == 0.0 {
+                t
+            } else {
+                t.powf(2.0_f64.powf(-self.curve * 2.0))
+            };
         }
         let age = age - self.attack;
+        if age < self.hold {
+            return 1.0;
+        }
+        let age = age - self.hold;
         if age < self.decay {
-            return 1.0 + (self.sustain - 1.0) * age as f64 / self.decay as f64;
+            let t = age as f64 / self.decay as f64;
+            return if self.curve == 0.0 {
+                1.0 + (self.sustain - 1.0) * t
+            } else {
+                let rem = (1.0 - t).powf(2.0_f64.powf(self.curve * 2.0));
+                self.sustain + (1.0 - self.sustain) * rem
+            };
         }
         self.sustain
     }
@@ -130,6 +164,11 @@ impl PreparedEnvelope {
             return 0.0;
         }
         let start_level = released_level.unwrap_or_else(|| self.held(gate));
-        start_level * (1.0 - release_age as f64 / self.release as f64)
+        let rem = 1.0 - release_age as f64 / self.release as f64;
+        if self.curve == 0.0 {
+            start_level * rem
+        } else {
+            start_level * rem.powf(2.0_f64.powf(self.curve * 2.0))
+        }
     }
 }

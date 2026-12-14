@@ -1590,6 +1590,8 @@ fn looping_release_deadline_overflow_refuses_before_changing_cursor_or_gate() {
         active: [None; MAX_SAMPLER_RUNTIME_VOICES],
         fading: [None; MAX_SAMPLER_RUNTIME_VOICES],
         midi: MidiState::default(),
+        last_pitch: None,
+        global_lfo_phase: 0.0,
     };
     runtime.active[0] = Some(ActiveVoice {
         occurrence: 7,
@@ -1602,6 +1604,8 @@ fn looping_release_deadline_overflow_refuses_before_changing_cursor_or_gate() {
         pitch_offset_cents: 0,
         timbre: 0,
         pedal_held: false,
+        loop_released: false,
+        dsp: v4::VoiceDspState::default(),
     });
     assert_eq!(
         runtime.preflight_events(&[off(0, 7)], 1, &BorrowedDeviceResources(&views)),
@@ -1633,6 +1637,7 @@ fn frame_major_oracle(
     let mut active = runtime.active;
     let mut fading = runtime.fading;
     let mut midi = runtime.midi;
+    let mut last_pitch = runtime.last_pitch;
     let fade = runtime.prepared.steal_fade_frames() as f64;
     let mut next = 0;
     for (offset, frame) in frames.iter_mut().enumerate() {
@@ -1647,7 +1652,15 @@ fn frame_major_oracle(
             .is_some_and(|event| event.frame_offset() == offset)
         {
             runtime
-                .event(&mut active, &mut fading, &mut midi, events[next], &gain_at)
+                .event(
+                    &mut active,
+                    &mut fading,
+                    &mut midi,
+                    &mut last_pitch,
+                    runtime.global_lfo_phase,
+                    events[next],
+                    &gain_at,
+                )
                 .unwrap();
             next += 1;
         }
@@ -1656,7 +1669,7 @@ fn frame_major_oracle(
                 frame,
                 view.pcm,
                 voice,
-                gain_at(voice.occurrence) * midi.gain_multiplier(voice.timbre),
+                gain_at(voice.occurrence) * midi.gain_multiplier(voice.timbre, false),
             );
         }
         for item in fading.iter().flatten() {
@@ -1665,7 +1678,7 @@ fn frame_major_oracle(
                 frame,
                 view.pcm,
                 &item.voice,
-                item.gain * declick * midi.gain_multiplier(item.voice.timbre),
+                item.gain * declick * midi.gain_multiplier(item.voice.timbre, false),
             );
         }
         runtime.advance(&mut active, &mut fading, &midi, 1).unwrap();
@@ -1673,6 +1686,7 @@ fn frame_major_oracle(
     runtime.active = active;
     runtime.fading = fading;
     runtime.midi = midi;
+    runtime.last_pitch = last_pitch;
 }
 
 fn voice_signature(voice: ActiveVoice) -> (u64, u8, u64, u64, u128, Option<u64>) {
@@ -1709,6 +1723,8 @@ fn event_spans_match_frame_major_pcm_and_voice_state() {
             active: [None; MAX_SAMPLER_RUNTIME_VOICES],
             fading: [None; MAX_SAMPLER_RUNTIME_VOICES],
             midi: MidiState::default(),
+            last_pitch: None,
+            global_lfo_phase: 0.0,
         };
         let mut expected = SamplerRuntime {
             last_region: None,
@@ -1717,6 +1733,8 @@ fn event_spans_match_frame_major_pcm_and_voice_state() {
             active: [None; MAX_SAMPLER_RUNTIME_VOICES],
             fading: [None; MAX_SAMPLER_RUNTIME_VOICES],
             midi: MidiState::default(),
+            last_pitch: None,
+            global_lfo_phase: 0.0,
         };
         let batches: Vec<Vec<NativeInstrumentEvent>> = if looping {
             vec![
@@ -2001,6 +2019,8 @@ fn modulated_transpose_down_release_bound_fading_cursor_and_partial_region_targe
         midi: MidiState::default(),
         last_region: None,
         last_targets: mono_prepared.base_targets(),
+        last_pitch: None,
+        global_lfo_phase: 0.0,
     };
     let mut direct_out = [[0.0; 2]; 14];
     direct.process_with_gains::<true>(
@@ -2276,6 +2296,7 @@ fn compact_prepared_sampler_runtime_stays_small_inline_and_matches_per_note_plan
                 release_seconds: 0.05,
             },
             loop_crossfade_ms,
+            v4: v4::SamplerV4Config::default(),
         };
         let plan = PreparedSamplerPlan::new(shape, 48_000, settings).unwrap();
         let prepared = plan

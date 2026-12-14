@@ -54,17 +54,61 @@ pub enum SamplerParameter {
     LoopEndFrame,
     /// Classic loop seam crossfade in source milliseconds; zero is off.
     LoopCrossfadeMs,
+    LoopMode,
+    CrossfadeLaw,
+    DownPitchInterp,
+    VoiceMode,
+    ChokeSelf,
+    SustainLoopReleaseTail,
+    PitchBendRange,
     SliceBaseNote,
     AttackMs,
+    AmpHoldMs,
     DecayMs,
     SustainPercent,
     ReleaseMs,
+    AmpCurve,
+    FadeInMs,
+    FadeOutMs,
+    GlideMs,
+    FilterMode,
+    FilterCutoffHz,
+    FilterResonance,
+    FilterDriveDb,
+    FilterKeytrack,
+    FilterVelAmount,
+    FilterEnvAmount,
+    FilterAttackMs,
+    FilterDecayMs,
+    FilterSustainPercent,
+    FilterReleaseMs,
+    PitchEnvSemitones,
+    PitchEnvAttackMs,
+    PitchEnvDecayMs,
+    LfoShape,
+    LfoRetrigger,
+    LfoRateHz,
+    LfoPitchSemitones,
+    LfoFilterSemitones,
+    LfoAmpDepth,
+    LfoPanDepth,
+    ModWheelDepth,
 }
 impl SamplerParameter {
     pub const fn is_envelope(self) -> bool {
         matches!(
             self,
-            Self::AttackMs | Self::DecayMs | Self::SustainPercent | Self::ReleaseMs
+            Self::AttackMs
+                | Self::AmpHoldMs
+                | Self::DecayMs
+                | Self::SustainPercent
+                | Self::ReleaseMs
+                | Self::FilterAttackMs
+                | Self::FilterDecayMs
+                | Self::FilterSustainPercent
+                | Self::FilterReleaseMs
+                | Self::PitchEnvAttackMs
+                | Self::PitchEnvDecayMs
         )
     }
     pub const fn is_source_frame(self) -> bool {
@@ -84,22 +128,130 @@ impl SamplerParameter {
                     | Self::RootNote
                     | Self::Voices
                     | Self::SliceBaseNote
+                    | Self::LoopMode
+                    | Self::CrossfadeLaw
+                    | Self::DownPitchInterp
+                    | Self::VoiceMode
+                    | Self::ChokeSelf
+                    | Self::SustainLoopReleaseTail
+                    | Self::PitchBendRange
+                    | Self::FilterMode
+                    | Self::LfoShape
+                    | Self::LfoRetrigger
             )
     }
     pub const fn is_loop(self) -> bool {
         matches!(
             self,
-            Self::LoopEnabled | Self::LoopStartFrame | Self::LoopEndFrame
+            Self::LoopEnabled
+                | Self::LoopStartFrame
+                | Self::LoopEndFrame
+                | Self::LoopMode
+                | Self::CrossfadeLaw
+                | Self::SustainLoopReleaseTail
         )
+    }
+    pub const fn control_id(self) -> &'static str {
+        match self {
+            Self::AttackMs => "sampler-attack-control",
+            Self::AmpHoldMs => "sampler-amp-hold-control",
+            Self::DecayMs => "sampler-decay-control",
+            Self::SustainPercent => "sampler-sustain-control",
+            Self::ReleaseMs => "sampler-release-control",
+            Self::AmpCurve => "sampler-amp-curve-control",
+            Self::Gain => "sampler-gain-control",
+            Self::Pan => "sampler-pan-control",
+            Self::Transpose => "sampler-pitch-control",
+            Self::DetuneCents => "sampler-detune-control",
+            Self::RootNote => "sampler-root-note-control",
+            Self::VelocityAmount => "sampler-velocity-control",
+            Self::Voices => "sampler-voices-control",
+            Self::Mode => "sampler-mode-control",
+            Self::Gate => "sampler-gate-control",
+            Self::Reverse => "sampler-reverse-control",
+            Self::StartFrame => "sampler-start-control",
+            Self::EndFrame => "sampler-end-control",
+            Self::LoopEnabled => "sampler-loop-control",
+            Self::LoopStartFrame => "sampler-loop-start-control",
+            Self::LoopEndFrame => "sampler-loop-end-control",
+            Self::LoopCrossfadeMs => "sampler-loop-crossfade-control",
+            Self::LoopMode => "sampler-loop-mode-control",
+            Self::CrossfadeLaw => "sampler-crossfade-law-control",
+            Self::DownPitchInterp => "sampler-interp-control",
+            Self::VoiceMode => "sampler-voice-mode-control",
+            Self::ChokeSelf => "sampler-choke-control",
+            Self::SustainLoopReleaseTail => "sampler-loop-tail-control",
+            Self::PitchBendRange => "sampler-bend-range-control",
+            Self::SliceBaseNote => "sampler-slice-base-note-control",
+            Self::FadeInMs => "sampler-fade-in-control",
+            Self::FadeOutMs => "sampler-fade-out-control",
+            Self::GlideMs => "sampler-glide-control",
+            Self::FilterMode => "sampler-filter-mode-control",
+            Self::FilterCutoffHz => "sampler-filter-cutoff-control",
+            Self::FilterResonance => "sampler-filter-res-control",
+            Self::FilterDriveDb => "sampler-filter-drive-control",
+            Self::FilterKeytrack => "sampler-filter-keytrack-control",
+            Self::FilterVelAmount => "sampler-filter-vel-control",
+            Self::FilterEnvAmount => "sampler-filter-env-control",
+            Self::FilterAttackMs => "sampler-filter-attack-control",
+            Self::FilterDecayMs => "sampler-filter-decay-control",
+            Self::FilterSustainPercent => "sampler-filter-sustain-control",
+            Self::FilterReleaseMs => "sampler-filter-release-control",
+            Self::PitchEnvSemitones => "sampler-pitch-env-control",
+            Self::PitchEnvAttackMs => "sampler-pitch-attack-control",
+            Self::PitchEnvDecayMs => "sampler-pitch-decay-control",
+            Self::LfoShape => "sampler-lfo-shape-control",
+            Self::LfoRetrigger => "sampler-lfo-retrig-control",
+            Self::LfoRateHz => "sampler-lfo-rate-control",
+            Self::LfoPitchSemitones => "sampler-lfo-pitch-control",
+            Self::LfoFilterSemitones => "sampler-lfo-filter-control",
+            Self::LfoAmpDepth => "sampler-lfo-amp-control",
+            Self::LfoPanDepth => "sampler-lfo-pan-control",
+            Self::ModWheelDepth => "sampler-mod-wheel-control",
+        }
     }
     pub const fn key(self) -> &'static str {
         match self {
             Self::LoopStartFrame => "loop-start",
             Self::LoopEndFrame => "loop-end",
             Self::LoopCrossfadeMs => "loop-crossfade",
+            Self::LoopMode => "loop-mode",
+            Self::CrossfadeLaw => "crossfade-law",
+            Self::DownPitchInterp => "interp",
+            Self::VoiceMode => "voice-mode",
+            Self::ChokeSelf => "choke",
+            Self::SustainLoopReleaseTail => "loop-tail",
+            Self::PitchBendRange => "bend-range",
             Self::RootNote => "root-note",
             Self::VelocityAmount => "velocity",
             Self::SliceBaseNote => "slice-base-note",
+            Self::AmpHoldMs => "amp-hold",
+            Self::AmpCurve => "amp-curve",
+            Self::FadeInMs => "fade-in",
+            Self::FadeOutMs => "fade-out",
+            Self::GlideMs => "glide",
+            Self::FilterMode => "filter-mode",
+            Self::FilterCutoffHz => "filter-cutoff",
+            Self::FilterResonance => "filter-res",
+            Self::FilterDriveDb => "filter-drive",
+            Self::FilterKeytrack => "filter-key",
+            Self::FilterVelAmount => "filter-vel",
+            Self::FilterEnvAmount => "filter-env",
+            Self::FilterAttackMs => "filter-attack",
+            Self::FilterDecayMs => "filter-decay",
+            Self::FilterSustainPercent => "filter-sustain",
+            Self::FilterReleaseMs => "filter-release",
+            Self::PitchEnvSemitones => "pitch-env",
+            Self::PitchEnvAttackMs => "pitch-attack",
+            Self::PitchEnvDecayMs => "pitch-decay",
+            Self::LfoShape => "lfo-shape",
+            Self::LfoRetrigger => "lfo-retrig",
+            Self::LfoRateHz => "lfo-rate",
+            Self::LfoPitchSemitones => "lfo-pitch",
+            Self::LfoFilterSemitones => "lfo-filter",
+            Self::LfoAmpDepth => "lfo-amp",
+            Self::LfoPanDepth => "lfo-pan",
+            Self::ModWheelDepth => "mod-wheel",
             _ => self.label(),
         }
     }
@@ -121,26 +273,98 @@ impl SamplerParameter {
             Self::LoopStartFrame => "loop start",
             Self::LoopEndFrame => "loop end",
             Self::LoopCrossfadeMs => "crossfade",
+            Self::LoopMode => "loop mode",
+            Self::CrossfadeLaw => "xfade law",
+            Self::DownPitchInterp => "interp",
+            Self::VoiceMode => "voice mode",
+            Self::ChokeSelf => "choke",
+            Self::SustainLoopReleaseTail => "loop tail",
+            Self::PitchBendRange => "bend",
             Self::SliceBaseNote => "base note",
             Self::AttackMs => "attack",
+            Self::AmpHoldMs => "hold",
             Self::DecayMs => "decay",
             Self::SustainPercent => "sustain",
             Self::ReleaseMs => "release",
+            Self::AmpCurve => "curve",
+            Self::FadeInMs => "fade in",
+            Self::FadeOutMs => "fade out",
+            Self::GlideMs => "glide",
+            Self::FilterMode => "filter",
+            Self::FilterCutoffHz => "cutoff",
+            Self::FilterResonance => "res",
+            Self::FilterDriveDb => "drive",
+            Self::FilterKeytrack => "keytrack",
+            Self::FilterVelAmount => "f vel",
+            Self::FilterEnvAmount => "f env",
+            Self::FilterAttackMs => "f atk",
+            Self::FilterDecayMs => "f dec",
+            Self::FilterSustainPercent => "f sus",
+            Self::FilterReleaseMs => "f rel",
+            Self::PitchEnvSemitones => "p env",
+            Self::PitchEnvAttackMs => "p atk",
+            Self::PitchEnvDecayMs => "p dec",
+            Self::LfoShape => "lfo",
+            Self::LfoRetrigger => "retrig",
+            Self::LfoRateHz => "rate",
+            Self::LfoPitchSemitones => "lfo pitch",
+            Self::LfoFilterSemitones => "lfo filt",
+            Self::LfoAmpDepth => "lfo amp",
+            Self::LfoPanDepth => "lfo pan",
+            Self::ModWheelDepth => "mod wheel",
         }
     }
     pub const fn bounds(self) -> (f64, f64) {
         match self {
-            Self::AttackMs | Self::DecayMs | Self::ReleaseMs => (0.0, 60_000.0),
-            Self::SustainPercent | Self::VelocityAmount => (0.0, 100.0),
+            Self::AttackMs
+            | Self::AmpHoldMs
+            | Self::DecayMs
+            | Self::ReleaseMs
+            | Self::FilterAttackMs
+            | Self::FilterDecayMs
+            | Self::FilterReleaseMs
+            | Self::PitchEnvAttackMs
+            | Self::PitchEnvDecayMs => (0.0, 60_000.0),
+            Self::SustainPercent
+            | Self::FilterSustainPercent
+            | Self::VelocityAmount
+            | Self::FilterKeytrack
+            | Self::LfoAmpDepth
+            | Self::LfoPanDepth
+            | Self::ModWheelDepth => (0.0, 100.0),
+            Self::FilterVelAmount => (-100.0, 100.0),
+            Self::FilterResonance => (0.0, 98.0),
+            Self::FilterDriveDb => (0.0, super::v4::MAX_FILTER_DRIVE_DB),
+            Self::FilterCutoffHz => (
+                super::v4::MIN_FILTER_CUTOFF_HZ,
+                super::v4::MAX_FILTER_CUTOFF_HZ,
+            ),
+            Self::FilterEnvAmount => (-72.0, 72.0),
             Self::LoopCrossfadeMs => (0.0, super::MAX_LOOP_CROSSFADE_MS),
+            Self::FadeInMs | Self::FadeOutMs => (0.0, super::v4::MAX_FADE_MS),
+            Self::GlideMs => (0.0, super::v4::MAX_GLIDE_MS),
             Self::Gain => (0.0, 4.0),
-            Self::Pan => (-1.0, 1.0),
-            Self::Transpose => (-48.0, 48.0),
+            Self::Pan | Self::AmpCurve => (-1.0, 1.0),
+            Self::Transpose | Self::PitchEnvSemitones => (-48.0, 48.0),
             Self::DetuneCents => (-100.0, 100.0),
             Self::RootNote | Self::SliceBaseNote => (0.0, 127.0),
             Self::Voices => (1.0, super::MAX_SAMPLER_RUNTIME_VOICES as f64),
-            Self::Mode => (0.0, 2.0),
-            Self::LoopEnabled | Self::Gate | Self::Reverse => (0.0, 1.0),
+            Self::PitchBendRange => (1.0, 48.0),
+            Self::Mode | Self::VoiceMode => (0.0, 2.0),
+            Self::FilterMode => (0.0, 4.0),
+            Self::LfoShape => (0.0, 3.0),
+            Self::LoopEnabled
+            | Self::Gate
+            | Self::Reverse
+            | Self::LoopMode
+            | Self::CrossfadeLaw
+            | Self::DownPitchInterp
+            | Self::ChokeSelf
+            | Self::SustainLoopReleaseTail
+            | Self::LfoRetrigger => (0.0, 1.0),
+            Self::LfoRateHz => (super::v4::MIN_LFO_RATE_HZ, super::v4::MAX_LFO_RATE_HZ),
+            Self::LfoPitchSemitones => (0.0, 24.0),
+            Self::LfoFilterSemitones => (0.0, 48.0),
             Self::StartFrame | Self::LoopStartFrame => (0.0, (super::MAX_SAMPLE_FRAMES - 1) as f64),
             Self::EndFrame | Self::LoopEndFrame => (1.0, super::MAX_SAMPLE_FRAMES as f64),
         }
@@ -148,9 +372,14 @@ impl SamplerParameter {
     pub const fn default_value(self) -> f64 {
         match self {
             Self::AttackMs
+            | Self::AmpHoldMs
             | Self::DecayMs
             | Self::ReleaseMs
+            | Self::AmpCurve
             | Self::LoopCrossfadeMs
+            | Self::FadeInMs
+            | Self::FadeOutMs
+            | Self::GlideMs
             | Self::Pan
             | Self::Transpose
             | Self::DetuneCents
@@ -159,32 +388,96 @@ impl SamplerParameter {
             | Self::Reverse
             | Self::StartFrame
             | Self::LoopStartFrame
-            | Self::LoopEnabled => 0.0,
+            | Self::LoopEnabled
+            | Self::LoopMode
+            | Self::CrossfadeLaw
+            | Self::DownPitchInterp
+            | Self::VoiceMode
+            | Self::ChokeSelf
+            | Self::SustainLoopReleaseTail
+            | Self::FilterMode
+            | Self::FilterResonance
+            | Self::FilterDriveDb
+            | Self::FilterKeytrack
+            | Self::FilterVelAmount
+            | Self::FilterEnvAmount
+            | Self::FilterAttackMs
+            | Self::FilterSustainPercent
+            | Self::PitchEnvSemitones
+            | Self::PitchEnvAttackMs
+            | Self::LfoShape
+            | Self::LfoRetrigger
+            | Self::LfoPitchSemitones
+            | Self::LfoFilterSemitones
+            | Self::LfoAmpDepth
+            | Self::LfoPanDepth
+            | Self::ModWheelDepth => 0.0,
             Self::SustainPercent | Self::VelocityAmount => 100.0,
-            Self::Gain | Self::EndFrame | Self::LoopEndFrame => 1.0,
+            Self::Gain | Self::EndFrame | Self::LoopEndFrame | Self::LfoRateHz => 1.0,
+            Self::PitchBendRange => 2.0,
             Self::RootNote => 60.0,
             Self::Voices => 16.0,
             Self::SliceBaseNote => 36.0,
+            Self::FilterCutoffHz => super::v4::MAX_FILTER_CUTOFF_HZ,
+            Self::FilterDecayMs | Self::FilterReleaseMs => 200.0,
+            Self::PitchEnvDecayMs => 50.0,
         }
     }
     pub const fn unit(self) -> Option<&'static str> {
         match self {
-            Self::AttackMs | Self::DecayMs | Self::ReleaseMs | Self::LoopCrossfadeMs => Some("ms"),
-            Self::SustainPercent | Self::VelocityAmount => Some("%"),
+            Self::AttackMs
+            | Self::AmpHoldMs
+            | Self::DecayMs
+            | Self::ReleaseMs
+            | Self::LoopCrossfadeMs
+            | Self::FadeInMs
+            | Self::FadeOutMs
+            | Self::GlideMs
+            | Self::FilterAttackMs
+            | Self::FilterDecayMs
+            | Self::FilterReleaseMs
+            | Self::PitchEnvAttackMs
+            | Self::PitchEnvDecayMs => Some("ms"),
+            Self::SustainPercent
+            | Self::FilterSustainPercent
+            | Self::VelocityAmount
+            | Self::FilterResonance
+            | Self::FilterKeytrack
+            | Self::FilterVelAmount
+            | Self::LfoAmpDepth
+            | Self::LfoPanDepth
+            | Self::ModWheelDepth => Some("%"),
+            Self::FilterCutoffHz | Self::LfoRateHz => Some("hz"),
+            Self::FilterDriveDb => Some("db"),
+            Self::Transpose
+            | Self::PitchBendRange
+            | Self::FilterEnvAmount
+            | Self::PitchEnvSemitones
+            | Self::LfoPitchSemitones
+            | Self::LfoFilterSemitones => Some("st"),
+            Self::DetuneCents => Some("ct"),
+            Self::StartFrame | Self::EndFrame | Self::LoopStartFrame | Self::LoopEndFrame => {
+                Some("frames")
+            }
             Self::Gain
             | Self::Pan
+            | Self::AmpCurve
             | Self::RootNote
             | Self::Voices
             | Self::Mode
             | Self::Gate
             | Self::Reverse
             | Self::LoopEnabled
-            | Self::SliceBaseNote => None,
-            Self::Transpose => Some("st"),
-            Self::DetuneCents => Some("ct"),
-            Self::StartFrame | Self::EndFrame | Self::LoopStartFrame | Self::LoopEndFrame => {
-                Some("frames")
-            }
+            | Self::LoopMode
+            | Self::CrossfadeLaw
+            | Self::DownPitchInterp
+            | Self::VoiceMode
+            | Self::ChokeSelf
+            | Self::SustainLoopReleaseTail
+            | Self::SliceBaseNote
+            | Self::FilterMode
+            | Self::LfoShape
+            | Self::LfoRetrigger => None,
         }
     }
 }
@@ -198,9 +491,14 @@ pub fn sampler_parameter_value_on_control(
     use SamplerParameter::*;
     Ok(match (parameter, &authored.mode) {
         (AttackMs, _) => authored.envelope.attack_seconds * 1000.0,
+        (AmpHoldMs, _) => authored.v4.amp_hold_seconds * 1000.0,
         (DecayMs, _) => authored.envelope.decay_seconds * 1000.0,
         (SustainPercent, _) => authored.envelope.sustain * 100.0,
         (ReleaseMs, _) => authored.envelope.release_seconds * 1000.0,
+        (AmpCurve, _) => authored.v4.amp_curve,
+        (FadeInMs, _) => authored.v4.fade_in_ms,
+        (FadeOutMs, _) => authored.v4.fade_out_ms,
+        (GlideMs, _) => authored.v4.glide_ms,
         (Gain, _) => authored.gain,
         (Pan, _) => authored.pan,
         (Transpose, _) => authored.transpose_semitones,
@@ -208,6 +506,7 @@ pub fn sampler_parameter_value_on_control(
         (RootNote, _) => f64::from(authored.root_note),
         (VelocityAmount, _) => authored.velocity_amount * 100.0,
         (Voices, _) => f64::from(authored.voices),
+        (PitchBendRange, _) => f64::from(authored.v4.pitch_bend_range),
         (Mode, Classic { .. }) => 0.0,
         (Mode, OneShot { .. }) => 1.0,
         (Mode, Slice { .. }) => 2.0,
@@ -219,30 +518,57 @@ pub fn sampler_parameter_value_on_control(
                 0.0
             }
         }
-        (Reverse, _) => {
-            if authored.reverse {
-                1.0
-            } else {
-                0.0
-            }
-        }
+        (Reverse, _) => f64::from(u8::from(authored.reverse)),
         (StartFrame, _) => authored.region.start as f64,
         (EndFrame, _) => authored.region.end as f64,
-        (LoopEnabled, Classic { loop_enabled, .. }) => {
-            if *loop_enabled {
-                1.0
-            } else {
-                0.0
-            }
-        }
+        (LoopEnabled, Classic { loop_enabled, .. }) => f64::from(u8::from(*loop_enabled)),
         (LoopStartFrame, Classic { loop_region, .. }) => loop_region.start as f64,
         (LoopEndFrame, Classic { loop_region, .. }) => loop_region.end as f64,
         (LoopCrossfadeMs, Classic { .. }) => authored.loop_crossfade_ms,
-        (LoopEnabled | LoopStartFrame | LoopEndFrame | LoopCrossfadeMs, _) => {
+        (LoopMode, Classic { .. }) => f64::from(authored.v4.loop_mode as u8),
+        (CrossfadeLaw, Classic { .. }) => f64::from(authored.v4.crossfade_law as u8),
+        (SustainLoopReleaseTail, Classic { .. }) => {
+            f64::from(u8::from(authored.v4.sustain_loop_release_tail))
+        }
+        (
+            LoopEnabled
+            | LoopStartFrame
+            | LoopEndFrame
+            | LoopCrossfadeMs
+            | LoopMode
+            | CrossfadeLaw
+            | SustainLoopReleaseTail,
+            _,
+        ) => {
             return Err(ControlError::RequiresClassic);
         }
+        (DownPitchInterp, _) => f64::from(authored.v4.down_pitch_interp as u8),
+        (VoiceMode, _) => f64::from(authored.v4.voice_mode as u8),
+        (ChokeSelf, _) => f64::from(u8::from(authored.v4.choke_self)),
         (SliceBaseNote, Slice { base_note, .. }) => f64::from(*base_note),
         (SliceBaseNote, _) => return Err(ControlError::RequiresSlice),
+        (FilterMode, _) => f64::from(authored.v4.filter_mode as u8),
+        (FilterCutoffHz, _) => authored.v4.filter_cutoff_hz,
+        (FilterResonance, _) => authored.v4.filter_resonance * 100.0,
+        (FilterDriveDb, _) => authored.v4.filter_drive_db,
+        (FilterKeytrack, _) => authored.v4.filter_keytrack * 100.0,
+        (FilterVelAmount, _) => authored.v4.filter_vel_amount * 100.0,
+        (FilterEnvAmount, _) => authored.v4.filter_env_amount,
+        (FilterAttackMs, _) => authored.v4.filter_env.attack_seconds * 1000.0,
+        (FilterDecayMs, _) => authored.v4.filter_env.decay_seconds * 1000.0,
+        (FilterSustainPercent, _) => authored.v4.filter_env.sustain * 100.0,
+        (FilterReleaseMs, _) => authored.v4.filter_env.release_seconds * 1000.0,
+        (PitchEnvSemitones, _) => authored.v4.pitch_env_semitones,
+        (PitchEnvAttackMs, _) => authored.v4.pitch_env_attack_seconds * 1000.0,
+        (PitchEnvDecayMs, _) => authored.v4.pitch_env_decay_seconds * 1000.0,
+        (LfoShape, _) => f64::from(authored.v4.lfo_shape as u8),
+        (LfoRetrigger, _) => f64::from(u8::from(authored.v4.lfo_retrigger)),
+        (LfoRateHz, _) => authored.v4.lfo_rate_hz,
+        (LfoPitchSemitones, _) => authored.v4.lfo_pitch_semitones,
+        (LfoFilterSemitones, _) => authored.v4.lfo_filter_semitones,
+        (LfoAmpDepth, _) => authored.v4.lfo_amp_depth * 100.0,
+        (LfoPanDepth, _) => authored.v4.lfo_pan_depth * 100.0,
+        (ModWheelDepth, _) => authored.v4.mod_wheel_depth * 100.0,
     })
 }
 /// Whether a displayed control affects the current authored gate mode.
@@ -257,7 +583,10 @@ pub fn sampler_parameter_active_on_control(
         SamplerParameter::LoopEnabled
         | SamplerParameter::LoopStartFrame
         | SamplerParameter::LoopEndFrame
-        | SamplerParameter::LoopCrossfadeMs => {
+        | SamplerParameter::LoopCrossfadeMs
+        | SamplerParameter::LoopMode
+        | SamplerParameter::CrossfadeLaw
+        | SamplerParameter::SustainLoopReleaseTail => {
             matches!(authored.mode, AuthoredMode::Classic { .. })
         }
         SamplerParameter::Gate => matches!(
@@ -277,6 +606,18 @@ pub fn sampler_parameter_active_on_control(
                 ..
             }
         ),
+        SamplerParameter::FilterCutoffHz
+        | SamplerParameter::FilterResonance
+        | SamplerParameter::FilterDriveDb
+        | SamplerParameter::FilterKeytrack
+        | SamplerParameter::FilterVelAmount
+        | SamplerParameter::FilterEnvAmount
+        | SamplerParameter::FilterAttackMs
+        | SamplerParameter::FilterDecayMs
+        | SamplerParameter::FilterSustainPercent
+        | SamplerParameter::FilterReleaseMs => {
+            authored.v4.filter_mode != super::v4::FilterMode::Off
+        }
         _ => true,
     })
 }
@@ -300,9 +641,14 @@ pub fn patch_sampler_parameter_on_control(
     use SamplerParameter::*;
     match (parameter, &mut authored.mode) {
         (AttackMs, _) => authored.envelope.attack_seconds = value / 1000.0,
+        (AmpHoldMs, _) => authored.v4.amp_hold_seconds = value / 1000.0,
         (DecayMs, _) => authored.envelope.decay_seconds = value / 1000.0,
         (SustainPercent, _) => authored.envelope.sustain = value / 100.0,
         (ReleaseMs, _) => authored.envelope.release_seconds = value / 1000.0,
+        (AmpCurve, _) => authored.v4.amp_curve = value,
+        (FadeInMs, _) => authored.v4.fade_in_ms = value,
+        (FadeOutMs, _) => authored.v4.fade_out_ms = value,
+        (GlideMs, _) => authored.v4.glide_ms = value,
         (Gain, _) => authored.gain = value,
         (Pan, _) => authored.pan = value,
         (Transpose, _) => authored.transpose_semitones = value,
@@ -310,6 +656,7 @@ pub fn patch_sampler_parameter_on_control(
         (RootNote, _) => authored.root_note = value as u8,
         (VelocityAmount, _) => authored.velocity_amount = value / 100.0,
         (Voices, _) => authored.voices = value as u8,
+        (PitchBendRange, _) => authored.v4.pitch_bend_range = value as u8,
         (Reverse, _) => authored.reverse = value == 1.0,
         (Mode, mode) => {
             let current_gate = match mode {
@@ -358,16 +705,78 @@ pub fn patch_sampler_parameter_on_control(
             }
         }
         (StartFrame, _) => authored.region.start = value as usize,
-        (EndFrame, _) => authored.region.end = value as usize,
+        (EndFrame, _) => {
+            authored.region.end = value as usize;
+            if authored.v4.source_frames != 0 && authored.region.end >= authored.v4.source_frames {
+                authored.v4.source_frames = 0;
+            }
+        }
         (LoopEnabled, Classic { loop_enabled, .. }) => *loop_enabled = value == 1.0,
         (LoopStartFrame, Classic { loop_region, .. }) => loop_region.start = value as usize,
         (LoopEndFrame, Classic { loop_region, .. }) => loop_region.end = value as usize,
         (LoopCrossfadeMs, Classic { .. }) => authored.loop_crossfade_ms = value,
-        (LoopEnabled | LoopStartFrame | LoopEndFrame | LoopCrossfadeMs, _) => {
+        (LoopMode, Classic { .. }) => {
+            authored.v4.loop_mode = super::v4::LoopMode::from_u8(value as u8)
+                .ok_or(ControlError::InvalidValue(LoopMode))?;
+        }
+        (CrossfadeLaw, Classic { .. }) => {
+            authored.v4.crossfade_law = super::v4::CrossfadeLaw::from_u8(value as u8)
+                .ok_or(ControlError::InvalidValue(CrossfadeLaw))?;
+        }
+        (SustainLoopReleaseTail, Classic { .. }) => {
+            authored.v4.sustain_loop_release_tail = value == 1.0;
+        }
+        (
+            LoopEnabled
+            | LoopStartFrame
+            | LoopEndFrame
+            | LoopCrossfadeMs
+            | LoopMode
+            | CrossfadeLaw
+            | SustainLoopReleaseTail,
+            _,
+        ) => {
             return Err(ControlError::RequiresClassic);
         }
+        (DownPitchInterp, _) => {
+            authored.v4.down_pitch_interp = super::v4::DownPitchInterpolation::from_u8(value as u8)
+                .ok_or(ControlError::InvalidValue(DownPitchInterp))?;
+        }
+        (VoiceMode, _) => {
+            authored.v4.voice_mode = super::v4::VoiceMode::from_u8(value as u8)
+                .ok_or(ControlError::InvalidValue(VoiceMode))?;
+        }
+        (ChokeSelf, _) => authored.v4.choke_self = value == 1.0,
         (SliceBaseNote, Slice { base_note, .. }) => *base_note = value as u8,
         (SliceBaseNote, _) => return Err(ControlError::RequiresSlice),
+        (FilterMode, _) => {
+            authored.v4.filter_mode = super::v4::FilterMode::from_u8(value as u8)
+                .ok_or(ControlError::InvalidValue(FilterMode))?;
+        }
+        (FilterCutoffHz, _) => authored.v4.filter_cutoff_hz = value,
+        (FilterResonance, _) => authored.v4.filter_resonance = value / 100.0,
+        (FilterDriveDb, _) => authored.v4.filter_drive_db = value,
+        (FilterKeytrack, _) => authored.v4.filter_keytrack = value / 100.0,
+        (FilterVelAmount, _) => authored.v4.filter_vel_amount = value / 100.0,
+        (FilterEnvAmount, _) => authored.v4.filter_env_amount = value,
+        (FilterAttackMs, _) => authored.v4.filter_env.attack_seconds = value / 1000.0,
+        (FilterDecayMs, _) => authored.v4.filter_env.decay_seconds = value / 1000.0,
+        (FilterSustainPercent, _) => authored.v4.filter_env.sustain = value / 100.0,
+        (FilterReleaseMs, _) => authored.v4.filter_env.release_seconds = value / 1000.0,
+        (PitchEnvSemitones, _) => authored.v4.pitch_env_semitones = value,
+        (PitchEnvAttackMs, _) => authored.v4.pitch_env_attack_seconds = value / 1000.0,
+        (PitchEnvDecayMs, _) => authored.v4.pitch_env_decay_seconds = value / 1000.0,
+        (LfoShape, _) => {
+            authored.v4.lfo_shape = super::v4::LfoShape::from_u8(value as u8)
+                .ok_or(ControlError::InvalidValue(LfoShape))?;
+        }
+        (LfoRetrigger, _) => authored.v4.lfo_retrigger = value == 1.0,
+        (LfoRateHz, _) => authored.v4.lfo_rate_hz = value,
+        (LfoPitchSemitones, _) => authored.v4.lfo_pitch_semitones = value,
+        (LfoFilterSemitones, _) => authored.v4.lfo_filter_semitones = value,
+        (LfoAmpDepth, _) => authored.v4.lfo_amp_depth = value / 100.0,
+        (LfoPanDepth, _) => authored.v4.lfo_pan_depth = value / 100.0,
+        (ModWheelDepth, _) => authored.v4.mod_wheel_depth = value / 100.0,
     }
     authored.replace_in(state).map_err(|_| {
         if parameter.is_source_frame() || parameter.is_loop() {

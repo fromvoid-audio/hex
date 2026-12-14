@@ -32,8 +32,20 @@ pub const DECAY: ParameterId = ParameterId::from_static(10);
 pub const SUSTAIN: ParameterId = ParameterId::from_static(11);
 /// Envelope release duration in seconds (0.0 ..= 60.0 s).
 pub const RELEASE: ParameterId = ParameterId::from_static(12);
+/// SVF filter cutoff frequency in Hz (20.0 ..= 20000.0 Hz).
+pub const FILTER_CUTOFF: ParameterId = ParameterId::from_static(13);
+/// SVF filter resonance (0.0 ..= 0.98).
+pub const FILTER_RESONANCE: ParameterId = ParameterId::from_static(14);
+/// Internal LFO rate in Hz (0.01 ..= 50.0 Hz).
+pub const LFO_RATE: ParameterId = ParameterId::from_static(15);
+/// Internal LFO pitch depth in semitones (0.0 ..= 24.0 st).
+pub const LFO_PITCH: ParameterId = ParameterId::from_static(16);
+/// Internal LFO filter cutoff depth in semitones (0.0 ..= 48.0 st).
+pub const LFO_FILTER: ParameterId = ParameterId::from_static(17);
+/// Internal LFO amplitude depth (0.0 ..= 1.0).
+pub const LFO_AMP: ParameterId = ParameterId::from_static(18);
 
-pub(super) const PARAMETER_COUNT: usize = 12;
+pub(super) const PARAMETER_COUNT: usize = 18;
 
 pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     ParameterDescriptor {
@@ -168,24 +180,97 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
         default: ParameterValue::Float(0.0),
         presentation: ParameterPresentation::Linear,
     },
+    ParameterDescriptor {
+        id: FILTER_CUTOFF,
+        label: hex_lattice_contract::ParameterLabel::from_static("filter cutoff"),
+        kind: ParameterKind::Float {
+            min: super::v4::MIN_FILTER_CUTOFF_HZ as f32,
+            max: super::v4::MAX_FILTER_CUTOFF_HZ as f32,
+            unit: Some("hz"),
+        },
+        default: ParameterValue::Float(super::v4::MAX_FILTER_CUTOFF_HZ as f32),
+        presentation: ParameterPresentation::Logarithmic,
+    },
+    ParameterDescriptor {
+        id: FILTER_RESONANCE,
+        label: hex_lattice_contract::ParameterLabel::from_static("filter resonance"),
+        kind: ParameterKind::Float {
+            min: 0.0,
+            max: super::v4::MAX_FILTER_RESONANCE as f32,
+            unit: None,
+        },
+        default: ParameterValue::Float(0.0),
+        presentation: ParameterPresentation::Linear,
+    },
+    ParameterDescriptor {
+        id: LFO_RATE,
+        label: hex_lattice_contract::ParameterLabel::from_static("lfo rate"),
+        kind: ParameterKind::Float {
+            min: super::v4::MIN_LFO_RATE_HZ as f32,
+            max: super::v4::MAX_LFO_RATE_HZ as f32,
+            unit: Some("hz"),
+        },
+        default: ParameterValue::Float(1.0),
+        presentation: ParameterPresentation::Logarithmic,
+    },
+    ParameterDescriptor {
+        id: LFO_PITCH,
+        label: hex_lattice_contract::ParameterLabel::from_static("lfo pitch"),
+        kind: ParameterKind::Float {
+            min: 0.0,
+            max: 24.0,
+            unit: Some("st"),
+        },
+        default: ParameterValue::Float(0.0),
+        presentation: ParameterPresentation::Linear,
+    },
+    ParameterDescriptor {
+        id: LFO_FILTER,
+        label: hex_lattice_contract::ParameterLabel::from_static("lfo filter"),
+        kind: ParameterKind::Float {
+            min: 0.0,
+            max: 48.0,
+            unit: Some("st"),
+        },
+        default: ParameterValue::Float(0.0),
+        presentation: ParameterPresentation::Linear,
+    },
+    ParameterDescriptor {
+        id: LFO_AMP,
+        label: hex_lattice_contract::ParameterLabel::from_static("lfo amp"),
+        kind: ParameterKind::Float {
+            min: 0.0,
+            max: 1.0,
+            unit: None,
+        },
+        default: ParameterValue::Float(0.0),
+        presentation: ParameterPresentation::Linear,
+    },
 ];
 
 pub(super) const fn parameter_index(parameter: ParameterId) -> Option<usize> {
     match parameter.value() {
-        1..=12 => Some((parameter.value() - 1) as usize),
+        1..=18 => Some((parameter.value() - 1) as usize),
         _ => None,
     }
 }
 
 pub(super) fn parameter_semantics(parameter: ParameterId) -> Option<ParameterSemantics> {
-    parameter_index(parameter).map(|_| ParameterSemantics {
-        access: ParameterAccess::ReadWrite,
-        normalization: ParameterNormalization::Linear,
-        stepping: ParameterStepping::Continuous,
-        automation: ParameterAutomation::DeviceArrangementEnvelope,
-        modulation: ParameterModulation::SampleRate,
-        smoothing: ParameterSmoothing::None,
-        change_impact: ParameterChangeImpact::ValueOnly,
+    parameter_index(parameter).map(|_| {
+        let normalization = if matches!(parameter, FILTER_CUTOFF | LFO_RATE) {
+            ParameterNormalization::PositiveLogarithmic
+        } else {
+            ParameterNormalization::Linear
+        };
+        ParameterSemantics {
+            access: ParameterAccess::ReadWrite,
+            normalization,
+            stepping: ParameterStepping::Continuous,
+            automation: ParameterAutomation::DeviceArrangementEnvelope,
+            modulation: ParameterModulation::SampleRate,
+            smoothing: ParameterSmoothing::None,
+            change_impact: ParameterChangeImpact::ValueOnly,
+        }
     })
 }
 
@@ -294,6 +379,12 @@ impl NativeDeviceMetadata for SamplerDefinition {
             DECAY => authored.envelope.decay_seconds as f32,
             SUSTAIN => authored.envelope.sustain as f32,
             RELEASE => authored.envelope.release_seconds as f32,
+            FILTER_CUTOFF => authored.v4.filter_cutoff_hz as f32,
+            FILTER_RESONANCE => authored.v4.filter_resonance as f32,
+            LFO_RATE => authored.v4.lfo_rate_hz as f32,
+            LFO_PITCH => authored.v4.lfo_pitch_semitones as f32,
+            LFO_FILTER => authored.v4.lfo_filter_semitones as f32,
+            LFO_AMP => authored.v4.lfo_amp_depth as f32,
             _ => return Err(Error::UnknownParameter),
         };
         Ok(ParameterValue::Float(value))
@@ -326,6 +417,9 @@ impl NativeDeviceMetadata for SamplerDefinition {
                 let end = ((f64::from(raw) * extent as f64).round() as usize)
                     .clamp(authored.region.start.saturating_add(1), extent.max(1));
                 authored.region.end = end;
+                // Retain the full source extent while trimmed so subsequent
+                // normalized reads and restores to 1.0 recover the original end.
+                authored.v4.source_frames = if end < extent { extent } else { 0 };
                 clamp_loop_to_region(&mut authored);
             }
             LOOP_START => {
@@ -365,6 +459,12 @@ impl NativeDeviceMetadata for SamplerDefinition {
             DECAY => authored.envelope.decay_seconds = f64::from(raw),
             SUSTAIN => authored.envelope.sustain = f64::from(raw),
             RELEASE => authored.envelope.release_seconds = f64::from(raw),
+            FILTER_CUTOFF => authored.v4.filter_cutoff_hz = f64::from(raw),
+            FILTER_RESONANCE => authored.v4.filter_resonance = f64::from(raw),
+            LFO_RATE => authored.v4.lfo_rate_hz = f64::from(raw),
+            LFO_PITCH => authored.v4.lfo_pitch_semitones = f64::from(raw),
+            LFO_FILTER => authored.v4.lfo_filter_semitones = f64::from(raw),
+            LFO_AMP => authored.v4.lfo_amp_depth = f64::from(raw),
             _ => return Err(Error::UnknownParameter),
         }
         authored.replace_in(state)
@@ -376,7 +476,12 @@ fn sampler_extent(state: &super::state::SamplerState) -> usize {
         super::state::AuthoredMode::Classic { loop_region, .. } => loop_region.end,
         _ => 0,
     };
-    state.region.end.max(loop_end).max(1)
+    state
+        .v4
+        .source_frames
+        .max(state.region.end)
+        .max(loop_end)
+        .max(1)
 }
 
 fn clamp_loop_to_region(state: &mut super::state::SamplerState) {

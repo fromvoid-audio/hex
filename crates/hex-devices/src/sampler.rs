@@ -17,11 +17,16 @@ mod interpolation;
 mod plan;
 mod runtime;
 pub mod state;
+pub mod v4;
 mod voice;
 pub use binding::{BorrowedSamplerVoice, BoundSamplerPlan};
 pub use envelope::Envelope;
 pub use plan::{PreparedSamplerPlan, SampleChannels, SampleShape};
 pub use runtime::{MAX_SAMPLER_RUNTIME_VOICES, PreparedSamplerRuntime, SamplerRuntime};
+pub use v4::{
+    CrossfadeLaw, DownPitchInterpolation, FilterMode, LfoShape, LoopMode, SamplerV4Config,
+    VoiceMode,
+};
 pub use voice::{Voice, VoiceCoefficients};
 
 use crate::Invalid;
@@ -134,6 +139,8 @@ pub struct Settings<'a> {
     /// to the loop length and the pre-roll available in the playback direction;
     /// no pre-roll (loop start at the region edge) means no crossfade.
     pub loop_crossfade_ms: f64,
+    /// Sampler v4 DSP configuration; defaults are neutral and preserve v2/v3 playback.
+    pub v4: SamplerV4Config,
 }
 
 /// Authored loop-crossfade upper bound, in milliseconds of source time.
@@ -153,6 +160,7 @@ impl Settings<'_> {
             velocity_amount: 1.0,
             envelope: Envelope::default(),
             loop_crossfade_ms: 0.0,
+            v4: SamplerV4Config::default(),
         }
     }
 }
@@ -200,3 +208,5 @@ fn finite_range(value: f64, min: f64, max: f64) -> bool {
 mod lifetime_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod v4_tests;

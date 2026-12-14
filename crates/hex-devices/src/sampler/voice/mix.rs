@@ -35,7 +35,9 @@ impl VoiceCoefficients {
             return;
         }
         let max_f32 = f64::from(f32::MAX);
-        if let Some((start, end)) = self.loop_offsets {
+        if self.loop_mode == v4::LoopMode::Forward
+            && let Some((start, end)) = self.loop_offsets
+        {
             let start_q = start as u128 * ONE;
             let end_q = end as u128 * ONE;
             let span_q = end_q - start_q;
@@ -50,6 +52,9 @@ impl VoiceCoefficients {
                 };
                 if steady_sustain
                     && self.loop_crossfade == 0
+                    && self.down_pitch_interp == v4::DownPitchInterpolation::Linear
+                    && self.fade_in_frames == 0
+                    && self.fade_out_frames == 0
                     && !self.reverse
                     && end_q <= u128::from(u64::MAX)
                 {

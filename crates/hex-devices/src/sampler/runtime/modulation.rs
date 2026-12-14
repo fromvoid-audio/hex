@@ -1,12 +1,14 @@
 use super::super::voice::MixSpanParams;
 use super::*;
 
-pub(super) const GAIN_PAN_MASK: u16 = (1 << 0) | (1 << 1);
-pub(super) const PITCH_MASK: u16 = (1 << 2) | (1 << 3);
-pub(super) const REGION_MASK: u16 = (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7);
-pub(super) const ENV_MASK: u16 = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11);
-pub(super) const DYNAMIC_CURSOR_MASK: u16 =
-    (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 11);
+pub(super) const GAIN_PAN_MASK: u32 = (1 << 0) | (1 << 1);
+pub(super) const PITCH_MASK: u32 = (1 << 2) | (1 << 3);
+pub(super) const REGION_MASK: u32 = (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7);
+pub(super) const ENV_MASK: u32 = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11);
+pub(super) const FILTER_MASK: u32 = (1 << 12) | (1 << 13);
+pub(super) const LFO_MASK: u32 = (1 << 14) | (1 << 15) | (1 << 16) | (1 << 17);
+pub(super) const DYNAMIC_CURSOR_MASK: u32 =
+    (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 11) | (1 << 15);
 
 #[derive(Clone, Copy)]
 pub(super) struct RegionModulation {
@@ -18,19 +20,25 @@ pub(super) struct RegionModulation {
 
 /// Global modulated sampler parameters evaluated once per output frame rather
 /// than once per voice per frame.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct FrameModulation {
     pub(super) gain_pan: Option<[f64; 2]>,
     pub(super) pitch_factor: Option<f64>,
     pub(super) region: Option<RegionModulation>,
     pub(super) envelope: Option<envelope::PreparedEnvelope>,
+    pub(super) filter_cutoff_hz: Option<f64>,
+    pub(super) filter_resonance: Option<f64>,
+    pub(super) lfo_rate_hz: Option<f64>,
+    pub(super) lfo_pitch: Option<f64>,
+    pub(super) lfo_filter: Option<f64>,
+    pub(super) lfo_amp: Option<f64>,
 }
 
 impl FrameModulation {
     pub(super) fn sample(
         prepared: &PreparedSamplerRuntime,
         values: Option<&dyn NativeParameterAutomation>,
-        mask: u16,
+        mask: u32,
         offset: usize,
     ) -> Self {
         let gain_pan = if (mask & GAIN_PAN_MASK) != 0 {
@@ -91,11 +99,44 @@ impl FrameModulation {
                         f64::from(v).clamp(0.0, 60.0)
                     }),
             };
-            env.prepare(prepared.authored_pitch.output_rate)
-                .ok()
-                .map(|prepared_env| prepared_env.clamp_release_frames(prepared.tail))
+            let hold_seconds =
+                prepared.v4.amp_hold_frames as f64 / f64::from(prepared.v4.output_rate);
+            env.prepare_with_v4(
+                prepared.authored_pitch.output_rate,
+                hold_seconds,
+                f64::from(prepared.v4.amp_curve),
+            )
+            .ok()
+            .map(|prepared_env| prepared_env.clamp_release_frames(prepared.tail))
         } else {
             None
+        };
+
+        let (filter_cutoff_hz, filter_resonance) = if (mask & FILTER_MASK) != 0 {
+            (
+                SamplerRuntime::read_param(values, mask, FILTER_CUTOFF, offset).map(|v| {
+                    f64::from(v).clamp(v4::MIN_FILTER_CUTOFF_HZ, v4::MAX_FILTER_CUTOFF_HZ)
+                }),
+                SamplerRuntime::read_param(values, mask, FILTER_RESONANCE, offset)
+                    .map(|v| f64::from(v).clamp(0.0, v4::MAX_FILTER_RESONANCE)),
+            )
+        } else {
+            (None, None)
+        };
+
+        let (lfo_rate_hz, lfo_pitch, lfo_filter, lfo_amp) = if (mask & LFO_MASK) != 0 {
+            (
+                SamplerRuntime::read_param(values, mask, LFO_RATE, offset)
+                    .map(|v| f64::from(v).clamp(v4::MIN_LFO_RATE_HZ, v4::MAX_LFO_RATE_HZ)),
+                SamplerRuntime::read_param(values, mask, LFO_PITCH, offset)
+                    .map(|v| f64::from(v).clamp(0.0, 24.0)),
+                SamplerRuntime::read_param(values, mask, LFO_FILTER, offset)
+                    .map(|v| f64::from(v).clamp(0.0, 48.0)),
+                SamplerRuntime::read_param(values, mask, LFO_AMP, offset)
+                    .map(|v| f64::from(v).clamp(0.0, 1.0)),
+            )
+        } else {
+            (None, None, None, None)
         };
 
         Self {
@@ -103,6 +144,12 @@ impl FrameModulation {
             pitch_factor,
             region,
             envelope,
+            filter_cutoff_hz,
+            filter_resonance,
+            lfo_rate_hz,
+            lfo_pitch,
+            lfo_filter,
+            lfo_amp,
         }
     }
 
@@ -199,11 +246,11 @@ impl FrameModulation {
 }
 
 impl SamplerRuntime {
-    pub(super) fn present_mask(values: &dyn NativeParameterAutomation) -> u16 {
-        let mut mask: u16 = 0;
+    pub(super) fn present_mask(values: &dyn NativeParameterAutomation) -> u32 {
+        let mut mask: u32 = 0;
         for &id in values.parameter_ids() {
             if let Some(index) = parameter_index(id) {
-                mask |= 1_u16 << index;
+                mask |= 1_u32 << index;
             }
         }
         mask
@@ -211,12 +258,12 @@ impl SamplerRuntime {
 
     pub(super) fn read_param(
         values: Option<&dyn NativeParameterAutomation>,
-        mask: u16,
+        mask: u32,
         id: ParameterId,
         offset: usize,
     ) -> Option<f32> {
         let index = parameter_index(id)?;
-        if (mask & (1_u16 << index)) == 0 {
+        if (mask & (1_u32 << index)) == 0 {
             return None;
         }
         match values?.value_at(id, offset) {
@@ -230,8 +277,9 @@ impl SamplerRuntime {
         note: &VoiceCoefficients,
         max_release_tail: u64,
     ) -> bool {
-        let source_ended = note.loop_offsets.is_none()
-            && cursor.position >= (note.region.end - note.region.start) as u128 * ONE;
+        let looping = note.loop_offsets.is_some() && !cursor.loop_released;
+        let source_ended =
+            !looping && cursor.position >= (note.region.end - note.region.start) as u128 * ONE;
         let release_ended = cursor.gate.is_some_and(|gate| {
             let limit = match note.gate {
                 GateMode::Gate => note.release_frames(),
@@ -286,11 +334,34 @@ impl SamplerRuntime {
         }
     }
 
+    pub(super) fn release_voice(
+        &self,
+        voice: &mut ActiveVoice,
+        release_env: envelope::PreparedEnvelope,
+    ) {
+        if voice.gate.is_none() {
+            voice.gate = Some(voice.age);
+            voice.released_level = Some(release_env.held(voice.age));
+            voice.dsp.filter_released_level = Some(self.prepared.v4.filter_env.held(voice.age));
+            if self.prepared.v4.sustain_loop_release_tail
+                && let Some(base_note) = self.prepared.note_coefficients(voice.pitch)
+                && base_note.loop_offsets.is_some()
+                && let Some((wrapped, _)) = base_note.wrap_position(voice.position)
+            {
+                voice.position = wrapped;
+                voice.loop_released = true;
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn event_with_modulation(
         &self,
         active: &mut Active,
         fading: &mut Fading,
         midi: &mut MidiState,
+        last_pitch: &mut Option<u8>,
+        global_lfo_phase: f64,
         event: NativeInstrumentEvent,
         gain_at: &dyn Fn(u64) -> f64,
         fm: Option<&FrameModulation>,
@@ -298,7 +369,7 @@ impl SamplerRuntime {
         let release_env = fm
             .and_then(|frame| frame.envelope)
             .unwrap_or(self.prepared.shared.envelope);
-        if Self::apply_midi_control(active, midi, event, release_env)? {
+        if self.apply_midi_control(active, midi, event, release_env)? {
             if let Some(fm) = fm {
                 self.retire_zero_with_modulation(active, fading, fm);
                 return Ok(());
@@ -324,9 +395,8 @@ impl SamplerRuntime {
                         if voice.gate.is_none() {
                             voice.pedal_held = true;
                         }
-                    } else if voice.gate.is_none() {
-                        voice.gate = Some(voice.age);
-                        voice.released_level = Some(release_env.held(voice.age));
+                    } else {
+                        self.release_voice(voice, release_env);
                     }
                 }
             }
@@ -349,7 +419,52 @@ impl SamplerRuntime {
                 if velocity == 0 || !self.prepared.has_note(pitch) {
                     return Ok(());
                 }
-                if !active[..self.prepared.voices].iter().any(Option::is_none) {
+                // True Legato: glide an existing held voice to the new pitch
+                // without retriggering envelopes, filter state, or sample cursor.
+                if self.prepared.v4.voice_mode == v4::VoiceMode::Legato
+                    && let Some(held) = active[..self.prepared.voices]
+                        .iter_mut()
+                        .flatten()
+                        .find(|v| v.gate.is_none())
+                {
+                    let old_pitch = held.pitch;
+                    held.occurrence = occurrence_id;
+                    held.pitch = pitch;
+                    if self.prepared.v4.glide_coeff > 0.0 {
+                        held.dsp.glide_semitones += f32::from(old_pitch) - f32::from(pitch);
+                    }
+                    *last_pitch = Some(pitch);
+                    if let Some(fm) = fm {
+                        self.retire_zero_with_modulation(active, fading, fm);
+                        return Ok(());
+                    }
+                    return self.advance(active, fading, midi, 0);
+                }
+                // Mono / Legato (fresh note) / Choke-self: de-click retire any
+                // sounding voices before starting the new voice.
+                if self.prepared.v4.steals_held_voices() {
+                    for slot in &mut active[..self.prepared.voices] {
+                        if let Some(voice) = slot.take() {
+                            let target =
+                                fading.iter().position(Option::is_none).unwrap_or_else(|| {
+                                    fading
+                                        .iter()
+                                        .enumerate()
+                                        .max_by_key(|(_, f)| {
+                                            f.map_or(0, |item| {
+                                                item.voice.age.saturating_sub(item.start)
+                                            })
+                                        })
+                                        .map_or(0, |(idx, _)| idx)
+                                });
+                            fading[target] = Some(FadingVoice {
+                                voice,
+                                start: voice.age,
+                                gain: gain_at(voice.occurrence),
+                            });
+                        }
+                    }
+                } else if !active[..self.prepared.voices].iter().any(Option::is_none) {
                     match self.steal(active, fading, gain_at) {
                         Steal::Stolen => {}
                         Steal::FadePoolFull => {
@@ -366,6 +481,12 @@ impl SamplerRuntime {
                     .iter_mut()
                     .find(|entry| entry.is_none())
                     .ok_or(Error::EventCapacityExceeded)?;
+                let glide_semitones = if self.prepared.v4.glide_coeff > 0.0 {
+                    last_pitch.map_or(0.0, |prev| f32::from(prev) - f32::from(pitch))
+                } else {
+                    0.0
+                };
+                *last_pitch = Some(pitch);
                 *entry = Some(ActiveVoice {
                     occurrence: occurrence_id,
                     pitch,
@@ -378,6 +499,19 @@ impl SamplerRuntime {
                     pitch_offset_cents: 0,
                     timbre: 0,
                     pedal_held: false,
+                    loop_released: false,
+                    dsp: v4::VoiceDspState {
+                        filter_s1: [0.0; 2],
+                        filter_s2: [0.0; 2],
+                        filter_released_level: None,
+                        glide_semitones,
+                        lfo_phase: if self.prepared.v4.lfo_retrigger {
+                            0.0
+                        } else {
+                            global_lfo_phase as f32
+                        },
+                        velocity_norm: f32::from(velocity) / 127.0,
+                    },
                 });
             }
         }
@@ -415,7 +549,11 @@ impl SamplerRuntime {
                 continue;
             }
             cursor.age = cursor.age.saturating_add(1);
-            let step = midi.effective_step(note.step, cursor.pitch_offset_cents);
+            let step = midi.effective_step(
+                note.step,
+                cursor.pitch_offset_cents,
+                self.prepared.v4.pitch_bend_range,
+            );
             cursor.position = cursor.position.saturating_add(u128::from(step));
             *entry = (!Self::voice_retired(&cursor, &note, max_tail)).then_some(cursor);
         }
@@ -438,12 +576,117 @@ impl SamplerRuntime {
                 continue;
             }
             item.voice.age = item.voice.age.saturating_add(1);
-            let step = midi.effective_step(note.step, item.voice.pitch_offset_cents);
+            let step = midi.effective_step(
+                note.step,
+                item.voice.pitch_offset_cents,
+                self.prepared.v4.pitch_bend_range,
+            );
             item.voice.position = item.voice.position.saturating_add(u128::from(step));
             *entry = (!Self::voice_retired(&item.voice, &note, max_tail)
                 && item.voice.age.saturating_sub(item.start) < fade)
                 .then_some(item);
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn mix_v4_voice_frame(
+        &self,
+        frame: &mut StereoFrame,
+        pcm: hex_lattice::DeviceResourcePcm<'_>,
+        cursor: &mut ActiveVoice,
+        note: &mut VoiceCoefficients,
+        midi: &MidiState,
+        fm: &FrameModulation,
+        gain: f64,
+        global_lfo_phase: f64,
+        lfo_inc: f64,
+    ) -> u64 {
+        let v4 = &self.prepared.v4;
+        if cursor.loop_released {
+            note.loop_offsets = None;
+            note.loop_crossfade = 0;
+        }
+        let lfo_phase = if v4.lfo_retrigger {
+            f64::from(cursor.dsp.lfo_phase)
+        } else {
+            global_lfo_phase
+        };
+        let lfo_val = v4.lfo_shape.sample(lfo_phase);
+        let mw_norm = f64::from(midi.cc_mod_wheel) / 127.0;
+        let mw_scale = 1.0 + f64::from(v4.mod_wheel_depth) * mw_norm;
+        let eff_lfo_pitch = fm
+            .lfo_pitch
+            .unwrap_or_else(|| f64::from(v4.lfo_pitch_semitones));
+        let eff_lfo_filter = fm
+            .lfo_filter
+            .unwrap_or_else(|| f64::from(v4.lfo_filter_semitones));
+        let eff_lfo_amp = fm.lfo_amp.unwrap_or_else(|| f64::from(v4.lfo_amp_depth));
+        let direct_mw_vibrato = if v4.mod_wheel_depth > 0.0
+            && eff_lfo_pitch == 0.0
+            && eff_lfo_filter == 0.0
+            && eff_lfo_amp == 0.0
+            && v4.filter_mode == v4::FilterMode::Off
+        {
+            f64::from(v4.mod_wheel_depth) * mw_norm
+        } else {
+            0.0
+        };
+        let extra_semi = v4.pitch_env_at(cursor.age)
+            + f64::from(cursor.dsp.glide_semitones)
+            + (eff_lfo_pitch * mw_scale + direct_mw_vibrato) * lfo_val;
+        let step =
+            self.prepared
+                .apply_effective_step(note, midi, cursor.pitch_offset_cents, extra_semi);
+        let gate = cursor.gate.unwrap_or(u64::MAX);
+        let filter_active = v4.filter_mode != v4::FilterMode::Off;
+        let midi_gain = midi.gain_multiplier(cursor.timbre, filter_active);
+        let mut sample = note.sample_f64_at_position_with_release(
+            pcm,
+            cursor.age,
+            gate,
+            cursor.released_level,
+            cursor.position,
+        );
+        if filter_active {
+            sample = v4.process_filter(
+                sample,
+                &mut cursor.dsp,
+                cursor.pitch,
+                cursor.age,
+                gate,
+                lfo_val,
+                fm.filter_cutoff_hz,
+                fm.filter_resonance,
+                fm.lfo_filter,
+                cursor.timbre.max(midi.cc_timbre),
+                midi.cc_mod_wheel,
+            );
+        }
+        let amp_depth = (eff_lfo_amp * mw_scale).clamp(0.0, 1.0);
+        let lfo_amp = 1.0 - amp_depth * (0.5 - 0.5 * lfo_val);
+        let pan_shift = (f64::from(v4.lfo_pan_depth) * lfo_val).clamp(-1.0, 1.0);
+        let pan_l = 1.0 - pan_shift.max(0.0);
+        let pan_r = 1.0 + pan_shift.min(0.0);
+        let scale = gain * midi_gain * lfo_amp;
+        let max_f32 = f64::from(f32::MAX);
+        if sample[0].is_finite() && sample[1].is_finite() {
+            frame[0] =
+                (f64::from(frame[0]) + sample[0] * scale * pan_l).clamp(-max_f32, max_f32) as f32;
+            frame[1] =
+                (f64::from(frame[1]) + sample[1] * scale * pan_r).clamp(-max_f32, max_f32) as f32;
+        }
+        if v4.glide_coeff > 0.0 && cursor.dsp.glide_semitones != 0.0 {
+            cursor.dsp.glide_semitones *= v4.glide_coeff;
+            if cursor.dsp.glide_semitones.abs() < 1.0e-4 {
+                cursor.dsp.glide_semitones = 0.0;
+            }
+        }
+        if v4.lfo_retrigger {
+            cursor.dsp.lfo_phase =
+                ((f64::from(cursor.dsp.lfo_phase) + lfo_inc).rem_euclid(1.0)) as f32;
+        }
+        step
     }
 
     pub(super) fn process_with_gains<const MODULATED: bool>(
@@ -453,7 +696,7 @@ impl SamplerRuntime {
         gains: &[NativeInstrumentOccurrenceGain],
         resources: &dyn DeviceResources,
         values: Option<&dyn NativeParameterAutomation>,
-        mask: u16,
+        mask: u32,
     ) {
         let pcm = (0..resources
             .len()
@@ -470,21 +713,33 @@ impl SamplerRuntime {
         let mut active = self.active;
         let mut fading = self.fading;
         let mut midi = self.midi;
+        let mut last_pitch = self.last_pitch;
+        let mut global_lfo_phase = self.global_lfo_phase;
         let fade_u64 = self.prepared.steal_fade_frames();
         let fade = fade_u64 as f64;
         let mut next = 0;
 
         let mut last_region = None;
-        if MODULATED {
-            // Frame-major modulated pass: evaluates global parameters once per
-            // sample across all active and steal-fading voices, bounds RELEASE
-            // by `max_release_tail_frames()`, advances fading cursors with the
-            // exact modulated `note.step`, and never aborts mid-block on voice
-            // limit so subsequent NoteOffs and `self.active`/`self.fading`
-            // always commit cleanly.
+        let use_per_sample = MODULATED || self.prepared.v4.needs_per_sample_v4();
+        if use_per_sample {
+            // Frame-major modulated / v4 DSP pass: evaluates global parameters
+            // and LFO once per sample across all active and steal-fading voices,
+            // bounds RELEASE by `max_release_tail_frames()`, and never aborts
+            // mid-block on voice limit when modulated.
+            let base_lfo_inc = f64::from(self.prepared.v4.lfo_inc);
+            let inv_output_rate = 1.0 / f64::from(self.prepared.v4.output_rate);
+            let use_v4_mix =
+                self.prepared.v4.needs_per_sample_v4() || (mask & (FILTER_MASK | LFO_MASK)) != 0;
             for (offset, frame) in frames.iter_mut().enumerate() {
-                let fm = FrameModulation::sample(&self.prepared, values, mask, offset);
+                let fm = if MODULATED {
+                    FrameModulation::sample(&self.prepared, values, mask, offset)
+                } else {
+                    FrameModulation::default()
+                };
                 last_region = fm.region;
+                let lfo_inc = fm
+                    .lfo_rate_hz
+                    .map_or(base_lfo_inc, |hz| hz * inv_output_rate);
                 let gain_at = |occurrence: u64| {
                     gains
                         .binary_search_by_key(&occurrence, |gain| gain.occurrence_id())
@@ -495,14 +750,19 @@ impl SamplerRuntime {
                     .get(next)
                     .is_some_and(|event| event.frame_offset() == offset)
                 {
-                    let _ = self.event_with_modulation(
+                    let res = self.event_with_modulation(
                         &mut active,
                         &mut fading,
                         &mut midi,
+                        &mut last_pitch,
+                        global_lfo_phase,
                         events[next],
                         &gain_at,
-                        Some(&fm),
+                        MODULATED.then_some(&fm),
                     );
+                    if !MODULATED && res.is_err() {
+                        return;
+                    }
                     next += 1;
                 }
                 let max_tail = self.prepared.tail;
@@ -516,18 +776,42 @@ impl SamplerRuntime {
                         base_note.channel_gain[0] * cursor.gain,
                         base_note.channel_gain[1] * cursor.gain,
                     ];
-                    let mut note = fm.apply_to(&self.prepared, &base_note, cursor.gain, base_gain);
+                    let mut note = if MODULATED {
+                        fm.apply_to(&self.prepared, &base_note, cursor.gain, base_gain)
+                    } else {
+                        let mut n = base_note;
+                        n.channel_gain = base_gain;
+                        n
+                    };
                     if Self::voice_retired(&cursor, &note, max_tail) {
                         *entry = None;
                         continue;
                     }
-                    let step = self.prepared.apply_effective_step(
-                        &mut note,
-                        &midi,
-                        cursor.pitch_offset_cents,
-                    );
-                    let gain = gain_at(cursor.occurrence) * midi.gain_multiplier(cursor.timbre);
-                    Self::mix_prepared(frame, view.pcm, &cursor, gain, &note);
+                    let step = if use_v4_mix {
+                        let occ_gain = gain_at(cursor.occurrence);
+                        self.mix_v4_voice_frame(
+                            frame,
+                            view.pcm,
+                            &mut cursor,
+                            &mut note,
+                            &midi,
+                            &fm,
+                            occ_gain,
+                            global_lfo_phase,
+                            lfo_inc,
+                        )
+                    } else {
+                        let step = self.prepared.apply_effective_step(
+                            &mut note,
+                            &midi,
+                            cursor.pitch_offset_cents,
+                            0.0,
+                        );
+                        let gain =
+                            gain_at(cursor.occurrence) * midi.gain_multiplier(cursor.timbre, false);
+                        Self::mix_prepared(frame, view.pcm, &cursor, gain, &note);
+                        step
+                    };
                     cursor.age = cursor.age.saturating_add(1);
                     cursor.position = cursor.position.saturating_add(u128::from(step));
                     *entry = (!Self::voice_retired(&cursor, &note, max_tail)).then_some(cursor);
@@ -542,34 +826,56 @@ impl SamplerRuntime {
                         base_note.channel_gain[0] * item.voice.gain,
                         base_note.channel_gain[1] * item.voice.gain,
                     ];
-                    let mut note =
-                        fm.apply_to(&self.prepared, &base_note, item.voice.gain, base_gain);
+                    let mut note = if MODULATED {
+                        fm.apply_to(&self.prepared, &base_note, item.voice.gain, base_gain)
+                    } else {
+                        let mut n = base_note;
+                        n.channel_gain = base_gain;
+                        n
+                    };
                     if Self::voice_retired(&item.voice, &note, max_tail)
                         || item.voice.age.saturating_sub(item.start) >= fade_u64
                     {
                         *entry = None;
                         continue;
                     }
-                    let step = self.prepared.apply_effective_step(
-                        &mut note,
-                        &midi,
-                        item.voice.pitch_offset_cents,
-                    );
                     let declick = 1.0 - item.voice.age.saturating_sub(item.start) as f64 / fade;
-                    let midi_gain = midi.gain_multiplier(item.voice.timbre);
-                    Self::mix_prepared(
-                        frame,
-                        view.pcm,
-                        &item.voice,
-                        item.gain * declick * midi_gain,
-                        &note,
-                    );
+                    let step = if use_v4_mix {
+                        self.mix_v4_voice_frame(
+                            frame,
+                            view.pcm,
+                            &mut item.voice,
+                            &mut note,
+                            &midi,
+                            &fm,
+                            item.gain * declick,
+                            global_lfo_phase,
+                            lfo_inc,
+                        )
+                    } else {
+                        let step = self.prepared.apply_effective_step(
+                            &mut note,
+                            &midi,
+                            item.voice.pitch_offset_cents,
+                            0.0,
+                        );
+                        let midi_gain = midi.gain_multiplier(item.voice.timbre, false);
+                        Self::mix_prepared(
+                            frame,
+                            view.pcm,
+                            &item.voice,
+                            item.gain * declick * midi_gain,
+                            &note,
+                        );
+                        step
+                    };
                     item.voice.age = item.voice.age.saturating_add(1);
                     item.voice.position = item.voice.position.saturating_add(u128::from(step));
                     *entry = (!Self::voice_retired(&item.voice, &note, max_tail)
                         && item.voice.age.saturating_sub(item.start) < fade_u64)
                         .then_some(item);
                 }
+                global_lfo_phase = (global_lfo_phase + lfo_inc).rem_euclid(1.0);
             }
         } else {
             let mut offset = 0;
@@ -585,7 +891,15 @@ impl SamplerRuntime {
                     .is_some_and(|event| event.frame_offset() == offset)
                 {
                     if self
-                        .event(&mut active, &mut fading, &mut midi, events[next], &gain_at)
+                        .event(
+                            &mut active,
+                            &mut fading,
+                            &mut midi,
+                            &mut last_pitch,
+                            global_lfo_phase,
+                            events[next],
+                            &gain_at,
+                        )
                         .is_err()
                     {
                         return;
@@ -613,8 +927,9 @@ impl SamplerRuntime {
                         &mut note,
                         &midi,
                         voice.pitch_offset_cents,
+                        0.0,
                     );
-                    let midi_gain = midi.gain_multiplier(voice.timbre);
+                    let midi_gain = midi.gain_multiplier(voice.timbre, false);
                     let gain_index = gains
                         .binary_search_by_key(&voice.occurrence, |gain| gain.occurrence_id())
                         .ok();
@@ -667,8 +982,9 @@ impl SamplerRuntime {
                         &mut note,
                         &midi,
                         item.voice.pitch_offset_cents,
+                        0.0,
                     );
-                    let midi_gain = midi.gain_multiplier(item.voice.timbre);
+                    let midi_gain = midi.gain_multiplier(item.voice.timbre, false);
                     let Ok(count) =
                         self.sounding_frames(&item.voice, &midi, span, Some(item.start))
                     else {
@@ -701,6 +1017,8 @@ impl SamplerRuntime {
         self.active = active;
         self.fading = fading;
         self.midi = midi;
+        self.last_pitch = last_pitch;
+        self.global_lfo_phase = global_lfo_phase;
         if !frames.is_empty() {
             self.last_region = last_region;
             if MODULATED {
@@ -714,7 +1032,7 @@ impl SamplerRuntime {
     pub(super) fn record_last_targets(
         &mut self,
         values: Option<&dyn NativeParameterAutomation>,
-        mask: u16,
+        mask: u32,
         last_offset: usize,
     ) {
         let defaults = self.prepared.base_targets();

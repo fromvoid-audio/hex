@@ -13,18 +13,27 @@ pub const TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.samp
 ///   Its `empty` catalog marker migrates to the current empty marker.
 /// - v3 (2 Nov 2026, Pulse #4088): the prefix grows to 104 bytes, appending
 ///   the authored loop crossfade (f64 source milliseconds) at offset 96.
+/// - v4 (Pulse #15806): the prefix grows by [`v4::V4_EXTENSION_BYTES`] (208
+///   bytes) to 312 bytes, appending filter/env, pitch env, mono/legato/glide,
+///   choke, ping-pong loop, equal-power crossfade, cubic down-pitch, curved
+///   amp ADSR + hold, source fade-in/out, LFO, Mod Wheel routing, and
+///   `source_frames`.
 ///
 /// Saved form: [`SamplerState::to_native`] and [`empty_state`] write the
-/// oldest version that represents the state, [`COMPATIBLE_STATE_VERSION`],
-/// unless the crossfade is on, so unchanged projects stay readable by older
-/// hex builds; only a nonzero crossfade writes v3. The project storage codec
-/// gates a fresh project schema on saved v3 sampler states. The registry still
-/// migrates every saved version to [`STATE_VERSION`] in memory.
-pub const STATE_VERSION: u32 = 3;
-/// Saved version for every state without a loop crossfade.
+/// oldest version that represents the state: [`COMPATIBLE_STATE_VERSION`] (v2)
+/// when crossfade is off and all v4 settings are default, [`V3_STATE_VERSION`]
+/// (v3) when crossfade is on and v4 settings are default, and [`STATE_VERSION`]
+/// (v4) only when any v4 setting is non-default. The project storage codec
+/// gates fresh schemas (67 for v3, 158 for v4) on saved states. The registry
+/// still migrates every saved version to [`STATE_VERSION`] in memory.
+pub const STATE_VERSION: u32 = 4;
+/// Saved version for states with a loop crossfade and default v4 settings.
+pub const V3_STATE_VERSION: u32 = 3;
+/// Saved version for every state without a loop crossfade or v4 settings.
 pub const COMPATIBLE_STATE_VERSION: u32 = 2;
 pub const SOURCE_SLOT: u32 = 1;
-const PREFIX: usize = 104;
+const PREFIX_V4: usize = PREFIX_V3 + v4::V4_EXTENSION_BYTES;
+const PREFIX_V3: usize = 104;
 const PREFIX_V2: usize = 96;
 const EMPTY: &[u8] = b"empty";
 
@@ -49,13 +58,13 @@ pub fn saved_form(state: &NativeDeviceState) -> Result<NativeDeviceState, Error>
         .with_host_metadata_from(state)
 }
 /// Host gains are ordinary metadata; no reference, altered marker or other
-/// payload can masquerade as an empty sampler. The saved v2 marker and the
-/// registry's v3 marker are both empty.
+/// payload can masquerade as an empty sampler. Saved v2 and registry v3/v4
+/// empty markers are all recognized.
 pub fn is_empty_state(state: &NativeDeviceState) -> bool {
     state.type_id() == TYPE_ID
         && matches!(
             state.state_version(),
-            COMPATIBLE_STATE_VERSION | STATE_VERSION
+            COMPATIBLE_STATE_VERSION | V3_STATE_VERSION | STATE_VERSION
         )
         && state.payload() == EMPTY
         && state.asset_references().is_empty()
@@ -139,6 +148,8 @@ pub struct SamplerState {
     /// Classic loop seam crossfade, see [`Settings::loop_crossfade_ms`]. It is
     /// kept (dormant) in other modes, like the classic loop region.
     pub loop_crossfade_ms: f64,
+    /// Sampler v4 DSP configuration; defaults preserve v2/v3 behavior and saved form.
+    pub v4: v4::SamplerV4Config,
 }
 impl SamplerState {
     /// Source replacement starts with the whole original source and no loop.
@@ -166,6 +177,7 @@ impl SamplerState {
             envelope: Envelope::default(),
             voices: 16,
             loop_crossfade_ms: 0.0,
+            v4: v4::SamplerV4Config::default(),
         };
         state.validate()?;
         Ok(state)
@@ -200,12 +212,14 @@ impl SamplerState {
             velocity_amount: self.velocity_amount,
             envelope: self.envelope,
             loop_crossfade_ms: self.loop_crossfade_ms,
+            v4: self.v4,
         }
     }
     fn validate(&self) -> Result<(), Error> {
         if !(1..=MAX_SAMPLER_RUNTIME_VOICES as u8).contains(&self.voices) {
             return Err(Error::InvalidParameterValue);
         }
+        self.v4.validate(self.region.end)?;
         self.validate_loop_source_extent(MAX_SAMPLE_FRAMES)?;
         PreparedSamplerPlan::new(
             SampleShape::new(MAX_SAMPLE_FRAMES, 48_000, SampleChannels::Stereo)
@@ -224,15 +238,20 @@ impl SamplerState {
         {
             return Err(Error::InvalidParameterValue);
         }
+        if self.v4.source_frames != 0 && self.v4.source_frames > frames {
+            return Err(Error::InvalidParameterValue);
+        }
         Ok(())
     }
-    /// Saved form: v2 while the crossfade is off (byte-identical to the v2
-    /// codec), v3 otherwise.
+    /// Saved form: v2 while crossfade is off and v4 settings are default, v3
+    /// while crossfade is on and v4 settings are default, v4 otherwise.
     pub fn to_native(&self) -> Result<NativeDeviceState, Error> {
-        if self.loop_crossfade_ms == 0.0 {
-            self.encode(COMPATIBLE_STATE_VERSION)
-        } else {
+        if !self.v4.is_legacy_compatible() {
             self.encode(STATE_VERSION)
+        } else if self.loop_crossfade_ms != 0.0 {
+            self.encode(V3_STATE_VERSION)
+        } else {
+            self.encode(COMPATIBLE_STATE_VERSION)
         }
     }
     /// Registry form: always the current version.
@@ -241,10 +260,11 @@ impl SamplerState {
     }
     fn encode(&self, version: u32) -> Result<NativeDeviceState, Error> {
         self.validate()?;
-        let prefix = if version == STATE_VERSION {
-            PREFIX
-        } else {
-            PREFIX_V2
+        let prefix = match version {
+            COMPATIBLE_STATE_VERSION => PREFIX_V2,
+            V3_STATE_VERSION => PREFIX_V3,
+            STATE_VERSION => PREFIX_V4,
+            _ => return Err(Error::InvalidStateVersion),
         };
         let (mode, gate, loop_region, starts, base) = match &self.mode {
             AuthoredMode::Classic {
@@ -299,8 +319,11 @@ impl SamplerState {
         ] {
             bytes.extend_from_slice(&value.to_le_bytes());
         }
-        if version == STATE_VERSION {
+        if version >= V3_STATE_VERSION {
             bytes.extend_from_slice(&self.loop_crossfade_ms.to_le_bytes());
+        }
+        if version == STATE_VERSION {
+            self.v4.encode(&mut bytes);
         }
         for &start in starts {
             bytes.extend_from_slice(&(start as u32).to_le_bytes());
@@ -321,7 +344,8 @@ impl SamplerState {
         let (legacy, prefix) = match version {
             1 => (true, PREFIX_V2),
             COMPATIBLE_STATE_VERSION => (false, PREFIX_V2),
-            STATE_VERSION => (false, PREFIX),
+            V3_STATE_VERSION => (false, PREFIX_V3),
+            STATE_VERSION => (false, PREFIX_V4),
             _ => return Err(Error::InvalidStateVersion),
         };
         if state.asset_references().len() > 1
@@ -398,7 +422,7 @@ impl SamplerState {
         };
         // v1/v2 have no crossfade: the tenth value stays zero (off).
         let mut values = [0.0; 10];
-        let stored = (prefix - 24) / 8;
+        let stored = if version >= V3_STATE_VERSION { 10 } else { 9 };
         for (index, value) in values.iter_mut().take(stored).enumerate() {
             let offset = 24 + index * 8;
             let array: [u8; 8] = bytes[offset..offset + 8]
@@ -406,6 +430,11 @@ impl SamplerState {
                 .map_err(|_| Error::MalformedState)?;
             *value = f64::from_le_bytes(array);
         }
+        let v4 = if version == STATE_VERSION {
+            v4::SamplerV4Config::decode(&bytes[PREFIX_V3..PREFIX_V4])?
+        } else {
+            v4::SamplerV4Config::default()
+        };
         let result = Self {
             region,
             mode,
@@ -424,6 +453,7 @@ impl SamplerState {
                 release_seconds: values[8],
             },
             loop_crossfade_ms: values[9],
+            v4,
         };
         result.validate()?;
         Ok(result)

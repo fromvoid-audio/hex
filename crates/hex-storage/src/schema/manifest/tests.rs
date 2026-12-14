@@ -3335,3 +3335,63 @@ fn schema156_preserves_section_alternatives_and_migrates_unrelated_console_scene
     assert!(editor.undo());
     assert!(editor.project().session_cell(track, scene).is_none());
 }
+
+#[test]
+fn schema158_preserves_sampler_v4_and_keeps_v2_v3_on_older_schemas() {
+    const SAMPLER: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.sampler");
+    let make_project_with_sampler_version = |version: u32| {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let state = NativeDeviceState::new(SAMPLER, version, vec![1, 2, 3, 4]).unwrap();
+        editor
+            .execute(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "sampler".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state,
+                }
+                .into(),
+            )
+            .unwrap();
+        editor.project().clone()
+    };
+
+    // v2 sampler stays on CURRENT_SCHEMA_VERSION (63).
+    let p_v2 = make_project_with_sampler_version(2);
+    assert_eq!(
+        crate::schema_version_for(&p_v2),
+        crate::CURRENT_SCHEMA_VERSION
+    );
+    assert_eq!(crate::decode(&crate::encode(&p_v2).unwrap()).unwrap(), p_v2);
+
+    // v3 sampler stays on DEVICE_STATE_SCHEMA_VERSION (67), never bumped to 158.
+    let p_v3 = make_project_with_sampler_version(3);
+    assert_eq!(
+        crate::schema_version_for(&p_v3),
+        crate::DEVICE_STATE_SCHEMA_VERSION
+    );
+    assert_eq!(crate::decode(&crate::encode(&p_v3).unwrap()).unwrap(), p_v3);
+
+    // v4 sampler writes schema 158 with `sampler_v4` capability and round-trips losslessly.
+    let p_v4 = make_project_with_sampler_version(4);
+    assert_eq!(
+        crate::schema_version_for(&p_v4),
+        crate::SAMPLER_V4_SCHEMA_VERSION
+    );
+    let encoded = crate::encode(&p_v4).unwrap();
+    let json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::SAMPLER_V4_SCHEMA_VERSION);
+    assert!(
+        json["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "sampler_v4")
+    );
+    assert_eq!(crate::decode(&encoded).unwrap(), p_v4);
+
+    // Downgrading schema 158 to 157 while carrying a v4 sampler state is refused.
+    let mut downgraded = json;
+    downgraded["version"] = serde_json::json!(crate::DRUM_PAD_EFFECTS_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+}

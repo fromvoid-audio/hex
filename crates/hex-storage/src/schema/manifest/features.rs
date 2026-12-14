@@ -652,6 +652,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         "older schema cannot save sampler modulation",
         crate::schema::device_modulation::contains_sampler_modulation,
     ),
+    SchemaFeature::manifest(
+        "sampler_v4",
+        crate::SAMPLER_V4_SCHEMA_VERSION,
+        "older schema cannot save sampler v4 state",
+        crate::decode::validation::contains_sampler_v4,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 158 cannot carry sampler v4",
+        },
+    ),
     SchemaFeature::post_112(
         "scoped_musical_events",
         crate::SCOPED_MUSICAL_EVENTS_SCHEMA_VERSION,
