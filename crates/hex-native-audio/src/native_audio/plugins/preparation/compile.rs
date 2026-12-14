@@ -1,6 +1,19 @@
 //! Hosted VST3 compilation, source advancement, and insertion-stage diagnostics.
 use super::*;
 
+fn check_compiler_wait(
+    deadline: std::time::Instant,
+    importing: bool,
+    cancellation: Option<&hex_session::service::RequestCancellation>,
+) -> Result<(), String> {
+    let reason = if importing {
+        "timed out waiting for vst3 audio import preparation"
+    } else {
+        "vst3 is busy · retry the edit"
+    };
+    edits::check_busy_deadline(deadline, cancellation, reason)
+}
+
 impl Plugins {
     /// Fast control-side check verifying whether every hosted VST3 node already
     /// compiled in `current` remains valid, healthy, and directly reusable for
@@ -546,18 +559,11 @@ impl Plugins {
                 }
                 Ok(())
             })?;
-            // Imports borrow the installed sources only for this compile. Both
-            // the program reservation and the definition may briefly contend.
-            let import_deadline = import_cancellation
-                .map(|_| std::time::Instant::now() + edits::NATIVE_CONTROL_BUSY_TIMEOUT);
-            let check_wait = || match import_deadline {
-                Some(deadline) => edits::check_busy_deadline(
-                    deadline,
-                    cancellation,
-                    "timed out waiting for vst3 audio import preparation",
-                ),
-                None => edits::check_cancel(cancellation),
-            };
+            // Share one contention budget across all bindings and the definition.
+            // Undo and Redo have no import token, but block the same session FIFO.
+            let deadline = std::time::Instant::now() + edits::NATIVE_CONTROL_BUSY_TIMEOUT;
+            let check_wait =
+                || check_compiler_wait(deadline, import_cancellation.is_some(), cancellation);
             for &binding in &bindings {
                 let revision = loop {
                     check_wait()?;
@@ -587,9 +593,7 @@ impl Plugins {
                 entered
             });
             loop {
-                if import_deadline.is_some() {
-                    check_wait()?;
-                }
+                check_wait()?;
                 if movement
                     .is_some_and(|route| control.status.recording_source() != Some(route.applied))
                 {
@@ -611,14 +615,13 @@ impl Plugins {
                         if let Some(observer) = &busy_observer {
                             let _ = observer.try_send(());
                         }
-                        if import_deadline.is_none()
+                        if import_cancellation.is_none()
                             && !input.preparing_edit()
                             && self.edit != Some(context)
                         {
                             return Err(error.to_string());
                         }
                         // Root has not called the compiler while its Work or bank is busy.
-                        check_wait()?;
                         edits::poll_control(control);
                     }
                     Ok(prepared) => {
@@ -787,4 +790,16 @@ pub(in crate::native_audio::plugins) fn off_document_preparation(
             }
             None => candidate.project_generation == 0 && candidate.editor_revision == 0,
         }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn busy_compiler_releases_history_even_without_import_cancellation() {
+        let now = std::time::Instant::now();
+        assert!(check_compiler_wait(now + edits::NATIVE_CONTROL_BUSY_TIMEOUT, false, None).is_ok());
+        assert!(check_compiler_wait(now, false, None).is_err());
+    }
 }

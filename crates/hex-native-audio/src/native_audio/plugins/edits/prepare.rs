@@ -270,19 +270,7 @@ impl Plugins {
         let metadata;
         let catalog;
         let selection = if let Some(original) = original {
-            metadata = loop {
-                check_cancel(cancellation)?;
-                match control.native_source_metadata(original) {
-                    Ok(metadata) => break metadata,
-                    Err(
-                        hex_audio::prepared::NativeControlError::PreparationBusy
-                        | hex_audio::prepared::NativeControlError::SourceBusy,
-                    ) => {
-                        poll_control(control);
-                    }
-                    Err(error) => return Err(error.to_string()),
-                }
-            };
+            metadata = source_metadata(control, original, cancellation)?;
             metadata.selection()
         } else {
             // History can reintroduce the last device from a provider whose
@@ -430,9 +418,13 @@ impl Plugins {
                 (cut, state.clone(), None)
             };
         let control = output.publication.control().ok_or("native output closed")?;
-        let begin_deadline = std::time::Instant::now() + PREPARATION_TIMEOUT;
+        let preparation_deadline = std::time::Instant::now() + PREPARATION_TIMEOUT;
         let binding = loop {
-            check_cancel(cancellation)?;
+            check_busy_deadline(
+                preparation_deadline,
+                cancellation,
+                "timed out starting vst3 edit",
+            )?;
             let result = self
                 .host
                 .as_ref()
@@ -458,9 +450,7 @@ impl Plugins {
                 }
                 Err(error @ hex_audio::prepared::NativeControlError::PreparationCellsFull) => {
                     let reclaimed = self.reclaim_retired_sources(control, desired, true);
-                    if (reclaimed > 0 || self.has_reclaimable_retiring_source())
-                        && std::time::Instant::now() < begin_deadline
-                    {
+                    if reclaimed > 0 || self.has_reclaimable_retiring_source() {
                         poll_control(control);
                     } else {
                         return Err(error.to_string());
@@ -498,7 +488,11 @@ impl Plugins {
             attempts: 0,
         });
         loop {
-            check_cancel(cancellation)?;
+            check_busy_deadline(
+                preparation_deadline,
+                cancellation,
+                "timed out preparing vst3 edit",
+            )?;
             let control = output.publication.control().ok_or("native output closed")?;
             poll_control(control);
             let source = self
