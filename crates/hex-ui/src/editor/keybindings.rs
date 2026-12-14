@@ -37,21 +37,18 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         // `s` (toggle isolated solo for selected track(s)), `shift-s`
         // (additively toggle selected track(s) solo), `alt-s` (clear regular
         // solos while retaining locked solos), `shift-alt-s` (toggle locked
-        // solo for selected track(s)), and `\` (mute/unmute selected track(s)
-        // or focused Return) are primary capture-phase hotkeys handled in `EditorView::handle_solo_key_down`,
-        // `EditorView::handle_mute_key_down`, `DeviceOverlaysView`, and
-        // `intercept_keystrokes` so they work from anywhere (including device
-        // parameter adjustments). `s`/`shift-s`/`alt-s` yield to automation
-        // snapping (`s`/`shift-s`), computer MIDI keyboard / tuning audition,
-        // active text editing (including numeric text entry), and blocking
-        // modals; `\` yields only to free-text inputs and blocking modals.
+        // solo for selected track(s)), `\` (mute/unmute selected track(s)
+        // or focused Return), and `shift-r` (global reference/mix A/B toggle)
+        // are primary capture-phase hotkeys handled in `EditorView::handle_solo_key_down`,
+        // `EditorView::handle_mute_key_down`, `EditorView::handle_reference_audition_key_down`,
+        // `DeviceOverlaysView`, and `intercept_keystrokes` so they work from anywhere
+        // (including device parameter adjustments, browser, overlays, and unmounted focus).
+        // `s`/`shift-s`/`alt-s` yield to automation snapping (`s`/`shift-s`),
+        // computer MIDI keyboard / tuning audition, active text editing (including
+        // numeric text entry), and blocking modals; `\` yields to free-text inputs
+        // and blocking modals; `shift-r` yields only to free-text inputs.
         KeyBinding::new("cmd-shift-i", ToggleRollingRecorderIsolation, Some("hex_editor")),
         KeyBinding::new("cmd-shift-k", KeepRollingAudioCapture, Some("hex_editor")),
-        KeyBinding::new(
-            "shift-r",
-            ToggleReferenceAudition,
-            Some(EDITOR_PRINTABLE_KEY_CONTEXT),
-        ),
         KeyBinding::new(
             "up",
             PreviousTrack,

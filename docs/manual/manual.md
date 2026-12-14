@@ -657,7 +657,7 @@ click **`reference`** in the top spectrum/recorder pane to open the project refe
 - **load audio**: click **`load…`** or drag a wav, aiff, or flac file onto the reference player pane.
 - **seek and loop**: click the waveform to move the playhead, drag across the waveform to draw a loop region, drag loop edges to resize, `shift`-drag inside a loop to slide it, and scroll to zoom or pan.
 - **four storable cue/loop slots (`1`–`4`)**: click an empty slot to store the current playhead and loop region; click a stored slot to recall it immediately; `shift`-click to overwrite, `option`-click to toggle per-slot looping, or right-click to clear.
-- **quick a/b toggle (`shift+r`)**: click **`ref` / `mix`** in the transport bar, spectrum controls, or reference player—or press **`shift+r`**—for a click-free crossfade between monitoring your mix and the reference track.
+- **quick a/b toggle (`shift+r`)**: click **`ref` / `mix`** in the transport bar, spectrum controls, or reference player—or press **`shift+r`** globally anywhere in hex (outside text fields)—for a click-free crossfade between monitoring your mix and the reference track.
 - **lufs volume match (`match`)**: click **`match`** beside the gain trim to level-match the reference track (or its active loop region when looping) to your project mix’s short-term bs.1770-4 lufs in one undoable, saved trim edit. if your mix has not played yet, **`match…`** arms and applies automatically once playback measures your mix; recalling another cue/loop slot while matched re-matches to that section.
 - **overlaid spectrum comparison (`cmp`)**: click **`cmp`** in the spectrum controls or reference player to overlay the live reference track spectrum (amber) alongside your project master spectrum in distinct colors.
 

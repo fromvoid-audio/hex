@@ -30,6 +30,35 @@ pub(in crate::editor) fn mute_key_blocked_by_context(context_stack: &[gpui::KeyC
     primary_track_hotkey_blocked_by_context(context_stack, true)
 }
 
+/// True when `keystroke` is unmodified `shift-r` (global reference/mix A/B toggle).
+pub(in crate::editor) fn is_reference_audition_keystroke(keystroke: &gpui::Keystroke) -> bool {
+    let modifiers = keystroke.modifiers;
+    keystroke.key.eq_ignore_ascii_case("r")
+        && modifiers.shift
+        && !modifiers.control
+        && !modifiers.alt
+        && !modifiers.platform
+        && !modifiers.function
+}
+
+/// True when a focused context stack is actively editing free text (so typing
+/// uppercase `R` must insert a character instead of toggling reference A/B).
+/// Non-text panels, overlays, browsers, device controls, and numeric inputs do
+/// not block the global `shift-r` reference/mix toggle.
+pub(in crate::editor) fn reference_audition_key_blocked_by_context(
+    context_stack: &[gpui::KeyContext],
+) -> bool {
+    let numeric_control = context_stack
+        .iter()
+        .any(|context| context.contains("hex_numeric_control"));
+    context_stack.iter().any(|context| {
+        context.contains("hex_text_input")
+            || context.contains("hex_browser_search")
+            || context.contains("hex_issue_report")
+            || (context.contains("hex_text_editing") && !numeric_control)
+    })
+}
+
 /// True when a focused context stack owns `s` / `shift-s` / `alt-s` (any active
 /// text editing — including inline numeric text entry where `s`/`ms`/`st` is
 /// typed — or a blocking modal) and must not change track solo. Focused
@@ -121,6 +150,31 @@ impl EditorView {
             || self.interaction.clip_name_edit.is_some()
             || self.timeline_nav.sections.naming()
             || self.timeline_nav.locators.naming()
+    }
+
+    /// Handle global `shift-r` reference/mix A/B audition toggle in capture phase
+    /// from any focused Hex surface without altering keyboard focus or
+    /// interrupting drags/parameter gestures. Yields only to free-text inputs.
+    pub(in crate::editor) fn handle_reference_audition_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !is_reference_audition_keystroke(&event.keystroke)
+            || !self.has_reference_track()
+            || self.settings.issue_report.is_open()
+            || self.is_free_text_naming()
+            || reference_audition_key_blocked_by_context(&window.context_stack())
+        {
+            return false;
+        }
+        if !event.is_held {
+            let _scope =
+                crate::diagnostics::action_scope(cx, "hex_editor::ToggleReferenceAudition");
+            self.toggle_reference_audition(cx);
+        }
+        true
     }
 
     /// Handle unmodified `\` track-mute toggles in capture phase from anywhere
@@ -523,6 +577,10 @@ impl EditorView {
             }),
         )
         .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+            if view.handle_reference_audition_key_down(event, window, cx) {
+                cx.stop_propagation();
+                return;
+            }
             if super::super::device_panel::picker_is_open(view) {
                 return;
             }

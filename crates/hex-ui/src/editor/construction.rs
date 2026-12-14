@@ -414,6 +414,24 @@ impl EditorView {
             if let Some(entity) = keyboard_entity.upgrade() {
                 entity.update(cx, |view, _| view.wake_poll());
             }
+            // Global `shift-r` reference/mix A/B audition recovery when focus is
+            // unmounted/blurred or outside the main editor/device-overlay surfaces.
+            if super::render::is_reference_audition_keystroke(&event.keystroke)
+                && let Some(entity) = keyboard_entity.upgrade()
+                && !entity.read(cx).contains_focused_surface(window, cx)
+                && entity.read(cx).has_reference_track()
+                && !entity.read(cx).settings.issue_report.is_open()
+                && !entity.read(cx).is_free_text_naming()
+                && !super::render::reference_audition_key_blocked_by_context(&event.context_stack)
+            {
+                entity.update(cx, |view, cx| {
+                    let _scope =
+                        crate::diagnostics::action_scope(cx, "hex_editor::ToggleReferenceAudition");
+                    view.toggle_reference_audition(cx);
+                });
+                cx.stop_propagation();
+                return;
+            }
             // A completed drag can leave this window with no mounted editor
             // focus. Restore it and deliver the first Space press here;
             // subsequent keys, including repeats, take the normal raw-key path.
