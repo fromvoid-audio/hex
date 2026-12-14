@@ -34,6 +34,7 @@ fn result(view: &EditorView, now: Instant) -> PublishedProjectSpectrum {
             .unwrap();
     selection.token = 2;
     PublishedProjectSpectrum {
+        reference_frame: None,
         selection,
         applied_revision: 1,
         captured_at: now,
