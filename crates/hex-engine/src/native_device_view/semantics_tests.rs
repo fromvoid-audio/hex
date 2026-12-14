@@ -133,30 +133,30 @@ fn sampler_history_allows_only_panel_configuration_and_exact_source_host_metadat
     assert!(is_sampler_configuration_history_on_control(&current, &target).unwrap());
     assert!(is_sampler_configuration_history_on_control(&target, &current).unwrap());
     for case in 0..8 {
-        let mut unsupported = configured.clone();
+        let mut extended = configured.clone();
         match case {
-            0 => unsupported.reverse = true,
-            1 => unsupported.root_note = 61,
-            2 => unsupported.detune_cents = 1.0,
-            3 => unsupported.pan = 0.5,
-            4 => unsupported.velocity_amount = 0.5,
-            5 => unsupported.voices = 8,
+            0 => extended.reverse = true,
+            1 => extended.root_note = 61,
+            2 => extended.detune_cents = 1.0,
+            3 => extended.pan = 0.5,
+            4 => extended.velocity_amount = 0.5,
+            5 => extended.voices = 8,
             6 => {
-                unsupported.mode = AuthoredMode::OneShot {
+                extended.mode = AuthoredMode::OneShot {
                     gate: hex_devices::sampler::GateMode::Gate,
                 }
             }
             _ => {
-                unsupported.mode = AuthoredMode::Slice {
+                extended.mode = AuthoredMode::Slice {
                     starts: vec![1, 4],
                     base_note: 60,
                     gate: hex_devices::sampler::GateMode::Gate,
                 }
             }
         }
-        let target = unsupported.replace_in(&current).unwrap();
+        let target = extended.replace_in(&current).unwrap();
         assert!(
-            !is_sampler_configuration_history_on_control(&current, &target).unwrap(),
+            is_sampler_configuration_history_on_control(&current, &target).unwrap(),
             "case{case}"
         );
     }
@@ -222,21 +222,38 @@ fn sampler_replacement_preserves_non_source_state_and_host_envelope_and_refuses_
         (3000, -1000, 1)
     );
     assert!(sampler_replacement_template_on_control(&old, 0).is_err());
-    for mode in [
-        AuthoredMode::OneShot {
-            gate: GateMode::Gate,
-        },
-        AuthoredMode::Slice {
-            starts: vec![1, 4],
-            base_note: 60,
-            gate: GateMode::Gate,
-        },
+    for (mode, expected_mode) in [
+        (
+            AuthoredMode::OneShot {
+                gate: GateMode::Gate,
+            },
+            AuthoredMode::OneShot {
+                gate: GateMode::Gate,
+            },
+        ),
+        (
+            AuthoredMode::Slice {
+                starts: vec![1, 4],
+                base_note: 60,
+                gate: GateMode::Trigger,
+            },
+            AuthoredMode::Slice {
+                starts: vec![0],
+                base_note: 60,
+                gate: GateMode::Trigger,
+            },
+        ),
     ] {
         let mut state = authored.clone();
         state.mode = mode;
         let state = state.to_native().unwrap();
-        assert!(validate_sampler_replacement_on_control(&state).is_err());
-        assert!(sampler_replacement_template_on_control(&state, 3).is_err());
+        assert!(validate_sampler_replacement_on_control(&state).is_ok());
+        let (replaced, replaced_slot) = sampler_replacement_template_on_control(&state, 3).unwrap();
+        let decoded = SamplerState::from_native(&replaced).unwrap();
+        assert_eq!(decoded.region, Region { start: 0, end: 3 });
+        assert_eq!(decoded.mode, expected_mode);
+        assert_eq!(decoded.gain, authored.gain);
+        assert_eq!(replaced_slot.value(), 1);
     }
 }
 

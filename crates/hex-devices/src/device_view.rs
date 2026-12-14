@@ -10,7 +10,7 @@ use hex_lattice_contract::{
 use std::fmt;
 
 /// Intentional host facade for the provider-owned closed scalar contract.
-pub use crate::sampler::control::SamplerParameter;
+pub use crate::sampler::control::{SamplerParameter, SamplerSliceEdit};
 
 /// Control-side validation or lookup error for native device metadata queries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +56,20 @@ pub fn patch_sampler_parameter_on_control(
         .map_err(sampler_control_error)
 }
 
+pub fn sampler_slices_on_control(
+    state: &NativeDeviceState,
+) -> Result<Option<(u8, Vec<usize>)>, DeviceViewError> {
+    crate::sampler::control::sampler_slices_on_control(state).map_err(sampler_control_error)
+}
+
+pub fn patch_sampler_slices_on_control(
+    edit: SamplerSliceEdit,
+    state: &NativeDeviceState,
+) -> Result<NativeDeviceState, DeviceViewError> {
+    crate::sampler::control::patch_sampler_slices_on_control(edit, state)
+        .map_err(sampler_control_error)
+}
+
 fn sampler_control_error(error: crate::sampler::control::ControlError) -> DeviceViewError {
     use crate::sampler::control::ControlError;
     DeviceViewError(match error {
@@ -69,8 +83,20 @@ fn sampler_control_error(error: crate::sampler::control::ControlError) -> Device
             SamplerParameter::SustainPercent => {
                 "sampler sustain must be between zero and 100 percent"
             }
+            SamplerParameter::VelocityAmount => {
+                "sampler velocity sensitivity must be between zero and 100 percent"
+            }
             SamplerParameter::Gain => "sampler gain must be between zero and four",
+            SamplerParameter::Pan => "sampler pan must be between -1 and 1",
             SamplerParameter::Transpose => "sampler pitch must be between -48 and 48 semitones",
+            SamplerParameter::DetuneCents => "sampler detune must be between -100 and 100 cents",
+            SamplerParameter::RootNote | SamplerParameter::SliceBaseNote => {
+                "sampler midi note must be between zero and 127"
+            }
+            SamplerParameter::Voices => "sampler voices must be between one and 32",
+            SamplerParameter::Mode => "sampler mode must be classic, one-shot or slice",
+            SamplerParameter::Gate => "sampler gate must be gate or trigger",
+            SamplerParameter::Reverse => "sampler reverse must be off or on",
             SamplerParameter::LoopEnabled => "sampler loop must be off or on",
             SamplerParameter::LoopCrossfadeMs => {
                 "sampler loop crossfade must be between zero and 10000 ms"
@@ -83,6 +109,8 @@ fn sampler_control_error(error: crate::sampler::control::ControlError) -> Device
             }
         },
         ControlError::RequiresClassic => "loop controls require classic mode",
+        ControlError::RequiresSlice => "slice controls require slice mode",
+        ControlError::RequiresGateCapableMode => "gate mode requires one-shot or slice mode",
         ControlError::InvalidRegion => {
             "sampler region must be nonempty and preserve loop and slice bounds"
         }
@@ -95,29 +123,19 @@ pub fn is_empty_sampler_state_on_control(state: &NativeDeviceState) -> bool {
     crate::sampler::state::is_empty_state(state)
 }
 
-/// Refuse unsupported modes before the host decodes any replacement media.
+/// Validate that `state` is an empty or well-formed sampler state before decoding replacement media.
 pub fn validate_sampler_replacement_on_control(
     state: &NativeDeviceState,
 ) -> Result<(), DeviceViewError> {
     if is_empty_sampler_state_on_control(state) {
         return Ok(());
     }
-    let authored =
-        crate::sampler::state::SamplerState::from_native(state).map_err(sampler_state_error)?;
-    if matches!(
-        authored.mode,
-        crate::sampler::state::AuthoredMode::Classic { .. }
-    ) {
-        Ok(())
-    } else {
-        Err(DeviceViewError(
-            "sample replacement currently requires classic mode",
-        ))
-    }
+    crate::sampler::state::SamplerState::from_native(state).map_err(sampler_state_error)?;
+    Ok(())
 }
 
-/// Preserve every non-source setting and host envelope; reset only source bounds
-/// and Classic loop points. The project transaction binds the new asset identity.
+/// Preserve every non-source setting, playback mode, gate law, and host envelope;
+/// reset only source bounds, Classic loop points, or Slice markers to the new source extent.
 pub fn sampler_replacement_template_on_control(
     state: &NativeDeviceState,
     frames: usize,
@@ -133,9 +151,19 @@ pub fn sampler_replacement_template_on_control(
         .map_err(sampler_state_error)?
         .region;
     authored.region = whole;
-    authored.mode = AuthoredMode::Classic {
-        loop_enabled: false,
-        loop_region: whole,
+    authored.mode = match authored.mode {
+        AuthoredMode::Classic { .. } => AuthoredMode::Classic {
+            loop_enabled: false,
+            loop_region: whole,
+        },
+        AuthoredMode::OneShot { gate } => AuthoredMode::OneShot { gate },
+        AuthoredMode::Slice {
+            base_note, gate, ..
+        } => AuthoredMode::Slice {
+            starts: vec![whole.start],
+            base_note,
+            gate,
+        },
     };
     Ok((
         if is_empty_sampler_state_on_control(state) {
@@ -157,37 +185,21 @@ pub fn is_sampler_configuration_history_on_control(
     current: &NativeDeviceState,
     target: &NativeDeviceState,
 ) -> Result<bool, DeviceViewError> {
-    use crate::sampler::state::{AuthoredMode, SamplerState};
+    use crate::sampler::state::SamplerState;
     let mut allowed = SamplerState::from_native(current).map_err(sampler_state_error)?;
     let next = SamplerState::from_native(target).map_err(sampler_state_error)?;
     allowed.region = next.region;
-    allowed.gain = next.gain;
+    allowed.mode = next.mode;
+    allowed.reverse = next.reverse;
+    allowed.root_note = next.root_note;
     allowed.transpose_semitones = next.transpose_semitones;
+    allowed.detune_cents = next.detune_cents;
+    allowed.gain = next.gain;
+    allowed.pan = next.pan;
+    allowed.velocity_amount = next.velocity_amount;
+    allowed.voices = next.voices;
     allowed.loop_crossfade_ms = next.loop_crossfade_ms;
-    let crate::sampler::Envelope {
-        attack_seconds,
-        decay_seconds,
-        sustain,
-        release_seconds,
-    } = next.envelope;
-    allowed.envelope.attack_seconds = attack_seconds;
-    allowed.envelope.decay_seconds = decay_seconds;
-    allowed.envelope.sustain = sustain;
-    allowed.envelope.release_seconds = release_seconds;
-    if let (
-        AuthoredMode::Classic {
-            loop_enabled,
-            loop_region,
-        },
-        AuthoredMode::Classic {
-            loop_enabled: next_enabled,
-            loop_region: next_region,
-        },
-    ) = (&mut allowed.mode, &next.mode)
-    {
-        *loop_enabled = *next_enabled;
-        *loop_region = *next_region;
-    }
+    allowed.envelope = next.envelope;
     Ok(allowed.replace_in(current).map_err(sampler_state_error)? == *target)
 }
 

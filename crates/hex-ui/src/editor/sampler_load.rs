@@ -90,7 +90,7 @@ impl EditorView {
             .ok_or("select a midi track before loading a sampler")?;
         let slot = if let Some(device) = track.instrument() {
             hex_engine::validate_sampler_replacement_on_control(device.state())
-                .map_err(|_| "sample replacement currently requires classic mode")?;
+                .map_err(|error| error.0)?;
             SamplerLoadSlot::Existing {
                 device: device.id(),
                 expected_state: device.state().clone(),
@@ -127,7 +127,7 @@ impl EditorView {
             .ok_or("sampler source is unavailable")?
             .instrument();
         hex_engine::validate_sampler_replacement_on_control(device.state())
-            .map_err(|_| "sample replacement currently requires classic mode")?;
+            .map_err(|error| error.0)?;
         if device.bypassed() {
             return Err("sampler source is unavailable");
         }
