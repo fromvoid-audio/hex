@@ -289,6 +289,7 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
             frames: (0..MAX_PROJECT_LAYERS).map(|_| master.clone()).collect(),
             main_insight: Arc::default(),
             reference_frame: Some(Arc::new(reference)),
+            reference_insight: None,
             reference_lufs: None,
         };
         view.push_project_spectrum_for_test(published, now, cx);
@@ -400,6 +401,7 @@ fn reference_lufs_volume_match_pending_slot_rematch_and_manual_disarm(cx: &mut T
                 frames: (0..MAX_PROJECT_LAYERS).map(|_| frame.clone()).collect(),
                 main_insight: Arc::new(insight),
                 reference_frame: None,
+                reference_insight: None,
                 reference_lufs: None,
             };
             view.push_project_spectrum_for_test(published, now, cx);

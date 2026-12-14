@@ -237,7 +237,7 @@ impl StereoThreeBand {
 mod analyzer;
 mod lufs;
 
-pub(in crate::spectrum_worker::project) use lufs::ShortTermLufsMeter;
+use lufs::ShortTermLufsMeter;
 
 pub(super) use analyzer::{InsightBlock, MainInsightAnalyzer};
 

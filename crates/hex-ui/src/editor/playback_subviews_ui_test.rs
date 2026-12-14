@@ -2056,6 +2056,7 @@ fn insight_strip_live_frames_and_crosshair_hover_do_not_rerender_editor_view(
             view.push_project_spectrum_for_test(
                 hex_audio::spectrum_worker::PublishedProjectSpectrum {
                     reference_frame: None,
+                    reference_insight: None,
                     reference_lufs: None,
                     selection,
                     applied_revision: 1,
