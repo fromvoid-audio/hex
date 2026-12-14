@@ -79,6 +79,7 @@ pub fn scan_samples_with(roots: &[PathBuf], control: ScanControl<'_>) -> Catalog
     let mut result = walk.result;
     if let Some(previous) = control.previous {
         result.catalog.tags = previous.tags.clone();
+        result.catalog.item_tags = previous.item_tags.clone();
         result.catalog.tag_counts = previous.tag_counts.clone();
         result.catalog.tag_taxonomy = previous.tag_taxonomy.clone();
         result.catalog.taxonomy_children = previous.taxonomy_children.clone();

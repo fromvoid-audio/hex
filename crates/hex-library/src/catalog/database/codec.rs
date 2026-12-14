@@ -323,6 +323,26 @@ pub(super) fn read_label(reader: &mut &[u8]) -> io::Result<String> {
     Ok(normalized)
 }
 
+pub(super) fn write_item_key<S: CatalogSink>(sink: &mut S, key: &str) -> io::Result<()> {
+    validate_item_key(key).map_err(|_| invalid())?;
+    let raw = key.as_bytes();
+    let len = u16::try_from(raw.len()).map_err(|_| invalid())?;
+    sink.write_bytes(&len.to_le_bytes())?;
+    sink.write_bytes(raw)
+}
+
+pub(super) fn read_item_key(reader: &mut &[u8]) -> io::Result<String> {
+    let length = usize::from(read_u16(reader)?);
+    if length == 0 || length > MAX_ITEM_KEY_BYTES || length > reader.len() {
+        return Err(invalid());
+    }
+    let (raw, remaining) = reader.split_at(length);
+    *reader = remaining;
+    let text = std::str::from_utf8(raw).map_err(|_| invalid())?;
+    validate_item_key(text).map_err(|_| invalid())?;
+    Ok(text.to_owned())
+}
+
 pub(super) fn read_u64(reader: &mut &[u8]) -> io::Result<u64> {
     let mut bytes = [0; 8];
     reader.read_exact(&mut bytes)?;

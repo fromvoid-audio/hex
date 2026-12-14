@@ -1,17 +1,19 @@
 //! Versioned, bounded, native-path derived cache, atomically replaced on success.
 //!
-//! Version 4 (`hexsmp4`) extends version 3 (`hexsmp3`, which added lightweight
-//! [`AudioHeaderMetadata`] inside each [`SampleRecord`] plus persistent user
-//! tags and named collections) with the bounded hierarchical tag taxonomy.
-//! Version 1 (`hexsmp1`), version 2 (`hexsmp2`), and version 3 (`hexsmp3`)
-//! caches migrate cleanly on load; saves emit `hexsmp4` when a tag taxonomy is
-//! present and `hexsmp3` when the taxonomy is empty. Newer or malformed formats
-//! are strictly refused without clobbering disk bytes;
+//! Version 5 (`hexsmp5`) extends version 4 (`hexsmp4`, which added the bounded
+//! hierarchical tag taxonomy on top of `hexsmp3`'s [`AudioHeaderMetadata`],
+//! path tags, and named collections) with non-path browser item tags (for
+//! native devices and VST3/CLAP plug-ins).
+//! Version 1 (`hexsmp1`), version 2 (`hexsmp2`), version 3 (`hexsmp3`), and
+//! version 4 (`hexsmp4`) caches migrate cleanly on load; saves emit `hexsmp5`
+//! when non-path item tags are present, `hexsmp4` when only a tag taxonomy is
+//! present, and `hexsmp3` when both are empty. Newer or malformed formats are
+//! strictly refused without clobbering disk bytes;
 //! [`SampleCatalog::preserve_corrupt`] moves refused bytes aside for diagnosis.
 use super::{
     AudioCodec, AudioHeaderMetadata, Fingerprint, MAX_CATALOG_BYTES, MAX_COLLECTIONS,
-    MAX_PATH_BYTES, MAX_SAMPLES, MAX_TAG_BYTES, MAX_TAGS_PER_SAMPLE, SampleCatalog, SampleRecord,
-    normalize_label,
+    MAX_ITEM_KEY_BYTES, MAX_PATH_BYTES, MAX_SAMPLES, MAX_TAG_BYTES, MAX_TAGGED_ITEMS,
+    MAX_TAGS_PER_SAMPLE, SampleCatalog, SampleRecord, normalize_label, validate_item_key,
 };
 use crate::{EntryKind, LibraryEntry, is_wav, sort_entries};
 use std::{
@@ -26,8 +28,9 @@ use std::{
 
 mod codec;
 use codec::{
-    BufferedSink, CatalogSink, CompareSink, CountingSink, encode_path, read_label, read_path,
-    read_record, read_u16, read_u32, write_label, write_path, write_record,
+    BufferedSink, CatalogSink, CompareSink, CountingSink, encode_path, read_item_key, read_label,
+    read_path, read_record, read_u16, read_u32, write_item_key, write_label, write_path,
+    write_record,
 };
 
 #[cfg(unix)]
@@ -40,6 +43,7 @@ const MAGIC_V1: [u8; 8] = *b"hexsmp1\0";
 const MAGIC_V2: [u8; 8] = *b"hexsmp2\0";
 const MAGIC_V3: [u8; 8] = *b"hexsmp3\0";
 const MAGIC_V4: [u8; 8] = *b"hexsmp4\0";
+const MAGIC_V5: [u8; 8] = *b"hexsmp5\0";
 const NO_RECORD: u8 = 0;
 const RECORD_UNREADABLE: u8 = 1;
 const RECORD_FINGERPRINTED: u8 = 2;
@@ -203,7 +207,9 @@ impl SampleCatalog {
         let mut reader = bytes.as_slice();
         let mut found = [0; 8];
         reader.read_exact(&mut found)?;
-        let version = if found == magic(MAGIC_V4) {
+        let version = if found == magic(MAGIC_V5) {
+            5
+        } else if found == magic(MAGIC_V4) {
             4
         } else if found == magic(MAGIC_V3) {
             3
@@ -243,6 +249,7 @@ impl SampleCatalog {
             });
         }
         let mut tags: HashMap<PathBuf, BTreeSet<String>> = HashMap::new();
+        let mut item_tags: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut tag_taxonomy: BTreeMap<String, Option<String>> = BTreeMap::new();
         let mut collections: BTreeMap<String, BTreeSet<PathBuf>> = BTreeMap::new();
         if version >= 3 {
@@ -312,6 +319,30 @@ impl SampleCatalog {
             }
             validate_taxonomy_map(&tag_taxonomy).map_err(|_| invalid())?;
         }
+        if version >= 5 {
+            let item_count = read_u32(&mut reader)? as usize;
+            if item_count > MAX_TAGGED_ITEMS {
+                return Err(invalid());
+            }
+            for _ in 0..item_count {
+                let key = read_item_key(&mut reader)?;
+                if item_tags.contains_key(&key) {
+                    return Err(invalid());
+                }
+                let tag_count = usize::from(read_u16(&mut reader)?);
+                if tag_count == 0 || tag_count > MAX_TAGS_PER_SAMPLE {
+                    return Err(invalid());
+                }
+                let mut set = BTreeSet::new();
+                for _ in 0..tag_count {
+                    let label = read_label(&mut reader)?;
+                    if !set.insert(label) {
+                        return Err(invalid());
+                    }
+                }
+                item_tags.insert(key, set);
+            }
+        }
         if !reader.is_empty() {
             return Err(invalid());
         }
@@ -322,6 +353,7 @@ impl SampleCatalog {
             folded_paths: Vec::new(),
             records,
             tags,
+            item_tags,
             tag_counts: HashMap::new(),
             tag_taxonomy,
             taxonomy_children: BTreeMap::new(),
@@ -343,6 +375,7 @@ impl SampleCatalog {
     pub fn save(&self, path: &Path) -> io::Result<bool> {
         if self.entries.len() > MAX_SAMPLES
             || self.tags.len() > MAX_SAMPLES
+            || self.item_tags.len() > MAX_TAGGED_ITEMS
             || self.collections.len() > MAX_COLLECTIONS
         {
             return Err(invalid());
@@ -408,9 +441,14 @@ impl SampleCatalog {
         sorted_tags: &[TaggedPath<'_>],
         sink: &mut S,
     ) -> io::Result<()> {
+        let has_item_tags = self.item_tags.values().any(|set| !set.is_empty());
         let has_taxonomy = !self.tag_taxonomy.is_empty();
-        if has_taxonomy {
+        if has_item_tags || has_taxonomy {
             validate_taxonomy_map(&self.tag_taxonomy).map_err(|_| invalid())?;
+        }
+        if has_item_tags {
+            sink.write_bytes(&magic(MAGIC_V5))?;
+        } else if has_taxonomy {
             sink.write_bytes(&magic(MAGIC_V4))?;
         } else {
             sink.write_bytes(&magic(MAGIC_V3))?;
@@ -448,7 +486,7 @@ impl SampleCatalog {
                 write_path(sink, member)?;
             }
         }
-        if has_taxonomy {
+        if has_item_tags || has_taxonomy {
             sink.write_bytes(&(self.tag_taxonomy.len() as u32).to_le_bytes())?;
             for (name, parent) in &self.tag_taxonomy {
                 write_label(sink, name)?;
@@ -458,6 +496,24 @@ impl SampleCatalog {
                         sink.write_bytes(&[1])?;
                         write_label(sink, parent_name)?;
                     }
+                }
+            }
+        }
+        if has_item_tags {
+            let non_empty: Vec<_> = self
+                .item_tags
+                .iter()
+                .filter(|(_, set)| !set.is_empty())
+                .collect();
+            sink.write_bytes(&(non_empty.len() as u32).to_le_bytes())?;
+            for (key, set) in non_empty {
+                if set.len() > MAX_TAGS_PER_SAMPLE {
+                    return Err(invalid());
+                }
+                write_item_key(sink, key)?;
+                sink.write_bytes(&(set.len() as u16).to_le_bytes())?;
+                for tag in set {
+                    write_label(sink, tag)?;
                 }
             }
         }
