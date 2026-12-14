@@ -253,7 +253,7 @@ impl EditorView {
                             {
                                 return false;
                             }
-                            if view.interaction.time_selection_key_held {
+                            if view.arrangement_range_override_held() {
                                 let started = view.begin_main_time_selection_gesture(
                                     x,
                                     y,
@@ -533,8 +533,10 @@ impl EditorView {
                         else {
                             return;
                         };
-                        let fill = gpui::Background::from(rgb(theme::time_selection_fill(cx)))
-                            .opacity(theme::TIME_SELECTION_OPACITY);
+                        let fill = gpui::Background::from(rgb(
+                            view.active_time_selection_fill(theme::ActiveTheme::get(cx))
+                        ))
+                        .opacity(theme::TIME_SELECTION_OPACITY);
                         window.paint_quad(gpui::fill(
                             gpui::Bounds::new(
                                 point(px(lane.left + left * lane.width), px(lane.top)),
@@ -644,7 +646,7 @@ impl EditorView {
                 .map(|layer| layer.right(px(header_width))),
         )
         .children(
-            self.time_selection_cursor_layer()
+            self.arrangement_tool_cursor_layer()
                 .map(|layer| layer.right(px(header_width))),
         )
     }

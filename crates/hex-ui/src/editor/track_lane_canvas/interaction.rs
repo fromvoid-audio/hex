@@ -214,7 +214,7 @@ impl EditorView {
                 && clip_width >= 28.0
                 && track_height > super::super::track_layout::HEADER_ONLY_HEIGHT
                 && !self.interaction.fade_key_held
-                && !self.interaction.time_selection_key_held
+                && !self.arrangement_range_override_held()
                 && local_y < 4.0
                 && rel_x >= 9.0
                 && rel_x <= clip_width - 9.0

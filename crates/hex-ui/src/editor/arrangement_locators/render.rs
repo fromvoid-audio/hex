@@ -458,7 +458,7 @@ impl EditorView {
             .relative()
             .h_full()
             .overflow_hidden()
-            .cursor(self.time_selection_pointer_cursor(gpui::CursorStyle::IBeam))
+            .cursor(self.arrangement_tool_pointer_cursor(gpui::CursorStyle::IBeam))
             .debug_selector(|| "arrangement-locator-strip".into())
             .track_focus(&self.timeline_nav.locators.focus)
             .tooltip(|_, cx| {
@@ -529,7 +529,7 @@ impl EditorView {
                         .debug_selector(move || format!("locator-name-{id}"))
                         .max_w(px(available))
                         .truncate()
-                        .cursor(self.time_selection_pointer_cursor(gpui::CursorStyle::Arrow))
+                        .cursor(self.arrangement_tool_pointer_cursor(gpui::CursorStyle::Arrow))
                         .child(match note{
                              None=>theme::text(&row.name),
                              Some(r)=>theme::text(format!("{} {} · {}",if r.resolved{"[x]"}else{"[ ]"},r.text,row.name)),
@@ -537,7 +537,7 @@ impl EditorView {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |view, event: &MouseDownEvent, window, cx| {
-                                if view.interaction.time_selection_key_held {
+                                if view.arrangement_range_override_held() {
                                     return;
                                 }
                                 if source.current(view) {
@@ -576,7 +576,9 @@ impl EditorView {
                             .items_center()
                             .justify_center()
                             .cursor(
-                                self.time_selection_pointer_cursor(gpui::CursorStyle::PointingHand),
+                                self.arrangement_tool_pointer_cursor(
+                                    gpui::CursorStyle::PointingHand,
+                                ),
                             )
                             .when(selected, |el| {
                                 el.bg(rgb(theme::color_in(active_theme, theme::PaletteRole::Hover)))
@@ -585,7 +587,7 @@ impl EditorView {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |view, event: &MouseDownEvent, window, cx| {
-                                    if view.interaction.time_selection_key_held {
+                                    if view.arrangement_range_override_held() {
                                         return;
                                     }
                                     if source.current(view)

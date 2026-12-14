@@ -74,7 +74,7 @@ impl EditorView {
 
     pub(in crate::editor) fn range_input_available(&self) -> bool {
         self.mode == EditorMode::Arrangement
-            && (!self.tracks.automation_view.enabled || self.interaction.time_selection_key_held)
+            && (!self.tracks.automation_view.enabled || self.arrangement_range_override_held())
             && self.interaction.clip_name_edit.is_none()
             && !self.timeline_nav.sections.naming()
             && !self.tracks.name.is_editing()
@@ -184,6 +184,8 @@ impl EditorView {
         else {
             return false;
         };
+        let mute_brush = self.interaction.mute_brush_key_held;
+        let extend = extend && !mute_brush;
         let anchor = self.time_selection_cursor_anchor(extend).or_else(|| {
             self.interaction.edit_cursor.filter(|cursor| {
                 extend
@@ -192,7 +194,7 @@ impl EditorView {
                     && cursor.generation == self.project_generation
             })
         });
-        let main_lane_click_beat = (!extend && !self.interaction.time_selection_key_held)
+        let main_lane_click_beat = (!extend && !self.arrangement_range_override_held())
             .then(|| self.section_pointer(x, y, free))
             .flatten();
         let generation = self.project_generation;
@@ -225,6 +227,7 @@ impl EditorView {
             pointer_x: x,
             pointer_y: y,
             free_modifier: free,
+            mute_brush,
             last_tick: Instant::now(),
         });
         self.selected_clip = None;
@@ -285,7 +288,9 @@ impl EditorView {
         self.clear_timeline_cursor_hover(None);
         self.timeline_nav.locators.clear_selected();
         self.interaction.duplicate_intent.cancel_chain();
-        if self.tracks.automation_view.enabled && !self.interaction.time_selection_key_held {
+        let mute_brush = self.interaction.mute_brush_key_held;
+        let extend = extend && !mute_brush;
+        if self.tracks.automation_view.enabled && !self.arrangement_range_override_held() {
             self.place_automation_edit_cursor(frame);
             return true;
         }
@@ -353,6 +358,7 @@ impl EditorView {
             pointer_x: x,
             pointer_y: y,
             free_modifier: free,
+            mute_brush,
             last_tick: Instant::now(),
         });
         self.selected_clip = None;
@@ -414,6 +420,7 @@ impl EditorView {
             pointer_x: x,
             pointer_y: y,
             free_modifier: free,
+            mute_brush: self.interaction.mute_brush_key_held,
             last_tick: Instant::now(),
         });
         true
@@ -469,9 +476,11 @@ impl EditorView {
         else {
             return false;
         };
+        let mute_brush = self.interaction.mute_brush_key_held;
+        let extend = extend && !mute_brush;
         let (ordinary_handle, priority_control, _, _) =
             self.clip_pointer_handles(track, x, y, viewport, self.interaction.option_held, true);
-        if !self.interaction.time_selection_key_held
+        if !self.arrangement_range_override_held()
             && (priority_control || ((extend || !inside_selection) && ordinary_handle))
         {
             return false;
@@ -509,6 +518,7 @@ impl EditorView {
             pointer_x: x,
             pointer_y: y,
             free_modifier: free,
+            mute_brush,
             last_tick: Instant::now(),
         });
         self.select_lane_span(anchor_track, track);
@@ -634,14 +644,55 @@ impl EditorView {
             self.select_lane_span(anchor, track);
         }
         self.selected_clip = None;
-        self.sync_clip_editor_time_selection(false);
+        if !gesture.mute_brush {
+            self.sync_clip_editor_time_selection(false);
+        }
         true
+    }
+
+    fn apply_mute_brush_selection(&mut self, gesture: TimeSelectionGesture) {
+        self.interaction.suppress_cursor_click = gesture.moved;
+        if gesture.selection.anchor_frame != gesture.selection.end_frame
+            && let Some(range) = self.normalized_time_selection()
+            && let Some(state) = self.state.as_ref()
+            && gesture.generation == self.project_generation
+            && gesture.revision == state.revision
+        {
+            if self.activation_gesture_blocked() {
+                self.error = Some("finish the current edit before changing activation".into());
+            } else {
+                match state.project.time_range_has_active_clips(&range) {
+                    Ok(Some(any_active)) => {
+                        let command = hex_project::Command::from(
+                            hex_project::ClipCommand::SetTimeRangeActive {
+                                range,
+                                active: !any_active,
+                            },
+                        );
+                        if self.enqueue(hex_session::service::Request::Edit(command)) {
+                            self.interaction.duplicate_intent.cancel_chain();
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        self.error = Some(error.to_string().into());
+                    }
+                }
+            }
+        }
+        self.interaction.time_selection = None;
+        self.interaction.time_selection_project_scope = false;
+        self.advance_selection_intent();
     }
 
     pub(in super::super) fn finish_time_selection_gesture(&mut self) -> bool {
         let Some(gesture) = self.interaction.time_selection_gesture.take() else {
             return false;
         };
+        if gesture.mute_brush {
+            self.apply_mute_brush_selection(gesture);
+            return true;
+        }
         if gesture.tail_press.is_some() && !gesture.moved {
             // The point cursor was already placed on press. Only trigger a
             // release render when arrangement sections exist so section-cursor
@@ -690,7 +741,9 @@ impl EditorView {
 
     pub(in super::super) fn cancel_time_selection_gesture(&mut self) -> bool {
         let had_move = self.cancel_time_range_move_gesture();
-        let had_gesture = self.interaction.time_selection_gesture.take().is_some();
+        let cancelled = self.interaction.time_selection_gesture.take();
+        let had_gesture = cancelled.is_some();
+        let was_mute_brush = cancelled.is_some_and(|gesture| gesture.mute_brush);
         if had_move {
             self.advance_selection_intent();
             self.interaction.suppress_cursor_click = false;
@@ -704,7 +757,9 @@ impl EditorView {
         if had_gesture || had_range {
             self.advance_selection_intent();
         }
-        if let Some(cursor) = self.interaction.edit_cursor
+        if was_mute_brush {
+            self.interaction.time_selection_project_scope = false;
+        } else if let Some(cursor) = self.interaction.edit_cursor
             && let Some(track) = cursor.track
         {
             self.interaction.time_selection = Some(TimeSelection {

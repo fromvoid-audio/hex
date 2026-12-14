@@ -53,6 +53,7 @@ pub(super) struct TimeSelectionGesture {
     pub(super) pointer_x: f32,
     pub(super) pointer_y: f32,
     pub(super) free_modifier: bool,
+    pub(super) mute_brush: bool,
     pub(super) last_tick: Instant,
 }
 

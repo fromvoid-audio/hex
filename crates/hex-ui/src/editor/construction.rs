@@ -587,8 +587,7 @@ impl EditorView {
                 if view.interaction.momentary_zoom.take().is_some() {
                     cx.notify();
                 }
-                view.interaction.time_selection_key_held = false;
-                view.interaction.gain_brush = Default::default();
+                view.reset_momentary_tools();
                 view.timeline_nav.section_loop_key = Default::default();
                 if view.timeline_nav.locators.clear_review_key() {
                     cx.notify();

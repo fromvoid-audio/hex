@@ -94,7 +94,7 @@ impl EditorView {
         y: f32,
         scale: f32,
     ) -> gpui::CursorStyle {
-        if self.interaction.time_selection_key_held {
+        if self.arrangement_range_override_held() {
             return gpui::CursorStyle::OpenHand;
         }
         let Some((track, _)) = self.visible_lane_at(x, y) else {

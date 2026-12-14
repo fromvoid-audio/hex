@@ -79,7 +79,7 @@ impl TrackLaneCanvas {
         #[cfg(feature = "ui-test-support")]
         let fade_key_held = view.interaction.fade_key_held;
         #[cfg(feature = "ui-test-support")]
-        let time_selection_key_held = view.interaction.time_selection_key_held;
+        let time_selection_key_held = view.arrangement_range_override_held();
         let rem_size = f32::from(window.rem_size());
         let font_size = px(rem_size * 0.75);
         let line_height = px(super::super::clip_name::CLIP_NAME_HEIGHT);

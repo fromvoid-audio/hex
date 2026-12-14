@@ -478,6 +478,9 @@ impl EditorView {
             if self.mode == EditorMode::Arrangement {
                 self.cancel_pending_loop_focus();
                 self.session_grid.send_menu_track = None;
+                self.interaction.mute_brush_key_held = false;
+                self.interaction.momentary_tool_blur = None;
+                self.interaction.gain_brush = Default::default();
             }
             self.tracks.io.leave_surface();
             self.timeline_nav.section_loop_key = Default::default();

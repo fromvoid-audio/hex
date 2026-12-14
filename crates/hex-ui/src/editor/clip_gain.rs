@@ -403,7 +403,7 @@ impl EditorView {
             || self.interaction.clip_gain.held.is_some()
             || self.interaction.clip_gain.pending.is_some()
             || self.interaction.fade_key_held
-            || self.interaction.time_selection_key_held
+            || self.arrangement_range_override_held()
             || !drag.origin_y.is_finite()
         {
             return false;
@@ -481,8 +481,7 @@ impl EditorView {
         if !width.is_finite()
             || width < 28.0
             || self.is_clip_locked_by_bounce(clip_id)
-            || (!held
-                && (self.interaction.fade_key_held || self.interaction.time_selection_key_held))
+            || (!held && (self.interaction.fade_key_held || self.arrangement_range_override_held()))
             || self.track_height(track) <= super::track_layout::HEADER_ONLY_HEIGHT
         {
             return None;
@@ -558,7 +557,7 @@ impl EditorView {
                             || view.interaction.clip_gain.held.is_some()
                             || view.interaction.clip_gain.pending.is_some()
                             || view.interaction.fade_key_held
-                            || view.interaction.time_selection_key_held
+                            || view.arrangement_range_override_held()
                             || !drag.origin_y.is_finite()
                         {
                             return;
