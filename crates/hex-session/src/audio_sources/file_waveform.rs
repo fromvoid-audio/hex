@@ -131,8 +131,9 @@ impl SinglePassWaveform {
     }
 }
 impl VerifiedAudioFile {
-    /// Reuse display data only after the replacement file has been freshly
-    /// inspected and every page has been verified again against that capture.
+    /// A restored analysis already passed receipt and source validation. Recheck
+    /// its durable identity before sharing the same waveform. Other sources
+    /// require complete page verification against the new capture.
     pub(crate) fn reuse_waveform_on_control(
         &mut self,
         previous: &Self,
@@ -146,10 +147,16 @@ impl VerifiedAudioFile {
             return Ok(false);
         };
         let identity = hex_media::SourceFileIdentity::observe(self.path())?;
-        let mut reader = self.open_waveform_reader(&mut cancelled)?;
-        reader
-            .track_complete_verification(self.reader_limits().max_manifest_bytes)?
-            .finish(&mut cancelled)?;
+        if self.was_analysis_restored() && self.has_unchanged_durable_source_stamp() {
+            if cancelled() {
+                return Err(hex_media::ImportError::Cancelled.into());
+            }
+        } else {
+            let mut reader = self.open_waveform_reader(&mut cancelled)?;
+            reader
+                .track_complete_verification(self.reader_limits().max_manifest_bytes)?
+                .finish(&mut cancelled)?;
+        }
         if hex_media::SourceFileIdentity::observe(self.path())? != identity {
             return Err(hex_media::ImportError::SourceChanged.into());
         }
