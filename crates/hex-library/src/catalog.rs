@@ -29,10 +29,14 @@ pub const MAX_SCAN_ENTRIES: usize = 500_000;
 pub const MAX_SCAN_DEPTH: usize = 64;
 pub const MAX_DIRECTORIES: usize = 16_384;
 const MAX_SCAN_DIAGNOSTICS: usize = 16;
-/// Maximum distinct user tags attached to a single sample path.
+/// Maximum distinct user tags attached to a single sample path or item key.
 pub const MAX_TAGS_PER_SAMPLE: usize = 32;
 /// Maximum UTF-8 byte length of a normalized user tag or collection name.
 pub const MAX_TAG_BYTES: usize = 64;
+/// Maximum distinct non-path browser items (devices, plugins) carrying tags.
+pub const MAX_TAGGED_ITEMS: usize = 16_384;
+/// Maximum UTF-8 byte length of a non-path browser item tag key.
+pub const MAX_ITEM_KEY_BYTES: usize = 4_096;
 /// Maximum persistent user collections stored in one sample catalog.
 pub const MAX_COLLECTIONS: usize = 64;
 pub(super) const MAX_PATH_BYTES: usize = 16_384;
@@ -49,10 +53,13 @@ pub struct SampleCatalog {
     /// File facts keyed by original path. Entries loaded from a version 1 cache
     /// have no record until the next scan inspects them.
     records: HashMap<PathBuf, SampleRecord>,
-    /// Persistent lowercase user tags keyed by original sample path.
+    /// Persistent lowercase user tags keyed by original sample/file/folder path.
     tags: HashMap<PathBuf, BTreeSet<String>>,
-    /// Derived inverted tag-count index (`normalized_tag -> sample count`) kept in sync
-    /// with `tags` for O(1) tag membership and `all_tags` lookups.
+    /// Persistent lowercase user tags keyed by non-path browser item keys
+    /// (such as native devices and VST3/CLAP plug-ins).
+    item_tags: BTreeMap<String, BTreeSet<String>>,
+    /// Derived inverted tag-count index (`normalized_tag -> tagged item count`) kept in sync
+    /// with `tags` and `item_tags` for O(1) tag membership and `all_tags` lookups.
     tag_counts: HashMap<String, usize>,
     /// Persistent bounded hierarchical taxonomy (`tag -> optional parent tag`).
     tag_taxonomy: BTreeMap<String, Option<String>>,
@@ -68,6 +75,7 @@ impl PartialEq for SampleCatalog {
         self.entries == other.entries
             && self.records == other.records
             && self.tags == other.tags
+            && self.item_tags == other.item_tags
             && self.tag_taxonomy == other.tag_taxonomy
             && self.collections == other.collections
     }
@@ -242,6 +250,16 @@ pub(super) fn relocated_sample_path(new: &Path, relative: &Path) -> Result<PathB
     };
     validate_sample_path(&candidate)?;
     Ok(candidate)
+}
+
+pub(super) fn validate_item_key(key: &str) -> Result<(), &'static str> {
+    if key.is_empty() || key.len() > MAX_ITEM_KEY_BYTES {
+        return Err("item key is empty or exceeds size limit");
+    }
+    if key.trim() != key || key.chars().any(char::is_control) {
+        return Err("item key contains invalid whitespace or control characters");
+    }
+    Ok(())
 }
 
 pub(super) fn normalize_label(raw: &str) -> Result<String, &'static str> {

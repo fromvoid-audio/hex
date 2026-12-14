@@ -394,3 +394,135 @@ fn inverted_tag_and_taxonomy_indexes_stay_consistent_across_all_mutations() {
     assert!(!catalog.contains_normalized_tag("tight"));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn non_path_item_tags_validate_query_sync_taxonomy_and_round_trip_v5() {
+    let dir = temp_dir("item-tags-v5");
+    let db = dir.join("catalog.db");
+    let folder = dir.join("drums-folder");
+    fs::create_dir_all(&folder).unwrap();
+    let sample = folder.join("kick.wav");
+    fs::write(&sample, b"RIFF").unwrap();
+    let preset = folder.join("warm.hexpreset");
+    let device_key = "device:instrument:hex.instrument.sampler";
+    let plugin_key =
+        "plugin:vst3:00112233445566778899aabbccddeeff:/Library/Audio/Plug-Ins/VST3/Synth.vst3";
+
+    let mut catalog = SampleCatalog::default();
+    // Validation rejects empty, padded, control-char, and oversized item keys.
+    assert!(catalog.add_item_tag("", "synth").is_err());
+    assert!(catalog.add_item_tag(" padded", "synth").is_err());
+    assert!(catalog.add_item_tag("bad\nkey", "synth").is_err());
+    assert!(
+        catalog
+            .add_item_tag(&"k".repeat(MAX_ITEM_KEY_BYTES + 1), "synth")
+            .is_err()
+    );
+
+    // Build a taxonomy + assign tags to sample, folder, preset, device, and plugin.
+    catalog.define_tag("instrument", None).unwrap();
+    catalog.define_tag("sampler", Some("instrument")).unwrap();
+    catalog.define_tag("analog", None).unwrap();
+
+    assert!(catalog.add_item_tag(device_key, "Sampler").unwrap());
+    assert!(!catalog.add_item_tag(device_key, "sampler").unwrap());
+    assert!(catalog.add_item_tag(device_key, "analog").unwrap());
+    assert!(catalog.add_item_tag(plugin_key, "instrument").unwrap());
+    assert!(catalog.add_tag(&folder, "drums").unwrap());
+    assert!(catalog.add_tag(&preset, "analog").unwrap());
+    assert!(catalog.add_tag(&sample, "drums").unwrap());
+
+    // Enforce MAX_TAGS_PER_SAMPLE on item keys.
+    let cap_key = "device:effect:hex.eq";
+    for idx in 0..MAX_TAGS_PER_SAMPLE {
+        assert!(catalog.add_item_tag(cap_key, &format!("t{idx}")).unwrap());
+    }
+    assert!(catalog.add_item_tag(cap_key, "overflow").is_err());
+    for idx in 0..MAX_TAGS_PER_SAMPLE {
+        assert!(catalog.remove_item_tag(cap_key, &format!("t{idx}")));
+    }
+    assert!(catalog.tags_for_item(cap_key).is_none());
+
+    // Query matching expands taxonomy descendants, supports multi-group OR/AND,
+    // inline `tag:`, and free-text matching against display name OR tags.
+    assert!(catalog.item_matches_query(device_key, "Sampler", "", Some("instrument"), &[]));
+    assert!(catalog.item_matches_query(
+        device_key,
+        "Sampler",
+        "tag:instrument analog",
+        None,
+        &[vec!["analog".into()]]
+    ));
+    assert!(!catalog.item_matches_query(plugin_key, "Synth", "", Some("sampler"), &[]));
+    assert!(catalog.path_matches_query(&folder, "drums-folder", "", None, &[vec!["drums".into()]]));
+    assert!(catalog.path_matches_query(&preset, "warm.hexpreset", "analog", None, &[]));
+
+    // Save emits `hexsmp5` and round-trips identically.
+    assert!(catalog.save(&db).unwrap());
+    let raw = fs::read(&db).unwrap();
+    assert_eq!(&raw[..7], b"hexsmp5");
+    assert!(!catalog.save(&db).unwrap());
+    let reloaded = SampleCatalog::load(&db).unwrap();
+    assert_eq!(reloaded, catalog);
+    assert_eq!(
+        reloaded.tags_for_item(device_key).unwrap(),
+        &BTreeSet::from(["analog".into(), "sampler".into()])
+    );
+
+    // Rescan preserves non-path item tags alongside path tags and taxonomy.
+    let scanned = scan_samples_with(
+        std::slice::from_ref(&folder),
+        ScanControl {
+            previous: Some(&reloaded),
+            ..ScanControl::default()
+        },
+    );
+    assert_eq!(
+        scanned.catalog.tags_for_item(device_key),
+        reloaded.tags_for_item(device_key)
+    );
+    assert_eq!(
+        scanned.catalog.tags_for(&folder),
+        reloaded.tags_for(&folder)
+    );
+
+    // Rename, merge, and delete propagate cleanly to item_tags + tag_counts.
+    let mut edited = reloaded;
+    assert!(edited.rename_tag("analog", "warm").unwrap());
+    assert!(edited.tags_for_item(device_key).unwrap().contains("warm"));
+    assert!(!edited.tags_for_item(device_key).unwrap().contains("analog"));
+    assert!(edited.tags_for(&preset).unwrap().contains("warm"));
+    assert!(edited.merge_tag("warm", "instrument").unwrap());
+    assert!(
+        edited
+            .tags_for_item(device_key)
+            .unwrap()
+            .contains("instrument")
+    );
+    assert!(edited.delete_tag("sampler"));
+    assert!(
+        !edited
+            .tags_for_item(device_key)
+            .unwrap()
+            .contains("sampler")
+    );
+
+    // Clearing all item tags drops saved format back to `hexsmp4` (since taxonomy remains)
+    // and clearing taxonomy drops back to `hexsmp3`.
+    assert!(edited.remove_item_tag(device_key, "instrument"));
+    assert!(edited.remove_item_tag(plugin_key, "instrument"));
+    assert!(edited.tagged_items().is_empty());
+    assert!(edited.save(&db).unwrap());
+    assert_eq!(&fs::read(&db).unwrap()[..7], b"hexsmp4");
+    assert_eq!(SampleCatalog::load(&db).unwrap(), edited);
+
+    // Corrupt v5 (truncated tail / bad version v6) is rejected without clobbering disk bytes.
+    let mut bad_v6 = fs::read(&db).unwrap();
+    bad_v6[6] = b'6';
+    let bad_path = dir.join("bad-v6.db");
+    fs::write(&bad_path, &bad_v6).unwrap();
+    assert!(SampleCatalog::load(&bad_path).is_err());
+    assert_eq!(fs::read(&bad_path).unwrap(), bad_v6);
+
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -363,6 +363,111 @@ impl SampleCatalog {
             .map(|(_, idx)| self.entries[idx].clone())
             .collect()
     }
+
+    /// Evaluates tag filters (`tag`, `tag_groups`, and any inline `tag:` tokens in
+    /// `text`) with hierarchical descendant expansion against `assigned` tags.
+    pub fn matches_tag_filters(
+        &self,
+        assigned: Option<&BTreeSet<String>>,
+        text: &str,
+        tag: Option<&str>,
+        tag_groups: &[Vec<String>],
+    ) -> bool {
+        let lowered = text.to_lowercase();
+        let parsed = parse_query_tokens(&lowered);
+        if parsed.impossible {
+            return false;
+        }
+        self.matches_parsed_tags(assigned, &parsed, tag, tag_groups)
+    }
+
+    /// Evaluates whether a non-path browser item (`key`, e.g. native device or
+    /// VST3/CLAP plug-in) matches free-text search terms (against `display_name`
+    /// or assigned tags) and active tag filters (including `tag:` inline tokens
+    /// and hierarchical descendant expansion).
+    pub fn item_matches_query(
+        &self,
+        key: &str,
+        display_name: &str,
+        text: &str,
+        tag: Option<&str>,
+        tag_groups: &[Vec<String>],
+    ) -> bool {
+        self.assigned_matches_query(self.tags_for_item(key), display_name, text, tag, tag_groups)
+    }
+
+    /// Evaluates whether a path-backed browser item (folder, preset, package,
+    /// project, or sample) matches free-text search terms (against `display_name`
+    /// or assigned tags) and active tag filters.
+    pub fn path_matches_query(
+        &self,
+        path: &Path,
+        display_name: &str,
+        text: &str,
+        tag: Option<&str>,
+        tag_groups: &[Vec<String>],
+    ) -> bool {
+        self.assigned_matches_query(self.tags_for(path), display_name, text, tag, tag_groups)
+    }
+
+    fn assigned_matches_query(
+        &self,
+        assigned: Option<&BTreeSet<String>>,
+        display_name: &str,
+        text: &str,
+        tag: Option<&str>,
+        tag_groups: &[Vec<String>],
+    ) -> bool {
+        let lowered = text.to_lowercase();
+        let parsed = parse_query_tokens(&lowered);
+        if parsed.impossible {
+            return false;
+        }
+        if !self.matches_parsed_tags(assigned, &parsed, tag, tag_groups) {
+            return false;
+        }
+        if parsed.text_terms.is_empty() {
+            return true;
+        }
+        let mut folded = String::new();
+        let folded_name = lowercase_into(display_name, &mut folded);
+        matches_folded_path_or_tags(folded_name, assigned, &parsed.text_terms)
+    }
+
+    fn matches_parsed_tags(
+        &self,
+        assigned: Option<&BTreeSet<String>>,
+        parsed: &ParsedQuery<'_>,
+        tag: Option<&str>,
+        tag_groups: &[Vec<String>],
+    ) -> bool {
+        if let Some(raw_tag) = tag {
+            let Ok(normalized) = normalize_label(raw_tag) else {
+                return false;
+            };
+            let allowed = self.tag_descendants(&normalized);
+            if !assigned.is_some_and(|set| set.iter().any(|t| allowed.contains(t))) {
+                return false;
+            }
+        }
+        for group in tag_groups {
+            if group.is_empty() {
+                continue;
+            }
+            let mut expanded = BTreeSet::new();
+            for raw in group {
+                let Ok(norm) = normalize_label(raw) else {
+                    return false;
+                };
+                expanded.extend(self.tag_descendants(&norm));
+            }
+            if !assigned.is_some_and(|set| set.iter().any(|t| expanded.contains(t))) {
+                return false;
+            }
+        }
+        let inline_sets = self.expand_inline_tags(parsed);
+        matches_tag_groups(assigned, &inline_sets)
+    }
 }
 
 fn matches_tag_groups(assigned: Option<&BTreeSet<String>>, groups: &[BTreeSet<String>]) -> bool {

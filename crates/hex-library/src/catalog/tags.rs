@@ -1,7 +1,7 @@
 //! User tag assignments, hierarchical tag taxonomy, and derived inverted indexes.
 use super::{
-    MAX_SAMPLES, MAX_TAGS_PER_SAMPLE, SampleCatalog, database, normalize_label,
-    validate_sample_path,
+    MAX_SAMPLES, MAX_TAGGED_ITEMS, MAX_TAGS_PER_SAMPLE, SampleCatalog, database, normalize_label,
+    validate_item_key, validate_sample_path,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
@@ -57,6 +57,62 @@ impl SampleCatalog {
     /// Sorted tags attached to `path`.
     pub fn tags_for(&self, path: &Path) -> Option<&BTreeSet<String>> {
         self.tags.get(path)
+    }
+
+    /// Attach a normalized lowercase tag to a non-path browser item key (such as a
+    /// native device or VST3/CLAP plug-in). Returns `Ok(true)` if newly added.
+    pub fn add_item_tag(&mut self, key: &str, tag: &str) -> Result<bool, &'static str> {
+        validate_item_key(key)?;
+        let normalized = normalize_label(tag)?;
+        if let Some(set) = self.item_tags.get_mut(key) {
+            if set.contains(&normalized) {
+                return Ok(false);
+            }
+            if set.len() >= MAX_TAGS_PER_SAMPLE {
+                return Err("item tag limit reached");
+            }
+            let inserted = set.insert(normalized.clone());
+            if inserted {
+                self.increment_tag_count(&normalized);
+            }
+            return Ok(inserted);
+        }
+        if self.item_tags.len() >= MAX_TAGGED_ITEMS {
+            return Err("tagged item limit reached");
+        }
+        let mut set = BTreeSet::new();
+        set.insert(normalized.clone());
+        self.item_tags.insert(key.to_owned(), set);
+        self.increment_tag_count(&normalized);
+        Ok(true)
+    }
+
+    /// Remove a tag from a non-path browser item key. Returns `true` if present.
+    pub fn remove_item_tag(&mut self, key: &str, tag: &str) -> bool {
+        let Ok(normalized) = normalize_label(tag) else {
+            return false;
+        };
+        let removed = self
+            .item_tags
+            .get_mut(key)
+            .is_some_and(|set| set.remove(&normalized));
+        if removed {
+            self.decrement_tag_count(&normalized);
+        }
+        if self.item_tags.get(key).is_some_and(BTreeSet::is_empty) {
+            self.item_tags.remove(key);
+        }
+        removed
+    }
+
+    /// Sorted tags attached to a non-path browser item key.
+    pub fn tags_for_item(&self, key: &str) -> Option<&BTreeSet<String>> {
+        self.item_tags.get(key)
+    }
+
+    /// All non-path browser items that currently have at least one tag.
+    pub fn tagged_items(&self) -> &BTreeMap<String, BTreeSet<String>> {
+        &self.item_tags
     }
 
     /// All distinct tags currently defined in the taxonomy or attached to samples,
@@ -200,7 +256,7 @@ impl SampleCatalog {
         }
         self.tag_counts.remove(&old_norm);
         let mut added_new = 0_usize;
-        for set in self.tags.values_mut() {
+        for set in self.tags.values_mut().chain(self.item_tags.values_mut()) {
             if set.remove(&old_norm) && set.insert(new_norm.clone()) {
                 added_new += 1;
             }
@@ -235,7 +291,7 @@ impl SampleCatalog {
         self.rebuild_taxonomy_children();
         self.tag_counts.remove(&src);
         let mut added_dst = 0_usize;
-        for set in self.tags.values_mut() {
+        for set in self.tags.values_mut().chain(self.item_tags.values_mut()) {
             if set.remove(&src) && set.len() < MAX_TAGS_PER_SAMPLE && set.insert(dst.clone()) {
                 added_dst += 1;
             }
@@ -266,6 +322,12 @@ impl SampleCatalog {
             removed = true;
         }
         self.tags.retain(|_, set| {
+            if set.remove(&norm) {
+                removed = true;
+            }
+            !set.is_empty()
+        });
+        self.item_tags.retain(|_, set| {
             if set.remove(&norm) {
                 removed = true;
             }
@@ -306,7 +368,7 @@ impl SampleCatalog {
 
     pub(super) fn rebuild_tag_indexes(&mut self) {
         self.tag_counts.clear();
-        for set in self.tags.values() {
+        for set in self.tags.values().chain(self.item_tags.values()) {
             for tag in set {
                 if let Some(count) = self.tag_counts.get_mut(tag) {
                     *count += 1;
