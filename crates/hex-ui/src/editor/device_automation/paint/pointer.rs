@@ -56,7 +56,11 @@ impl EditorView {
         }
         actions.extend(self.device_automation_read_action(target));
         if !main
-            && self.device_panel.owner == Some(target.owner)
+            && self.device_panel.owner.and_then(|owner| {
+                self.state
+                    .as_ref()
+                    .and_then(|state| lane_owner(&state.project, owner))
+            }) == Some(target.owner)
             && let Some(entry) = self.tracks.automation_view.devices.entry(target)
             && matches!(entry.metadata, EntryMetadata::HostGain)
         {

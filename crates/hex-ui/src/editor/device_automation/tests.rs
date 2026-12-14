@@ -34,6 +34,437 @@ fn unassigned_source_panel_does_not_create_track_automation_lanes() {
     assert!(target.identity_current(project, 0).is_none());
 }
 
+#[test]
+fn bound_source_prefix_instrument_and_effects_resolve_and_reveal_on_receiver() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(receiver) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "receiver".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("receiver track")
+    };
+    let Created::Track(contributor) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "contributor".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("contributor track")
+    };
+    let pitch = hex_engine::default_native_device_state_for_class(
+        NativeDeviceClass::MidiProcessor,
+        DeviceTypeId::from_static("hex.midi.pitch"),
+    )
+    .unwrap();
+    let subtractive = hex_engine::default_native_device_state_for_class(
+        NativeDeviceClass::Instrument,
+        DeviceTypeId::from_static("hex.instrument.subtractive"),
+    )
+    .unwrap();
+    let utility =
+        hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility")).unwrap();
+    let shaper =
+        hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.transient-shaper"))
+            .unwrap();
+    let Created::NativeSource(source) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "full-chain".into(),
+                devices: vec![pitch, subtractive, utility, shaper],
+                instrument_index: 1,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("source")
+    };
+
+    // Unassigned source still exposes no Arrangement lane owner or devices.
+    assert!(!owner_exists(editor.project(), Owner::Source(source)));
+    assert!(lane_owner(editor.project(), Owner::Source(source)).is_none());
+    assert!(devices(editor.project(), Owner::Source(source)).is_empty());
+
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
+            track: receiver,
+            source: Some(source),
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
+            track: contributor,
+            source: Some(source),
+        }))
+        .unwrap();
+
+    let project = editor.project();
+    let def = project.native_source(source).unwrap();
+    let prefix_id = def.pre_instrument_devices()[0].id();
+    let instrument_id = def.instrument().id();
+    let utility_id = def.post_instrument_effects()[0].id();
+    let shaper_id = def.post_instrument_effects()[1].id();
+
+    assert!(owner_exists(project, Owner::Source(source)));
+    assert_eq!(
+        lane_owner(project, Owner::Source(source)),
+        Some(Owner::Track(receiver))
+    );
+    for owner in [Owner::Track(receiver), Owner::Source(source)] {
+        let found = devices(project, owner);
+        assert!(
+            found
+                .iter()
+                .any(|(d, c)| d.id() == prefix_id && *c == NativeDeviceClass::MidiProcessor),
+            "prefix MIDI processor missing for {owner:?}"
+        );
+        assert!(
+            found
+                .iter()
+                .any(|(d, c)| d.id() == instrument_id && *c == NativeDeviceClass::Instrument),
+            "instrument missing for {owner:?}"
+        );
+        assert!(
+            found
+                .iter()
+                .any(|(d, c)| d.id() == utility_id && *c == NativeDeviceClass::Effect),
+            "utility source effect missing for {owner:?}"
+        );
+        assert!(
+            found
+                .iter()
+                .any(|(d, c)| d.id() == shaper_id && *c == NativeDeviceClass::Effect),
+            "transient-shaper source effect missing for {owner:?}"
+        );
+    }
+
+    let targets = [
+        (
+            prefix_id,
+            DeviceAutomationTarget::Parameter(ParameterId::new(1).unwrap()),
+        ),
+        (prefix_id, DeviceAutomationTarget::HostBypass),
+        (
+            instrument_id,
+            DeviceAutomationTarget::Parameter(ParameterId::new(1).unwrap()),
+        ),
+        (instrument_id, DeviceAutomationTarget::HostBypass),
+        (
+            utility_id,
+            DeviceAutomationTarget::Parameter(ParameterId::new(1).unwrap()),
+        ),
+        (utility_id, DeviceAutomationTarget::HostInputGain),
+        (utility_id, DeviceAutomationTarget::HostOutputGain),
+        (utility_id, DeviceAutomationTarget::HostBypass),
+        (
+            shaper_id,
+            DeviceAutomationTarget::Parameter(ParameterId::new(1).unwrap()),
+        ),
+        (shaper_id, DeviceAutomationTarget::HostInputGain),
+        (shaper_id, DeviceAutomationTarget::HostOutputGain),
+    ];
+    for owner in [Owner::Track(receiver), Owner::Source(source)] {
+        for (device, kind) in targets {
+            let entry = Entry::read(project, 0, owner, device, kind)
+                .unwrap_or_else(|| panic!("missing Entry for {owner:?} {device:?} {kind:?}"));
+            assert!(
+                entry.target.identity_current(project, 0).is_some(),
+                "identity_current failed for {owner:?} {device:?} {kind:?}"
+            );
+            assert!(
+                entry.target.current(project, 0).is_some(),
+                "current failed for {owner:?} {device:?} {kind:?}"
+            );
+        }
+    }
+
+    // Author one automation lane on each stage of the source chain.
+    let authored = [
+        (
+            prefix_id,
+            DeviceAutomationTarget::Parameter(ParameterId::new(1).unwrap()),
+        ),
+        (
+            instrument_id,
+            DeviceAutomationTarget::Parameter(ParameterId::new(1).unwrap()),
+        ),
+        (utility_id, DeviceAutomationTarget::HostInputGain),
+        (
+            shaper_id,
+            DeviceAutomationTarget::Parameter(ParameterId::new(1).unwrap()),
+        ),
+    ];
+    for (device, target) in authored {
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target,
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.5).unwrap(),
+                        outgoing: AutomationInterpolation::Linear,
+                    }],
+                },
+            ))
+            .unwrap();
+    }
+
+    // Global reveal places each shared-source lane once on the receiving track,
+    // without duplicating onto the contributor track.
+    let mut global_lanes = Lanes::default();
+    global_lanes.reveal(editor.project(), 0, None, true);
+    assert_eq!(global_lanes.extra.len(), authored.len());
+    assert!(
+        global_lanes
+            .extra
+            .iter()
+            .all(|entry| entry.target.owner == Owner::Track(receiver)),
+        "shared source lanes must resolve once on the receiver track"
+    );
+
+    // Owner::Source(source) reveal resolves directly onto Owner::Track(receiver).
+    let mut source_lanes = Lanes::default();
+    source_lanes.reveal(editor.project(), 0, Some(Owner::Source(source)), true);
+    assert_eq!(source_lanes.extra.len(), authored.len());
+    assert!(
+        source_lanes
+            .extra
+            .iter()
+            .all(|entry| entry.target.owner == Owner::Track(receiver))
+    );
+}
+
+#[test]
+fn newly_automatable_effects_instruments_and_midi_processors_discover_via_entry_read() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
+    let Created::Track(fx_track) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "fx".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("fx track")
+    };
+
+    // 1. Newly automatable native effects (Declick, Clipper, Transient Shaper)
+    //    and Filter discrete choice parameters.
+    for effect_id in [
+        "hex.declick",
+        "hex.clipper",
+        "hex.transient-shaper",
+        "hex.filter",
+    ] {
+        let state =
+            hex_engine::default_native_device_state(DeviceTypeId::from_static(effect_id)).unwrap();
+        let Created::Device(device) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track: fx_track,
+                before: None,
+                state,
+            }))
+            .unwrap()
+        else {
+            panic!("effect {effect_id}")
+        };
+        let view = hex_engine::native_device_view_for_class(
+            NativeDeviceClass::Effect,
+            editor.project().device(device).unwrap().state(),
+        )
+        .unwrap();
+        let automatable: Vec<_> = view
+            .parameters
+            .iter()
+            .filter_map(|p| {
+                Entry::read(
+                    editor.project(),
+                    0,
+                    Owner::Track(fx_track),
+                    device,
+                    DeviceAutomationTarget::Parameter(p.descriptor.id),
+                )
+            })
+            .collect();
+        assert!(
+            !automatable.is_empty(),
+            "expected automatable parameters for effect {effect_id}"
+        );
+        if effect_id == "hex.filter" {
+            let discrete_choices = view
+                .parameters
+                .iter()
+                .filter(|p| matches!(p.descriptor.kind, ParameterKind::Choice { .. }))
+                .filter(|p| {
+                    Entry::read(
+                        editor.project(),
+                        0,
+                        Owner::Track(fx_track),
+                        device,
+                        DeviceAutomationTarget::Parameter(p.descriptor.id),
+                    )
+                    .is_some()
+                })
+                .count();
+            assert!(
+                discrete_choices >= 4,
+                "expected Filter discrete choice parameters to be discoverable, got {discrete_choices}"
+            );
+        }
+        assert!(
+            Entry::read(
+                editor.project(),
+                0,
+                Owner::Track(fx_track),
+                device,
+                DeviceAutomationTarget::HostInputGain,
+            )
+            .is_some()
+        );
+        assert!(
+            Entry::read(
+                editor.project(),
+                0,
+                Owner::Track(fx_track),
+                device,
+                DeviceAutomationTarget::HostOutputGain,
+            )
+            .is_some()
+        );
+    }
+
+    // 2. Native instruments (FM4, Vector/Operator, Sampler, Subtractive,
+    //    Wavetable, Multisample, Drum Rack gain).
+    for instrument_id in [
+        "hex.instrument.fm4",
+        "hex.instrument.operator",
+        "hex.instrument.sampler",
+        "hex.instrument.subtractive",
+        "hex.instrument.wavetable",
+        "hex.instrument.multisample",
+        "hex.rack.drum",
+    ] {
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: instrument_id.into(),
+            }))
+            .unwrap()
+        else {
+            panic!("instrument track")
+        };
+        let state = if instrument_id == "hex.instrument.sampler" {
+            hex_devices::sampler::state::SamplerState::for_source_frames(64)
+                .unwrap()
+                .to_native()
+                .unwrap()
+        } else {
+            hex_engine::default_native_device_state_for_class(
+                NativeDeviceClass::Instrument,
+                DeviceTypeId::from_static(instrument_id),
+            )
+            .unwrap()
+        };
+        let Created::NativeSource(source) = editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::CreateNativeSource {
+                    name: instrument_id.into(),
+                    devices: vec![state],
+                    instrument_index: 0,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("instrument source")
+        };
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
+                track,
+                source: Some(source),
+            }))
+            .unwrap();
+        let device = editor.project().track(track).unwrap().instrument().unwrap();
+        let view =
+            hex_engine::native_device_view_for_class(NativeDeviceClass::Instrument, device.state())
+                .unwrap();
+        let count = view
+            .parameters
+            .iter()
+            .filter(|p| {
+                Entry::read(
+                    editor.project(),
+                    0,
+                    Owner::Track(track),
+                    device.id(),
+                    DeviceAutomationTarget::Parameter(p.descriptor.id),
+                )
+                .is_some()
+            })
+            .count();
+        assert!(
+            count >= 1,
+            "expected at least 1 automatable parameter for instrument {instrument_id}, got {count}"
+        );
+    }
+
+    // 3. All 9 built-in native MIDI processors.
+    for midi_id in [
+        "hex.midi.pitch",
+        "hex.midi.chord",
+        "hex.midi.velocity",
+        "hex.midi.scale",
+        "hex.midi.random",
+        "hex.midi.cc_control",
+        "hex.midi.note_length",
+        "hex.midi.arpeggiator",
+        "hex.rack.midi",
+    ] {
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: midi_id.into(),
+            }))
+            .unwrap()
+        else {
+            panic!("midi track")
+        };
+        let state = hex_engine::default_native_device_state_for_class(
+            NativeDeviceClass::MidiProcessor,
+            DeviceTypeId::from_static(midi_id),
+        )
+        .unwrap();
+        let Created::Device(device) = editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMidiProcessor { track, state },
+            ))
+            .unwrap()
+        else {
+            panic!("midi processor {midi_id}")
+        };
+        let view = hex_engine::native_device_view_for_class(
+            NativeDeviceClass::MidiProcessor,
+            editor.project().device(device).unwrap().state(),
+        )
+        .unwrap();
+        let count = view
+            .parameters
+            .iter()
+            .filter(|p| {
+                Entry::read(
+                    editor.project(),
+                    0,
+                    Owner::Track(track),
+                    device,
+                    DeviceAutomationTarget::Parameter(p.descriptor.id),
+                )
+                .is_some()
+            })
+            .count();
+        assert!(
+            count >= 1,
+            "expected at least 1 automatable parameter for MIDI processor {midi_id}, got {count}"
+        );
+    }
+}
+
 pub(super) fn project() -> (Project, hex_project::TrackId, DeviceId, ParameterId) {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
@@ -938,6 +1369,230 @@ mod native {
                 .as_ref()
                 .expect("double-click deletion committed");
             assert_eq!(pending.points, vec![p0, p2]);
+        });
+    }
+
+    #[gpui::test]
+    fn automated_source_effect_card_retains_controls_tinting_menus_and_host_trims(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(super::super::super::bind_editor_keys);
+        let mut model = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(receiver) = model
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "receiver".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let pitch = hex_engine::default_native_device_state_for_class(
+            NativeDeviceClass::MidiProcessor,
+            DeviceTypeId::from_static("hex.midi.pitch"),
+        )
+        .unwrap();
+        let subtractive = hex_engine::default_native_device_state_for_class(
+            NativeDeviceClass::Instrument,
+            DeviceTypeId::from_static("hex.instrument.subtractive"),
+        )
+        .unwrap();
+        let utility =
+            hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
+                .unwrap();
+        let Created::NativeSource(source) = model
+            .execute(Command::from(
+                hex_project::DeviceCommand::CreateNativeSource {
+                    name: "source-auto".into(),
+                    devices: vec![pitch, subtractive, utility],
+                    instrument_index: 1,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("source")
+        };
+        model
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
+                track: receiver,
+                source: Some(source),
+            }))
+            .unwrap();
+        let def = model.project().native_source(source).unwrap();
+        let prefix_id = def.pre_instrument_devices()[0].id();
+        let instrument_id = def.instrument().id();
+        let utility_id = def.post_instrument_effects()[0].id();
+        let gain_param = hex_devices::utility::parameter::GAIN;
+        for target in [
+            DeviceAutomationTarget::Parameter(gain_param),
+            DeviceAutomationTarget::HostInputGain,
+        ] {
+            model
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                        device: utility_id,
+                        target,
+                        points: vec![AutomationPoint {
+                            beat: BeatTime::ZERO,
+                            value: AutomationValue::new(0.6).unwrap(),
+                            outgoing: AutomationInterpolation::Linear,
+                        }],
+                    },
+                ))
+                .unwrap();
+        }
+
+        let (handle, entity) = super::super::super::clip_drag_ui_test::editor_window(
+            cx,
+            model.project().clone(),
+            Arc::default(),
+        );
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1400.0), px(760.0)));
+        visual.update(|window, cx| {
+            entity.update(cx, |view, cx| {
+                view.select_track(receiver, window);
+                view.device_panel.active = true;
+                view.audio_detail.clip_view_open = true;
+                cx.notify();
+            })
+        });
+        visual.run_until_parked();
+
+        // Automated source Utility card keeps its dials and toggles visible
+        // (never silently dropped when automated) and paints the automation dot.
+        for param_id in [
+            hex_devices::utility::parameter::GAIN,
+            hex_devices::utility::parameter::BALANCE,
+            hex_devices::utility::parameter::WIDTH,
+        ] {
+            let selector = Box::leak(
+                format!(
+                    "device-{}-parameter-{}-value",
+                    utility_id.value(),
+                    param_id.value()
+                )
+                .into_boxed_str(),
+            );
+            assert!(
+                visual.debug_bounds(selector).is_some(),
+                "automated source card dropped control {selector}"
+            );
+        }
+        assert!(
+            visual.debug_bounds("device-automation-indicator").is_some(),
+            "automated source card control should paint its automation indicator"
+        );
+
+        // Right-clicking the automated source Utility gain dial opens the
+        // automation context menu with show/add/arm actions.
+        let gain_knob = visual
+            .debug_bounds(Box::leak(
+                format!(
+                    "device-{}-parameter-{}-knob",
+                    utility_id.value(),
+                    gain_param.value()
+                )
+                .into_boxed_str(),
+            ))
+            .expect("source utility gain knob")
+            .center();
+        visual.simulate_mouse_down(gain_knob, MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            let menu = view
+                .interaction
+                .context_menu
+                .as_ref()
+                .expect("right-click automation menu on automated source Utility");
+            let labels: Vec<_> = menu.items.iter().map(|item| item.label).collect();
+            assert!(labels.contains(&"show automation"), "{labels:?}");
+            assert!(labels.contains(&"add new automation lane"), "{labels:?}");
+            assert!(labels.contains(&"arm automation recording"), "{labels:?}");
+        });
+
+        // Track header "automatable parameters…" discovers pre-instrument MIDI
+        // prefix, instrument, and post-instrument source effect.
+        visual.update(|window, cx| {
+            entity.update(cx, |view, cx| {
+                let generation = view.project_generation;
+                view.automation_menu_action(
+                    Action::Pick {
+                        generation,
+                        owner: Owner::Track(receiver),
+                    },
+                    window,
+                    cx,
+                );
+            })
+        });
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            let menu = view
+                .interaction
+                .context_menu
+                .as_ref()
+                .expect("automatable parameters picker menu");
+            let picked: Vec<_> = menu
+                .items
+                .iter()
+                .filter_map(|item| match &item.action {
+                    crate::editor::context_menu::EditorContextAction::Automation(
+                        Action::Device { device, .. },
+                    ) => Some(*device),
+                    _ => None,
+                })
+                .collect();
+            assert!(picked.contains(&prefix_id), "prefix missing: {picked:?}");
+            assert!(
+                picked.contains(&instrument_id),
+                "instrument missing: {picked:?}"
+            );
+            assert!(
+                picked.contains(&utility_id),
+                "source effect missing: {picked:?}"
+            );
+        });
+
+        // Selecting HostInputGain on the source Utility mounts the toolbar
+        // trim control with right-click automation menu and tinting.
+        visual.update(|window, cx| {
+            entity.update(cx, |view, cx| {
+                view.interaction.context_menu = None;
+                let entry = Entry::read(
+                    &view.state.as_ref().unwrap().project,
+                    view.project_generation,
+                    Owner::Track(receiver),
+                    utility_id,
+                    DeviceAutomationTarget::HostInputGain,
+                )
+                .expect("source effect HostInputGain entry");
+                view.automation_menu_action(Action::Show(Box::new(entry), true), window, cx);
+            })
+        });
+        visual.run_until_parked();
+        let trim_selector = Box::leak(
+            format!(
+                "device-{}-parameter-{}-value",
+                utility_id.value(),
+                hex_engine::DEVICE_INPUT_GAIN.id.value()
+            )
+            .into_boxed_str(),
+        );
+        let trim_center = visual
+            .debug_bounds(trim_selector)
+            .expect("source effect host input gain trim control")
+            .center();
+        visual.simulate_mouse_down(trim_center, MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            let menu = view
+                .interaction
+                .context_menu
+                .as_ref()
+                .expect("right-click automation menu on source host input gain trim");
+            let labels: Vec<_> = menu.items.iter().map(|item| item.label).collect();
+            assert!(labels.contains(&"show automation"), "{labels:?}");
+            assert!(labels.contains(&"arm automation recording"), "{labels:?}");
         });
     }
 }
