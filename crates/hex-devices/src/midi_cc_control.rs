@@ -12,9 +12,10 @@
 //! occurrence-owned `NoteOn`/`NoteOff` tracking and zero callback allocations.
 
 use hex_lattice::{
-    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::MidiProcessorOutput,
-    midi_processor::MutableMidiProcessorRuntime, midi_processor::NativeMidiProcessorDefinition,
-    midi_processor::NativeMidiProcessorError, midi_processor::PreparedNativeMidiProcessor,
+    NativeInstrumentClock, NativeInstrumentEvent, NativeParameterAutomation,
+    midi_processor::MidiProcessorOutput, midi_processor::MutableMidiProcessorRuntime,
+    midi_processor::NativeMidiProcessorDefinition, midi_processor::NativeMidiProcessorError,
+    midi_processor::PreparedNativeMidiProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
@@ -438,6 +439,22 @@ impl NativeDeviceMetadata for CcControlMidiProcessorDefinition {
     fn descriptors(&self) -> &'static [ParameterDescriptor] {
         &DESCRIPTORS
     }
+
+    fn parameter_semantics_for_state(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
+        let _ = CcControlSettings::decode(state)?;
+        let descriptor = DESCRIPTORS
+            .iter()
+            .find(|descriptor| descriptor.id == parameter)
+            .copied()
+            .ok_or(DeviceContractError::UnknownParameter)?;
+        Ok(Some(
+            crate::parameter_binding::descriptor_envelope_semantics(descriptor),
+        ))
+    }
     fn static_descriptors_for_state(
         &self,
         _: &hex_lattice_contract::NativeDeviceState,
@@ -589,6 +606,76 @@ impl PreparedCcControlMidiProcessor {
 
     pub const fn settings(self) -> CcControlSettings {
         self.settings
+    }
+
+    pub(super) fn settings_at(
+        self,
+        automation: Option<&dyn NativeParameterAutomation>,
+        offset: usize,
+    ) -> CcControlSettings {
+        let Some(values) = automation else {
+            return self.settings;
+        };
+        let mut settings = self.settings;
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::CHANNEL, offset)
+            && v.is_finite()
+        {
+            settings.channel = (v.round().clamp(1.0, 16.0) as u8) - 1;
+        }
+        if let Some(ParameterValue::Choice(choice)) = values.value_at(parameter::CONFLICT, offset)
+            && let Some(conflict) = CcConflictPolicy::from_choice(choice)
+        {
+            settings.conflict = conflict;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::SLEW, offset)
+            && v.is_finite()
+        {
+            settings.slew = v.round().clamp(0.0, f32::from(MAX_MIDI_VALUE)) as u8;
+        }
+        let lane_params = [
+            (
+                parameter::A_ENABLE,
+                parameter::A_CC,
+                parameter::A_VALUE,
+                parameter::A_MIN,
+                parameter::A_MAX,
+            ),
+            (
+                parameter::B_ENABLE,
+                parameter::B_CC,
+                parameter::B_VALUE,
+                parameter::B_MIN,
+                parameter::B_MAX,
+            ),
+        ];
+        for (i, (en, cc, val, min, max)) in lane_params.into_iter().enumerate() {
+            if let Some(ParameterValue::Choice(choice)) = values.value_at(en, offset)
+                && choice <= 1
+            {
+                settings.lanes[i].enabled = choice == 1;
+            }
+            if let Some(ParameterValue::Float(v)) = values.value_at(cc, offset)
+                && v.is_finite()
+            {
+                settings.lanes[i].cc = v.round().clamp(0.0, f32::from(MAX_MIDI_VALUE)) as u8;
+            }
+            if let Some(ParameterValue::Float(v)) = values.value_at(val, offset)
+                && v.is_finite()
+            {
+                settings.lanes[i].value = v.round().clamp(0.0, f32::from(MAX_MIDI_VALUE)) as u8;
+            }
+            if let Some(ParameterValue::Float(v)) = values.value_at(min, offset)
+                && v.is_finite()
+            {
+                settings.lanes[i].min = v.round().clamp(0.0, f32::from(MAX_MIDI_VALUE)) as u8;
+            }
+            if let Some(ParameterValue::Float(v)) = values.value_at(max, offset)
+                && v.is_finite()
+            {
+                settings.lanes[i].max = v.round().clamp(0.0, f32::from(MAX_MIDI_VALUE)) as u8;
+            }
+        }
+        settings
     }
 }
 

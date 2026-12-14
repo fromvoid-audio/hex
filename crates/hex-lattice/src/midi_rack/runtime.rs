@@ -3,13 +3,14 @@
 use super::{
     MIDI_RACK_BRANCH_COUNT, MIDI_RACK_MAX_ACTIVE_OCCURRENCES,
     MIDI_RACK_MAX_BRANCH_ACTIVE_OCCURRENCES, MIDI_RACK_MAX_INPUT_EVENTS,
-    MIDI_RACK_MAX_OUTPUT_EVENTS,
+    MIDI_RACK_MAX_OUTPUT_EVENTS, PARAM_MIDI_RACK_BRANCH_1_BYPASS, PARAM_MIDI_RACK_BRANCH_2_BYPASS,
 };
 use crate::{
     NativeInstrumentClock, NativeInstrumentEvent, midi_processor::GENERATED_OCCURRENCE_ID_BASE,
     midi_processor::MidiProcessorOutput, midi_processor::MutableMidiProcessorRuntime,
     midi_processor::NativeMidiProcessorError,
 };
+use hex_lattice_contract::ParameterValue;
 use std::{any::Any, num::NonZeroU64};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,10 +75,31 @@ impl MidiRackRuntime {
         removed
     }
 
+    #[inline]
+    fn branch_bypassed_at(
+        &self,
+        branch: usize,
+        offset: usize,
+        automation: Option<&dyn crate::NativeParameterAutomation>,
+    ) -> bool {
+        let param = if branch == 0 {
+            PARAM_MIDI_RACK_BRANCH_1_BYPASS
+        } else {
+            PARAM_MIDI_RACK_BRANCH_2_BYPASS
+        };
+        automation
+            .and_then(|values| values.value_at(param, offset))
+            .and_then(|value| match value {
+                ParameterValue::Bool(b) => Some(b),
+                _ => None,
+            })
+            .unwrap_or(self.branch_bypassed[branch])
+    }
+
     /// Build the filtered input batch for branch `b` into `dst`, updating
     /// `routed_in[..*routed_len]` in place.
     fn build_branch_input_in_place(
-        bypassed: bool,
+        bypassed_at: impl Fn(usize) -> bool,
         routed_in: &mut [u64; MIDI_RACK_MAX_ACTIVE_OCCURRENCES],
         routed_len: &mut usize,
         input_cap: usize,
@@ -86,6 +108,7 @@ impl MidiRackRuntime {
     ) -> Result<usize, NativeMidiProcessorError> {
         let mut len = 0_usize;
         for &event in input {
+            let bypassed = bypassed_at(event.frame_offset());
             match event {
                 NativeInstrumentEvent::NoteOn { occurrence_id, .. } => {
                     if !bypassed {
@@ -161,6 +184,17 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
         output_capacity: usize,
         clock: Option<&dyn NativeInstrumentClock>,
     ) -> Result<usize, NativeMidiProcessorError> {
+        self.preflight_block_with_automation(input, frame_count, output_capacity, clock, None)
+    }
+
+    fn preflight_block_with_automation(
+        &self,
+        input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output_capacity: usize,
+        clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn crate::NativeParameterAutomation>,
+    ) -> Result<usize, NativeMidiProcessorError> {
         if frame_count == 0 {
             return Err(NativeMidiProcessorError::InvalidInputEventBatch);
         }
@@ -176,8 +210,8 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
                 let Some(runtime) = self.branch_runtimes[b].as_deref() else {
                     continue;
                 };
-                let pending_empty_work =
-                    !self.branch_bypassed[b] && runtime.has_pending_empty_input_work();
+                let pending_empty_work = !self.branch_bypassed_at(b, 0, automation)
+                    && runtime.has_pending_empty_input_work();
                 if runtime.is_quiescent() && !pending_empty_work {
                     continue;
                 }
@@ -259,7 +293,7 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
                     .copy_from_slice(&self.branch_routed_inputs[b][..sim_routed_len]);
             }
             let b_len = Self::build_branch_input_in_place(
-                self.branch_bypassed[b],
+                |offset| self.branch_bypassed_at(b, offset, automation),
                 &mut sim_routed,
                 &mut sim_routed_len,
                 self.max_branch_active,
@@ -340,6 +374,17 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
         output: &mut MidiProcessorOutput<'_>,
         clock: Option<&dyn NativeInstrumentClock>,
     ) {
+        self.process_block_with_automation(input, frame_count, output, clock, None);
+    }
+
+    fn process_block_with_automation(
+        &mut self,
+        input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output: &mut MidiProcessorOutput<'_>,
+        clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn crate::NativeParameterAutomation>,
+    ) {
         let in_cap = self.max_active_occurrences;
         if !input.is_empty() {
             let _ = output.charge_work(input.len());
@@ -372,11 +417,26 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
         let mut merged_len = 0_usize;
 
         for b in 0..MIDI_RACK_BRANCH_COUNT {
+            let base_bypassed = self.branch_bypassed[b];
+            let branch_param = if b == 0 {
+                PARAM_MIDI_RACK_BRANCH_1_BYPASS
+            } else {
+                PARAM_MIDI_RACK_BRANCH_2_BYPASS
+            };
+            let bypassed_at = |offset: usize| -> bool {
+                automation
+                    .and_then(|values| values.value_at(branch_param, offset))
+                    .and_then(|value| match value {
+                        ParameterValue::Bool(val) => Some(val),
+                        _ => None,
+                    })
+                    .unwrap_or(base_bypassed)
+            };
             let b_len = if input.is_empty() {
                 0
             } else {
                 let Ok(len) = Self::build_branch_input_in_place(
-                    self.branch_bypassed[b],
+                    bypassed_at,
                     &mut self.branch_routed_inputs[b],
                     &mut self.branch_routed_len[b],
                     self.max_branch_active,
@@ -393,8 +453,7 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
 
             let remaining = out_cap.saturating_sub(merged_len);
             let b_out_len = if let Some(runtime) = self.branch_runtimes[b].as_deref_mut() {
-                let pending_empty_work =
-                    !self.branch_bypassed[b] && runtime.has_pending_empty_input_work();
+                let pending_empty_work = !bypassed_at(0) && runtime.has_pending_empty_input_work();
                 if b_len > 0 || !runtime.is_quiescent() || pending_empty_work {
                     let mut sink = MidiProcessorOutput::new(
                         &mut self.branch_out_scratch[..remaining],

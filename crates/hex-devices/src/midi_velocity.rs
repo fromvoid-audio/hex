@@ -16,9 +16,10 @@ mod runtime;
 use runtime::{EMPTY_VELOCITY_OCCURRENCE, VelocityMidiRuntime};
 
 use hex_lattice::{
-    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::MidiProcessorOutput,
-    midi_processor::MutableMidiProcessorRuntime, midi_processor::NativeMidiProcessorDefinition,
-    midi_processor::NativeMidiProcessorError, midi_processor::PreparedNativeMidiProcessor,
+    NativeInstrumentClock, NativeInstrumentEvent, NativeParameterAutomation,
+    midi_processor::MidiProcessorOutput, midi_processor::MutableMidiProcessorRuntime,
+    midi_processor::NativeMidiProcessorDefinition, midi_processor::NativeMidiProcessorError,
+    midi_processor::PreparedNativeMidiProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
@@ -290,6 +291,22 @@ impl NativeDeviceMetadata for VelocityMidiProcessorDefinition {
     fn descriptors(&self) -> &'static [ParameterDescriptor] {
         &DESCRIPTORS
     }
+
+    fn parameter_semantics_for_state(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
+        let _ = VelocitySettings::decode(state)?;
+        let descriptor = DESCRIPTORS
+            .iter()
+            .find(|descriptor| descriptor.id == parameter)
+            .copied()
+            .ok_or(DeviceContractError::UnknownParameter)?;
+        Ok(Some(
+            crate::parameter_binding::descriptor_envelope_semantics(descriptor),
+        ))
+    }
     fn static_descriptors_for_state(
         &self,
         _: &hex_lattice_contract::NativeDeviceState,
@@ -458,6 +475,60 @@ impl PreparedVelocityMidiProcessor {
 
     pub const fn settings(self) -> VelocitySettings {
         self.settings
+    }
+
+    pub(super) fn settings_at(
+        self,
+        automation: Option<&dyn NativeParameterAutomation>,
+        offset: usize,
+    ) -> VelocitySettings {
+        let Some(values) = automation else {
+            return self.settings;
+        };
+        let mut settings = self.settings;
+        if let Some(ParameterValue::Choice(choice)) = values.value_at(parameter::MODE, offset)
+            && let Some(mode) = VelocityMode::from_choice(choice)
+        {
+            settings.mode = mode;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::OUT_LOW, offset)
+            && v.is_finite()
+        {
+            settings.out_low = v
+                .round()
+                .clamp(f32::from(MIN_MIDI_VELOCITY), f32::from(MAX_MIDI_VELOCITY))
+                as u8;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::OUT_HIGH, offset)
+            && v.is_finite()
+        {
+            settings.out_high = v
+                .round()
+                .clamp(f32::from(MIN_MIDI_VELOCITY), f32::from(MAX_MIDI_VELOCITY))
+                as u8;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::LOWEST, offset)
+            && v.is_finite()
+        {
+            settings.lowest = v
+                .round()
+                .clamp(f32::from(MIN_MIDI_VELOCITY), f32::from(MAX_MIDI_VELOCITY))
+                as u8;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::RANGE, offset)
+            && v.is_finite()
+        {
+            settings.range = v
+                .round()
+                .clamp(0.0, f32::from(MAX_MIDI_VELOCITY - MIN_MIDI_VELOCITY))
+                as u8;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::DRIVE, offset)
+            && v.is_finite()
+        {
+            settings.drive_percent = (v * 100.0).round().clamp(-100.0, 100.0) as i8;
+        }
+        settings
     }
 }
 

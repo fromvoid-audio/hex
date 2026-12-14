@@ -107,12 +107,33 @@ pub(super) fn render_mutable_instrument_chunk<
         }
         processing.for_source(track.source_id(), track.instrument_id)
     });
+    let midi_proc_applied = if !output.is_empty()
+        && let Some(track) = context.revision.arrangement().tracks().get(index)
+        && let Some(track_id) = track.canonical_track_id()
+        && let Some(runtime) = context.runtimes.get_mut(index).and_then(Option::as_mut)
+        && let Some(midi_id) = runtime.midi_processor_identity()
+        && let Some(input) = processing
+            .as_ref()
+            .and_then(|processing| processing.for_track_device(track_id, midi_id))
+    {
+        runtime.set_midi_processor_transient(input.operation.value());
+        Some((track_id, midi_id))
+    } else {
+        None
+    };
     let applied = context.transient.is_some();
     render_mutable_instrument_inner(context, index, output)?;
-    if applied && let Some(mut processing) = processing {
-        processing
-            .source_applied(origin.0, origin.1, origin.2)
-            .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+    if let Some(mut processing) = processing {
+        if applied {
+            processing
+                .source_applied(origin.0, origin.1, origin.2)
+                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+        }
+        if let Some((track_id, midi_id)) = midi_proc_applied {
+            processing
+                .track_device_applied(track_id, midi_id, origin.0, origin.1, origin.2)
+                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+        }
     }
     Ok(())
 }

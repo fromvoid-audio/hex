@@ -18,7 +18,8 @@ pub(crate) use prepare::{
 };
 pub(crate) use prepare::{
     input_construction_growth_overlap, prepare_closed_effect_with_bypass, prepare_host_bypass_only,
-    prepare_with_registry_inputs_external_and_bypass, quote, quote_with_input,
+    prepare_midi_processor, prepare_with_registry_inputs_external_and_bypass, quote,
+    quote_with_input,
 };
 
 pub const DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED: &str = "device parameter automation playback is not prepared; use a compatible build or clear the envelope in a copy";
@@ -34,6 +35,7 @@ pub struct NativeParameterInputTarget {
     target: DeviceAutomationTarget,
     identity: ProcessorInstanceIdentity,
     device_type: DeviceTypeId,
+    device_class: NativeDeviceClass,
     // The canonical receiver is nonzero. Keep this optional callback key to one word.
     source_effect_receiver: Option<NonZeroU64>,
 }
@@ -54,13 +56,7 @@ impl NativeParameterInputTarget {
         self.source_effect_receiver
     }
     pub(crate) fn device_class(self) -> NativeDeviceClass {
-        if matches!(self.identity.owner(), ProcessorChainOwner::Source(_))
-            && self.source_effect_receiver.is_none()
-        {
-            NativeDeviceClass::Instrument
-        } else {
-            NativeDeviceClass::Effect
-        }
+        self.device_class
     }
     /// Validate canonical units against the actual current state/ownership. This
     /// performs no authored edit, parameter patch, normalization or DSP setup.
@@ -85,30 +81,46 @@ impl NativeParameterInputTarget {
             .device(self.device)
             .ok_or(Invalid("native parameter input device no longer exists"))?;
         if let NativeTransientValue::Parameter { id, value } = value {
-            let checked = if self.device_class() == NativeDeviceClass::Instrument {
-                let registry = hex_devices::native_instrument_registry()
-                    .map_err(|_| Invalid("native instrument registry is invalid"))?;
-                let definition = registry
-                    .definition(self.device_type)
-                    .ok_or(Invalid("native parameter input instrument is unsupported"))?;
-                hex_lattice_contract::validate_parameter_write(
-                    definition,
-                    device.state(),
-                    id,
-                    value,
-                )
-            } else {
-                let registry = hex_devices::native_registry()
-                    .map_err(|_| Invalid("native effect registry is invalid"))?;
-                let definition = registry
-                    .definition(self.device_type)
-                    .ok_or(Invalid("native parameter input device is unsupported"))?;
-                hex_lattice_contract::validate_parameter_write(
-                    definition,
-                    device.state(),
-                    id,
-                    value,
-                )
+            let checked = match self.device_class {
+                NativeDeviceClass::Instrument => {
+                    let registry = hex_devices::native_instrument_registry()
+                        .map_err(|_| Invalid("native instrument registry is invalid"))?;
+                    let definition = registry
+                        .definition(self.device_type)
+                        .ok_or(Invalid("native parameter input instrument is unsupported"))?;
+                    hex_lattice_contract::validate_parameter_write(
+                        definition,
+                        device.state(),
+                        id,
+                        value,
+                    )
+                }
+                NativeDeviceClass::MidiProcessor => {
+                    let registry = hex_devices::native_midi_processor_registry()
+                        .map_err(|_| Invalid("native midi processor registry is invalid"))?;
+                    let definition = registry.definition(self.device_type).ok_or(Invalid(
+                        "native parameter input midi processor is unsupported",
+                    ))?;
+                    hex_lattice_contract::validate_parameter_write(
+                        definition,
+                        device.state(),
+                        id,
+                        value,
+                    )
+                }
+                NativeDeviceClass::Effect => {
+                    let registry = hex_devices::native_registry()
+                        .map_err(|_| Invalid("native effect registry is invalid"))?;
+                    let definition = registry
+                        .definition(self.device_type)
+                        .ok_or(Invalid("native parameter input device is unsupported"))?;
+                    hex_lattice_contract::validate_parameter_write(
+                        definition,
+                        device.state(),
+                        id,
+                        value,
+                    )
+                }
             };
             checked.map_err(|_| {
                 Invalid("native parameter input value is invalid for the current state")
@@ -175,7 +187,38 @@ pub fn native_parameter_input_target(
             )
             .map_err(|_| Invalid("native source input identity is invalid"))?,
             device_type: state.type_id(),
+            device_class: if source_effect_receiver.is_some() {
+                NativeDeviceClass::Effect
+            } else {
+                NativeDeviceClass::Instrument
+            },
             source_effect_receiver,
+        });
+    }
+    if let Some((track, midi_device)) = project.tracks().iter().find_map(|track| {
+        track
+            .midi_processor()
+            .filter(|candidate| candidate.id() == device)
+            .map(|candidate| (track, candidate))
+    }) {
+        if (midi_device.bypassed() && target != DeviceAutomationTarget::HostBypass)
+            || !midi_processor_target_supported(midi_device.state(), target)
+        {
+            return Err(Invalid(
+                "native midi processor parameter input is unsupported",
+            ));
+        }
+        return Ok(NativeParameterInputTarget {
+            device,
+            target,
+            identity: ProcessorInstanceIdentity::new(
+                ProcessorChainOwner::Track(track.id().value()),
+                device.value(),
+            )
+            .map_err(|_| Invalid("native midi processor input identity is invalid"))?,
+            device_type: midi_device.state().type_id(),
+            device_class: NativeDeviceClass::MidiProcessor,
+            source_effect_receiver: None,
         });
     }
     let mut matching =
@@ -203,6 +246,7 @@ pub fn native_parameter_input_target(
         identity: ProcessorInstanceIdentity::new(owner, device.value())
             .map_err(|_| Invalid("native parameter input identity is invalid"))?,
         device_type: current.state().type_id(),
+        device_class: NativeDeviceClass::Effect,
         source_effect_receiver: None,
     })
 }
@@ -346,9 +390,11 @@ pub fn armed_track_native_parameter_targets(
         hex_devices::native_registry().map_err(|_| Invalid("native effect registry is invalid"))?;
     let instrument_registry = hex_devices::native_instrument_registry()
         .map_err(|_| Invalid("native instrument registry is invalid"))?;
+    let midi_processor_registry = hex_devices::native_midi_processor_registry()
+        .map_err(|_| Invalid("native midi processor registry is invalid"))?;
     let mut targets = Vec::new();
     let mut push_device_params = |device: &hex_project::Device,
-                                  is_instrument: bool|
+                                  class: NativeDeviceClass|
      -> Result<(), Invalid> {
         if targets.len() >= MAX_EXTERNAL_PARAMETER_TARGETS {
             return Ok(());
@@ -359,18 +405,28 @@ pub fn armed_track_native_parameter_targets(
         ) {
             return Ok(());
         }
-        let descriptors = if is_instrument {
-            let Some(def) = instrument_registry.definition(device.state().type_id()) else {
-                return Ok(());
-            };
-            hex_lattice_contract::validated_state_descriptors(def, device.state())
-                .map_err(|_| Invalid("instrument descriptor metadata is invalid"))?
-        } else {
-            let Some(def) = effect_registry.definition(device.state().type_id()) else {
-                return Ok(());
-            };
-            hex_lattice_contract::validated_state_descriptors(def, device.state())
-                .map_err(|_| Invalid("device descriptor metadata is invalid"))?
+        let descriptors = match class {
+            NativeDeviceClass::Instrument => {
+                let Some(def) = instrument_registry.definition(device.state().type_id()) else {
+                    return Ok(());
+                };
+                hex_lattice_contract::validated_state_descriptors(def, device.state())
+                    .map_err(|_| Invalid("instrument descriptor metadata is invalid"))?
+            }
+            NativeDeviceClass::MidiProcessor => {
+                let Some(def) = midi_processor_registry.definition(device.state().type_id()) else {
+                    return Ok(());
+                };
+                hex_lattice_contract::validated_state_descriptors(def, device.state())
+                    .map_err(|_| Invalid("midi processor descriptor metadata is invalid"))?
+            }
+            NativeDeviceClass::Effect => {
+                let Some(def) = effect_registry.definition(device.state().type_id()) else {
+                    return Ok(());
+                };
+                hex_lattice_contract::validated_state_descriptors(def, device.state())
+                    .map_err(|_| Invalid("device descriptor metadata is invalid"))?
+            }
         };
         for descriptor in descriptors {
             if targets.len() >= MAX_EXTERNAL_PARAMETER_TARGETS {
@@ -383,7 +439,7 @@ pub fn armed_track_native_parameter_targets(
                 targets.push(resolved);
             }
         }
-        if !is_instrument {
+        if class == NativeDeviceClass::Effect {
             for kind in [
                 DeviceAutomationTarget::HostInputGain,
                 DeviceAutomationTarget::HostOutputGain,
@@ -415,17 +471,20 @@ pub fn armed_track_native_parameter_targets(
         if !tracks.contains(&track_id) && !track.automation_mode().is_writing() {
             continue;
         }
+        if let Some(midi_device) = track.midi_processor() {
+            push_device_params(midi_device, NativeDeviceClass::MidiProcessor)?;
+        }
         if let Some(source_id) = track.source_id()
             && let Some(source) = project.native_source(source_id)
             && source.receiver() == Some(track_id)
         {
-            push_device_params(source.instrument(), true)?;
+            push_device_params(source.instrument(), NativeDeviceClass::Instrument)?;
             for effect in source.post_instrument_effects() {
-                push_device_params(effect, false)?;
+                push_device_params(effect, NativeDeviceClass::Effect)?;
             }
         }
         for device in track.devices() {
-            push_device_params(device, false)?;
+            push_device_params(device, NativeDeviceClass::Effect)?;
         }
     }
     for bus in project.return_tracks() {
@@ -433,12 +492,12 @@ pub fn armed_track_native_parameter_targets(
             continue;
         }
         for device in bus.devices() {
-            push_device_params(device, false)?;
+            push_device_params(device, NativeDeviceClass::Effect)?;
         }
     }
     if project.main_automation_mode().is_writing() {
         for device in project.main_devices() {
-            push_device_params(device, false)?;
+            push_device_params(device, NativeDeviceClass::Effect)?;
         }
     }
     Ok(targets)
@@ -497,8 +556,8 @@ pub fn native_device_automation_target_supported(
     if class == NativeDeviceClass::Instrument {
         return instrument_target_supported(state, target);
     }
-    if class != NativeDeviceClass::Effect {
-        return false;
+    if class == NativeDeviceClass::MidiProcessor {
+        return midi_processor_target_supported(state, target);
     }
     let Ok(registry) = hex_devices::native_registry() else {
         return false;
@@ -549,6 +608,14 @@ pub fn project_device_automation_target_supported(
                 source.receiver().is_some()
                     && source_effect_target_supported(source, location.device, target, &registry)
             })
+        }
+        hex_project::DeviceOwner::Track(track_id)
+            if project
+                .track(track_id)
+                .and_then(|track| track.midi_processor())
+                .is_some_and(|midi_device| midi_device.id() == device) =>
+        {
+            midi_processor_target_supported(location.device.state(), target)
         }
         _ => target_supported(&registry, location.device.state(), target),
     }
@@ -687,6 +754,31 @@ fn instrument_target_supported(state: &NativeDeviceState, target: DeviceAutomati
         })
     })
 }
+fn midi_processor_target_supported(
+    state: &NativeDeviceState,
+    target: DeviceAutomationTarget,
+) -> bool {
+    if target == DeviceAutomationTarget::HostBypass {
+        return true;
+    }
+    let DeviceAutomationTarget::Parameter(id) = target else {
+        return false;
+    };
+    let Ok(registry) = hex_devices::native_midi_processor_registry() else {
+        return false;
+    };
+    let Some(definition) = registry.definition(state.type_id()) else {
+        return false;
+    };
+    hex_lattice_contract::validated_parameter_semantics(definition, state, id).is_ok_and(|value| {
+        value.is_some_and(|semantics| {
+            semantics.access == hex_lattice_contract::ParameterAccess::ReadWrite
+                && semantics.automation
+                    == hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope
+        })
+    })
+}
+
 pub(crate) fn validate_project(project: &hex_project::Project) -> Result<(), Invalid> {
     let registry =
         hex_devices::native_registry().map_err(|_| Invalid("native effect registry is invalid"))?;
@@ -721,7 +813,7 @@ pub(crate) fn validate_project_with_registry(
             device
                 .automation()
                 .iter()
-                .any(|lane| lane.target != DeviceAutomationTarget::HostBypass)
+                .any(|lane| !midi_processor_target_supported(device.state(), lane.target))
         })
     }) {
         return Err(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED));

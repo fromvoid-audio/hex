@@ -45,7 +45,18 @@ impl MutableMidiProcessorRuntime for VelocityMidiRuntime {
         input: &[NativeInstrumentEvent],
         frame_count: usize,
         output_capacity: usize,
+        clock: Option<&dyn NativeInstrumentClock>,
+    ) -> Result<usize, NativeMidiProcessorError> {
+        self.preflight_block_with_automation(input, frame_count, output_capacity, clock, None)
+    }
+
+    fn preflight_block_with_automation(
+        &self,
+        input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output_capacity: usize,
         _clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn NativeParameterAutomation>,
     ) -> Result<usize, NativeMidiProcessorError> {
         if frame_count == 0 {
             return Err(NativeMidiProcessorError::InvalidInputEventBatch);
@@ -71,6 +82,7 @@ impl MutableMidiProcessorRuntime for VelocityMidiRuntime {
                 .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
             match event {
                 NativeInstrumentEvent::NoteOn {
+                    frame_offset,
                     occurrence_id,
                     velocity,
                     ..
@@ -81,7 +93,11 @@ impl MutableMidiProcessorRuntime for VelocityMidiRuntime {
                     if sim_len >= active_cap {
                         return Err(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded);
                     }
-                    let emitted = self.config.settings.map_velocity(velocity).is_some();
+                    let emitted = self
+                        .config
+                        .settings_at(automation, frame_offset)
+                        .map_velocity(velocity)
+                        .is_some();
                     simulated[sim_len] = TrackedVelocityOccurrence {
                         occurrence_id,
                         emitted,
@@ -148,9 +164,20 @@ impl MutableMidiProcessorRuntime for VelocityMidiRuntime {
     fn process_block(
         &mut self,
         input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output: &mut MidiProcessorOutput<'_>,
+        clock: Option<&dyn NativeInstrumentClock>,
+    ) {
+        self.process_block_with_automation(input, frame_count, output, clock, None);
+    }
+
+    fn process_block_with_automation(
+        &mut self,
+        input: &[NativeInstrumentEvent],
         _frame_count: usize,
         output: &mut MidiProcessorOutput<'_>,
         _clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn NativeParameterAutomation>,
     ) {
         if input.is_empty() {
             return;
@@ -165,7 +192,10 @@ impl MutableMidiProcessorRuntime for VelocityMidiRuntime {
                     pitch,
                     velocity,
                 } => {
-                    let mapped = self.config.settings.map_velocity(velocity);
+                    let mapped = self
+                        .config
+                        .settings_at(automation, frame_offset)
+                        .map_velocity(velocity);
                     if self.active_len < active_cap {
                         self.active[self.active_len] = TrackedVelocityOccurrence {
                             occurrence_id,

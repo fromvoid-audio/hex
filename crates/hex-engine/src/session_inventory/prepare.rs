@@ -258,7 +258,12 @@ impl PreparedSessionInventory {
                     if track.processing_bypassed() || !track.automation_mode().reads_automation() {
                         None
                     } else {
-                        crate::device_automation::prepare_host_bypass_only(midi_device)?
+                        crate::device_automation::prepare_midi_processor(
+                            midi_device,
+                            &midi_processor_registry,
+                            native_input,
+                            external_inputs,
+                        )?
                     };
                 Some(PreparedTrackMidiProcessor {
                     identity,

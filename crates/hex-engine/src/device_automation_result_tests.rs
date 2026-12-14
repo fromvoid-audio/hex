@@ -784,3 +784,243 @@ fn scalar_effects_and_filter_all_parameters_are_supported_and_prepare() {
     renderer.render(&mut output).unwrap();
     assert!(output.iter().flatten().all(|sample| sample.is_finite()));
 }
+
+#[test]
+fn all_nine_midi_processors_admit_parameter_automation_loop_wraps_and_live_overrides() {
+    use hex_lattice_contract::{DeviceAutomationTarget, ParameterId, ParameterValue};
+
+    let sample_rate = 48_000;
+    let registry = hex_devices::native_midi_processor_registry().unwrap();
+    let all_types = [
+        hex_devices::midi_pitch::PITCH_TYPE_ID,
+        hex_devices::midi_chord::CHORD_TYPE_ID,
+        hex_devices::midi_velocity::VELOCITY_TYPE_ID,
+        hex_devices::midi_scale::SCALE_TYPE_ID,
+        hex_devices::midi_random::RANDOM_TYPE_ID,
+        hex_devices::midi_cc_control::CC_CONTROL_TYPE_ID,
+        hex_devices::midi_note_length::NOTE_LENGTH_TYPE_ID,
+        hex_devices::midi_arpeggiator::ARPEGGIATOR_TYPE_ID,
+        hex_lattice::midi_rack::MIDI_RACK_TYPE_ID,
+    ];
+
+    for type_id in all_types {
+        let def = registry.definition(type_id).unwrap();
+        let state = def.default_state().unwrap();
+        let descriptors = hex_lattice_contract::validated_state_descriptors(def, &state).unwrap();
+        assert!(!descriptors.is_empty());
+        for desc in descriptors {
+            assert!(
+                crate::native_device_automation_target_supported(
+                    crate::NativeDeviceClass::MidiProcessor,
+                    &state,
+                    DeviceAutomationTarget::Parameter(desc.id),
+                ),
+                "expected {:?} param {} to be automatable",
+                type_id,
+                desc.id.value()
+            );
+        }
+        assert!(crate::native_device_automation_target_supported(
+            crate::NativeDeviceClass::MidiProcessor,
+            &state,
+            DeviceAutomationTarget::HostBypass,
+        ));
+        assert!(!crate::native_device_automation_target_supported(
+            crate::NativeDeviceClass::MidiProcessor,
+            &state,
+            DeviceAutomationTarget::HostInputGain,
+        ));
+        assert!(!crate::native_device_automation_target_supported(
+            crate::NativeDeviceClass::MidiProcessor,
+            &state,
+            DeviceAutomationTarget::Parameter(ParameterId::from_static(9_999)),
+        ));
+    }
+
+    // End-to-end SessionPlayback verification across block boundaries, loop wraps,
+    // and live Touch/Latch/Write parameter overrides on a Pitch MIDI processor.
+    let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 32).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "synth".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("midi track");
+    };
+    let sub_state = hex_devices::subtractive::SUBTRACTIVE_DEFINITION
+        .default_state()
+        .unwrap();
+    let Created::Device(_inst) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: sub_state,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("instrument");
+    };
+    let pitch_state = hex_devices::midi_pitch::PITCH_DEFINITION
+        .default_state()
+        .unwrap();
+    let Created::Device(pitch_id) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: pitch_state,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("midi processor");
+    };
+
+    // Place two quarter notes at beats 0.0 and 1.0 inside a 2-beat loop (48,000 frames at 120 BPM).
+    let tempo = editor.project().tempo_map().clone();
+    let beat = |frame: u64| tempo.frame_to_beat(frame).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(2).unwrap(),
+                notes: vec![
+                    hex_project::MidiNoteInsert {
+                        active: true,
+                        start: beat(0),
+                        duration: beat(20_000),
+                        pitch: 60,
+                        channel: 0,
+                        velocity: 110,
+                    },
+                    hex_project::MidiNoteInsert {
+                        active: true,
+                        start: beat(24_000),
+                        duration: beat(20_000),
+                        pitch: 60,
+                        channel: 0,
+                        velocity: 110,
+                    },
+                ],
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 48_000,
+            enabled: true,
+        }))
+        .unwrap();
+
+    // Automate Pitch: 0 st at beat 0 (norm 0.5), +24 st at beat 1 (norm 0.75).
+    let pitch_target = DeviceAutomationTarget::Parameter(hex_devices::midi_pitch::parameter::PITCH);
+    assert!(crate::project_device_automation_target_supported(
+        editor.project(),
+        pitch_id,
+        pitch_target,
+    ));
+    editor
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device: pitch_id,
+                parameter: hex_devices::midi_pitch::parameter::PITCH,
+                points: vec![
+                    AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.5).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                    AutomationPoint {
+                        beat: BeatTime::from_quarters(1).unwrap(),
+                        value: AutomationValue::new(0.75).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+        ))
+        .unwrap();
+    crate::device_automation::validate_project(editor.project()).unwrap();
+
+    // Also enable Touch mode so live overrides are prepared via armed_track_native_parameter_targets.
+    editor
+        .execute(Command::from(
+            hex_project::AutomationCommand::SetAutomationMode {
+                owner: hex_project::AutomationModeOwner::Track(track),
+                mode: hex_project::AutomationMode::Touch,
+            },
+        ))
+        .unwrap();
+    let armed_targets =
+        crate::device_automation::armed_track_native_parameter_targets(editor.project(), &[])
+            .unwrap();
+    let input_target =
+        crate::native_parameter_input_target(editor.project(), pitch_id, pitch_target).unwrap();
+    assert!(armed_targets.contains(&input_target));
+
+    let media = std::collections::BTreeMap::new();
+    let sine = std::sync::Arc::new(crate::SineTable::new());
+    let transforms = crate::audio_transform::AudioTransformPreparation::default();
+    let revision = std::sync::Arc::new(
+        crate::PreparedRevision::prepare_with_armed_automation_tracks(
+            editor.project(),
+            &media,
+            sine,
+            None,
+            &transforms,
+            &[],
+        )
+        .unwrap(),
+    );
+    assert!(revision.supports_native_parameter_input(input_target));
+
+    let mut playback = crate::SessionPlayback::new(revision).unwrap();
+    assert!(playback.supports_native_parameter_input(input_target));
+    playback.apply(crate::SessionPlaybackCommand::Play).unwrap();
+
+    // At 120 BPM & 48 kHz, 1 beat = 24,000 frames; render 3 beats (across the 2-beat loop wrap)
+    // in small 256-frame blocks to verify block boundaries and loop wrap.
+    let beat_frames = 24_000_usize;
+    let mut rendered = vec![[0.0_f32; 2]; beat_frames * 3];
+    for chunk in rendered.chunks_mut(256) {
+        playback.render(chunk).unwrap();
+    }
+    let zero_crossings = |slice: &[[f32; 2]]| -> usize {
+        slice
+            .windows(2)
+            .filter(|w| w[0][0] <= 0.0 && w[1][0] > 0.0)
+            .count()
+    };
+    let zc_beat0 = zero_crossings(&rendered[2000..10_000]);
+    let zc_beat1 = zero_crossings(&rendered[beat_frames + 2000..beat_frames + 10_000]);
+    let zc_beat2_wrapped =
+        zero_crossings(&rendered[beat_frames * 2 + 2000..beat_frames * 2 + 10_000]);
+    assert!(zc_beat0 > 20, "beat 0 should render audible pitched tone");
+    assert!(
+        zc_beat1 > zc_beat0 * 2 && zc_beat1 >= 150,
+        "beat 1 (+24 st) should have much higher frequency than beat 0 ({zc_beat1} vs {zc_beat0})"
+    );
+    assert!(
+        (zc_beat2_wrapped as isize - zc_beat0 as isize).abs() <= 4,
+        "loop wrap back to beat 0 should restore 0 st pitch ({zc_beat2_wrapped} vs {zc_beat0})"
+    );
+
+    // Verify live Touch/Latch/Write override on Pitch MIDI processor takes effect without errors.
+    playback
+        .set_native_parameter_override(
+            input_target,
+            hex_lattice::NativeTransientOperation::Set(
+                hex_lattice::NativeTransientValue::Parameter {
+                    id: hex_devices::midi_pitch::parameter::PITCH,
+                    value: ParameterValue::Float(12.0),
+                },
+            ),
+            crate::LiveOverrideRelease::HoldLatch,
+        )
+        .unwrap();
+    let mut override_block = vec![[0.0_f32; 2]; 256];
+    playback.render(&mut override_block).unwrap();
+    assert!(override_block.iter().flatten().all(|s| s.is_finite()));
+}

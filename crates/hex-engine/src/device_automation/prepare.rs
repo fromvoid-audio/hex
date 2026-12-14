@@ -352,6 +352,209 @@ fn provider_description(
             .ok_or(Invalid("native parameter input semantics are undeclared"))?;
     Ok((descriptor, semantics))
 }
+/// Compile a native MIDI processor's reading `HostBypass` and provider parameter
+/// automation lanes (plus any recorded touch spans, live armed target, and
+/// external recording targets). Returns `Ok(None)` when the processor has no
+/// active automation lanes or live recording targets.
+pub(crate) fn prepare_midi_processor(
+    device: &hex_project::Device,
+    registry: &hex_lattice::midi_processor::NativeMidiProcessorRegistry<'_>,
+    input: Option<NativeParameterInputTarget>,
+    external: &[NativeParameterInputTarget],
+) -> Result<Option<hex_lattice::PreparedParameterAutomation>, Invalid> {
+    if external.len() > MAX_EXTERNAL_PARAMETER_TARGETS {
+        return Err(Invalid("recorded parameter target limit exceeded"));
+    }
+    let has_reading = device.reading_automation().next().is_some();
+    let matching_input = input.filter(|candidate| candidate.device == device.id());
+    let has_external = external
+        .iter()
+        .any(|candidate| candidate.device == device.id());
+    if !has_reading && matching_input.is_none() && !has_external {
+        return Ok(None);
+    }
+    let definition = registry
+        .definition(device.state().type_id())
+        .ok_or(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED))?;
+    let descriptors = hex_lattice_contract::validated_state_descriptors(definition, device.state())
+        .map_err(|_| Invalid("midi processor automation parameter metadata is invalid"))?;
+    let lookup_provider = |parameter: ParameterId| -> Result<
+        (
+            hex_lattice_contract::ParameterDescriptor,
+            hex_lattice_contract::ParameterSemantics,
+        ),
+        Invalid,
+    > {
+        let descriptor = descriptors
+            .iter()
+            .copied()
+            .find(|descriptor| descriptor.id == parameter)
+            .ok_or(Invalid(
+                "midi processor automation parameter no longer exists",
+            ))?;
+        let semantics = hex_lattice_contract::validated_parameter_semantics(
+            definition,
+            device.state(),
+            parameter,
+        )
+        .map_err(|_| Invalid("midi processor automation parameter semantics are invalid"))?
+        .filter(|semantics| {
+            semantics.access == hex_lattice_contract::ParameterAccess::ReadWrite
+                && semantics.automation
+                    == hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope
+        })
+        .ok_or(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED))?;
+        Ok((descriptor, semantics))
+    };
+
+    let count = device
+        .reading_automation()
+        .try_fold(0usize, |sum, lane| sum.checked_add(lane.point_count()))
+        .ok_or(Invalid("midi processor automation point count overflow"))?;
+    let mut lanes = Vec::new();
+    lanes
+        .try_reserve_exact(
+            device
+                .reading_automation()
+                .filter(|lane| lane.target.provider_parameter().is_some())
+                .count(),
+        )
+        .map_err(|_| Invalid("could not reserve midi processor automation lanes"))?;
+    let mut host = Vec::new();
+    host.try_reserve_exact(
+        device
+            .reading_automation()
+            .filter(|lane| lane.target == DeviceAutomationTarget::HostBypass)
+            .count(),
+    )
+    .map_err(|_| Invalid("could not reserve midi processor host lanes"))?;
+    let mut points = Vec::new();
+    points
+        .try_reserve_exact(count)
+        .map_err(|_| Invalid("could not reserve midi processor automation points"))?;
+    for lane in device.reading_automation() {
+        let start = points.len();
+        points.extend(
+            lane.points
+                .iter()
+                .map(|point| hex_lattice::ParameterAutomationPoint {
+                    beat_raw: point.beat.raw(),
+                    normalized: point.value.get(),
+                    step: point.outgoing == hex_project::AutomationInterpolation::Step,
+                    curve_tension_millis: point.outgoing.curve_tension_millis(),
+                }),
+        );
+        match lane.target {
+            DeviceAutomationTarget::Parameter(parameter) => {
+                let (descriptor, semantics) = lookup_provider(parameter)?;
+                lanes.push(hex_lattice::ParameterAutomationLane {
+                    descriptor,
+                    semantics,
+                    points: start..points.len(),
+                });
+            }
+            DeviceAutomationTarget::HostBypass => {
+                host.push(hex_lattice::HostAutomationLane {
+                    target: DeviceAutomationTarget::HostBypass,
+                    points: start..points.len(),
+                });
+            }
+            _ => return Err(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED)),
+        }
+    }
+    let mut touch = Vec::new();
+    let touch_count: usize = device
+        .reading_automation()
+        .map(|lane| lane.touch.len())
+        .sum();
+    touch
+        .try_reserve_exact(touch_count)
+        .map_err(|_| Invalid("could not reserve midi processor automation touch spans"))?;
+    for lane in device.reading_automation() {
+        for span in &lane.touch {
+            let start = points.len();
+            points.extend(
+                span.steps
+                    .iter()
+                    .map(|step| hex_lattice::ParameterAutomationPoint {
+                        beat_raw: step.beat.raw(),
+                        normalized: step.value.get(),
+                        step: true,
+                        curve_tension_millis: 0,
+                    }),
+            );
+            touch.push(hex_lattice::ParameterAutomationTouchSpan {
+                target: lane.target,
+                start_beat: span.start.raw(),
+                end_beat: span.end.raw(),
+                points: start..points.len(),
+            });
+        }
+    }
+    let mut program = hex_lattice::PreparedParameterAutomation::new_with_host_and_touch(
+        lanes, host, points, touch,
+    )
+    .map_err(|_| Invalid("midi processor automation program is invalid or exceeds its budget"))?;
+
+    if let Some(target) = matching_input {
+        if target.device_type != device.state().type_id() {
+            return Err(Invalid(
+                "midi processor parameter input target changed or is unsupported",
+            ));
+        }
+        match target.target {
+            DeviceAutomationTarget::Parameter(parameter) => {
+                let (descriptor, semantics) = lookup_provider(parameter)?;
+                program
+                    .arm_provider_input(descriptor, semantics)
+                    .map_err(|_| {
+                        Invalid("midi processor parameter input program exceeds its budget")
+                    })?;
+            }
+            DeviceAutomationTarget::HostBypass => {
+                program
+                    .arm_host_gain_input(DeviceAutomationTarget::HostBypass)
+                    .map_err(|_| Invalid("midi processor bypass input target is invalid"))?;
+            }
+            _ => return Err(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED)),
+        }
+    }
+    for (index, target) in external
+        .iter()
+        .enumerate()
+        .filter(|(_, candidate)| candidate.device == device.id())
+    {
+        if external[..index]
+            .iter()
+            .any(|previous| previous.device == target.device && previous.target == target.target)
+        {
+            return Err(Invalid("duplicate recorded automation target"));
+        }
+        if target.device_type != device.state().type_id() {
+            return Err(Invalid(
+                "recorded midi processor parameter target changed or is unsupported",
+            ));
+        }
+        match target.target {
+            DeviceAutomationTarget::Parameter(parameter) => {
+                let (descriptor, semantics) = lookup_provider(parameter)?;
+                program
+                    .prepare_external_provider(descriptor, semantics)
+                    .map_err(|_| {
+                        Invalid("recorded midi processor parameter program exceeds its budget")
+                    })?;
+            }
+            DeviceAutomationTarget::HostBypass => {
+                program
+                    .prepare_external_host(DeviceAutomationTarget::HostBypass)
+                    .map_err(|_| Invalid("recorded midi processor bypass target is invalid"))?;
+            }
+            _ => return Err(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED)),
+        }
+    }
+    Ok(Some(program))
+}
+
 /// Compile only a device's reading `HostBypass` automation lane (plus any
 /// recorded touch spans), independent of provider descriptor lookup. Used for
 /// MIDI processors and foreign instruments whose provider parameters travel

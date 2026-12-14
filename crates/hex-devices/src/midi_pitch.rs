@@ -13,9 +13,10 @@
 //! the updated settings.
 
 use hex_lattice::{
-    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::MidiProcessorOutput,
-    midi_processor::MutableMidiProcessorRuntime, midi_processor::NativeMidiProcessorDefinition,
-    midi_processor::NativeMidiProcessorError, midi_processor::PreparedNativeMidiProcessor,
+    NativeInstrumentClock, NativeInstrumentEvent, NativeParameterAutomation,
+    midi_processor::MidiProcessorOutput, midi_processor::MutableMidiProcessorRuntime,
+    midi_processor::NativeMidiProcessorDefinition, midi_processor::NativeMidiProcessorError,
+    midi_processor::PreparedNativeMidiProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
@@ -252,6 +253,22 @@ impl NativeDeviceMetadata for PitchMidiProcessorDefinition {
     fn descriptors(&self) -> &'static [ParameterDescriptor] {
         &DESCRIPTORS
     }
+
+    fn parameter_semantics_for_state(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
+        let _ = PitchSettings::decode(state)?;
+        let descriptor = DESCRIPTORS
+            .iter()
+            .find(|descriptor| descriptor.id == parameter)
+            .copied()
+            .ok_or(DeviceContractError::UnknownParameter)?;
+        Ok(Some(
+            crate::parameter_binding::descriptor_envelope_semantics(descriptor),
+        ))
+    }
     fn static_descriptors_for_state(
         &self,
         _: &hex_lattice_contract::NativeDeviceState,
@@ -401,6 +418,41 @@ impl PreparedPitchMidiProcessor {
     pub const fn settings(self) -> PitchSettings {
         self.settings
     }
+
+    fn settings_at(
+        self,
+        automation: Option<&dyn NativeParameterAutomation>,
+        offset: usize,
+    ) -> PitchSettings {
+        let Some(values) = automation else {
+            return self.settings;
+        };
+        let mut settings = self.settings;
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::PITCH, offset)
+            && v.is_finite()
+        {
+            settings.semitones = v
+                .round()
+                .clamp(f32::from(MIN_SEMITONES), f32::from(MAX_SEMITONES))
+                as i8;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::LOWEST, offset)
+            && v.is_finite()
+        {
+            settings.lowest = v.round().clamp(0.0, f32::from(MAX_MIDI_NOTE)) as u8;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::RANGE, offset)
+            && v.is_finite()
+        {
+            settings.range = v.round().clamp(0.0, f32::from(MAX_MIDI_NOTE)) as u8;
+        }
+        if let Some(ParameterValue::Choice(v)) = values.value_at(parameter::OVERFLOW, offset)
+            && let Some(overflow) = PitchOverflowPolicy::from_enum(v)
+        {
+            settings.overflow = overflow;
+        }
+        settings
+    }
 }
 
 impl PreparedNativeMidiProcessor for PreparedPitchMidiProcessor {
@@ -485,7 +537,18 @@ impl MutableMidiProcessorRuntime for PitchMidiRuntime {
         input: &[NativeInstrumentEvent],
         frame_count: usize,
         output_capacity: usize,
+        clock: Option<&dyn NativeInstrumentClock>,
+    ) -> Result<usize, NativeMidiProcessorError> {
+        self.preflight_block_with_automation(input, frame_count, output_capacity, clock, None)
+    }
+
+    fn preflight_block_with_automation(
+        &self,
+        input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output_capacity: usize,
         _clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn NativeParameterAutomation>,
     ) -> Result<usize, NativeMidiProcessorError> {
         if frame_count == 0 {
             return Err(NativeMidiProcessorError::InvalidInputEventBatch);
@@ -511,6 +574,7 @@ impl MutableMidiProcessorRuntime for PitchMidiRuntime {
                 .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
             match event {
                 NativeInstrumentEvent::NoteOn {
+                    frame_offset,
                     occurrence_id,
                     pitch,
                     ..
@@ -521,7 +585,8 @@ impl MutableMidiProcessorRuntime for PitchMidiRuntime {
                     if sim_len >= active_cap {
                         return Err(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded);
                     }
-                    let emitted = self.config.settings.map_pitch(pitch).is_some();
+                    let settings = self.config.settings_at(automation, frame_offset);
+                    let emitted = settings.map_pitch(pitch).is_some();
                     simulated[sim_len] = TrackedPitchOccurrence {
                         occurrence_id,
                         emitted,
@@ -588,9 +653,20 @@ impl MutableMidiProcessorRuntime for PitchMidiRuntime {
     fn process_block(
         &mut self,
         input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output: &mut MidiProcessorOutput<'_>,
+        clock: Option<&dyn NativeInstrumentClock>,
+    ) {
+        self.process_block_with_automation(input, frame_count, output, clock, None);
+    }
+
+    fn process_block_with_automation(
+        &mut self,
+        input: &[NativeInstrumentEvent],
         _frame_count: usize,
         output: &mut MidiProcessorOutput<'_>,
         _clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn NativeParameterAutomation>,
     ) {
         if input.is_empty() {
             return;
@@ -605,7 +681,10 @@ impl MutableMidiProcessorRuntime for PitchMidiRuntime {
                     pitch,
                     velocity,
                 } => {
-                    let mapped = self.config.settings.map_pitch(pitch);
+                    let mapped = self
+                        .config
+                        .settings_at(automation, frame_offset)
+                        .map_pitch(pitch);
                     if self.active_len < active_cap {
                         self.active[self.active_len] = TrackedPitchOccurrence {
                             occurrence_id,
@@ -1211,5 +1290,472 @@ mod tests {
             Err(NativeMidiProcessorError::InvalidInputEventBatch)
         );
         pair.rollback_block();
+    }
+
+    #[test]
+    fn midi_processors_declare_envelope_semantics_and_apply_automation_at_event_offsets() {
+        use hex_lattice::midi_processor::{
+            NativeMidiProcessorLimits, NativeMidiProcessorRuntimePair,
+        };
+        use hex_lattice_contract::{ParameterAccess, ParameterAutomation};
+
+        struct StepAutomation<'a> {
+            ids: &'a [ParameterId],
+            eval: &'a dyn Fn(ParameterId, usize) -> Option<ParameterValue>,
+        }
+        impl NativeParameterAutomation for StepAutomation<'_> {
+            fn parameter_ids(&self) -> &[ParameterId] {
+                self.ids
+            }
+            fn value_at(&self, parameter: ParameterId, offset: usize) -> Option<ParameterValue> {
+                (self.eval)(parameter, offset)
+            }
+        }
+
+        struct FixedClock {
+            sample_rate: u32,
+            start_frame: u64,
+        }
+        impl NativeInstrumentClock for FixedClock {
+            fn beat_at_offset(&self, offset: usize) -> Option<u64> {
+                // 120 BPM = 2 beats/sec -> 1 beat = sample_rate / 2 frames.
+                let frames = self.start_frame + offset as u64;
+                let beats_q32 =
+                    ((frames as u128) * 2 * (1_u128 << 32)) / (self.sample_rate as u128);
+                Some(beats_q32 as u64)
+            }
+            fn performance_frame_at_offset(&self, offset: usize) -> Option<u64> {
+                Some(self.start_frame + offset as u64)
+            }
+        }
+
+        let registry = crate::native_midi_processor_registry().unwrap();
+        let all_types = [
+            PITCH_TYPE_ID,
+            crate::midi_chord::CHORD_TYPE_ID,
+            crate::midi_velocity::VELOCITY_TYPE_ID,
+            crate::midi_scale::SCALE_TYPE_ID,
+            crate::midi_random::RANDOM_TYPE_ID,
+            crate::midi_cc_control::CC_CONTROL_TYPE_ID,
+            crate::midi_note_length::NOTE_LENGTH_TYPE_ID,
+            crate::midi_arpeggiator::ARPEGGIATOR_TYPE_ID,
+            hex_lattice::midi_rack::MIDI_RACK_TYPE_ID,
+        ];
+        for type_id in all_types {
+            let def = registry
+                .definition(type_id)
+                .expect("registered midi processor");
+            let state = def.default_state().unwrap();
+            let descriptors =
+                hex_lattice_contract::validated_state_descriptors(def, &state).unwrap();
+            assert!(!descriptors.is_empty());
+            for desc in descriptors {
+                let semantics =
+                    hex_lattice_contract::validated_parameter_semantics(def, &state, desc.id)
+                        .unwrap()
+                        .expect("every midi processor parameter must declare semantics");
+                assert_eq!(semantics.access, ParameterAccess::ReadWrite);
+                assert_eq!(
+                    semantics.automation,
+                    ParameterAutomation::DeviceArrangementEnvelope
+                );
+            }
+            assert_eq!(
+                def.parameter_semantics_for_state(&state, ParameterId::from_static(9_999)),
+                Err(DeviceContractError::UnknownParameter)
+            );
+        }
+
+        let limits = NativeMidiProcessorLimits {
+            max_pair_bytes: 256 * 1024,
+            max_input_events_per_block: 259,
+            max_output_events_per_block: 259,
+            max_active_occurrences: 64,
+            max_work_units_per_block: 2048,
+        };
+        let mut out = [NativeInstrumentEvent::NoteOff {
+            frame_offset: 0,
+            occurrence_id: 1,
+        }; 64];
+
+        // 1. Pitch: mid-block transposition step (+0 st before frame 16, +12 st at/after frame 16).
+        {
+            let prepared = PreparedPitchMidiProcessor::new(PitchSettings::default()).unwrap();
+            let mut pair = NativeMidiProcessorRuntimePair::new(&prepared, limits).unwrap();
+            let ids = [parameter::PITCH];
+            let eval = |id: ParameterId, offset: usize| {
+                (id == parameter::PITCH).then_some(ParameterValue::Float(if offset < 16 {
+                    0.0
+                } else {
+                    12.0
+                }))
+            };
+            let auto = StepAutomation {
+                ids: &ids,
+                eval: &eval,
+            };
+            let batch = [
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset: 4,
+                    occurrence_id: 1,
+                    pitch: 60,
+                    velocity: 100,
+                },
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset: 20,
+                    occurrence_id: 2,
+                    pitch: 60,
+                    velocity: 100,
+                },
+                NativeInstrumentEvent::NoteOff {
+                    frame_offset: 28,
+                    occurrence_id: 1,
+                },
+                NativeInstrumentEvent::NoteOff {
+                    frame_offset: 32,
+                    occurrence_id: 2,
+                },
+            ];
+            pair.begin_block();
+            let n = pair
+                .process_block_with_automation(&batch, 64, &mut out, None, Some(&auto))
+                .unwrap();
+            pair.commit_block();
+            assert_eq!(n, 4);
+            assert!(matches!(
+                out[0],
+                NativeInstrumentEvent::NoteOn { pitch: 60, .. }
+            ));
+            assert!(matches!(
+                out[1],
+                NativeInstrumentEvent::NoteOn { pitch: 72, .. }
+            ));
+        }
+
+        // 2. Chord: automated SHIFT_1 adds +7 st on second note.
+        {
+            let def = &crate::midi_chord::CHORD_DEFINITION;
+            let state = def.default_state().unwrap();
+            let prepared = def.prepare_midi_processor(&state, 48_000).unwrap();
+            let mut pair = NativeMidiProcessorRuntimePair::new(prepared.as_ref(), limits).unwrap();
+            let ids = [crate::midi_chord::parameter::SHIFT_1];
+            let eval = |id: ParameterId, offset: usize| {
+                (id == crate::midi_chord::parameter::SHIFT_1)
+                    .then_some(ParameterValue::Float(if offset < 16 { 0.0 } else { 7.0 }))
+            };
+            let auto = StepAutomation {
+                ids: &ids,
+                eval: &eval,
+            };
+            let batch = [
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset: 2,
+                    occurrence_id: 1,
+                    pitch: 60,
+                    velocity: 100,
+                },
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset: 24,
+                    occurrence_id: 2,
+                    pitch: 60,
+                    velocity: 100,
+                },
+            ];
+            pair.begin_block();
+            let n = pair
+                .process_block_with_automation(&batch, 64, &mut out, None, Some(&auto))
+                .unwrap();
+            pair.commit_block();
+            let pitches: Vec<u8> = out[..n]
+                .iter()
+                .filter_map(|e| match *e {
+                    NativeInstrumentEvent::NoteOn { pitch, .. } => Some(pitch),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(pitches, vec![60, 60, 67]);
+        }
+
+        // 3. Velocity: automated OUT_HIGH clamps output velocity dynamically.
+        {
+            let def = &crate::midi_velocity::VELOCITY_DEFINITION;
+            let state = def.default_state().unwrap();
+            let prepared = def.prepare_midi_processor(&state, 48_000).unwrap();
+            let mut pair = NativeMidiProcessorRuntimePair::new(prepared.as_ref(), limits).unwrap();
+            let ids = [
+                crate::midi_velocity::parameter::OUT_LOW,
+                crate::midi_velocity::parameter::OUT_HIGH,
+            ];
+            let eval = |id: ParameterId, offset: usize| match id {
+                crate::midi_velocity::parameter::OUT_LOW
+                | crate::midi_velocity::parameter::OUT_HIGH => {
+                    Some(ParameterValue::Float(if offset < 16 {
+                        40.0
+                    } else {
+                        110.0
+                    }))
+                }
+                _ => None,
+            };
+            let auto = StepAutomation {
+                ids: &ids,
+                eval: &eval,
+            };
+            let batch = [
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset: 4,
+                    occurrence_id: 1,
+                    pitch: 60,
+                    velocity: 80,
+                },
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset: 20,
+                    occurrence_id: 2,
+                    pitch: 60,
+                    velocity: 80,
+                },
+            ];
+            pair.begin_block();
+            let n = pair
+                .process_block_with_automation(&batch, 64, &mut out, None, Some(&auto))
+                .unwrap();
+            pair.commit_block();
+            assert_eq!(n, 2);
+            assert!(matches!(
+                out[0],
+                NativeInstrumentEvent::NoteOn { velocity: 40, .. }
+            ));
+            assert!(matches!(
+                out[1],
+                NativeInstrumentEvent::NoteOn { velocity: 110, .. }
+            ));
+        }
+
+        // 4. Scale: automated TRANSPOSE shifts mapped pitch mid-block.
+        {
+            let def = &crate::midi_scale::SCALE_DEFINITION;
+            let state = def.default_state().unwrap();
+            let prepared = def.prepare_midi_processor(&state, 48_000).unwrap();
+            let mut pair = NativeMidiProcessorRuntimePair::new(prepared.as_ref(), limits).unwrap();
+            let ids = [crate::midi_scale::parameter::TRANSPOSE];
+            let eval = |id: ParameterId, offset: usize| {
+                (id == crate::midi_scale::parameter::TRANSPOSE)
+                    .then_some(ParameterValue::Float(if offset < 16 { 0.0 } else { 5.0 }))
+            };
+            let auto = StepAutomation {
+                ids: &ids,
+                eval: &eval,
+            };
+            let batch = [
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset: 0,
+                    occurrence_id: 1,
+                    pitch: 60,
+                    velocity: 90,
+                },
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset: 20,
+                    occurrence_id: 2,
+                    pitch: 60,
+                    velocity: 90,
+                },
+            ];
+            pair.begin_block();
+            let n = pair
+                .process_block_with_automation(&batch, 64, &mut out, None, Some(&auto))
+                .unwrap();
+            pair.commit_block();
+            assert_eq!(n, 2);
+            assert!(matches!(
+                out[0],
+                NativeInstrumentEvent::NoteOn { pitch: 60, .. }
+            ));
+            assert!(matches!(
+                out[1],
+                NativeInstrumentEvent::NoteOn { pitch: 65, .. }
+            ));
+        }
+
+        // 5. Random: automated CHANCE toggles randomization from 0% to 100% mid-block.
+        {
+            let def = &crate::midi_random::RANDOM_DEFINITION;
+            let state = def.default_state().unwrap();
+            let prepared = def.prepare_midi_processor(&state, 48_000).unwrap();
+            let mut pair = NativeMidiProcessorRuntimePair::new(prepared.as_ref(), limits).unwrap();
+            let ids = [
+                crate::midi_random::parameter::CHANCE,
+                crate::midi_random::parameter::CHOICES,
+                crate::midi_random::parameter::SCALE,
+            ];
+            let eval = |id: ParameterId, offset: usize| match id {
+                crate::midi_random::parameter::CHANCE => {
+                    Some(ParameterValue::Float(if offset < 16 { 0.0 } else { 100.0 }))
+                }
+                crate::midi_random::parameter::CHOICES => Some(ParameterValue::Float(1.0)),
+                crate::midi_random::parameter::SCALE => Some(ParameterValue::Float(7.0)),
+                _ => None,
+            };
+            let auto = StepAutomation {
+                ids: &ids,
+                eval: &eval,
+            };
+            let batch = [
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset: 0,
+                    occurrence_id: 1,
+                    pitch: 60,
+                    velocity: 90,
+                },
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset: 20,
+                    occurrence_id: 2,
+                    pitch: 60,
+                    velocity: 90,
+                },
+            ];
+            pair.begin_block();
+            let n = pair
+                .process_block_with_automation(&batch, 64, &mut out, None, Some(&auto))
+                .unwrap();
+            pair.commit_block();
+            assert_eq!(n, 2);
+            assert!(matches!(
+                out[0],
+                NativeInstrumentEvent::NoteOn { pitch: 60, .. }
+            ));
+            assert!(matches!(
+                out[1],
+                NativeInstrumentEvent::NoteOn { pitch: 67, .. }
+            ));
+        }
+
+        // 6. CC Control: automated A_VALUE emits updated CC events even on empty input blocks.
+        {
+            let def = &crate::midi_cc_control::CC_CONTROL_DEFINITION;
+            let state = def.default_state().unwrap();
+            let prepared = def.prepare_midi_processor(&state, 48_000).unwrap();
+            let mut pair = NativeMidiProcessorRuntimePair::new(prepared.as_ref(), limits).unwrap();
+            let ids = [crate::midi_cc_control::parameter::A_VALUE];
+            for expected_val in [32_u8, 96_u8] {
+                let eval = |id: ParameterId, _offset: usize| {
+                    (id == crate::midi_cc_control::parameter::A_VALUE)
+                        .then_some(ParameterValue::Float(f32::from(expected_val)))
+                };
+                let auto = StepAutomation {
+                    ids: &ids,
+                    eval: &eval,
+                };
+                pair.begin_block();
+                let n = pair
+                    .process_block_with_automation(&[], 64, &mut out, None, Some(&auto))
+                    .unwrap();
+                pair.commit_block();
+                assert_eq!(n, 1);
+                assert!(matches!(
+                    out[0],
+                    NativeInstrumentEvent::ControlChange { cc: 74, value, .. } if value == expected_val
+                ));
+            }
+        }
+
+        // 7. Note Length: automated TIME_MS controls scheduled NoteOff frame offset in Time mode.
+        {
+            let def = &crate::midi_note_length::NOTE_LENGTH_DEFINITION;
+            let state = def
+                .patch_parameter(
+                    &def.default_state().unwrap(),
+                    crate::midi_note_length::parameter::MODE,
+                    ParameterValue::Choice(0), // Time mode
+                )
+                .unwrap();
+            let prepared = def.prepare_midi_processor(&state, 48_000).unwrap();
+            let mut pair = NativeMidiProcessorRuntimePair::new(prepared.as_ref(), limits).unwrap();
+            let ids = [crate::midi_note_length::parameter::TIME_MS];
+            // 1 ms at 48 kHz = 48 frames.
+            let eval = |id: ParameterId, _offset: usize| {
+                (id == crate::midi_note_length::parameter::TIME_MS)
+                    .then_some(ParameterValue::Float(1.0))
+            };
+            let auto = StepAutomation {
+                ids: &ids,
+                eval: &eval,
+            };
+            let clock = FixedClock {
+                sample_rate: 48_000,
+                start_frame: 0,
+            };
+            let batch = [NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 1,
+                pitch: 60,
+                velocity: 100,
+            }];
+            pair.begin_block();
+            let n = pair
+                .process_block_with_automation(&batch, 64, &mut out, Some(&clock), Some(&auto))
+                .unwrap();
+            pair.commit_block();
+            assert_eq!(n, 2);
+            assert!(matches!(
+                out[0],
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset: 0,
+                    ..
+                }
+            ));
+            assert!(matches!(
+                out[1],
+                NativeInstrumentEvent::NoteOff {
+                    frame_offset: 48,
+                    ..
+                }
+            ));
+        }
+
+        // 8. Arpeggiator: automated STYLE flips traversal order between Up and Down across steps.
+        {
+            let def = &crate::midi_arpeggiator::ARPEGGIATOR_DEFINITION;
+            let state = def.default_state().unwrap();
+            let prepared = def.prepare_midi_processor(&state, 48_000).unwrap();
+            let mut pair = NativeMidiProcessorRuntimePair::new(prepared.as_ref(), limits).unwrap();
+            let ids = [crate::midi_arpeggiator::parameter::STYLE];
+            let eval = |id: ParameterId, _offset: usize| {
+                (id == crate::midi_arpeggiator::parameter::STYLE)
+                    .then_some(ParameterValue::Choice(1)) // Down
+            };
+            let auto = StepAutomation {
+                ids: &ids,
+                eval: &eval,
+            };
+            let clock = FixedClock {
+                sample_rate: 48_000,
+                start_frame: 0,
+            };
+            let batch = [
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset: 0,
+                    occurrence_id: 1,
+                    pitch: 60,
+                    velocity: 100,
+                },
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset: 0,
+                    occurrence_id: 2,
+                    pitch: 67,
+                    velocity: 100,
+                },
+            ];
+            pair.begin_block();
+            let n = pair
+                .process_block_with_automation(&batch, 64, &mut out, Some(&clock), Some(&auto))
+                .unwrap();
+            pair.commit_block();
+            assert_eq!(n, 1);
+            // Style=Down starts on the highest held note (67) instead of default Up (60).
+            assert!(matches!(
+                out[0],
+                NativeInstrumentEvent::NoteOn { pitch: 67, .. }
+            ));
+        }
     }
 }

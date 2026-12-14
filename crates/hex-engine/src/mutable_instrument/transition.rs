@@ -273,6 +273,19 @@ impl MutableInstrumentTrackRuntime {
         self.midi_processor.is_some()
     }
 
+    pub(crate) fn midi_processor_identity(&self) -> Option<std::num::NonZeroU64> {
+        self.midi_processor.as_ref().map(|stage| stage.identity())
+    }
+
+    pub(crate) fn set_midi_processor_transient(
+        &mut self,
+        value: Option<hex_lattice::NativeTransientValue>,
+    ) {
+        if let Some(stage) = self.midi_processor.as_deref_mut() {
+            stage.set_pending_transient(value);
+        }
+    }
+
     pub(crate) fn midi_processor_matches(&self, previous: &Self) -> bool {
         match (&self.midi_processor, &previous.midi_processor) {
             (None, None) => true,

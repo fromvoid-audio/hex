@@ -348,6 +348,49 @@ impl MultiProcessing {
         })
     }
 
+    pub(crate) fn for_track_device(
+        &self,
+        track: hex_project::TrackId,
+        device: std::num::NonZeroU64,
+    ) -> Option<NativeTransientInput> {
+        self.active_slice().iter().flatten().copied().find(|input| {
+            input.identity.owner() == hex_lattice::ProcessorChainOwner::Track(track.value())
+                && input.identity.device_id() == device.get()
+        })
+    }
+
+    pub(crate) fn track_device_applied(
+        &mut self,
+        track: hex_project::TrackId,
+        device: std::num::NonZeroU64,
+        arrangement_frame: u64,
+        loop_pass: u64,
+        performance_frame: u64,
+    ) -> Result<(), Invalid> {
+        if performance_frame < self.performance_start {
+            return Err(Invalid(
+                "native midi processor input processing clock differs",
+            ));
+        }
+        let len = usize::from(self.len).min(MAX_CONCURRENT_NATIVE_OVERRIDES);
+        for idx in 0..len {
+            if let Some(input) = self.inputs[idx]
+                && input.identity.owner() == hex_lattice::ProcessorChainOwner::Track(track.value())
+                && input.identity.device_id() == device.get()
+            {
+                self.applied[idx].get_or_insert(NativeParameterApplication {
+                    identity: input.identity,
+                    operation: input.operation,
+                    arrangement_frame,
+                    loop_pass,
+                    performance_frame,
+                    remaining_latency_frames: self.final_arrival,
+                });
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn source_applied(
         &mut self,
         arrangement_frame: u64,
@@ -543,6 +586,43 @@ impl ProcessingRef<'_> {
         }
     }
 
+    pub(crate) fn for_track_device(
+        &self,
+        track: hex_project::TrackId,
+        device: std::num::NonZeroU64,
+    ) -> Option<NativeTransientInput> {
+        match self {
+            Self::Single(p) => p.for_track_device(track, device),
+            Self::Multi(p) => p.for_track_device(track, device),
+        }
+    }
+
+    pub(crate) fn track_device_applied(
+        &mut self,
+        track: hex_project::TrackId,
+        device: std::num::NonZeroU64,
+        arrangement_frame: u64,
+        loop_pass: u64,
+        performance_frame: u64,
+    ) -> Result<(), Invalid> {
+        match self {
+            Self::Single(p) => p.track_device_applied(
+                track,
+                device,
+                arrangement_frame,
+                loop_pass,
+                performance_frame,
+            ),
+            Self::Multi(p) => p.track_device_applied(
+                track,
+                device,
+                arrangement_frame,
+                loop_pass,
+                performance_frame,
+            ),
+        }
+    }
+
     pub(crate) fn source_applied(
         &mut self,
         arrangement_frame: u64,
@@ -650,6 +730,48 @@ impl Processing {
         (source.is_some_and(|source| source.value() == owner)
             && device.is_some_and(|device| device.value() == input.identity.device_id()))
         .then_some(input)
+    }
+
+    pub(crate) fn for_track_device(
+        &self,
+        track: hex_project::TrackId,
+        device: std::num::NonZeroU64,
+    ) -> Option<NativeTransientInput> {
+        let ProcessingPayload::Recording(input) = self.payload else {
+            return None;
+        };
+        (input.identity.owner() == hex_lattice::ProcessorChainOwner::Track(track.value())
+            && input.identity.device_id() == device.get())
+        .then_some(input)
+    }
+
+    pub(crate) fn track_device_applied(
+        &mut self,
+        track: hex_project::TrackId,
+        device: std::num::NonZeroU64,
+        arrangement_frame: u64,
+        loop_pass: u64,
+        performance_frame: u64,
+    ) -> Result<(), Invalid> {
+        if performance_frame < self.performance_start {
+            return Err(Invalid(
+                "native midi processor input processing clock differs",
+            ));
+        }
+        if let ProcessingPayload::Recording(input) = self.payload
+            && input.identity.owner() == hex_lattice::ProcessorChainOwner::Track(track.value())
+            && input.identity.device_id() == device.get()
+        {
+            self.applied.get_or_insert(NativeParameterApplication {
+                identity: input.identity,
+                operation: input.operation,
+                arrangement_frame,
+                loop_pass,
+                performance_frame,
+                remaining_latency_frames: self.final_arrival,
+            });
+        }
+        Ok(())
     }
 
     /// A successful source processor application precedes the full downstream

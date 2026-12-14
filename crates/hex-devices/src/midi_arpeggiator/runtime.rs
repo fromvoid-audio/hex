@@ -51,15 +51,14 @@ impl ArpeggiatorMidiRuntime {
     }
 
     /// Select the `(pitch, velocity)` for `self.step_index` from currently held
-    /// notes under `self.config.settings`, without heap allocation.
-    fn pick_step_note(&self) -> Option<(u8, u8)> {
+    /// notes under `settings`, without heap allocation.
+    fn pick_step_note(&self, settings: ArpeggiatorSettings) -> Option<(u8, u8)> {
         let base_len = self.held_len;
         if base_len == 0 {
             return None;
         }
         let mut base = [EMPTY_HELD_ARP_NOTE; ARPEGGIATOR_MAX_ACTIVE_OCCURRENCES];
         base[..base_len].copy_from_slice(&self.held[..base_len]);
-        let settings = self.config.settings;
         match settings.style {
             ArpeggiatorStyle::Up | ArpeggiatorStyle::UpDown => {
                 base[..base_len].sort_unstable_by_key(|n| (n.pitch, n.order_seq));
@@ -118,6 +117,7 @@ impl ArpeggiatorMidiRuntime {
         frame_count: usize,
         output_capacity: usize,
         clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn NativeParameterAutomation>,
         emit: Option<&mut MidiProcessorOutput<'_>>,
     ) -> Result<usize, NativeMidiProcessorError> {
         if frame_count == 0 {
@@ -293,7 +293,8 @@ impl ArpeggiatorMidiRuntime {
                         };
                         self.held_len += 1;
                         if was_empty {
-                            if self.config.settings.retrigger == ArpeggiatorRetrigger::Note {
+                            let settings = self.config.settings_at(automation, frame_offset);
+                            if settings.retrigger == ArpeggiatorRetrigger::Note {
                                 self.step_index = 0;
                             }
                             let Some(clock_ref) = clock else {
@@ -354,9 +355,10 @@ impl ArpeggiatorMidiRuntime {
                 work_units = work_units
                     .checked_add(2)
                     .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
-                if let Some((pitch, velocity)) = self.pick_step_note() {
+                let settings = self.config.settings_at(automation, step_off);
+                if let Some((pitch, velocity)) = self.pick_step_note(settings) {
                     let gate_due = step_beat
-                        .checked_add(self.config.settings.gate_beats_q32())
+                        .checked_add(settings.gate_beats_q32())
                         .ok_or(NativeMidiProcessorError::FutureEventHorizonExceeded)?;
                     let gen_id = self.next_generated_id;
                     self.next_generated_id = gen_id
@@ -391,7 +393,7 @@ impl ArpeggiatorMidiRuntime {
                 }
                 self.step_index = self.step_index.wrapping_add(1);
                 let next_beat = step_beat
-                    .checked_add(self.config.settings.step_beats_q32())
+                    .checked_add(settings.step_beats_q32())
                     .ok_or(NativeMidiProcessorError::FutureEventHorizonExceeded)?;
                 self.next_step_beat = Some(next_beat);
             }
@@ -430,6 +432,17 @@ impl MutableMidiProcessorRuntime for ArpeggiatorMidiRuntime {
         output_capacity: usize,
         clock: Option<&dyn NativeInstrumentClock>,
     ) -> Result<usize, NativeMidiProcessorError> {
+        self.preflight_block_with_automation(input, frame_count, output_capacity, clock, None)
+    }
+
+    fn preflight_block_with_automation(
+        &self,
+        input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output_capacity: usize,
+        clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn NativeParameterAutomation>,
+    ) -> Result<usize, NativeMidiProcessorError> {
         if frame_count == 0 {
             return Err(NativeMidiProcessorError::InvalidInputEventBatch);
         }
@@ -454,7 +467,7 @@ impl MutableMidiProcessorRuntime for ArpeggiatorMidiRuntime {
             }
         }
         let mut sim = self.clone();
-        sim.run_block_in_place(input, frame_count, output_capacity, clock, None)
+        sim.run_block_in_place(input, frame_count, output_capacity, clock, automation, None)
     }
 
     fn process_block(
@@ -464,8 +477,19 @@ impl MutableMidiProcessorRuntime for ArpeggiatorMidiRuntime {
         output: &mut MidiProcessorOutput<'_>,
         clock: Option<&dyn NativeInstrumentClock>,
     ) {
+        self.process_block_with_automation(input, frame_count, output, clock, None);
+    }
+
+    fn process_block_with_automation(
+        &mut self,
+        input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output: &mut MidiProcessorOutput<'_>,
+        clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn NativeParameterAutomation>,
+    ) {
         let cap = output.remaining_capacity();
-        let _ = self.run_block_in_place(input, frame_count, cap, clock, Some(output));
+        let _ = self.run_block_in_place(input, frame_count, cap, clock, automation, Some(output));
     }
 
     fn preflight_flush_active_note_offs(

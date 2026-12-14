@@ -12,8 +12,9 @@
 //! wrap, bypass, or queue saturation.
 
 use hex_lattice::{
-    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::BoundedFutureMidiQueue,
-    midi_processor::DueMidiEvent, midi_processor::FUTURE_MIDI_EVENT_QUEUE_CAPACITY,
+    NativeInstrumentClock, NativeInstrumentEvent, NativeParameterAutomation,
+    midi_processor::BoundedFutureMidiQueue, midi_processor::DueMidiEvent,
+    midi_processor::FUTURE_MIDI_EVENT_QUEUE_CAPACITY,
     midi_processor::FUTURE_MIDI_RESERVED_NOTE_OFF_SLOTS, midi_processor::FutureMidiTime,
     midi_processor::GENERATED_OCCURRENCE_ID_BASE, midi_processor::MidiProcessorOutput,
     midi_processor::MutableMidiProcessorRuntime, midi_processor::NativeMidiProcessorDefinition,
@@ -304,6 +305,22 @@ impl NativeDeviceMetadata for ArpeggiatorMidiProcessorDefinition {
     fn descriptors(&self) -> &'static [ParameterDescriptor] {
         &DESCRIPTORS
     }
+
+    fn parameter_semantics_for_state(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
+        let _ = ArpeggiatorSettings::decode(state)?;
+        let descriptor = DESCRIPTORS
+            .iter()
+            .find(|descriptor| descriptor.id == parameter)
+            .copied()
+            .ok_or(DeviceContractError::UnknownParameter)?;
+        Ok(Some(
+            crate::parameter_binding::descriptor_envelope_semantics(descriptor),
+        ))
+    }
     fn static_descriptors_for_state(
         &self,
         _: &hex_lattice_contract::NativeDeviceState,
@@ -478,6 +495,53 @@ impl PreparedArpeggiatorMidiProcessor {
 
     pub const fn settings(self) -> ArpeggiatorSettings {
         self.settings
+    }
+
+    pub(super) fn settings_at(
+        self,
+        automation: Option<&dyn NativeParameterAutomation>,
+        offset: usize,
+    ) -> ArpeggiatorSettings {
+        let Some(values) = automation else {
+            return self.settings;
+        };
+        let mut settings = self.settings;
+        if let Some(ParameterValue::Choice(choice)) = values.value_at(parameter::STYLE, offset)
+            && let Some(style) = ArpeggiatorStyle::from_choice(choice)
+        {
+            settings.style = style;
+        }
+        if let Some(ParameterValue::Choice(choice)) = values.value_at(parameter::RATE, offset)
+            && (choice as usize) < RATE_BEATS_Q32.len()
+        {
+            settings.rate = choice as u8;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::GATE, offset)
+            && v.is_finite()
+        {
+            settings.gate_percent = v
+                .round()
+                .clamp(f32::from(MIN_GATE_PERCENT), f32::from(MAX_GATE_PERCENT))
+                as u8;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::STEPS, offset)
+            && v.is_finite()
+        {
+            settings.steps = v.round().clamp(f32::from(MIN_STEPS), f32::from(MAX_STEPS)) as u8;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::DISTANCE, offset)
+            && v.is_finite()
+        {
+            settings.distance =
+                v.round()
+                    .clamp(f32::from(MIN_DISTANCE), f32::from(MAX_DISTANCE)) as i8;
+        }
+        if let Some(ParameterValue::Choice(choice)) = values.value_at(parameter::RETRIGGER, offset)
+            && let Some(retrigger) = ArpeggiatorRetrigger::from_choice(choice)
+        {
+            settings.retrigger = retrigger;
+        }
+        settings
     }
 }
 

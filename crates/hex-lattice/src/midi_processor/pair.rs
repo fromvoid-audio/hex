@@ -141,6 +141,20 @@ impl NativeMidiProcessorRuntimePair {
         output: &mut [NativeInstrumentEvent],
         clock: Option<&dyn NativeInstrumentClock>,
     ) -> Result<usize, NativeMidiProcessorError> {
+        self.process_block_with_automation(input, frame_count, output, clock, None)
+    }
+
+    /// Validate and transform one bounded event batch with optional borrowed
+    /// Arrangement parameter automation. Preflight completes before either
+    /// scratch history or `output` changes.
+    pub fn process_block_with_automation(
+        &mut self,
+        input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output: &mut [NativeInstrumentEvent],
+        clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn crate::NativeParameterAutomation>,
+    ) -> Result<usize, NativeMidiProcessorError> {
         if !self.block_started {
             return Err(NativeMidiProcessorError::BlockNotStarted);
         }
@@ -152,17 +166,26 @@ impl NativeMidiProcessorRuntimePair {
             NativeMidiProcessorError::InvalidInputEventBatch,
         )?;
         let effective_output_cap = output.len().min(self.max_output_events_per_block);
-        let predicted =
-            self.scratch
-                .preflight_block(input, frame_count, effective_output_cap, clock)?;
+        let predicted = self.scratch.preflight_block_with_automation(
+            input,
+            frame_count,
+            effective_output_cap,
+            clock,
+            automation,
+        )?;
         if predicted > effective_output_cap {
             return Err(NativeMidiProcessorError::OutputEventCapacityExceeded);
         }
 
         let mut sink =
             MidiProcessorOutput::new(output, effective_output_cap, self.max_work_units_per_block);
-        self.scratch
-            .process_block(input, frame_count, &mut sink, clock);
+        self.scratch.process_block_with_automation(
+            input,
+            frame_count,
+            &mut sink,
+            clock,
+            automation,
+        );
         let written = sink.len();
         let work_units = sink.work_units();
 

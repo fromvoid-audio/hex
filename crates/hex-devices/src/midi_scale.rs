@@ -9,9 +9,10 @@
 //! `occurrence_id` onset-to-off pairing and zero stuck notes.
 
 use hex_lattice::{
-    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::MidiProcessorOutput,
-    midi_processor::MutableMidiProcessorRuntime, midi_processor::NativeMidiProcessorDefinition,
-    midi_processor::NativeMidiProcessorError, midi_processor::PreparedNativeMidiProcessor,
+    NativeInstrumentClock, NativeInstrumentEvent, NativeParameterAutomation,
+    midi_processor::MidiProcessorOutput, midi_processor::MutableMidiProcessorRuntime,
+    midi_processor::NativeMidiProcessorDefinition, midi_processor::NativeMidiProcessorError,
+    midi_processor::PreparedNativeMidiProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
@@ -342,6 +343,22 @@ impl NativeDeviceMetadata for ScaleMidiProcessorDefinition {
     fn descriptors(&self) -> &'static [ParameterDescriptor] {
         &DESCRIPTORS
     }
+
+    fn parameter_semantics_for_state(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
+        let _ = ScaleSettings::decode(state)?;
+        let descriptor = DESCRIPTORS
+            .iter()
+            .find(|descriptor| descriptor.id == parameter)
+            .copied()
+            .ok_or(DeviceContractError::UnknownParameter)?;
+        Ok(Some(
+            crate::parameter_binding::descriptor_envelope_semantics(descriptor),
+        ))
+    }
     fn static_descriptors_for_state(
         &self,
         _: &hex_lattice_contract::NativeDeviceState,
@@ -516,6 +533,67 @@ impl PreparedScaleMidiProcessor {
 
     pub const fn settings(self) -> ScaleSettings {
         self.settings
+    }
+
+    pub(super) fn settings_at(
+        self,
+        automation: Option<&dyn NativeParameterAutomation>,
+        offset: usize,
+    ) -> ScaleSettings {
+        let Some(values) = automation else {
+            return self.settings;
+        };
+        const DEGREE_PARAMS: [ParameterId; DEGREE_COUNT] = [
+            parameter::DEGREE_0,
+            parameter::DEGREE_1,
+            parameter::DEGREE_2,
+            parameter::DEGREE_3,
+            parameter::DEGREE_4,
+            parameter::DEGREE_5,
+            parameter::DEGREE_6,
+            parameter::DEGREE_7,
+            parameter::DEGREE_8,
+            parameter::DEGREE_9,
+            parameter::DEGREE_10,
+            parameter::DEGREE_11,
+        ];
+        let mut settings = self.settings;
+        if let Some(ParameterValue::Choice(choice)) = values.value_at(parameter::BASE, offset)
+            && choice < DEGREE_COUNT as u32
+        {
+            settings.base = choice as u8;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::TRANSPOSE, offset)
+            && v.is_finite()
+        {
+            settings.transpose = v
+                .round()
+                .clamp(f32::from(MIN_TRANSPOSE), f32::from(MAX_TRANSPOSE))
+                as i8;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::LOWEST, offset)
+            && v.is_finite()
+        {
+            settings.lowest = v.round().clamp(0.0, f32::from(MAX_MIDI_NOTE)) as u8;
+        }
+        if let Some(ParameterValue::Float(v)) = values.value_at(parameter::RANGE, offset)
+            && v.is_finite()
+        {
+            settings.range = v.round().clamp(0.0, f32::from(MAX_MIDI_NOTE)) as u8;
+        }
+        if let Some(ParameterValue::Choice(choice)) = values.value_at(parameter::OVERFLOW, offset)
+            && let Some(overflow) = ScaleOverflowPolicy::from_choice(choice)
+        {
+            settings.overflow = overflow;
+        }
+        for (i, &param) in DEGREE_PARAMS.iter().enumerate() {
+            if let Some(ParameterValue::Choice(choice)) = values.value_at(param, offset)
+                && choice <= u32::from(DEGREE_OFF)
+            {
+                settings.degree_map[i] = choice as u8;
+            }
+        }
+        settings
     }
 }
 

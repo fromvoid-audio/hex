@@ -603,6 +603,12 @@ impl PreparedRevision {
                 .instrument_automation_for_device(target.device())
                 .is_some_and(|program| program.supports_transient_input(target.target()));
         }
+        if target.device_class() == crate::NativeDeviceClass::MidiProcessor {
+            return self
+                .session()
+                .midi_processor_automation_for_device(target.device())
+                .is_some_and(|program| program.supports_transient_input(target.target()));
+        }
         let chain: Option<&[hex_lattice::PreparedRuntimeInstance]> = match target.identity().owner()
         {
             hex_lattice::ProcessorChainOwner::Main => {

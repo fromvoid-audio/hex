@@ -378,6 +378,31 @@ pub trait MutableMidiProcessorRuntime: Any + Send {
         clock: Option<&dyn NativeInstrumentClock>,
     );
 
+    /// Read-only preflight with optional borrowed Arrangement parameter automation.
+    /// Defaults to ignoring automation for processors that do not override parameters.
+    fn preflight_block_with_automation(
+        &self,
+        input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output_capacity: usize,
+        clock: Option<&dyn NativeInstrumentClock>,
+        _automation: Option<&dyn crate::NativeParameterAutomation>,
+    ) -> Result<usize, NativeMidiProcessorError> {
+        self.preflight_block(input, frame_count, output_capacity, clock)
+    }
+
+    /// Allocation-free block processing with optional borrowed Arrangement parameter automation.
+    fn process_block_with_automation(
+        &mut self,
+        input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output: &mut MidiProcessorOutput<'_>,
+        clock: Option<&dyn NativeInstrumentClock>,
+        _automation: Option<&dyn crate::NativeParameterAutomation>,
+    ) {
+        self.process_block(input, frame_count, output, clock);
+    }
+
     fn preflight_flush_active_note_offs(
         &self,
         frame_offset: usize,
