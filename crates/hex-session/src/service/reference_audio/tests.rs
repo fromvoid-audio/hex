@@ -86,6 +86,29 @@ fn import_reference_track_undo_redo_and_asset_reuse() {
         asset.id()
     );
 
+    // A reference uses its own player. Ordinary history must not reopen the
+    // document just because there is no corresponding clip playback binding.
+    let gain = run(
+        &service,
+        Request::Edit(Command::from(TrackCommand::SetReferenceGain {
+            gain_millidb: -3000,
+        })),
+    );
+    assert!(gain.error.is_none());
+    for (request, expected) in [
+        (Request::Undo, 0),
+        (Request::Redo, -3000),
+        (Request::Undo, 0),
+    ] {
+        let event = run(&service, request);
+        assert!(event.error.is_none(), "{:?}", event.error);
+        assert!(!event.project_replaced);
+        assert_eq!(
+            event.state.project.reference_track().unwrap().gain_millidb,
+            expected
+        );
+    }
+
     // Undo removes the reference track cleanly; redo restores it.
     let undone = run(&service, Request::Undo);
     assert!(undone.error.is_none(), "{:?}", undone.error);
