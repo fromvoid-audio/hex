@@ -352,12 +352,13 @@ hover over the **collections** heading to reveal the edit toggle.
 
 ## browser tagging
 
-> [early / underdeveloped] the browser tagging subsystem is still in an early stage. while a persistent sample catalog (up to 50,000 samples, 32 tags per sample, hierarchical tag taxonomy, multi-selection bulk tagging, right-hand tag editor drawer, collapsible top tag selector, and resizable bottom mini-tags strip) exists, several key capabilities are not yet built:
->
-> - **samples only**: tagging currently applies only to `.wav` audio files. native devices, vst3 plug-ins, presets, midi files, and folders cannot be tagged yet (use **collections** for those), even though group headings such as `preset`, `instrument`, `audio effect`, and `midi effect` appear in the tag panel.
-> - **no taxonomy management ui**: creating, renaming, deleting, and re-parenting hierarchical tags exist in the `hex-library` backend, but no ui controls expose taxonomy editing yet.
-> - **custom tags omitted from top selector**: custom tags appear in the right-hand tag editor drawer and bottom mini-tags strip, but the top tag selector filter bar currently displays only the 6 static built-in tag groups.
-> - **catalog metadata filters and sorting hidden**: filtering by codec, sample rate, channel count, or duration—and sorting by duration, sample rate, bit depth, or size—are not yet exposed in the browser ui.
+hex stores browser tags, hierarchical tag taxonomies, and audio header metadata in a persistent library catalog (`hexsmp5`, up to 50,000 indexed samples, 16,384 tagged non-path items, and 32 tags per item).
+
+- **universal item tagging**: tag audio samples, native instruments and audio effects, vst3 and clap plug-ins, presets and chains (`.hexpreset` / `.hexchain`), device packages, projects (`.hexproj`), folders, and project samples from either the right-hand **tag editor** drawer or the resizable bottom mini-tags strip. standalone `.mid` / `.midi` file browsing is not supported yet.
+- **multi-selection bulk tagging**: `shift`-click to select a contiguous range or `command`-click to toggle individual browser rows. the tag editor drawer and mini-tags strip show tri-state checkboxes (`☑` all selected, `⊟` some selected, `☐` none) and apply tag changes atomically across the entire selection.
+- **top tag selector & cross-category filtering**: expand the collapsible tag groups in the top tag selector—including built-in groups and the dynamic **custom** group showing user and hierarchical tags (`parent › child`). chips combine with `or` inside each group (automatically including descendant tags) and `and` across groups, filtering samples, native devices, vst3/clap plug-ins, folders, presets, projects, and collections. the active count and **clear** button stay pinned above the scrollable groups.
+- **taxonomy management**: open the right-hand tag editor drawer to create root or nested `parent/child` tags (`+ new tag…`), add child tags (`+`), rename inline (`✎`), re-parent (`⤴`), merge (`⑂`), or delete (`×`) tags with immediate catalog persistence.
+- **audio metadata filters & catalog sorting**: expand **audio & sort** in the top tag selector to filter indexed audio samples by codec (`wav`, `wav-f`, `aiff`, `flac`), sample rate (`44.1k`, `48k`, `88.2k`, `96k`), channel layout (`mono`, `stereo`), and duration (`< 1s`, `1-5s`, `5-30s`, `> 30s`), or sort by name, duration, sample rate, bit depth, or file size. these controls combine with search text, inline tokens (`tag:`, `col:`, `codec:`, `rate:`, `ch:`), tag chips, collections, and random sample selection (`command+r`), and reset via **clear**.
 
 # arrangement view
 
@@ -1126,7 +1127,6 @@ hex is active alpha software on macos apple silicon. the table below summarizes 
 | subsystem | current status | concrete gaps & limitations |
 | --- | --- | --- |
 | **modulation & modulators** | `[early / underdeveloped]` | 16 device-local modulators work on supported devices + vst3 effects, but no cross-device/track modulation, no modulator panel on `subtractive`/`wavetable`/`multisample`/`drum rack`/vst3 instruments/midi effects, narrow per-note expression (`fm4` only), no per-band `eq` modulation. |
-| **browser tagging** | `[early / underdeveloped]` | persistent sample catalog + tag editor exist, but tagging works on `.wav` samples only (not devices/vst3/presets/midi/folders), no ui for creating/renaming/deleting/re-parenting tag hierarchy, custom tags omitted from top tag selector, codec/rate/duration filters & catalog sorting not exposed in ui. |
 | **wavetable & multisample ui** | `[early / underdeveloped]` | dsp/engine kernels work, but both render with generic parameter rows. wavetable pcm import and multisample key/velocity zone editing are unavailable. |
 | **audio and instrument racks** | `[early / underdeveloped]` | rack editors are unavailable. external instrument and external audio effect are separate hardware devices. |
 | **midi effects browser & ui** | `[early / underdeveloped]` | all 9 native midi processors work in dsp and device picker, but use generic parameter rows, have no modulator banks, and are not listed in the left browser. |

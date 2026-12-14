@@ -188,6 +188,7 @@ pub(in crate::editor::browser) struct BrowserLayout {
     pub(super) editor_visible: bool,
     pub(super) settings_visible: bool,
     pub(super) group_open: [bool; samples::TAG_GROUP_COUNT],
+    pub(super) metadata_filters_open: bool,
     pub(super) editor_group_open: [bool; 6],
     pub(in crate::editor::browser) mini_tag_input:
         Option<(Vec<BrowserTagTarget>, gpui::Entity<TextInput>)>,
@@ -222,6 +223,7 @@ impl Default for BrowserLayout {
             editor_visible: false,
             settings_visible: false,
             group_open: [true, true, false, false, false, false, true],
+            metadata_filters_open: false,
             editor_group_open: [true; 6],
             mini_tag_input: None,
             mini_tag_error: None,

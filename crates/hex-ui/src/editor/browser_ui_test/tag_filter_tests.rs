@@ -330,3 +330,270 @@ fn custom_top_tag_selector_filters_samples_devices_plugins_folders_and_presets(
         assert!(view.browser_visible_entries(cx).len() >= 6);
     });
 }
+
+fn minimal_wav_header(sample_rate: u32, channels: u16, bit_depth: u16, frames: u32) -> Vec<u8> {
+    let block_align = channels * (bit_depth / 8);
+    let data_bytes = frames.saturating_mul(u32::from(block_align));
+    let byte_rate = sample_rate.saturating_mul(u32::from(block_align));
+    let mut out = Vec::with_capacity(44);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36_u32.saturating_add(data_bytes)).to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16_u32.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&channels.to_le_bytes());
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    out.extend_from_slice(&byte_rate.to_le_bytes());
+    out.extend_from_slice(&block_align.to_le_bytes());
+    out.extend_from_slice(&bit_depth.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_bytes.to_le_bytes());
+    out
+}
+
+fn minimal_flac_header(sample_rate: u32, channels: u16, bit_depth: u16, frames: u64) -> Vec<u8> {
+    let mut flac = vec![0_u8; 42];
+    flac[0..4].copy_from_slice(b"fLaC");
+    flac[4] = 0x80;
+    flac[7] = 34;
+    let ch_m1 = u32::from(channels - 1);
+    let bps_m1 = u32::from(bit_depth - 1);
+    flac[18] = (sample_rate >> 12) as u8;
+    flac[19] = (sample_rate >> 4) as u8;
+    flac[20] = (((sample_rate & 0x0f) << 4) | (ch_m1 << 1) | (bps_m1 >> 4)) as u8;
+    flac[21] = (((bps_m1 & 0x0f) << 4) | ((frames >> 32) as u32 & 0x0f)) as u8;
+    flac[22..26].copy_from_slice(&(frames as u32).to_be_bytes());
+    flac
+}
+
+#[gpui::test]
+fn metadata_filters_and_catalog_sort_ui_filter_sort_combine_with_tags_and_clear(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let dir = PreferencesTestDirectory::new();
+    let samples = dir.0.join("samples");
+    std::fs::create_dir_all(&samples).unwrap();
+
+    let alpha = samples.join("alpha_short_mono.wav");
+    let beta = samples.join("beta_mid_stereo.wav");
+    let gamma = samples.join("gamma_long_hi.flac");
+    let delta = samples.join("delta_ambient.wav");
+
+    // 44.1kHz mono 16-bit 500ms (< 1s), 44 bytes.
+    std::fs::write(&alpha, minimal_wav_header(44_100, 1, 16, 22_050)).unwrap();
+    // 48kHz stereo 24-bit 2000ms (1-5s), 1024 bytes.
+    let mut beta_bytes = minimal_wav_header(48_000, 2, 24, 96_000);
+    beta_bytes.resize(1_024, 0);
+    std::fs::write(&beta, beta_bytes).unwrap();
+    // 96kHz stereo 24-bit 10_000ms (5-30s) FLAC, 256 bytes.
+    let mut gamma_bytes = minimal_flac_header(96_000, 2, 24, 960_000);
+    gamma_bytes.resize(256, 0);
+    std::fs::write(&gamma, gamma_bytes).unwrap();
+    // 88.2kHz stereo 16-bit 35_000ms (> 30s), 512 bytes.
+    let mut delta_bytes = minimal_wav_header(88_200, 2, 16, 3_087_000);
+    delta_bytes.resize(512, 0);
+    std::fs::write(&delta, delta_bytes).unwrap();
+
+    let mut catalog = scan_samples(std::slice::from_ref(&samples)).catalog;
+    catalog.add_tag(&alpha, "kick").unwrap();
+    catalog.add_tag(&beta, "kick").unwrap();
+    catalog.add_tag(&gamma, "bass").unwrap();
+
+    let handle = *cx.add_window(|_, _| Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            window.replace_root(cx, |window, cx| {
+                EditorView::new_for_test_with_browser_directory(
+                    window,
+                    cx,
+                    Service::new(48_000, 16, 8_000_000).unwrap(),
+                    &dir.0,
+                )
+            })
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1400.0), px(900.0)));
+    visual.run_until_parked();
+
+    editor.update(&mut visual, |view, cx| {
+        view.browser.places = vec![samples.clone()];
+        view.browser.directory = samples.clone();
+        view.browser.section = BrowserSection::Samples;
+        view.browser.samples.replace(catalog);
+        view.browser.samples.invalidate_listing();
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    // Collapse default-open built-in groups 0..2 and expand `audio & sort`.
+    for selector in ["browser-tag-group-0", "browser-tag-group-1"] {
+        let b = visual.debug_bounds(selector).unwrap();
+        visual.simulate_mouse_down(b.center(), MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+    }
+    let meta_heading = visual
+        .debug_bounds("browser-metadata-group")
+        .expect("audio & sort group heading visible");
+    visual.simulate_mouse_down(
+        meta_heading.center(),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+
+    // Scroll down inside the tag selector so all audio & sort rows are inside its viewport.
+    let selector_bounds = visual.debug_bounds("browser-tag-selector").unwrap();
+    visual.simulate_event(gpui::ScrollWheelEvent {
+        position: selector_bounds.center(),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-220.0))),
+        ..Default::default()
+    });
+    visual.run_until_parked();
+
+    let click_chip = |visual: &mut VisualTestContext, selector: &'static str| {
+        let viewport = visual.debug_bounds("browser-tag-selector-groups").unwrap();
+        let mut b = visual
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("expected chip {selector}"));
+        if b.bottom() > viewport.bottom() {
+            let delta = (b.bottom() - viewport.bottom()) + px(16.0);
+            visual.simulate_event(gpui::ScrollWheelEvent {
+                position: viewport.center(),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), -delta)),
+                ..Default::default()
+            });
+            visual.run_until_parked();
+            b = visual
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("expected chip {selector} after scroll"));
+        } else if b.top() < viewport.top() {
+            let delta = (viewport.top() - b.top()) + px(16.0);
+            visual.simulate_event(gpui::ScrollWheelEvent {
+                position: viewport.center(),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), delta)),
+                ..Default::default()
+            });
+            visual.run_until_parked();
+            b = visual
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("expected chip {selector} after scroll"));
+        }
+        visual.simulate_mouse_down(b.center(), MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+    };
+    let visible_names = |visual: &VisualTestContext| -> Vec<String> {
+        editor.read_with(visual, |view, cx| {
+            view.browser_visible_entries(cx)
+                .iter()
+                .map(|e| e.name.clone())
+                .collect()
+        })
+    };
+
+    // 1. Codec filter (`flac`).
+    click_chip(&mut visual, "browser-meta-codec-flac");
+    assert_eq!(visible_names(&visual), vec!["gamma_long_hi.flac"]);
+    click_chip(&mut visual, "browser-meta-codec-flac");
+
+    // 2. Sample rate filter (`48k`).
+    click_chip(&mut visual, "browser-meta-rate-48000");
+    assert_eq!(visible_names(&visual), vec!["beta_mid_stereo.wav"]);
+    click_chip(&mut visual, "browser-meta-rate-48000");
+
+    // 3. Channel filter (`mono` vs `stereo`).
+    click_chip(&mut visual, "browser-meta-ch-1");
+    assert_eq!(visible_names(&visual), vec!["alpha_short_mono.wav"]);
+    click_chip(&mut visual, "browser-meta-ch-2");
+    assert_eq!(
+        visible_names(&visual),
+        vec![
+            "beta_mid_stereo.wav",
+            "delta_ambient.wav",
+            "gamma_long_hi.flac",
+        ]
+    );
+    click_chip(&mut visual, "browser-meta-ch-2");
+
+    // 4. Duration bands (`< 1s`, `1-5s`, `5-30s`, `> 30s`).
+    click_chip(&mut visual, "browser-meta-dur-under1s");
+    assert_eq!(visible_names(&visual), vec!["alpha_short_mono.wav"]);
+    click_chip(&mut visual, "browser-meta-dur-1to5s");
+    assert_eq!(visible_names(&visual), vec!["beta_mid_stereo.wav"]);
+    click_chip(&mut visual, "browser-meta-dur-5to30s");
+    assert_eq!(visible_names(&visual), vec!["gamma_long_hi.flac"]);
+    click_chip(&mut visual, "browser-meta-dur-over30s");
+    assert_eq!(visible_names(&visual), vec!["delta_ambient.wav"]);
+    click_chip(&mut visual, "browser-meta-dur-over30s");
+
+    // 5. Catalog sort orders (entering indexed mode even with empty search/tags).
+    click_chip(&mut visual, "browser-sort-duration-desc");
+    assert_eq!(
+        visible_names(&visual),
+        vec![
+            "delta_ambient.wav",
+            "gamma_long_hi.flac",
+            "beta_mid_stereo.wav",
+            "alpha_short_mono.wav",
+        ]
+    );
+    click_chip(&mut visual, "browser-sort-rate-desc");
+    assert_eq!(
+        visible_names(&visual),
+        vec![
+            "gamma_long_hi.flac",
+            "delta_ambient.wav",
+            "beta_mid_stereo.wav",
+            "alpha_short_mono.wav",
+        ]
+    );
+    click_chip(&mut visual, "browser-sort-size-desc");
+    assert_eq!(
+        visible_names(&visual),
+        vec![
+            "beta_mid_stereo.wav",
+            "delta_ambient.wav",
+            "gamma_long_hi.flac",
+            "alpha_short_mono.wav",
+        ]
+    );
+    click_chip(&mut visual, "browser-sort-name-desc");
+    assert_eq!(
+        visible_names(&visual),
+        vec![
+            "gamma_long_hi.flac",
+            "delta_ambient.wav",
+            "beta_mid_stereo.wav",
+            "alpha_short_mono.wav",
+        ]
+    );
+
+    // 6. Combine tag filter + audio metadata filter + non-default sort, then clear cleanly.
+    editor.update(&mut visual, |view, cx| {
+        view.browser.samples.toggle_group_tag(3, "kick");
+        cx.notify();
+    });
+    visual.run_until_parked();
+    click_chip(&mut visual, "browser-meta-rate-48000");
+    assert_eq!(visible_names(&visual), vec!["beta_mid_stereo.wav"]);
+    editor.read_with(&visual, |view, _| {
+        // 1 tag + 1 rate + 1 non-default sort = 3 active.
+        assert_eq!(view.browser.samples.active_filter_count(), 3);
+    });
+
+    let clear = visual
+        .debug_bounds("browser-tag-clear")
+        .expect("pinned clear button visible");
+    visual.simulate_mouse_down(clear.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.browser.samples.has_active_filters());
+        assert_eq!(view.browser.samples.active_filter_count(), 0);
+        assert_eq!(
+            view.browser.samples.sort,
+            hex_library::catalog::CatalogSort::NameAsc
+        );
+    });
+}

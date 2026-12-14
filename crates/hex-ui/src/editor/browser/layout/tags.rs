@@ -1,6 +1,35 @@
 //! Browser tag filter selector, universal item tag editor drawer, and taxonomy management UI.
 use super::*;
+use hex_library::catalog::{AudioCodec, CatalogSort};
+use samples::DurationFilter;
 use std::collections::{BTreeMap, BTreeSet};
+
+const SORT_OPTIONS: [(CatalogSort, &str, &str); 8] = [
+    (CatalogSort::NameAsc, "name-asc", "name ↑"),
+    (CatalogSort::NameDesc, "name-desc", "name ↓"),
+    (CatalogSort::DurationAsc, "duration-asc", "dur ↑"),
+    (CatalogSort::DurationDesc, "duration-desc", "dur ↓"),
+    (CatalogSort::SampleRateDesc, "rate-desc", "rate ↓"),
+    (CatalogSort::SampleRateAsc, "rate-asc", "rate ↑"),
+    (CatalogSort::BitDepthDesc, "bits-desc", "bits ↓"),
+    (CatalogSort::SizeDesc, "size-desc", "size ↓"),
+];
+
+const CODEC_OPTIONS: [(AudioCodec, &str, &str); 4] = [
+    (AudioCodec::WavPcm, "wav", "wav"),
+    (AudioCodec::WavFloat, "wav-f", "wav-f"),
+    (AudioCodec::AiffPcm, "aiff", "aiff"),
+    (AudioCodec::Flac, "flac", "flac"),
+];
+
+const SAMPLE_RATE_OPTIONS: [(u32, &str, &str); 4] = [
+    (44_100, "44100", "44.1k"),
+    (48_000, "48000", "48k"),
+    (88_200, "88200", "88.2k"),
+    (96_000, "96000", "96k"),
+];
+
+const CHANNEL_OPTIONS: [(u16, &str, &str); 2] = [(1, "1", "mono"), (2, "2", "stereo")];
 
 static PRESET_TAGS: std::sync::LazyLock<BTreeSet<&'static str>> = std::sync::LazyLock::new(|| {
     TAG_GROUPS
@@ -197,7 +226,7 @@ impl EditorView {
             .flex()
             .flex_col()
             .debug_selector(|| "browser-tag-selector".to_owned());
-        let active_count = self.browser.samples.active_tag_count();
+        let active_count = self.browser.samples.active_filter_count();
         if active_count > 0 {
             let matching = self.browser_result_count(cx);
             outer = outer.child(
@@ -233,10 +262,8 @@ impl EditorView {
                                 cx.listener(|view, _, window, cx| {
                                     window.prevent_default();
                                     cx.stop_propagation();
-                                    view.browser.samples.clear_active_tags();
-                                    view.browser.random_context_sample = None;
-                                    view.browser.selected_index = 0;
-                                    view.browser.selected_indices.clear();
+                                    view.browser.samples.clear_active_filters();
+                                    view.reset_browser_filter_selection();
                                     cx.notify();
                                 }),
                             )
@@ -246,6 +273,7 @@ impl EditorView {
         }
         let mut tags = div()
             .id("browser-tag-selector-groups")
+            .debug_selector(|| "browser-tag-selector-groups".to_owned())
             .flex_1()
             .min_h_0()
             .overflow_y_scroll();
@@ -370,7 +398,149 @@ impl EditorView {
             }
             tags = tags.child(group);
         }
+        tags = tags.child(self.browser_metadata_and_sort_group(active_theme, cx));
         div().child(outer.child(tags))
+    }
+
+    fn reset_browser_filter_selection(&mut self) {
+        self.browser.random_context_sample = None;
+        self.browser.selected_index = 0;
+        self.browser.selected_indices.clear();
+    }
+
+    fn browser_metadata_and_sort_group(
+        &self,
+        active_theme: theme::ActiveTheme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let open = self.browser.layout.metadata_filters_open;
+        let active_meta = self.browser.samples.active_metadata_and_sort_count();
+        let heading = if active_meta > 0 {
+            format!(
+                "audio & sort ({active_meta}) {}",
+                if open { "▾" } else { "▸" }
+            )
+        } else {
+            format!("audio & sort {}", if open { "▾" } else { "▸" })
+        };
+        let mut group = browser_divider(active_theme).child(
+            div()
+                .id("browser-metadata-group")
+                .debug_selector(|| "browser-metadata-group".to_owned())
+                .cursor_pointer()
+                .px_2()
+                .py(px(2.0))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|view, _, _, cx| {
+                        view.browser.layout.metadata_filters_open =
+                            !view.browser.layout.metadata_filters_open;
+                        cx.notify();
+                    }),
+                )
+                .child(browser_caption(heading)),
+        );
+        if !open {
+            return group;
+        }
+        fn metadata_chip_row<T: Copy + 'static>(
+            active_theme: theme::ActiveTheme,
+            (title, id_prefix, selector_prefix): (&'static str, &'static str, &'static str),
+            options: impl IntoIterator<Item = (T, &'static str, &'static str)>,
+            is_active: impl Fn(T) -> bool,
+            apply: fn(&mut samples::SampleBrowser, T),
+            cx: &mut Context<EditorView>,
+        ) -> Div {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
+                        .child(theme::text(title)),
+                )
+                .children(
+                    options
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, (value, slug, label))| {
+                            render_tag_chip(
+                                active_theme,
+                                (id_prefix, idx),
+                                format!("{selector_prefix}-{slug}"),
+                                label.to_owned(),
+                                is_active(value),
+                                move |view, _, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                    apply(&mut view.browser.samples, value);
+                                    view.reset_browser_filter_selection();
+                                    cx.notify();
+                                },
+                                cx,
+                            )
+                        }),
+                )
+        }
+        let sort_row = metadata_chip_row(
+            active_theme,
+            ("sort", "browser-sort-chip", "browser-sort"),
+            SORT_OPTIONS,
+            |sort| self.browser.samples.sort == sort,
+            samples::SampleBrowser::set_sort,
+            cx,
+        );
+        let codec_row = metadata_chip_row(
+            active_theme,
+            ("codec", "browser-meta-codec-chip", "browser-meta-codec"),
+            CODEC_OPTIONS,
+            |codec| self.browser.samples.codec_filter == Some(codec),
+            samples::SampleBrowser::toggle_codec_filter,
+            cx,
+        );
+        let rate_row = metadata_chip_row(
+            active_theme,
+            ("rate", "browser-meta-rate-chip", "browser-meta-rate"),
+            SAMPLE_RATE_OPTIONS,
+            |rate| self.browser.samples.sample_rate_filter == Some(rate),
+            samples::SampleBrowser::toggle_sample_rate_filter,
+            cx,
+        );
+        let ch_row = metadata_chip_row(
+            active_theme,
+            ("ch", "browser-meta-ch-chip", "browser-meta-ch"),
+            CHANNEL_OPTIONS,
+            |channels| self.browser.samples.channels_filter == Some(channels),
+            samples::SampleBrowser::toggle_channels_filter,
+            cx,
+        );
+        let dur_row = metadata_chip_row(
+            active_theme,
+            ("len", "browser-meta-dur-chip", "browser-meta-dur"),
+            DurationFilter::ALL
+                .into_iter()
+                .map(|d| (d, d.selector_id(), d.label())),
+            |duration| self.browser.samples.duration_filter == Some(duration),
+            samples::SampleBrowser::toggle_duration_filter,
+            cx,
+        );
+        group = group.child(
+            div()
+                .px_2()
+                .pb_1()
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .child(sort_row)
+                .child(codec_row)
+                .child(rate_row)
+                .child(ch_row)
+                .child(dur_row),
+        );
+        group
     }
 
     pub(super) fn browser_tag_target_sample(&self, cx: &App) -> Option<PathBuf> {

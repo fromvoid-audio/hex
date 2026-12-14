@@ -5,7 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod persistence;
 mod state;
-pub(super) use state::{CUSTOM_TAG_GROUP, ResultsMode, SampleBrowser, TAG_GROUP_COUNT};
+pub(super) use state::{
+    CUSTOM_TAG_GROUP, DurationFilter, ResultsMode, SampleBrowser, TAG_GROUP_COUNT,
+};
 mod collections_and_ui;
 
 #[cfg(target_os = "macos")]
