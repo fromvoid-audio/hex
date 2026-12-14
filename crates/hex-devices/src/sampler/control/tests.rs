@@ -107,8 +107,15 @@ fn sampler_region_patch_is_integral_half_open_and_preserves_loop_slice_and_other
         gate: GateMode::Trigger,
     };
     let sliced = settings.to_native().unwrap();
+    let moved_start =
+        patch_sampler_parameter_on_control(SamplerParameter::StartFrame, &sliced, 1.0).unwrap();
+    assert_eq!(
+        patch_sampler_parameter_on_control(SamplerParameter::StartFrame, &moved_start, 0.0)
+            .unwrap(),
+        sliced
+    );
     assert!(
-        patch_sampler_parameter_on_control(SamplerParameter::StartFrame, &sliced, 1.0).is_err()
+        patch_sampler_parameter_on_control(SamplerParameter::StartFrame, &sliced, 2.0).is_err()
     );
     assert!(patch_sampler_parameter_on_control(SamplerParameter::EndFrame, &sliced, 5.0).is_err());
     let shortened =
@@ -386,5 +393,58 @@ fn loop_crossfade_patches_in_classic_mode_only_and_preserves_every_other_field()
     assert_eq!(
         patch_sampler_parameter_on_control(LoopCrossfadeMs, &one_shot, 5.0),
         Err(ControlError::RequiresClassic)
+    );
+}
+
+#[test]
+fn slice_mode_allows_valid_start_and_end_frame_adjustments_and_history_accepts_crossfade() {
+    use crate::sampler::{
+        GateMode, Region,
+        state::{AuthoredMode, SamplerState},
+    };
+    use SamplerParameter::*;
+    let mut authored = SamplerState::for_source_frames(64).unwrap();
+    authored.region = Region { start: 4, end: 60 };
+    authored.mode = AuthoredMode::Slice {
+        starts: vec![4, 20, 40],
+        base_note: 36,
+        gate: GateMode::Trigger,
+    };
+    let sliced = authored.to_native().unwrap();
+    let trimmed_start = patch_sampler_parameter_on_control(StartFrame, &sliced, 8.0).unwrap();
+    let decoded = SamplerState::from_native(&trimmed_start).unwrap();
+    assert_eq!(decoded.region, Region { start: 8, end: 60 });
+    assert_eq!(
+        decoded.mode,
+        AuthoredMode::Slice {
+            starts: vec![8, 20, 40],
+            base_note: 36,
+            gate: GateMode::Trigger,
+        }
+    );
+    assert_eq!(
+        patch_sampler_parameter_on_control(StartFrame, &sliced, 20.0),
+        Err(ControlError::InvalidRegion)
+    );
+    let trimmed_end = patch_sampler_parameter_on_control(EndFrame, &sliced, 50.0).unwrap();
+    assert_eq!(
+        SamplerState::from_native(&trimmed_end).unwrap().region,
+        Region { start: 4, end: 50 }
+    );
+    assert_eq!(
+        patch_sampler_parameter_on_control(EndFrame, &sliced, 40.0),
+        Err(ControlError::InvalidRegion)
+    );
+
+    let classic = SamplerState::for_source_frames(64)
+        .unwrap()
+        .to_native()
+        .unwrap();
+    let faded = patch_sampler_parameter_on_control(LoopCrossfadeMs, &classic, 12.5).unwrap();
+    assert!(
+        crate::device_view::is_sampler_configuration_history_on_control(&classic, &faded).unwrap()
+    );
+    assert!(
+        crate::device_view::is_sampler_configuration_history_on_control(&faded, &classic).unwrap()
     );
 }

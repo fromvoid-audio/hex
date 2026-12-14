@@ -112,6 +112,16 @@ impl PreparedEnvelope {
     }
 
     pub(super) fn sample(self, age: u64, gate: u64) -> f64 {
+        self.sample_with_release_level(age, gate, None)
+    }
+
+    #[inline]
+    pub(super) fn sample_with_release_level(
+        self,
+        age: u64,
+        gate: u64,
+        released_level: Option<f64>,
+    ) -> f64 {
         if age < gate {
             return self.held(age);
         }
@@ -119,6 +129,7 @@ impl PreparedEnvelope {
         if release_age >= self.release {
             return 0.0;
         }
-        self.held(gate) * (1.0 - release_age as f64 / self.release as f64)
+        let start_level = released_level.unwrap_or_else(|| self.held(gate));
+        start_level * (1.0 - release_age as f64 / self.release as f64)
     }
 }

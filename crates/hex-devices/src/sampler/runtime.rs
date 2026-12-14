@@ -106,6 +106,9 @@ pub struct PreparedSamplerRuntime {
     base_envelope: Envelope,
     base_region: Region,
     base_loop_region: Option<Region>,
+    requested_loop_crossfade: usize,
+    is_slice_mode: bool,
+    interpolation_bank: &'static super::interpolation::Bank,
     expected_frames: usize,
     gain_modulation: bool,
     max_events: usize,
@@ -132,6 +135,9 @@ impl PartialEq for PreparedSamplerRuntime {
             base_envelope,
             base_region,
             base_loop_region,
+            requested_loop_crossfade,
+            is_slice_mode,
+            interpolation_bank: _,
             expected_frames,
             gain_modulation,
             max_events,
@@ -148,6 +154,8 @@ impl PartialEq for PreparedSamplerRuntime {
             && *base_envelope == other.base_envelope
             && *base_region == other.base_region
             && *base_loop_region == other.base_loop_region
+            && *requested_loop_crossfade == other.requested_loop_crossfade
+            && *is_slice_mode == other.is_slice_mode
             && *expected_frames == other.expected_frames
             && *gain_modulation == other.gain_modulation
             && *max_events == other.max_events
@@ -206,6 +214,24 @@ impl PreparedSamplerRuntime {
         self.notes[usize::from(pitch)].is_some()
     }
 
+    #[inline]
+    pub(super) fn apply_effective_step(
+        &self,
+        note: &mut VoiceCoefficients,
+        midi: &MidiState,
+        pitch_offset_cents: i16,
+    ) -> u64 {
+        let step = midi.effective_step(note.step, pitch_offset_cents);
+        if step != note.step {
+            note.step = step;
+            note.kernel = super::interpolation::Kernel::for_rate_with_bank(
+                step as f64 / ONE as f64,
+                self.interpolation_bank,
+            );
+        }
+        step
+    }
+
     fn can_retarget_from(&self, previous: &Self) -> bool {
         let Self {
             configuration: _,
@@ -221,6 +247,9 @@ impl PreparedSamplerRuntime {
             base_envelope: _,
             base_region: _,
             base_loop_region: _,
+            requested_loop_crossfade: _,
+            is_slice_mode,
+            interpolation_bank: _,
             expected_frames,
             gain_modulation: _,
             max_events,
@@ -230,6 +259,7 @@ impl PreparedSamplerRuntime {
             && *voices == previous.voices
             && *tail == previous.tail
             && *velocity_amount == previous.velocity_amount
+            && *is_slice_mode == previous.is_slice_mode
             && *expected_frames == previous.expected_frames
             && *max_events == previous.max_events
             && shared_retarget_coordinates_match(shared, &previous.shared)
@@ -308,6 +338,12 @@ impl BoundSamplerPlan<'_> {
                 Mode::Classic { loop_region } => loop_region,
                 _ => None,
             },
+            requested_loop_crossfade: (self.plan.settings.loop_crossfade_ms
+                * f64::from(self.plan.sample.sample_rate())
+                / 1000.0)
+                .round() as usize,
+            is_slice_mode: matches!(self.plan.settings.mode, Mode::Slice { .. }),
+            interpolation_bank: self.plan.interpolation_bank(),
             expected_frames: self.plan.sample.frames(),
             gain_modulation: false,
             max_events,
@@ -423,6 +459,7 @@ struct ActiveVoice {
     // changes future increments without reinterpreting the rendered prefix.
     position: u128,
     gate: Option<u64>,
+    released_level: Option<f64>,
     pitch_offset_cents: i16,
     timbre: u8,
     pedal_held: bool,

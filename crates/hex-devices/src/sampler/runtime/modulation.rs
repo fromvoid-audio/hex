@@ -108,6 +108,7 @@ impl FrameModulation {
 
     pub(super) fn apply_to(
         &self,
+        prepared: &PreparedSamplerRuntime,
         base: &VoiceCoefficients,
         velocity_gain: f64,
         base_channel_gain: [f64; 2],
@@ -120,14 +121,22 @@ impl FrameModulation {
         }
         if let Some(factor) = self.pitch_factor {
             let scaled = (base.step as f64 * factor).round();
-            note.step = (scaled as u64).max(1);
+            let step = (scaled as u64).max(1);
+            if step != note.step {
+                note.step = step;
+                note.kernel = super::super::interpolation::Kernel::for_rate_with_bank(
+                    step as f64 / ONE as f64,
+                    prepared.interpolation_bank,
+                );
+            }
         }
-        if let Some(RegionModulation {
-            sample_start,
-            sample_end,
-            loop_start,
-            loop_length,
-        }) = self.region
+        if !prepared.is_slice_mode
+            && let Some(RegionModulation {
+                sample_start,
+                sample_end,
+                loop_start,
+                loop_length,
+            }) = self.region
         {
             let extent = base.expected_frames.max(1);
             let mut region = base.region;
@@ -177,7 +186,9 @@ impl FrameModulation {
                     (ls, le)
                 };
                 note.loop_offsets = Some((out_ls, out_le));
-                note.loop_crossfade = base.loop_crossfade.min((out_le - out_ls).min(out_ls));
+                note.loop_crossfade = prepared
+                    .requested_loop_crossfade
+                    .min((out_le - out_ls).min(out_ls));
             }
         }
         if let Some(prepared_env) = self.envelope {
@@ -245,7 +256,12 @@ impl SamplerRuntime {
                 *entry = None;
                 continue;
             };
-            let note = fm.apply_to(&base_note, voice.gain, base_note.channel_gain);
+            let note = fm.apply_to(
+                &self.prepared,
+                &base_note,
+                voice.gain,
+                base_note.channel_gain,
+            );
             if Self::voice_retired(&voice, &note, max_tail) {
                 *entry = None;
             }
@@ -256,7 +272,12 @@ impl SamplerRuntime {
                 *entry = None;
                 continue;
             };
-            let note = fm.apply_to(&base_note, item.voice.gain, base_note.channel_gain);
+            let note = fm.apply_to(
+                &self.prepared,
+                &base_note,
+                item.voice.gain,
+                base_note.channel_gain,
+            );
             if Self::voice_retired(&item.voice, &note, max_tail)
                 || item.voice.age.saturating_sub(item.start) >= fade
             {
@@ -274,7 +295,10 @@ impl SamplerRuntime {
         gain_at: &dyn Fn(u64) -> f64,
         fm: Option<&FrameModulation>,
     ) -> Result<(), Error> {
-        if Self::apply_midi_control(active, midi, event)? {
+        let release_env = fm
+            .and_then(|frame| frame.envelope)
+            .unwrap_or(self.prepared.shared.envelope);
+        if Self::apply_midi_control(active, midi, event, release_env)? {
             if let Some(fm) = fm {
                 self.retire_zero_with_modulation(active, fading, fm);
                 return Ok(());
@@ -302,6 +326,7 @@ impl SamplerRuntime {
                         }
                     } else if voice.gate.is_none() {
                         voice.gate = Some(voice.age);
+                        voice.released_level = Some(release_env.held(voice.age));
                     }
                 }
             }
@@ -349,6 +374,7 @@ impl SamplerRuntime {
                     age: 0,
                     position: 0,
                     gate: None,
+                    released_level: None,
                     pitch_offset_cents: 0,
                     timbre: 0,
                     pedal_held: false,
@@ -378,7 +404,12 @@ impl SamplerRuntime {
                 *entry = None;
                 continue;
             };
-            let note = fm.apply_to(&base_note, cursor.gain, base_note.channel_gain);
+            let note = fm.apply_to(
+                &self.prepared,
+                &base_note,
+                cursor.gain,
+                base_note.channel_gain,
+            );
             if Self::voice_retired(&cursor, &note, max_tail) {
                 *entry = None;
                 continue;
@@ -394,7 +425,12 @@ impl SamplerRuntime {
                 *entry = None;
                 continue;
             };
-            let note = fm.apply_to(&base_note, item.voice.gain, base_note.channel_gain);
+            let note = fm.apply_to(
+                &self.prepared,
+                &base_note,
+                item.voice.gain,
+                base_note.channel_gain,
+            );
             if Self::voice_retired(&item.voice, &note, max_tail)
                 || item.voice.age.saturating_sub(item.start) >= fade
             {
@@ -480,15 +516,19 @@ impl SamplerRuntime {
                         base_note.channel_gain[0] * cursor.gain,
                         base_note.channel_gain[1] * cursor.gain,
                     ];
-                    let note = fm.apply_to(&base_note, cursor.gain, base_gain);
+                    let mut note = fm.apply_to(&self.prepared, &base_note, cursor.gain, base_gain);
                     if Self::voice_retired(&cursor, &note, max_tail) {
                         *entry = None;
                         continue;
                     }
+                    let step = self.prepared.apply_effective_step(
+                        &mut note,
+                        &midi,
+                        cursor.pitch_offset_cents,
+                    );
                     let gain = gain_at(cursor.occurrence) * midi.gain_multiplier(cursor.timbre);
                     Self::mix_prepared(frame, view.pcm, &cursor, gain, &note);
                     cursor.age = cursor.age.saturating_add(1);
-                    let step = midi.effective_step(note.step, cursor.pitch_offset_cents);
                     cursor.position = cursor.position.saturating_add(u128::from(step));
                     *entry = (!Self::voice_retired(&cursor, &note, max_tail)).then_some(cursor);
                 }
@@ -502,13 +542,19 @@ impl SamplerRuntime {
                         base_note.channel_gain[0] * item.voice.gain,
                         base_note.channel_gain[1] * item.voice.gain,
                     ];
-                    let note = fm.apply_to(&base_note, item.voice.gain, base_gain);
+                    let mut note =
+                        fm.apply_to(&self.prepared, &base_note, item.voice.gain, base_gain);
                     if Self::voice_retired(&item.voice, &note, max_tail)
                         || item.voice.age.saturating_sub(item.start) >= fade_u64
                     {
                         *entry = None;
                         continue;
                     }
+                    let step = self.prepared.apply_effective_step(
+                        &mut note,
+                        &midi,
+                        item.voice.pitch_offset_cents,
+                    );
                     let declick = 1.0 - item.voice.age.saturating_sub(item.start) as f64 / fade;
                     let midi_gain = midi.gain_multiplier(item.voice.timbre);
                     Self::mix_prepared(
@@ -519,7 +565,6 @@ impl SamplerRuntime {
                         &note,
                     );
                     item.voice.age = item.voice.age.saturating_add(1);
-                    let step = midi.effective_step(note.step, item.voice.pitch_offset_cents);
                     item.voice.position = item.voice.position.saturating_add(u128::from(step));
                     *entry = (!Self::voice_retired(&item.voice, &note, max_tail)
                         && item.voice.age.saturating_sub(item.start) < fade_u64)
@@ -564,7 +609,11 @@ impl SamplerRuntime {
                     for channel_gain in &mut note.channel_gain {
                         *channel_gain *= voice.gain;
                     }
-                    let effective_step = midi.effective_step(note.step, voice.pitch_offset_cents);
+                    let effective_step = self.prepared.apply_effective_step(
+                        &mut note,
+                        &midi,
+                        voice.pitch_offset_cents,
+                    );
                     let midi_gain = midi.gain_multiplier(voice.timbre);
                     let gain_index = gains
                         .binary_search_by_key(&voice.occurrence, |gain| gain.occurrence_id())
@@ -594,6 +643,7 @@ impl SamplerRuntime {
                             MixSpanParams {
                                 start_age: voice.age,
                                 gate_frames: voice.gate.unwrap_or(u64::MAX),
+                                released_level: voice.released_level,
                                 start_position: voice.position,
                                 step: effective_step,
                                 gain: midi_gain,
@@ -613,8 +663,11 @@ impl SamplerRuntime {
                     for channel_gain in &mut note.channel_gain {
                         *channel_gain *= item.voice.gain;
                     }
-                    let effective_step =
-                        midi.effective_step(note.step, item.voice.pitch_offset_cents);
+                    let effective_step = self.prepared.apply_effective_step(
+                        &mut note,
+                        &midi,
+                        item.voice.pitch_offset_cents,
+                    );
                     let midi_gain = midi.gain_multiplier(item.voice.timbre);
                     let Ok(count) =
                         self.sounding_frames(&item.voice, &midi, span, Some(item.start))
@@ -695,10 +748,11 @@ impl SamplerRuntime {
         gain: f64,
         note: &VoiceCoefficients,
     ) {
-        let sample = note.sample_at_position(
+        let sample = note.sample_at_position_with_release(
             pcm,
             voice.age,
             voice.gate.unwrap_or(u64::MAX),
+            voice.released_level,
             voice.position,
         );
         for channel in 0..2 {

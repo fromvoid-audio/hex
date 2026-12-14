@@ -13,6 +13,7 @@ use mix::{
 pub(super) struct MixSpanParams {
     pub(super) start_age: u64,
     pub(super) gate_frames: u64,
+    pub(super) released_level: Option<f64>,
     pub(super) start_position: u128,
     pub(super) step: u64,
     pub(super) gain: f64,
@@ -116,20 +117,34 @@ impl VoiceCoefficients {
         // u64 * u64 fits u128 exactly, even at u64::MAX age. Stateless
         // public queries retain their original age-relative source law.
         let position = u128::from(age_frames) * u128::from(self.step);
-        self.sample_position_inner::<CHECK_FINITE>(pcm, age_frames, gate_frames, position)
+        self.sample_position_inner::<CHECK_FINITE>(pcm, age_frames, gate_frames, None, position)
     }
 
     /// Mutable gated voices carry actual source distance through tuning changes;
     /// envelope age and gate remain independent output-frame clocks.
     #[inline]
-    pub(super) fn sample_at_position(
+    pub(super) fn sample_at_position_with_release(
         &self,
         pcm: DeviceResourcePcm<'_>,
         age_frames: u64,
         gate_frames: u64,
+        released_level: Option<f64>,
         position: u128,
     ) -> StereoFrame {
-        self.sample_position_inner::<true>(pcm, age_frames, gate_frames, position)
+        // Runtime PCM is already verified finite on control; guard the final
+        // two-element output as defense-in-depth instead of per-tap checks.
+        let out = self.sample_position_inner::<false>(
+            pcm,
+            age_frames,
+            gate_frames,
+            released_level,
+            position,
+        );
+        if out[0].is_finite() && out[1].is_finite() {
+            out
+        } else {
+            [0.0; 2]
+        }
     }
 
     #[inline]
@@ -147,13 +162,17 @@ impl VoiceCoefficients {
         pcm: DeviceResourcePcm<'_>,
         age_frames: u64,
         gate_frames: u64,
+        released_level: Option<f64>,
         position: u128,
     ) -> StereoFrame {
         if !self.matches_pcm(pcm) {
             return [0.0; 2];
         }
         let envelope = match self.gate {
-            GateMode::Gate => self.envelope.sample(age_frames, gate_frames),
+            GateMode::Gate => {
+                self.envelope
+                    .sample_with_release_level(age_frames, gate_frames, released_level)
+            }
             GateMode::Trigger => self.envelope.held(age_frames),
         };
         if envelope == 0.0 {

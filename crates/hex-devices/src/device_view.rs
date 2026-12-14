@@ -163,6 +163,7 @@ pub fn is_sampler_configuration_history_on_control(
     allowed.region = next.region;
     allowed.gain = next.gain;
     allowed.transpose_semitones = next.transpose_semitones;
+    allowed.loop_crossfade_ms = next.loop_crossfade_ms;
     let crate::sampler::Envelope {
         attack_seconds,
         decay_seconds,
