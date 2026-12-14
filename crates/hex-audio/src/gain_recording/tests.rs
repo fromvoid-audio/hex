@@ -296,3 +296,253 @@ fn split_admission_rolls_back_enqueue_failure_and_stale_terminal_cannot_release_
     control.try_receipt().unwrap();
     assert!(status.publication_reserve_for_test());
 }
+
+#[test]
+fn multi_slot_touch_latch_mute_and_owner_flush_seal_cleanly_at_exact_clock() {
+    let status = std::sync::Arc::new(crate::prepared::Status::default());
+    status.set_split_for_test();
+    let (mut control, mut callback) = channel();
+    control.bind_status(status.clone());
+
+    let t1_gain = Target {
+        track_id: 1,
+        control: hex_engine::MixerRecordingControl::Gain,
+        gesture_serial: 1,
+        ..target()
+    };
+    let t1_balance = Target {
+        track_id: 1,
+        control: hex_engine::MixerRecordingControl::Balance,
+        gesture_serial: 2,
+        ..target()
+    };
+    let t1_mute = Target {
+        track_id: 1,
+        control: hex_engine::MixerRecordingControl::Mute,
+        gesture_serial: 3,
+        ..target()
+    };
+    let t2_gain = Target {
+        track_id: 2,
+        control: hex_engine::MixerRecordingControl::Gain,
+        gesture_serial: 4,
+        ..target()
+    };
+
+    control
+        .begin_with_release(t1_gain, 0.5, ReleaseMode::Rejoin)
+        .unwrap();
+    control
+        .begin_with_release(t1_balance, -0.5, ReleaseMode::HoldLatch)
+        .unwrap();
+    control
+        .begin_with_release(t1_mute, 1.0, ReleaseMode::HoldLatch)
+        .unwrap();
+    control
+        .begin_with_release(t2_gain, 1.25, ReleaseMode::HoldLatch)
+        .unwrap();
+    assert_eq!(control.active_count(), 4);
+    assert!(!status.publication_reserve_for_test());
+
+    let prepared = callback.prepare_slots(|_| Ok(clock(0, 0)));
+    assert_eq!(prepared.iter().count(), 4);
+    callback.finish_quantum(16, true);
+    let mut applied = 0usize;
+    while let Some(receipt) = control.try_receipt() {
+        assert!(matches!(receipt, Receipt::Applied { .. }));
+        applied += 1;
+    }
+    assert_eq!(applied, 4);
+
+    // Release all 4: Touch Gain finishes after rejoin window; Latch slots hold.
+    control.release_for(t1_gain).unwrap();
+    control.release_for(t1_balance).unwrap();
+    control.release_for(t1_mute).unwrap();
+    control.release_for(t2_gain).unwrap();
+    assert!(control.is_latched(t1_balance));
+    assert!(control.is_latched(t1_mute));
+    assert!(control.is_latched(t2_gain));
+
+    let prepared = callback.prepare_slots(|_| Ok(clock(16, 0)));
+    assert!(prepared.iter().any(|a| matches!(
+        a,
+        PreparedAction::Release {
+            track_id: 1,
+            control: hex_engine::MixerRecordingControl::Gain
+        }
+    )));
+    assert!(prepared.iter().any(|a| matches!(
+        a,
+        PreparedAction::Set {
+            track_id: 1,
+            control: hex_engine::MixerRecordingControl::Mute,
+            value,
+            release: ReleaseMode::HoldLatch,
+        } if (value - 1.0).abs() < 1e-6
+    )));
+    callback.finish_quantum(300, true);
+    assert!(matches!(
+        control.try_receipt(),
+        Some(Receipt::Finished {
+            target,
+            performance_frame: 16,
+            content_frame: 116,
+            ..
+        }) if target == t1_gain
+    ));
+    assert!(control.try_receipt().is_none());
+    assert_eq!(control.active_count(), 3);
+
+    // Re-grab latched Track 1 Balance while Track 1 Mute & Track 2 Gain stay latched.
+    control.change_for(t1_balance, 0.75).unwrap();
+    assert!(!control.is_latched(t1_balance));
+    let _ = callback.prepare_slots(|_| Ok(clock(300, 0)));
+    callback.finish_quantum(320, true);
+    assert!(matches!(
+        control.try_receipt(),
+        Some(Receipt::Applied {
+            target,
+            gain,
+            performance_frame: 300,
+            ..
+        }) if target == t1_balance && (gain - 0.75).abs() < 1e-6
+    ));
+
+    // FlushOwner(1) seals Track 1 Balance and Mute at frame 320 without disturbing Track 2 Gain.
+    control.flush_owner(1).unwrap();
+    let _ = callback.prepare_slots(|_| Ok(clock(320, 0)));
+    callback.finish_quantum(340, true);
+    let mut finished_t1 = Vec::new();
+    while let Some(receipt) = control.try_receipt() {
+        match receipt {
+            Receipt::Finished {
+                target,
+                performance_frame: 320,
+                content_frame: 420,
+                ..
+            } => finished_t1.push(target),
+            other => panic!("unexpected receipt: {other:?}"),
+        }
+    }
+    assert_eq!(finished_t1.len(), 2);
+    assert!(finished_t1.contains(&t1_balance));
+    assert!(finished_t1.contains(&t1_mute));
+    assert_eq!(control.active_count(), 1);
+    assert!(!status.publication_reserve_for_test());
+
+    // FlushAll seals Track 2 Gain and releases publication admission.
+    control.flush_all().unwrap();
+    let _ = callback.prepare_slots(|_| Ok(clock(340, 0)));
+    callback.finish_quantum(360, true);
+    assert!(matches!(
+        control.try_receipt(),
+        Some(Receipt::Finished {
+            target,
+            performance_frame: 340,
+            content_frame: 440,
+            ..
+        }) if target == t2_gain
+    ));
+    assert_eq!(control.active_count(), 0);
+    assert!(status.publication_reserve_for_test());
+    assert!(!callback.receipt_fault);
+}
+
+#[test]
+fn multi_slot_capacity_32_coordinated_flush_and_zero_callback_allocations() {
+    let (mut control, mut callback) = channel();
+    for i in 0..MAX_CONCURRENT_TARGETS {
+        let t = Target {
+            track_id: (i + 1) as u64,
+            control: if i % 2 == 0 {
+                hex_engine::MixerRecordingControl::Gain
+            } else {
+                hex_engine::MixerRecordingControl::Mute
+            },
+            gesture_serial: (i + 1) as u64,
+            ..target()
+        };
+        control
+            .begin_with_release(t, 0.5, ReleaseMode::HoldLatch)
+            .unwrap();
+    }
+    assert_eq!(control.active_count(), MAX_CONCURRENT_TARGETS);
+    let overflow = Target {
+        track_id: (MAX_CONCURRENT_TARGETS + 1) as u64,
+        control: hex_engine::MixerRecordingControl::Gain,
+        gesture_serial: (MAX_CONCURRENT_TARGETS + 1) as u64,
+        ..target()
+    };
+    assert!(
+        control
+            .begin_with_release(overflow, 0.5, ReleaseMode::HoldLatch)
+            .is_err()
+    );
+
+    let run_callback_scope = |cb: &mut Callback| {
+        let prepared = cb.prepare_slots(|_| Ok(clock(0, 0)));
+        assert_eq!(prepared.iter().count(), MAX_CONCURRENT_TARGETS);
+        cb.finish_quantum(16, true);
+    };
+    #[cfg(feature = "allocation-probe")]
+    {
+        let counts = allocation_counter::measure(|| run_callback_scope(&mut callback));
+        assert_eq!(
+            (
+                counts.count_total,
+                counts.bytes_total,
+                counts.count_current,
+                counts.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+    }
+    #[cfg(not(feature = "allocation-probe"))]
+    run_callback_scope(&mut callback);
+
+    let mut applied = 0usize;
+    while let Some(r) = control.try_receipt() {
+        assert!(matches!(r, Receipt::Applied { .. }));
+        applied += 1;
+    }
+    assert_eq!(applied, MAX_CONCURRENT_TARGETS);
+
+    // Without FlushAll, try_coordinated_flush returns false and preserves slots.
+    assert!(!callback.try_coordinated_flush(|_| Ok(clock(16, 0))));
+
+    // Queue coordinated FlushAll and measure zero allocations on callback flush.
+    control.flush_all().unwrap();
+    #[cfg(feature = "allocation-probe")]
+    {
+        let counts = allocation_counter::measure(|| {
+            assert!(callback.try_coordinated_flush(|_| Ok(clock(16, 0))));
+        });
+        assert_eq!(
+            (
+                counts.count_total,
+                counts.bytes_total,
+                counts.count_current,
+                counts.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+    }
+    #[cfg(not(feature = "allocation-probe"))]
+    assert!(callback.try_coordinated_flush(|_| Ok(clock(16, 0))));
+
+    let mut finished = 0usize;
+    while let Some(r) = control.try_receipt() {
+        assert!(matches!(
+            r,
+            Receipt::Finished {
+                performance_frame: 16,
+                content_frame: 116,
+                ..
+            }
+        ));
+        finished += 1;
+    }
+    assert_eq!(finished, MAX_CONCURRENT_TARGETS);
+    assert_eq!(control.active_count(), 0);
+    assert!(!callback.receipt_fault);
+}

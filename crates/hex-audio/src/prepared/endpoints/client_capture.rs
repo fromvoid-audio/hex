@@ -184,6 +184,11 @@ impl Client {
             .owner_ref()
             .and_then(|e| e.native_parameter_input.target())
     }
+    pub fn native_parameter_active_count(&self) -> usize {
+        self.endpoints
+            .owner_ref()
+            .map_or(0, |e| e.native_parameter_input.active_count())
+    }
     pub fn native_parameter_begin(
         &mut self,
         target: crate::native_parameter_input::Target,
@@ -195,6 +200,18 @@ impl Client {
             .native_parameter_input
             .begin(target, value)
     }
+    pub fn native_parameter_begin_with_release(
+        &mut self,
+        target: crate::native_parameter_input::Target,
+        value: hex_lattice::NativeTransientValue,
+        release: crate::native_parameter_input::ReleaseMode,
+    ) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .native_parameter_input
+            .begin_with_release(target, value, release)
+    }
     pub fn native_parameter_change(
         &mut self,
         value: hex_lattice::NativeTransientValue,
@@ -205,6 +222,17 @@ impl Client {
             .native_parameter_input
             .change(value)
     }
+    pub fn native_parameter_change_for(
+        &mut self,
+        target: crate::native_parameter_input::Target,
+        value: hex_lattice::NativeTransientValue,
+    ) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .native_parameter_input
+            .change_for(target, value)
+    }
     pub fn native_parameter_release(&mut self) -> Result<(), &'static str> {
         self.endpoints
             .owner_mut()
@@ -212,12 +240,49 @@ impl Client {
             .native_parameter_input
             .release()
     }
+    pub fn native_parameter_release_for(
+        &mut self,
+        target: crate::native_parameter_input::Target,
+    ) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .native_parameter_input
+            .release_for(target)
+    }
     pub fn native_parameter_cancel(&mut self) -> Result<(), &'static str> {
         self.endpoints
             .owner_mut()
             .ok_or("audio client is closed")?
             .native_parameter_input
             .cancel()
+    }
+    pub fn native_parameter_cancel_for(
+        &mut self,
+        target: crate::native_parameter_input::Target,
+    ) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .native_parameter_input
+            .cancel_for(target)
+    }
+    pub fn native_parameter_flush_owner(
+        &mut self,
+        owner: hex_lattice::ProcessorChainOwner,
+    ) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .native_parameter_input
+            .flush_owner(owner)
+    }
+    pub fn native_parameter_flush_all(&mut self) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .native_parameter_input
+            .flush_all()
     }
     pub fn native_parameter_receipt(&mut self) -> Option<crate::native_parameter_input::Receipt> {
         self.endpoints
@@ -230,6 +295,11 @@ impl Client {
             .owner_ref()
             .and_then(|e| e.gain_recording.target())
     }
+    pub fn gain_active_count(&self) -> usize {
+        self.endpoints
+            .owner_ref()
+            .map_or(0, |e| e.gain_recording.active_count())
+    }
     pub fn gain_begin(
         &mut self,
         target: crate::gain_recording::Target,
@@ -241,12 +311,35 @@ impl Client {
             .gain_recording
             .begin(target, gain)
     }
+    pub fn gain_begin_with_release(
+        &mut self,
+        target: crate::gain_recording::Target,
+        gain: f32,
+        release: crate::gain_recording::ReleaseMode,
+    ) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .gain_recording
+            .begin_with_release(target, gain, release)
+    }
     pub fn gain_change(&mut self, gain: f32) -> Result<(), &'static str> {
         self.endpoints
             .owner_mut()
             .ok_or("audio client is closed")?
             .gain_recording
             .change(gain)
+    }
+    pub fn gain_change_for(
+        &mut self,
+        target: crate::gain_recording::Target,
+        gain: f32,
+    ) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .gain_recording
+            .change_for(target, gain)
     }
     pub fn gain_release(&mut self) -> Result<(), &'static str> {
         self.endpoints
@@ -255,12 +348,46 @@ impl Client {
             .gain_recording
             .release()
     }
+    pub fn gain_release_for(
+        &mut self,
+        target: crate::gain_recording::Target,
+    ) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .gain_recording
+            .release_for(target)
+    }
     pub fn gain_cancel(&mut self) -> Result<(), &'static str> {
         self.endpoints
             .owner_mut()
             .ok_or("audio client is closed")?
             .gain_recording
             .cancel()
+    }
+    pub fn gain_cancel_for(
+        &mut self,
+        target: crate::gain_recording::Target,
+    ) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .gain_recording
+            .cancel_for(target)
+    }
+    pub fn gain_flush_owner(&mut self, track_id: u64) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .gain_recording
+            .flush_owner(track_id)
+    }
+    pub fn gain_flush_all(&mut self) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .gain_recording
+            .flush_all()
     }
     pub fn gain_receipt(&mut self) -> Option<crate::gain_recording::Receipt> {
         self.endpoints

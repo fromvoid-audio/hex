@@ -1,17 +1,18 @@
-//! One source-fenced native control endpoint. Commands and receipts carry Copy
-//! values only; engine processing and final checked sink delivery are separate.
-//! This endpoint requires playing transport and direct output. Stopped
-//! monitoring/audition and the delayed whole-output worker profile are not
-//! implemented. Callback admission refuses these requests without fabricating
-//! delivery clocks, retiring their normal credits and one aborted terminal.
-//! Sixty-four normal commands may be outstanding; Release and Cancel each keep
-//! a reserved terminal slot. There is no recording-duration/event lifetime cap.
+//! Source-fenced native parameter automation control endpoint supporting up to
+//! `MAX_CONCURRENT_TARGETS` simultaneous Touch/Latch/Write overrides across
+//! Tracks, Returns, Main, and Sources with zero audio-thread allocations.
+//! Commands and receipts carry Copy values only; engine processing and final
+//! checked sink delivery are separate.
+//! Sixty-four normal commands may be outstanding; each concurrent target plus
+//! Release and Cancel keeps reserved terminal capacity.
 use crate::{
-    live_delivery::{CAPACITY, Credits, IN_FLIGHT, Pending},
+    live_delivery::{
+        CAPACITY, Credits, IN_FLIGHT, MAX_CONCURRENT_TARGETS as LIVE_MAX_TARGETS, Pending,
+    },
     prepared::{AppliedAudioSource, Status},
 };
 use hex_engine::{NativeParameterApplication, NativeParameterInputTarget};
-use hex_lattice::{NativeTransientOperation, NativeTransientValue};
+use hex_lattice::{NativeTransientOperation, NativeTransientValue, ProcessorChainOwner};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::sync::Arc;
 
@@ -22,6 +23,14 @@ pub const MAX_PENDING_VALUE_RECEIPTS: usize = IN_FLIGHT;
 /// Maximum outstanding receipts including reserved terminal capacity.
 pub const MAX_PENDING_RECEIPTS: usize = CAPACITY;
 
+/// Maximum concurrent active/latched native parameter overrides.
+pub const MAX_CONCURRENT_TARGETS: usize = LIVE_MAX_TARGETS;
+
+/// Per-target release behavior matching `hex-engine`'s `LiveOverrideRelease`:
+/// `Rejoin` clears and rejoins the underlying curve on pointer release (Touch),
+/// while `HoldLatch` keeps holding the written value until explicitly flushed (Latch/Write).
+pub use hex_engine::LiveOverrideRelease as ReleaseMode;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Target {
     pub source: AppliedAudioSource,
@@ -30,6 +39,7 @@ pub struct Target {
     /// Strictly increasing per endpoint, including cancelled gestures.
     pub gesture_serial: u64,
 }
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AbortReason {
     SourceChanged,
@@ -41,6 +51,7 @@ pub enum AbortReason {
     Cancelled,
     ClockExhausted,
 }
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Receipt {
     Applied {
@@ -61,6 +72,7 @@ pub enum Receipt {
         reason: AbortReason,
     },
 }
+
 impl Receipt {
     pub fn target(self) -> Target {
         match self {
@@ -71,46 +83,124 @@ impl Receipt {
         }
     }
 }
+
 #[derive(Clone, Copy)]
 enum Kind {
-    Set(NativeTransientValue),
+    Set {
+        value: NativeTransientValue,
+        release: ReleaseMode,
+    },
     Release,
     Cancel,
+    FlushOwner(ProcessorChainOwner),
+    FlushAll,
 }
+
 #[derive(Clone, Copy)]
 struct Command {
     target: Target,
     sequence: u64,
     kind: Kind,
 }
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Finishing {
     Release,
     Cancel,
+    Flush,
 }
+
+#[derive(Clone, Copy)]
+struct ControlSlot {
+    target: Target,
+    release: ReleaseMode,
+    sequence: u64,
+    latched: bool,
+    finishing: Option<Finishing>,
+}
+
 pub struct Control {
     commands: Producer<Command>,
     receipts: Consumer<Receipt>,
-    target: Option<Target>,
+    slots: [Option<ControlSlot>; MAX_CONCURRENT_TARGETS],
     last_gesture: u64,
-    sequence: u64,
     credits: Credits,
-    finishing: Option<Finishing>,
     status: Option<Arc<Status>>,
 }
+
+#[derive(Clone, Copy)]
+struct CallbackSlot {
+    target: Target,
+    release: ReleaseMode,
+    value: Option<NativeTransientOperation>,
+    latched: bool,
+    flushing: bool,
+    staged: Option<Command>,
+}
+
+/// Zero-allocation action emitted by [`Callback::prepare_slots`] to synchronize
+/// `hex_engine`'s single-slot or multi-slot native parameter overrides.
+#[derive(Clone, Copy)]
+pub(crate) struct PreparedNativeSlot {
+    pub(crate) target: Target,
+    pub(crate) operation: NativeTransientOperation,
+    pub(crate) release: ReleaseMode,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PreparedNativeOverrides {
+    slots: [Option<PreparedNativeSlot>; MAX_CONCURRENT_TARGETS],
+    len: usize,
+    pub(crate) use_multi: bool,
+}
+
+impl PreparedNativeOverrides {
+    fn empty() -> Self {
+        Self {
+            slots: [None; MAX_CONCURRENT_TARGETS],
+            len: 0,
+            use_multi: false,
+        }
+    }
+
+    fn push(&mut self, slot: PreparedNativeSlot) {
+        if let Some(entry) = self.slots.get_mut(self.len) {
+            *entry = Some(slot);
+            self.len += 1;
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    pub(crate) fn first(&self) -> Option<PreparedNativeSlot> {
+        self.slots[0]
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = PreparedNativeSlot> + '_ {
+        self.slots[..self.len].iter().flatten().copied()
+    }
+}
+
 pub(crate) struct Callback {
     commands: Consumer<Command>,
     receipts: Producer<Receipt>,
-    owner: Option<Target>,
-    value: Option<NativeTransientOperation>,
-    staged: Option<Command>,
+    slots: [Option<CallbackSlot>; MAX_CONCURRENT_TARGETS],
     pending: Pending<Receipt>,
-    // Control issues strictly increasing gesture serials. Keep the terminal
-    // watermark after the owner is cleared: late old commands still owe a
-    // normal receipt, but cannot consume another reserved terminal slot.
-    last_terminated_gesture: u64,
+    // Control issues strictly increasing gesture serials. Keep a monotonic
+    // watermark for all serials below active gestures plus a bounded inline
+    // set for out-of-order terminations while sibling concurrent slots remain open.
+    terminated_watermark: u64,
+    terminated_recent: [u64; CAPACITY],
+    terminated_recent_len: usize,
     pub(crate) receipt_fault: bool,
 }
+
 /// Allocate the entire native endpoint on control. Its fixed pending receipts
 /// must not inflate every outer prepared-callback constructor/move stack frame.
 /// The existing prepared callback retains and retires this Box on control.
@@ -121,48 +211,83 @@ pub(crate) fn channel() -> (Control, Box<Callback>) {
         Control {
             commands,
             receipts,
-            target: None,
+            slots: [None; MAX_CONCURRENT_TARGETS],
             last_gesture: 0,
-            sequence: 0,
             credits: Credits::default(),
-            finishing: None,
             status: None,
         },
         Box::new(Callback {
             commands: incoming,
             receipts: returning,
-            owner: None,
-            value: None,
-            staged: None,
+            slots: [None; MAX_CONCURRENT_TARGETS],
             pending: Pending::default(),
-            last_terminated_gesture: 0,
+            terminated_watermark: 0,
+            terminated_recent: [0; CAPACITY],
+            terminated_recent_len: 0,
             receipt_fault: false,
         }),
     )
 }
+
 pub(crate) fn constructor_storage_quote() -> Option<usize> {
     use crate::native_callback_owner::ChannelStorage;
     ChannelStorage::ring_bytes::<Command>(CAPACITY)?
         .checked_add(ChannelStorage::ring_bytes::<Receipt>(CAPACITY)?)?
         .checked_add(std::mem::size_of::<Callback>())
 }
+
 impl Control {
     pub(crate) fn bind_status(&mut self, status: Arc<Status>) {
         self.status = Some(status);
     }
+
     pub fn target(&self) -> Option<Target> {
-        self.target
+        self.slots.iter().flatten().next().map(|slot| slot.target)
     }
-    /// Queue a playing-transport gesture. Queue acceptance is not application:
-    /// callback admission authoritatively refuses stopped/stale sources and
-    /// delayed whole-output worker profiles, returning credits and one terminal
-    /// through the same receipt channel.
+
+    pub fn active_count(&self) -> usize {
+        self.slots.iter().filter(|slot| slot.is_some()).count()
+    }
+
+    pub fn active_targets(&self) -> impl Iterator<Item = Target> + '_ {
+        self.slots.iter().flatten().map(|slot| slot.target)
+    }
+
+    pub fn is_latched(&self, target: Target) -> bool {
+        self.slots
+            .iter()
+            .flatten()
+            .any(|slot| slot.target == target && slot.latched)
+    }
+
+    /// Queue a playing-transport gesture with Touch (`ReleaseMode::Rejoin`) semantics.
     pub fn begin(
         &mut self,
         target: Target,
         value: NativeTransientValue,
     ) -> Result<(), &'static str> {
-        if self.target.is_some() || !self.credits.is_empty() {
+        self.begin_with_release(target, value, ReleaseMode::Rejoin)
+    }
+
+    /// Queue a playing-transport gesture with explicit [`ReleaseMode`] semantics
+    /// (`Rejoin` for Touch, `HoldLatch` for Latch/Write). Supports up to
+    /// `MAX_CONCURRENT_TARGETS` simultaneous targets.
+    pub fn begin_with_release(
+        &mut self,
+        target: Target,
+        value: NativeTransientValue,
+        release: ReleaseMode,
+    ) -> Result<(), &'static str> {
+        let was_empty = self.active_count() == 0;
+        if was_empty && !self.credits.is_empty() {
+            return Err("finish native parameter input and drain its receipts first");
+        }
+        if self
+            .slots
+            .iter()
+            .flatten()
+            .any(|slot| slot.target == target || slot.target.input == target.input)
+        {
             return Err("finish native parameter input and drain its receipts first");
         }
         if target.source.output_identity == 0
@@ -176,6 +301,14 @@ impl Control {
         if value.target() != target.input.target() {
             return Err("native parameter input value targets another control");
         }
+        if !self.credits.available() {
+            return Err("native parameter input is applying; retry the value");
+        }
+        let empty_index = self
+            .slots
+            .iter()
+            .position(Option::is_none)
+            .ok_or("concurrent native parameter input capacity exceeded")?;
         let status = self
             .status
             .as_ref()
@@ -188,29 +321,54 @@ impl Control {
         {
             return Err("native parameter input source changed");
         }
-        status.reserve_native_parameter_input()?;
+        if was_empty {
+            status.reserve_native_parameter_input()?;
+        }
         if self
             .commands
             .push(Command {
                 target,
                 sequence: 1,
-                kind: Kind::Set(value),
+                kind: Kind::Set { value, release },
             })
             .is_err()
         {
-            status.native_parameter_input_end();
+            if was_empty {
+                status.native_parameter_input_end();
+            }
             return Err("native parameter input command queue is full");
         }
-        self.target = Some(target);
+        self.slots[empty_index] = Some(ControlSlot {
+            target,
+            release,
+            sequence: 1,
+            latched: false,
+            finishing: None,
+        });
         self.last_gesture = target.gesture_serial;
-        self.sequence = 1;
         self.credits.issued();
-        self.finishing = None;
         Ok(())
     }
+
     pub fn change(&mut self, value: NativeTransientValue) -> Result<(), &'static str> {
-        let target = self.target.ok_or("native parameter input has not begun")?;
-        if self.finishing.is_some() {
+        let target = self
+            .target()
+            .ok_or("native parameter input has not begun")?;
+        self.change_for(target, value)
+    }
+
+    pub fn change_for(
+        &mut self,
+        target: Target,
+        value: NativeTransientValue,
+    ) -> Result<(), &'static str> {
+        let slot_index = self
+            .slots
+            .iter()
+            .position(|slot| slot.is_some_and(|s| s.target == target))
+            .ok_or("native parameter input has not begun")?;
+        let slot = self.slots[slot_index].ok_or("native parameter input has not begun")?;
+        if slot.finishing.is_some() {
             return Err("native parameter input is finishing");
         }
         if value.target() != target.input.target() {
@@ -219,7 +377,7 @@ impl Control {
         if !self.credits.available() {
             return Err("native parameter input is applying; retry the value");
         }
-        let sequence = self
+        let sequence = slot
             .sequence
             .checked_add(1)
             .ok_or("native parameter input sequence is exhausted")?;
@@ -227,18 +385,53 @@ impl Control {
             .push(Command {
                 target,
                 sequence,
-                kind: Kind::Set(value),
+                kind: Kind::Set {
+                    value,
+                    release: slot.release,
+                },
             })
             .map_err(|_| "native parameter input command queue is full")?;
-        self.sequence = sequence;
+        if let Some(slot_mut) = &mut self.slots[slot_index] {
+            slot_mut.sequence = sequence;
+            slot_mut.latched = false;
+        }
         self.credits.issued();
         Ok(())
     }
+
     pub fn release(&mut self) -> Result<(), &'static str> {
-        if self.finishing.is_some() {
+        let target = self
+            .target()
+            .ok_or("native parameter input has not begun")?;
+        self.release_for(target)
+    }
+
+    pub fn release_for(&mut self, target: Target) -> Result<(), &'static str> {
+        let slot_index = self
+            .slots
+            .iter()
+            .position(|slot| slot.is_some_and(|s| s.target == target))
+            .ok_or("native parameter input has not begun")?;
+        let slot = self.slots[slot_index].ok_or("native parameter input has not begun")?;
+        if slot.finishing.is_some() {
             return Ok(());
         }
-        let target = self.target.ok_or("native parameter input has not begun")?;
+        if slot.release == ReleaseMode::HoldLatch {
+            if slot.latched {
+                return Ok(());
+            }
+            self.commands
+                .push(Command {
+                    target,
+                    sequence: 0,
+                    kind: Kind::Release,
+                })
+                .map_err(|_| "native parameter input terminal reservation is unavailable")?;
+            if let Some(slot_mut) = &mut self.slots[slot_index] {
+                slot_mut.latched = true;
+            }
+            return Ok(());
+        }
         self.commands
             .push(Command {
                 target,
@@ -246,17 +439,36 @@ impl Control {
                 kind: Kind::Release,
             })
             .map_err(|_| "native parameter input terminal reservation is unavailable")?;
-        self.finishing = Some(Finishing::Release);
+        if let Some(slot_mut) = &mut self.slots[slot_index] {
+            slot_mut.finishing = Some(Finishing::Release);
+        }
         Ok(())
     }
+
     pub fn cancel(&mut self) -> Result<(), &'static str> {
-        if self.finishing == Some(Finishing::Cancel) {
+        let target = self
+            .target()
+            .ok_or("native parameter input has not begun")?;
+        self.cancel_for(target)
+    }
+
+    pub fn cancel_for(&mut self, target: Target) -> Result<(), &'static str> {
+        let slot_index = self
+            .slots
+            .iter()
+            .position(|slot| slot.is_some_and(|s| s.target == target))
+            .ok_or("native parameter input has not begun")?;
+        let slot = self.slots[slot_index].ok_or("native parameter input has not begun")?;
+        if slot.finishing == Some(Finishing::Cancel) {
             return Ok(());
         }
-        let target = self.target.ok_or("native parameter input has not begun")?;
-        // This bounded marker also wins after Release was consumed but before
-        // its actual sink-delivery check. The second terminal slot stays reserved.
-        if let Some(status) = &self.status {
+        // When a single gesture is active, preserve the immediate atomic revocation
+        // watermark so cancel also wins after Release was consumed but before sink check.
+        // When multiple concurrent gestures are active, route per-target Cancel via the ring
+        // so cancelling a higher-serial gesture never revokes a lower-serial latched gesture.
+        if self.active_count() == 1
+            && let Some(status) = &self.status
+        {
             status.revoke_native_parameter_input(target.gesture_serial);
         }
         self.commands
@@ -266,9 +478,66 @@ impl Control {
                 kind: Kind::Cancel,
             })
             .map_err(|_| "native parameter input cancel reservation is unavailable")?;
-        self.finishing = Some(Finishing::Cancel);
+        if let Some(slot_mut) = &mut self.slots[slot_index] {
+            slot_mut.finishing = Some(Finishing::Cancel);
+        }
         Ok(())
     }
+
+    /// Seal all active or latched native parameter overrides belonging to `owner`
+    /// at the exact current callback playback clock and emit valid `Finished` receipts.
+    pub fn flush_owner(&mut self, owner: ProcessorChainOwner) -> Result<(), &'static str> {
+        let Some(first_target) = self
+            .slots
+            .iter()
+            .flatten()
+            .find(|slot| slot.target.input.identity().owner() == owner && slot.finishing.is_none())
+            .map(|slot| slot.target)
+        else {
+            return Ok(());
+        };
+        self.commands
+            .push(Command {
+                target: first_target,
+                sequence: 0,
+                kind: Kind::FlushOwner(owner),
+            })
+            .map_err(|_| "native parameter input terminal reservation is unavailable")?;
+        for slot in self.slots.iter_mut().flatten() {
+            if slot.target.input.identity().owner() == owner && slot.finishing.is_none() {
+                slot.finishing = Some(Finishing::Flush);
+            }
+        }
+        Ok(())
+    }
+
+    /// Seal all active or latched native parameter overrides across every owner
+    /// at the exact current callback playback clock and emit valid `Finished` receipts.
+    pub fn flush_all(&mut self) -> Result<(), &'static str> {
+        let Some(first_target) = self
+            .slots
+            .iter()
+            .flatten()
+            .find(|slot| slot.finishing.is_none())
+            .map(|slot| slot.target)
+        else {
+            return Ok(());
+        };
+        self.commands
+            .push(Command {
+                target: first_target,
+                sequence: 0,
+                kind: Kind::FlushAll,
+            })
+            .map_err(|_| "native parameter input terminal reservation is unavailable")?;
+        for slot in self.slots.iter_mut().flatten() {
+            if slot.finishing.is_none() {
+                slot.finishing = Some(Finishing::Flush);
+            }
+        }
+        Ok(())
+    }
+
     pub fn try_receipt(&mut self) -> Option<Receipt> {
         let receipt = self.receipts.pop().ok()?;
         if matches!(
@@ -277,29 +546,38 @@ impl Control {
         ) {
             self.credits.retired();
         }
-        if self.target == Some(receipt.target())
-            && matches!(receipt, Receipt::Finished { .. } | Receipt::Aborted { .. })
-        {
-            self.target = None;
-            self.finishing = None;
-            if let Some(status) = &self.status {
+        if matches!(receipt, Receipt::Finished { .. } | Receipt::Aborted { .. }) {
+            let receipt_target = receipt.target();
+            let mut removed = false;
+            for slot in &mut self.slots {
+                if slot.is_some_and(|s| s.target == receipt_target) {
+                    *slot = None;
+                    removed = true;
+                    break;
+                }
+            }
+            if removed
+                && self.active_count() == 0
+                && let Some(status) = &self.status
+            {
                 status.native_parameter_input_end();
             }
         }
         Some(receipt)
     }
 }
+
 impl Callback {
     pub(crate) fn has_input(&self) -> bool {
-        self.owner.is_some()
-            || self.value.is_some()
-            || self.staged.is_some()
+        self.slots.iter().any(Option::is_some)
             || !self.pending.is_empty()
             || !self.commands.is_empty()
     }
-    pub(crate) fn owner(&self) -> Option<Target> {
-        self.owner
+
+    pub(crate) fn active_targets(&self) -> impl Iterator<Item = Target> + '_ {
+        self.slots.iter().flatten().map(|slot| slot.target)
     }
+
     pub(crate) fn constructor_channel_storage(
         &self,
     ) -> Option<crate::native_callback_owner::ChannelStorage> {
@@ -314,14 +592,60 @@ impl Callback {
                 shared_handles: 0,
             })
     }
+
     fn terminated(&self, target: Target) -> bool {
-        target.gesture_serial <= self.last_terminated_gesture
+        target.gesture_serial <= self.terminated_watermark
+            || self.terminated_recent[..self.terminated_recent_len].contains(&target.gesture_serial)
     }
+
+    fn mark_terminated(&mut self, gesture_serial: u64) {
+        if self.slots.iter().all(Option::is_none) {
+            let mut watermark = self.terminated_watermark.max(gesture_serial);
+            for &serial in &self.terminated_recent[..self.terminated_recent_len] {
+                watermark = watermark.max(serial);
+            }
+            self.terminated_watermark = watermark;
+            self.terminated_recent_len = 0;
+        } else if gesture_serial > self.terminated_watermark
+            && !self.terminated_recent[..self.terminated_recent_len].contains(&gesture_serial)
+        {
+            if self.terminated_recent_len < CAPACITY {
+                self.terminated_recent[self.terminated_recent_len] = gesture_serial;
+                self.terminated_recent_len += 1;
+            } else {
+                // Compact below the smallest active gesture serial.
+                let min_active = self
+                    .slots
+                    .iter()
+                    .flatten()
+                    .map(|s| s.target.gesture_serial)
+                    .min()
+                    .unwrap_or(u64::MAX);
+                let mut write = 0usize;
+                for read in 0..self.terminated_recent_len {
+                    let s = self.terminated_recent[read];
+                    if s < min_active {
+                        self.terminated_watermark = self.terminated_watermark.max(s);
+                    } else {
+                        self.terminated_recent[write] = s;
+                        write += 1;
+                    }
+                }
+                self.terminated_recent_len = write;
+                if self.terminated_recent_len < CAPACITY {
+                    self.terminated_recent[self.terminated_recent_len] = gesture_serial;
+                    self.terminated_recent_len += 1;
+                }
+            }
+        }
+    }
+
     fn emit(&mut self, receipt: Receipt) {
         if self.receipts.push(receipt).is_err() {
             self.receipt_fault = true;
         }
     }
+
     fn discard(&mut self, command: Command) {
         if command.sequence != 0 {
             self.emit(Receipt::Superseded {
@@ -330,84 +654,454 @@ impl Callback {
             });
         }
     }
-    pub(crate) fn prepare(
+
+    fn find_slot(&self, target: Target) -> Option<usize> {
+        self.slots
+            .iter()
+            .position(|slot| slot.is_some_and(|s| s.target == target))
+    }
+
+    pub(crate) fn abort_target(&mut self, target: Target, reason: AbortReason) {
+        if let Some(idx) = self.find_slot(target) {
+            self.abort_slot(idx, reason);
+        }
+    }
+
+    fn abort_slot(&mut self, slot_index: usize, reason: AbortReason) {
+        let Some(slot) = self.slots[slot_index].take() else {
+            return;
+        };
+        if let Some(command) = slot.staged {
+            self.discard(command);
+        }
+        let target = slot.target;
+        let mut to_discard = [None; CAPACITY];
+        let mut discard_len = 0usize;
+        self.pending.drain_matching(
+            |receipt| receipt.target() == target,
+            |receipt| {
+                if let Receipt::Applied {
+                    target, sequence, ..
+                } = receipt
+                    && discard_len < CAPACITY
+                {
+                    to_discard[discard_len] = Some(Receipt::Superseded { target, sequence });
+                    discard_len += 1;
+                }
+            },
+        );
+        for receipt in to_discard[..discard_len].iter().flatten().copied() {
+            self.emit(receipt);
+        }
+        if !self.terminated(target) {
+            self.mark_terminated(target.gesture_serial);
+            self.emit(Receipt::Aborted { target, reason });
+        }
+    }
+
+    pub(crate) fn prepare_slots(
         &mut self,
         mut admit: impl FnMut(Target) -> Result<(), AbortReason>,
-    ) -> Option<NativeTransientOperation> {
-        if let Some(owner) = self.owner
-            && let Err(reason) = admit(owner)
-        {
-            self.abort(reason);
+    ) -> PreparedNativeOverrides {
+        // Re-validate all active/latched slots first.
+        for idx in 0..MAX_CONCURRENT_TARGETS {
+            if let Some(slot) = self.slots[idx]
+                && let Err(reason) = admit(slot.target)
+            {
+                self.abort_slot(idx, reason);
+            }
         }
+
         let count = self.commands.slots().min(CAPACITY);
         for _ in 0..count {
             let Ok(command) = self.commands.pop() else {
                 break;
             };
-            if self.terminated(command.target) {
-                self.discard(command);
-                continue;
-            }
-            if matches!(command.kind, Kind::Cancel) {
-                if self.owner == Some(command.target) {
-                    self.abort(AbortReason::Cancelled);
+            match command.kind {
+                Kind::Cancel => {
+                    if !self.terminated(command.target)
+                        && let Some(idx) = self.find_slot(command.target)
+                    {
+                        self.abort_slot(idx, AbortReason::Cancelled);
+                    }
                 }
-                continue;
+                Kind::FlushOwner(owner) => {
+                    for idx in 0..MAX_CONCURRENT_TARGETS {
+                        let Some(slot) = self.slots[idx] else {
+                            continue;
+                        };
+                        if slot.target.input.identity().owner() != owner || slot.flushing {
+                            continue;
+                        }
+                        if let Err(reason) = admit(slot.target) {
+                            self.abort_slot(idx, reason);
+                            continue;
+                        }
+                        if let Some(prev) = self.slots[idx].as_mut().and_then(|s| s.staged.take()) {
+                            self.discard(prev);
+                        }
+                        if let Some(slot_mut) = &mut self.slots[idx] {
+                            slot_mut.latched = false;
+                            slot_mut.flushing = true;
+                            slot_mut.release = ReleaseMode::Rejoin;
+                            slot_mut.value =
+                                Some(NativeTransientOperation::Clear(slot.target.input.target()));
+                            slot_mut.staged = Some(Command {
+                                target: slot.target,
+                                sequence: 0,
+                                kind: Kind::Release,
+                            });
+                        }
+                    }
+                }
+                Kind::FlushAll => {
+                    for idx in 0..MAX_CONCURRENT_TARGETS {
+                        let Some(slot) = self.slots[idx] else {
+                            continue;
+                        };
+                        if slot.flushing {
+                            continue;
+                        }
+                        if let Err(reason) = admit(slot.target) {
+                            self.abort_slot(idx, reason);
+                            continue;
+                        }
+                        if let Some(prev) = self.slots[idx].as_mut().and_then(|s| s.staged.take()) {
+                            self.discard(prev);
+                        }
+                        if let Some(slot_mut) = &mut self.slots[idx] {
+                            slot_mut.latched = false;
+                            slot_mut.flushing = true;
+                            slot_mut.release = ReleaseMode::Rejoin;
+                            slot_mut.value =
+                                Some(NativeTransientOperation::Clear(slot.target.input.target()));
+                            slot_mut.staged = Some(Command {
+                                target: slot.target,
+                                sequence: 0,
+                                kind: Kind::Release,
+                            });
+                        }
+                    }
+                }
+                Kind::Set { value, release } => {
+                    if self.terminated(command.target) {
+                        self.discard(command);
+                        continue;
+                    }
+                    if let Some(idx) = self.find_slot(command.target) {
+                        if let Err(reason) = admit(command.target) {
+                            self.discard(command);
+                            self.abort_slot(idx, reason);
+                            continue;
+                        }
+                        if let Some(prev) = self.slots[idx].as_mut().and_then(|s| s.staged.take()) {
+                            self.discard(prev);
+                        }
+                        if let Some(slot_mut) = &mut self.slots[idx] {
+                            slot_mut.value = Some(NativeTransientOperation::Set(value));
+                            slot_mut.latched = false;
+                            slot_mut.staged = Some(command);
+                        }
+                    } else {
+                        let conflict = self
+                            .slots
+                            .iter()
+                            .flatten()
+                            .any(|s| s.target.input == command.target.input);
+                        if conflict {
+                            self.discard(command);
+                            continue;
+                        }
+                        if let Err(reason) = admit(command.target) {
+                            self.discard(command);
+                            self.mark_terminated(command.target.gesture_serial);
+                            self.emit(Receipt::Aborted {
+                                target: command.target,
+                                reason,
+                            });
+                            continue;
+                        }
+                        let Some(empty_idx) = self.slots.iter().position(Option::is_none) else {
+                            self.discard(command);
+                            self.mark_terminated(command.target.gesture_serial);
+                            self.emit(Receipt::Aborted {
+                                target: command.target,
+                                reason: AbortReason::OutputFailed,
+                            });
+                            continue;
+                        };
+                        self.slots[empty_idx] = Some(CallbackSlot {
+                            target: command.target,
+                            release,
+                            value: Some(NativeTransientOperation::Set(value)),
+                            latched: false,
+                            flushing: false,
+                            staged: Some(command),
+                        });
+                    }
+                }
+                Kind::Release => {
+                    if self.terminated(command.target) {
+                        continue;
+                    }
+                    let Some(idx) = self.find_slot(command.target) else {
+                        continue;
+                    };
+                    let Some(slot) = self.slots[idx] else {
+                        continue;
+                    };
+                    if slot.flushing {
+                        continue;
+                    }
+                    if let Err(reason) = admit(command.target) {
+                        self.abort_slot(idx, reason);
+                        continue;
+                    }
+                    if slot.release == ReleaseMode::HoldLatch {
+                        if let Some(slot_mut) = &mut self.slots[idx] {
+                            slot_mut.latched = true;
+                        }
+                    } else {
+                        if let Some(prev) = self.slots[idx].as_mut().and_then(|s| s.staged.take()) {
+                            self.discard(prev);
+                        }
+                        if let Some(slot_mut) = &mut self.slots[idx] {
+                            slot_mut.value = Some(NativeTransientOperation::Clear(
+                                command.target.input.target(),
+                            ));
+                            slot_mut.staged = Some(command);
+                        }
+                    }
+                }
             }
-            if self.owner.is_some_and(|owner| owner != command.target) {
-                self.discard(command);
-                continue;
-            }
-            if let Err(reason) = admit(command.target) {
-                self.discard(command);
-                self.owner = Some(command.target);
-                self.abort(reason);
-                continue;
-            }
-            if let Some(previous) = self.staged.take() {
-                self.discard(previous);
-            }
-            self.owner = Some(command.target);
-            self.value = Some(match command.kind {
-                Kind::Set(value) => NativeTransientOperation::Set(value),
-                Kind::Release => NativeTransientOperation::Clear(command.target.input.target()),
-                Kind::Cancel => continue,
-            });
-            self.staged = Some(command);
         }
-        self.value
+
+        let mut prepared = PreparedNativeOverrides::empty();
+        let mut any_non_legacy = false;
+        for slot in self.slots.iter().flatten() {
+            if slot.release == ReleaseMode::HoldLatch || slot.flushing {
+                any_non_legacy = true;
+            }
+            if let Some(operation) = slot.value {
+                prepared.push(PreparedNativeSlot {
+                    target: slot.target,
+                    operation,
+                    release: slot.release,
+                });
+            }
+        }
+        prepared.use_multi = prepared.len() > 1 || any_non_legacy;
+        prepared
     }
-    /// Engine observations are speculative until this final checked sink write.
-    /// True means Clear reached the sink. Its remaining host ramp is owned by
-    /// the renderer and can finish without a live endpoint request.
-    pub(crate) fn finish_quantum(
+
+    /// Coordinated flush-before-stop: if a `FlushAll` command is queued (or
+    /// slots are already flushing), seals every active/latched slot at the
+    /// exact pre-stop playback clock and emits valid `Applied` + `Finished`
+    /// receipts without discarding recorded data. Returns `false` without
+    /// touching the command ring for uncoordinated transport changes.
+    pub(crate) fn try_coordinated_flush(
         &mut self,
-        application: Option<NativeParameterApplication>,
-        end: u64,
-        valid: bool,
-        cancelled: bool,
+        mut clock_for_target: impl FnMut(Target) -> Result<(u64, u64, u64), AbortReason>,
     ) -> bool {
-        if cancelled {
-            self.abort(AbortReason::Cancelled);
+        let queued = self.commands.slots().min(CAPACITY);
+        let flush_pos = if queued > 0 {
+            match self.commands.read_chunk(queued) {
+                Ok(chunk) => {
+                    let (first, second) = chunk.as_slices();
+                    first
+                        .iter()
+                        .chain(second.iter())
+                        .position(|cmd| matches!(cmd.kind, Kind::FlushAll))
+                }
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
+        let has_flushing = self.slots.iter().flatten().any(|slot| slot.flushing);
+        if flush_pos.is_none() && !has_flushing {
             return false;
         }
+        if let Some(pos) = flush_pos {
+            for _ in 0..=pos {
+                let Ok(command) = self.commands.pop() else {
+                    break;
+                };
+                match command.kind {
+                    Kind::Set { value, release } => {
+                        if self.terminated(command.target) {
+                            self.discard(command);
+                            continue;
+                        }
+                        if let Some(idx) = self.find_slot(command.target) {
+                            if let Some(prev) =
+                                self.slots[idx].as_mut().and_then(|s| s.staged.take())
+                            {
+                                self.discard(prev);
+                            }
+                            if let Some(slot_mut) = &mut self.slots[idx] {
+                                slot_mut.value = Some(NativeTransientOperation::Set(value));
+                                slot_mut.staged = Some(command);
+                            }
+                        } else if let Some(empty_idx) = self.slots.iter().position(Option::is_none)
+                        {
+                            self.slots[empty_idx] = Some(CallbackSlot {
+                                target: command.target,
+                                release,
+                                value: Some(NativeTransientOperation::Set(value)),
+                                latched: false,
+                                flushing: true,
+                                staged: Some(command),
+                            });
+                        } else {
+                            self.discard(command);
+                        }
+                    }
+                    Kind::Cancel => {
+                        if let Some(idx) = self.find_slot(command.target) {
+                            self.abort_slot(idx, AbortReason::Cancelled);
+                        }
+                    }
+                    Kind::FlushAll => {
+                        for slot in self.slots.iter_mut().flatten() {
+                            slot.flushing = true;
+                        }
+                    }
+                    Kind::FlushOwner(owner) => {
+                        for slot in self.slots.iter_mut().flatten() {
+                            if slot.target.input.identity().owner() == owner {
+                                slot.flushing = true;
+                            }
+                        }
+                    }
+                    Kind::Release => {}
+                }
+            }
+        }
+        for idx in 0..MAX_CONCURRENT_TARGETS {
+            let Some(slot) = self.slots[idx] else {
+                continue;
+            };
+            if !slot.flushing {
+                continue;
+            }
+            let target = slot.target;
+            let mut emitted_finished = false;
+            let mut buffered = [None; CAPACITY];
+            let mut buffered_len = 0usize;
+            self.pending.drain_matching(
+                |receipt| receipt.target() == target,
+                |receipt| {
+                    if buffered_len < CAPACITY {
+                        buffered[buffered_len] = Some(receipt);
+                        buffered_len += 1;
+                    }
+                },
+            );
+            for receipt in buffered[..buffered_len].iter().flatten().copied() {
+                if matches!(receipt, Receipt::Finished { .. }) {
+                    emitted_finished = true;
+                }
+                self.emit(receipt);
+            }
+            let clock = clock_for_target(target);
+            if let Some(cmd) = slot.staged
+                && cmd.sequence != 0
+            {
+                if let (
+                    Ok((arrangement_frame, loop_pass, performance_frame)),
+                    Kind::Set { value, .. },
+                ) = (clock, cmd.kind)
+                {
+                    self.emit(Receipt::Applied {
+                        target,
+                        sequence: cmd.sequence,
+                        application: NativeParameterApplication {
+                            identity: target.input.identity(),
+                            operation: NativeTransientOperation::Set(value),
+                            arrangement_frame,
+                            loop_pass,
+                            performance_frame,
+                            remaining_latency_frames: 0,
+                        },
+                    });
+                } else {
+                    self.discard(cmd);
+                }
+            }
+            if !emitted_finished {
+                match clock {
+                    Ok((arrangement_frame, loop_pass, performance_frame)) => {
+                        self.emit(Receipt::Finished {
+                            target,
+                            application: NativeParameterApplication {
+                                identity: target.input.identity(),
+                                operation: NativeTransientOperation::Clear(target.input.target()),
+                                arrangement_frame,
+                                loop_pass,
+                                performance_frame,
+                                remaining_latency_frames: 0,
+                            },
+                        });
+                    }
+                    Err(reason) => {
+                        self.emit(Receipt::Aborted { target, reason });
+                    }
+                }
+            }
+            self.slots[idx] = None;
+            self.mark_terminated(target.gesture_serial);
+        }
+        true
+    }
+
+    /// Engine observations are speculative until this final checked sink write.
+    /// Processes up to `MAX_CONCURRENT_TARGETS` applications drained from the
+    /// engine in this quantum with zero heap allocation. Returns `true` if every
+    /// completed slot finished cleanly via `Clear`.
+    pub(crate) fn finish_quantum_multi(
+        &mut self,
+        applications: &[Option<NativeParameterApplication>],
+        end: u64,
+        valid: bool,
+        mut is_cancelled: impl FnMut(Target) -> bool,
+    ) -> bool {
         if !valid {
             self.abort(AbortReason::OutputFailed);
             return false;
         }
-        if let (Some(command), Some(application)) = (self.staged, application) {
-            if application.identity != command.target.input.identity()
-                || Some(application.operation) != self.value
+        for idx in 0..MAX_CONCURRENT_TARGETS {
+            if let Some(slot) = self.slots[idx]
+                && is_cancelled(slot.target)
             {
-                self.abort(AbortReason::SourceChanged);
-                return false;
+                self.abort_slot(idx, AbortReason::Cancelled);
+            }
+        }
+        for application in applications.iter().flatten().copied() {
+            let Some(slot_idx) = self.slots.iter().position(|slot| {
+                slot.is_some_and(|s| {
+                    s.target.input.identity() == application.identity
+                        && s.target.input.target() == application.operation.target()
+                })
+            }) else {
+                continue;
+            };
+            let Some(slot) = self.slots[slot_idx] else {
+                continue;
+            };
+            let Some(command) = slot.staged else {
+                continue;
+            };
+            if Some(application.operation) != slot.value {
+                self.abort_slot(slot_idx, AbortReason::SourceChanged);
+                continue;
             }
             let Some(due) = application
                 .performance_frame
                 .checked_add(u64::from(application.remaining_latency_frames))
             else {
-                self.abort(AbortReason::ClockExhausted);
-                return false;
+                self.abort_slot(slot_idx, AbortReason::ClockExhausted);
+                continue;
             };
             let receipt = if command.sequence == 0 {
                 Receipt::Finished {
@@ -423,29 +1117,40 @@ impl Callback {
             };
             if self.pending.push(due, receipt).is_err() {
                 self.receipt_fault = true;
-                self.abort(AbortReason::OutputFailed);
-                return false;
+                self.abort_slot(slot_idx, AbortReason::OutputFailed);
+                continue;
             }
-            self.staged = None;
+            if let Some(slot_mut) = &mut self.slots[slot_idx] {
+                slot_mut.staged = None;
+            }
         }
         let mut finished = false;
         while let Some(receipt) = self.pending.pop_due(end) {
             self.emit(receipt);
             if let Receipt::Finished { target, .. } = receipt {
-                self.last_terminated_gesture =
-                    self.last_terminated_gesture.max(target.gesture_serial);
-                self.owner = None;
-                self.value = None;
+                if let Some(idx) = self.find_slot(target) {
+                    self.slots[idx] = None;
+                }
+                self.mark_terminated(target.gesture_serial);
                 finished = true;
             }
         }
         finished
     }
+
     pub(crate) fn abort(&mut self, reason: AbortReason) {
-        let mut owner = self.owner.take();
-        self.value = None;
-        if let Some(command) = self.staged.take() {
-            self.discard(command);
+        let mut aborted_targets = [None; MAX_CONCURRENT_TARGETS];
+        let mut aborted_len = 0usize;
+        for idx in 0..MAX_CONCURRENT_TARGETS {
+            if let Some(slot) = self.slots[idx].take() {
+                if let Some(command) = slot.staged {
+                    self.discard(command);
+                }
+                if !self.terminated(slot.target) && aborted_len < MAX_CONCURRENT_TARGETS {
+                    aborted_targets[aborted_len] = Some(slot.target);
+                    aborted_len += 1;
+                }
+            }
         }
         while let Some(receipt) = self.pending.pop() {
             if let Receipt::Applied {
@@ -458,15 +1163,26 @@ impl Callback {
         let count = self.commands.slots().min(CAPACITY);
         for _ in 0..count {
             if let Ok(command) = self.commands.pop() {
-                if !self.terminated(command.target) {
-                    owner = owner.or(Some(command.target));
+                let already_recorded = aborted_targets[..aborted_len]
+                    .iter()
+                    .flatten()
+                    .any(|&t| t == command.target);
+                if !self.terminated(command.target)
+                    && !already_recorded
+                    && !matches!(command.kind, Kind::FlushAll | Kind::FlushOwner(_))
+                    && aborted_len < MAX_CONCURRENT_TARGETS
+                {
+                    aborted_targets[aborted_len] = Some(command.target);
+                    aborted_len += 1;
                 }
                 self.discard(command);
             }
         }
-        if let Some(target) = owner.filter(|target| !self.terminated(*target)) {
-            self.last_terminated_gesture = self.last_terminated_gesture.max(target.gesture_serial);
-            self.emit(Receipt::Aborted { target, reason });
+        for target in aborted_targets[..aborted_len].iter().flatten().copied() {
+            if !self.terminated(target) {
+                self.mark_terminated(target.gesture_serial);
+                self.emit(Receipt::Aborted { target, reason });
+            }
         }
     }
 }

@@ -56,6 +56,7 @@ impl Callback {
             }
             self.invalidate_stream_readiness();
             if !fault {
+                self.flush_coordinated_recording_inputs();
                 if let Some(mut active) = self
                     .custody
                     .active_mut()
@@ -177,6 +178,7 @@ impl Callback {
                     self.invalidate_midi_recording(
                         crate::midi_recording::AbortReason::TransportChanged,
                     );
+                    self.flush_coordinated_recording_inputs();
                     let outcome =
                         self.apply_stream_zero_page_action(queued.action, queued.ticket, true);
                     self.stage_stream_outcome(queued.ticket, outcome);

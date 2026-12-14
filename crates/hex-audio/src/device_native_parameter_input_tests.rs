@@ -1083,3 +1083,314 @@ fn unlaned_fm4_carrier_touch_and_clear_reach_compensated_main_without_restarting
     shutdown(&mut control, &mut callback);
     shutdown(&mut baseline_control, &mut baseline_callback);
 }
+
+#[test]
+fn multi_slot_latch_flush_owner_and_coordinated_stop_allocate_zero_on_callback() {
+    use crate::gain_recording;
+    use crate::native_parameter_input::ReleaseMode;
+
+    // Build a 2-track project with a Utility effect on each track so we can
+    // exercise concurrent native + mixer Latch/Write overrides, FlushOwner,
+    // coordinated FlushAll + Stop (emitting Finished), and uncoordinated Stop
+    // (still emitting AbortReason::TransportChanged), all with zero allocations.
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Imported {
+        track: track1,
+        asset: asset1,
+        ..
+    } = editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "track one".into(),
+                path: "latch-one.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 4096,
+                playback_frames: 4096,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("import 1");
+    };
+    let Created::Imported {
+        track: track2,
+        asset: asset2,
+        ..
+    } = editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "track two".into(),
+                path: "latch-two.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 4096,
+                playback_frames: 4096,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("import 2");
+    };
+    let Created::Device(dev1) = editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: track1,
+            before: None,
+            state: UTILITY_DEFINITION.default_state().unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("dev 1");
+    };
+    let Created::Device(dev2) = editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: track2,
+            before: None,
+            state: UTILITY_DEFINITION.default_state().unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("dev 2");
+    };
+    editor
+        .execute(Command::from(
+            hex_project::AutomationCommand::SetAutomationMode {
+                owner: hex_project::AutomationModeOwner::Track(track1),
+                mode: hex_project::AutomationMode::Latch,
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::AutomationCommand::SetAutomationMode {
+                owner: hex_project::AutomationModeOwner::Track(track2),
+                mode: hex_project::AutomationMode::Latch,
+            },
+        ))
+        .unwrap();
+
+    let mut assets = BTreeMap::new();
+    assets.insert(
+        asset1,
+        Audio::new(48_000, vec![[0.25, 0.25]; 4096]).unwrap(),
+    );
+    assets.insert(
+        asset2,
+        Audio::new(48_000, vec![[0.25, 0.25]; 4096]).unwrap(),
+    );
+    let t1_input = hex_engine::native_parameter_input_target(
+        editor.project(),
+        dev1,
+        DeviceAutomationTarget::Parameter(parameter::GAIN),
+    )
+    .unwrap();
+    let t2_input = hex_engine::native_parameter_input_target(
+        editor.project(),
+        dev2,
+        DeviceAutomationTarget::Parameter(parameter::GAIN),
+    )
+    .unwrap();
+    let prepared_rev = Arc::new(
+        PreparedRevision::prepare_with_armed_automation_tracks(
+            editor.project(),
+            &assets,
+            Arc::new(SineTable::new()),
+            None,
+            &Default::default(),
+            &[],
+        )
+        .unwrap(),
+    );
+    let playback = Playback::try_from_prepared_with_session(prepared_rev).unwrap();
+
+    let (mut control, mut callback) = prepared::channel(48_000).unwrap();
+    control
+        .configure_device_resource_publication_on_control(
+            hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 256,
+                root_rows: 128,
+                max_retained_bytes: 32_000_000,
+                max_construction_peak_bytes: 32_000_000,
+            },
+        )
+        .unwrap();
+    let rev = control
+        .publish_with_admission_and_source_on_control(
+            playback,
+            prepared::PublicationPolicy::InheritRuntime,
+            hex_engine::AudioSourceContext {
+                project_generation: 1,
+                editor_revision: 1,
+            },
+            |_| Ok::<_, ()>(()),
+        )
+        .unwrap();
+    control.command(hex_engine::PlaybackCommand::Play).unwrap();
+    let mut pcm = [[0.0; 2]; 32];
+    let rendered = render(&mut callback, &mut pcm);
+    assert!(write(&mut callback, &mut pcm, &rendered, 2));
+
+    let source = control.status.recording_source().unwrap();
+    let epoch = control.status.transport_epoch.load(Acquire);
+    let native_t1 = Target {
+        source,
+        input: t1_input,
+        transport_epoch: epoch,
+        gesture_serial: 1,
+    };
+    let native_t2 = Target {
+        source,
+        input: t2_input,
+        transport_epoch: epoch,
+        gesture_serial: 2,
+    };
+    let mixer_t1_mute = gain_recording::Target {
+        track_id: track1.value(),
+        control: hex_engine::MixerRecordingControl::Mute,
+        project_generation: 1,
+        canonical_revision: 1,
+        audio_revision: rev,
+        recording_epoch: 1,
+        transport_epoch: epoch,
+        gesture_serial: 1,
+        sample_rate: 48_000,
+    };
+
+    // Start simultaneous native HoldLatch overrides on Track 1 & Track 2 PLUS mixer Mute Latch on Track 1.
+    control
+        .native_parameter_input
+        .begin_with_release(
+            native_t1,
+            NativeTransientValue::Parameter {
+                id: parameter::GAIN,
+                value: ParameterValue::Float(0.5),
+            },
+            ReleaseMode::HoldLatch,
+        )
+        .unwrap();
+    control
+        .native_parameter_input
+        .begin_with_release(
+            native_t2,
+            NativeTransientValue::Parameter {
+                id: parameter::GAIN,
+                value: ParameterValue::Float(0.25),
+            },
+            ReleaseMode::HoldLatch,
+        )
+        .unwrap();
+    control
+        .gain_recording
+        .begin_with_release(mixer_t1_mute, 1.0, gain_recording::ReleaseMode::HoldLatch)
+        .unwrap();
+
+    // Render and write under allocation-probe (zero total & signed-net allocations).
+    let rendered = render(&mut callback, &mut pcm);
+    assert!(write(&mut callback, &mut pcm, &rendered, 2));
+    let mut native_applied = 0usize;
+    while let Some(r) = control.native_parameter_input.try_receipt() {
+        assert!(
+            matches!(r, Receipt::Applied { .. }),
+            "expected Applied, got {r:?}"
+        );
+        native_applied += 1;
+    }
+    assert_eq!(native_applied, 2);
+    assert!(matches!(
+        control.gain_recording.try_receipt(),
+        Some(gain_recording::Receipt::Applied { target, gain, .. })
+            if target == mixer_t1_mute && (gain - 1.0).abs() < 1e-6
+    ));
+
+    // Release all three in HoldLatch mode: overrides stay latched and active!
+    control
+        .native_parameter_input
+        .release_for(native_t1)
+        .unwrap();
+    control
+        .native_parameter_input
+        .release_for(native_t2)
+        .unwrap();
+    control.gain_recording.release_for(mixer_t1_mute).unwrap();
+    let rendered = render(&mut callback, &mut pcm);
+    assert!(write(&mut callback, &mut pcm, &rendered, 2));
+    assert!(control.native_parameter_input.try_receipt().is_none());
+    assert!(control.gain_recording.try_receipt().is_none());
+    assert_eq!(control.native_parameter_input.active_count(), 2);
+    assert_eq!(control.gain_recording.active_count(), 1);
+
+    // FlushOwner(Track 1) seals Track 1 native override with Finished while Track 2 stays latched.
+    control
+        .native_parameter_input
+        .flush_owner(hex_lattice::ProcessorChainOwner::Track(track1.value()))
+        .unwrap();
+    let rendered = render(&mut callback, &mut pcm);
+    assert!(write(&mut callback, &mut pcm, &rendered, 2));
+    assert!(matches!(
+        control.native_parameter_input.try_receipt(),
+        Some(Receipt::Finished { target, .. }) if target == native_t1
+    ));
+    assert!(control.native_parameter_input.try_receipt().is_none());
+    assert_eq!(control.native_parameter_input.active_count(), 1);
+
+    // Coordinated flush-before-stop: queue FlushAll on both channels then Stop -> valid Finished receipts!
+    control.native_parameter_input.flush_all().unwrap();
+    control.gain_recording.flush_all().unwrap();
+    control.command(hex_engine::PlaybackCommand::Stop).unwrap();
+    let rendered = render(&mut callback, &mut pcm);
+    assert!(write(&mut callback, &mut pcm, &rendered, 2));
+    assert!(matches!(
+        control.native_parameter_input.try_receipt(),
+        Some(Receipt::Finished { target, .. }) if target == native_t2
+    ));
+    assert!(matches!(
+        control.gain_recording.try_receipt(),
+        Some(gain_recording::Receipt::Finished { target, .. }) if target == mixer_t1_mute
+    ));
+    assert_eq!(control.native_parameter_input.active_count(), 0);
+    assert_eq!(control.gain_recording.active_count(), 0);
+    assert!(control.status.publication_reserve_for_test());
+    control.status.publication_clear_for_test();
+
+    // Uncoordinated Stop without FlushAll still emits AbortReason::TransportChanged safely.
+    control.command(hex_engine::PlaybackCommand::Play).unwrap();
+    let rendered = render(&mut callback, &mut pcm);
+    assert!(write(&mut callback, &mut pcm, &rendered, 2));
+    let epoch2 = control.status.transport_epoch.load(Acquire);
+    let native_t3 = Target {
+        source: control.status.recording_source().unwrap(),
+        input: t2_input,
+        transport_epoch: epoch2,
+        gesture_serial: 3,
+    };
+    control
+        .native_parameter_input
+        .begin_with_release(
+            native_t3,
+            NativeTransientValue::Parameter {
+                id: parameter::GAIN,
+                value: ParameterValue::Float(0.75),
+            },
+            ReleaseMode::HoldLatch,
+        )
+        .unwrap();
+    let rendered = render(&mut callback, &mut pcm);
+    assert!(write(&mut callback, &mut pcm, &rendered, 2));
+    assert!(matches!(
+        control.native_parameter_input.try_receipt(),
+        Some(Receipt::Applied { target, .. }) if target == native_t3
+    ));
+    control.command(hex_engine::PlaybackCommand::Stop).unwrap();
+    let rendered = render(&mut callback, &mut pcm);
+    assert!(write(&mut callback, &mut pcm, &rendered, 2));
+    assert!(matches!(
+        control.native_parameter_input.try_receipt(),
+        Some(Receipt::Aborted {
+            target,
+            reason: AbortReason::TransportChanged,
+        }) if target == native_t3
+    ));
+    assert!(control.status.publication_reserve_for_test());
+    shutdown(&mut control, &mut callback);
+}

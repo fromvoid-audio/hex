@@ -845,6 +845,14 @@ impl SessionPlayback {
         track: u64,
         control: MixerRecordingControl,
     ) {
+        if control == MixerRecordingControl::Gain
+            && self
+                .revision
+                .gain_recording_track()
+                .is_some_and(|id| id.value() == track)
+        {
+            self.capture_gain.gain_recording_override = None;
+        }
         if let Some(track_id) = self
             .revision
             .arrangement()
@@ -862,6 +870,14 @@ impl SessionPlayback {
         track: u64,
         control: MixerRecordingControl,
     ) {
+        if control == MixerRecordingControl::Gain
+            && self
+                .revision
+                .gain_recording_track()
+                .is_some_and(|id| id.value() == track)
+        {
+            self.capture_gain.gain_recording_override = None;
+        }
         if let Some(track_id) = self
             .revision
             .arrangement()
@@ -875,6 +891,13 @@ impl SessionPlayback {
         }
     }
     pub(crate) fn flush_mixer_recording_overrides_for_track(&mut self, track: u64) {
+        if self
+            .revision
+            .gain_recording_track()
+            .is_some_and(|id| id.value() == track)
+        {
+            self.capture_gain.gain_recording_override = None;
+        }
         if let Some(track_id) = self
             .revision
             .arrangement()
