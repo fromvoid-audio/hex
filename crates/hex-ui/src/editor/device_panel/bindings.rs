@@ -139,6 +139,42 @@ impl CapturedBinding {
     }
 }
 
+/// Route a graph shortcut through its mounted choice control's binding.
+pub(super) fn set_graph_choice(
+    view: &mut EditorView,
+    key: ParameterKey,
+    choice: u32,
+    graph: gpui::EntityId,
+    cx: &mut Context<EditorView>,
+) {
+    let Some(ParameterControl::Choice {
+        entity,
+        binding,
+        values,
+        ..
+    }) = view.device_panel.controls.get(&key)
+    else {
+        return;
+    };
+    let binding = *binding;
+    if !binding.accepts_event(view, true)
+        || !values.contains(&choice)
+        || values.get(entity.read(cx).selected()) == Some(&choice)
+        || view.device_panel.gesture.snapshot().is_some()
+        || !finalize_controls_except_graph(view, cx, graph)
+    {
+        return;
+    }
+    let value = ParameterValue::Choice(choice);
+    if let Some(pad) = binding.pad {
+        pad.change(view, key, value, NumericEventPhase::Commit, cx);
+    } else {
+        view.remember_automation_parameter(key.device, automation_target(key.parameter));
+        controls::apply_discrete_parameter(view, key, value);
+        cx.notify();
+    }
+}
+
 pub(super) enum ParameterControl {
     Float {
         lease: NumericGestureLease,

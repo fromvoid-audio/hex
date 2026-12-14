@@ -209,6 +209,45 @@ fn filter_curve_drags_preview_cancel_and_undo_both_parameters(cx: &mut TestAppCo
             && view.pending_requests.is_empty()
             && view.device_panel.gesture.snapshot().is_none()
     };
+    let wheel = |visual: &mut VisualTestContext, ticks: f32, expected| {
+        visual.simulate_event(gpui::ScrollWheelEvent {
+            position: plot.center(),
+            delta: gpui::ScrollDelta::Lines(point(0., ticks)),
+            ..Default::default()
+        });
+        visual.run_until_parked();
+        pump_until(&editor, visual, settled);
+        editor.read_with(visual, |view, _| {
+            let state = view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .state();
+            let slope = hex_devices::filter::parameter::SLOPE;
+            assert_eq!(
+                hex_engine::native_device_parameter(state, slope).unwrap(),
+                ParameterValue::Choice(expected)
+            );
+            assert_eq!(
+                hex_engine::patch_native_device_parameter(state, slope, ParameterValue::Choice(0))
+                    .unwrap(),
+                original
+            );
+        });
+    };
+    wheel(&mut visual, 1., 0);
+    visual.simulate_click(start, Modifiers::default());
+    pump_until(&editor, &mut visual, settled);
+    wheel(&mut visual, 0.5, 0);
+    wheel(&mut visual, 0.5, 1);
+    wheel(&mut visual, 1., 1);
+    wheel(&mut visual, -1., 0);
+    visual.simulate_click(plot.center(), Modifiers::default());
+    visual.run_until_parked();
+    wheel(&mut visual, 1., 0);
     for cancel in [true, false] {
         visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());

@@ -103,7 +103,15 @@ impl Handle {
         }
     }
 
-    pub fn render(self, x: f32, y: f32, accent: u32, background: u32) -> Div {
+    pub fn render(
+        self,
+        x: f32,
+        y: f32,
+        accent: u32,
+        background: u32,
+        cx: &mut Context<graph::Graph>,
+    ) -> Div {
+        let graph = cx.entity().downgrade();
         let id = self.device.value();
         div()
             .absolute()
@@ -146,6 +154,10 @@ impl Handle {
                     else {
                         return;
                     };
+                    let _ = graph.update(app, |graph, cx| {
+                        graph.selected = true;
+                        cx.notify();
+                    });
                     let editor = self.editor.clone();
                     let cancel = move |editor: &WeakEntity<EditorView>, app: &mut gpui::App| {
                         let _ = editor.update(app, |view, cx| {

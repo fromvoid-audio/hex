@@ -2055,6 +2055,7 @@ fn insight_strip_live_frames_and_crosshair_hover_do_not_rerender_editor_view(
             view.tracks.selection = Default::default();
             view.push_project_spectrum_for_test(
                 hex_audio::spectrum_worker::PublishedProjectSpectrum {
+                    reference_frame: None,
                     selection,
                     applied_revision: 1,
                     captured_at: now,
