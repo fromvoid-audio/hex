@@ -170,7 +170,12 @@ pub(super) fn has_rattle_preview(view: &EditorView) -> bool {
 }
 mod return_drag;
 mod sampler_overview;
-pub(super) use sampler_overview::{cancel_sampler_boundary, sampler_boundary_preview};
+#[cfg(all(test, feature = "ui-test-support"))]
+pub(in crate::editor) use modulators::MappingOutput;
+pub(in crate::editor) use modulators::note_snapshot_capture::note_name;
+pub(super) use sampler_overview::{
+    cancel_sampler_boundary, sampler_boundary_preview, sampler_slice_preview,
+};
 mod saturator_panel;
 mod send_controls;
 mod snapshot;

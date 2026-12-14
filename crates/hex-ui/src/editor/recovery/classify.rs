@@ -522,6 +522,7 @@ pub(super) fn request_is_current_for_recovery(
         Request::SamplerEdit(edit) => {
             let (project_generation, revision) = match edit {
                 SamplerEdit::Parameter(edit) => (edit.project_generation, edit.revision),
+                SamplerEdit::Slice(edit) => (edit.project_generation, edit.revision),
                 SamplerEdit::Replacement(edit) => (edit.project_generation, edit.revision),
                 SamplerEdit::Midi(edit) => (edit.project_generation, edit.revision),
                 SamplerEdit::History(edit) => (edit.project_generation, edit.revision),

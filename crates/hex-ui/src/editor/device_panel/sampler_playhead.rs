@@ -1,59 +1,148 @@
-//! Passive original-frame indicator. Only the marker repaints as the voice advances.
+//! Passive original-frame indicators and active-voice count badge. Only the
+//! overlay repaints as voices advance.
 use super::*;
 use std::time::{Duration, Instant};
 
-fn reading(view: &EditorView, source: SourceTarget) -> Option<(u64, u16)> {
+const MAX_PLAYHEADS: usize = 8;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Telemetry {
+    count: usize,
+    heads: [(u64, u16); MAX_PLAYHEADS],
+    active_voices: u32,
+}
+
+fn reading(view: &EditorView, source: SourceTarget) -> Telemetry {
     let (id, pad) = match source.destination {
         Destination::Direct(_, id) => (id, None),
         Destination::Pad(pad) => (pad.device, Some(pad.receive_note)),
     };
-    let status = view.audio_status()?;
+    let Some(status) = view.audio_status() else {
+        return Telemetry::default();
+    };
     if status.render_fault.load(Acquire)
         || status.device_fault.load(Acquire)
         || status.shutdown_complete.load(Acquire)
         || view.project_generation != source.generation
     {
-        return None;
+        return Telemetry::default();
     }
-    let current = view.state.as_ref()?.project.device(id)?;
-    let audible = view
+    let Some(current) = view.state.as_ref().and_then(|s| s.project.device(id)) else {
+        return Telemetry::default();
+    };
+    let Some(audible) = view
         .audio_pub
         .audible_playback
-        .as_ref()?
-        .state
-        .project
-        .device(id)?;
+        .as_ref()
+        .and_then(|a| a.state.project.device(id))
+    else {
+        return Telemetry::default();
+    };
     if audible.bypassed()
         || current.state().asset_references() != audible.state().asset_references()
     {
-        return None;
+        return Telemetry::default();
     }
-    device_meter::audible_meter(view, id, current.state().type_id())?
-        .sample_playhead(pad)
-        .filter(|(frame, _)| *frame < source.frames)
+    let Some(meter) = device_meter::audible_meter(view, id, current.state().type_id()) else {
+        return Telemetry::default();
+    };
+    let mut raw = [(0u64, 0u16); MAX_PLAYHEADS];
+    let n = meter.sample_playheads(pad, &mut raw);
+    let mut telemetry = Telemetry::default();
+    for &entry in &raw[..n] {
+        if entry.0 < source.frames && telemetry.count < MAX_PLAYHEADS {
+            telemetry.heads[telemetry.count] = entry;
+            telemetry.count += 1;
+        }
+    }
+    telemetry.active_voices = if pad.is_some() {
+        telemetry.count as u32
+    } else {
+        meter.active_voice_count()
+    };
+    telemetry
 }
 
 pub(super) struct Playhead {
     frames: u64,
-    frame: Option<u64>,
-    latest: Option<(u64, u16)>,
+    displayed: Telemetry,
+    latest: Telemetry,
     refreshed: Instant,
     _tick: Subscription,
 }
 
+#[cfg(all(test, feature = "ui-test-support"))]
+impl Playhead {
+    pub(super) fn set_test_telemetry(
+        &mut self,
+        heads: &[(u64, u16)],
+        active_voices: u32,
+        cx: &mut Context<Self>,
+    ) {
+        let mut t = Telemetry {
+            count: heads.len().min(MAX_PLAYHEADS),
+            heads: [(0, 0); MAX_PLAYHEADS],
+            active_voices,
+        };
+        t.heads[..t.count].copy_from_slice(&heads[..t.count]);
+        self.displayed = t;
+        self.latest = t;
+        self.refreshed = Instant::now();
+        cx.notify();
+    }
+}
+
 impl Render for Playhead {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .relative()
-            .size_full()
-            .when_some(self.frame, |layer, frame| {
-                layer.child(source_marker(
+        let mut layer = div().relative().size_full();
+        for i in 0..self.displayed.count {
+            let frame = self.displayed.heads[i].0;
+            let fraction = frame as f64 / self.frames as f64;
+            let marker = if i == 0 {
+                source_marker(
                     &*cx,
                     "sampler-playhead",
-                    frame as f64 / self.frames as f64,
+                    fraction,
                     theme::PaletteRole::WarmAccent,
-                ))
-            })
+                )
+            } else {
+                let selector = format!("sampler-playhead-{i}");
+                hex_widgets::region_marker(
+                    "sampler-playhead-poly",
+                    fraction,
+                    RULER_HEIGHT,
+                    theme::color_in(&*cx, theme::PaletteRole::WarmAccent),
+                )
+                .debug_selector(move || selector.clone())
+                .opacity(0.55)
+            };
+            layer = layer.child(marker);
+        }
+        if self.displayed.active_voices > 0 {
+            let n = self.displayed.active_voices;
+            let label = if n == 1 {
+                "1 voice".to_owned()
+            } else {
+                format!("{n} voices")
+            };
+            layer = layer.child(
+                div()
+                    .debug_selector(|| "sampler-voice-count".into())
+                    .absolute()
+                    .top(px(3.))
+                    .right(px(6.))
+                    .px(px(4.))
+                    .text_size(px(9.))
+                    .line_height(px(13.))
+                    .bg(rgb(theme::color_in(
+                        &*cx,
+                        theme::PaletteRole::WaveBackground,
+                    )))
+                    .text_color(rgb(theme::color_in(&*cx, theme::PaletteRole::WarmAccent)))
+                    .child(theme::text(label)),
+            );
+        }
+        layer
     }
 }
 
@@ -72,7 +161,7 @@ pub(super) fn overlay(
         let latest = reading(view, source);
         let created = cx.new(|cx: &mut Context<Playhead>| Playhead {
             frames: source.frames,
-            frame: latest.map(|p| p.0),
+            displayed: latest,
             latest,
             refreshed: Instant::now(),
             _tick: cx.subscribe(
@@ -85,11 +174,13 @@ pub(super) fn overlay(
                         this.refreshed = Instant::now();
                     }
                     // A stopped graph may go idle without committing another silent block.
-                    let frame = next
-                        .filter(|_| this.refreshed.elapsed() < Duration::from_millis(250))
-                        .map(|p| p.0);
-                    if this.frame != frame {
-                        this.frame = frame;
+                    let displayed = if this.refreshed.elapsed() < Duration::from_millis(250) {
+                        next
+                    } else {
+                        Telemetry::default()
+                    };
+                    if this.displayed != displayed {
+                        this.displayed = displayed;
                         view.audio_pub.playback_subviews.mark_tick_activity();
                         cx.notify();
                     }

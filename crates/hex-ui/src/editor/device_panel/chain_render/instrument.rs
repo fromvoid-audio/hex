@@ -77,19 +77,11 @@ pub(in crate::editor) fn render_instrument(
                     .and_then(|state| state.project.track(track))
                     .is_some_and(hex_project::Track::receives_source_audio)
         });
-        let gain_overlay = modulation_view
-            .and_then(|metadata| {
-                metadata
-                    .parameters
-                    .iter()
-                    .find(|row| row.descriptor.id == hex_devices::sampler::catalog::GAIN)
-            })
-            .and_then(|target| modulators::target_overlay(view, cx, device_id, target));
         let body = crate::device_composition::body(active_theme).child(super::sampler::panel(
             view,
             hex_session::service::SamplerParameterOwner::Track(track),
             device,
-            gain_overlay,
+            modulation_view,
             readiness,
             cx,
         ));

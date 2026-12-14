@@ -2,12 +2,13 @@
 //! CURRENT path. Only the latter uses a stopped callback fence; Session owns canonical/history commit.
 use super::*;
 
-fn parameter_device<'a>(
-    project: &'a hex_project::Project,
-    edit: &SamplerParameterEdit,
+fn owned_sampler_device(
+    project: &hex_project::Project,
+    owner: SamplerParameterOwner,
+    device_id: hex_project::DeviceId,
     allow_bypassed: bool,
-) -> Option<&'a hex_project::Device> {
-    let device = match edit.owner {
+) -> Option<&hex_project::Device> {
+    let device = match owner {
         SamplerParameterOwner::Track(track) => project.track(track)?.instrument()?,
         SamplerParameterOwner::Source(source) => {
             if project
@@ -20,7 +21,15 @@ fn parameter_device<'a>(
             project.native_source(source)?.instrument()
         }
     };
-    (device.id() == edit.device && (allow_bypassed || !device.bypassed())).then_some(device)
+    (device.id() == device_id && (allow_bypassed || !device.bypassed())).then_some(device)
+}
+
+fn parameter_device<'a>(
+    project: &'a hex_project::Project,
+    edit: &SamplerParameterEdit,
+    allow_bypassed: bool,
+) -> Option<&'a hex_project::Device> {
+    owned_sampler_device(project, edit.owner, edit.device, allow_bypassed)
 }
 
 fn replacement_device<'a>(
@@ -70,6 +79,7 @@ pub(super) fn validate(
 #[derive(Debug)]
 pub enum SamplerEdit {
     Parameter(SamplerParameterEdit),
+    Slice(SamplerSliceEditRequest),
     Midi(SamplerMidiEdit),
     History(SamplerHistoryEdit),
     Replacement(Box<SamplerReplacementEdit>),
@@ -78,6 +88,7 @@ impl SamplerEdit {
     pub(super) fn request_id(&self) -> u64 {
         match self {
             Self::Parameter(e) => e.request_id,
+            Self::Slice(e) => e.request_id,
             Self::Midi(e) => e.request_id,
             Self::History(e) => e.request_id,
             Self::Replacement(e) => e.request_id,
@@ -86,6 +97,7 @@ impl SamplerEdit {
     pub(super) fn cancel(&self) -> &AtomicBool {
         match self {
             Self::Parameter(e) => &e.cancel,
+            Self::Slice(e) => &e.cancel,
             Self::Midi(e) => &e.cancel,
             Self::History(e) => &e.cancel,
             Self::Replacement(e) => &e.cancel,
@@ -129,6 +141,22 @@ impl SamplerEdit {
                         .map_err(|e| e.to_string())?
                             != *state,
                 )
+            }
+            Self::Slice(edit) => {
+                if edit.request_id == 0
+                    || edit.project_generation != generation
+                    || edit.revision != revision
+                    || edit.cancel.load(Ordering::Acquire)
+                {
+                    return Err("sampler slice target changed or edit was cancelled".into());
+                }
+                let device =
+                    owned_sampler_device(session.project(), edit.owner, edit.device, false)
+                        .ok_or("sampler slice target is unavailable")?;
+                let patched =
+                    hex_engine::patch_sampler_slices_on_control(edit.edit.clone(), device.state())
+                        .map_err(|e| e.to_string())?;
+                Ok(patched != *device.state())
             }
             Self::Replacement(edit) => {
                 if edit.request_id == 0
@@ -177,6 +205,7 @@ impl SamplerEdit {
     ) -> Result<bool, String> {
         let (request, expected_generation, expected_revision) = match self {
             Self::Parameter(edit) => (edit.request_id, edit.project_generation, edit.revision),
+            Self::Slice(edit) => (edit.request_id, edit.project_generation, edit.revision),
             Self::Midi(edit) => (edit.request_id, edit.project_generation, edit.revision),
             Self::History(edit) => (edit.request_id, edit.project_generation, edit.revision),
             Self::Replacement(edit) => (edit.request_id, edit.project_generation, edit.revision),
@@ -198,6 +227,14 @@ impl SamplerEdit {
                     edit.value,
                 )
                 .map_err(|error| error.to_string())?;
+                Ok(patched != *device.state())
+            }
+            Self::Slice(edit) => {
+                let device = owned_sampler_device(session.project(), edit.owner, edit.device, true)
+                    .ok_or("sampler slice target is unavailable")?;
+                let patched =
+                    hex_engine::patch_sampler_slices_on_control(edit.edit.clone(), device.state())
+                        .map_err(|error| error.to_string())?;
                 Ok(patched != *device.state())
             }
             Self::Replacement(edit) => {
@@ -241,6 +278,22 @@ impl SamplerEdit {
                     original,
                     edit.value,
                 )?;
+                session.command_service_snapshot_with_native(
+                    Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
+                        device: edit.device,
+                        state,
+                    }),
+                    admission,
+                    Some((context, audio, &edit.cancel)),
+                )
+            }
+            Self::Slice(edit) => {
+                let original = session
+                    .project()
+                    .device(edit.device)
+                    .ok_or(SessionError::Invalid("sampler target is unavailable"))?
+                    .state();
+                let state = hex_engine::patch_sampler_slices_on_control(edit.edit, original)?;
                 session.command_service_snapshot_with_native(
                     Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
                         device: edit.device,

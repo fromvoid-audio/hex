@@ -13,7 +13,7 @@ use std::{
 };
 
 mod control;
-pub(super) use control::sampler_config;
+pub(super) use control::{discrete_highlighted, discrete_options, sampler_config};
 pub(super) const SAMPLER_INLINE_VALUE_WIDTH: f32 = 80.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,6 +41,13 @@ struct Pending {
 }
 enum PendingTarget {
     Parameter(Target),
+    Slice {
+        generation: u64,
+        revision: u64,
+        owner: hex_session::service::SamplerParameterOwner,
+        device: hex_project::DeviceId,
+        edit: hex_engine::SamplerSliceEdit,
+    },
     Replacement {
         generation: u64,
         revision: u64,
@@ -52,6 +59,20 @@ impl PendingTarget {
     fn current(&self, view: &EditorView) -> bool {
         match self {
             Self::Parameter(target) => target.current(view),
+            Self::Slice {
+                generation,
+                revision,
+                owner,
+                device,
+                ..
+            } => Target::new(
+                *generation,
+                *revision,
+                *owner,
+                *device,
+                SamplerParameter::SliceBaseNote,
+            )
+            .current(view),
             Self::Replacement {
                 generation,
                 revision,
@@ -246,6 +267,101 @@ impl EditorView {
         });
         if current != Some(frame as f64) {
             self.submit_sampler_parameter(target, frame as f64);
+        }
+    }
+
+    pub(super) fn sampler_display_slices(
+        &self,
+        owner: hex_session::service::SamplerParameterOwner,
+        device: &hex_project::Device,
+    ) -> Option<(u8, Vec<usize>)> {
+        let mut base_state = device.state().clone();
+        if let Some(pending) = self.device_panel.sampler_parameter.pending.as_ref()
+            && let PendingTarget::Slice {
+                owner: p_owner,
+                device: p_device,
+                edit,
+                ..
+            } = &pending.target
+            && *p_owner == owner
+            && *p_device == device.id()
+            && pending.target.current(self)
+            && let Ok(patched) =
+                hex_engine::patch_sampler_slices_on_control(edit.clone(), &base_state)
+        {
+            base_state = patched;
+        }
+        let (base_note, mut starts) = hex_engine::sampler_slices_on_control(&base_state).ok()??;
+        if let Some((index, frame)) =
+            super::device_panel::sampler_slice_preview(self, owner, device.id())
+            && index > 0
+            && index < starts.len()
+        {
+            starts[index] = frame;
+        }
+        Some((base_note, starts))
+    }
+
+    pub(super) fn submit_sampler_slice_edit(
+        &mut self,
+        owner: hex_session::service::SamplerParameterOwner,
+        device: hex_project::DeviceId,
+        edit: hex_engine::SamplerSliceEdit,
+    ) {
+        let Some(revision) = self.state.as_ref().map(|s| s.revision) else {
+            return;
+        };
+        let target = Target::new(
+            self.project_generation,
+            revision,
+            owner,
+            device,
+            SamplerParameter::SliceBaseNote,
+        );
+        if !target.current(self) || self.edit_pending() {
+            self.error = Some("sampler slice target changed or another edit is pending".into());
+            return;
+        }
+        let Some(current_state) = target.device(self).map(|d| d.state()) else {
+            self.error = Some("sampler slice target is unavailable".into());
+            return;
+        };
+        if let Err(error) = hex_engine::patch_sampler_slices_on_control(edit.clone(), current_state)
+        {
+            self.error = Some(error.to_string().into());
+            return;
+        }
+        let Some(id) = self.device_panel.sampler_parameter.serial.checked_add(1) else {
+            self.error = Some("sampler edit request identity exhausted".into());
+            return;
+        };
+        self.device_panel.sampler_parameter.serial = id;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let request = hex_session::service::SamplerSliceEditRequest {
+            request_id: id,
+            project_generation: target.generation,
+            revision: target.revision,
+            owner,
+            device,
+            edit: edit.clone(),
+            cancel: Arc::clone(&cancel),
+        };
+        if self.enqueue(Request::SamplerEdit(
+            hex_session::service::SamplerEdit::Slice(request),
+        )) {
+            self.error = None;
+            self.device_panel.sampler_parameter.pending = Some(Pending {
+                target: PendingTarget::Slice {
+                    generation: target.generation,
+                    revision: target.revision,
+                    owner,
+                    device,
+                    edit,
+                },
+                id,
+                cancel,
+                value: None,
+            });
         }
     }
 

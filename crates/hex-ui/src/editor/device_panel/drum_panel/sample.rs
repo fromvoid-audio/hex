@@ -138,7 +138,7 @@ impl Controls {
         let target = self.target;
         let child = &self.voice.child;
         let Ok(canonical) = hex_engine::sampler_parameter_value_on_control(p, child) else {
-            return div().child(theme::text("unavailable")).into_any_element();
+            return chain_render::sampler::empty_field(p);
         };
         let active = hex_engine::sampler_parameter_active_on_control(p, child).unwrap_or(false);
         let id = format!(
@@ -160,49 +160,61 @@ impl Controls {
             .map(|(_, v)| v)
             .or(pending_value)
             .unwrap_or(canonical);
-        if p == LoopEnabled {
+        if let Some(options) = crate::editor::sampler_parameter::discrete_options(p) {
             let enabled = active && !busy;
+            let index = (value.round().max(0.0) as usize).min(options.len().saturating_sub(1));
+            let next_value = ((index + 1) % options.len()) as f64;
             let mut style = theme::action_style(&*cx);
-            if value == 1.0 {
+            if crate::editor::sampler_parameter::discrete_highlighted(p, index) {
                 style.background = theme::color_in(&*cx, theme::PaletteRole::Secondary);
                 style.text = theme::readable_text(style.background, style.text);
             }
             let toggle_id = format!(
-                "drum-sampler-loop-toggle-{}-{}",
+                "drum-sampler-{}-toggle-{}-{}",
+                p.key(),
                 target.device.value(),
                 target.pad
             );
+            let selector = format!("sampler-{}-toggle", p.key());
+            let button = hex_widgets::toggle_action(theme::text(options[index]), style)
+                .id(ElementId::Name(toggle_id.into()))
+                .debug_selector(move || selector.clone())
+                .w_full()
+                .text_size(px(10.))
+                .when(!enabled, |b| b.opacity(0.5).cursor_default())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |view, _, window, cx| {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                        if enabled
+                            && !view.edit_pending()
+                            && let Some(current_target) =
+                                view.device_panel.drum_sample.as_ref().map(|c| c.target)
+                        {
+                            view.focus.focus(window);
+                            current_target.submit(view, p, next_value, cx);
+                            cx.notify();
+                        }
+                    }),
+                );
+            if p == LoopEnabled {
+                return cell
+                    .justify_center()
+                    .h(px(32.))
+                    .child(button.h(px(22.)))
+                    .into_any_element();
+            }
             return cell
-                .justify_center()
                 .h(px(32.))
                 .child(
-                    hex_widgets::toggle_action(
-                        theme::text(if value == 1.0 { "loop on" } else { "loop off" }),
-                        style,
-                    )
-                    .id(ElementId::Name(toggle_id.into()))
-                    .debug_selector(|| "sampler-loop-toggle".into())
-                    .w_full()
-                    .h(px(22.))
-                    .text_size(px(10.))
-                    .when(!enabled, |b| b.opacity(0.5).cursor_default())
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |view, _, window, cx| {
-                            cx.stop_propagation();
-                            window.prevent_default();
-                            if enabled
-                                && !view.edit_pending()
-                                && let Some(current_target) =
-                                    view.device_panel.drum_sample.as_ref().map(|c| c.target)
-                            {
-                                view.focus.focus(window);
-                                current_target.submit(view, LoopEnabled, 1.0 - value, cx);
-                                cx.notify();
-                            }
-                        }),
-                    ),
+                    div()
+                        .h(px(16.))
+                        .text_size(px(10.))
+                        .line_height(px(16.))
+                        .child(theme::text(p.label())),
                 )
+                .child(button.h(px(16.)))
                 .into_any_element();
         }
         if !rotary {
@@ -286,11 +298,16 @@ pub(super) fn render(
     let body = crate::device_composition::body(active);
     if hex_engine::is_empty_sampler_state_on_control(child) {
         return body.child(chain_render::sampler::compose(
-            chain_render::sampler::controls(chain_render::sampler::empty_field, true, None),
+            chain_render::sampler::controls(
+                chain_render::sampler::empty_field,
+                chain_render::sampler::SamplerModeLayout::Classic,
+                chain_render::sampler::SamplerTab::Main,
+            ),
             div()
                 .flex_1()
                 .min_h_0()
                 .bg(rgb(active.color(Role::WaveBackground))),
+            None,
             String::new(),
             "",
         ));
@@ -316,7 +333,6 @@ pub(super) fn render(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let classic = matches!(authored.mode, AuthoredMode::Classic { .. });
     let mode = match authored.mode {
         AuthoredMode::Classic { .. } => "classic",
         AuthoredMode::OneShot { .. } => "one-shot",
@@ -346,6 +362,20 @@ pub(super) fn render(
             })
             .unwrap_or(false)
     });
+    let tab = view
+        .device_panel
+        .sampler_tabs
+        .get(&target.device)
+        .copied()
+        .unwrap_or_default();
+    let mode_layout = match &authored.mode {
+        AuthoredMode::Classic { .. } => chain_render::sampler::SamplerModeLayout::Classic,
+        AuthoredMode::OneShot { .. } => chain_render::sampler::SamplerModeLayout::OneShot,
+        AuthoredMode::Slice { starts, .. } => chain_render::sampler::SamplerModeLayout::Slice {
+            count: starts.len(),
+        },
+    };
+    let tabs = chain_render::sampler::tab_bar(target.device, tab, cx);
     let controls = view
         .device_panel
         .drum_sample
@@ -377,13 +407,14 @@ pub(super) fn render(
                 a11y_guard.clone(),
             )
         },
-        classic,
-        None,
+        mode_layout,
+        tab,
     );
     let display_name = hex_session::service::text::verbatim(&name);
     body.child(chain_render::sampler::compose(
         fields,
         overview,
+        Some(tabs),
         display_name,
         mode,
     ))

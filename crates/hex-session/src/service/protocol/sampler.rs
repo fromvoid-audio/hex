@@ -172,6 +172,17 @@ pub struct SamplerParameterEdit {
     pub value: f64,
     pub cancel: Arc<AtomicBool>,
 }
+/// One completed sampler slice-marker edit, bound to its captured canonical target.
+#[derive(Clone, Debug)]
+pub struct SamplerSliceEditRequest {
+    pub request_id: u64,
+    pub project_generation: u64,
+    pub revision: u64,
+    pub owner: SamplerParameterOwner,
+    pub device: hex_project::DeviceId,
+    pub edit: hex_engine::SamplerSliceEdit,
+    pub cancel: Arc<AtomicBool>,
+}
 /// One captured existing-device source replacement; all file work stays on control.
 #[derive(Clone, Debug)]
 pub struct SamplerReplacementEdit {

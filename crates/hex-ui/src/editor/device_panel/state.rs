@@ -136,6 +136,7 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) delay_panels: HashMap<DeviceId, delay_panel::Panel>,
     pub(super) eq_spectrum: eq_panel::SpectrumSelection,
     pub(super) sampler_cursor: sampler_overview::CursorState,
+    pub(super) sampler_tabs: HashMap<DeviceId, chain_render::sampler::SamplerTab>,
     pub(super) eq8_panels: HashMap<DeviceId, eq8_panel::Eq8PanelState>,
     pub(super) eq8_graphs: HashMap<DeviceId, eq8_panel::GraphControl>,
     pub(super) eq8_responses: HashMap<DeviceId, eq8_panel::ResponseCache>,
