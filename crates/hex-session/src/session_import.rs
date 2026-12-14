@@ -12,6 +12,26 @@ pub(crate) struct PreparedAudioClipImport<'a> {
     pub(crate) bounce: Option<hex_project::ClipId>,
 }
 
+fn new_import_asset(
+    original: &hex_project::Project,
+    candidate: &hex_project::Project,
+    media: &crate::audio_sources::MediaBank,
+) -> Result<AssetId, SessionError> {
+    let mut added = candidate
+        .assets()
+        .map(|asset| asset.id())
+        .filter(|id| original.asset(*id).is_none() && !media.contains_key(id));
+    let id = added
+        .next()
+        .ok_or(SessionError::Invalid("import candidate has no new asset"))?;
+    if added.next().is_some() {
+        return Err(SessionError::Invalid(
+            "import candidate contains multiple new assets",
+        ));
+    }
+    Ok(id)
+}
+
 impl PreparedImport {
     fn playback_frame_count(&self) -> Result<u64, SessionError> {
         u64::try_from(self.waveform.source_frames())
@@ -157,6 +177,7 @@ impl Session {
             .resident_waveform_bytes
             .checked_add(waveform_bytes)
             .ok_or(SessionError::Invalid("waveform memory count overflow"))?;
+        let original = self.editor.project_arc();
         let mut candidate_media = self.media_bank();
         let staged_audio = prepared.audio.clone();
         let staged_asset = prepared.audio.clone();
@@ -175,18 +196,7 @@ impl Session {
             })
             .with_auto_group_color(auto_color_group_tracks),
             |candidate| {
-                let mut added_assets = candidate
-                    .assets()
-                    .filter(|asset| !candidate_media.contains_key(&asset.id()));
-                let asset_id = added_assets
-                    .next()
-                    .map(|asset| asset.id())
-                    .ok_or(SessionError::Invalid("import candidate has no new asset"))?;
-                if added_assets.next().is_some() {
-                    return Err(SessionError::Invalid(
-                        "import candidate contains multiple new assets",
-                    ));
-                }
+                let asset_id = new_import_asset(&original, candidate, &candidate_media)?;
                 candidate_media.insert(asset_id, staged_asset.clone());
                 let revision = prepare_with_waveforms(
                     candidate,
@@ -198,7 +208,7 @@ impl Session {
                 )
                 .map(Arc::new)
                 .map_err(SessionError::from)?;
-                Ok((asset_id, revision))
+                Ok::<_, SessionError>((asset_id, revision))
             },
         )?;
         let resident = ResidentAsset {
@@ -416,6 +426,7 @@ impl Session {
         let (new_resident_bins, new_resident_waveform_bytes) =
             self.reserve_waveform_accounting(&prepared.waveform)?;
         let staged_waveform = prepared.waveform;
+        let original = self.editor.project_arc();
         let mut candidate_media = self.media_bank();
         let staged_audio = prepared.audio.clone();
         let staged_asset = prepared.audio.clone();
@@ -428,18 +439,7 @@ impl Session {
             .collect::<Vec<_>>();
         let (created, (asset_id, revision)) =
             self.editor.execute_prepared(command, |candidate| {
-                let mut added = candidate
-                    .assets()
-                    .filter(|asset| !candidate_media.contains_key(&asset.id()));
-                let asset_id = added
-                    .next()
-                    .map(|asset| asset.id())
-                    .ok_or(SessionError::Invalid("import candidate has no new asset"))?;
-                if added.next().is_some() {
-                    return Err(SessionError::Invalid(
-                        "import candidate contains multiple new assets",
-                    ));
-                }
+                let asset_id = new_import_asset(&original, candidate, &candidate_media)?;
                 candidate_media.insert(asset_id, staged_asset.clone());
                 let revision = prepare(import_batch::Preparation {
                     project: candidate,
@@ -456,7 +456,7 @@ impl Session {
                     wake: &self.wake_signal,
                     previous,
                 })?;
-                Ok((asset_id, revision))
+                Ok::<_, SessionError>((asset_id, revision))
             })?;
         self.media.insert(
             asset_id,
@@ -533,6 +533,7 @@ impl Session {
             .map_err(|_| SessionError::Allocation)?;
         let (new_resident_bins, new_resident_waveform_bytes) =
             self.reserve_waveform_accounting(&prepared.waveform)?;
+        let original = self.editor.project_arc();
         let mut candidate_media = self.media_bank();
         let staged_audio = prepared.audio.clone();
         let staged_asset = prepared.audio.clone();
@@ -553,18 +554,7 @@ impl Session {
                 source_end,
             }),
             |candidate| {
-                let mut added_assets = candidate
-                    .assets()
-                    .filter(|asset| !candidate_media.contains_key(&asset.id()));
-                let asset_id = added_assets
-                    .next()
-                    .map(|asset| asset.id())
-                    .ok_or(SessionError::Invalid("import candidate has no new asset"))?;
-                if added_assets.next().is_some() {
-                    return Err(SessionError::Invalid(
-                        "import candidate contains multiple new assets",
-                    ));
-                }
+                let asset_id = new_import_asset(&original, candidate, &candidate_media)?;
                 candidate_media.insert(asset_id, staged_asset.clone());
                 let revision = prepare_with_waveforms(
                     candidate,
@@ -576,7 +566,7 @@ impl Session {
                 )
                 .map(Arc::new)
                 .map_err(SessionError::from)?;
-                Ok((asset_id, revision))
+                Ok::<_, SessionError>((asset_id, revision))
             },
         )?;
         self.commit_resident_import(
