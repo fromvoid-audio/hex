@@ -1033,3 +1033,84 @@ fn project_insight_waveform_and_stereo_canvases_sync_and_clear_with_freshness(
     });
     visual.run_until_parked();
 }
+
+#[gpui::test]
+fn selected_solo_waveform_uses_final_stereo_output_only_for_the_complete_solo_set(
+    cx: &mut TestAppContext,
+) {
+    use hex_project::TrackCommand;
+    let mut model = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let [kick, other] = ["kick", "bass"].map(|name| {
+        let Created::Track(id) = model
+            .execute(Command::from(TrackCommand::AddTrack { name: name.into() }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        id
+    });
+    model
+        .execute(Command::from(TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[kick, other]).unwrap(),
+            name: "bus".into(),
+        }))
+        .unwrap();
+    let (handle, editor) = editor_window(cx, model.project().clone(), Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, _| {
+        let mut check = |project: &Project, selected: &[hex_project::TrackId], applied, full| {
+            publish(view, project.clone());
+            view.tracks.selection = Default::default();
+            for (i, &id) in selected.iter().enumerate() {
+                view.tracks.selection.select(project, id, false, i != 0);
+            }
+            assert_eq!(
+                view.project_spectrum_ids(),
+                selected.iter().map(|id| id.value()).collect::<Vec<_>>()
+            );
+            let revision = crate::editor::audio_admission::ProjectRevision {
+                generation: view.project_generation,
+                revision: view.state.as_ref().unwrap().revision,
+            };
+            view.audio_pub.audio_admission.canonical_revision(revision);
+            view.audio_pub.audio_admission.applied(revision, 7);
+            let now = Instant::now();
+            let mut published = result(view, now);
+            published.applied_revision = applied;
+            let insight = Arc::make_mut(&mut published.main_insight);
+            // The final transient is delayed relative to the direct track tap.
+            insight.waveform_len = 2;
+            insight.waveform[0].selected_peak_l = 0.6;
+            insight.waveform[1].peak_l = 0.9;
+            insight.waveform[1].peak_r = 0.7;
+            insight.waveform[1].rms = 0.5;
+            view.device_panel.project_spectrum.result = Some(published);
+            view.device_panel.project_spectrum.insight_cache = None;
+            let (wf, _) = view.project_insight_data(now);
+            let hit = &wf.columns[1];
+            assert_eq!(wf.columns[0].selected_peak_l, if full { 0. } else { 0.6 });
+            assert_eq!(
+                (hit.selected_peak_l, hit.selected_peak_r, hit.selected_rms),
+                if full { (0.9, 0.7, 0.5) } else { (0., 0., 0.) }
+            );
+        };
+        check(model.project(), &[kick], 7, false);
+        let mut all: Vec<_> = model.project().tracks().iter().map(|t| t.id()).collect();
+        all.sort_by_key(|t| t.value());
+        check(model.project(), &all, 7, true);
+        model
+            .execute(Command::from(TrackCommand::ToggleSolo {
+                track: kick,
+                exclusive: true,
+            }))
+            .unwrap();
+        check(model.project(), &[kick], 6, false);
+        check(model.project(), &[kick], 7, true);
+        model
+            .execute(Command::from(TrackCommand::ToggleSoloLock { track: other }))
+            .unwrap();
+        check(model.project(), &[kick], 7, false);
+        check(model.project(), &[kick, other], 7, true);
+    });
+}

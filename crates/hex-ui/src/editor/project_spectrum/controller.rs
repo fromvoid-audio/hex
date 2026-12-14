@@ -310,6 +310,23 @@ impl EditorView {
             waveform.threshold_dbfs = threshold_dbfs;
             return (waveform, cache.stereo.clone());
         }
+        // Direct taps precede group processing, returns and Main. Their timing and
+        // gain can differ even when the selection accounts for the entire mix.
+        // Only apply the current solo state to audio from its published revision.
+        let tracks = state.project.tracks();
+        let mut solos = tracks
+            .iter()
+            .filter(|t| t.soloed() || t.solo_locked())
+            .peekable();
+        let full_mix = !ids.is_empty()
+            && self
+                .audio_pub
+                .audio_admission
+                .published_audio_revision(self.project_generation, state.revision)
+                == Some(result.applied_revision)
+            && (ids.len() == tracks.len()
+                || (solos.peek().is_some()
+                    && solos.all(|t| ids.binary_search(&t.id().value()).is_ok())));
         let insight = &result.main_insight;
         let columns: Arc<[MultibandWaveformSample]> = insight
             .waveform_columns()
@@ -321,9 +338,17 @@ impl EditorView {
                 low: c.low,
                 mid: c.mid,
                 high: c.high,
-                selected_peak_l: c.selected_peak_l,
-                selected_peak_r: c.selected_peak_r,
-                selected_rms: c.selected_rms,
+                selected_peak_l: if full_mix {
+                    c.peak_l
+                } else {
+                    c.selected_peak_l
+                },
+                selected_peak_r: if full_mix {
+                    c.peak_r
+                } else {
+                    c.selected_peak_r
+                },
+                selected_rms: if full_mix { c.rms } else { c.selected_rms },
             })
             .collect();
         let waveform = MultibandWaveformData {
