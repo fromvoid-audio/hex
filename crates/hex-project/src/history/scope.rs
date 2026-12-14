@@ -78,6 +78,8 @@ pub(super) fn command_validation_scope(
                 target: crate::MixerLaneTarget::Balance | crate::MixerLaneTarget::Mute,
                 ..
             } => CommandValidationScope::TrackMixerAutomation(*track),
+            AutomationCommand::SetAutomationMode { .. }
+            | AutomationCommand::SetAutomationModes { .. } => CommandValidationScope::PureMixer,
             _ => CommandValidationScope::Full,
         },
         Command::Midi(c) => match c.as_ref() {
@@ -134,8 +136,16 @@ pub(super) fn command_validation_scope(
 /// Returns `true` only when the target exists and already has the exact requested value,
 /// guaranteeing `apply()` would succeed with `Created::None` and zero state change.
 pub(super) fn is_pure_mixer_noop(project: &Project, command: &Command) -> bool {
-    use crate::TrackCommand;
+    use crate::{AutomationCommand, TrackCommand};
 
+    if let Command::Automation(cmd) = command {
+        return match cmd.as_ref() {
+            AutomationCommand::SetAutomationMode { owner, mode } => {
+                project.automation_mode(*owner) == Some(*mode)
+            }
+            _ => false,
+        };
+    }
     let Some(track_cmd) = command.as_track() else {
         return false;
     };
@@ -198,12 +208,14 @@ pub(super) fn pure_mixer_changed(before: &Project, after: &Project) -> bool {
                 || a.soloed() != b.soloed()
                 || a.solo_locked() != b.solo_locked()
                 || a.processing_bypassed() != b.processing_bypassed()
+                || a.automation_mode() != b.automation_mode()
                 || a.sends() != b.sends())
     }) {
         return true;
     }
     if before.main_processing_bypassed() != after.main_processing_bypassed()
         || before.main_mono() != after.main_mono()
+        || before.main_automation_mode() != after.main_automation_mode()
     {
         return true;
     }
@@ -212,7 +224,10 @@ pub(super) fn pure_mixer_changed(before: &Project, after: &Project) -> bool {
         .iter()
         .zip(after.return_tracks())
         .any(|(a, b)| {
-            a.gain() != b.gain() || a.muted() != b.muted() || a.pre_fader() != b.pre_fader()
+            a.gain() != b.gain()
+                || a.muted() != b.muted()
+                || a.pre_fader() != b.pre_fader()
+                || a.automation_mode() != b.automation_mode()
         })
 }
 

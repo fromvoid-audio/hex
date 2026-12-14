@@ -62,6 +62,7 @@ impl Project {
             std::mem::take(&mut snapshot.processing_bypassed_tracks);
         let main_processing_bypassed = snapshot.main_processing_bypassed;
         let main_mono = snapshot.main_mono;
+        let automation_mode_entries = std::mem::take(&mut snapshot.automation_modes);
         let track_focal_range_entries = std::mem::take(&mut snapshot.track_focal_ranges);
         if solo_locked_track_entries.len() > MAX_TRACKS
             || solo_locked_track_entries
@@ -124,6 +125,32 @@ impl Project {
                 }
                 crate::DeviceChainOwnerSnapshot::Track(id) => {
                     track_out_device_counts.insert(id, entry.count);
+                }
+            }
+        }
+        if automation_mode_entries.len() > crate::MAX_AUTOMATION_MODE_ENTRIES
+            || automation_mode_entries
+                .windows(2)
+                .any(|pair| pair[0].owner >= pair[1].owner)
+            || automation_mode_entries
+                .iter()
+                .any(|entry| entry.mode == crate::AutomationMode::Read)
+        {
+            return Err(Invalid(
+                "automation modes must have unique ascending owners with non-read modes",
+            ));
+        }
+        let mut main_automation_mode = crate::AutomationMode::Read;
+        let mut return_automation_modes = BTreeMap::new();
+        let mut track_automation_modes = BTreeMap::new();
+        for entry in automation_mode_entries {
+            match entry.owner {
+                crate::AutomationModeOwnerSnapshot::Main => main_automation_mode = entry.mode,
+                crate::AutomationModeOwnerSnapshot::Return(id) => {
+                    return_automation_modes.insert(id, entry.mode);
+                }
+                crate::AutomationModeOwnerSnapshot::Track(id) => {
+                    track_automation_modes.insert(id, entry.mode);
                 }
             }
         }
@@ -412,6 +439,9 @@ impl Project {
             if out_device_count > devices.len() {
                 return Err(Invalid("return out section count exceeds device count"));
             }
+            let automation_mode = return_automation_modes
+                .remove(&return_track.id)
+                .unwrap_or(crate::AutomationMode::Read);
             returns.push(crate::ReturnTrack {
                 id: crate::ReturnId(return_track.id),
                 name: return_track.name,
@@ -420,10 +450,14 @@ impl Project {
                 pre_fader: return_track.pre_fader,
                 devices: devices.into(),
                 out_device_count,
+                automation_mode,
             });
         }
         if !return_out_device_counts.is_empty() {
             return Err(Invalid("return out section owner is missing"));
+        }
+        if !return_automation_modes.is_empty() {
+            return Err(Invalid("return automation mode owner is missing"));
         }
 
         let mut ctx = RestoreCtx {
@@ -487,6 +521,9 @@ impl Project {
             if processing_bypassed_tracks_set.remove(&track.id.value()) {
                 track.processing_bypassed = true;
             }
+            if let Some(mode) = track_automation_modes.remove(&track.id.value()) {
+                track.automation_mode = mode;
+            }
         }
         if !track_out_device_counts.is_empty() {
             return Err(Invalid("track out section owner is missing"));
@@ -500,8 +537,12 @@ impl Project {
         if !processing_bypassed_tracks_set.is_empty() {
             return Err(Invalid("processing bypassed track owner is missing"));
         }
+        if !track_automation_modes.is_empty() {
+            return Err(Invalid("track automation mode owner is missing"));
+        }
         project.main_processing_bypassed = main_processing_bypassed;
         project.main_mono = main_mono;
+        project.main_automation_mode = main_automation_mode;
         project.session = session.into();
         project.loop_region = snapshot.loop_region;
         project.master_gain = snapshot.master_gain;

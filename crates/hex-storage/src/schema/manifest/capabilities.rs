@@ -176,6 +176,12 @@ pub(crate) fn contains_main_mono(project: &Project) -> bool {
     project.main_mono()
 }
 
+/// True when any track, return bus, or Main carries a non-`Read` console
+/// automation mode, requiring schema 159 (`automation_modes`).
+pub(crate) fn contains_automation_modes(project: &Project) -> bool {
+    project.has_non_default_automation_modes()
+}
+
 fn clip_has_audio_clip_loop_lead_in(clip: &hex_project::Clip) -> bool {
     clip.audio_edit()
         .is_some_and(|edit| edit.loop_range.is_some() || edit.repeat_lead_in.is_some())

@@ -77,5 +77,11 @@ pub(super) fn automation_command(value: &AutomationCommand) -> Description {
         AutomationCommand::ReenableDeviceAutomation => {
             describe!("reenable_device_automation"; []; omitted="")
         }
+        AutomationCommand::SetAutomationMode { owner, mode } => {
+            describe!("set_automation_mode"; ["owner" => format!("{owner:?}"), "mode" => mode.label()]; omitted="")
+        }
+        AutomationCommand::SetAutomationModes { changes } => {
+            describe!("set_automation_modes"; ["changes_count" => changes.len()]; omitted="")
+        }
     }
 }

@@ -142,6 +142,8 @@ pub(super) struct ProjectSer<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) main_mono: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) automation_modes: Vec<AutomationModeEntryDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) device_output_routes: Vec<DeviceOutputRouteDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) auto_first_section: Option<AutoFirstSectionDto>,
@@ -204,6 +206,90 @@ where
         deserializer,
         hex_project::MAX_TRACKS + hex_project::MAX_RETURN_TRACKS + 1,
     )
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum AutomationModeDto {
+    Off,
+    Read,
+    Touch,
+    Latch,
+    Write,
+}
+
+impl From<hex_project::AutomationMode> for AutomationModeDto {
+    fn from(mode: hex_project::AutomationMode) -> Self {
+        match mode {
+            hex_project::AutomationMode::Off => Self::Off,
+            hex_project::AutomationMode::Read => Self::Read,
+            hex_project::AutomationMode::Touch => Self::Touch,
+            hex_project::AutomationMode::Latch => Self::Latch,
+            hex_project::AutomationMode::Write => Self::Write,
+        }
+    }
+}
+
+impl From<AutomationModeDto> for hex_project::AutomationMode {
+    fn from(mode: AutomationModeDto) -> Self {
+        match mode {
+            AutomationModeDto::Off => Self::Off,
+            AutomationModeDto::Read => Self::Read,
+            AutomationModeDto::Touch => Self::Touch,
+            AutomationModeDto::Latch => Self::Latch,
+            AutomationModeDto::Write => Self::Write,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AutomationModeEntryDto {
+    pub(super) owner: DeviceChainOwnerDto,
+    pub(super) mode: AutomationModeDto,
+}
+
+impl From<hex_project::AutomationModeSnapshot> for AutomationModeEntryDto {
+    fn from(entry: hex_project::AutomationModeSnapshot) -> Self {
+        let owner = match entry.owner {
+            hex_project::AutomationModeOwnerSnapshot::Main => DeviceChainOwnerDto::Main,
+            hex_project::AutomationModeOwnerSnapshot::Return(id) => {
+                DeviceChainOwnerDto::Return { id }
+            }
+            hex_project::AutomationModeOwnerSnapshot::Track(id) => {
+                DeviceChainOwnerDto::Track { id }
+            }
+        };
+        Self {
+            owner,
+            mode: entry.mode.into(),
+        }
+    }
+}
+
+impl From<AutomationModeEntryDto> for hex_project::AutomationModeSnapshot {
+    fn from(entry: AutomationModeEntryDto) -> Self {
+        let owner = match entry.owner {
+            DeviceChainOwnerDto::Main => hex_project::AutomationModeOwnerSnapshot::Main,
+            DeviceChainOwnerDto::Return { id } => {
+                hex_project::AutomationModeOwnerSnapshot::Return(id)
+            }
+            DeviceChainOwnerDto::Track { id } => {
+                hex_project::AutomationModeOwnerSnapshot::Track(id)
+            }
+        };
+        Self {
+            owner,
+            mode: entry.mode.into(),
+        }
+    }
+}
+
+fn read_automation_modes<'de, D>(deserializer: D) -> Result<Vec<AutomationModeEntryDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    bounded(deserializer, hex_project::MAX_AUTOMATION_MODE_ENTRIES)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -435,6 +521,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) main_processing_bypassed: bool,
     #[serde(default)]
     pub(super) main_mono: bool,
+    #[serde(default, deserialize_with = "read_automation_modes")]
+    pub(super) automation_modes: Vec<AutomationModeEntryDto>,
     #[serde(default, deserialize_with = "read_device_output_routes")]
     pub(super) device_output_routes: Vec<DeviceOutputRouteDto>,
     #[serde(default)]

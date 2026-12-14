@@ -2906,6 +2906,104 @@ fn schema147_main_mono_roundtrip_migration_and_downgrade_refusal() {
 }
 
 #[test]
+fn schema159_automation_modes_roundtrip_migration_and_downgrade_refusal() {
+    use hex_project::{AutomationCommand, AutomationMode, AutomationModeOwner, TrackCommand};
+
+    // Historical schema 158 fixture without automation_modes migrates cleanly with every owner in Read.
+    let empty = Project::new(48_000).unwrap();
+    let mut legacy_doc: Value =
+        serde_json::from_slice(&crate::encode_capability_manifest(&empty).unwrap()).unwrap();
+    legacy_doc["version"] = serde_json::json!(crate::SAMPLER_V4_SCHEMA_VERSION);
+    let migrated = crate::decode(&serde_json::to_vec(&legacy_doc).unwrap()).unwrap();
+    assert_eq!(migrated.main_automation_mode(), AutomationMode::Read);
+    assert!(!migrated.has_non_default_automation_modes());
+    assert!(crate::schema_version_for(&migrated) < crate::AUTOMATION_MODES_SCHEMA_VERSION);
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "lead".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    let Created::ReturnTrack(ret) = editor
+        .execute(Command::from(TrackCommand::AddReturnTrack {
+            name: "verb".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("return");
+    };
+    assert!(crate::schema_version_for(editor.project()) < crate::AUTOMATION_MODES_SCHEMA_VERSION);
+
+    // Setting non-Read automation modes upgrades saved schema to 159 with `automation_modes`.
+    editor
+        .execute(Command::from(AutomationCommand::SetAutomationModes {
+            changes: vec![
+                (AutomationModeOwner::Track(track), AutomationMode::Latch),
+                (AutomationModeOwner::Return(ret), AutomationMode::Touch),
+                (AutomationModeOwner::Main, AutomationMode::Write),
+            ],
+        }))
+        .unwrap();
+    assert_eq!(
+        crate::schema_version_for(editor.project()),
+        crate::AUTOMATION_MODES_SCHEMA_VERSION
+    );
+    let encoded = crate::encode(editor.project()).unwrap();
+    let doc: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(
+        doc["version"],
+        serde_json::json!(crate::AUTOMATION_MODES_SCHEMA_VERSION)
+    );
+    assert!(
+        doc["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("automation_modes"))
+    );
+    let decoded = crate::decode(&encoded).unwrap();
+    assert_eq!(
+        decoded.automation_mode(AutomationModeOwner::Track(track)),
+        Some(AutomationMode::Latch)
+    );
+    assert_eq!(
+        decoded.automation_mode(AutomationModeOwner::Return(ret)),
+        Some(AutomationMode::Touch)
+    );
+    assert_eq!(decoded.main_automation_mode(), AutomationMode::Write);
+
+    // Schema 158 must refuse automation_modes even if capability header is stripped.
+    let mut downgraded = doc.clone();
+    downgraded["version"] = serde_json::json!(crate::SAMPLER_V4_SCHEMA_VERSION);
+    downgraded["capabilities"] = serde_json::json!([]);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+
+    // Malformed: explicit `read` entry or unknown mode key must be refused.
+    let mut with_read = doc.clone();
+    with_read["project"]["automation_modes"][0]["mode"] = serde_json::json!("read");
+    assert!(crate::decode(&serde_json::to_vec(&with_read).unwrap()).is_err());
+
+    let mut with_unknown = doc;
+    with_unknown["project"]["automation_modes"][0]["mode"] = serde_json::json!("trim");
+    assert!(crate::decode(&serde_json::to_vec(&with_unknown).unwrap()).is_err());
+
+    // Returning all owners to Read drops saved schema back below 159.
+    editor
+        .execute(Command::from(AutomationCommand::SetAutomationModes {
+            changes: vec![
+                (AutomationModeOwner::Track(track), AutomationMode::Read),
+                (AutomationModeOwner::Return(ret), AutomationMode::Read),
+                (AutomationModeOwner::Main, AutomationMode::Read),
+            ],
+        }))
+        .unwrap();
+    assert!(crate::schema_version_for(editor.project()) < crate::AUTOMATION_MODES_SCHEMA_VERSION);
+}
+
+#[test]
 fn capability_manifest_version_registry_covers_exact_inclusive_range() {
     assert!(!crate::is_capability_manifest_schema(
         crate::CAPABILITY_MANIFEST_SCHEMA_VERSION - 1
@@ -2971,6 +3069,11 @@ fn capability_manifest_dtos_reject_oversized_sequences_during_deserialization() 
         "processing_bypassed_tracks",
         serde_json::json!(1),
         hex_project::MAX_TRACKS,
+    );
+    check_bounded(
+        "automation_modes",
+        serde_json::json!({ "owner": { "kind": "track", "id": 1 }, "mode": "latch" }),
+        hex_project::MAX_AUTOMATION_MODE_ENTRIES,
     );
     check_bounded(
         "scene_follow_actions",

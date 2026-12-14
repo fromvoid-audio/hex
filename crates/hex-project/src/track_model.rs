@@ -100,6 +100,8 @@ pub struct TrackData {
     /// effects and MIDI processor) are bypassed while preserving individual
     /// device switches so the user can audition the dry signal quickly.
     pub(crate) processing_bypassed: bool,
+    /// Per-track console automation mode (`Off`/`Read`/`Touch`/`Latch`/`Write`).
+    pub(crate) automation_mode: crate::AutomationMode,
     pub(crate) devices: Vec<Device>,
     /// Number of trailing devices in `devices` that belong to the collapsible
     /// far-right `out` section. Always `<= devices.len()`, never splits a
@@ -242,6 +244,10 @@ impl Track {
     /// bypassed for dry auditioning while retaining each device's own switch.
     pub fn processing_bypassed(&self) -> bool {
         self.processing_bypassed
+    }
+    /// Console automation mode of this track (`Off`, `Read`, `Touch`, `Latch`, `Write`).
+    pub fn automation_mode(&self) -> crate::AutomationMode {
+        self.automation_mode
     }
     /// True when this track holds at least one non-instrument processing device
     /// (audio effect or pre-instrument MIDI processor).

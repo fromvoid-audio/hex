@@ -497,6 +497,7 @@ pub(super) fn same_shell(
         main_out_device_count,
         main_processing_bypassed,
         main_mono,
+        main_automation_mode,
         tempo_map,
         meter_map,
         offline_assets,
@@ -575,6 +576,7 @@ pub(super) fn same_shell(
         || main_out_device_count != &b.main_out_device_count
         || main_processing_bypassed != &b.main_processing_bypassed
         || main_mono != &b.main_mono
+        || main_automation_mode != &b.main_automation_mode
         || tempo_map != &b.tempo_map
         || meter_map != &b.meter_map
         || tracks.len() != b.tracks.len()
@@ -609,6 +611,7 @@ pub(super) fn same_shell(
             soloed,
             solo_locked,
             processing_bypassed,
+            automation_mode,
             devices,
             out_device_count,
             midi_processor,
@@ -645,6 +648,7 @@ pub(super) fn same_shell(
             && soloed == &b.soloed
             && solo_locked == &b.solo_locked
             && processing_bypassed == &b.processing_bypassed
+            && automation_mode == &b.automation_mode
             && devices == &b.devices
             && out_device_count == &b.out_device_count
             && midi_processor == &b.midi_processor

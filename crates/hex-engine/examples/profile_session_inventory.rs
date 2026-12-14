@@ -121,6 +121,7 @@ fn fixture() -> Result<Project, Box<dyn Error>> {
         processing_bypassed_tracks: Vec::new(),
         main_processing_bypassed: false,
         main_mono: false,
+        automation_modes: Vec::new(),
         mark_types: Vec::new(),
         track_focal_ranges: Vec::new(),
         retained_source_paths: Vec::new(),

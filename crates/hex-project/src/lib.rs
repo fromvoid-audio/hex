@@ -38,6 +38,11 @@ pub use midi::{
     MAX_NOTE_PITCH_OFFSET_CENTS, MIN_NOTE_PITCH_OFFSET_CENTS, MidiExpressionLane, MidiLaneKind,
     MidiLanePoint, NoteExpression, NoteExpressionPoint,
 };
+mod automation_mode;
+pub use automation_mode::{
+    AutomationMode, AutomationModeOwner, AutomationModeOwnerSnapshot, AutomationModeSnapshot,
+    MAX_AUTOMATION_MODE_ENTRIES,
+};
 mod device_output_routing;
 pub use device_output_routing::{
     DeviceOutputDestination, DeviceOutputRoute, DeviceOutputRouteSnapshot, MAX_DEVICE_OUTPUT_BUSES,

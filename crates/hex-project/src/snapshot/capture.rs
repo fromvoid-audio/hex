@@ -322,6 +322,7 @@ impl Project {
             },
             main_processing_bypassed: self.main_processing_bypassed,
             main_mono: self.main_mono,
+            automation_modes: self.automation_mode_snapshot_entries(),
             mark_types: self
                 .mark_types()
                 .iter()

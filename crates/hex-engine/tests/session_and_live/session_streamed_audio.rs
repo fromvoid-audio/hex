@@ -35,6 +35,7 @@ fn project(source_start: u64, source_end: u64) -> Project {
         processing_bypassed_tracks: Vec::new(),
         main_processing_bypassed: false,
         main_mono: false,
+        automation_modes: Vec::new(),
         mark_types: Vec::new(),
         track_focal_ranges: Vec::new(),
         retained_source_paths: Vec::new(),

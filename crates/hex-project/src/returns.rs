@@ -32,6 +32,7 @@ pub struct ReturnTrack {
     pub(crate) devices: CowContent<Vec<Device>>,
     /// Number of trailing effects assigned to the far-right `out` section.
     pub(crate) out_device_count: usize,
+    pub(crate) automation_mode: crate::AutomationMode,
 }
 impl ReturnTrack {
     pub fn id(&self) -> ReturnId {
@@ -56,6 +57,9 @@ impl ReturnTrack {
     }
     pub fn out_device_count(&self) -> usize {
         self.out_device_count.min(self.devices.len())
+    }
+    pub fn automation_mode(&self) -> crate::AutomationMode {
+        self.automation_mode
     }
     pub fn out_section_start(&self) -> usize {
         self.devices.len().saturating_sub(self.out_device_count())
@@ -382,6 +386,7 @@ fn add_return(project: &mut Project, name: String, gain: f32) -> Result<crate::C
         pre_fader: false,
         devices: CowContent::default(),
         out_device_count: 0,
+        automation_mode: crate::AutomationMode::Read,
     });
     Ok(crate::Created::ReturnTrack(id))
 }

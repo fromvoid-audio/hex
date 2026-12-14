@@ -77,4 +77,13 @@ pub enum AutomationCommand {
     },
     /// Resume every retained device envelope in one canonical history edit.
     ReenableDeviceAutomation,
+    /// Set the console automation mode of a single track, return bus, or Main.
+    SetAutomationMode {
+        owner: crate::AutomationModeOwner,
+        mode: crate::AutomationMode,
+    },
+    /// Set console automation modes for one or more distinct owners in one atomic history edit.
+    SetAutomationModes {
+        changes: Vec<(crate::AutomationModeOwner, crate::AutomationMode)>,
+    },
 }

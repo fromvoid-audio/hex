@@ -56,6 +56,8 @@ pub struct Project {
     /// When true, the Main track sums stereo output (`0.5 * (L + R)`) to mono
     /// at the post-device master output stage.
     pub(crate) main_mono: bool,
+    /// Console automation mode of the Main bus (`Off`/`Read`/`Touch`/`Latch`/`Write`).
+    pub(crate) main_automation_mode: crate::AutomationMode,
     pub(crate) tempo_map: Arc<TempoMap>,
     pub(crate) meter_map: Arc<MeterMap>,
     /// Assets whose media was missing when the project opened. This is runtime
@@ -98,6 +100,7 @@ impl Project {
             main_out_device_count: 0,
             main_processing_bypassed: false,
             main_mono: false,
+            main_automation_mode: crate::AutomationMode::Read,
             tempo_map: TempoMap::constant(sample_rate, Tempo::new(120_000_000)?)?.into(),
             meter_map: Arc::new(MeterMap::common_time()),
             offline_assets: Default::default(),
@@ -140,6 +143,7 @@ impl Project {
             main_out_device_count,
             main_processing_bypassed,
             main_mono,
+            main_automation_mode,
             tempo_map,
             meter_map,
             offline_assets,
@@ -169,6 +173,7 @@ impl Project {
             && main_out_device_count == &other.main_out_device_count
             && main_processing_bypassed == &other.main_processing_bypassed
             && main_mono == &other.main_mono
+            && main_automation_mode == &other.main_automation_mode
             && master_gain == &other.master_gain
             && target_gain_db == &other.target_gain_db
             && tempo_map == &other.tempo_map
