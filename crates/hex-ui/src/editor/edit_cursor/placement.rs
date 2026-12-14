@@ -182,7 +182,7 @@ impl EditorView {
         if plain != gpui::Modifiers::default() {
             return false;
         }
-        if self.interaction.time_selection_key_held {
+        if self.arrangement_range_override_held() {
             if !cx.has_active_drag()
                 && self.prepare_tail_time_selection(x, y, lane, modifiers.platform)
             {

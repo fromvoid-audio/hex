@@ -288,6 +288,14 @@ impl EditorView {
             .iter()
             .find_map(|(target, focus)| focus.is_focused(window).then_some(*target))
     }
+    pub(super) fn focused_header_focus(&self, window: &Window) -> Option<FocusHandle> {
+        self.tracks
+            .name
+            .focuses
+            .values()
+            .find(|focus| focus.is_focused(window))
+            .cloned()
+    }
     pub(super) fn focus_track_header_after_navigation(&self, track: TrackId, window: &mut Window) {
         self.tracks
             .name

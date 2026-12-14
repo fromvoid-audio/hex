@@ -132,7 +132,7 @@ impl EditorView {
                 .absolute()
                 .inset_0(),
             )
-            .children(self.time_selection_cursor_layer())
+            .children(self.arrangement_tool_cursor_layer())
             .children([self.locator_lines(viewport, 0.0, "locator-main-line", active_theme)]);
         let row = div()
             .on_scroll_wheel(cx.listener(|view, event: &ScrollWheelEvent, _, cx| {

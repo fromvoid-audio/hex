@@ -115,8 +115,7 @@ impl EditorView {
             track_clipboard_completion,
         } = self.observe_pending_edit_completions(&mut event);
         if event.project_replaced {
-            self.interaction.time_selection_key_held = false;
-            self.interaction.gain_brush = Default::default();
+            self.reset_momentary_tools();
             self.timeline_nav.section_loop_key = Default::default();
             self.timeline_nav.locators.clear_review_key();
             self.cancel_focal_on_mode_change();

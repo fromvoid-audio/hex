@@ -448,7 +448,7 @@ impl EditorView {
                     && (hover.track == track.id() || hover.over_alias)
             }),
             option_held: self.interaction.option_held,
-            time_selection_key_held: self.interaction.time_selection_key_held,
+            time_selection_key_held: self.arrangement_range_override_held(),
             automation_view: self.tracks.automation_view.enabled,
             focus_ranges: self.arrangement_focus_ranges(),
             waveform_overrange_epoch: self.timeline_caches.waveform_overrange_epoch,

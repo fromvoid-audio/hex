@@ -244,7 +244,7 @@ impl EditorView {
             width: lane.width,
             x,
         };
-        if self.interaction.time_selection_key_held {
+        if self.arrangement_range_override_held() {
             return false;
         }
         if !self.drag_available()

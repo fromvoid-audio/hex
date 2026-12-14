@@ -5,6 +5,17 @@ use crate::theme;
 use gpui::{Context, CursorStyle, Div, Stateful, canvas, div, prelude::*, px, relative, rgb};
 
 impl EditorView {
+    pub(in super::super) fn active_time_selection_fill(
+        &self,
+        active_theme: theme::ActiveTheme,
+    ) -> u32 {
+        if self.mute_brush_gesture_active() {
+            theme::color_in(active_theme, theme::PaletteRole::WarmAccent)
+        } else {
+            theme::time_selection_fill(active_theme)
+        }
+    }
+
     /// Paint one opaque marker at the true dragged endpoint, above the range's
     /// translucent fill. Reuse the loop rail's checked musical-duration law.
     fn time_selection_binary_marker(
@@ -139,6 +150,7 @@ impl EditorView {
             (visible_start.saturating_sub(viewport.start)) as f64 / viewport.length.max(1) as f64;
         let width =
             visible_end.saturating_sub(visible_start) as f64 / viewport.length.max(1) as f64;
+        let mute_brush = self.mute_brush_gesture_active();
         let range_locked = self
             .normalized_time_selection()
             .is_some_and(|range| self.is_time_range_locked_by_bounce(&range));
@@ -155,9 +167,9 @@ impl EditorView {
                     div()
                         .absolute()
                         .inset_0()
-                        .bg(rgb(theme::time_selection_fill(active_theme)))
+                        .bg(rgb(self.active_time_selection_fill(active_theme)))
                         .opacity(theme::TIME_SELECTION_OPACITY)
-                        .child(
+                        .children((!mute_brush).then(|| {
                             div()
                                 .id(("time-selection-handle", track.value()))
                                 .debug_selector(|| {
@@ -196,8 +208,8 @@ impl EditorView {
                                         active_theme,
                                         theme::PaletteRole::Text,
                                     )))
-                                }),
-                        ),
+                                })
+                        })),
                 )
                 .children(
                     if track_index == first_index && !self.interaction.time_selection_project_scope
@@ -290,6 +302,7 @@ impl EditorView {
             (visible_start.saturating_sub(viewport.start)) as f64 / viewport.length.max(1) as f64;
         let width =
             visible_end.saturating_sub(visible_start) as f64 / viewport.length.max(1) as f64;
+        let mute_brush = self.mute_brush_gesture_active();
         Some(
             div()
                 .id("main-project-time-selection")
@@ -303,9 +316,9 @@ impl EditorView {
                     div()
                         .absolute()
                         .inset_0()
-                        .bg(rgb(theme::time_selection_fill(active_theme)))
+                        .bg(rgb(self.active_time_selection_fill(active_theme)))
                         .opacity(theme::TIME_SELECTION_OPACITY)
-                        .child(
+                        .children((!mute_brush).then(|| {
                             div()
                                 .id("main-project-time-selection-handle")
                                 .debug_selector(|| "main-project-time-selection-handle".to_owned())
@@ -319,8 +332,8 @@ impl EditorView {
                                         active_theme,
                                         theme::PaletteRole::Text,
                                     )))
-                                }),
-                        ),
+                                })
+                        })),
                 )
                 .children(self.time_selection_binary_marker(selection, viewport, active_theme)),
         )
