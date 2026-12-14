@@ -117,6 +117,7 @@ impl MutableInstrumentRuntime for Runtime {
             }
             Self::apply(
                 &self.config,
+                self.ratios,
                 &mut voices,
                 &mut channel_pitch_bend,
                 &mut cc_timbre,
@@ -168,8 +169,11 @@ impl MutableInstrumentRuntime for Runtime {
         if let Some(previous) = previous.as_any().downcast_ref::<Self>() {
             self.inherit_voices(previous);
             self.controls = previous.controls;
+            self.ratios = previous.ratios;
             self.levels = previous.levels;
             self.phase_targets = previous.phase_targets;
+            self.envelope_targets = previous.envelope_targets;
+            self.effective_envelope = previous.effective_envelope;
             self.edge_values_selected = previous.edge_values_selected;
             self.effective = previous.effective;
             self.cold = previous.cold;
@@ -224,7 +228,10 @@ impl MutableInstrumentRuntime for Runtime {
                 self.config.full.levels,
                 previous.controls.map(|control| control.current),
             );
+            self.ratios = self.config.authored_ratios;
             self.phase_targets = self.config.authored_phases;
+            self.envelope_targets = self.config.authored_envelope;
+            self.effective_envelope = self.config.envelope;
             self.edge_values_selected = false;
             self.cold = previous.cold;
         }
@@ -245,15 +252,18 @@ impl InstrumentParameterRuntime for Runtime {
         if output.len() != TARGETS.len() {
             return Err(Error::InvalidParameterAutomation);
         }
-        let (oscillators, routing) = output.split_at_mut(LEVELS.len() + PHASES.len());
-        let (edges, carriers) = routing.split_at_mut(EDGES.len());
-        for ((slots, level), phase) in oscillators
-            .chunks_exact_mut(2)
+        let (oscillators, rest) = output.split_at_mut(RATIOS.len() + LEVELS.len() + PHASES.len());
+        let (edges, rest) = rest.split_at_mut(EDGES.len());
+        let (carriers, envelopes) = rest.split_at_mut(CARRIERS.len());
+        for (((slots, ratio), level), phase) in oscillators
+            .chunks_exact_mut(3)
+            .zip(self.ratios)
             .zip(self.levels)
             .zip(self.phase_targets)
         {
-            slots[0] = Some(ParameterValue::Float(level as f32));
-            slots[1] = Some(ParameterValue::Float(phase));
+            slots[0] = Some(ParameterValue::Float(ratio));
+            slots[1] = Some(ParameterValue::Float(level as f32));
+            slots[2] = Some(ParameterValue::Float(phase));
         }
         for (slot, descriptor) in edges.iter_mut().zip(EDGES) {
             let (source, target) =
@@ -264,6 +274,9 @@ impl InstrumentParameterRuntime for Runtime {
         }
         for (slot, control) in carriers.iter_mut().zip(self.controls) {
             *slot = Some(ParameterValue::Float(control.target as f32));
+        }
+        for (slot, value) in envelopes.iter_mut().zip(self.envelope_targets) {
+            *slot = Some(ParameterValue::Float(value));
         }
         Ok(())
     }
@@ -286,18 +299,27 @@ impl InstrumentParameterRuntime for Runtime {
         values: &dyn NativeParameterAutomation,
         _: &dyn DeviceResources,
     ) -> Result<(), Error> {
-        // Frozen views also carry zero for absent edges. Refuse any borrowed
-        // value that would introduce an edge beyond the prepared topology.
+        // Refuse any edge assignment that introduces a directed cycle among the
+        // four FM4 operators at any sample in the block.
+        let mut edge_ids = [(ParameterId::from_static(0), 0usize, 0usize); EDGES.len()];
+        let mut edge_count = 0usize;
         for &id in values.parameter_ids() {
-            if let Some((source, target)) = modulation_edge(id)
-                && self.config.full.routing.modulation_weight(source, target) == 0.0
-                && (0..frames).any(|offset| {
-                    values
-                        .value_at(id, offset)
-                        .is_some_and(|value| value != ParameterValue::Float(0.0))
-                })
-            {
-                return Err(Error::InvalidParameterAutomation);
+            if let Some((source, target)) = modulation_edge(id) {
+                edge_ids[edge_count] = (id, source, target);
+                edge_count += 1;
+            }
+        }
+        if edge_count > 0 {
+            for offset in 0..frames {
+                let mut routing = self.config.full.routing;
+                for &(id, source, target) in &edge_ids[..edge_count] {
+                    if let Some(ParameterValue::Float(weight)) = values.value_at(id, offset) {
+                        routing.set_modulation_weight(source, target, f64::from(weight));
+                    }
+                }
+                if !routing.try_recompute_order() {
+                    return Err(Error::InvalidParameterAutomation);
+                }
             }
         }
         if let Some(pressure) = self.config.pressure {

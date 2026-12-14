@@ -163,9 +163,58 @@ impl Routing {
     }
 
     #[inline]
+    pub(super) fn try_recompute_order(&mut self) -> bool {
+        let mut order = [0u8; OPERATORS];
+        let mut visited = 0u8;
+        for slot in &mut order {
+            let Some(target) = (0..OPERATORS).find(|&target| {
+                let bit = 1u8 << target;
+                (visited & bit) == 0 && (self.mod_mask[target] & !visited) == 0
+            }) else {
+                return false;
+            };
+            visited |= 1u8 << target;
+            *slot = target as u8;
+        }
+        self.order = order;
+        true
+    }
+
+    #[inline]
+    pub(super) fn would_create_cycle(
+        modulation: [[f32; OPERATORS]; OPERATORS],
+        source: usize,
+        target: usize,
+    ) -> bool {
+        if source == target {
+            return true;
+        }
+        // Adding `source -> target` creates a cycle iff `target` can already reach `source`.
+        let mut reachable = 1u8 << target;
+        for _ in 0..OPERATORS {
+            let mut next = reachable;
+            for (from, row) in modulation.iter().enumerate() {
+                if (reachable & (1u8 << from)) != 0 {
+                    for (to, &weight) in row.iter().enumerate() {
+                        if weight != 0.0 {
+                            next |= 1u8 << to;
+                        }
+                    }
+                }
+            }
+            if next == reachable {
+                break;
+            }
+            reachable = next;
+        }
+        (reachable & (1u8 << source)) != 0
+    }
+
+    #[inline]
     pub(super) fn copy_modulation_from(&mut self, other: &Self) {
         self.incoming = other.incoming;
         self.mod_mask = other.mod_mask;
+        self.order = other.order;
     }
 
     #[inline]

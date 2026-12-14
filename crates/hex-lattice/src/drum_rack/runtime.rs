@@ -64,6 +64,7 @@ pub struct DrumRackRuntime {
     pub(super) signals: PadSignals,
     pub(super) rack_id: NonZeroU64,
     pub(super) gain: f32,
+    pub(super) last_gain: f32,
     pub(super) sample_rate: u32,
     pub(super) port_descriptors: [NativeOutputPortDescriptor; MAX_NATIVE_OUTPUT_PORTS],
     pub(super) port_count: usize,

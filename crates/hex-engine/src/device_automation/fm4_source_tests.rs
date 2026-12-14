@@ -63,13 +63,18 @@ fn production_source_admission_allows_oscillator_levels_phases_and_carriers() {
             ParameterId::from_static(id),
         ));
     }
-    for id in [1, 28, 33, 36] {
-        assert!(!crate::project_device_automation_target_supported(
+    for id in [1, 33, 36] {
+        assert!(crate::project_device_automation_target_supported(
             editor.project(),
             device,
             hex_lattice_contract::DeviceAutomationTarget::Parameter(ParameterId::from_static(id))
         ));
     }
+    assert!(!crate::project_device_automation_target_supported(
+        editor.project(),
+        device,
+        hex_lattice_contract::DeviceAutomationTarget::Parameter(ParameterId::from_static(28))
+    ));
     for target in [
         hex_lattice_contract::DeviceAutomationTarget::HostInputGain,
         hex_lattice_contract::DeviceAutomationTarget::HostOutputGain,
@@ -84,7 +89,7 @@ fn production_source_admission_allows_oscillator_levels_phases_and_carriers() {
         .execute(Command::from(
             hex_project::AutomationCommand::ReplaceDeviceAutomation {
                 device,
-                parameter: ParameterId::from_static(1),
+                parameter: ParameterId::from_static(28),
                 points: vec![point(BeatTime::ZERO, 0.5)],
             },
         ))
@@ -222,5 +227,137 @@ fn fm4_automation_does_not_admit_an_unsupported_source_chain() {
         assert!(
             crate::compile::project(editor.project(), &std::collections::BTreeMap::new()).is_err()
         );
+    }
+}
+
+#[test]
+fn capability_driven_instrument_automation_supports_operator_subtractive_drum_rack_and_fm4() {
+    use hex_lattice_contract::NativeDeviceMetadata;
+
+    let instruments: Vec<(NativeDeviceState, Vec<ParameterId>)> = vec![
+        (
+            hex_devices::fm4::device::FM4_DEFINITION
+                .default_state()
+                .unwrap(),
+            vec![
+                hex_devices::fm4::device::parameter::oscillator_ratio(1),
+                hex_devices::fm4::device::parameter::modulation(1, 2),
+                hex_devices::fm4::device::parameter::ATTACK,
+                hex_devices::fm4::device::parameter::RELEASE,
+            ],
+        ),
+        (
+            hex_devices::operator_state::OPERATOR_METADATA
+                .default_state()
+                .unwrap(),
+            vec![
+                hex_devices::operator_state::parameter::oscillator_level(1),
+                hex_devices::operator_state::parameter::envelope(
+                    1,
+                    hex_devices::operator_state::parameter::EnvelopeField::Attack,
+                ),
+                hex_devices::operator_state::parameter::FILTER_ENV_RELEASE,
+            ],
+        ),
+        (
+            hex_devices::subtractive::SUBTRACTIVE_DEFINITION
+                .default_state()
+                .unwrap(),
+            vec![
+                hex_devices::subtractive::parameter::OSC1_WAVE,
+                hex_devices::subtractive::parameter::FILTER_CUTOFF,
+                hex_devices::subtractive::parameter::SUSTAIN,
+            ],
+        ),
+        (
+            hex_devices::wavetable::WAVETABLE_DEFINITION
+                .default_state()
+                .unwrap(),
+            vec![
+                hex_devices::wavetable::TABLE_POSITION,
+                hex_devices::wavetable::GAIN,
+                hex_devices::wavetable::INTERPOLATION,
+            ],
+        ),
+        (
+            hex_devices::multisample::MULTISAMPLE_DEFINITION
+                .default_state()
+                .unwrap(),
+            vec![hex_devices::multisample::GAIN],
+        ),
+        (
+            hex_devices::native_instrument_registry()
+                .unwrap()
+                .default_state(hex_lattice::drum_rack::DRUM_RACK_TYPE_ID)
+                .unwrap(),
+            vec![hex_lattice::drum_rack::PARAM_DRUM_RACK_GAIN],
+        ),
+    ];
+
+    for (state, param_ids) in instruments {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "inst".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: state.clone(),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let device = editor
+            .project()
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id();
+        for param_id in param_ids {
+            let target = DeviceAutomationTarget::Parameter(param_id);
+            assert!(
+                crate::native_device_automation_target_supported(
+                    crate::NativeDeviceClass::Instrument,
+                    &state,
+                    target,
+                ),
+                "expected {:?} param {} to be automatable",
+                state.type_id(),
+                param_id.value()
+            );
+            assert!(crate::project_device_automation_target_supported(
+                editor.project(),
+                device,
+                target,
+            ));
+            editor
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                        device,
+                        parameter: param_id,
+                        points: vec![
+                            point(BeatTime::ZERO, 0.25),
+                            point(BeatTime::from_quarters(1).unwrap(), 0.75),
+                        ],
+                    },
+                ))
+                .unwrap();
+        }
+        crate::device_automation::validate_project(editor.project()).unwrap();
+        let prepared = crate::PreparedRevision::prepare(
+            editor.project(),
+            &std::collections::BTreeMap::new(),
+            std::sync::Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap();
+        let mut playback = crate::SessionPlayback::new(std::sync::Arc::new(prepared)).unwrap();
+        playback.apply(crate::SessionPlaybackCommand::Play).unwrap();
+        let mut out = [[0.0_f32; 2]; 128];
+        playback.render(&mut out).unwrap();
+        assert!(out.iter().flatten().all(|s| s.is_finite()));
     }
 }

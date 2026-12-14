@@ -1,14 +1,18 @@
 //! Fixed-storage mutable runtime, voice pools, MIDI expression, and block renderer.
 
 use super::definition::PreparedWavetableInstrumentRuntime;
-use super::state::{MAX_WAVETABLE_EVENTS, MAX_WAVETABLE_VOICES};
+use super::state::{
+    ATTACK, DESCRIPTORS, GAIN, INTERPOLATION, MAX_WAVETABLE_EVENTS, MAX_WAVETABLE_VOICES, RELEASE,
+    TABLE_POSITION, interp_from_u8, interp_to_u8,
+};
 use super::tables::{DirectTables, PrecomputedCubic, SustainRenderParams, TableSampleSlice};
 use crate::wavetable::{TWO_POW_64, table_indices};
 use hex_lattice::{
-    DeviceResources, MutableInstrumentRuntime, NativeInstrumentClock, NativeInstrumentEvent,
-    NativeInstrumentExpression, NativeInstrumentOccurrenceGain, NativeInstrumentRuntimeError,
-    StereoFrame,
+    DeviceResources, InstrumentParameterRuntime, MutableInstrumentRuntime, NativeInstrumentClock,
+    NativeInstrumentEvent, NativeInstrumentExpression, NativeInstrumentOccurrenceGain,
+    NativeInstrumentRuntimeError, NativeParameterAutomation, StereoFrame,
 };
+use hex_lattice_contract::{ParameterDescriptor, ParameterValue};
 use std::any::Any;
 
 mod render;
@@ -118,15 +122,31 @@ pub struct WavetableInstrumentRuntime {
     active: ActivePool,
     fading: FadingPool,
     midi: MidiState,
+    last_targets: [ParameterValue; 5],
 }
 
 impl WavetableInstrumentRuntime {
+    pub(super) fn base_targets(
+        prepared: &PreparedWavetableInstrumentRuntime,
+    ) -> [ParameterValue; 5] {
+        let sr = f64::from(prepared.output_sample_rate);
+        [
+            ParameterValue::Float(prepared.table_position as f32),
+            ParameterValue::Float(prepared.master_gain as f32),
+            ParameterValue::Float((prepared.attack_frames as f64 / sr) as f32),
+            ParameterValue::Float((prepared.release_frames as f64 / sr) as f32),
+            ParameterValue::Choice(u32::from(interp_to_u8(prepared.interpolation))),
+        ]
+    }
+
     pub(super) fn new(prepared: PreparedWavetableInstrumentRuntime) -> Self {
+        let last_targets = Self::base_targets(&prepared);
         Self {
             prepared,
             active: [None; MAX_WAVETABLE_VOICES],
             fading: [None; MAX_WAVETABLE_VOICES],
             midi: MidiState::default(),
+            last_targets,
         }
     }
 

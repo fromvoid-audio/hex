@@ -67,6 +67,8 @@ const CARRIERS: [ParameterDescriptor; 4] = [
     PARAMETERS[27],
 ];
 
+const RATIOS: [ParameterDescriptor; 4] =
+    [PARAMETERS[0], PARAMETERS[3], PARAMETERS[6], PARAMETERS[9]];
 const LEVELS: [ParameterDescriptor; 4] =
     [PARAMETERS[1], PARAMETERS[4], PARAMETERS[7], PARAMETERS[10]];
 const PHASES: [ParameterDescriptor; 4] =
@@ -85,32 +87,13 @@ const EDGES: [ParameterDescriptor; 12] = [
     PARAMETERS[22],
     PARAMETERS[23],
 ];
-const TARGETS: [ParameterDescriptor; 24] = [
-    LEVELS[0],
-    PHASES[0],
-    LEVELS[1],
-    PHASES[1],
-    LEVELS[2],
-    PHASES[2],
-    LEVELS[3],
-    PHASES[3],
-    EDGES[0],
-    EDGES[1],
-    EDGES[2],
-    EDGES[3],
-    EDGES[4],
-    EDGES[5],
-    EDGES[6],
-    EDGES[7],
-    EDGES[8],
-    EDGES[9],
-    EDGES[10],
-    EDGES[11],
-    CARRIERS[0],
-    CARRIERS[1],
-    CARRIERS[2],
-    CARRIERS[3],
+const ENVELOPES: [ParameterDescriptor; 4] = [
+    PARAMETERS[28],
+    PARAMETERS[29],
+    PARAMETERS[30],
+    PARAMETERS[31],
 ];
+const TARGETS: [ParameterDescriptor; EDITABLE_PARAMETER_COUNT] = PARAMETERS;
 
 /// Control-only component preparation through FM4's existing validated state
 /// and tuning contract. This does not advertise native host automation support.
@@ -215,7 +198,9 @@ impl Factory {
                 steps,
                 base,
                 full,
+                authored_ratios: settings.oscillators.map(|oscillator| oscillator[0]),
                 authored_phases: settings.oscillators.map(|oscillator| oscillator[2]),
+                authored_envelope: settings.envelope,
                 envelope: PreparedEnvelope {
                     attack: frames(envelope.attack_seconds),
                     decay: frames(envelope.decay_seconds),
@@ -245,7 +230,9 @@ struct Config {
     steps: [Option<[u64; 4]>; 128],
     base: PreparedFmConfiguration,
     full: PreparedFmConfiguration,
+    authored_ratios: [f32; 4],
     authored_phases: [f32; 4],
+    authored_envelope: [f32; 4],
     envelope: PreparedEnvelope,
     table: &'static crate::SineTable,
     smoothing: u32,
@@ -257,10 +244,14 @@ impl Config {
         &self,
         id: ParameterId,
     ) -> Option<hex_lattice_contract::ParameterSemantics> {
-        if modulation_edge(id).is_some_and(|(source, target)| {
-            self.full.routing.modulation_weight(source, target) == 0.0
-        }) {
-            return None;
+        if let Some((source, target)) = modulation_edge(id)
+            && self.full.routing.modulation_weight(source, target) == 0.0
+        {
+            let mut probe = self.full.routing;
+            probe.set_modulation_weight(source, target, 1.0);
+            if !probe.try_recompute_order() {
+                return None;
+            }
         }
         modulation_semantics(id)
     }
@@ -403,8 +394,11 @@ struct Runtime {
     voices: [Voice; VOICES],
     active_voice_count: usize,
     controls: [Control; 4],
+    ratios: [f32; 4],
     levels: [f64; 4],
     phase_targets: [f32; 4],
+    envelope_targets: [f32; 4],
+    effective_envelope: PreparedEnvelope,
     edge_values_selected: bool,
     effective: PreparedFmConfiguration,
     unclamped_pressure_target: Option<(ParameterId, f64)>,

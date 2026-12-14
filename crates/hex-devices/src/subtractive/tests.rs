@@ -909,3 +909,102 @@ fn subtractive_process_block_terminates_on_unsorted_events() {
     rt.process_block(&unsorted, &mut frames, &EMPTY_DEVICE_RESOURCES);
     assert!(frames.iter().flatten().all(|s| s.is_finite()));
 }
+
+#[test]
+fn subtractive_automates_wave_cutoff_level_and_sustain_and_copies_targets() {
+    struct MultiAuto {
+        ids: Vec<ParameterId>,
+        values: Vec<(ParameterId, ParameterValue)>,
+    }
+    impl hex_lattice::NativeParameterAutomation for MultiAuto {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.ids
+        }
+        fn value_at(&self, parameter: ParameterId, _offset: usize) -> Option<ParameterValue> {
+            self.values
+                .iter()
+                .find(|(id, _)| *id == parameter)
+                .map(|(_, val)| *val)
+        }
+    }
+
+    let state = SUBTRACTIVE_DEFINITION.default_state().unwrap();
+    for desc in PARAMETERS {
+        let sem = SUBTRACTIVE_DEFINITION
+            .parameter_semantics_for_state(&state, desc.id)
+            .unwrap()
+            .expect("subtractive semantics");
+        assert_eq!(
+            sem.automation,
+            hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope
+        );
+    }
+
+    let tuning = TuningTable::default();
+    let mut pair_a = prepare_pair(&state, 48_000, &tuning);
+    let mut pair_b = prepare_pair(&state, 48_000, &tuning);
+    let events = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 60,
+        velocity: 127,
+    }];
+    let ids = vec![
+        parameter::OSC1_WAVE,
+        parameter::OSC1_LEVEL,
+        parameter::FILTER_CUTOFF,
+        parameter::SUSTAIN,
+    ];
+    let bright = MultiAuto {
+        ids: ids.clone(),
+        values: vec![
+            (parameter::OSC1_WAVE, ParameterValue::Choice(1)),
+            (parameter::OSC1_LEVEL, ParameterValue::Float(1.0)),
+            (parameter::FILTER_CUTOFF, ParameterValue::Float(16_000.0)),
+            (parameter::SUSTAIN, ParameterValue::Float(1.0)),
+        ],
+    };
+    let dark = MultiAuto {
+        ids: ids.clone(),
+        values: vec![
+            (parameter::OSC1_WAVE, ParameterValue::Choice(0)),
+            (parameter::OSC1_LEVEL, ParameterValue::Float(0.25)),
+            (parameter::FILTER_CUTOFF, ParameterValue::Float(120.0)),
+            (parameter::SUSTAIN, ParameterValue::Float(0.2)),
+        ],
+    };
+    let mut out_a = [[0.0_f32; 2]; 256];
+    let mut out_b = [[0.0_f32; 2]; 256];
+    pair_a.begin_block();
+    pair_a
+        .process_block_with_clock_and_automation(
+            &events,
+            &mut out_a,
+            None,
+            &[],
+            &bright,
+            &EMPTY_DEVICE_RESOURCES,
+        )
+        .unwrap();
+    pair_a.commit_block();
+    pair_b.begin_block();
+    pair_b
+        .process_block_with_clock_and_automation(
+            &events,
+            &mut out_b,
+            None,
+            &[],
+            &dark,
+            &EMPTY_DEVICE_RESOURCES,
+        )
+        .unwrap();
+    pair_b.commit_block();
+    assert_ne!(out_a, out_b);
+    let all_ids = PARAMETERS.map(|d| d.id);
+    let mut copied = [None; FIELD_COUNT];
+    pair_b
+        .copy_committed_parameter_targets(&all_ids, &mut copied)
+        .unwrap();
+    assert_eq!(copied[0], Some(ParameterValue::Choice(0)));
+    assert_eq!(copied[8], Some(ParameterValue::Float(120.0)));
+}

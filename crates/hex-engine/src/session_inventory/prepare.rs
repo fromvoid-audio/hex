@@ -291,12 +291,22 @@ impl PreparedSessionInventory {
                     foreign_events
                         .then_some(crate::mutable_instrument::authored_gate::FOREIGN_GATE_LIMITS)
                 });
-            let mutable_runtime = source_config.and_then(|prepared| {
+            let mut mutable_runtime = source_config.and_then(|prepared| {
                 track
                     .receives_source_audio()
                     .then(|| prepared.mutable_runtime.take())
                     .flatten()
             });
+            if let (Some(device), Some(factory)) = (slot, mutable_runtime.as_deref_mut()) {
+                for target in native_input.iter().chain(external_inputs.iter()) {
+                    if target.device() == device.id()
+                        && target.device_class() == crate::NativeDeviceClass::Instrument
+                        && let Some(parameter) = target.target().provider_parameter()
+                    {
+                        factory.configure_modulation_target(parameter);
+                    }
+                }
+            }
             let automation = if track.automation_mode().reads_automation() {
                 instrument_automation::prepare_for_receiver(
                     project,

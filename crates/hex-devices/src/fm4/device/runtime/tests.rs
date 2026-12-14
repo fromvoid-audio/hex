@@ -303,7 +303,11 @@ fn oscillator_level_reveals_an_fm_ancestor_even_with_a_pressure_revealed_carrier
         let mut effective = [None; TARGETS.len()];
         pair.copy_committed_parameter_targets(&TARGETS.map(|target| target.id), &mut effective)
             .unwrap();
-        assert_eq!(effective[2], Some(ParameterValue::Float(0.5)));
+        let op2_level_idx = TARGETS
+            .iter()
+            .position(|target| target.id == parameter::oscillator_level(2))
+            .unwrap();
+        assert_eq!(effective[op2_level_idx], Some(ParameterValue::Float(0.5)));
     }
 }
 
@@ -596,7 +600,10 @@ fn committed_target_snapshot_finishes_existing_ramp_and_preserves_resolved_base_
         let mut values = [None; TARGETS.len()];
         pair.copy_committed_parameter_targets(&ids, &mut values)
             .unwrap();
-        <[Option<ParameterValue>; 4]>::try_from(&values[values.len() - CARRIERS.len()..]).unwrap()
+        CARRIERS.map(|carrier| {
+            let idx = ids.iter().position(|&id| id == carrier.id).unwrap();
+            values[idx]
+        })
     };
     let base = settings
         .carriers
@@ -1077,4 +1084,91 @@ fn direct_preflight_rejects_invalid_expression_payloads() {
             "FM4 preflight must reject invalid expression {ev:?}"
         );
     }
+}
+
+#[test]
+fn automates_ratio_envelope_and_initially_zero_edge_while_refusing_cycles() {
+    struct MapAuto {
+        ids: Vec<ParameterId>,
+        vals: Vec<(ParameterId, f32)>,
+    }
+    impl NativeParameterAutomation for MapAuto {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.ids
+        }
+        fn value_at(&self, parameter: ParameterId, _offset: usize) -> Option<ParameterValue> {
+            self.vals
+                .iter()
+                .find(|(id, _)| *id == parameter)
+                .map(|(_, v)| ParameterValue::Float(*v))
+        }
+    }
+
+    let tuning = hex_lattice::TuningTable::default();
+    let mut settings = Fm4Settings::defaults();
+    settings.envelope = [0.0, 0.0, 1.0, 0.05];
+    let (factory, _) = prepared(48_000, settings, &tuning);
+    let resources = BorrowedDeviceResources(&[]);
+
+    // Baseline default (op2->op1 is 0.0, op1 ratio is 1.0, sustain is 1.0).
+    let mut base_pair = NativeInstrumentRuntimePair::new(factory.as_ref(), LIMITS).unwrap();
+    let mut base_out = [[0.0_f32; 2]; 128];
+    base_pair.begin_block();
+    base_pair
+        .process_block(&[on(1, 0, 60, 127)], &mut base_out, &resources)
+        .unwrap();
+    base_pair.commit_block();
+
+    // Automate op1 ratio (2.0), initially-zero edge op2->op1 (0.4), and sustain (0.25).
+    let ids = vec![
+        parameter::oscillator_ratio(1),
+        parameter::modulation(2, 1),
+        parameter::SUSTAIN,
+    ];
+    let auto = MapAuto {
+        ids: ids.clone(),
+        vals: vec![
+            (parameter::oscillator_ratio(1), 2.0),
+            (parameter::modulation(2, 1), 0.4),
+            (parameter::SUSTAIN, 0.25),
+        ],
+    };
+    let mut mod_pair = NativeInstrumentRuntimePair::new(factory.as_ref(), LIMITS).unwrap();
+    let mut mod_out = [[0.0_f32; 2]; 128];
+    mod_pair.begin_block();
+    mod_pair
+        .process_block_with_clock_and_automation(
+            &[on(1, 0, 60, 127)],
+            &mut mod_out,
+            None,
+            &[],
+            &auto,
+            &resources,
+        )
+        .unwrap();
+    mod_pair.commit_block();
+    assert_ne!(mod_out, base_out);
+    assert!(mod_out.iter().flatten().all(|s| s.is_finite()));
+
+    // Simultaneous cycle op1->op2 and op2->op1 must be refused cleanly in preflight.
+    let cyclic = MapAuto {
+        ids: vec![parameter::modulation(1, 2), parameter::modulation(2, 1)],
+        vals: vec![
+            (parameter::modulation(1, 2), 0.5),
+            (parameter::modulation(2, 1), 0.5),
+        ],
+    };
+    let mut cyc_out = [[0.0_f32; 2]; 16];
+    mod_pair.begin_block();
+    assert_eq!(
+        mod_pair.process_block_with_clock_and_automation(
+            &[],
+            &mut cyc_out,
+            None,
+            &[],
+            &cyclic,
+            &resources,
+        ),
+        Err(Error::InvalidParameterAutomation)
+    );
 }

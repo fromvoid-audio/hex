@@ -42,11 +42,14 @@ pub(super) struct Config {
     pub(super) tuning: TuningTable,
     pub(super) sample_rate: u32,
     pub(super) waves: [Waveform; 2],
+    pub(super) semitones: [f32; 2],
+    pub(super) detune_cents: [f32; 2],
     pub(super) levels: [f64; 2],
     pub(super) cutoff_hz: f64,
     pub(super) resonance_pct: f64,
     pub(super) filter: FilterCoeffs,
     pub(super) envelope: PreparedAdsr,
+    pub(super) authored_targets: [ParameterValue; FIELD_COUNT],
     pub(super) keys: [Option<KeyPitch>; 128],
     pub(super) sine: &'static crate::SineTable,
     pub(super) bank: &'static OperatorWaveformBank,
@@ -169,12 +172,30 @@ impl Factory {
         identity.copy_from_slice(state.payload());
         let cutoff_hz = f64::from(settings.cutoff_hz);
         let resonance_pct = f64::from(settings.resonance_pct);
+        let authored_targets = [
+            ParameterValue::Choice(settings.osc[0].wave.as_choice()),
+            ParameterValue::Float(settings.osc[0].semitones),
+            ParameterValue::Float(settings.osc[0].detune_cents),
+            ParameterValue::Float(settings.osc[0].level),
+            ParameterValue::Choice(settings.osc[1].wave.as_choice()),
+            ParameterValue::Float(settings.osc[1].semitones),
+            ParameterValue::Float(settings.osc[1].detune_cents),
+            ParameterValue::Float(settings.osc[1].level),
+            ParameterValue::Float(settings.cutoff_hz),
+            ParameterValue::Float(settings.resonance_pct),
+            ParameterValue::Float(settings.attack_s),
+            ParameterValue::Float(settings.decay_s),
+            ParameterValue::Float(settings.sustain),
+            ParameterValue::Float(settings.release_s),
+        ];
         Ok(Self {
             config: Config {
                 identity,
                 tuning: *context.tuning,
                 sample_rate,
                 waves: [settings.osc[0].wave, settings.osc[1].wave],
+                semitones: [settings.osc[0].semitones, settings.osc[1].semitones],
+                detune_cents: [settings.osc[0].detune_cents, settings.osc[1].detune_cents],
                 levels: [
                     f64::from(settings.osc[0].level),
                     f64::from(settings.osc[1].level),
@@ -188,6 +209,7 @@ impl Factory {
                     sustain: f64::from(settings.sustain),
                     release: frames(settings.release_s),
                 },
+                authored_targets,
                 keys,
                 sine,
                 bank,

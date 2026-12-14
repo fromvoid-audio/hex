@@ -32,6 +32,43 @@ impl NativeDeviceMetadata for SubtractiveDefinition {
         Ok(Some(self.descriptors()))
     }
 
+    fn parameter_semantics_for_state(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
+        SubtractiveSettings::from_state(state)?;
+        use hex_lattice_contract::{
+            ParameterNormalization, ParameterSemantics, ParameterSmoothing,
+        };
+        let semantics = match parameter {
+            parameter::OSC1_WAVE | parameter::OSC2_WAVE => {
+                crate::parameter_binding::CHOICE_ENVELOPE
+            }
+            parameter::FILTER_CUTOFF => ParameterSemantics {
+                normalization: ParameterNormalization::PositiveLogarithmic,
+                smoothing: ParameterSmoothing::DeviceManaged,
+                ..crate::parameter_binding::SCALAR_ENVELOPE
+            },
+            parameter::OSC1_LEVEL | parameter::OSC2_LEVEL | parameter::FILTER_RESONANCE => {
+                ParameterSemantics {
+                    smoothing: ParameterSmoothing::DeviceManaged,
+                    ..crate::parameter_binding::SCALAR_ENVELOPE
+                }
+            }
+            parameter::OSC1_SEMITONES
+            | parameter::OSC1_DETUNE
+            | parameter::OSC2_SEMITONES
+            | parameter::OSC2_DETUNE
+            | parameter::ATTACK
+            | parameter::DECAY
+            | parameter::SUSTAIN
+            | parameter::RELEASE => crate::parameter_binding::SCALAR_ENVELOPE,
+            _ => return Err(DeviceContractError::UnknownParameter),
+        };
+        Ok(Some(semantics))
+    }
+
     fn ports(&self) -> &'static [hex_lattice_contract::DevicePortDescriptor] {
         hex_lattice_contract::STEREO_INSTRUMENT_PORTS
     }

@@ -14,7 +14,279 @@ impl Runtime {
             cutoff_hz: SmoothParam::settled(config.cutoff_hz),
             resonance_pct: SmoothParam::settled(config.resonance_pct),
             active_filter: config.filter,
+            active_waves: config.waves,
+            active_semitones: config.semitones,
+            active_detune: config.detune_cents,
+            active_envelope: config.envelope,
+            last_targets: config.authored_targets,
             config,
+        }
+    }
+
+    #[inline]
+    fn key_pitch_for(
+        config: &Config,
+        pitch: u8,
+        semitones: [f32; 2],
+        detune_cents: [f32; 2],
+    ) -> Option<KeyPitch> {
+        if semitones == config.semitones && detune_cents == config.detune_cents {
+            return config.keys.get(usize::from(pitch)).copied().flatten();
+        }
+        let base_hz = *config.tuning.frequencies().get(usize::from(pitch))?;
+        let nyquist = 0.5 * f64::from(config.sample_rate);
+        if !base_hz.is_finite() || base_hz <= 0.0 || base_hz >= nyquist {
+            return None;
+        }
+        let r0 =
+            2.0_f64.powf((f64::from(semitones[0]) + f64::from(detune_cents[0]) / 100.0) / 12.0);
+        let r1 =
+            2.0_f64.powf((f64::from(semitones[1]) + f64::from(detune_cents[1]) / 100.0) / 12.0);
+        let (s0, _) = factory::phase_step_and_cap(base_hz * r0, config.sample_rate);
+        let (s1, _) = factory::phase_step_and_cap(base_hz * r1, config.sample_rate);
+        Some(KeyPitch { steps: [s0, s1] })
+    }
+
+    #[inline]
+    fn sample_oscillator_wave(
+        config: &Config,
+        wave: Waveform,
+        phase: u64,
+        step: u64,
+        cap: u8,
+    ) -> f64 {
+        if step == 0 {
+            return 0.0;
+        }
+        match wave {
+            Waveform::Sine => f64::from(config.sine.sample_phase(phase)),
+            wave => f64::from(
+                config
+                    .bank
+                    .sample_phase(wave.operator_waveform(), cap, phase),
+            ),
+        }
+    }
+
+    fn apply_automated_frame(
+        &mut self,
+        values: &dyn hex_lattice::NativeParameterAutomation,
+        offset: usize,
+    ) {
+        let mut next_targets = self.config.authored_targets;
+        for (idx, desc) in PARAMETERS.iter().enumerate() {
+            if let Some(val) = values.value_at(desc.id, offset) {
+                next_targets[idx] = val;
+            }
+        }
+        self.last_targets = next_targets;
+
+        let wave0 = match next_targets[0] {
+            ParameterValue::Choice(c) => Waveform::from_choice(c).unwrap_or(self.config.waves[0]),
+            _ => self.config.waves[0],
+        };
+        let wave1 = match next_targets[4] {
+            ParameterValue::Choice(c) => Waveform::from_choice(c).unwrap_or(self.config.waves[1]),
+            _ => self.config.waves[1],
+        };
+        self.active_waves = [wave0, wave1];
+
+        let semi0 = match next_targets[1] {
+            ParameterValue::Float(v) => v,
+            _ => self.config.semitones[0],
+        };
+        let detune0 = match next_targets[2] {
+            ParameterValue::Float(v) => v,
+            _ => self.config.detune_cents[0],
+        };
+        let semi1 = match next_targets[5] {
+            ParameterValue::Float(v) => v,
+            _ => self.config.semitones[1],
+        };
+        let detune1 = match next_targets[6] {
+            ParameterValue::Float(v) => v,
+            _ => self.config.detune_cents[1],
+        };
+        if [semi0, semi1] != self.active_semitones || [detune0, detune1] != self.active_detune {
+            self.active_semitones = [semi0, semi1];
+            self.active_detune = [detune0, detune1];
+            for voice in self.voices.iter_mut().filter(|v| v.id != 0) {
+                if let Some(key) = Self::key_pitch_for(
+                    &self.config,
+                    voice.pitch,
+                    self.active_semitones,
+                    self.active_detune,
+                ) {
+                    voice.retarget_steps(key, self.channel_pitch_bend);
+                }
+            }
+        }
+
+        let lvl0 = match next_targets[3] {
+            ParameterValue::Float(v) => f64::from(v),
+            _ => self.config.levels[0],
+        };
+        let lvl1 = match next_targets[7] {
+            ParameterValue::Float(v) => f64::from(v),
+            _ => self.config.levels[1],
+        };
+        let cutoff = match next_targets[8] {
+            ParameterValue::Float(v) => f64::from(v),
+            _ => self.config.cutoff_hz,
+        };
+        let res = match next_targets[9] {
+            ParameterValue::Float(v) => f64::from(v),
+            _ => self.config.resonance_pct,
+        };
+        let frames = self.config.smoothing_frames;
+        if (lvl0 - self.levels[0].target).abs() > f64::EPSILON {
+            self.levels[0].retarget(lvl0, frames);
+        }
+        if (lvl1 - self.levels[1].target).abs() > f64::EPSILON {
+            self.levels[1].retarget(lvl1, frames);
+        }
+        if (cutoff - self.cutoff_hz.target).abs() > f64::EPSILON {
+            self.cutoff_hz.retarget(cutoff, frames);
+        }
+        if (res - self.resonance_pct.target).abs() > f64::EPSILON {
+            self.resonance_pct.retarget(res, frames);
+        }
+
+        let sr = f64::from(self.config.sample_rate);
+        let attack = match next_targets[10] {
+            ParameterValue::Float(v) => (f64::from(v) * sr).round() as u64,
+            _ => self.config.envelope.attack,
+        };
+        let decay = match next_targets[11] {
+            ParameterValue::Float(v) => (f64::from(v) * sr).round() as u64,
+            _ => self.config.envelope.decay,
+        };
+        let sustain = match next_targets[12] {
+            ParameterValue::Float(v) => f64::from(v),
+            _ => self.config.envelope.sustain,
+        };
+        let release = match next_targets[13] {
+            ParameterValue::Float(v) => {
+                ((f64::from(v) * sr).round() as u64).min(self.config.envelope.release)
+            }
+            _ => self.config.envelope.release,
+        };
+        self.active_envelope = PreparedAdsr {
+            attack,
+            decay,
+            sustain,
+            release,
+        };
+    }
+
+    pub(in super::super) fn render_automated(
+        &mut self,
+        events: &[NativeInstrumentEvent],
+        frames: &mut [StereoFrame],
+        gains: &[NativeInstrumentOccurrenceGain],
+        values: &dyn hex_lattice::NativeParameterAutomation,
+    ) {
+        let total_frames = frames.len();
+        if total_frames == 0 {
+            return;
+        }
+        if values.parameter_ids().is_empty() {
+            self.render(events, frames, gains);
+            return;
+        }
+        let mut cursor = 0_usize;
+        for (offset, slot) in frames.iter_mut().enumerate() {
+            self.apply_automated_frame(values, offset);
+            while let Some(&event) = events.get(cursor)
+                && event.frame_offset() <= offset
+            {
+                let mut local_config = self.config;
+                local_config.envelope = self.active_envelope;
+                let _ = Self::apply_event(
+                    &local_config,
+                    &mut self.voices,
+                    &mut self.channel_pitch_bend,
+                    event,
+                );
+                if let NativeInstrumentEvent::NoteOn { occurrence_id, .. } = event
+                    && (self.active_semitones != self.config.semitones
+                        || self.active_detune != self.config.detune_cents)
+                    && let Some(voice) = self.voices.iter_mut().find(|v| v.id == occurrence_id)
+                    && let Some(key) = Self::key_pitch_for(
+                        &self.config,
+                        voice.pitch,
+                        self.active_semitones,
+                        self.active_detune,
+                    )
+                {
+                    voice.retarget_steps(key, self.channel_pitch_bend);
+                }
+                cursor += 1;
+            }
+            let level0 = self.levels[0].step();
+            let level1 = self.levels[1].step();
+            let filter_ramping = self.cutoff_hz.remaining != 0 || self.resonance_pct.remaining != 0;
+            let cutoff = self.cutoff_hz.step();
+            let resonance = self.resonance_pct.step();
+            if filter_ramping {
+                self.active_filter =
+                    FilterCoeffs::compute(self.config.sample_rate, cutoff, resonance);
+            }
+            let fc = self.active_filter;
+            let env = self.active_envelope;
+            let waves = self.active_waves;
+            let frame_index = offset as u64;
+            let mut sum = 0.0_f64;
+            for voice in &mut self.voices {
+                if voice.id == 0 {
+                    continue;
+                }
+                let amp = voice_envelope_amplitude(
+                    env,
+                    voice.age,
+                    voice.gate,
+                    voice.release_ceiling.min(env.release),
+                    voice.release_start_amp,
+                );
+                if amp > 0.0 || voice.gate.is_none() {
+                    let s0 = Self::sample_oscillator_wave(
+                        &self.config,
+                        waves[0],
+                        voice.phases[0],
+                        voice.steps[0],
+                        voice.caps[0],
+                    );
+                    let s1 = Self::sample_oscillator_wave(
+                        &self.config,
+                        waves[1],
+                        voice.phases[1],
+                        voice.steps[1],
+                        voice.caps[1],
+                    );
+                    let dry = s0 * level0 + s1 * level1;
+                    let stage1 = voice.filter[0]
+                        .process_outputs_precomputed(dry, fc.g, fc.k, fc.norm)
+                        .low;
+                    let filtered = voice.filter[1]
+                        .process_outputs_precomputed(stage1, fc.g, fc.k, fc.norm)
+                        .low;
+                    let occ_gain = if gains.is_empty() {
+                        1.0
+                    } else {
+                        gains
+                            .binary_search_by_key(&voice.id, |entry| entry.occurrence_id())
+                            .ok()
+                            .map_or(1.0, |gi| gains[gi].value_at_offset(frame_index))
+                    };
+                    sum += 0.5 * filtered * amp * voice.vel_norm * occ_gain;
+                }
+                voice.phases[0] = voice.phases[0].wrapping_add(voice.steps[0]);
+                voice.phases[1] = voice.phases[1].wrapping_add(voice.steps[1]);
+                voice.advance_metadata(1);
+            }
+            let out = if sum.is_finite() { sum as f32 } else { 0.0 };
+            slot[0] += out;
+            slot[1] += out;
         }
     }
 
@@ -487,6 +759,10 @@ pub(in super::super) fn voice_envelope_amplitude(
 }
 
 impl PreparedMutableInstrumentRuntime for Factory {
+    fn parameter_automation_descriptors(&self) -> &[ParameterDescriptor] {
+        &PARAMETERS
+    }
+
     fn supports_active_occurrence_ids(&self) -> bool {
         true
     }
@@ -545,6 +821,16 @@ impl PreparedMutableInstrumentRuntime for Factory {
 }
 
 impl MutableInstrumentRuntime for Runtime {
+    fn parameter_automation(&mut self) -> Option<&mut dyn hex_lattice::InstrumentParameterRuntime> {
+        Some(self)
+    }
+
+    fn parameter_automation_readonly(
+        &self,
+    ) -> Option<&dyn hex_lattice::InstrumentParameterRuntime> {
+        Some(self)
+    }
+
     fn supports_active_occurrence_ids(&self) -> bool {
         true
     }
@@ -663,6 +949,11 @@ impl MutableInstrumentRuntime for Runtime {
             self.cutoff_hz = previous.cutoff_hz;
             self.resonance_pct = previous.resonance_pct;
             self.active_filter = previous.active_filter;
+            self.active_waves = previous.active_waves;
+            self.active_semitones = previous.active_semitones;
+            self.active_detune = previous.active_detune;
+            self.active_envelope = previous.active_envelope;
+            self.last_targets = previous.last_targets;
         }
     }
 
@@ -730,5 +1021,46 @@ impl MutableInstrumentRuntime for Runtime {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+impl hex_lattice::InstrumentParameterRuntime for Runtime {
+    fn descriptors(&self) -> &[ParameterDescriptor] {
+        &PARAMETERS
+    }
+
+    fn copy_targets(&self, output: &mut [Option<ParameterValue>]) -> Result<(), RuntimeError> {
+        if output.len() != FIELD_COUNT {
+            return Err(RuntimeError::InvalidParameterAutomation);
+        }
+        for (dst, src) in output.iter_mut().zip(self.last_targets) {
+            *dst = Some(src);
+        }
+        Ok(())
+    }
+
+    fn preflight(
+        &self,
+        events: &[NativeInstrumentEvent],
+        frame_count: usize,
+        _clock: Option<&dyn NativeInstrumentClock>,
+        gains: &[NativeInstrumentOccurrenceGain],
+        _values: &dyn hex_lattice::NativeParameterAutomation,
+        resources: &dyn DeviceResources,
+    ) -> Result<(), RuntimeError> {
+        self.preflight_events(events, frame_count, resources)?;
+        self.preflight_occurrence_gains(events, gains)
+    }
+
+    fn process(
+        &mut self,
+        events: &[NativeInstrumentEvent],
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn NativeInstrumentClock>,
+        gains: &[NativeInstrumentOccurrenceGain],
+        values: &dyn hex_lattice::NativeParameterAutomation,
+        _resources: &dyn DeviceResources,
+    ) {
+        self.render_automated(events, frames, gains, values);
     }
 }
