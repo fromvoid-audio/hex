@@ -9,8 +9,8 @@ use gpui::{Bounds, Div, Pixels, canvas, div, point, prelude::*, px};
 use hex_project::{AssetId, OriginalSourceFacts};
 use hex_session::{CachedPeak, CachedWaveform, OriginalSourceOverviews};
 use hex_widgets::{
-    WaveformChannel, WaveformColors, WaveformEmphasis, WaveformEnvelope, WaveformEnvelopeMode,
-    WaveformRange,
+    WaveformChannel, WaveformEmphasis, WaveformEnvelope, WaveformEnvelopeMode, WaveformRange,
+    WaveformStroke,
 };
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::Arc};
 
@@ -216,23 +216,46 @@ fn prepare_range(
     #[cfg(all(test, feature = "ui-unit-tier"))]
     let mut outlines = Vec::with_capacity(2);
     for channel in 0..2 {
+        let band_top = channel as f32 * height * 0.5;
+        let band_bottom = band_top + height * 0.5;
         let half = height * 0.25;
-        let center = half + channel as f32 * height * 0.5;
+        let center = band_top + half;
         let amplitude = (half - 1.0 / scale).max(0.0);
+        // Keep thin low-frequency ribbons, slopes and flat traces at least one
+        // crisp logical pixel on 1x/2x displays without overhanging channel bounds.
+        let min_thickness = (2.0 / scale).min(1.0).min(half.max(1.0 / scale));
         let mut upper = Vec::with_capacity(columns + 2);
         let mut lower = Vec::with_capacity(columns + 2);
+        let mut prev_non_zero: Option<(f32, f32)> = None;
         for (index, pair) in sampled.iter().enumerate() {
             let x = (index as f32 + 0.5) * width / columns as f32;
             let peak = pair[channel];
             if !peak.min.is_finite() || !peak.max.is_finite() || peak.min > peak.max {
                 return None;
             }
-            upper.push(
-                bounds.origin + point(px(x), px(center - peak.max.clamp(-1.0, 1.0) * amplitude)),
-            );
-            lower.push(
-                bounds.origin + point(px(x), px(center - peak.min.clamp(-1.0, 1.0) * amplitude)),
-            );
+            let raw_top = center - peak.max.clamp(-1.0, 1.0) * amplitude;
+            let raw_bottom = center - peak.min.clamp(-1.0, 1.0) * amplitude;
+            let (mut top, mut bottom) = (raw_top, raw_bottom);
+            if raw_top < raw_bottom {
+                if let Some((prev_top, prev_bottom)) = prev_non_zero {
+                    if top > prev_bottom {
+                        top = prev_bottom;
+                    } else if bottom < prev_top {
+                        bottom = prev_top;
+                    }
+                }
+                if bottom - top < min_thickness {
+                    let mid = (top + bottom) * 0.5;
+                    let half_stroke = min_thickness * 0.5;
+                    top = (mid - half_stroke).max(band_top);
+                    bottom = (mid + half_stroke).min(band_bottom);
+                }
+                prev_non_zero = Some((raw_top, raw_bottom));
+            } else {
+                prev_non_zero = None;
+            }
+            upper.push(bounds.origin + point(px(x), px(top)));
+            lower.push(bounds.origin + point(px(x), px(bottom)));
         }
         // Cover both exact source boundaries, including a one-frame source.
         let mut left = *upper.first()?;
@@ -270,6 +293,16 @@ fn prepare_range(
         });
         #[cfg(all(test, feature = "ui-unit-tier"))]
         zero_range_spans.push(spans.clone().map(|[left, right]| (left, right)).collect());
+        let centerline = (height >= theme::WAVEFORM_STEREO_MIN_HEIGHT).then(|| {
+            let guide_y = bounds.origin.y + px(center);
+            WaveformStroke {
+                points: [
+                    point(bounds.left(), guide_y),
+                    point(bounds.right(), guide_y),
+                ],
+                width: px(1.0),
+            }
+        });
         channels.push(WaveformChannel::new(
             WaveformEnvelope {
                 upper: &upper,
@@ -279,8 +312,8 @@ fn prepare_range(
                 } else {
                     WaveformEnvelopeMode::Trace
                 },
-                trace_width: px(1.0 / scale),
-                centerline: None,
+                trace_width: px(min_thickness),
+                centerline,
             },
             spans,
         )?);
@@ -298,6 +331,27 @@ fn prepare_range(
     })
 }
 
+fn emphasis_for(
+    active: Option<(f64, f64)>,
+    view_start: f64,
+    view_end: f64,
+) -> Option<WaveformEmphasis> {
+    match active {
+        Some((start, end)) => {
+            let view_span = (view_end - view_start).max(1e-6);
+            let mapped_start = ((start - view_start) / view_span).clamp(0.0, 1.0);
+            let mapped_end = ((end - view_start) / view_span).clamp(0.0, 1.0);
+            if mapped_end <= mapped_start {
+                Some(WaveformEmphasis::Range(None))
+            } else {
+                WaveformRange::new(mapped_start, mapped_end)
+                    .map(|r| WaveformEmphasis::Range(Some(r)))
+            }
+        }
+        None => Some(WaveformEmphasis::Uniform),
+    }
+}
+
 pub(super) fn render(source: Source, cache: Rc<RefCell<Cache>>, active: Option<(f64, f64)>) -> Div {
     render_zoomed(source, cache, active, (0.0, 1.0))
 }
@@ -310,21 +364,8 @@ pub(super) fn render_zoomed(
 ) -> Div {
     let view_start = view_range.0.clamp(0.0, 1.0);
     let view_end = view_range.1.clamp(view_start, 1.0);
-    let view_span = (view_end - view_start).max(1e-6);
-    let emphasis = match active {
-        Some((start, end)) => {
-            let mapped_start = ((start - view_start) / view_span).clamp(0.0, 1.0);
-            let mapped_end = ((end - view_start) / view_span).clamp(0.0, 1.0);
-            if mapped_end <= mapped_start {
-                WaveformEmphasis::Range(None)
-            } else {
-                let Some(range) = WaveformRange::new(mapped_start, mapped_end) else {
-                    return div().absolute().inset_0();
-                };
-                WaveformEmphasis::Range(Some(range))
-            }
-        }
-        None => WaveformEmphasis::Range(None),
+    let Some(emphasis) = emphasis_for(active, view_start, view_end) else {
+        return div().absolute().inset_0();
     };
     div().absolute().inset_0().child(
         canvas(
@@ -340,12 +381,7 @@ pub(super) fn render_zoomed(
                     return;
                 };
                 let active_theme = theme::ActiveTheme::get(cx);
-                let colors = WaveformColors {
-                    waveform: theme::color_in(active_theme, theme::PaletteRole::Waveform),
-                    inactive: theme::color_in(active_theme, theme::PaletteRole::Muted),
-                    centerline: theme::color_in(active_theme, theme::PaletteRole::Border),
-                    overrange: theme::color_in(active_theme, theme::PaletteRole::Border),
-                };
+                let colors = theme::overview_waveform_colors(active_theme);
                 hex_widgets::paint_waveform_geometry_with_offset(
                     &geometry.display,
                     bounds,
@@ -591,6 +627,102 @@ mod tests {
                 .geometry(&replacement, bounds(700.0), 2.0, full)
                 .unwrap()
         ));
+    }
+
+    #[cfg(all(test, feature = "ui-unit-tier"))]
+    #[test]
+    fn unranged_and_ranged_emphasis_select_active_vs_trimmed_colors() {
+        assert_eq!(
+            emphasis_for(None, 0.0, 1.0),
+            Some(WaveformEmphasis::Uniform)
+        );
+        assert_eq!(
+            emphasis_for(Some((0.25, 0.75)), 0.0, 1.0),
+            Some(WaveformEmphasis::Range(WaveformRange::new(0.25, 0.75)))
+        );
+        assert_eq!(
+            emphasis_for(Some((0.25, 0.75)), 0.5, 1.0),
+            Some(WaveformEmphasis::Range(WaveformRange::new(0.0, 0.5)))
+        );
+        assert_eq!(
+            emphasis_for(Some((0.0, 0.2)), 0.5, 1.0),
+            Some(WaveformEmphasis::Range(None))
+        );
+    }
+
+    #[cfg(all(test, feature = "ui-unit-tier"))]
+    #[test]
+    fn thin_waveforms_expand_to_visible_thickness_stitch_slopes_and_show_centerlines() {
+        for scale in [1.0, 2.0] {
+            let extent = bounds(120.0);
+            let columns = waveform_column_count(120.0, scale);
+            // Alternate between a thin high crest and a thin low trough to mimic a
+            // short low-frequency kick/sine wave across per-pixel peak columns.
+            let geometry = prepare(columns as u64 * 4, extent, scale, |start, _| {
+                let col = (start / 4) as usize;
+                let peak = if col < columns / 2 {
+                    CachedPeak {
+                        min: 0.499,
+                        max: 0.500,
+                    }
+                } else {
+                    CachedPeak {
+                        min: -0.500,
+                        max: -0.499,
+                    }
+                };
+                Some([peak, peak])
+            })
+            .unwrap();
+            let stride = columns + 2;
+            for channel in 0..2 {
+                let outline = &geometry.outlines[channel];
+                let band_top = 23.5 + channel as f32 * 50.0;
+                let band_bottom = band_top + 50.0;
+                for col in 0..columns {
+                    let top = f32::from(outline[col + 1].y);
+                    let bottom = f32::from(outline[stride + col + 1].y);
+                    assert!(top >= band_top && bottom <= band_bottom);
+                    assert!(
+                        bottom - top >= 0.999,
+                        "thin non-zero column {col} at scale {scale} stayed too thin: {}",
+                        bottom - top
+                    );
+                }
+                // The steep drop at the midpoint stitches across the jump without gaps.
+                let prev_bottom = f32::from(outline[stride + columns / 2].y);
+                let next_top = f32::from(outline[columns / 2 + 1].y);
+                assert!(
+                    next_top <= prev_bottom + 0.001,
+                    "steep slope between adjacent columns must stay connected"
+                );
+                // Sampler-height overviews include per-channel zero-crossing guides.
+                let guide = geometry.display.channels()[channel]
+                    .zero_guide()
+                    .expect("stereo centerline at sampler height");
+                let expected_center = band_top + 25.0;
+                assert!((f32::from(guide[0].y) - expected_center).abs() < 0.001);
+                assert_eq!(guide[0].y, guide[1].y);
+            }
+            // Compact mini-waveforms (e.g. drum pad thumbnails, browser audition) omit guides.
+            let compact = Bounds::new(point(px(0.0), px(0.0)), size(px(120.0), px(18.0)));
+            let compact_geo = prepare(100, compact, scale, |_, _| {
+                Some(
+                    [CachedPeak {
+                        min: -0.5,
+                        max: 0.5,
+                    }; 2],
+                )
+            })
+            .unwrap();
+            assert!(
+                compact_geo
+                    .display
+                    .channels()
+                    .iter()
+                    .all(|ch| ch.zero_guide().is_none())
+            );
+        }
     }
 
     #[cfg(feature = "ui-test-support")]

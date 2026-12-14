@@ -777,3 +777,89 @@ fn scrollbar_thumb_color_stays_toned_to_theme_surface_instead_of_bright_white() 
         assert_ne!(active, 0xffffff);
     }
 }
+
+#[test]
+fn overview_waveform_colors_stay_legible_over_dark_light_and_envelope_surfaces() {
+    let defaults = hex_preferences::ThemePreferences::default();
+    let palettes = [
+        defaults,
+        hex_preferences::ThemePreferences {
+            background: hex_preferences::RgbColor::new(0x00, 0x00, 0x00),
+            ..defaults
+        },
+        hex_preferences::ThemePreferences {
+            background: hex_preferences::RgbColor::new(0x2a, 0x14, 0x38),
+            text: hex_preferences::RgbColor::new(0xe8, 0xdf, 0xf0),
+            ..defaults
+        },
+        hex_preferences::ThemePreferences {
+            background: hex_preferences::RgbColor::new(0xf5, 0xf0, 0xe6),
+            text: hex_preferences::RgbColor::new(0x1b, 0x1b, 0x1b),
+            primary: hex_preferences::RgbColor::new(0x20, 0x60, 0xa0),
+            ..defaults
+        },
+        hex_preferences::ThemePreferences {
+            background: hex_preferences::RgbColor::new(0xe1, 0xe5, 0xee),
+            text: hex_preferences::RgbColor::new(0x18, 0x1b, 0x22),
+            primary: hex_preferences::RgbColor::new(0x91, 0x19, 0x2d),
+            ..defaults
+        },
+        hex_preferences::ThemePreferences {
+            background: hex_preferences::RgbColor::new(0xff, 0xff, 0xff),
+            text: hex_preferences::RgbColor::new(0x1b, 0x1b, 0x1b),
+            primary: hex_preferences::RgbColor::new(0x20, 0x60, 0xa0),
+            ..defaults
+        },
+    ];
+    for palette in palettes {
+        let theme = ActiveTheme::from_preferences(palette);
+        let surface = theme.color(PaletteRole::Surface);
+        let wave_bg = theme.color(PaletteRole::WaveBackground);
+        let primary = theme.color(PaletteRole::Primary);
+        let colors = overview_waveform_colors(theme);
+
+        // Active region ink stays clearly legible on surface, wave background,
+        // and beneath the sampler's 14% primary ADSR envelope fill.
+        assert!(
+            contrast_ratio(colors.waveform, surface) >= 4.5,
+            "active={:06x} surface={surface:06x}",
+            colors.waveform
+        );
+        assert!(
+            contrast_ratio(colors.waveform, wave_bg) >= 4.5,
+            "active={:06x} wave_bg={wave_bg:06x}",
+            colors.waveform
+        );
+        let env_surface = mix(surface, primary, 0.14);
+        let env_waveform = mix(colors.waveform, primary, 0.14);
+        assert!(
+            contrast_ratio(env_waveform, env_surface) >= 4.5,
+            "env_waveform={env_waveform:06x} env_surface={env_surface:06x}"
+        );
+
+        // Inactive trimmed regions remain visible while receding behind active ink.
+        assert!(
+            contrast_ratio(colors.inactive, wave_bg) >= 2.0,
+            "inactive={:06x} wave_bg={wave_bg:06x}",
+            colors.inactive
+        );
+        assert!(
+            contrast_ratio(colors.waveform, colors.inactive) >= 3.0,
+            "active={:06x} inactive={:06x}",
+            colors.waveform,
+            colors.inactive
+        );
+        assert!(
+            contrast_ratio(colors.waveform, surface) > contrast_ratio(colors.inactive, wave_bg),
+            "active region must be more prominent than trimmed inactive regions"
+        );
+
+        // Zero-crossing centerline stays subtle yet distinct from surface.
+        assert_ne!(colors.centerline, surface);
+        assert!(
+            contrast_ratio(colors.centerline, surface) < contrast_ratio(colors.inactive, wave_bg),
+            "centerline must stay quieter than inactive waveform ink"
+        );
+        assert_eq!(colors.overrange, theme.color(PaletteRole::Error));
+    }
+}

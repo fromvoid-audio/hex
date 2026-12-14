@@ -111,6 +111,24 @@ pub fn multiband_waveform_palette(
     }
 }
 
+/// High-contrast colors for full-source overview waveforms rendered over
+/// `PaletteRole::WaveBackground` / `PaletteRole::Surface` (sampler, drum rack
+/// pad previews, and browser audition). Unlike `PaletteRole::Waveform`, which
+/// contrasts against `PaletteRole::ClipFill`, active ink resolves against the
+/// overview surface while trimmed inactive regions remain visibly subdued.
+pub fn overview_waveform_colors(theme: impl ThemeSource) -> hex_widgets::WaveformColors {
+    let theme = theme.active_theme();
+    let surface = theme.color(PaletteRole::Surface);
+    let wave_bg = theme.color(PaletteRole::WaveBackground);
+    let waveform = readable_text(surface, theme.color(PaletteRole::Text));
+    hex_widgets::WaveformColors {
+        waveform,
+        inactive: mix(wave_bg, waveform, 0.38),
+        centerline: mix(surface, waveform, 0.16),
+        overrange: theme.color(PaletteRole::Error),
+    }
+}
+
 /// Quiet track/Return signal wells, separate from editable gain controls.
 /// The live signal stays desaturated blue through the meter's +6 dB headroom.
 pub fn track_meter_style(theme: impl ThemeSource) -> hex_widgets::ControlStyle {
