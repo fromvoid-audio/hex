@@ -38,11 +38,16 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn tick_project_spectrum(&mut self, cx: &mut Context<Self>) -> bool {
-        let expanded = self.device_panel.project_spectrum.visible
+        let spectrum_visible = self.device_panel.project_spectrum.visible
             && self.device_panel.project_spectrum.expanded
             && !self.persistence.opening_project
             && !self.device_panel.sample_recorder.visible
             && !self.device_panel.reference_player.visible;
+        let reference_metering = !self.persistence.opening_project
+            && self.has_reference_track()
+            && (self.device_panel.reference_player.visible
+                || self.device_panel.reference_player.is_volume_match_pending());
+        let expanded = spectrum_visible || reference_metering;
         if !expanded {
             if let Some(audio) = self.audio.as_mut()
                 && audio.control.project_spectrum_desired().is_some()
@@ -56,7 +61,7 @@ impl EditorView {
                 return false;
             }
         }
-        let ids = if expanded || self.device_panel.project_spectrum.options.frozen {
+        let ids = if spectrum_visible || self.device_panel.project_spectrum.options.frozen {
             self.project_spectrum_ids()
         } else {
             Vec::new()

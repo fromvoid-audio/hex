@@ -72,7 +72,16 @@ pub(in crate::editor) struct ReferencePlayerState {
     loaded_key: Option<LoadedReferenceKey>,
     loading_key: Option<LoadedReferenceKey>,
     cancel_load: Arc<AtomicBool>,
+    audio: Option<Arc<hex_engine::Audio>>,
     peaks: Option<Rc<[f32]>>,
+    integrated_lufs: Option<f32>,
+    cached_range_lufs: Option<(u64, u64, Option<f32>)>,
+    mix_lufs: Option<f32>,
+    last_mix_lufs: Option<f32>,
+    last_mix_generation: Option<u64>,
+    reference_lufs: Option<f32>,
+    volume_match_active: bool,
+    volume_match_pending: bool,
     total_frames: u64,
     sample_rate: u32,
     view_start: u64,
@@ -96,7 +105,16 @@ impl Default for ReferencePlayerState {
             loaded_key: None,
             loading_key: None,
             cancel_load: Arc::new(AtomicBool::new(false)),
+            audio: None,
             peaks: None,
+            integrated_lufs: None,
+            cached_range_lufs: None,
+            mix_lufs: None,
+            last_mix_lufs: None,
+            last_mix_generation: None,
+            reference_lufs: None,
+            volume_match_active: false,
+            volume_match_pending: false,
             total_frames: 0,
             sample_rate: 48_000,
             view_start: 0,
@@ -130,12 +148,45 @@ impl ReferencePlayerState {
         self.snapshot.is_some_and(|snap| snap.playing)
     }
 
+    pub(in crate::editor) fn is_volume_match_pending(&self) -> bool {
+        self.volume_match_pending
+    }
+
+    pub(super) fn displayed_mix_lufs(&self) -> Option<f32> {
+        self.mix_lufs.or(self.last_mix_lufs)
+    }
+
+    pub(super) fn displayed_reference_lufs(&self, gain_millidb: i32) -> Option<f32> {
+        if self.is_playing()
+            && let Some(live) = self.reference_lufs
+        {
+            return Some(live);
+        }
+        let unity = if self.loop_enabled
+            && let Some((start, end, cached)) = self.cached_range_lufs
+            && start == self.loop_start
+            && end == self.loop_end
+        {
+            cached.or(self.integrated_lufs)
+        } else {
+            self.integrated_lufs
+        }?;
+        let effective = unity + gain_millidb as f32 / 1_000.0;
+        effective.is_finite().then_some(effective)
+    }
+
     fn reset_media(&mut self) {
         self.cancel_load.store(true, Ordering::Relaxed);
         self.cancel_load = Arc::new(AtomicBool::new(false));
         self.loaded_key = None;
         self.loading_key = None;
+        self.audio = None;
         self.peaks = None;
+        self.integrated_lufs = None;
+        self.cached_range_lufs = None;
+        self.reference_lufs = None;
+        self.volume_match_active = false;
+        self.volume_match_pending = false;
         self.total_frames = 0;
         self.view_start = 0;
         self.view_end = 0;
@@ -417,11 +468,19 @@ impl EditorView {
         self.device_panel.reference_player.loop_enabled = enabled;
         self.device_panel.reference_player.loop_start = final_start;
         self.device_panel.reference_player.loop_end = final_end;
+        if let Some((cs, ce, _)) = self.device_panel.reference_player.cached_range_lufs
+            && (cs != final_start || ce != final_end)
+        {
+            self.device_panel.reference_player.cached_range_lufs = None;
+        }
         if let Some(audio) = self.audio.as_mut() {
             let _ = audio
                 .control
                 .reference_set_loop(enabled, final_start, final_end);
             self.device_panel.reference_player.snapshot = audio.control.reference_snapshot();
+        }
+        if self.device_panel.reference_player.volume_match_active {
+            let _ = self.apply_reference_lufs_match(cx);
         }
         cx.notify();
     }
@@ -446,17 +505,149 @@ impl EditorView {
     }
 
     pub(super) fn reference_set_gain_millidb(&mut self, gain_millidb: i32, cx: &mut Context<Self>) {
+        self.reference_set_gain_millidb_internal(gain_millidb, false, cx);
+    }
+
+    fn reference_set_gain_millidb_internal(
+        &mut self,
+        gain_millidb: i32,
+        from_volume_match: bool,
+        cx: &mut Context<Self>,
+    ) {
         let clamped = gain_millidb.clamp(REFERENCE_GAIN_MIN_MILLIDB, REFERENCE_GAIN_MAX_MILLIDB);
+        let rp = &mut self.device_panel.reference_player;
+        rp.volume_match_active = from_volume_match;
+        rp.volume_match_pending = false;
+        if from_volume_match {
+            rp.error = None;
+        }
         if let Some(audio) = self.audio.as_mut() {
             let _ = audio.control.reference_set_gain(millidb_to_linear(clamped));
             self.device_panel.reference_player.applied_gain_millidb = Some(clamped);
         }
-        self.enqueue(Request::Edit(Command::from(
-            TrackCommand::SetReferenceGain {
-                gain_millidb: clamped,
-            },
-        )));
+        if self.reference_track().map(|r| r.gain_millidb) != Some(clamped) {
+            self.enqueue(Request::Edit(Command::from(
+                TrackCommand::SetReferenceGain {
+                    gain_millidb: clamped,
+                },
+            )));
+        }
         cx.notify();
+    }
+
+    /// Resolve the unity-gain BS.1770-4 LUFS of the currently targeted reference
+    /// section (active loop range if looping, otherwise full track integrated LUFS).
+    fn reference_target_unity_lufs(&mut self) -> Option<f32> {
+        let rp = &mut self.device_panel.reference_player;
+        if rp.loop_enabled
+            && rp.total_frames > 0
+            && (rp.loop_end > rp.loop_start || (rp.loop_start > 0 && rp.loop_end == 0))
+            && let Some(audio) = rp.audio.as_deref()
+        {
+            if let Some((start, end, cached)) = rp.cached_range_lufs
+                && start == rp.loop_start
+                && end == rp.loop_end
+            {
+                return cached.or(rp.integrated_lufs);
+            }
+            let measured =
+                reference_audio::measure_reference_range_lufs(audio, rp.loop_start, rp.loop_end);
+            rp.cached_range_lufs = Some((rp.loop_start, rp.loop_end, measured));
+            return measured.or(rp.integrated_lufs);
+        }
+        rp.integrated_lufs
+    }
+
+    /// Apply LUFS volume match immediately if both project mix LUFS and reference
+    /// unity LUFS are available. Returns `true` when matched.
+    fn apply_reference_lufs_match(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(mix_lufs) = self.device_panel.reference_player.displayed_mix_lufs() else {
+            return false;
+        };
+        let Some(ref_lufs) = self.reference_target_unity_lufs() else {
+            return false;
+        };
+        let Some(gain_millidb) =
+            reference_audio::compute_lufs_match_gain_millidb(mix_lufs, ref_lufs)
+        else {
+            self.device_panel.reference_player.error =
+                Some("signal too quiet to match loudness".into());
+            self.device_panel.reference_player.volume_match_pending = false;
+            cx.notify();
+            return false;
+        };
+        self.reference_set_gain_millidb_internal(gain_millidb, true, cx);
+        true
+    }
+
+    /// Match the reference track gain trim to the project mix based on BS.1770-4 LUFS.
+    /// If the project mix has not yet played (or the reference is still loading),
+    /// arms pending match and applies automatically as soon as both readings arrive.
+    pub(super) fn reference_toggle_lufs_match(&mut self, cx: &mut Context<Self>) {
+        if !self.has_reference_track() {
+            return;
+        }
+        if self.device_panel.reference_player.volume_match_pending {
+            self.device_panel.reference_player.volume_match_pending = false;
+            cx.notify();
+            return;
+        }
+        if self.apply_reference_lufs_match(cx) {
+            return;
+        }
+        let rp = &mut self.device_panel.reference_player;
+        if rp.displayed_mix_lufs().is_none() || rp.loading_key.is_some() {
+            rp.volume_match_pending = true;
+            rp.volume_match_active = false;
+            rp.error = None;
+            let _ = self.tick_project_spectrum(cx);
+        } else {
+            rp.error = Some("reference audio is silent · cannot match lufs".into());
+        }
+        cx.notify();
+    }
+
+    fn observe_reference_lufs_from_spectrum(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.device_panel.reference_player.last_mix_generation != Some(self.project_generation) {
+            let rp = &mut self.device_panel.reference_player;
+            rp.last_mix_generation = Some(self.project_generation);
+            rp.mix_lufs = None;
+            rp.last_mix_lufs = None;
+            rp.reference_lufs = None;
+            rp.volume_match_active = false;
+            rp.volume_match_pending = false;
+        }
+        let result = self
+            .device_panel
+            .project_spectrum
+            .latest_published()
+            .filter(|r| r.selection.generation == self.project_generation);
+        let live_mix = result
+            .and_then(|r| r.main_insight.short_term_lufs)
+            .filter(|v| v.is_finite());
+        let live_ref = result
+            .and_then(|r| r.reference_lufs)
+            .filter(|v| v.is_finite());
+
+        let lufs_changed = |a: Option<f32>, b: Option<f32>| match (a, b) {
+            (Some(x), Some(y)) => (x - y).abs() >= 0.05,
+            (None, None) => false,
+            _ => true,
+        };
+        let rp = &mut self.device_panel.reference_player;
+        let prev_mix = rp.displayed_mix_lufs();
+        let prev_ref = rp.reference_lufs;
+        rp.mix_lufs = live_mix;
+        if let Some(mix) = live_mix {
+            rp.last_mix_lufs = Some(mix);
+        }
+        rp.reference_lufs = live_ref;
+        let next_mix = rp.displayed_mix_lufs();
+        let mut changed = lufs_changed(prev_mix, next_mix) || lufs_changed(prev_ref, live_ref);
+        if rp.volume_match_pending && next_mix.is_some() && self.apply_reference_lufs_match(cx) {
+            changed = true;
+        }
+        changed
     }
 
     pub(super) fn reference_clear_track(&mut self, cx: &mut Context<Self>) {
@@ -705,7 +896,10 @@ impl EditorView {
                                 Ok(_) => {
                                     let rp = &mut view.device_panel.reference_player;
                                     rp.loaded_key = Some(key);
+                                    rp.audio = Some(loaded.audio);
                                     rp.peaks = Some(loaded.peaks.as_ref().into());
+                                    rp.integrated_lufs = loaded.integrated_lufs;
+                                    rp.cached_range_lufs = None;
                                     rp.total_frames = loaded.total_frames;
                                     rp.sample_rate = loaded.sample_rate;
                                     rp.view_start = 0;
@@ -726,6 +920,9 @@ impl EditorView {
                                         .as_ref()
                                         .and_then(|a| a.control.reference_snapshot());
                                     rp.error = None;
+                                    if view.device_panel.reference_player.volume_match_pending {
+                                        let _ = view.apply_reference_lufs_match(cx);
+                                    }
                                 }
                                 Err(err) => {
                                     view.device_panel.reference_player.error = Some(err.0.into());
@@ -743,6 +940,7 @@ impl EditorView {
             return true;
         }
 
+        let lufs_changed = self.observe_reference_lufs_from_spectrum(cx);
         let snapshot = self
             .audio
             .as_ref()
@@ -754,6 +952,6 @@ impl EditorView {
                 self.device_panel.reference_player.monitor_reference = snap.monitor_reference;
             }
         }
-        changed && self.device_panel.reference_player.visible
+        (changed || lufs_changed) && self.device_panel.reference_player.visible
     }
 }

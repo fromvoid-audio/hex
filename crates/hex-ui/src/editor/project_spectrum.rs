@@ -91,6 +91,10 @@ impl ProjectSpectrumState {
         }
     }
 
+    pub(in crate::editor) fn latest_published(&self) -> Option<&PublishedProjectSpectrum> {
+        self.result.as_ref()
+    }
+
     fn clear_max_peak(&mut self) {
         if self.max_peak_dbfs.take().is_some() {
             self.max_peak_epoch = self.max_peak_epoch.wrapping_add(1);

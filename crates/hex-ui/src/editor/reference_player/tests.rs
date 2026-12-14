@@ -31,8 +31,8 @@ impl Drop for TestDir {
     }
 }
 
-fn wav_mono(rate: u32, frames: usize) -> Vec<u8> {
-    let data_bytes = u32::try_from(frames * 2).unwrap();
+fn wav_mono_samples(rate: u32, samples: &[i16]) -> Vec<u8> {
+    let data_bytes = u32::try_from(samples.len() * 2).unwrap();
     let mut wav = Vec::with_capacity(44 + data_bytes as usize);
     wav.extend_from_slice(b"RIFF");
     wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
@@ -46,11 +46,17 @@ fn wav_mono(rate: u32, frames: usize) -> Vec<u8> {
     wav.extend_from_slice(&16_u16.to_le_bytes());
     wav.extend_from_slice(b"data");
     wav.extend_from_slice(&data_bytes.to_le_bytes());
-    for i in 0..frames {
-        let sample = ((i as f32 * 0.08).sin() * 16_000.0) as i16;
+    for sample in samples {
         wav.extend_from_slice(&sample.to_le_bytes());
     }
     wav
+}
+
+fn wav_mono(rate: u32, frames: usize) -> Vec<u8> {
+    let samples: Vec<i16> = (0..frames)
+        .map(|i| ((i as f32 * 0.08).sin() * 16_000.0) as i16)
+        .collect();
+    wav_mono_samples(rate, &samples)
 }
 
 fn pump(editor: &gpui::Entity<EditorView>, visual: &mut VisualTestContext) {
@@ -313,4 +319,162 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
         assert!(!view.device_panel.reference_player.monitor_reference);
     });
     assert!(visual.debug_bounds("transport-reference-ab").is_none());
+}
+
+#[gpui::test]
+fn reference_lufs_volume_match_pending_slot_rematch_and_manual_disarm(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let rate = 48_000_u32;
+    let (window, editor) = editor_window(cx, Project::new(rate).unwrap(), Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.run_until_parked();
+
+    // Two-section 48 kHz WAV: first 1 s quiet (~0.05 amp), second 1 s loud (~0.5 amp, +20 dB).
+    let dir = TestDir::new("hex-ref-lufs-test");
+    let wav_path = dir.path().join("two_section_ref.wav");
+    let mut pcm = Vec::with_capacity(rate as usize * 2);
+    for i in 0..rate as usize {
+        let s = (std::f64::consts::TAU * 1_000.0 * i as f64 / f64::from(rate)).sin() * 0.05;
+        pcm.push((s * f64::from(i16::MAX)).round() as i16);
+    }
+    for i in 0..rate as usize {
+        let s = (std::f64::consts::TAU * 1_000.0 * i as f64 / f64::from(rate)).sin() * 0.5;
+        pcm.push((s * f64::from(i16::MAX)).round() as i16);
+    }
+    std::fs::write(&wav_path, wav_mono_samples(rate, &pcm)).unwrap();
+
+    editor.update(&mut visual, |view, cx| {
+        view.open_reference_player(cx);
+        view.import_reference_track_path(wav_path.clone(), cx);
+    });
+    pump(&editor, &mut visual);
+
+    for _ in 0..60 {
+        visual.run_until_parked();
+        let ready = editor.update(&mut visual, |view, cx| {
+            let _ = view.tick_reference_player(cx);
+            view.device_panel.reference_player.total_frames == u64::from(rate) * 2
+                && view.device_panel.reference_player.integrated_lufs.is_some()
+        });
+        if ready {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("reference-lufs-match").is_some());
+    assert!(visual.debug_bounds("reference-lufs-readout").is_some());
+
+    // Clicking match before any project mix LUFS arrives arms pending match.
+    editor.update(&mut visual, |view, cx| {
+        view.reference_toggle_lufs_match(cx);
+    });
+    editor.read_with(&visual, |view, _| {
+        assert!(view.device_panel.reference_player.volume_match_pending);
+        assert!(!view.device_panel.reference_player.volume_match_active);
+        assert_eq!(view.reference_track().unwrap().gain_millidb, 0);
+    });
+
+    // Helper to push a simulated live Main mix LUFS reading from ProjectWorker.
+    let push_mix_lufs = |visual: &mut VisualTestContext, mix_lufs: f32| {
+        let now = Instant::now();
+        editor.update(visual, |view, cx| {
+            let mut selection =
+                ProjectSelection::new(&[], view.project_generation, 1, rate).unwrap();
+            selection.token = 2;
+            let insight = hex_audio::spectrum_worker::MainInsight {
+                short_term_lufs: Some(mix_lufs),
+                ..Default::default()
+            };
+            let frame = SpectrumFrame {
+                sample_rate_hz: rate,
+                bins_dbfs: [-20.0; SPECTRUM_BANDS],
+                peak_dbfs: [-18.0; SPECTRUM_BANDS],
+            };
+            let published = PublishedProjectSpectrum {
+                selection,
+                applied_revision: 1,
+                captured_at: now,
+                processed_at: now,
+                frames: (0..MAX_PROJECT_LAYERS).map(|_| frame.clone()).collect(),
+                main_insight: Arc::new(insight),
+                reference_frame: None,
+                reference_lufs: None,
+            };
+            view.push_project_spectrum_for_test(published, now, cx);
+            let _ = view.tick_reference_player(cx);
+        });
+    };
+
+    // Once project mix LUFS arrives (-16.0 LUFS), pending match auto-applies cleanly.
+    push_mix_lufs(&mut visual, -16.0);
+    pump(&editor, &mut visual);
+    let full_track_gain = editor.read_with(&visual, |view, _| {
+        let rp = &view.device_panel.reference_player;
+        assert!(!rp.volume_match_pending);
+        assert!(rp.volume_match_active);
+        let expected = hex_session::service::reference_audio::compute_lufs_match_gain_millidb(
+            -16.0,
+            rp.integrated_lufs.unwrap(),
+        )
+        .unwrap();
+        let actual = view.reference_track().unwrap().gain_millidb;
+        assert_eq!(actual, expected);
+        actual
+    });
+
+    // Store two loop slots: slot 0 = quiet first second, slot 1 = loud second second.
+    editor.update(&mut visual, |view, cx| {
+        view.apply_reference_loop(true, 0, u64::from(rate), cx);
+        view.reference_store_slot(0, cx);
+    });
+    pump(&editor, &mut visual);
+    let quiet_gain = editor.read_with(&visual, |view, _| {
+        assert!(view.device_panel.reference_player.volume_match_active);
+        view.reference_track().unwrap().gain_millidb
+    });
+    assert!(
+        quiet_gain > full_track_gain + 5_000,
+        "matching quiet section should boost gain (quiet={quiet_gain}, full={full_track_gain})"
+    );
+
+    editor.update(&mut visual, |view, cx| {
+        view.apply_reference_loop(true, u64::from(rate), u64::from(rate) * 2, cx);
+        view.reference_store_slot(1, cx);
+    });
+    pump(&editor, &mut visual);
+    let loud_gain = editor.read_with(&visual, |view, _| {
+        assert!(view.device_panel.reference_player.volume_match_active);
+        view.reference_track().unwrap().gain_millidb
+    });
+    assert!(
+        quiet_gain - loud_gain > 15_000,
+        "switching to +20 dB louder loop section while matched must reduce trim (quiet={quiet_gain}, loud={loud_gain})"
+    );
+
+    // Recalling slot 0 while matched automatically re-matches back to quiet section's gain.
+    editor.update(&mut visual, |view, cx| {
+        view.reference_recall_slot(0, cx);
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.reference_track().unwrap().gain_millidb, quiet_gain);
+        assert!(view.device_panel.reference_player.volume_match_active);
+    });
+
+    // Manual gain trim disarms volume match cleanly.
+    editor.update(&mut visual, |view, cx| {
+        view.reference_adjust_gain_millidb(-GAIN_STEP_MILLIDB, cx);
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.device_panel.reference_player.volume_match_active);
+        assert!(!view.device_panel.reference_player.volume_match_pending);
+        assert_eq!(
+            view.reference_track().unwrap().gain_millidb,
+            (quiet_gain - GAIN_STEP_MILLIDB)
+                .clamp(REFERENCE_GAIN_MIN_MILLIDB, REFERENCE_GAIN_MAX_MILLIDB)
+        );
+    });
 }
