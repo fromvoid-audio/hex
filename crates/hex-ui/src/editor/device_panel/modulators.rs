@@ -145,7 +145,7 @@ pub(in crate::editor) struct MappingOutput {
 }
 
 impl MappingOutput {
-    pub(super) const fn main(source: ModulationSourceId) -> Self {
+    pub(in crate::editor) const fn main(source: ModulationSourceId) -> Self {
         Self {
             source,
             output: ModulationOutputId::MAIN,

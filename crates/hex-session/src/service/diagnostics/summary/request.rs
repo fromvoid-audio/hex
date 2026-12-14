@@ -559,6 +559,19 @@ pub(in super::super) fn request(value: &Request) -> Description {
                     description.field("value", format_args!("{}", e.value));
                     (e.project_generation, e.revision)
                 }
+                crate::service::SamplerEdit::Slice(e) => {
+                    description.operation = Some("slice");
+                    match e.owner {
+                        crate::service::SamplerParameterOwner::Track(track) => {
+                            description.field("track", format_args!("{}", track.value()))
+                        }
+                        crate::service::SamplerParameterOwner::Source(source) => {
+                            description.field("source", format_args!("{}", source.value()))
+                        }
+                    }
+                    description.field("device", format_args!("{}", e.device.value()));
+                    (e.project_generation, e.revision)
+                }
                 crate::service::SamplerEdit::Replacement(e) => {
                     description.operation = Some("replacement");
                     match e.owner {

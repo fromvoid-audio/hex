@@ -1,6 +1,39 @@
 //! Sampler inline parameter numeric widget construction and event dispatch.
 use super::*;
 
+pub(in crate::editor) fn discrete_options(
+    parameter: SamplerParameter,
+) -> Option<&'static [&'static str]> {
+    Some(match parameter {
+        SamplerParameter::LoopEnabled => &["loop off", "loop on"],
+        SamplerParameter::Mode => &["classic", "one-shot", "slice"],
+        SamplerParameter::Gate => &["gate", "trigger"],
+        SamplerParameter::Reverse => &["forward", "reverse"],
+        SamplerParameter::LoopMode => &["forward", "ping-pong"],
+        SamplerParameter::CrossfadeLaw => &["linear", "eq-power"],
+        SamplerParameter::DownPitchInterp => &["linear", "cubic"],
+        SamplerParameter::VoiceMode => &["poly", "mono", "legato"],
+        SamplerParameter::ChokeSelf => &["choke off", "choke on"],
+        SamplerParameter::SustainLoopReleaseTail => &["tail off", "tail on"],
+        SamplerParameter::FilterMode => &["off", "lp", "hp", "bp", "notch"],
+        SamplerParameter::LfoShape => &["sine", "tri", "saw", "sqr"],
+        SamplerParameter::LfoRetrigger => &["free", "retrig"],
+        _ => return None,
+    })
+}
+
+pub(in crate::editor) fn discrete_highlighted(parameter: SamplerParameter, index: usize) -> bool {
+    match parameter {
+        SamplerParameter::LoopEnabled
+        | SamplerParameter::Reverse
+        | SamplerParameter::ChokeSelf
+        | SamplerParameter::SustainLoopReleaseTail
+        | SamplerParameter::LfoRetrigger => index == 1,
+        SamplerParameter::FilterMode => index > 0,
+        _ => false,
+    }
+}
+
 fn is_envelope_time_ms(parameter: SamplerParameter) -> bool {
     matches!(
         parameter,
@@ -13,9 +46,57 @@ fn is_envelope_time_ms(parameter: SamplerParameter) -> bool {
             | SamplerParameter::FilterAttackMs
             | SamplerParameter::FilterDecayMs
             | SamplerParameter::FilterReleaseMs
+            | SamplerParameter::PitchEnvAttackMs
             | SamplerParameter::PitchEnvDecayMs
             | SamplerParameter::GlideMs
     )
+}
+
+fn format_midi_note(value: f64) -> String {
+    let pitch = value.round().clamp(0.0, 127.0) as u8;
+    format!(
+        "{} ({pitch})",
+        crate::editor::device_panel::note_name(pitch)
+    )
+}
+
+fn parse_midi_note(text: &str) -> Option<f64> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(number) = trimmed.parse::<i32>()
+        && (0..=127).contains(&number)
+    {
+        return Some(f64::from(number));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let token = lower.split_whitespace().next()?;
+    let mut chars = token.chars().peekable();
+    let base: i32 = match chars.next()? {
+        'c' => 0,
+        'd' => 2,
+        'e' => 4,
+        'f' => 5,
+        'g' => 7,
+        'a' => 9,
+        'b' => 11,
+        _ => return None,
+    };
+    let accidental = match chars.peek().copied() {
+        Some('#') => {
+            chars.next();
+            1
+        }
+        Some('b') => {
+            chars.next();
+            -1
+        }
+        _ => 0,
+    };
+    let octave: i32 = chars.collect::<String>().parse().ok()?;
+    let midi = (octave + 2) * 12 + base + accidental;
+    (0..=127).contains(&midi).then_some(f64::from(midi))
 }
 
 fn format_envelope_ms(ms: f64) -> String {
@@ -70,14 +151,18 @@ impl EditorView {
         );
         let value = match self.sampler_display_value(owner, device, parameter, cx) {
             Ok(value) => value,
-            Err(error) => {
+            Err(_) => {
                 return div()
+                    .id((parameter.control_id(), device.id().value()))
+                    .debug_selector(move || format!("sampler-{}-control", parameter.key()))
                     .w(gpui::px(SAMPLER_INLINE_VALUE_WIDTH))
                     .h(gpui::px(32.0))
                     .flex_shrink_0()
+                    .opacity(0.5)
                     .text_size(gpui::px(10.0))
                     .line_height(gpui::px(16.0))
-                    .child(theme::text(error.to_string()))
+                    .child(div().child(theme::text(parameter.label())))
+                    .child(div().child(theme::text("—")))
                     .into_any_element();
             }
         };
@@ -103,43 +188,58 @@ impl EditorView {
             .id((parameter.control_id(), device.id().value()))
             .debug_selector(move || format!("sampler-{}-control", parameter.key()))
             .flex_shrink_0();
-        if parameter == SamplerParameter::LoopEnabled {
+        if let Some(options) = discrete_options(parameter) {
             let enabled = active && !busy;
+            let index = (value.round().max(0.0) as usize).min(options.len().saturating_sub(1));
+            let next_value = ((index + 1) % options.len()) as f64;
             let mut style = theme::action_style(&*cx);
-            if value == 1. {
+            if discrete_highlighted(parameter, index) {
                 style.background = theme::color_in(&*cx, theme::PaletteRole::Secondary);
                 style.text = theme::readable_text(style.background, style.text);
+            }
+            let selector = format!("sampler-{}-toggle", parameter.key());
+            let id = format!("{selector}-{}", device.id().value());
+            let button = hex_widgets::toggle_action(theme::text(options[index]), style)
+                .id(gpui::ElementId::Name(id.into()))
+                .debug_selector(move || selector.clone())
+                .w_full()
+                .text_size(gpui::px(10.))
+                .when(!enabled, |b| b.opacity(0.5).cursor_default())
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |view, _, window, cx| {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                        if enabled && target.current(view) && !view.edit_pending() {
+                            view.focus.focus(window);
+                            view.submit_sampler_parameter(target, next_value);
+                            cx.notify();
+                        }
+                    }),
+                );
+            if parameter == SamplerParameter::LoopEnabled {
+                return root
+                    .w(gpui::px(SAMPLER_INLINE_VALUE_WIDTH))
+                    .h(gpui::px(32.))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .child(button.h(gpui::px(22.)))
+                    .into_any_element();
             }
             return root
                 .w(gpui::px(SAMPLER_INLINE_VALUE_WIDTH))
                 .h(gpui::px(32.))
                 .flex()
                 .flex_col()
-                .justify_center()
                 .child(
-                    hex_widgets::toggle_action(
-                        theme::text(if value == 1. { "loop on" } else { "loop off" }),
-                        style,
-                    )
-                    .id(("sampler-loop-toggle", device.id().value()))
-                    .debug_selector(|| "sampler-loop-toggle".into())
-                    .w_full()
-                    .h(gpui::px(22.))
-                    .text_size(gpui::px(10.))
-                    .when(!enabled, |b| b.opacity(0.5).cursor_default())
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(move |view, _, window, cx| {
-                            cx.stop_propagation();
-                            window.prevent_default();
-                            if enabled && target.current(view) && !view.edit_pending() {
-                                view.focus.focus(window);
-                                view.submit_sampler_parameter(target, 1. - value);
-                                cx.notify();
-                            }
-                        }),
-                    ),
+                    div()
+                        .h(gpui::px(16.))
+                        .text_size(gpui::px(10.))
+                        .line_height(gpui::px(16.))
+                        .child(theme::text(parameter.label())),
                 )
+                .child(button.h(gpui::px(16.)))
                 .into_any_element();
         }
         // Original-file frames only: project-rate playback frames are a
@@ -379,6 +479,11 @@ pub(in crate::editor) fn sampler_config(
     );
     let scale = if parameter == SamplerParameter::Gain {
         NumericScale::LinearAmplitudeDecibels
+    } else if matches!(
+        parameter,
+        SamplerParameter::FilterCutoffHz | SamplerParameter::LfoRateHz
+    ) {
+        NumericScale::Logarithmic
     } else if min < 0.0 {
         NumericScale::Bipolar
     } else {
@@ -437,6 +542,11 @@ pub(in crate::editor) fn sampler_config(
                     let next = ((norm + delta / 120.0).clamp(0.0, 1.0) * log_span).exp_m1();
                     Some(next.clamp(min, max))
                 })
+        } else if matches!(
+            parameter,
+            SamplerParameter::RootNote | SamplerParameter::SliceBaseNote
+        ) {
+            spec.with_codec(format_midi_note, parse_midi_note)
         } else if parameter == SamplerParameter::LoopEnabled {
             spec.with_codec(
                 |value| theme::text(if value == 1.0 { "on" } else { "off" }).to_string(),

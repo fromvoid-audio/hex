@@ -524,6 +524,31 @@ fn source_hints_and_paint_require_same_view_source_facts_and_context(cx: &mut Te
 }
 
 /// Snapshot the actual adapter receipt after its ordinary Service submission.
+pub(in crate::editor) fn pending_slice_request(
+    view: &EditorView,
+) -> Option<hex_session::service::SamplerSliceEditRequest> {
+    let pending = view.device_panel.sampler_parameter.pending.as_ref()?;
+    let PendingTarget::Slice {
+        generation,
+        revision,
+        owner,
+        device,
+        edit,
+    } = &pending.target
+    else {
+        return None;
+    };
+    Some(hex_session::service::SamplerSliceEditRequest {
+        request_id: pending.id,
+        project_generation: *generation,
+        revision: *revision,
+        owner: *owner,
+        device: *device,
+        edit: edit.clone(),
+        cancel: Arc::clone(&pending.cancel),
+    })
+}
+
 pub(in crate::editor) fn pending_request(
     view: &EditorView,
 ) -> Option<hex_session::service::SamplerParameterEdit> {
@@ -757,5 +782,231 @@ fn sampler_formatting_gain_db_envelope_adaptive_drag_and_missing_overview_layout
     editor.read_with(&visual, |view, _| {
         let pending = pending_request(view).expect("1.5 s envelope input submitted");
         assert!((pending.value - 1500.0).abs() < 1e-6);
+    });
+}
+
+#[gpui::test]
+fn sampler_tabs_expose_all_v4_controls_and_modulator_targets(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (mut visual, editor, _track, device) = numeric_sampler_fixture(cx);
+    visual.simulate_resize(gpui::size(gpui::px(1600.), gpui::px(700.)));
+
+    // Switch to Classic mode, attach an LFO modulator source, and arm mapping mode.
+    editor.update(&mut visual, |view, cx| {
+        view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::Resident;
+        let old = view.state.as_ref().unwrap();
+        let mut event = super::super::arrangement_main_track_ui_test::completed_event(old);
+        let state = Arc::get_mut(&mut event.state).unwrap();
+        state.revision = old.revision;
+        let mut model = Editor::new((*state.project).clone(), 16).unwrap();
+        let classic = hex_engine::patch_sampler_parameter_on_control(
+            SamplerParameter::Mode,
+            state.project.device(device).unwrap().state(),
+            0.0,
+        )
+        .unwrap();
+        model
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: classic,
+                },
+            ))
+            .unwrap();
+        let source_id =
+            hex_project::ModulationSourceId::new(model.project().next_identity()).unwrap();
+        let lfo_state = hex_devices::modulation::lfo::Settings::default()
+            .encode()
+            .unwrap();
+        let bank = hex_project::DeviceModulation::new(
+            vec![hex_project::Modulator {
+                id: source_id,
+                color: hex_project::ElementColor::ALL[0],
+                enabled: true,
+                state: lfo_state,
+            }],
+            Vec::new(),
+        )
+        .unwrap();
+        model
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation {
+                    device,
+                    modulation: bank,
+                },
+            ))
+            .unwrap();
+        state.project = Arc::new(model.project().clone());
+        view.state = Some(event.state);
+        view.device_panel.mapping_source = Some((
+            device,
+            crate::editor::device_panel::MappingOutput::main(source_id),
+        ));
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    let assert_tab_fits =
+        |visual: &mut VisualTestContext,
+         tab_selector: &'static str,
+         expected_controls: &[&'static str],
+         expected_mod_ids: &[hex_lattice_contract::ParameterId]| {
+            let tab = visual.debug_bounds(tab_selector).expect(tab_selector);
+            visual.simulate_click(tab.center(), gpui::Modifiers::default());
+            visual.run_until_parked();
+            let controls = visual.debug_bounds("sampler-controls").unwrap();
+            for selector in expected_controls {
+                let bounds = visual.debug_bounds(selector).unwrap_or_else(|| {
+                    panic!("missing {selector} on {tab_selector}");
+                });
+                assert!(
+                    bounds.right() <= controls.right() + gpui::px(1.0),
+                    "{selector} overflows sampler-controls on {tab_selector}: {bounds:?} > {controls:?}"
+                );
+            }
+            for param_id in expected_mod_ids {
+                let selector: &'static str = Box::leak(
+                    format!("map-target-{}-{}", device.value(), param_id.value()).into_boxed_str(),
+                );
+                assert!(
+                    visual.debug_bounds(selector).is_some(),
+                    "missing modulator target overlay {selector} on {tab_selector}"
+                );
+            }
+        };
+
+    use hex_devices::sampler::catalog as cat;
+    assert_tab_fits(
+        &mut visual,
+        "sampler-tab-main",
+        &[
+            "sampler-gain-control",
+            "sampler-pitch-control",
+            "sampler-start-control",
+            "sampler-end-control",
+            "sampler-loop-control",
+            "sampler-attack-control",
+            "sampler-decay-control",
+            "sampler-sustain-control",
+            "sampler-release-control",
+        ],
+        &[
+            cat::GAIN,
+            cat::TRANSPOSE,
+            cat::SAMPLE_START,
+            cat::SAMPLE_END,
+            cat::LOOP_START,
+            cat::LOOP_LENGTH,
+            cat::ATTACK,
+            cat::DECAY,
+            cat::SUSTAIN,
+            cat::RELEASE,
+        ],
+    );
+    assert_tab_fits(
+        &mut visual,
+        "sampler-tab-playback",
+        &[
+            "sampler-mode-toggle",
+            "sampler-gate-toggle",
+            "sampler-reverse-toggle",
+            "sampler-root-note-control",
+            "sampler-detune-control",
+            "sampler-pan-control",
+            "sampler-velocity-control",
+            "sampler-fade-in-control",
+            "sampler-fade-out-control",
+            "sampler-loop-mode-toggle",
+            "sampler-crossfade-law-toggle",
+        ],
+        &[cat::DETUNE, cat::PAN],
+    );
+    assert_tab_fits(
+        &mut visual,
+        "sampler-tab-voice",
+        &[
+            "sampler-voices-control",
+            "sampler-voice-mode-toggle",
+            "sampler-glide-control",
+            "sampler-choke-toggle",
+            "sampler-bend-range-control",
+            "sampler-amp-hold-control",
+            "sampler-amp-curve-control",
+            "sampler-interp-toggle",
+            "sampler-loop-tail-toggle",
+        ],
+        &[],
+    );
+    assert_tab_fits(
+        &mut visual,
+        "sampler-tab-filter",
+        &[
+            "sampler-filter-mode-toggle",
+            "sampler-filter-cutoff-control",
+            "sampler-filter-res-control",
+            "sampler-filter-drive-control",
+            "sampler-filter-key-control",
+            "sampler-filter-vel-control",
+            "sampler-filter-env-control",
+            "sampler-filter-attack-control",
+            "sampler-filter-decay-control",
+            "sampler-filter-sustain-control",
+            "sampler-filter-release-control",
+        ],
+        &[cat::FILTER_CUTOFF, cat::FILTER_RESONANCE],
+    );
+    assert_tab_fits(
+        &mut visual,
+        "sampler-tab-mod",
+        &[
+            "sampler-pitch-env-control",
+            "sampler-pitch-attack-control",
+            "sampler-pitch-decay-control",
+            "sampler-lfo-shape-toggle",
+            "sampler-lfo-retrig-toggle",
+            "sampler-lfo-rate-control",
+            "sampler-lfo-pitch-control",
+            "sampler-lfo-filter-control",
+            "sampler-lfo-amp-control",
+            "sampler-lfo-pan-control",
+            "sampler-mod-wheel-control",
+        ],
+        &[cat::LFO_RATE, cat::LFO_PITCH, cat::LFO_FILTER, cat::LFO_AMP],
+    );
+
+    // Clicking a discrete toggle (LfoShape: Sine 0 -> Triangle 1) submits exact value 1.0.
+    let lfo_shape = visual.debug_bounds("sampler-lfo-shape-toggle").unwrap();
+    visual.simulate_click(lfo_shape.center(), gpui::Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let pending = pending_request(view).expect("lfo shape toggle submitted");
+        assert_eq!(pending.parameter, SamplerParameter::LfoShape);
+        assert_eq!(pending.value, 1.0);
+    });
+
+    // Clear pending and verify MIDI note parsing on RootNote (`c4` -> 72.0).
+    editor.update(&mut visual, |view, cx| {
+        view.device_panel.sampler_parameter.pending = None;
+        view.worker_requests_pending = 0;
+        view.device_panel.mapping_source = None;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let playback_tab = visual.debug_bounds("sampler-tab-playback").unwrap();
+    visual.simulate_click(playback_tab.center(), gpui::Modifiers::default());
+    visual.run_until_parked();
+    let root_note = visual.debug_bounds("sampler-root-note-control").unwrap();
+    visual.simulate_click(
+        gpui::point(root_note.center().x, root_note.bottom() - gpui::px(6.0)),
+        gpui::Modifiers::default(),
+    );
+    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_input("c4");
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let pending = pending_request(view).expect("root note c4 submitted");
+        assert_eq!(pending.parameter, SamplerParameter::RootNote);
+        assert_eq!(pending.value, 72.0);
     });
 }

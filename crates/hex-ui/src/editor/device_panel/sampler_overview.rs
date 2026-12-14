@@ -15,6 +15,7 @@ mod envelope;
 mod playhead;
 pub(in crate::editor) use boundary::{
     cancel as cancel_sampler_boundary, preview as sampler_boundary_preview,
+    slice_preview as sampler_slice_preview,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -102,6 +103,7 @@ impl SourceTarget {
 #[derive(Default)]
 pub(super) struct CursorState {
     cursor: Option<(SourceTarget, u64)>,
+    selected_slice: Option<(SourceTarget, usize)>,
     boundary: Option<boundary::Gesture>,
     playhead: Option<(SourceTarget, Entity<playhead::Playhead>)>,
 }
@@ -119,6 +121,14 @@ pub(super) fn reconcile_cursor(view: &mut EditorView) {
     if view
         .device_panel
         .sampler_cursor
+        .selected_slice
+        .is_some_and(|(target, _)| !target.current(view))
+    {
+        view.device_panel.sampler_cursor.selected_slice = None;
+    }
+    if view
+        .device_panel
+        .sampler_cursor
         .playhead
         .as_ref()
         .is_some_and(|(target, _)| !target.current(view))
@@ -131,6 +141,14 @@ fn frame_at_x(x: f32, width: f32, frames: u64) -> Option<u64> {
     hex_widgets::region_frame_at_x(x, width, frames)
 }
 
+struct SourceRender<'a> {
+    device: &'a NativeDeviceState,
+    target: Option<SourceTarget>,
+    slices: Option<(u8, Vec<usize>)>,
+    name: &'a str,
+    reverse: bool,
+}
+
 pub(super) fn render(
     view: &mut EditorView,
     owner: hex_session::service::SamplerParameterOwner,
@@ -140,12 +158,16 @@ pub(super) fn render(
     cx: &mut Context<EditorView>,
 ) -> Div {
     let target = SourceTarget::resolve(view, owner, device.id());
+    let slices = view.sampler_display_slices(owner, device);
     render_source(
         view,
-        device.state(),
-        target,
-        name,
-        reverse,
+        SourceRender {
+            device: device.state(),
+            target,
+            slices,
+            name,
+            reverse,
+        },
         |view, p, cx| view.sampler_display_value(owner, device, p, cx).ok(),
         cx,
     )
@@ -160,12 +182,16 @@ pub(super) fn render_pad(
     cx: &mut Context<EditorView>,
 ) -> Div {
     let target = SourceTarget::from_state(view, Destination::Pad(pad), child);
+    let slices = hex_engine::sampler_slices_on_control(child).ok().flatten();
     render_source(
         view,
-        child,
-        target,
-        name,
-        reverse,
+        SourceRender {
+            device: child,
+            target,
+            slices,
+            name,
+            reverse,
+        },
         |view, p, cx| drum_panel::sample::display_value(view, pad, child, p, cx),
         cx,
     )
@@ -180,13 +206,17 @@ pub(super) fn pad_preview(
 
 fn render_source(
     view: &mut EditorView,
-    device: &NativeDeviceState,
-    target: Option<SourceTarget>,
-    name: &str,
-    reverse: bool,
+    input: SourceRender<'_>,
     read: impl Fn(&EditorView, hex_engine::SamplerParameter, &Context<EditorView>) -> Option<f64>,
     cx: &mut Context<EditorView>,
 ) -> Div {
+    let SourceRender {
+        device,
+        target,
+        slices,
+        name,
+        reverse,
+    } = input;
     let shell = div()
         .w_full()
         .min_w_0()
@@ -304,6 +334,9 @@ fn render_source(
     } else {
         RULER_HEIGHT
     };
+    let right_click_bounds = Rc::clone(&hit_bounds);
+    let right_click_slices = slices.as_ref().map(|(_, s)| s.clone());
+    let dbl_click_slice_mode = slices.is_some();
     let waveform = div()
         .relative()
         .w_full()
@@ -327,6 +360,29 @@ fn render_source(
                 if !bounds.contains(&event.position) {
                     return;
                 }
+                if dbl_click_slice_mode
+                    && event.click_count >= 2
+                    && !view.edit_pending()
+                    && let Destination::Direct(owner, device_id) = target.destination
+                    && let Some(frame) = frame_at_x(
+                        f32::from(event.position.x - bounds.left()),
+                        f32::from(bounds.size.width),
+                        target.frames,
+                    )
+                {
+                    view.submit_sampler_slice_edit(
+                        owner,
+                        device_id,
+                        hex_engine::SamplerSliceEdit::Add {
+                            frame: frame as usize,
+                        },
+                    );
+                    view.focus.focus(window);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
                 if boundary::begin(view, target, bounds, event.position, window, cx) {
                     view.focus.focus(window);
                     window.prevent_default();
@@ -346,6 +402,42 @@ fn render_source(
                 window.prevent_default();
                 cx.stop_propagation();
                 cx.notify();
+            }),
+        )
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                let Some(target) = target.filter(|target| target.current(view)) else {
+                    return;
+                };
+                let Destination::Direct(owner, device_id) = target.destination else {
+                    return;
+                };
+                let Some(bounds) = right_click_bounds.get() else {
+                    return;
+                };
+                let Some(starts) = right_click_slices.as_ref() else {
+                    return;
+                };
+                if !bounds.contains(&event.position) || view.edit_pending() {
+                    return;
+                }
+                let x = f32::from(event.position.x - bounds.left());
+                let width = f32::from(bounds.size.width);
+                if let Some(index) =
+                    boundary::hit_test_slice_marker(starts, target.frames, x, width)
+                {
+                    view.device_panel.sampler_cursor.selected_slice = None;
+                    view.submit_sampler_slice_edit(
+                        owner,
+                        device_id,
+                        hex_engine::SamplerSliceEdit::Remove { index },
+                    );
+                    view.focus.focus(window);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    cx.notify();
+                }
             }),
         )
         .child(hex_widgets::region_active_band(
@@ -507,6 +599,129 @@ fn render_source(
     } else {
         waveform
     };
+    let waveform = if let Some((base_note, ref starts)) = slices {
+        let selected_slice = view
+            .device_panel
+            .sampler_cursor
+            .selected_slice
+            .filter(|(t, _)| Some(*t) == target)
+            .map(|(_, idx)| idx);
+        let region_end_usize = vis_end.round().max(0.0) as usize;
+        let mut wf = waveform;
+        for (i, &slice_start) in starts.iter().enumerate() {
+            let slice_end = starts.get(i + 1).copied().unwrap_or(region_end_usize);
+            if let Some(span) = hex_widgets::RegionSpan::from_frames(
+                slice_start as f64,
+                slice_end.max(slice_start + 1).min(frames as usize) as f64,
+                frames,
+            ) {
+                let band_role = if selected_slice == Some(i) {
+                    theme::PaletteRole::WarmAccent
+                } else if i % 2 == 0 {
+                    theme::PaletteRole::Secondary
+                } else {
+                    theme::PaletteRole::Primary
+                };
+                let band_alpha = if selected_slice == Some(i) {
+                    0.18
+                } else {
+                    0.07
+                };
+                let region_selector = format!("sampler-slice-region-{i}");
+                wf = wf.child(
+                    hex_widgets::region_active_band(
+                        "sampler-slice-region",
+                        span,
+                        RULER_HEIGHT,
+                        theme::color_in(active_theme, band_role),
+                    )
+                    .debug_selector(move || region_selector.clone())
+                    .opacity(band_alpha),
+                );
+            }
+            let fraction = (slice_start as f64 / frames as f64).clamp(0.0, 1.0);
+            let marker_role = if selected_slice == Some(i) {
+                theme::PaletteRole::WarmAccent
+            } else {
+                theme::PaletteRole::Secondary
+            };
+            if i > 0 {
+                let marker_selector = format!("sampler-slice-marker-{i}");
+                let handle_selector = format!("sampler-slice-handle-{i}");
+                wf = wf
+                    .child(
+                        hex_widgets::region_marker(
+                            "sampler-slice-marker",
+                            fraction,
+                            RULER_HEIGHT,
+                            theme::color_in(active_theme, marker_role),
+                        )
+                        .debug_selector(move || marker_selector.clone()),
+                    )
+                    .child(
+                        hex_widgets::region_edge_handle(
+                            "sampler-slice-handle",
+                            fraction,
+                            RULER_HEIGHT,
+                            hex_widgets::REGION_EDGE_HIT_TOLERANCE_PX * 2.0,
+                            !view.edit_pending(),
+                        )
+                        .debug_selector(move || handle_selector.clone()),
+                    );
+            }
+            let note = base_note.saturating_add(i.min(127) as u8).min(127);
+            let badge_label = format!("s{} {}", i + 1, super::note_name(note));
+            let label_selector = format!("sampler-slice-label-{i}");
+            let label_bg = theme::color_in(active_theme, theme::PaletteRole::WaveBackground);
+            let label_fg = theme::color_in(active_theme, marker_role);
+            wf = wf.child(
+                div()
+                    .id(ElementId::Name(label_selector.clone().into()))
+                    .debug_selector(move || label_selector.clone())
+                    .absolute()
+                    .top(px(2.))
+                    .left(gpui::relative(fraction as f32))
+                    .ml(px(2.))
+                    .px(px(3.))
+                    .text_size(px(9.))
+                    .line_height(px(12.))
+                    .bg(rgb(label_bg))
+                    .text_color(rgb(label_fg))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, _, window, cx| {
+                            if let Some(t) = target.filter(|t| t.current(view)) {
+                                view.device_panel.sampler_cursor.selected_slice = Some((t, i));
+                                view.focus.focus(window);
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .child(theme::text(badge_label)),
+            );
+        }
+        wf
+    } else {
+        waveform
+    };
+    let slice_actions = target.zip(slices.as_ref()).map(|(source, (_, starts))| {
+        let region_start_usize = vis_start.round().max(0.0) as usize;
+        let region_end_usize = vis_end.round().max(0.0) as usize;
+        (
+            boundary::slice_add_action(
+                view,
+                source,
+                starts,
+                region_start_usize,
+                region_end_usize,
+                cx,
+            ),
+            boundary::slice_remove_action(view, source, starts.len(), cx),
+        )
+    });
     let waveform = waveform
         .children(overlay)
         .when_some(target, |waveform, source| {
@@ -573,6 +788,9 @@ fn render_source(
                             cursor.map_or(facts, |frame| cursor_label(frame, rate_u32)),
                         )),
                 )
+                .when_some(slice_actions, |ruler, (add, remove)| {
+                    ruler.child(add).child(remove)
+                })
                 .child(boundary::cursor_action(
                     view,
                     hex_engine::SamplerParameter::StartFrame,

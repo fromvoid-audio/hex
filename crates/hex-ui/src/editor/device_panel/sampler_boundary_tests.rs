@@ -783,3 +783,186 @@ fn sampler_playhead_persists_handles_clear_loop_lane_and_inline_cross_keeps_wave
     );
     assert_eq!(bad_drag.value(point(px(10.0), px(40.0))), None);
 }
+
+fn submitted_slice_request(
+    editor: &Entity<EditorView>,
+    visual: &mut VisualTestContext,
+) -> hex_session::service::SamplerSliceEditRequest {
+    editor.read_with(visual, |view, _| {
+        crate::editor::sampler_parameter::tests::pending_slice_request(view)
+            .unwrap_or_else(|| panic!("missing slice request: {:?}", view.error))
+    })
+}
+
+#[gpui::test]
+fn sampler_slice_mode_renders_markers_drags_with_delayed_ack_and_adds_removes(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (handle, editor, track, device) = fixture(cx, 1024, false);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1600.), px(700.)));
+
+    // Switch fixture sampler into Slice mode with two slices [0, 512], base note 36 (c1).
+    editor.update(&mut visual, |view, cx| {
+        let old = view.state.as_ref().unwrap();
+        let mut state = copy_fixture_state(old);
+        let cur = state
+            .project
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .state();
+        let sliced =
+            hex_engine::patch_sampler_parameter_on_control(SamplerParameter::Mode, cur, 2.0)
+                .unwrap();
+        let with_slice = hex_engine::patch_sampler_slices_on_control(
+            hex_engine::SamplerSliceEdit::Add { frame: 512 },
+            &sliced,
+        )
+        .unwrap();
+        let mut model = Editor::new((*state.project).clone(), 16).unwrap();
+        model
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: with_slice,
+                },
+            ))
+            .unwrap();
+        state.project = Arc::new(model.project().clone());
+        view.state = Some(Arc::new(state));
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    // Slice regions, marker, handle, labels, SliceBaseNote, and +slice/-slice actions render.
+    for selector in [
+        "sampler-slice-region-0",
+        "sampler-slice-region-1",
+        "sampler-slice-marker-1",
+        "sampler-slice-handle-1",
+        "sampler-slice-label-0",
+        "sampler-slice-label-1",
+        "sampler-slice-base-note-control",
+        "sampler-slice-count",
+        "sampler-slice-add",
+        "sampler-slice-remove",
+    ] {
+        assert!(
+            visual.debug_bounds(selector).is_some(),
+            "missing slice UI element {selector}"
+        );
+    }
+
+    // Drag slice marker 1 from 50% (512) to 75% (~768), release, and verify delayed-ACK stability.
+    let wave = visual.debug_bounds("sampler-source-waveform").unwrap();
+    let marker = visual.debug_bounds("sampler-slice-marker-1").unwrap();
+    let down = point(marker.center().x, wave.top() + px(30.0));
+    let moved = point(wave.left() + wave.size.width * 0.75, down.y);
+    visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+
+    let move_req = submitted_slice_request(&editor, &mut visual);
+    let hex_engine::SamplerSliceEdit::Move { index, frame } = move_req.edit else {
+        panic!("expected Move slice edit, got {:?}", move_req.edit);
+    };
+    assert_eq!(index, 1);
+    assert!(
+        (frame as i64 - 768).abs() <= 4,
+        "expected ~768, got {frame}"
+    );
+
+    for _ in 0..3 {
+        editor.update(&mut visual, |_, cx| cx.notify());
+        visual.run_until_parked();
+        let m = visual.debug_bounds("sampler-slice-marker-1").unwrap();
+        let frac = f32::from(m.center().x - wave.left()) / f32::from(wave.size.width);
+        assert!(
+            (frac - 0.75).abs() < 0.02,
+            "delayed-ACK slice repaint flickered marker to {frac}"
+        );
+    }
+
+    // Refusal terminal atomically restores canonical slice position (0.5).
+    editor.update(&mut visual, |view, cx| {
+        let old = view.state.as_ref().unwrap();
+        let mut event = crate::editor::arrangement_main_track_ui_test::completed_event(old);
+        event.state = Arc::new(copy_fixture_state(old));
+        event.error = Some("slice move refused".into());
+        event.sampler_edit_complete = Some(move_req.request_id);
+        view.receive(event);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let restored = visual.debug_bounds("sampler-slice-marker-1").unwrap();
+    let restored_frac = f32::from(restored.center().x - wave.left()) / f32::from(wave.size.width);
+    assert!((restored_frac - 0.5).abs() < 0.02);
+
+    // Clicking `+slice` submits an Add slice edit.
+    let add_btn = visual.debug_bounds("sampler-slice-add").unwrap();
+    visual.simulate_click(add_btn.center(), Modifiers::default());
+    visual.run_until_parked();
+    let add_req = submitted_slice_request(&editor, &mut visual);
+    assert!(matches!(
+        add_req.edit,
+        hex_engine::SamplerSliceEdit::Add { .. }
+    ));
+
+    // Complete/clear pending and right-click slice marker 1 to remove it.
+    editor.update(&mut visual, |view, cx| {
+        let old = view.state.as_ref().unwrap();
+        let mut event = crate::editor::arrangement_main_track_ui_test::completed_event(old);
+        event.state = Arc::new(copy_fixture_state(old));
+        event.sampler_edit_complete = Some(add_req.request_id);
+        view.receive(event);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let marker = visual.debug_bounds("sampler-slice-marker-1").unwrap();
+    visual.simulate_mouse_down(
+        point(marker.center().x, wave.top() + px(30.0)),
+        MouseButton::Right,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    let remove_req = submitted_slice_request(&editor, &mut visual);
+    assert_eq!(
+        remove_req.edit,
+        hex_engine::SamplerSliceEdit::Remove { index: 1 }
+    );
+}
+
+#[gpui::test]
+fn sampler_polyphonic_playheads_and_voice_count_badge_render_from_telemetry(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (handle, editor, _track, _device) = fixture(cx, 1024, true);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1600.), px(700.)));
+    visual.run_until_parked();
+
+    let playhead = editor.read_with(&visual, |view, _| {
+        view.device_panel
+            .sampler_cursor
+            .playhead
+            .as_ref()
+            .expect("cached playhead entity")
+            .1
+            .clone()
+    });
+    playhead.update(&mut visual, |entity, cx| {
+        entity.set_test_telemetry(&[(200, 3), (400, 2), (600, 1)], 3, cx);
+    });
+    visual.run_until_parked();
+
+    assert!(visual.debug_bounds("sampler-playhead").is_some());
+    assert!(visual.debug_bounds("sampler-playhead-1").is_some());
+    assert!(visual.debug_bounds("sampler-playhead-2").is_some());
+    assert!(visual.debug_bounds("sampler-voice-count").is_some());
+}

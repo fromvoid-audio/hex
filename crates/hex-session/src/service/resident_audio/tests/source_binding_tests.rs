@@ -1465,3 +1465,152 @@ fn resident_worker_opens_missing_sampler_offline_and_relinks_with_undo_redo() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn resident_sampler_slice_edit_add_move_remove_and_undo_roundtrip() {
+    let dir = std::env::temp_dir().join(format!("hex-slice-edit-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let sample = dir.join("break.wav");
+    hex_export::write_float_wav_new(&sample, 48_000, 1024, &AtomicBool::new(false), |buf| {
+        for frame in buf.iter_mut() {
+            *frame = [0.25, -0.25];
+        }
+        Ok(())
+    })
+    .unwrap();
+
+    let observed = Arc::new(Observed::default());
+    let bytes = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES;
+    let service = Service::with_audio_sink_and_native_reservation(
+        16,
+        1 << 20,
+        None,
+        Box::new(OfflineSink {
+            observed,
+            pending: None,
+        }),
+        crate::ResidentNativeReservation {
+            storage: hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 64,
+                root_rows: 64,
+                max_retained_bytes: bytes * 2,
+                max_construction_peak_bytes: bytes * 3,
+            },
+            max_scan_frames: 4096,
+        },
+    )
+    .unwrap();
+    let receive = || {
+        service
+            .events
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .unwrap()
+    };
+    let initial = receive();
+    let run = |request: Request| {
+        service.submit(request).unwrap();
+        let event = receive();
+        assert!(event.error.is_none(), "unexpected error: {:?}", event.error);
+        event
+    };
+    let generation = initial
+        .state
+        .canonical_audio_source
+        .as_ref()
+        .unwrap()
+        .context()
+        .project_generation;
+    let loaded = run(Request::LoadFirstSampler {
+        request_id: 1,
+        project_generation: generation,
+        revision: initial.state.revision,
+        target: crate::service::SamplerLoadTarget::NewTrack { before_track: None },
+        path: sample,
+        cancel: Arc::new(AtomicBool::new(false)),
+    });
+    let track = loaded.state.project.tracks()[0].id();
+    let device = loaded.state.project.tracks()[0].instrument().unwrap().id();
+
+    let sliced = run(Request::SamplerEdit(SamplerEdit::Parameter(
+        SamplerParameterEdit {
+            request_id: 2,
+            project_generation: generation,
+            revision: loaded.state.revision,
+            owner: SamplerParameterOwner::Track(track),
+            device,
+            parameter: hex_engine::SamplerParameter::Mode,
+            value: 2.0,
+            cancel: Arc::new(AtomicBool::new(false)),
+        },
+    )));
+    let added = run(Request::SamplerEdit(SamplerEdit::Slice(
+        crate::service::SamplerSliceEditRequest {
+            request_id: 3,
+            project_generation: generation,
+            revision: sliced.state.revision,
+            owner: SamplerParameterOwner::Track(track),
+            device,
+            edit: hex_engine::SamplerSliceEdit::Add { frame: 400 },
+            cancel: Arc::new(AtomicBool::new(false)),
+        },
+    )));
+    assert_eq!(
+        hex_engine::sampler_slices_on_control(added.state.project.device(device).unwrap().state())
+            .unwrap()
+            .unwrap()
+            .1,
+        vec![0, 400]
+    );
+    let moved = run(Request::SamplerEdit(SamplerEdit::Slice(
+        crate::service::SamplerSliceEditRequest {
+            request_id: 4,
+            project_generation: generation,
+            revision: added.state.revision,
+            owner: SamplerParameterOwner::Track(track),
+            device,
+            edit: hex_engine::SamplerSliceEdit::Move {
+                index: 1,
+                frame: 600,
+            },
+            cancel: Arc::new(AtomicBool::new(false)),
+        },
+    )));
+    assert_eq!(
+        hex_engine::sampler_slices_on_control(moved.state.project.device(device).unwrap().state())
+            .unwrap()
+            .unwrap()
+            .1,
+        vec![0, 600]
+    );
+    let undone = run(Request::Undo);
+    assert_eq!(
+        hex_engine::sampler_slices_on_control(undone.state.project.device(device).unwrap().state())
+            .unwrap()
+            .unwrap()
+            .1,
+        vec![0, 400]
+    );
+    let removed = run(Request::SamplerEdit(SamplerEdit::Slice(
+        crate::service::SamplerSliceEditRequest {
+            request_id: 5,
+            project_generation: generation,
+            revision: undone.state.revision,
+            owner: SamplerParameterOwner::Track(track),
+            device,
+            edit: hex_engine::SamplerSliceEdit::Remove { index: 1 },
+            cancel: Arc::new(AtomicBool::new(false)),
+        },
+    )));
+    assert_eq!(
+        hex_engine::sampler_slices_on_control(
+            removed.state.project.device(device).unwrap().state()
+        )
+        .unwrap()
+        .unwrap()
+        .1,
+        vec![0]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

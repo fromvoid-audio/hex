@@ -40,6 +40,19 @@ pub(in crate::editor) fn render_source(
     let sampler_source = type_name == Ok("hex.instrument.sampler");
     let body = if sampler_source {
         let owner = hex_session::service::SamplerParameterOwner::Source(source);
+        let modulation_view = (device.state().asset_references().len() == 1).then_some(&metadata);
+        let sampler_panel = super::sampler::panel(
+            view,
+            owner,
+            device,
+            modulation_view,
+            "drop a browser sample here to replace",
+            cx,
+        );
+        let macros =
+            modulation_view.and_then(|meta| modulators::macro_panel(view, cx, device, meta, false));
+        let modulation =
+            modulation_view.and_then(|meta| modulators::panel(view, cx, device, meta, false));
         div()
             .id("source-sampler-scroll")
             .debug_selector(|| "source-sampler-scroll".into())
@@ -50,17 +63,17 @@ pub(in crate::editor) fn render_source(
             .overflow_y_hidden()
             .child(
                 div()
-                    .w(px(crate::device_composition::SAMPLER_FRAME_WIDTH))
+                    .flex()
                     .h(px(DEVICE_PANEL_HEIGHT - DEVICE_PANEL_HEADER_HEIGHT))
-                    .flex_shrink_0()
-                    .child(super::sampler::panel(
-                        view,
-                        owner,
-                        device,
-                        None,
-                        "drop a browser sample here to replace",
-                        cx,
-                    )),
+                    .child(
+                        div()
+                            .w(px(crate::device_composition::SAMPLER_FRAME_WIDTH))
+                            .h_full()
+                            .flex_shrink_0()
+                            .child(sampler_panel),
+                    )
+                    .children(macros)
+                    .children(modulation),
             )
     } else if type_name == Ok("hex.rack.drum") {
         let (body, chain) = drum_panel::render_body(view, cx, device, &metadata, None);
@@ -107,6 +120,8 @@ pub(in crate::editor) fn render_source(
         cx,
     );
     let comparison = device_comparison::actions(view, device, identity.class, selected, cx);
+    let presets =
+        crate::editor::device_preset::actions(view, device.id(), identity.class, selected, cx);
     let panel = div()
         .id("source-device-panel")
         .debug_selector(|| "source-device-panel".into())
@@ -137,11 +152,20 @@ pub(in crate::editor) fn render_source(
                 .children([
                     title.into_any_element(),
                     bypass_action(view, device, identity.class, cx).into_any_element(),
+                    presets.into_any_element(),
                     comparison.into_any_element(),
                 ])
                 .children(std::iter::once(close)),
         )
         .child(body);
+    let panel = crate::editor::device_preset::card(
+        view,
+        cx,
+        device.id(),
+        identity.class,
+        focus.clone(),
+        panel,
+    );
     keyboard::activation_card(view, cx, device.id(), identity.class, focus, panel)
 }
 

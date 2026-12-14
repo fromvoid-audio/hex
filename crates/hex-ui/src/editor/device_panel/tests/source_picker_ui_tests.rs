@@ -4416,6 +4416,18 @@ fn unassigned_sampler_numeric_panel_retains_draft_and_receipt_across_repaints(
     visual.run_until_parked();
     open_unassigned_source(&mut visual, &editor, "unassigned sampler · 0 midi");
     assert!(visual.debug_bounds("source-sampler-scroll").is_some());
+    let preset_selector: &'static str =
+        Box::leak(format!("device-preset-menu-{}", device.value()).into_boxed_str());
+    assert!(
+        visual.debug_bounds(preset_selector).is_some(),
+        "source view must expose device presets button"
+    );
+    let mod_add_selector: &'static str =
+        Box::leak(format!("add-modulator-{}", device.value()).into_boxed_str());
+    assert!(
+        visual.debug_bounds(mod_add_selector).is_some(),
+        "source view must expose modulator add slot"
+    );
     let selector = Box::leak(format!("sampler-gain-{}-value", device.value()).into_boxed_str());
     let position = visual
         .debug_bounds(selector)
