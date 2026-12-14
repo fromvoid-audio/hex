@@ -11,7 +11,7 @@ use hex_lattice_contract::{DeviceTypeId, NativeDeviceState, ParameterDescriptor,
 
 pub use devices_view::{
     DEVICE_INPUT_GAIN, DEVICE_OUTPUT_GAIN, NativeDeviceCatalogEntry, NativeDeviceClass,
-    NativeDeviceParameterView, NativeDeviceView, SamplerParameter,
+    NativeDeviceParameterView, NativeDeviceView, SamplerParameter, SamplerSliceEdit,
     is_empty_sampler_state_on_control,
 };
 
@@ -37,6 +37,20 @@ pub fn patch_sampler_parameter_on_control(
     value: f64,
 ) -> Result<NativeDeviceState, Invalid> {
     devices_view::patch_sampler_parameter_on_control(parameter, state, value)
+        .map_err(|error| Invalid(error.message()))
+}
+
+pub fn sampler_slices_on_control(
+    state: &NativeDeviceState,
+) -> Result<Option<(u8, Vec<usize>)>, Invalid> {
+    devices_view::sampler_slices_on_control(state).map_err(|error| Invalid(error.message()))
+}
+
+pub fn patch_sampler_slices_on_control(
+    edit: SamplerSliceEdit,
+    state: &NativeDeviceState,
+) -> Result<NativeDeviceState, Invalid> {
+    devices_view::patch_sampler_slices_on_control(edit, state)
         .map_err(|error| Invalid(error.message()))
 }
 

@@ -448,3 +448,144 @@ fn slice_mode_allows_valid_start_and_end_frame_adjustments_and_history_accepts_c
         crate::device_view::is_sampler_configuration_history_on_control(&faded, &classic).unwrap()
     );
 }
+
+#[test]
+fn extended_dsp_controls_mode_switching_and_slice_edits_roundtrip_and_validate() {
+    use crate::sampler::{
+        GateMode, Region,
+        state::{AuthoredMode, SamplerState},
+    };
+    use SamplerParameter::*;
+
+    let state = SamplerState::for_source_frames(100)
+        .unwrap()
+        .to_native()
+        .unwrap()
+        .with_output_gain_millidb(-1500)
+        .unwrap();
+
+    // Scalar DSP controls: Pan, DetuneCents, RootNote, VelocityAmount, Voices, Reverse.
+    let mut cur = state.clone();
+    for (param, value) in [
+        (Pan, -0.45),
+        (DetuneCents, 33.5),
+        (RootNote, 48.0),
+        (VelocityAmount, 62.5),
+        (Voices, 8.0),
+        (Reverse, 1.0),
+    ] {
+        cur = patch_sampler_parameter_on_control(param, &cur, value).unwrap();
+        assert!(
+            (sampler_parameter_value_on_control(param, &cur).unwrap() - value).abs() < 1e-9,
+            "{param:?}"
+        );
+        assert_eq!(cur.output_gain_millidb(), -1500);
+        assert!(
+            crate::device_view::is_sampler_configuration_history_on_control(&state, &cur).unwrap()
+        );
+    }
+    assert!(!sampler_parameter_active_on_control(Gate, &cur).unwrap());
+    assert_eq!(
+        patch_sampler_parameter_on_control(Gate, &cur, 1.0),
+        Err(ControlError::RequiresGateCapableMode)
+    );
+    assert_eq!(
+        sampler_parameter_value_on_control(SliceBaseNote, &cur),
+        Err(ControlError::RequiresSlice)
+    );
+
+    // Switch Classic -> OneShot -> Gate -> Slice -> Classic.
+    let one_shot = patch_sampler_parameter_on_control(Mode, &cur, 1.0).unwrap();
+    assert_eq!(
+        sampler_parameter_value_on_control(Mode, &one_shot).unwrap(),
+        1.0
+    );
+    assert!(sampler_parameter_active_on_control(Gate, &one_shot).unwrap());
+    assert_eq!(
+        sampler_parameter_value_on_control(Gate, &one_shot).unwrap(),
+        1.0
+    );
+    let gated = patch_sampler_parameter_on_control(Gate, &one_shot, 0.0).unwrap();
+    assert_eq!(
+        SamplerState::from_native(&gated).unwrap().mode,
+        AuthoredMode::OneShot {
+            gate: GateMode::Gate
+        }
+    );
+
+    let sliced = patch_sampler_parameter_on_control(Mode, &gated, 2.0).unwrap();
+    assert_eq!(
+        sampler_slices_on_control(&sliced).unwrap(),
+        Some((36, vec![0]))
+    );
+    assert!(sampler_parameter_active_on_control(SliceBaseNote, &sliced).unwrap());
+    assert!(!sampler_parameter_active_on_control(RootNote, &sliced).unwrap());
+
+    // Slice marker editing: Add, Move, Remove, Replace, BaseNote.
+    let s1 = patch_sampler_slices_on_control(SamplerSliceEdit::Add { frame: 40 }, &sliced).unwrap();
+    let s2 = patch_sampler_slices_on_control(SamplerSliceEdit::Add { frame: 20 }, &s1).unwrap();
+    assert_eq!(
+        sampler_slices_on_control(&s2).unwrap(),
+        Some((36, vec![0, 20, 40]))
+    );
+    assert_eq!(
+        patch_sampler_slices_on_control(SamplerSliceEdit::Add { frame: 20 }, &s2),
+        Err(ControlError::InvalidRegion)
+    );
+    let s3 = patch_sampler_slices_on_control(
+        SamplerSliceEdit::Move {
+            index: 1,
+            frame: 25,
+        },
+        &s2,
+    )
+    .unwrap();
+    assert_eq!(
+        sampler_slices_on_control(&s3).unwrap(),
+        Some((36, vec![0, 25, 40]))
+    );
+    assert_eq!(
+        patch_sampler_slices_on_control(
+            SamplerSliceEdit::Move {
+                index: 1,
+                frame: 40
+            },
+            &s3
+        ),
+        Err(ControlError::InvalidRegion)
+    );
+    let s4 = patch_sampler_slices_on_control(SamplerSliceEdit::Remove { index: 1 }, &s3).unwrap();
+    assert_eq!(
+        sampler_slices_on_control(&s4).unwrap(),
+        Some((36, vec![0, 40]))
+    );
+    let s5 = patch_sampler_parameter_on_control(SliceBaseNote, &s4, 48.0).unwrap();
+    assert_eq!(
+        sampler_slices_on_control(&s5).unwrap(),
+        Some((48, vec![0, 40]))
+    );
+    let s6 = patch_sampler_slices_on_control(
+        SamplerSliceEdit::Replace {
+            starts: vec![0, 10, 50, 80],
+            base_note: None,
+        },
+        &s5,
+    )
+    .unwrap();
+    assert_eq!(
+        sampler_slices_on_control(&s6).unwrap(),
+        Some((48, vec![0, 10, 50, 80]))
+    );
+    assert_eq!(s6.output_gain_millidb(), -1500);
+    assert!(crate::device_view::is_sampler_configuration_history_on_control(&state, &s6).unwrap());
+
+    // Switch back to Classic cleanly resets loop_region to current region.
+    let back = patch_sampler_parameter_on_control(Mode, &s6, 0.0).unwrap();
+    assert_eq!(
+        SamplerState::from_native(&back).unwrap().mode,
+        AuthoredMode::Classic {
+            loop_enabled: false,
+            loop_region: Region { start: 0, end: 100 },
+        }
+    );
+}

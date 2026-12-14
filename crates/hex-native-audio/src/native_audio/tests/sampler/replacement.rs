@@ -532,26 +532,31 @@ fn sampler_replacement_stale_cancel_corrupt_postseal_and_tight_frames_preserve_o
 }
 
 #[test]
-fn sampler_replacement_unsupported_mode_refuses_before_media_decode_or_audio_fence() {
+fn sampler_replacement_supports_one_shot_and_slice_modes_and_preserves_mode_metadata() {
     let _serial = NATIVE_FIXTURE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     for mode in [1, 2] {
         let (files, mut h, track, _, before) = configured_current(mode);
-        let original = rendered(&mut h);
-        h.service
-            .as_ref()
+        let path = incoming(&files);
+        let after = accept(&mut h, intent(&before, track, path));
+        let state = after
+            .project
+            .track(track)
             .unwrap()
-            .submit(Request::SamplerEdit(SamplerEdit::Replacement(Box::new(
-                intent(&before, track, files.0.join("never-created.wav")),
-            ))))
-            .unwrap();
-        let refused = h.next();
-        assert!(refused.error.as_ref().unwrap().contains("classic mode"));
-        assert_eq!(refused.sampler_edit_complete, Some(73));
-        gain::unchanged(&before, &refused);
-        assert!(h.observation.lock().unwrap().gain_prepared.is_none());
-        assert_eq!(rendered(&mut h), original);
+            .instrument()
+            .unwrap()
+            .state();
+        let expected_mode = f64::from(mode);
+        assert_eq!(
+            hex_engine::sampler_parameter_value_on_control(SamplerParameter::Mode, state).unwrap(),
+            expected_mode
+        );
+        assert_eq!(
+            hex_engine::sampler_parameter_value_on_control(SamplerParameter::EndFrame, state)
+                .unwrap(),
+            6.0
+        );
     }
 }
 
