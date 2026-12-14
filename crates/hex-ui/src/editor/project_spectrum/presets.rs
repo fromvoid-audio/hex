@@ -148,4 +148,5 @@ pub(super) struct DisplayOptions {
     pub(super) range: RangePreset,
     pub(super) peak_mode: PeakMode,
     pub(super) frozen: bool,
+    pub(super) compare_reference: bool,
 }

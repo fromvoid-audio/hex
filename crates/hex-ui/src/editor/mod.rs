@@ -194,6 +194,7 @@ mod missing_media;
 mod native_automation_recording;
 mod playback_settings;
 mod project_search;
+mod reference_player;
 mod track_defaults;
 mod user_errors;
 #[cfg(feature = "ui-test-support")]
@@ -474,6 +475,7 @@ actions!(
         ToggleSolo,
         ToggleRollingRecorderIsolation,
         KeepRollingAudioCapture,
+        ToggleReferenceAudition,
         IsolateSolo,
         ClearSolo,
         CancelDragOrStop,

@@ -458,6 +458,8 @@ pub(in crate::editor) struct ProjectSpectrumControlsCanvas {
     expanded: bool,
     show_analyzer_pills: bool,
     options: DisplayOptions,
+    has_reference: bool,
+    monitor_reference: bool,
     style: ControlStyle,
 }
 
@@ -468,6 +470,8 @@ impl ProjectSpectrumControlsCanvas {
             expanded: true,
             show_analyzer_pills: false,
             options: DisplayOptions::default(),
+            has_reference: false,
+            monitor_reference: false,
             style,
         }
     }
@@ -477,11 +481,15 @@ impl ProjectSpectrumControlsCanvas {
         expanded: bool,
         show_analyzer_pills: bool,
         options: DisplayOptions,
+        has_reference: bool,
+        monitor_reference: bool,
         style: ControlStyle,
     ) -> bool {
         if self.expanded == expanded
             && self.show_analyzer_pills == show_analyzer_pills
             && self.options == options
+            && self.has_reference == has_reference
+            && self.monitor_reference == monitor_reference
             && self.style == style
         {
             return false;
@@ -489,6 +497,8 @@ impl ProjectSpectrumControlsCanvas {
         self.expanded = expanded;
         self.show_analyzer_pills = show_analyzer_pills;
         self.options = options;
+        self.has_reference = has_reference;
+        self.monitor_reference = monitor_reference;
         self.style = style;
         true
     }
@@ -611,11 +621,32 @@ impl Render for ProjectSpectrumControlsCanvas {
                 self.editor.clone(),
                 |view, cx| view.toggle_project_spectrum_freeze(cx),
             );
-            let controls = div()
+            let mut controls = div()
                 .flex()
                 .items_center()
                 .gap(px(2.0))
                 .children([slope_btn, smooth_btn, range_btn, peak_btn, freeze_btn]);
+            if self.has_reference {
+                let compare_btn = Self::pill_button(
+                    "project-spectrum-compare",
+                    "cmp",
+                    "overlay reference track spectrum alongside master",
+                    options.compare_reference,
+                    style,
+                    self.editor.clone(),
+                    |view, cx| view.toggle_reference_spectrum_compare(cx),
+                );
+                let ab_btn = Self::pill_button(
+                    "project-spectrum-ab",
+                    if self.monitor_reference { "ref" } else { "mix" },
+                    "toggle reference / mix monitoring (shift+r)",
+                    self.monitor_reference,
+                    style,
+                    self.editor.clone(),
+                    |view, cx| view.toggle_reference_audition(cx),
+                );
+                controls = controls.children([compare_btn, ab_btn]);
+            }
             header = header
                 .bg(backdrop.opacity(0.78))
                 .rounded_bl(px(3.0))
@@ -624,6 +655,7 @@ impl Render for ProjectSpectrumControlsCanvas {
 
         let editor_toggle = self.editor.clone();
         let editor_recorder = self.editor.clone();
+        let editor_reference = self.editor.clone();
         header = header
             .child(
                 div()
@@ -654,25 +686,44 @@ impl Render for ProjectSpectrumControlsCanvas {
                         });
                     }),
             )
-            .children([super::super::waveform::button(
-                &*cx,
-                "recorder",
-                "switch spectrum and recorder",
-                ("sample-recorder-mode", 0),
-            )
-            .w_auto()
-            .px_1()
-            .whitespace_nowrap()
-            .debug_selector(|| "sample-recorder-mode".into())
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                let _ = editor_recorder.update(cx, |view, cx| {
-                    view.device_panel.sample_recorder.visible =
-                        !view.device_panel.sample_recorder.visible;
-                    view.tick_project_spectrum(cx);
-                    cx.notify();
-                });
-            })])
+            .children([
+                super::super::waveform::button(
+                    &*cx,
+                    "recorder",
+                    "switch spectrum and recorder",
+                    ("sample-recorder-mode", 0),
+                )
+                .w_auto()
+                .px_1()
+                .whitespace_nowrap()
+                .debug_selector(|| "sample-recorder-mode".into())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = editor_recorder.update(cx, |view, cx| {
+                        view.device_panel.reference_player.visible = false;
+                        view.device_panel.sample_recorder.visible =
+                            !view.device_panel.sample_recorder.visible;
+                        view.tick_project_spectrum(cx);
+                        cx.notify();
+                    });
+                }),
+                super::super::waveform::button(
+                    &*cx,
+                    "reference",
+                    "open reference track player",
+                    ("reference-player-mode", 0),
+                )
+                .w_auto()
+                .px_1()
+                .whitespace_nowrap()
+                .debug_selector(|| "reference-player-mode".into())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = editor_reference.update(cx, |view, cx| {
+                        view.open_reference_player(cx);
+                    });
+                }),
+            ])
             .absolute()
             .top_0()
             .right_0()

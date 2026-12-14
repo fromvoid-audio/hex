@@ -263,6 +263,7 @@ impl EditorView {
             ("sample-recorder-mode", 0),
         )
         .on_click(cx.listener(|view, _, _, cx| {
+            view.device_panel.reference_player.visible = false;
             view.device_panel.sample_recorder.visible = !view.device_panel.sample_recorder.visible;
             view.tick_project_spectrum(cx);
             cx.notify();

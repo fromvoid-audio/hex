@@ -405,7 +405,8 @@ impl EditorView {
             .children([self.track_marks_toggle(cx)])
             .children([self.track_tag_filter_control(cx)])
             .children([self.zoom_fit_button(super::zoom_fit::Target::Arrange, false, cx)])
-            .children([self.zoom_fit_button(super::zoom_fit::Target::Arrange, true, cx)]);
+            .children([self.zoom_fit_button(super::zoom_fit::Target::Arrange, true, cx)])
+            .children(self.transport_reference_ab_button(cx));
 
         let mut audio_status = div()
             .id("transport-audio-status")

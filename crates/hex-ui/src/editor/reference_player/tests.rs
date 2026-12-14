@@ -1,0 +1,315 @@
+use super::*;
+use crate::editor::clip_drag_ui_test::editor_window;
+use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use hex_audio::spectrum::{SPECTRUM_BANDS, SpectrumFrame};
+use hex_audio::spectrum_worker::{MAX_PROJECT_LAYERS, ProjectSelection, PublishedProjectSpectrum};
+use hex_project::Project;
+use std::time::Instant;
+
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new(prefix: &str) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "{prefix}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn wav_mono(rate: u32, frames: usize) -> Vec<u8> {
+    let data_bytes = u32::try_from(frames * 2).unwrap();
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16_u32.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2_u16.to_le_bytes());
+    wav.extend_from_slice(&16_u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    for i in 0..frames {
+        let sample = ((i as f32 * 0.08).sin() * 16_000.0) as i16;
+        wav.extend_from_slice(&sample.to_le_bytes());
+    }
+    wav
+}
+
+fn pump(editor: &gpui::Entity<EditorView>, visual: &mut VisualTestContext) {
+    for _ in 0..40 {
+        visual.run_until_parked();
+        let done = visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                let _ = view.poll_tick(window, cx);
+                !view.edit_pending()
+            })
+        });
+        if done {
+            visual.run_until_parked();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[gpui::test]
+fn top_pane_switches_between_spectrum_recorder_and_reference_modes(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let project = Project::new(48_000).unwrap();
+    let (window, editor) = editor_window(cx, project, Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.run_until_parked();
+
+    // Default mode is spectrum; both recorder and reference mode buttons exist.
+    assert!(visual.debug_bounds("project-spectrum").is_some());
+    assert!(visual.debug_bounds("sample-recorder-mode").is_some());
+    let ref_btn = visual
+        .debug_bounds("reference-player-mode")
+        .expect("reference mode button in spectrum header");
+
+    // Click reference mode -> renders reference player panel.
+    visual.simulate_mouse_down(ref_btn.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(ref_btn.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("reference-player").is_some());
+    assert!(visual.debug_bounds("reference-player-empty").is_some());
+
+    // Switch to recorder via sample-recorder-mode button.
+    let rec_btn = visual
+        .debug_bounds("sample-recorder-mode")
+        .expect("recorder button in reference header");
+    visual.simulate_mouse_down(rec_btn.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(rec_btn.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("sample-recorder").is_some());
+
+    // Switch back to reference, then back to spectrum.
+    let ref_btn = visual
+        .debug_bounds("reference-player-mode")
+        .expect("reference button in recorder header");
+    visual.simulate_mouse_down(ref_btn.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(ref_btn.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("reference-player").is_some());
+
+    let spec_btn = visual
+        .debug_bounds("reference-to-spectrum")
+        .expect("spectrum button in reference header");
+    visual.simulate_mouse_down(spec_btn.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(spec_btn.center(), MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("project-spectrum").is_some());
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.device_panel.reference_player.visible);
+        assert!(!view.device_panel.sample_recorder.visible);
+    });
+}
+
+#[gpui::test]
+fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let dir = TestDir::new("hex-ref-player-ui");
+    let wav_path = dir.path().join("Reference_Mix.wav");
+    std::fs::write(&wav_path, wav_mono(48_000, 48_000)).unwrap();
+
+    let project = Project::new(48_000).unwrap();
+    let (window, editor) = editor_window(cx, project, Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.run_until_parked();
+
+    // Open reference player and import the WAV file.
+    editor.update(&mut visual, |view, cx| {
+        view.open_reference_player(cx);
+        view.import_reference_track_path(wav_path.clone(), cx);
+    });
+    pump(&editor, &mut visual);
+
+    // Wait for background peak/PCM decode to populate total_frames.
+    for _ in 0..40 {
+        visual.run_until_parked();
+        let ready = editor.update(&mut visual, |view, cx| {
+            let _ = view.tick_reference_player(cx);
+            view.device_panel.reference_player.total_frames == 48_000
+        });
+        if ready {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("reference-waveform").is_some());
+    assert!(visual.debug_bounds("transport-reference-ab").is_some());
+    for slot_id in [
+        "reference-slot-0",
+        "reference-slot-1",
+        "reference-slot-2",
+        "reference-slot-3",
+    ] {
+        assert!(visual.debug_bounds(slot_id).is_some(), "missing {slot_id}");
+    }
+
+    // Store loop region into slot 1 (index 0) and distinct cue into slot 2 (index 1).
+    editor.update(&mut visual, |view, cx| {
+        view.apply_reference_loop(true, 4_800, 14_400, cx);
+        view.reference_store_slot(0, cx);
+    });
+    pump(&editor, &mut visual);
+
+    editor.update(&mut visual, |view, cx| {
+        view.apply_reference_loop(false, 24_000, 32_000, cx);
+        view.reference_store_slot(1, cx);
+    });
+    pump(&editor, &mut visual);
+
+    editor.read_with(&visual, |view, _| {
+        let track = view.reference_track().expect("reference track loaded");
+        assert_eq!(track.name, "Reference_Mix");
+        let s0 = track.slots[0].as_ref().expect("slot 1 stored");
+        assert_eq!(s0.start_frame, 4_800);
+        assert_eq!(s0.end_frame, Some(14_400));
+        assert!(s0.loop_enabled);
+        let s1 = track.slots[1].as_ref().expect("slot 2 stored");
+        assert_eq!(s1.start_frame, 24_000);
+        assert_eq!(s1.end_frame, Some(32_000));
+        assert!(!s1.loop_enabled);
+        assert_eq!(track.active_slot, Some(1));
+    });
+
+    // Recall slot 1 -> restores loop enabled & [4_800, 14_400).
+    editor.update(&mut visual, |view, cx| {
+        view.reference_recall_slot(0, cx);
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let rp = &view.device_panel.reference_player;
+        assert!(rp.loop_enabled);
+        assert_eq!(rp.loop_start, 4_800);
+        assert_eq!(rp.loop_end, 14_400);
+        assert_eq!(view.reference_track().unwrap().active_slot, Some(0));
+    });
+
+    // Toggle slot 1 loop option and adjust trim gain.
+    editor.update(&mut visual, |view, cx| {
+        view.reference_toggle_slot_loop(0, cx);
+        view.reference_adjust_gain_millidb(-3_000, cx);
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let track = view.reference_track().unwrap();
+        assert!(!track.slots[0].as_ref().unwrap().loop_enabled);
+        assert_eq!(track.gain_millidb, -3_000);
+    });
+
+    // Clear slot 2 cleanly.
+    editor.update(&mut visual, |view, cx| {
+        view.reference_clear_slot(1, cx);
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.reference_track().unwrap().slots[1].is_none());
+    });
+
+    // Test quick A/B toggle via shift-r hotkey!
+    visual.update(|window, cx| {
+        editor.read_with(cx, |view, _| view.focus.focus(window));
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("shift-r");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.device_panel.reference_player.monitor_reference,
+            "shift-r must toggle A/B monitoring to reference"
+        );
+    });
+    visual.simulate_keystrokes("shift-r");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            !view.device_panel.reference_player.monitor_reference,
+            "second shift-r must toggle A/B monitoring back to mix"
+        );
+    });
+
+    // Switch back to spectrum view and verify dual-color comparison overlay (`cmp`).
+    editor.update(&mut visual, |view, cx| {
+        view.open_project_spectrum_mode(cx);
+        view.toggle_reference_spectrum_compare(cx);
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("project-spectrum-compare").is_some());
+    assert!(visual.debug_bounds("project-spectrum-ab").is_some());
+
+    let now = Instant::now();
+    editor.update(&mut visual, |view, cx| {
+        let ids = view.project_spectrum_ids();
+        let mut selection =
+            ProjectSelection::new(&ids, view.project_generation, 1, 48_000).unwrap();
+        selection.token = 2;
+        let master = SpectrumFrame {
+            sample_rate_hz: 48_000,
+            bins_dbfs: [-18.0; SPECTRUM_BANDS],
+            peak_dbfs: [-16.0; SPECTRUM_BANDS],
+        };
+        let reference = SpectrumFrame {
+            sample_rate_hz: 48_000,
+            bins_dbfs: [-10.0; SPECTRUM_BANDS],
+            peak_dbfs: [-8.0; SPECTRUM_BANDS],
+        };
+        let published = PublishedProjectSpectrum {
+            selection,
+            applied_revision: 1,
+            captured_at: now,
+            processed_at: now,
+            frames: (0..MAX_PROJECT_LAYERS).map(|_| master.clone()).collect(),
+            main_insight: Arc::default(),
+            reference_frame: Some(Arc::new(reference)),
+        };
+        view.push_project_spectrum_for_test(published, now, cx);
+        let active_theme = theme::ActiveTheme::get(cx);
+        let (layers, legend) = view.project_spectrum_layers_and_legend(now, active_theme);
+        assert_eq!(
+            layers.len(),
+            2,
+            "compare mode must overlay reference + master"
+        );
+        assert_ne!(
+            layers[0].color, layers[1].color,
+            "reference and master spectra must render in distinct colors"
+        );
+        let labels: Vec<&str> = legend.iter().map(|item| item.label.as_ref()).collect();
+        assert_eq!(labels, vec!["master", "reference"]);
+    });
+
+    // Clear reference track removes it from canonical project and hides transport pill.
+    editor.update(&mut visual, |view, cx| {
+        view.reference_clear_track(cx);
+    });
+    pump(&editor, &mut visual);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.reference_track().is_none());
+        assert!(!view.device_panel.reference_player.compare_spectrum);
+        assert!(!view.device_panel.reference_player.monitor_reference);
+    });
+    assert!(visual.debug_bounds("transport-reference-ab").is_none());
+}

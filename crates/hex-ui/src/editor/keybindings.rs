@@ -48,6 +48,11 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift-i", ToggleRollingRecorderIsolation, Some("hex_editor")),
         KeyBinding::new("cmd-shift-k", KeepRollingAudioCapture, Some("hex_editor")),
         KeyBinding::new(
+            "shift-r",
+            ToggleReferenceAudition,
+            Some(EDITOR_PRINTABLE_KEY_CONTEXT),
+        ),
+        KeyBinding::new(
             "up",
             PreviousTrack,
             Some("hex_editor && !hex_mark_menu && !hex_text_input"),

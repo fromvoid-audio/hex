@@ -80,6 +80,17 @@ impl ProjectSpectrumState {
         std::mem::take(&mut self.tick_activity)
     }
 
+    pub(in crate::editor) fn invalidate_plot_cache(&mut self) {
+        self.plot_cache = None;
+    }
+
+    pub(in crate::editor) fn set_compare_reference(&mut self, compare: bool) {
+        if self.options.compare_reference != compare {
+            self.options.compare_reference = compare;
+            self.plot_cache = None;
+        }
+    }
+
     fn clear_max_peak(&mut self) {
         if self.max_peak_dbfs.take().is_some() {
             self.max_peak_epoch = self.max_peak_epoch.wrapping_add(1);

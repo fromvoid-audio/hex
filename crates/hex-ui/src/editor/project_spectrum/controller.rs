@@ -2,7 +2,7 @@
 use super::*;
 
 impl EditorView {
-    pub(super) fn project_spectrum_ids(&self) -> Vec<u64> {
+    pub(in crate::editor) fn project_spectrum_ids(&self) -> Vec<u64> {
         let mut ids: Vec<_> = self
             .selected_track_ids()
             .iter()
@@ -41,7 +41,8 @@ impl EditorView {
         let expanded = self.device_panel.project_spectrum.visible
             && self.device_panel.project_spectrum.expanded
             && !self.persistence.opening_project
-            && !self.device_panel.sample_recorder.visible;
+            && !self.device_panel.sample_recorder.visible
+            && !self.device_panel.reference_player.visible;
         if !expanded {
             if let Some(audio) = self.audio.as_mut()
                 && audio.control.project_spectrum_desired().is_some()
@@ -126,6 +127,11 @@ impl EditorView {
             (Some(a), Some(b)) => {
                 Arc::ptr_eq(&a.frames, &b.frames)
                     && Arc::ptr_eq(&a.main_insight, &b.main_insight)
+                    && match (&a.reference_frame, &b.reference_frame) {
+                        (Some(ra), Some(rb)) => Arc::ptr_eq(ra, rb),
+                        (None, None) => true,
+                        _ => false,
+                    }
                     && a.processed_at == b.processed_at
                     && a.captured_at == b.captured_at
                     && a.selection == b.selection
@@ -491,12 +497,15 @@ impl EditorView {
             show_axes: true,
             peak_ribbon: self.device_panel.project_spectrum.options.peak_mode != PeakMode::Off,
             crosshair: None,
-            badge: self
-                .device_panel
-                .project_spectrum
-                .options
-                .frozen
-                .then(|| SharedString::from("frozen")),
+            badge: if self.device_panel.project_spectrum.options.frozen {
+                Some(SharedString::from("frozen"))
+            } else if self.device_panel.project_spectrum.options.compare_reference {
+                Some(SharedString::from("compare"))
+            } else if self.device_panel.reference_player.monitor_reference {
+                Some(SharedString::from("reference"))
+            } else {
+                None
+            },
             legend,
         }
     }
@@ -540,7 +549,7 @@ impl EditorView {
         self.project_spectrum_layers_and_legend(now, theme).0
     }
 
-    pub(super) fn project_spectrum_layers_and_legend(
+    pub(in crate::editor) fn project_spectrum_layers_and_legend(
         &mut self,
         now: std::time::Instant,
         theme: impl theme::ThemeSource,
@@ -612,15 +621,27 @@ impl EditorView {
             return (SpectrumPlotLayers::default(), Vec::new());
         };
         let master_color = theme::device_analyzer_style(active_theme).output;
+        let reference_color =
+            theme::element_colors(active_theme, hex_project::ElementColor::Amber).accent;
+        let show_reference_layer = options.compare_reference && result.reference_frame.is_some();
         let mut colors: Vec<u32> = track_meta.iter().map(|(c, _)| *c).collect();
+        if show_reference_layer {
+            colors.push(reference_color);
+        }
         colors.push(master_color);
 
         let mut legend = Vec::new();
-        if !track_meta.is_empty() {
+        if !track_meta.is_empty() || show_reference_layer {
             legend.push(SpectrumPlotLegendItem {
                 label: "master".into(),
                 color: master_color,
             });
+            if show_reference_layer {
+                legend.push(SpectrumPlotLegendItem {
+                    label: "reference".into(),
+                    color: reference_color,
+                });
+            }
             for (color, name) in track_meta.iter().take(MAX_LEGEND_TRACKS) {
                 legend.push(SpectrumPlotLegendItem {
                     label: truncate_label(name, 12).into(),
@@ -654,7 +675,8 @@ impl EditorView {
         }
 
         let rate = result.selection.sample_rate_hz;
-        let mut layers = Vec::with_capacity(result.selection.layer_count());
+        let mut layers =
+            Vec::with_capacity(result.selection.layer_count() + usize::from(show_reference_layer));
         for (index, &(color, _)) in track_meta.iter().enumerate() {
             let frame = &result.frames()[index + 1];
             let bands =
@@ -663,6 +685,24 @@ impl EditorView {
                 points: map_bands_to_curve(&bands, rate, options.range),
                 peak: None,
                 color,
+            });
+        }
+        if show_reference_layer && let Some(ref_frame) = result.reference_frame.as_deref() {
+            let ref_live =
+                process_display_bands(&ref_frame.bins_dbfs, rate, options.slope, options.smoothing);
+            let ref_peak = (options.peak_mode != PeakMode::Off).then(|| {
+                let bands = process_display_bands(
+                    &ref_frame.peak_dbfs,
+                    rate,
+                    options.slope,
+                    options.smoothing,
+                );
+                map_bands_to_curve(&bands, rate, options.range)
+            });
+            layers.push(SpectrumPlotLayer {
+                points: map_bands_to_curve(&ref_live, rate, options.range),
+                peak: ref_peak,
+                color: reference_color,
             });
         }
         // Real master stays contrasting and above every independent track
