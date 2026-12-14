@@ -29,6 +29,8 @@ pub(super) struct State {
     shifted: Vec<u32>,
     next_token: u64,
     gesture: Option<Gesture>,
+    // The last consumed position also identifies the inertial tail after Ended.
+    anchor: Option<Point<Pixels>>,
     quiet: Option<Task<()>>,
     phased: bool,
 }
@@ -36,7 +38,6 @@ pub(super) struct State {
 #[derive(Clone, Copy)]
 struct Gesture {
     token: u64,
-    anchor: Point<Pixels>,
     node_id: u32,
     shift: bool,
     remainder: f32,
@@ -96,6 +97,7 @@ impl ResponseGraph {
     }
 
     pub(super) fn release_scroll(&mut self) -> bool {
+        self.scroll.anchor = None;
         self.scroll.gesture.take().is_some()
             | self.scroll.quiet.take().is_some()
             | std::mem::take(&mut self.scroll.phased)
@@ -162,6 +164,13 @@ impl ResponseGraph {
             }
             return;
         }
+        let anchored = self.scroll.anchor == Some(event.position);
+        if event.is_momentum && anchored {
+            // Shift may already be up when macOS delivers horizontal inertia.
+            cx.stop_propagation();
+            return;
+        }
+        self.scroll.anchor = None;
         if !self.editable
             || self.drag.is_some()
             || self.press.is_some()
@@ -178,9 +187,7 @@ impl ResponseGraph {
                 // A live edit can move the node away from a stationary pointer.
                 // Keep the original hit for this burst, including a Shift change.
                 let Some(gesture) = self.scroll.gesture.filter(|gesture| {
-                    gesture.begun
-                        && gesture.anchor == event.position
-                        && !matches!(event.touch_phase, TouchPhase::Started)
+                    gesture.begun && anchored && !matches!(event.touch_phase, TouchPhase::Started)
                 }) else {
                     return;
                 };
@@ -250,7 +257,6 @@ impl ResponseGraph {
             self.scroll.next_token = token;
             Gesture {
                 token,
-                anchor: event.position,
                 node_id,
                 shift,
                 remainder: 0.0,
@@ -286,6 +292,7 @@ impl ResponseGraph {
             cx.notify();
         }
         let token = gesture.token;
+        self.scroll.anchor = Some(event.position);
         self.scroll.gesture = Some(gesture);
         cx.stop_propagation();
         // Physical streams end explicitly, even after a held-finger pause.

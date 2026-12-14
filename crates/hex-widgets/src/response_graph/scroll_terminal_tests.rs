@@ -512,6 +512,17 @@ fn wheel_follows_a_moving_node_through_a_shift_change(cx: &mut TestAppContext) {
         .collect();
     assert_eq!(edits, [(1, false, 13), (1, true, 1)]);
 
+    // Shift can be released before the horizontal inertial tail arrives.
+    v.simulate_event(ScrollWheelEvent {
+        position: inside,
+        delta: gpui::ScrollDelta::Pixels(point(px(36.), px(0.))),
+        is_momentum: true,
+        ..Default::default()
+    });
+    v.run_until_parked();
+    assert!(f.parent.borrow().is_empty(), "inertia panned the chain");
+    assert_eq!(commits(&f), 2);
+
     // A new burst at the old coordinate must see blank space again.
     send(&mut v, inside, TouchPhase::Started, 1.0, false);
     assert!(matches!(
