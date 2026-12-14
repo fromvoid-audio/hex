@@ -199,6 +199,9 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::PreparePluginEditorClose { .. }
         | Request::ArmNativeParameterRecording { .. }
         | Request::SetAutomationRecordTracks { .. }
+        | Request::FlushAutomationPass { .. }
+        | Request::FlushOwnerAutomation { .. }
+        | Request::CommitAutomationPass { .. }
         | Request::ArmGainRecording { .. }
         | Request::Export(_)
         | Request::CollectBouncedSamples { .. }

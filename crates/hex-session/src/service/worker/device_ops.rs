@@ -142,7 +142,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         | Request::PreparePluginEditorClose { .. }
         | Request::RecoverDeviceAutomationTake { .. }
         | Request::ArmNativeParameterRecording { .. }
-        | Request::SetAutomationRecordTracks { .. } => automation_ops::handle(ctx, request),
+        | Request::SetAutomationRecordTracks { .. }
+        | Request::FlushAutomationPass { .. }
+        | Request::FlushOwnerAutomation { .. }
+        | Request::CommitAutomationPass { .. } => automation_ops::handle(ctx, request),
 
         Request::ReloadPlugin { .. }
         | Request::TogglePluginEditor { .. }

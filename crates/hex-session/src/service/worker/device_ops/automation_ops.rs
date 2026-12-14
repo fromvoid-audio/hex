@@ -559,6 +559,59 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 }
             }
         }
+        Request::FlushAutomationPass {
+            project_generation: expected_generation,
+            revision: expected_revision,
+        }
+        | Request::FlushOwnerAutomation {
+            project_generation: expected_generation,
+            revision: expected_revision,
+            ..
+        } => {
+            if expected_generation != ctx.worker.doc.project_generation
+                || expected_revision != ctx.worker.doc.revision
+            {
+                return ControlFlow::Continue(());
+            }
+        }
+        Request::CommitAutomationPass {
+            project_generation: expected_generation,
+            revision: expected_revision,
+            pass,
+        } => {
+            if expected_generation != ctx.worker.doc.project_generation
+                || expected_revision != ctx.worker.doc.revision
+            {
+                return ControlFlow::Continue(());
+            }
+            if pass.is_empty() {
+                return ControlFlow::Continue(());
+            }
+            let previous = ctx
+                .worker
+                .media
+                .compiled
+                .as_ref()
+                .map(|(_, rev)| rev.as_ref());
+            match ctx
+                .worker
+                .doc
+                .session
+                .commit_automation_pass(pass, previous)
+            {
+                Ok(committed) => {
+                    if committed.commands_applied > 0 || committed.mode_downgraded {
+                        ctx.worker.doc.unsaved = true;
+                        ctx.outcome.canonical.replacement_revision = committed.prepared;
+                    }
+                }
+                Err(reason) => {
+                    ctx.outcome.error = Some(hex_storage::text::lowercase_outside_verbatim(
+                        &reason.to_string(),
+                    ));
+                }
+            }
+        }
 
         _ => {
             ctx.outcome.error = Some("unexpected worker dispatch route".into());

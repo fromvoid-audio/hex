@@ -35,7 +35,7 @@ impl Inputs<'_> {
         let Some((source, explicit_tuning)) = tuning_source else {
             return Ok(None);
         };
-        if explicit_tuning {
+        if explicit_tuning || automation_writing_owners_changed(source, project) {
             return Ok(None);
         }
         let has_vst3 = project_has_vst3_devices(source) || project_has_vst3_devices(project);
@@ -366,7 +366,9 @@ impl Inputs<'_> {
         let offline = options.offline;
         let is_offline = options.is_offline_bounce || offline.is_some();
         let work = resources.compiler_scan_work_on_control(project)?;
-        let external_inputs = if !is_offline && !self.automation_record_tracks.is_empty() {
+        let external_inputs = if !is_offline
+            && (!self.automation_record_tracks.is_empty() || project.has_writing_automation_modes())
+        {
             hex_engine::armed_track_native_parameter_targets(
                 project,
                 self.automation_record_tracks,
@@ -451,4 +453,31 @@ impl Inputs<'_> {
             )),
         }
     }
+}
+
+fn automation_writing_owners_changed(source: &Project, project: &Project) -> bool {
+    if source.main_automation_mode().is_writing() != project.main_automation_mode().is_writing() {
+        return true;
+    }
+    if source.return_tracks().len() != project.return_tracks().len()
+        || source
+            .return_tracks()
+            .iter()
+            .zip(project.return_tracks().iter())
+            .any(|(a, b)| {
+                a.id() != b.id()
+                    || a.automation_mode().is_writing() != b.automation_mode().is_writing()
+            })
+    {
+        return true;
+    }
+    source.tracks().len() != project.tracks().len()
+        || source
+            .tracks()
+            .iter()
+            .zip(project.tracks().iter())
+            .any(|(a, b)| {
+                a.id() != b.id()
+                    || a.automation_mode().is_writing() != b.automation_mode().is_writing()
+            })
 }

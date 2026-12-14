@@ -47,7 +47,7 @@ pub use midi_input::{
     load_midi_input_preferences, midi_input_preferences_path, save_midi_input_preferences,
 };
 pub use playback::{
-    PlaybackPreferences, load_playback_preferences, playback_preferences_path,
+    PlaybackPreferences, WriteEndBehavior, load_playback_preferences, playback_preferences_path,
     save_playback_preferences,
 };
 pub use project_directory::{

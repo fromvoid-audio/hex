@@ -11,6 +11,7 @@
 //! Does not own GPUI, CPAL, page endpoints or callback DSP. Typed requests carry captured
 //! identity; successful canonical preparation is distinct from actual native publication and
 //! acknowledgment.
+pub mod automation_pass;
 pub mod capture_automation;
 mod capture_history;
 pub mod capture_midi;
