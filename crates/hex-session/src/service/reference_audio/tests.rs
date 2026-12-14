@@ -234,3 +234,68 @@ fn load_reference_audio_resamples_computes_peaks_and_honors_cancel() {
     assert!((first_mid - 0.5).abs() < 0.05, "first_mid={first_mid}");
     assert!((second_mid - 0.25).abs() < 0.05, "second_mid={second_mid}");
 }
+
+#[test]
+fn reference_audio_lufs_measurement_ranges_and_gain_match_math() {
+    let dir = TestDir::new();
+    let rate = 48_000_u32;
+
+    // Calibrated 1 kHz sine at amplitude 0.1 (~-20 dBFS -> ~-20.04 LUFS).
+    let sine_path = dir.0.join("calibrated_1k.wav");
+    let pcm: Vec<i16> = (0..rate as usize)
+        .map(|i| {
+            let s = (std::f64::consts::TAU * 1_000.0 * i as f64 / f64::from(rate)).sin() * 0.1;
+            (s * f64::from(i16::MAX)).round() as i16
+        })
+        .collect();
+    std::fs::write(&sine_path, wav_mono_at_rate(rate, &pcm)).unwrap();
+
+    let loaded = load_reference_audio(&sine_path, rate, &AtomicBool::new(false)).unwrap();
+    let lufs = loaded.integrated_lufs.expect("calibrated sine LUFS");
+    assert!(
+        (f64::from(lufs) - (-20.04)).abs() < 0.2,
+        "expected ~-20.04 LUFS, got {lufs}"
+    );
+
+    // Silent WAV yields None.
+    let silent_path = dir.0.join("silence.wav");
+    std::fs::write(&silent_path, wav_mono_at_rate(rate, &vec![0_i16; 24_000])).unwrap();
+    let silent = load_reference_audio(&silent_path, rate, &AtomicBool::new(false)).unwrap();
+    assert_eq!(silent.integrated_lufs, None);
+
+    // Sub-range measurement distinguishes loud chorus half from quiet intro half.
+    let mut frames = Vec::with_capacity(rate as usize * 2);
+    for i in 0..rate as usize {
+        let s = (std::f64::consts::TAU * 1_000.0 * i as f64 / f64::from(rate)).sin() as f32 * 0.05;
+        frames.push([s, s]);
+    }
+    for i in 0..rate as usize {
+        let s = (std::f64::consts::TAU * 1_000.0 * i as f64 / f64::from(rate)).sin() as f32 * 0.5;
+        frames.push([s, s]);
+    }
+    let audio = Audio::new(rate, frames).unwrap();
+    let quiet_lufs = measure_reference_range_lufs(&audio, 0, u64::from(rate)).unwrap();
+    let loud_lufs = measure_reference_range_lufs(&audio, u64::from(rate), 0).unwrap();
+    assert!(
+        ((loud_lufs - quiet_lufs) - 20.0).abs() < 0.3,
+        "expected ~20 dB difference between 0.05 and 0.5 amplitude (quiet={quiet_lufs}, loud={loud_lufs})"
+    );
+    assert_eq!(measure_reference_range_lufs(&audio, 1000, 1000), None);
+    assert_eq!(measure_reference_range_lufs(&audio, 2000, 1000), None);
+
+    // Gain-match calculation: exact match, clamping at -24/+12 dB, and invalid guards.
+    assert_eq!(compute_lufs_match_gain_millidb(-14.0, -8.5), Some(-5_500));
+    assert_eq!(compute_lufs_match_gain_millidb(-10.0, -16.25), Some(6_250));
+    assert_eq!(
+        compute_lufs_match_gain_millidb(-36.0, -6.0),
+        Some(REFERENCE_GAIN_MIN_MILLIDB)
+    );
+    assert_eq!(
+        compute_lufs_match_gain_millidb(-4.0, -24.0),
+        Some(REFERENCE_GAIN_MAX_MILLIDB)
+    );
+    assert_eq!(compute_lufs_match_gain_millidb(f32::NAN, -14.0), None);
+    assert_eq!(compute_lufs_match_gain_millidb(-14.0, f32::INFINITY), None);
+    assert_eq!(compute_lufs_match_gain_millidb(-75.0, -14.0), None);
+    assert_eq!(compute_lufs_match_gain_millidb(-14.0, -75.0), None);
+}
