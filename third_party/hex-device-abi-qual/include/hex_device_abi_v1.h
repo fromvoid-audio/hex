@@ -92,6 +92,11 @@ extern "C" {
 #define HEX_NOTE_SLOT_COUNT 16u
 /* Per-note pitch and timbre only. HEX_CAP_NOTE_EXPRESSION also accepts pressure. */
 #define HEX_CAP_NOTE_PITCH_TIMBRE (1ull << 25)
+/* Control-only, before state, parameter and PCM preparation. Export
+   int32_t hex_device_abi_v1_tuning(void *instance, const double *hz);
+   Borrow 128 positive finite frequencies in MIDI key order for this call.
+   Note-on detune is zero when the host supplies this table. */
+#define HEX_CAP_INSTRUMENT_TUNING (1ull << 26)
 #define HEX_AUDITION_CAN_SELECT 0u
 #define HEX_AUDITION_REQUESTED 1u
 #define HEX_AUDITION_SELECT 2u

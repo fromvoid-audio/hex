@@ -26,6 +26,16 @@ impl hex_lattice::NativeParameterAutomation for Step {
 fn signed_synths_match_native_voices() {
     let modules = std::env::var("HEX_SYNTH_MODULES").unwrap();
     assert_eq!(modules.lines().count(), 7);
+    let mut hz = *TuningTable::neutral().frequencies();
+    for (pitch, frequency) in hz.iter_mut().enumerate() {
+        *frequency *= 1.0 + ((pitch % 11) as f64 + 1.) * 0.001;
+    }
+    compare_synths(&modules, TuningTable::neutral());
+    compare_synths(&modules, &TuningTable::new(hz).unwrap());
+    compare_drum_pad(&modules);
+}
+
+fn compare_synths(modules: &str, tuning: &TuningTable) {
     for line in modules.lines() {
         let (name, path) = line.split_once('=').unwrap();
         let package = InstalledPackageInstrument::load_on_control(
@@ -57,13 +67,13 @@ fn signed_synths_match_native_voices() {
                     .map(|d| d.id)
                     .eq(stock.descriptors().iter().map(|d| d.id))
             );
-            compare_sampled(name, stock, &package);
+            compare_sampled(name, stock, &package, tuning);
             continue;
         }
         for sample_rate in [44_100, 48_000, 96_000] {
             let ctx = DevicePreparationContext {
                 sample_rate,
-                tuning: &TuningTable::default(),
+                tuning,
                 resources: &EMPTY_DEVICE_RESOURCES,
             };
             let factory = package
@@ -100,7 +110,7 @@ fn signed_synths_match_native_voices() {
             );
         }
         if name == "multisample" {
-            compare_multisample(stock, &package);
+            compare_multisample(stock, &package, tuning);
             continue;
         }
         let mut descriptors = stock.descriptors_for_state(&native).unwrap();
@@ -111,21 +121,21 @@ fn signed_synths_match_native_voices() {
                 assert_eq!(package.read_parameter(&base, d.id).unwrap(), d.default);
             }
             assert_eq!(package.descriptors_for_state(&base).unwrap(), descriptors);
-            compare_operator(stock, &package);
+            compare_operator(stock, &package, tuning);
             continue;
         }
         assert_eq!(package.descriptors_for_state(&base).unwrap(), descriptors);
         if name == "wavetable" {
-            compare_sampled(name, stock, &package);
+            compare_sampled(name, stock, &package, tuning);
             continue;
         }
         if name == "sine" {
-            compare_analytic_sine(&package);
+            compare_analytic_sine(stock, &package, tuning);
             continue;
         }
         let ctx = DevicePreparationContext {
             sample_rate: 48000,
-            tuning: &TuningTable::default(),
+            tuning,
             resources: &EMPTY_DEVICE_RESOURCES,
         };
         let prepare = |d: &dyn NativeInstrumentDefinition| {
@@ -243,7 +253,6 @@ fn signed_synths_match_native_voices() {
             }
         }
     }
-    compare_drum_pad(&modules);
 }
 
 fn compare_drum_pad(modules: &str) {
@@ -424,14 +433,20 @@ fn check_sample_pad(rack: &hex_lattice_contract::NativeDeviceState, events: &[Ev
     assert!(frames.iter().any(|f| f[0] != 0.));
 }
 
-fn compare_analytic_sine(package: &InstalledPackageInstrument) {
+fn compare_analytic_sine(
+    stock: &dyn NativeInstrumentDefinition,
+    package: &InstalledPackageInstrument,
+    tuning: &TuningTable,
+) {
     for sample_rate in [44100, 48000, 96000] {
         let ctx = DevicePreparationContext {
             sample_rate,
-            tuning: &TuningTable::default(),
+            tuning,
             resources: &EMPTY_DEVICE_RESOURCES,
         };
-        let native = hex_devices::prepare_legacy_sine_instrument(sample_rate).unwrap();
+        let native = stock
+            .prepare_instrument(&stock.default_state().unwrap(), &ctx)
+            .unwrap();
         let a = native.prepare_note(57, 127).unwrap();
         let b = native.prepare_note(72, 59).unwrap();
         let overlap = native.prepare_note(57, 48).unwrap();
@@ -512,10 +527,14 @@ fn compare_analytic_sine(package: &InstalledPackageInstrument) {
     }
 }
 
-fn compare_operator(stock: &dyn NativeInstrumentDefinition, package: &InstalledPackageInstrument) {
+fn compare_operator(
+    stock: &dyn NativeInstrumentDefinition,
+    package: &InstalledPackageInstrument,
+    tuning: &TuningTable,
+) {
     let ctx = DevicePreparationContext {
         sample_rate: 48000,
-        tuning: &TuningTable::default(),
+        tuning,
         resources: &EMPTY_DEVICE_RESOURCES,
     };
     let mut defaults = Vec::new();
@@ -586,6 +605,7 @@ fn compare_sampled(
     name: &str,
     stock: &dyn NativeInstrumentDefinition,
     package: &InstalledPackageInstrument,
+    tuning: &TuningTable,
 ) {
     use hex_devices::wavetable::{
         GAIN, INTERPOLATION, RELEASE, TABLE_POSITION, VOICE_LIMIT, WavetableState,
@@ -629,7 +649,7 @@ fn compare_sampled(
             &package.default_state().unwrap(),
             &DevicePreparationContext {
                 sample_rate: 48000,
-                tuning: &TuningTable::default(),
+                tuning,
                 resources: &EMPTY_DEVICE_RESOURCES,
             },
         )
@@ -666,7 +686,7 @@ fn compare_sampled(
         for sample_rate in [44100, 48000, 96000] {
             let ctx = DevicePreparationContext {
                 sample_rate,
-                tuning: &TuningTable::default(),
+                tuning,
                 resources: &resources,
             };
             let mut installed = package
@@ -900,6 +920,7 @@ fn compare_sampled(
 fn compare_multisample(
     stock: &dyn NativeInstrumentDefinition,
     package: &InstalledPackageInstrument,
+    tuning: &TuningTable,
 ) {
     use hex_devices::multisample::{KeyZoneSpec, ZoneOverlapPolicy, instrument::MultisampleState};
     use hex_lattice::{
@@ -1040,7 +1061,7 @@ fn compare_multisample(
         for sample_rate in [44100, 48000, 96000] {
             let ctx = DevicePreparationContext {
                 sample_rate,
-                tuning: &TuningTable::default(),
+                tuning,
                 resources: &resources,
             };
             if count >= 2 {

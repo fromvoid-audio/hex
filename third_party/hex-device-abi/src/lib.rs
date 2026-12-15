@@ -85,6 +85,11 @@ impl PackageModule {
 }
 
 impl PackageInstance {
+    /// Control only. Set the exact MIDI frequencies before any other preparation.
+    pub fn prepare_tuning(&mut self, hz: &[f64; 128]) -> Result<(), AbiStatus> {
+        self.0.prepare_tuning(hz)
+    }
+
     /// Control only. Configure the full parameter table before rendering.
     pub fn prepare_parameters(&mut self, values: &[f32]) -> Result<u32, AbiStatus> {
         self.0

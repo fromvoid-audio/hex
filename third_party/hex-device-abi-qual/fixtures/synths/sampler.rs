@@ -104,7 +104,12 @@ pub extern "C" fn sampler_restore(
 }
 
 impl Settings {
-    pub(super) fn bind(&self, resources: &dyn DeviceResources, tail: &mut u32) -> Option<Synth> {
+    pub(super) fn bind(
+        &self,
+        resources: &dyn DeviceResources,
+        tail: &mut u32,
+        tuning: &TuningTable,
+    ) -> Option<Synth> {
         let view = resources.get(0)?;
         let binding = DeviceAssetReference {
             slot: view.slot,
@@ -119,6 +124,7 @@ impl Settings {
                 resources,
                 &self.meta.live,
                 tail,
+                tuning,
             );
         }
         let mut state = SamplerState::for_source_frames(view.pcm.frames())
@@ -170,6 +176,7 @@ impl Settings {
             resources,
             &self.meta.live,
             tail,
+            tuning,
         )
     }
 }

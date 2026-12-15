@@ -1,5 +1,6 @@
 #include "hex_device_abi_v1.h"
 #include <stdbool.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -8,13 +9,14 @@ static const char type_id[] = PACKAGE_ID;
 typedef struct Synth Synth;
 extern uint32_t synth_count(const uint8_t (*)[128]);
 extern bool synth_param(const uint8_t (*)[128], uint32_t, HexAbiParameterDescriptor *);
-extern Synth *synth_new(const uint8_t (*)[128], uint32_t);
+extern Synth *synth_new(const uint8_t (*)[128], uint32_t, double (*)[128]);
 extern void synth_free(Synth *);
-extern bool synth_render(Synth *, float (*)[512][2], uint32_t, const HexAbiParamEvent (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, const HexAbiNoteEvent (*)[64], uint32_t, uint32_t, const HexAbiResourceView *(*)[64], uint32_t, uint32_t *);
+extern bool synth_render(Synth *, float (*)[512][2], uint32_t, const HexAbiParamEvent (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, const HexAbiNoteEvent (*)[64], uint32_t, uint32_t, const HexAbiResourceView *(*)[64], uint32_t, uint32_t *, const double (*)[128]);
 
 typedef struct {
     Synth *synth;
     uint32_t rate, tail;
+    double hz[128];
 #if RESOURCE_TAIL
     uint8_t setup[HEX_PACKAGE_ABI_MAX_STATE_BYTES];
     uint32_t setup_len;
@@ -29,9 +31,9 @@ static int32_t describe(HexAbiDescriptor *d) {
     *d = (HexAbiDescriptor){
         .struct_size = sizeof(*d), .magic = HEX_PACKAGE_ABI_MAGIC,
         .abi_version = 1, .device_kind = HEX_DEVICE_KIND_INSTRUMENT,
-        .state_version = 1, .ui_version = 1, .package_major = 1, .package_patch = 1 + PREPARE + 2 * RESOURCE_TAIL,
+        .state_version = 1, .ui_version = 1, .package_major = 1, .package_patch = 2 + PREPARE + 2 * RESOURCE_TAIL,
         .capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_ZERO_LATENCY |
-            HEX_CAP_NOTE_SLOTS | (PITCH_TIMBRE ? HEX_CAP_NOTE_PITCH_TIMBRE : 0) |
+            HEX_CAP_INSTRUMENT_TUNING | HEX_CAP_NOTE_SLOTS | (PITCH_TIMBRE ? HEX_CAP_NOTE_PITCH_TIMBRE : 0) |
             (EXPRESSIVE ? HEX_CAP_NOTE_EXPRESSION : 0) |
             (PREPARE ? HEX_CAP_INSTRUMENT_PREPARE | HEX_CAP_PREPARED_TAIL : 0) |
             (BORROWED ? HEX_CAP_BORROWED_RESOURCES | HEX_CAP_RESOURCE_PREPARE : 0) |
@@ -58,9 +60,21 @@ static int32_t create(uint32_t rate, void **out) {
     Instance *s = calloc(1, sizeof(*s));
     if (!s) return HEX_ABI_ALLOCATION_FAILED;
     s->rate = rate;
-    s->synth = synth_new(&source_id, rate);
+    s->synth = synth_new(&source_id, rate, &s->hz);
     if (!s->synth) { free(s); return HEX_ABI_INVALID_ARG; }
     *out = s;
+    return HEX_ABI_OK;
+}
+
+extern bool synth_tune_sine(Synth *, uint32_t, const double (*)[128]);
+int32_t hex_device_abi_v1_tuning(void *instance, const double *hz) {
+    Instance *s = instance;
+    if (!s || !hz) return HEX_ABI_INVALID_ARG;
+    for (size_t i = 0; i < 128; ++i)
+        if (!isfinite(hz[i]) || hz[i] <= 0.) return HEX_ABI_INVALID_ARG;
+    if (!memcmp(s->hz, hz, sizeof(s->hz))) return HEX_ABI_OK;
+    memcpy(s->hz, hz, sizeof(s->hz));
+    if (ANALYTIC && !synth_tune_sine(s->synth, s->rate, &s->hz)) return HEX_ABI_INVALID_ARG;
     return HEX_ABI_OK;
 }
 
@@ -115,7 +129,7 @@ static int32_t process_resources(void *instance, const HexAbiProcessContext *ctx
     const HexAbiResourceView *sources[64] = {0};
     for (uint32_t i = 0; i < count; ++i) sources[i] = &views[i];
     if (!synth_render(s->synth, &s->audio, ctx->frames, &s->params, ctx->param_event_count,
-                      &s->notes, ctx->note_event_count, ctx->flags, &sources, count, &s->tail)) return HEX_ABI_INVALID_ARG;
+                      &s->notes, ctx->note_event_count, ctx->flags, &sources, count, &s->tail, &s->hz)) return HEX_ABI_INVALID_ARG;
     memcpy(output, s->audio, ctx->frames * sizeof(s->audio[0]));
     return HEX_ABI_OK;
 }
@@ -141,7 +155,7 @@ int32_t hex_device_abi_v1_entry(uint32_t version, HexAbiVtableV1 *out) {
 }
 
 #if PREPARE
-extern Synth *synth_prepare(const uint8_t (*)[128], uint32_t, const float (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, uint32_t *);
+extern Synth *synth_prepare(const uint8_t (*)[128], uint32_t, const float (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, uint32_t *, const double (*)[128]);
 int32_t hex_device_abi_v1_prepare(void *instance, const float *values, uint32_t count, uint32_t *timing) {
     Instance *s = instance;
     if (!s || !values || count > HEX_PACKAGE_ABI_WIDE_PARAMS || !timing) return HEX_ABI_INVALID_ARG;
@@ -152,7 +166,7 @@ int32_t hex_device_abi_v1_prepare(void *instance, const float *values, uint32_t 
     }
     float bank[HEX_PACKAGE_ABI_WIDE_PARAMS] = {0};
     memcpy(bank, values, count * sizeof(*values));
-    Synth *next = synth_prepare(&source_id, s->rate, &bank, count, &timing[1]);
+    Synth *next = synth_prepare(&source_id, s->rate, &bank, count, &timing[1], &s->hz);
     if (!next) return HEX_ABI_INVALID_ARG;
 #if RESOURCE_TAIL
     if (s->setup_len && !sampler_restore(next, &s->setup, s->setup_len)) {

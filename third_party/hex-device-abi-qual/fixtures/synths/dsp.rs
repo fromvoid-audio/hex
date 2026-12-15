@@ -139,12 +139,25 @@ pub struct Voices {
     serial: u64,
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn synth_new(name: &[u8; 128], sample_rate: u32) -> Option<Box<Synth>> {
+pub extern "C" fn synth_new(
+    name: &[u8; 128],
+    sample_rate: u32,
+    hz: &mut [f64; 128],
+) -> Option<Box<Synth>> {
+    *hz = *TuningTable::neutral().frequencies();
     let d = definition(name)?;
     if d.type_id() == hex_devices::SINE_INSTRUMENT_TYPE_ID {
-        return Some(Box::new(Synth::Analytic(sine::Bank::new(sample_rate)?)));
+        return Some(Box::new(Synth::Analytic(sine::Bank::new(sample_rate, hz)?)));
     }
-    prepare(name, sample_rate, None, &mut 0)
+    prepare(name, sample_rate, None, &mut 0, TuningTable::neutral())
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn synth_tune_sine(s: &mut Synth, rate: u32, hz: &[f64; 128]) -> bool {
+    let Some(bank) = sine::Bank::new(rate, hz) else {
+        return false;
+    };
+    *s = Synth::Analytic(bank);
+    true
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn synth_prepare(
@@ -153,14 +166,22 @@ pub extern "C" fn synth_prepare(
     values: &[f32; PACKAGE_ABI_WIDE_PARAMS as usize],
     count: u32,
     tail: &mut u32,
+    hz: &[f64; 128],
 ) -> Option<Box<Synth>> {
-    prepare(name, sample_rate, Some(values.get(..count as usize)?), tail)
+    prepare(
+        name,
+        sample_rate,
+        Some(values.get(..count as usize)?),
+        tail,
+        &TuningTable::new(*hz).ok()?,
+    )
 }
 fn prepare(
     name: &[u8; 128],
     sample_rate: u32,
     values: Option<&[f32]>,
     tail: &mut u32,
+    tuning: &TuningTable,
 ) -> Option<Box<Synth>> {
     let d = definition(name)?;
     let meta = metadata(name)?;
@@ -194,6 +215,7 @@ fn prepare(
         &EMPTY_DEVICE_RESOURCES,
         &meta.live,
         tail,
+        tuning,
     )
     .map(Box::new)
 }
@@ -205,10 +227,11 @@ fn voices(
     resources: &dyn DeviceResources,
     live: &[ParameterId],
     tail: &mut u32,
+    tuning: &TuningTable,
 ) -> Option<Synth> {
     let ctx = DevicePreparationContext {
         sample_rate,
-        tuning: &TuningTable::default(),
+        tuning,
         resources,
     };
     let prepared = d.prepare_instrument(state, &ctx).ok()?;
@@ -385,6 +408,7 @@ pub extern "C" fn synth_render(
     sources: &[Option<&table::Source>; 64],
     count: u32,
     tail: &mut u32,
+    hz: &[f64; 128],
 ) -> bool {
     let (Some(block), Some(params), Some(notes)) = (
         audio.get_mut(..frames as usize),
@@ -405,11 +429,14 @@ pub extern "C" fn synth_render(
                     Synth::Sampler(_) | Synth::Multisample(_) | Synth::Unbound(..)
                 );
             }
+            let Ok(tuning) = TuningTable::new(*hz) else {
+                return false;
+            };
             let next = match s {
-                Synth::Sampler(settings) => settings.bind(resources, tail),
-                Synth::Multisample(settings) => settings.bind(resources),
+                Synth::Sampler(settings) => settings.bind(resources, tail, &tuning),
+                Synth::Multisample(settings) => settings.bind(resources, &tuning),
                 Synth::Unbound(authored, rate, live) => {
-                    table::bind(authored, *rate, live, resources)
+                    table::bind(authored, *rate, live, resources, &tuning)
                 }
                 _ => None,
             };

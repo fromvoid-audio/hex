@@ -56,6 +56,14 @@ The host passes interleaved stereo blocks of at most 512 frames and at most
 offsets. Effects with `HEX_CAP_PARAMETER_EVENTS` accept arrangement automation
 and sample-rate modulation on linear float controls. The host can split a
 block to deliver dense changes. Keep DSP history across those calls.
+To prepare voices in project tuning, declare `HEX_CAP_INSTRUMENT_TUNING`
+with note events and export
+`int32_t hex_device_abi_v1_tuning(void *instance, const double *hz)`.
+On control, before state, parameters and samples, copy the 128 positive
+frequencies in MIDI key order. The pointer expires on return. Return
+`HEX_ABI_OK` on success. Note-on detune is zero with this capability.
+Other instruments continue to receive per-note detune in cents.
+
 For overlapping pitches, declare `HEX_CAP_NOTE_SLOTS` with note events and
 either instrument reset or channel expression. Note-on and note-off share a
 `channel` slot from 0 to 15. With `HEX_CAP_NOTE_EXPRESSION`, per-note bend

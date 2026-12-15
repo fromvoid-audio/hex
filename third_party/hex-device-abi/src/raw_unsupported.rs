@@ -68,6 +68,9 @@ impl RawPackageInstance {
         Err(AbiStatus::UnsupportedAbi)
     }
 
+    pub(crate) fn prepare_tuning(&mut self, _hz: &[f64; 128]) -> Result<(), AbiStatus> {
+        Err(AbiStatus::UnsupportedAbi)
+    }
     pub(crate) fn prepare_parameters(&mut self, _values: &[f32]) -> Result<[u32; 2], AbiStatus> {
         Err(AbiStatus::UnsupportedAbi)
     }

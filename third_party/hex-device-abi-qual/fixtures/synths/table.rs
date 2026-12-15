@@ -64,6 +64,7 @@ pub(super) fn bind(
     rate: u32,
     live: &[ParameterId],
     resources: &dyn DeviceResources,
+    tuning: &TuningTable,
 ) -> Option<Synth> {
     let view = resources.get(0)?;
     let binding = DeviceAssetReference {
@@ -78,6 +79,6 @@ pub(super) fn bind(
     .ok()?;
     let d = &hex_devices::wavetable::WAVETABLE_DEFINITION;
     let mut tail = 0;
-    let next = voices(d, &state, rate, resources, live, &mut tail)?;
+    let next = voices(d, &state, rate, resources, live, &mut tail, tuning)?;
     (tail == tail_frames(authored, rate)).then_some(next)
 }

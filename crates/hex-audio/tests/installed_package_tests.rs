@@ -247,7 +247,10 @@ fn installed_utility_and_sine_install_render_zero_alloc_and_preserve_identity_en
         hex_to_bytes32(&util_rec.package_sha256)
     );
 
-    let tuning = TuningTable::default();
+    // The legacy module has no tuning export and relies on note-on cents.
+    let mut hz = *TuningTable::neutral().frequencies();
+    hz[69] = 880.;
+    let tuning = TuningTable::new(hz).unwrap();
     let ctx = DevicePreparationContext {
         sample_rate: 48_000,
         tuning: &tuning,
@@ -289,6 +292,8 @@ fn installed_utility_and_sine_install_render_zero_alloc_and_preserve_identity_en
     pair.process_block(&note_on, &mut buf, &EMPTY_DEVICE_RESOURCES)
         .unwrap();
     pair.commit_block();
+    let expected = 0.5 * (std::f64::consts::TAU * 880. * 32. / 48_000.).sin() as f32;
+    assert!((buf[32][0] - expected).abs() < 1e-6);
     util_rt.begin_block();
     util_rt.process_block(&mut buf, &EMPTY_DEVICE_RESOURCES);
     util_rt.commit_block();
