@@ -114,6 +114,14 @@ impl PackageInstance {
         self.0.prepare_tuning(hz)
     }
 
+    /// Copy the current gain ramps and chunk origin before processing.
+    pub fn occurrence_gains(
+        &mut self,
+        batch: &hex_lattice_contract::package_abi::AbiGainBatch,
+        offset: u64,
+    ) {
+        self.0.occurrence_gains(batch, offset);
+    }
     /// Deliver full occurrence identities for the next process call.
     pub fn note_identities(&mut self, ids: &hex_lattice_contract::package_abi::AbiNoteIdentities) {
         self.0.note_identities(ids)

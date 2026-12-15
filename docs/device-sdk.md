@@ -100,6 +100,17 @@ Keep the source independent for rollback. Both calls must be bounded and
 allocation-free on audio. Legacy instruments continue to process in place and
 cannot preserve active voices across a graph replacement.
 
+For MIDI clip volume, add `HEX_CAP_OCCURRENCE_GAINS` (bit 32) to a device
+with full note identity. Before each process call, copy the ordered prefix
+from `hex_device_abi_v1_occurrence_gains` (up to 128 ramps). An empty prefix
+clears prior gains. The `automated` field distinguishes parameter automation
+(1) from plain playback using the prepared parameter bank (0). Apply each ramp and its optional independent attenuation
+to the matching voice before summing, including release tails. Missing IDs
+keep unity gain. The chunk offset advances both ramps from their supplied
+coordinates. Preserve those coordinates across internal splits, and leave
+voice history and velocity unchanged. A zero attenuation span means all
+attenuation fields are zero and the multiplier is one.
+
 For full note identity, declare `HEX_CAP_VOICE_IDENTITIES` (bit 31) with
 `HEX_CAP_NOTE_SLOTS` and `HEX_CAP_INSTRUMENT_RESET`. Before each nonempty
 note event batch, copy the corresponding 64-bit IDs from

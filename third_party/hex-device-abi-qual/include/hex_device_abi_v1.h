@@ -128,6 +128,22 @@ extern "C" {
  * void hex_device_abi_v1_note_identities(void *, const uint64_t (*)[64]);
  * int32_t hex_device_abi_v1_voice_status(const void *, HexAbiVoiceStatus *); */
 #define HEX_CAP_VOICE_IDENTITIES (1ull << 31)
+/* Requires voice identities. Copy the ordered prefix synchronously before
+ * process, including count zero. Advance both original ramps by the supplied
+ * frame offset. Zero attenuation span and fields mean no attenuation.
+ * void hex_device_abi_v1_occurrence_gains(void *, const HexAbiGainBatch *, uint64_t); */
+#define HEX_CAP_OCCURRENCE_GAINS (1ull << 32)
+typedef struct {
+    uint64_t id;
+    double start, end;
+    uint64_t span, offset;
+    double attenuation_start, attenuation_end;
+    uint64_t attenuation_span, attenuation_offset;
+} HexAbiOccurrenceGain;
+typedef struct {
+    uint32_t count, automated; /* 1 for parameter automation, 0 for prepared playback */
+    HexAbiOccurrenceGain gains[128];
+} HexAbiGainBatch;
 typedef struct {
     uint32_t capacity, steals_releasing, count, reserved;
     uint64_t ids[64];

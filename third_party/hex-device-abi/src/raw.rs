@@ -171,6 +171,8 @@ type InstrumentModulationFn = unsafe extern "C" fn(
     *const hex_lattice_contract::package_abi::AbiInstrumentModulation,
 );
 type InstrumentClockFn = unsafe extern "C" fn(*mut c_void, *const AbiInstrumentClock);
+type GainsFn =
+    unsafe extern "C" fn(*mut c_void, *const hex_lattice_contract::package_abi::AbiGainBatch, u64);
 type IdsFn =
     unsafe extern "C" fn(*mut c_void, *const hex_lattice_contract::package_abi::AbiNoteIdentities);
 type VoiceStatusFn = unsafe extern "C" fn(
@@ -201,6 +203,7 @@ struct LibraryLease {
     prepare: Option<PrepareFn>,
     clock: Option<ClockFn>,
     instrument_clock: Option<(CheckClockFn, InstrumentClockFn)>,
+    gains: Option<GainsFn>,
     identities: Option<(IdsFn, VoiceStatusFn)>,
     pressure: Option<PressureFn>,
     tuning: Option<TuningFn>,
@@ -519,6 +522,19 @@ impl RawPackageModule {
         } else {
             None
         };
+        let gains = if descriptor.capabilities
+            & hex_lattice_contract::package_abi::CAP_OCCURRENCE_GAINS
+            != 0
+        {
+            // SAFETY: Negotiation requires this signature. The lease retains the module.
+            Some(unsafe {
+                *handle
+                    .get::<GainsFn>(b"hex_device_abi_v1_occurrence_gains\0")
+                    .map_err(|_| AbiStatus::UnsupportedAbi)?
+            })
+        } else {
+            None
+        };
         let identities = if descriptor.capabilities
             & hex_lattice_contract::package_abi::CAP_VOICE_IDENTITIES
             != 0
@@ -650,6 +666,7 @@ impl RawPackageModule {
                 finish,
                 clock,
                 instrument_clock,
+                gains,
                 identities,
                 pressure,
                 tuning,
@@ -780,6 +797,17 @@ impl RawPackageInstance {
         }
     }
 
+    pub(crate) fn occurrence_gains(
+        &mut self,
+        batch: &hex_lattice_contract::package_abi::AbiGainBatch,
+        offset: u64,
+    ) {
+        if let Some(send) = self.lease.gains {
+            // SAFETY: The negotiated export borrows the initialized batch only
+            // during this synchronous call on the uniquely owned live instance.
+            unsafe { send(self.ptr, batch, offset) };
+        }
+    }
     pub(crate) fn note_identities(
         &mut self,
         ids: &hex_lattice_contract::package_abi::AbiNoteIdentities,
@@ -1445,6 +1473,7 @@ mod tests {
             finish: None,
             clock: None,
             instrument_clock: None,
+            gains: None,
             identities: None,
             pressure: None,
             tuning: None,
@@ -1544,6 +1573,7 @@ mod tests {
                 finish: None,
                 clock: None,
                 instrument_clock: None,
+                gains: None,
                 identities: None,
                 pressure: None,
                 tuning: None,
@@ -1654,6 +1684,7 @@ mod tests {
             finish: None,
             clock: None,
             instrument_clock: None,
+            gains: None,
             identities: None,
             pressure: None,
             tuning: Some(test_tuning),

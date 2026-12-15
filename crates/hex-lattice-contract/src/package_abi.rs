@@ -226,6 +226,42 @@ pub const CAP_INSTRUMENT_PRESSURE: u64 = 1 << 30;
 /// Full note identity lane. IDs pair with events in the next process call,
 /// overriding the channel slot. A zero ID denotes a channel-wide event.
 pub const CAP_VOICE_IDENTITIES: u64 = 1 << 31;
+/// Per-occurrence gain and independent attenuation, copied before rendering.
+/// The ramp coordinates are relative to the original unsplit host block.
+pub const CAP_OCCURRENCE_GAINS: u64 = 1 << 32;
+pub const MAX_OCCURRENCE_GAINS: usize = MAX_VOICE_IDENTITIES + PACKAGE_ABI_MAX_NOTE_EVENTS as usize;
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct AbiOccurrenceGain {
+    pub id: u64,
+    pub start: f64,
+    pub end: f64,
+    pub span: u64,
+    pub offset: u64,
+    pub attenuation_start: f64,
+    pub attenuation_end: f64,
+    pub attenuation_span: u64,
+    pub attenuation_offset: u64,
+}
+
+#[repr(C)]
+pub struct AbiGainBatch {
+    pub count: u32,
+    /// One for parameter automation, zero for plain prepared playback.
+    pub automated: u32,
+    pub gains: [AbiOccurrenceGain; MAX_OCCURRENCE_GAINS],
+}
+impl Default for AbiGainBatch {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            automated: 0,
+            gains: [AbiOccurrenceGain::default(); MAX_OCCURRENCE_GAINS],
+        }
+    }
+}
+
 pub type AbiNoteIdentities = [u64; PACKAGE_ABI_MAX_NOTE_EVENTS as usize];
 pub const MAX_VOICE_IDENTITIES: usize = 64;
 
@@ -368,6 +404,7 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_INSTRUMENT_MODULATION
     | CAP_INSTRUMENT_PRESSURE
     | CAP_VOICE_IDENTITIES
+    | CAP_OCCURRENCE_GAINS
     | CAP_EFFECT_PREPARE
     | CAP_WIDE_PARAMETERS
     | CAP_INSTRUMENT_RESET
@@ -499,6 +536,11 @@ impl AbiDescriptor {
             != 0
             && (self.device_kind != DEVICE_KIND_INSTRUMENT
                 || self.capabilities & CAP_NOTE_EVENTS == 0)
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
+        if self.capabilities & CAP_OCCURRENCE_GAINS != 0
+            && self.capabilities & CAP_VOICE_IDENTITIES == 0
         {
             return Err(AbiStatus::InvalidArg);
         }
@@ -1317,6 +1359,21 @@ mod tests {
         assert!(status.active().is_err());
     }
 
+    #[test]
+    fn gains_require_full_note_identity() {
+        assert_eq!(std::mem::size_of::<AbiOccurrenceGain>(), 72);
+        assert_eq!(std::mem::size_of::<AbiGainBatch>(), 9224);
+        let mut d = valid_descriptor();
+        d.device_kind = DEVICE_KIND_INSTRUMENT;
+        d.capabilities = CAP_INSTRUMENT
+            | CAP_NOTE_EVENTS
+            | CAP_NOTE_SLOTS
+            | CAP_INSTRUMENT_RESET
+            | CAP_OCCURRENCE_GAINS;
+        assert!(d.validate().is_err());
+        d.capabilities |= CAP_VOICE_IDENTITIES;
+        assert!(d.validate().is_ok());
+    }
     #[test]
     fn voice_identities_require_slots_and_reset() {
         let mut d = valid_descriptor();

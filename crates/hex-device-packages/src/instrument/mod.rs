@@ -768,11 +768,15 @@ impl<const N: usize, const R: usize> PreparedMutableInstrumentRuntime
     }
 
     fn declared_twin_bytes(&self) -> usize {
-        std::mem::size_of::<InstalledInstrumentRuntime<N, R>>()
+        InstalledInstrumentRuntime::<N, R>::storage_bytes(self.descriptor.capabilities)
     }
 
     fn max_events_per_block(&self) -> usize {
         PACKAGE_ABI_MAX_NOTE_EVENTS as usize
+    }
+
+    fn supports_occurrence_gain(&self) -> bool {
+        self.descriptor.capabilities & hex_lattice_contract::package_abi::CAP_OCCURRENCE_GAINS != 0
     }
 
     fn supports_active_occurrence_ids(&self) -> bool {

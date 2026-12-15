@@ -115,6 +115,11 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
             .unwrap();
             if let Some(voice) = voice {
                 assert_eq!(
+                    factory.supports_occurrence_gain(),
+                    voice.supports_occurrence_gain(),
+                    "{name}"
+                );
+                assert_eq!(
                     factory.supports_active_occurrence_ids(),
                     voice.supports_active_occurrence_ids(),
                     "{name}"
@@ -668,7 +673,9 @@ fn compare_analytic_sine(
             .prepare_mutable_runtime()
             .unwrap()
             .unwrap();
+        assert!(factory.supports_occurrence_gain());
         let mut rt = factory.create_runtime();
+        assert_eq!(rt.fixed_storage_bytes(), factory.declared_twin_bytes());
         let notes = [
             Event::NoteOn {
                 frame_offset: 0,
@@ -707,8 +714,28 @@ fn compare_analytic_sine(
             let events = if offset == 0 { &notes[..] } else { &[] };
             let mut out = vec![[0.; 2]; len];
             rt.preflight_events(events, len, ctx.resources).unwrap();
-            let stats =
-                allocation_counter::measure(|| rt.process_block(events, &mut out, ctx.resources));
+            let gain = hex_lattice::NativeInstrumentOccurrenceGain::new(1, 0.7, 1.4, 701, 0)
+                .unwrap()
+                .with_attenuation(0.25, 1., 800, 20)
+                .unwrap();
+            let gains = if offset == 0 {
+                std::slice::from_ref(&gain)
+            } else {
+                &[]
+            };
+            if offset == 0 {
+                assert!(rt.preflight_occurrence_gains(&[], gains).is_err());
+            }
+            rt.preflight_occurrence_gains(events, gains).unwrap();
+            let stats = allocation_counter::measure(|| {
+                rt.process_block_with_clock_and_occurrence_gains(
+                    events,
+                    &mut out,
+                    None,
+                    gains,
+                    ctx.resources,
+                )
+            });
             assert_eq!(
                 (
                     stats.count_total,
@@ -720,6 +747,9 @@ fn compare_analytic_sine(
             );
             for frame in out {
                 let mut expected = a.sample(offset, 357, ctx.resources)[0];
+                if offset < 701 {
+                    expected = (f64::from(expected) * gain.value_at_offset(offset)) as f32;
+                }
                 if offset >= 123 {
                     expected += b.sample(offset - 123, 453, ctx.resources)[0];
                 }
@@ -1568,20 +1598,36 @@ fn compare_block(
 ) -> Vec<[f32; 2]> {
     let mut expected = vec![[0.; 2]; len];
     let mut actual = expected.clone();
+    let mut gains = Vec::new();
+    if let Some(id) = events.iter().find_map(|e| match *e {
+        Event::NoteOn { occurrence_id, .. } => Some(occurrence_id),
+        _ => None,
+    }) {
+        assert!(rt.supports_occurrence_gain(), "{name}");
+        gains.push(
+            hex_lattice::NativeInstrumentOccurrenceGain::new(id, 0.3, 1.3, len as u64 + 41, 13)
+                .unwrap()
+                .with_attenuation(1., 0.2, len as u64 + 90, 71)
+                .unwrap(),
+        );
+    }
     if reset {
         reference.reset();
     }
     let render = |voice: &mut dyn hex_lattice::MutableInstrumentRuntime,
                   frames: &mut [[f32; 2]]| {
         voice.preflight_events(events, len, resources).unwrap();
+        voice.preflight_occurrence_gains(events, &gains).unwrap();
         if let Some(step) = step {
             let controls = voice.parameter_automation().unwrap();
             controls
-                .preflight(events, len, None, &[], step, resources)
+                .preflight(events, len, None, &gains, step, resources)
                 .unwrap();
-            controls.process(events, frames, None, &[], step, resources);
+            controls.process(events, frames, None, &gains, step, resources);
         } else {
-            voice.process_block(events, frames, resources);
+            voice.process_block_with_clock_and_occurrence_gains(
+                events, frames, None, &gains, resources,
+            );
         }
     };
     render(reference, &mut expected);

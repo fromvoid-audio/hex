@@ -2,6 +2,49 @@
 //! A slice retains the original ramp coordinates so arbitrary block partitions
 //! evaluate the same samples without rounding new intermediate endpoints.
 use crate::NativeInstrumentRuntimeError;
+use hex_lattice_contract::package_abi::AbiOccurrenceGain;
+
+impl From<NativeInstrumentOccurrenceGain> for AbiOccurrenceGain {
+    fn from(g: NativeInstrumentOccurrenceGain) -> Self {
+        let mut value = Self {
+            id: g.occurrence_id,
+            start: g.start_gain,
+            end: g.end_gain,
+            span: g.span_frames,
+            offset: g.offset_frames,
+            ..Self::default()
+        };
+        if let Some(a) = g.attenuation {
+            value.attenuation_start = a.start;
+            value.attenuation_end = a.end;
+            value.attenuation_span = a.span;
+            value.attenuation_offset = a.offset;
+        }
+        value
+    }
+}
+
+impl TryFrom<AbiOccurrenceGain> for NativeInstrumentOccurrenceGain {
+    type Error = NativeInstrumentRuntimeError;
+    fn try_from(raw: AbiOccurrenceGain) -> Result<Self, Self::Error> {
+        let gain = Self::new(raw.id, raw.start, raw.end, raw.span, raw.offset)?;
+        if raw.attenuation_span != 0 {
+            gain.with_attenuation(
+                raw.attenuation_start,
+                raw.attenuation_end,
+                raw.attenuation_span,
+                raw.attenuation_offset,
+            )
+        } else if raw.attenuation_start == 0.
+            && raw.attenuation_end == 0.
+            && raw.attenuation_offset == 0
+        {
+            Ok(gain)
+        } else {
+            Err(Self::Error::InvalidOccurrenceGain)
+        }
+    }
+}
 
 pub const INSTRUMENT_GAIN_UNITY: f64 = 1.0;
 /// Covers the product of a 0..4 source-beat curve and the validated
@@ -147,7 +190,8 @@ impl NativeInstrumentOccurrenceGain {
             None => base,
         }
     }
-    pub(crate) fn advance_frames(self, delta: u64) -> Result<Self, NativeInstrumentRuntimeError> {
+    /// Advance both ramps from this slice without recomputing endpoints.
+    pub fn advance_frames(self, delta: u64) -> Result<Self, NativeInstrumentRuntimeError> {
         let next = self
             .offset_frames
             .checked_add(delta)
@@ -189,6 +233,16 @@ pub(crate) fn validate_occurrence_gains(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn package_ramps_preserve_both_coordinates_and_reject_malformed_input() {
+        let g = NativeInstrumentOccurrenceGain::new(u64::MAX, 0.2, 2., 501, 7).unwrap();
+        for v in [g, g.with_attenuation(0.7, 0., 821, 50).unwrap()] {
+            let mut raw = AbiOccurrenceGain::from(v);
+            assert_eq!(NativeInstrumentOccurrenceGain::try_from(raw), Ok(v));
+            raw.attenuation_start = f64::NAN;
+            assert!(NativeInstrumentOccurrenceGain::try_from(raw).is_err());
+        }
+    }
     #[test]
     fn independently_timed_attenuation_preserves_product_across_slices() {
         let gain = NativeInstrumentOccurrenceGain::new(9, 0.5, 2.0, 12, 3)
