@@ -358,6 +358,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         "older schema cannot save extended automation touches",
         crate::schema::device_automation_touch::contains_extended,
     ),
+    SchemaFeature::manifest(
+        "extended_device_modulation",
+        crate::EXTENDED_DEVICE_MODULATION_SCHEMA_VERSION,
+        "older schema cannot save extended device modulation",
+        crate::schema::device_modulation::contains_extended_device_modulation,
+        ManifestGate::CapabilityOnly {
+            refusal: "schemas before 161 cannot declare extended_device_modulation capability",
+        },
+    ),
     SchemaFeature::legacy(
         "extended_frame_events",
         crate::EXTENDED_FRAME_EVENTS_SCHEMA_VERSION,

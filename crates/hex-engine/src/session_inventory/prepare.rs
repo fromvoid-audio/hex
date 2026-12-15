@@ -265,10 +265,35 @@ impl PreparedSessionInventory {
                             external_inputs,
                         )?
                     };
+                let automation_ids = bypass_automation.as_ref().map_or(
+                    &[][..],
+                    hex_lattice::PreparedParameterAutomation::parameter_ids,
+                );
+                let modulation = if midi_device.modulation().is_empty() {
+                    None
+                } else {
+                    let definition = midi_processor_registry
+                        .definition(midi_device.state().type_id())
+                        .ok_or(crate::Invalid("midi processor definition is missing"))?;
+                    crate::device_modulation::EffectModulation::plan_midi_processor(
+                        midi_device,
+                        project,
+                        automation_ids,
+                    )?
+                    .map(|plan| {
+                        plan.prepare_midi_processor(
+                            midi_device.state(),
+                            definition,
+                            factory.as_ref(),
+                        )
+                    })
+                    .transpose()?
+                };
                 Some(PreparedTrackMidiProcessor {
                     identity,
                     bypassed: midi_device.bypassed() || track.processing_bypassed(),
                     bypass_automation,
+                    modulation,
                     factory,
                 })
             } else {
@@ -312,10 +337,37 @@ impl PreparedSessionInventory {
                             external_inputs,
                         )?
                     };
+                    let automation_ids = bypass_automation.as_ref().map_or(
+                        &[][..],
+                        hex_lattice::PreparedParameterAutomation::parameter_ids,
+                    );
+                    let modulation = if prefix_device.modulation().is_empty() {
+                        None
+                    } else {
+                        let definition = midi_processor_registry
+                            .definition(prefix_device.state().type_id())
+                            .ok_or(crate::Invalid(
+                                "source midi processor definition is missing",
+                            ))?;
+                        crate::device_modulation::EffectModulation::plan_midi_processor(
+                            prefix_device,
+                            project,
+                            automation_ids,
+                        )?
+                        .map(|plan| {
+                            plan.prepare_midi_processor(
+                                prefix_device.state(),
+                                definition,
+                                factory.as_ref(),
+                            )
+                        })
+                        .transpose()?
+                    };
                     prepared_source_midi_processors.push(PreparedTrackMidiProcessor {
                         identity,
                         bypassed: prefix_device.bypassed() || track.processing_bypassed(),
                         bypass_automation,
+                        modulation,
                         factory,
                     });
                 }

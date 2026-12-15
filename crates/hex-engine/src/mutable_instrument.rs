@@ -11,7 +11,7 @@ pub(crate) mod authored_gate;
 mod automation;
 pub(crate) mod frozen_parameters;
 mod live;
-mod midi_processor;
+pub(crate) mod midi_processor;
 pub(crate) mod output_trim;
 #[cfg(test)]
 mod retarget_deadline_tests;

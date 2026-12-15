@@ -58,19 +58,21 @@ fn instrument_note_events_supported(source: &hex_project::NativeSource) -> bool 
     source.receiver().is_some() && instrument_modulation_supported(source.instrument().state())
 }
 
-/// Instrument owners whose current prepared runtime supplies ordered note events.
+/// Instrument and MIDI processor owners whose prepared runtime supplies ordered note events.
 pub fn project_device_has_modulation_note_events(project: &Project, device: DeviceId) -> bool {
     let Some(location) = project.device_location(device) else {
         return false;
     };
-    let (DeviceUnitClass::Instrument, DeviceOwner::Source(source)) =
-        (location.class, location.owner)
-    else {
-        return false;
-    };
-    project
-        .native_source(source)
-        .is_some_and(instrument_note_events_supported)
+    match (location.class, location.owner) {
+        (DeviceUnitClass::Instrument, DeviceOwner::Source(source)) => project
+            .native_source(source)
+            .is_some_and(instrument_note_events_supported),
+        (DeviceUnitClass::MidiProcessor, DeviceOwner::Track(_)) => true,
+        (DeviceUnitClass::MidiProcessor, DeviceOwner::Source(source)) => project
+            .native_source(source)
+            .is_some_and(|source| source.receiver().is_some() && source.has_valid_midi_prefix()),
+        _ => false,
+    }
 }
 
 /// Remaining device-local prepared signal buffers. Occurrence pressure is
@@ -186,6 +188,10 @@ pub fn project_device_modulation_target_supported(
         (DeviceUnitClass::Instrument, DeviceOwner::Source(source)) => project
             .native_source(source)
             .is_some_and(instrument_note_events_supported),
+        (DeviceUnitClass::MidiProcessor, DeviceOwner::Track(_)) => true,
+        (DeviceUnitClass::MidiProcessor, DeviceOwner::Source(source)) => project
+            .native_source(source)
+            .is_some_and(|source| source.receiver().is_some() && source.has_valid_midi_prefix()),
         (DeviceUnitClass::Effect, DeviceOwner::Source(_)) => {
             effect_location_supported(project, location)
                 && source_provider_mapping_supported(device.state(), parameter)
@@ -197,7 +203,10 @@ pub fn project_device_modulation_target_supported(
     }
     let state = device.state();
     let definition: Option<&dyn NativeDeviceMetadata> = match location.class {
-        DeviceUnitClass::MidiProcessor => None,
+        DeviceUnitClass::MidiProcessor => hex_devices::native_midi_processor_registry()
+            .ok()
+            .and_then(|registry| registry.definition(state.type_id()))
+            .map(|definition| definition as &dyn NativeDeviceMetadata),
         DeviceUnitClass::Instrument => hex_devices::native_instrument_registry()
             .ok()
             .and_then(|registry| registry.definition(state.type_id()))
@@ -318,6 +327,11 @@ pub fn project_has_operator_quality_upgrade(project: &Project) -> bool {
 /// are checked separately when routing a source.
 pub fn instrument_modulation_supported(state: &NativeDeviceState) -> bool {
     state.type_id() == hex_devices::fm4::device::FM4_TYPE_ID
+        || state.type_id() == hex_devices::subtractive::SUBTRACTIVE_TYPE_ID
+        || state.type_id() == hex_devices::wavetable::WAVETABLE_TYPE_ID
+        || state.type_id() == hex_devices::multisample::MULTISAMPLE_TYPE_ID
+        || state.type_id() == hex_lattice::drum_rack::DRUM_RACK_TYPE_ID
+        || state.type_id() == VST3_DEVICE_TYPE_ID
         || loaded_sampler_modulation_supported(state)
         || operator_modulation_supported(state)
 }
@@ -423,12 +437,14 @@ fn source_provider_mapping_supported(state: &NativeDeviceState, parameter: Param
 
 pub(super) fn validate_source_owners(project: &Project) -> Result<(), Invalid> {
     for source in project.native_sources() {
-        if source
-            .devices()
-            .take(source.instrument_index())
-            .any(|device| !device.modulation().is_empty())
-        {
-            return Err(Invalid("source prefix modulation is unsupported"));
+        let valid_midi_prefix = source.has_valid_midi_prefix();
+        for device in source.devices().take(source.instrument_index()) {
+            if !device.modulation().is_empty() {
+                if !valid_midi_prefix {
+                    return Err(Invalid("source prefix modulation is unsupported"));
+                }
+                EffectModulation::validate_midi_processor(device, project)?;
+            }
         }
         let instrument = source.instrument();
         // An unbound instrument stays in the retained source inventory. Keep

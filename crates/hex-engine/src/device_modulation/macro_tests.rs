@@ -1283,3 +1283,250 @@ fn fm4_note_snapshots_recall_relative_offsets_latch_and_glide_without_altering_b
         );
     }
 }
+
+#[test]
+fn extended_instruments_and_midi_processors_prepare_and_modulate_runtime() {
+    use hex_devices::midi_pitch::{PITCH_DEFINITION, PITCH_TYPE_ID, parameter as pitch_param};
+    use hex_devices::subtractive::{
+        SUBTRACTIVE_DEFINITION, SUBTRACTIVE_TYPE_ID, parameter as sub_param,
+    };
+    use hex_lattice::{
+        NativeInstrumentEvent, NativeParameterAutomation,
+        midi_processor::NativeMidiProcessorDefinition,
+    };
+    use hex_lattice_contract::{DeviceAutomationTarget, NativeDeviceMetadata, ParameterValue};
+    use hex_project::{
+        Command, Created, DeviceCommand, DeviceModulation, DeviceModulationRoute, Editor,
+        ModulationAmount, ModulationDestination, ModulationOutputId, ModulationRange,
+        ModulationRouteId, ModulationSourceId, Modulator, Project,
+    };
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "synth".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected track");
+    };
+    let sub_state = SUBTRACTIVE_DEFINITION.default_state().unwrap();
+    let Created::Device(sub_id) = editor
+        .execute(Command::from(DeviceCommand::InsertInstrument {
+            track,
+            state: sub_state.clone(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected subtractive");
+    };
+    let pitch_state = PITCH_DEFINITION.default_state().unwrap();
+    let Created::Device(midi_id) = editor
+        .execute(Command::from(DeviceCommand::InsertMidiProcessor {
+            track,
+            state: pitch_state.clone(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected midi pitch");
+    };
+
+    // Instrument & MIDI processor modulation eligibility checks.
+    assert!(super::instrument_modulation_supported(&sub_state));
+    assert!(super::instrument_modulation_supported(
+        &hex_devices::wavetable::WAVETABLE_DEFINITION
+            .default_state()
+            .unwrap()
+    ));
+    assert!(super::instrument_modulation_supported(
+        &hex_devices::multisample::MULTISAMPLE_DEFINITION
+            .default_state()
+            .unwrap()
+    ));
+    let drum_state = hex_devices::native_instrument_registry()
+        .unwrap()
+        .default_state(hex_lattice::drum_rack::DRUM_RACK_TYPE_ID)
+        .unwrap();
+    assert!(super::instrument_modulation_supported(&drum_state));
+    assert!(super::project_device_modulation_target_supported(
+        editor.project(),
+        sub_id,
+        sub_param::FILTER_CUTOFF
+    ));
+    assert!(super::project_device_modulation_target_supported(
+        editor.project(),
+        midi_id,
+        pitch_param::PITCH
+    ));
+    assert!(super::project_device_has_modulation_note_events(
+        editor.project(),
+        sub_id
+    ));
+    assert!(super::project_device_has_modulation_note_events(
+        editor.project(),
+        midi_id
+    ));
+
+    // Add a Macro modulator set to 1.0 driving Pitch semitones and Subtractive filter cutoff.
+    let macro_state = Settings { value: 1.0 }.encode().unwrap();
+    let next = editor.project().next_identity();
+    let mod_id = ModulationSourceId::new(next).unwrap();
+    let sub_mod = DeviceModulation::new(
+        vec![Modulator {
+            id: mod_id,
+            color: hex_project::ElementColor::default(),
+            enabled: true,
+            state: macro_state.clone(),
+        }],
+        vec![DeviceModulationRoute {
+            id: ModulationRouteId::new(next + 1).unwrap(),
+            source: mod_id,
+            output: ModulationOutputId::MAIN,
+            destination: ModulationDestination::Device {
+                device_type: SUBTRACTIVE_TYPE_ID,
+                target: DeviceAutomationTarget::Parameter(sub_param::FILTER_CUTOFF),
+                vst3_class: None,
+            },
+            amount: ModulationAmount::new(0.5).unwrap(),
+            range: ModulationRange::default(),
+            enabled: true,
+        }],
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(DeviceCommand::ReplaceDeviceModulation {
+            device: sub_id,
+            modulation: sub_mod,
+        }))
+        .unwrap();
+
+    let next = editor.project().next_identity();
+    let midi_mod_id = ModulationSourceId::new(next).unwrap();
+    let midi_mod = DeviceModulation::new(
+        vec![Modulator {
+            id: midi_mod_id,
+            color: hex_project::ElementColor::default(),
+            enabled: true,
+            state: macro_state,
+        }],
+        vec![DeviceModulationRoute {
+            id: ModulationRouteId::new(next + 1).unwrap(),
+            source: midi_mod_id,
+            output: ModulationOutputId::MAIN,
+            destination: ModulationDestination::Device {
+                device_type: PITCH_TYPE_ID,
+                target: DeviceAutomationTarget::Parameter(pitch_param::PITCH),
+                vst3_class: None,
+            },
+            amount: ModulationAmount::new(0.25).unwrap(),
+            range: ModulationRange::default(),
+            enabled: true,
+        }],
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(DeviceCommand::ReplaceDeviceModulation {
+            device: midi_id,
+            modulation: midi_mod,
+        }))
+        .unwrap();
+
+    // Full project validation & preparation must succeed cleanly.
+    let project = editor.project();
+    crate::device_automation::validate_project_with_registry(
+        project,
+        &hex_devices::native_registry().unwrap(),
+    )
+    .unwrap();
+
+    // Verify Subtractive modulator runtime shifts FILTER_CUTOFF upward from base.
+    let sub_device = project.device(sub_id).unwrap();
+    let sub_plan = super::EffectModulation::plan_instrument(sub_device, project, &[])
+        .unwrap()
+        .expect("subtractive plan");
+    let inst_reg = hex_devices::native_instrument_registry().unwrap();
+    let ctx = hex_lattice::DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &hex_lattice::TuningTable::default(),
+        resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
+    };
+    let sub_factory = inst_reg
+        .prepare_instrument(sub_device.state(), &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .expect("subtractive mutable runtime");
+    let sub_prepared = sub_plan
+        .prepare_instrument(
+            sub_device.state(),
+            &SUBTRACTIVE_DEFINITION,
+            sub_factory.as_ref(),
+        )
+        .unwrap();
+    let mut sub_rt = sub_prepared.prepare().unwrap();
+    let base_cutoff = match SUBTRACTIVE_DEFINITION
+        .read_parameter(sub_device.state(), sub_param::FILTER_CUTOFF)
+        .unwrap()
+    {
+        ParameterValue::Float(v) => v,
+        other => panic!("unexpected cutoff {other:?}"),
+    };
+    let mut mod_cutoff = 0.0_f32;
+    sub_rt.begin();
+    sub_rt
+        .render_instrument_chunk(16, None, None, &[], |block| {
+            if let Some(ParameterValue::Float(v)) = block.value_at(sub_param::FILTER_CUTOFF, 0) {
+                mod_cutoff = v;
+            }
+            Ok(())
+        })
+        .unwrap();
+    sub_rt.commit().unwrap();
+    assert!(
+        mod_cutoff > base_cutoff * 1.5,
+        "subtractive cutoff should be modulated upward: base={base_cutoff} mod={mod_cutoff}"
+    );
+
+    // Verify MIDI Pitch modulator bank transposes incoming NoteOn through MidiProcessorStage!
+    let midi_device = project.device(midi_id).unwrap();
+    let midi_plan = super::EffectModulation::plan_midi_processor(midi_device, project, &[])
+        .unwrap()
+        .expect("midi pitch plan");
+    let midi_factory = PITCH_DEFINITION
+        .prepare_midi_processor(midi_device.state(), 48_000)
+        .unwrap();
+    let midi_prepared = midi_plan
+        .prepare_midi_processor(
+            midi_device.state(),
+            &PITCH_DEFINITION,
+            midi_factory.as_ref(),
+        )
+        .unwrap();
+    let mut stage = crate::mutable_instrument::midi_processor::MidiProcessorStage::new_with_bypass_automation_and_modulation(
+        std::num::NonZeroU64::new(midi_id.value()).unwrap(),
+        midi_factory.as_ref(),
+        false,
+        None,
+        Some(&midi_prepared),
+    )
+    .unwrap();
+    let mut events = Vec::with_capacity(16);
+    events.push(NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 60,
+        velocity: 100,
+    });
+    stage.begin_block();
+    stage.process_block(&mut events, 16, None, None).unwrap();
+    stage.commit_block();
+    match events.as_slice() {
+        [NativeInstrumentEvent::NoteOn { pitch, .. }] => {
+            assert!(
+                *pitch > 60,
+                "modulated MIDI Pitch processor must transpose C3 (60) upward, got {pitch}"
+            );
+        }
+        other => panic!("expected single transposed NoteOn, got {other:?}"),
+    }
+}

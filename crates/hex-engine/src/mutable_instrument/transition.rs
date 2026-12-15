@@ -254,14 +254,32 @@ impl MutableInstrumentTrackRuntime {
         bypassed: bool,
         bypass_automation: Option<hex_lattice::PreparedParameterAutomation>,
     ) -> Result<midi_processor::MidiProcessorStage, MutableInstrumentRuntimeError> {
-        if !self.committed_is_quiescent() || !self.committed_state_available() {
-            return Err(MutableInstrumentRuntimeError::Budget);
-        }
-        midi_processor::MidiProcessorStage::new_with_bypass_and_automation(
+        self.prepare_midi_processor_with_bypass_automation_and_modulation(
             identity,
             prepared,
             bypassed,
             bypass_automation,
+            None,
+        )
+    }
+
+    pub(crate) fn prepare_midi_processor_with_bypass_automation_and_modulation(
+        &self,
+        identity: std::num::NonZeroU64,
+        prepared: &dyn hex_lattice::midi_processor::PreparedNativeMidiProcessor,
+        bypassed: bool,
+        bypass_automation: Option<hex_lattice::PreparedParameterAutomation>,
+        modulation: Option<&hex_lattice::PreparedModulationState>,
+    ) -> Result<midi_processor::MidiProcessorStage, MutableInstrumentRuntimeError> {
+        if !self.committed_is_quiescent() || !self.committed_state_available() {
+            return Err(MutableInstrumentRuntimeError::Budget);
+        }
+        midi_processor::MidiProcessorStage::new_with_bypass_automation_and_modulation(
+            identity,
+            prepared,
+            bypassed,
+            bypass_automation,
+            modulation,
         )
     }
 

@@ -45,6 +45,7 @@ pub(crate) struct MidiProcessorStage {
     identity: NonZeroU64,
     bypassed: bool,
     bypass_automation: Option<PreparedParameterAutomation>,
+    modulation: Option<Box<hex_lattice::ModulationRuntime>>,
     pending_transient: Option<hex_lattice::NativeTransientValue>,
     pair: NativeMidiProcessorRuntimePair,
     bypassed_primary: [Option<u64>; MAX_SIMULTANEOUS_VOICES_PER_TRACK],
@@ -55,14 +56,23 @@ pub(crate) struct MidiProcessorStage {
 }
 
 impl MidiProcessorStage {
-    pub(crate) fn new_with_bypass_and_automation(
+    pub(crate) fn new_with_bypass_automation_and_modulation(
         identity: NonZeroU64,
         prepared: &dyn PreparedNativeMidiProcessor,
         bypassed: bool,
         bypass_automation: Option<PreparedParameterAutomation>,
+        modulation: Option<&hex_lattice::PreparedModulationState>,
     ) -> Result<Self, MutableInstrumentRuntimeError> {
         let pair = NativeMidiProcessorRuntimePair::new(prepared, midi_processor_limits())
             .map_err(MutableInstrumentRuntimeError::MidiProcessor)?;
+        let modulation = modulation
+            .map(|declaration| {
+                declaration
+                    .prepare()
+                    .map(Box::new)
+                    .map_err(|_| MutableInstrumentRuntimeError::Budget)
+            })
+            .transpose()?;
         let default_event = NativeInstrumentEvent::NoteOff {
             frame_offset: 0,
             occurrence_id: 1,
@@ -71,6 +81,7 @@ impl MidiProcessorStage {
             identity,
             bypassed,
             bypass_automation,
+            modulation,
             pending_transient: None,
             pair,
             bypassed_primary: [None; MAX_SIMULTANEOUS_VOICES_PER_TRACK],
@@ -97,9 +108,14 @@ impl MidiProcessorStage {
             Some(automation) => automation.storage_bytes()?,
             None => 0,
         };
+        let modulation_bytes = match self.modulation.as_ref() {
+            Some(modulation) => modulation.storage_bytes()?,
+            None => 0,
+        };
         std::mem::size_of::<Self>()
             .checked_add(self.pair.fixed_storage_pair_bytes()?)?
-            .checked_add(automation_bytes)
+            .checked_add(automation_bytes)?
+            .checked_add(modulation_bytes)
     }
 
     pub(crate) fn declared_pair_bytes(&self) -> usize {
@@ -108,8 +124,54 @@ impl MidiProcessorStage {
 
     pub(crate) fn begin_block(&mut self) {
         self.pair.begin_block();
+        if let Some(modulation) = &mut self.modulation {
+            modulation.begin();
+        }
         self.bypassed_scratch = self.bypassed_primary;
         self.pending_transient = None;
+    }
+
+    fn run_pair(
+        pair: &mut NativeMidiProcessorRuntimePair,
+        modulation: Option<&mut hex_lattice::ModulationRuntime>,
+        input: &[NativeInstrumentEvent],
+        frame_count: usize,
+        output: &mut [NativeInstrumentEvent],
+        clock: Option<&dyn NativeInstrumentClock>,
+        values: Option<&dyn hex_lattice::NativeParameterAutomation>,
+    ) -> Result<usize, MutableInstrumentRuntimeError> {
+        if let Some(modulation) = modulation {
+            let mut written = 0_usize;
+            let mut pair_error = None;
+            modulation
+                .render_instrument_chunk(frame_count, values, clock, input, |modulated| match pair
+                    .process_block_with_automation(
+                        input,
+                        frame_count,
+                        output,
+                        clock,
+                        Some(modulated),
+                    ) {
+                    Ok(count) => {
+                        written = count;
+                        Ok(())
+                    }
+                    Err(error) => {
+                        pair_error = Some(error);
+                        Err(hex_lattice_contract::DeviceContractError::InvalidParameterValue)
+                    }
+                })
+                .map_err(|_| {
+                    pair_error.map_or(
+                        MutableInstrumentRuntimeError::Budget,
+                        MutableInstrumentRuntimeError::MidiProcessor,
+                    )
+                })?;
+            Ok(written)
+        } else {
+            pair.process_block_with_automation(input, frame_count, output, clock, values)
+                .map_err(MutableInstrumentRuntimeError::MidiProcessor)
+        }
     }
 
     fn find_bypassed(slots: &[Option<u64>], occurrence_id: u64) -> Option<usize> {
@@ -156,16 +218,15 @@ impl MidiProcessorStage {
             })
             .map(|block| block as &dyn hex_lattice::NativeParameterAutomation);
         if !has_host_bypass_lane && !self.bypassed && !Self::has_bypassed(&self.bypassed_scratch) {
-            let written = self
-                .pair
-                .process_block_with_automation(
-                    events.as_slice(),
-                    frame_count,
-                    &mut self.output_events[..capacity],
-                    clock,
-                    parameter_values,
-                )
-                .map_err(MutableInstrumentRuntimeError::MidiProcessor)?;
+            let written = Self::run_pair(
+                &mut self.pair,
+                self.modulation.as_deref_mut(),
+                events.as_slice(),
+                frame_count,
+                &mut self.output_events[..capacity],
+                clock,
+                parameter_values,
+            )?;
             events.clear();
             events.extend_from_slice(&self.output_events[..written]);
             return Ok(());
@@ -336,18 +397,18 @@ impl MidiProcessorStage {
         // at exact offsets without double-advancing during bypass transitions.
         let pair_out_len = if pair_in_len > 0
             || !self.pair.speculative_is_quiescent()
-            || (parameter_values.is_some() && !bypassed_at(0))
+            || ((parameter_values.is_some() || self.modulation.is_some()) && !bypassed_at(0))
         {
             let remaining = capacity.saturating_sub(bypass_out_len);
-            self.pair
-                .process_block_with_automation(
-                    &self.pair_input[..pair_in_len],
-                    frame_count,
-                    &mut self.output_events[..remaining],
-                    clock,
-                    parameter_values,
-                )
-                .map_err(MutableInstrumentRuntimeError::MidiProcessor)?
+            Self::run_pair(
+                &mut self.pair,
+                self.modulation.as_deref_mut(),
+                &self.pair_input[..pair_in_len],
+                frame_count,
+                &mut self.output_events[..remaining],
+                clock,
+                parameter_values,
+            )?
         } else {
             0
         };
@@ -367,17 +428,26 @@ impl MidiProcessorStage {
 
     pub(crate) fn commit_block(&mut self) {
         self.pair.commit_block();
+        if let Some(modulation) = &mut self.modulation {
+            let _ = modulation.commit();
+        }
         self.bypassed_primary = self.bypassed_scratch;
     }
 
     pub(crate) fn rollback_block(&mut self) {
         self.pair.rollback_block();
+        if let Some(modulation) = &mut self.modulation {
+            modulation.rollback();
+        }
         self.bypassed_scratch = self.bypassed_primary;
         self.pending_transient = None;
     }
 
     pub(crate) fn reset(&mut self) {
         self.pair.reset();
+        if let Some(modulation) = &mut self.modulation {
+            modulation.reset_all();
+        }
         self.bypassed_primary.fill(None);
         self.bypassed_scratch.fill(None);
         self.pending_transient = None;

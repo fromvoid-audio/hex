@@ -38,6 +38,7 @@ struct PreparedTrackMidiProcessor {
     identity: std::num::NonZeroU64,
     bypassed: bool,
     bypass_automation: Option<hex_lattice::PreparedParameterAutomation>,
+    modulation: Option<hex_lattice::PreparedModulationState>,
     factory: Box<dyn hex_lattice::midi_processor::PreparedNativeMidiProcessor>,
 }
 
