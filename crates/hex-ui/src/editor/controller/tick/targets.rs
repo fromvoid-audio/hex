@@ -82,10 +82,7 @@ impl EditorView {
         if !self.audio_detail.clip_view_open
             || !self.device_panel.active
             || self.project_generation != target.project_generation
-            || !matches!(
-                target.identity.device_type.as_str(),
-                Ok("hex.eq8" | "hex.eq")
-            )
+            || !crate::editor::device_panel::supports_eq_audition(target.identity.device_type)
         {
             return false;
         }

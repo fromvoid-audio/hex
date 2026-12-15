@@ -406,7 +406,7 @@ pub(in crate::editor::device_panel) fn effect_body(
             device_view,
             sample_rate,
         )
-    } else if device_view.type_id.as_str() == Ok("hex.eq8") {
+    } else if panel.as_str() == Ok("hex.eq8") {
         let sample_rate = view
             .state
             .as_ref()

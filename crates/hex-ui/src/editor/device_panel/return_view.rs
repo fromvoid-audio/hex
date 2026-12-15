@@ -115,7 +115,7 @@ pub(super) fn render(
     // The shared retirement helper owns both legacy and current EQ graphs.
     let alive_eq8: HashSet<_> = devices
         .iter()
-        .filter(|device| matches!(device.state().type_id().as_str(), Ok("hex.eq8" | "hex.eq")))
+        .filter(|device| eq8_panel::is_eq_panel(device.state().type_id()))
         .map(hex_project::Device::id)
         .collect();
     retire_removed_eq8_graphs(view, cx, &alive_eq8);
@@ -137,10 +137,7 @@ pub(super) fn render(
         && !devices.iter().any(|device| {
             device.id().value() == target.identity.device_id
                 && device.state().type_id() == target.identity.device_type
-                && matches!(
-                    target.identity.device_type.as_str(),
-                    Ok("hex.eq8" | "hex.eq")
-                )
+                && eq8_panel::is_eq_panel(target.identity.device_type)
         })
     {
         let _ = audio.control.audition_cancel();

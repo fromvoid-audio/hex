@@ -60,6 +60,7 @@ mod effect_preview;
 mod output_routing;
 pub(super) use compressor_panel::sidechain::drop_track_key;
 mod eq8_panel;
+pub(super) use eq8_panel::supports_eq_audition;
 mod eq_automation;
 mod eq_panel;
 mod limiter_panel;

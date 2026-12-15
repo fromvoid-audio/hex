@@ -111,6 +111,21 @@ pub(super) struct ResponseCache {
     lanes: Vec<[f32; 2]>,
 }
 
+pub(super) fn is_eq_panel(kind: hex_lattice_contract::DeviceTypeId) -> bool {
+    matches!(
+        hex_devices::effect_panel_type(kind).as_str(),
+        Ok("hex.eq8" | "hex.eq")
+    )
+}
+
+pub(in crate::editor) fn supports_eq_audition(kind: hex_lattice_contract::DeviceTypeId) -> bool {
+    is_eq_panel(kind)
+        && hex_devices::native_registry()
+            .ok()
+            .and_then(|registry| registry.definition(kind))
+            .is_some_and(|definition| definition.supports_transient_audition())
+}
+
 pub(super) fn render_body(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
@@ -218,7 +233,9 @@ pub(super) fn render_body(
         owner,
         device_view.type_id,
     ));
-    toolbar = toolbar.child(audition_toggle(view, cx, device));
+    if supports_eq_audition(device_view.type_id) {
+        toolbar = toolbar.child(audition_toggle(view, cx, device));
+    }
     toolbar = toolbar
         .child(div().flex_1())
         .child(theme::text(format!(
@@ -247,7 +264,7 @@ pub(super) fn render_body(
         },
     );
     let graph = if let Some(model) = graph_model {
-        graph_entity(view, cx, device, owner, model)
+        graph_entity(view, cx, device, owner, device_view.type_id, model)
     } else {
         return div()
             .id(ElementId::Name(

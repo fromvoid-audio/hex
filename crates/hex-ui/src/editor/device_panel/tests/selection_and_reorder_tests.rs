@@ -1292,6 +1292,13 @@ fn browser_instrument_dropped_on_instrument_card_replaces_in_place_and_retires_o
 fn eq8_panel_renders_on_regular_and_return_tracks_and_retires_on_owner_switch(
     cx: &mut TestAppContext,
 ) {
+    exercise_eq8_owners(cx, hex_devices::eq8::EQ8_TYPE_ID);
+}
+
+pub(super) fn exercise_eq8_owners(
+    cx: &mut TestAppContext,
+    type_id: hex_lattice_contract::DeviceTypeId,
+) {
     let service = Service::new(48_000, 8, 8_000_000).expect("service");
     let _initial = receive_service_event(&service);
     service
@@ -1312,7 +1319,7 @@ fn eq8_panel_renders_on_regular_and_return_tracks_and_retires_on_owner_switch(
         .submit(Request::AddNativeDevice {
             track,
             class: NativeDeviceClass::Effect,
-            type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static("hex.eq8")),
+            type_id: Box::new(type_id),
             before: None,
         })
         .expect("add regular EQ8");
@@ -1343,10 +1350,7 @@ fn eq8_panel_renders_on_regular_and_return_tracks_and_retires_on_owner_switch(
             hex_project::DeviceCommand::InsertReturnDevice {
                 return_track,
                 before: None,
-                state: hex_engine::default_native_device_state(
-                    hex_lattice_contract::DeviceTypeId::from_static("hex.eq8"),
-                )
-                .expect("EQ8 default state"),
+                state: hex_engine::default_native_device_state(type_id).expect("EQ8 default state"),
             },
         )))
         .expect("insert return EQ8");
