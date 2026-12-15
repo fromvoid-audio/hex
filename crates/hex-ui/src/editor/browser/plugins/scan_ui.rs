@@ -339,6 +339,7 @@ impl EditorView {
         );
         let active_theme = theme::ActiveTheme::get(cx);
         let selected = self.browser_row_selected(index);
+        let compact_status = compact_plugin_status(&row.status);
         let row = result_row(active_theme, selected)
             .id(("browser-vst3", index))
             .debug_selector(move || format!("browser-vst3-row-{index}"))
@@ -373,12 +374,48 @@ impl EditorView {
             .child(
                 result_label(
                     active_theme,
-                    row.status,
+                    compact_status,
                     selected,
                     theme::PaletteRole::Muted,
                 )
                 .debug_selector(move || format!("browser-vst3-status-{index}")),
             );
         Self::with_browser_device_drag(row, payload, cx)
+    }
+}
+
+/// Strip the repetitive insertion hint from inline browser rows; the full
+/// status text remains in the row tooltip.
+fn compact_plugin_status(status: &str) -> String {
+    status
+        .strip_suffix(" · drag or enter to insert")
+        .unwrap_or(status)
+        .to_owned()
+}
+
+#[cfg(test)]
+mod compact_status_tests {
+    use super::compact_plugin_status;
+
+    #[test]
+    fn strips_repetitive_insert_hint_while_keeping_warnings_intact() {
+        assert_eq!(
+            compact_plugin_status("vst3 instrument · drag or enter to insert"),
+            "vst3 instrument"
+        );
+        assert_eq!(
+            compact_plugin_status("vst3 effect · drag or enter to insert"),
+            "vst3 effect"
+        );
+        assert_eq!(
+            compact_plugin_status(
+                "last good · scan failed · vst3 effect · drag or enter to insert"
+            ),
+            "last good · scan failed · vst3 effect"
+        );
+        assert_eq!(
+            compact_plugin_status("vst3 effect · hosting unavailable"),
+            "vst3 effect · hosting unavailable"
+        );
     }
 }

@@ -620,7 +620,7 @@ pub(in crate::editor::device_panel) fn filter_summary(
         (20_005, "freq"),
         (20_006, "res"),
     ] {
-        row = row.child(compact_control(
+        row = row.child(shell_control(
             view,
             cx,
             binding,

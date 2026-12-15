@@ -194,11 +194,13 @@ impl EditorView {
         let mut slots = div()
             .id(id)
             .w_full()
+            .min_w_0()
             .min_h_0()
             .flex_1()
             .flex()
             .flex_col()
             .gap(px(2.0))
+            .overflow_x_hidden()
             .when(has_devices, |list| list.overflow_y_scroll());
         let mut tail = Gap {
             owner,
@@ -232,8 +234,10 @@ impl EditorView {
                 .id(("console-device-slot", device_id.value()))
                 .debug_selector(move || format!("console-device-slot-{}", device_id.value()))
                 .w_full()
+                .min_w_0()
                 .h(px(15.0))
                 .flex_shrink_0()
+                .overflow_hidden()
                 .rounded(px(2.0))
                 .px(px(3.0))
                 .relative()
@@ -242,8 +246,7 @@ impl EditorView {
                 .text_color(rgb(active_theme.color(text)))
                 .text_size(px(9.0))
                 .line_height(px(15.0))
-                .truncate()
-                .child(title.clone())
+                .child(div().w_full().min_w_0().truncate().child(title.clone()))
                 .tooltip(move |_, cx| {
                     cx.new(|_| super::super::transport::MiniTooltip {
                         kind: crate::tooltips::Kind::Identification,

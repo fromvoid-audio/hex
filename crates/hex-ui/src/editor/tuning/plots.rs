@@ -205,11 +205,13 @@ pub(super) fn pitch(
         );
         label(window, cx, format!("{}", i + 1), x - 3.0, mid - 31.0, role);
         if s.count() <= 16 || i == selected {
+            let text = format!("{:.1}¢", s.cents()[i]);
+            let label_x = (x - 15.0).clamp(left, (left + width - 34.0).max(left));
             label(
                 window,
                 cx,
-                format!("{:.1}¢", s.cents()[i]),
-                x - 15.0,
+                text,
+                label_x,
                 mid + 17.0,
                 theme::PaletteRole::Muted,
             );

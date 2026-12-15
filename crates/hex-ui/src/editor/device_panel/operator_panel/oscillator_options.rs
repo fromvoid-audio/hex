@@ -193,6 +193,6 @@ pub(super) fn feedback(
         .flex()
         .items_center()
         .gap(px(2.0))
-        .child(detail_caption(active_theme, ["a fb", "b fb", "c fb", "d fb"][operator]).w(px(44.0)))
+        .child(detail_caption(active_theme, ["1 fb", "2 fb", "3 fb", "4 fb"][operator]).w(px(44.0)))
         .child(control)
 }
