@@ -1400,3 +1400,54 @@ fn section_duplicate_shortcut_copies_song_content_and_is_one_history_step(cx: &m
         assert_eq!(actual, before);
     });
 }
+
+#[gpui::test]
+fn section_duplicate_shortcut_copies_selected_pattern_as_one_section(cx: &mut TestAppContext) {
+    let (handle, editor, ids) = fixture_with_length(cx, 12);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    for (beat, shift) in [(10, false), (2, true)] {
+        let point = editor.read_with(cx, |v, _| position(v, beat));
+        let modifiers = Modifiers {
+            shift,
+            ..Modifiers::default()
+        };
+        visual.simulate_mouse_down(point, MouseButton::Left, modifiers);
+        visual.simulate_mouse_up(point, MouseButton::Left, modifiers);
+        visual.run_until_parked();
+    }
+    let before = editor.read_with(cx, |v, _| {
+        assert_eq!(v.timeline_nav.sections.selection, ids);
+        v.state.as_ref().unwrap().project.snapshot()
+    });
+    visual.simulate_keystrokes("cmd-d");
+    editor.read_with(cx, |v, _| {
+        assert!(v.timeline_nav.sections.pending.is_some(), "{:?}", v.error)
+    });
+    let event = editor.update(cx, |v, _| next(&v.service));
+    assert!(event.error.is_none(), "{:?}", event.error);
+    let project = &event.state.project;
+    let sections = project.arrangement_sections();
+    assert_eq!(sections.len(), 3);
+    assert_eq!([sections[0].id(), sections[1].id()], ids);
+    let length = BeatTime::from_quarters(12).unwrap();
+    assert_eq!(sections[2].start(), length);
+    assert_eq!(sections[2].end(), BeatTime::from_quarters(24).unwrap());
+    let clips = project.tracks()[0].midi_clips();
+    assert_eq!(clips.len(), 2);
+    assert_eq!(clips[1].start(), length);
+    assert_eq!(clips[1].length(), length);
+    let copy = sections[2].id();
+    editor.update(cx, |v, cx| {
+        v.receive(event);
+        assert_eq!(v.timeline_nav.sections.selection, [copy]);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("cmd-z");
+    let undo = editor.update(cx, |v, _| next(&v.service));
+    assert!(undo.error.is_none(), "{:?}", undo.error);
+    let mut restored = undo.state.project.snapshot();
+    restored.next_id = before.next_id;
+    assert_eq!(restored, before);
+}

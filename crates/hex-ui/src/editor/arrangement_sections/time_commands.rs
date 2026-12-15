@@ -264,8 +264,13 @@ impl EditorView {
             self.error = Some("select a time range or scene to duplicate time".into());
             return true;
         };
+        self.duplicate_time_span(start, end);
+        true
+    }
+
+    pub(super) fn duplicate_time_span(&mut self, start: BeatTime, end: BeatTime) {
         let Some(state) = self.state.as_ref() else {
-            return true;
+            return;
         };
         let ((name, color), (gap_name, gap_color)) =
             Self::next_time_chunk_markers(&state.project, end);
@@ -280,7 +285,6 @@ impl EditorView {
                 gap_color,
             },
         ));
-        true
     }
 
     /// `Cmd+Shift+Delete` / `Cmd+Shift+Backspace`: Delete Time song-wide and
