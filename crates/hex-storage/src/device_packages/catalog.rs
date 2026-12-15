@@ -46,6 +46,7 @@ impl CatalogFile {
 
 mod persistence;
 
+pub use persistence::PendingDeviceInstall;
 pub(crate) use persistence::read_regular_file_bounded;
 
 fn decode_pinned_state(

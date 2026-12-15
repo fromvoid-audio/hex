@@ -8,6 +8,7 @@ use hex_session::service::Request;
 use std::path::PathBuf;
 
 mod loading_waveform;
+mod packages;
 mod preview;
 mod progress;
 pub(super) use loading_waveform::progressive_waveform_plot;
@@ -139,15 +140,7 @@ impl EditorView {
                 cx.notify();
             }
             ExternalDropKind::PackagesOnly(pkg_paths) => {
-                let count = pkg_paths.len();
-                let noun = if count == 1 { "package" } else { "packages" };
-                // Never auto-insert onto the hovered track when installing
-                // external .hexdevice packages (#2995).
-                self.error = None;
-                self.status = format!(
-                    "{count} .hexdevice {noun} ready for control-side install · hovered track unchanged"
-                );
-                cx.notify();
+                self.install_device_packages(pkg_paths, window, cx);
             }
         }
         self.interaction.external_audio_hover = None;

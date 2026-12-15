@@ -17,9 +17,10 @@ use hex_lattice_contract::NativeDeviceState;
 use hex_lattice_contract::package_abi::{DEVICE_KIND_AUDIO_EFFECT, DEVICE_KIND_INSTRUMENT};
 use hex_project::{Command, Created, DeviceId, Editor, TrackId};
 use hex_storage::device_packages::{
-    AdmissionPolicy, DevicePackageCatalog, InstallOutcome, InstalledPackageRecord,
-    PackageInstallError, PackageOrigin,
+    AdmissionPolicy, DevicePackageCatalog, InstalledPackageRecord, PackageInstallError,
+    PackageOrigin,
 };
+pub use hex_storage::device_packages::{InstallOutcome, PendingDeviceInstall};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 

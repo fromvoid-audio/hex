@@ -1174,6 +1174,19 @@ fn signed_release_binds_publisher_metadata_and_payload_before_install() {
     let release = encode_hexdevice_archive(&manifest, &files).unwrap();
     let tmp = TempLib::new("signed");
     let catalog = DevicePackageCatalog::open_and_recover(&tmp.0).unwrap();
+    let source = tmp.0.join("utility.hexdevice");
+    fs::write(&source, &fixture).unwrap();
+    assert!(matches!(
+        PendingDeviceInstall::inspect(&source),
+        Err(PackageInstallError::UntrustedProvenance(_))
+    ));
+    fs::write(&source, &release).unwrap();
+    let pending = PendingDeviceInstall::inspect(&source).unwrap();
+    assert_eq!(pending.publisher(), "hex.factory");
+    assert_eq!(pending.public_key(), key);
+    assert_eq!(pending.type_id(), "hex.pkg.utility");
+    fs::write(&source, b"replaced while awaiting consent").unwrap();
+    assert!(PendingDeviceInstall::inspect(&source).is_err());
     let mut policy = AdmissionPolicy::host_default();
     policy.allow_distribution_key("different.publisher", key.clone());
     assert!(matches!(
@@ -1197,6 +1210,10 @@ fn signed_release_binds_publisher_metadata_and_payload_before_install() {
     assert!(matches!(
         catalog.install_bytes(&release, &policy, None),
         Ok(InstallOutcome::Installed(_))
+    ));
+    assert!(matches!(
+        pending.install_approved(&tmp.0),
+        Ok(InstallOutcome::AlreadyInstalled(_))
     ));
     assert_eq!(catalog.list().unwrap().len(), 1);
 }

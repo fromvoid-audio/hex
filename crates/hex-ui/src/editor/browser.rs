@@ -388,6 +388,7 @@ pub(super) struct BrowserState {
     preview_preparations: usize,
     preview_in_flight: Option<PreviewRequest>,
     preview_pending: Option<PreviewRequest>,
+    pub(super) installing_packages: bool,
     device_catalog: Option<
         Result<
             Vec<(
@@ -497,6 +498,7 @@ impl BrowserState {
             preview_preparations: 0,
             preview_in_flight: None,
             preview_pending: None,
+            installing_packages: false,
             device_catalog: None,
             insertion_flight: None,
             pending_insertions: std::collections::VecDeque::new(),

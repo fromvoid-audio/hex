@@ -943,3 +943,82 @@ fn group_rename_keeps_focus_and_commits_while_external_audio_tracks_finish_impor
         assert_eq!(project.tracks().len(), 4);
     });
 }
+
+#[gpui::test]
+fn invalid_package_drop_finishes_without_import_or_library_publication(cx: &mut TestAppContext) {
+    let (project, _, _, _) = audio_project();
+    let (handle, editor) = editor_window(cx, project, Arc::default());
+    let files = BatchFiles::new();
+    let path = files.0.join("invalid.hexdevice");
+    std::fs::write(&path, b"invalid").unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |view, cx| {
+            view.browser
+                .set_test_preferences_path(files.0.join("browser.json"));
+            view.drop_external_paths(&[path], window, cx);
+            assert!(view.browser.installing_packages);
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert!(!view.browser.installing_packages);
+        assert!(view.error.as_ref().unwrap().contains("invalid.hexdevice"));
+        assert!(view.test_probes.last_enqueued_import_to_track.is_none());
+        assert!(view.test_probes.last_enqueued_import_to_new_track.is_none());
+    });
+    assert!(!files.0.join("devices").exists());
+}
+
+// The builder signed this macOS arm64 header over an inert 64-byte test payload.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[gpui::test]
+fn signed_device_drop_requires_consent_and_installs_once(cx: &mut TestAppContext) {
+    use hex_storage::device_packages::DevicePackageCatalog;
+    let (project, _, _, _) = audio_project();
+    let (handle, editor) = editor_window(cx, project, Arc::default());
+    let files = BatchFiles::new();
+    let path = files.0.join("example.hexdevice");
+    let header = include_bytes!("external_audio_drop/signed_test_header.json");
+    let mut bytes = b"HEXDEV01".to_vec();
+    bytes.extend_from_slice(&(header.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(header);
+    bytes.extend_from_slice(&[0xcf, 0xfa, 0xed, 0xfe]);
+    bytes.extend_from_slice(&[0; 60]);
+    std::fs::write(&path, bytes).unwrap();
+    let root = files.0.join("devices");
+    for (answer, expected) in [
+        ("cancel", "canceled"),
+        ("install", "installed"),
+        ("install", "already installed"),
+    ] {
+        cx.update_window(handle, |_, window, cx| {
+            editor.update(cx, |view, cx| {
+                view.browser
+                    .set_test_preferences_path(files.0.join("browser.json"));
+                view.drop_external_paths(std::slice::from_ref(&path), window, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.simulate_prompt_answer(answer);
+        cx.run_until_parked();
+        editor.read_with(cx, |view, _| {
+            assert!(view.error.is_none(), "{:?}", view.error);
+            assert!(view.status.ends_with(expected), "{}", view.status);
+            assert!(!view.browser.installing_packages);
+        });
+        if answer == "cancel" {
+            assert!(!root.exists());
+        } else {
+            assert_eq!(
+                DevicePackageCatalog::open_and_recover(&root)
+                    .unwrap()
+                    .list()
+                    .unwrap()
+                    .len(),
+                1
+            );
+        }
+    }
+}

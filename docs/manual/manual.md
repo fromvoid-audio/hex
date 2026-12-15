@@ -847,7 +847,7 @@ project limit for snapshot state payloads is 8 mib.
 - select a destination track and double-click the chain in the browser. hex restores devices in signal order, with midi processing before the instrument and effects appended after existing effects. occupied instrument slots and incompatible tracks are refused. undo removes the insertion in one step.
 - chains keep nested units and a/b settings. keep the referenced original media available in the local store and install the required device providers before loading a chain on another machine.
 - **factory library note**: hex does not yet ship a bundled factory preset library in the app bundle.
-- **`.hexdevice` packages**: hex includes an internal native device package abi, validator, and installer architecture, though all currently shipped devices run from the built-in rust registries.
+- **`.hexdevice` packages**: drop signed packages onto the arrangement separately from audio. compare the publisher and public key with a trusted source before choosing install. cancel skips that file. hex stores approved packages in its application support devices folder and preserves system quarantine. installation leaves tracks unchanged. installed packages are not yet available for playback in the desktop app.
 
 # modulation and modulators `[early / underdeveloped]`
 

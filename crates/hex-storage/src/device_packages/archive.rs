@@ -277,39 +277,7 @@ pub(super) fn parse_and_validate_archive<'a>(
     archive_bytes: &'a [u8],
     policy: &AdmissionPolicy,
 ) -> Result<ParsedPackage<'a>, PackageInstallError> {
-    if archive_bytes.len() > MAX_ARCHIVE_BYTES {
-        return Err(PackageInstallError::LimitExceeded(
-            "archive exceeds MAX_ARCHIVE_BYTES",
-        ));
-    }
-    if archive_bytes.len() < HEXDEVICE_ARCHIVE_MAGIC.len() + 4 {
-        return Err(PackageInstallError::MalformedArchive("archive truncated"));
-    }
-    if &archive_bytes[..8] != HEXDEVICE_ARCHIVE_MAGIC {
-        return Err(PackageInstallError::MalformedArchive(
-            "invalid archive magic",
-        ));
-    }
-    let header_len = u32::from_le_bytes([
-        archive_bytes[8],
-        archive_bytes[9],
-        archive_bytes[10],
-        archive_bytes[11],
-    ]) as usize;
-    let payload_start =
-        12usize
-            .checked_add(header_len)
-            .ok_or(PackageInstallError::MalformedArchive(
-                "header length overflow",
-            ))?;
-    if payload_start > archive_bytes.len() {
-        return Err(PackageInstallError::MalformedArchive(
-            "header exceeds archive",
-        ));
-    }
-    let header: HexDeviceArchiveHeader = serde_json::from_slice(&archive_bytes[12..payload_start])
-        .map_err(|_| PackageInstallError::InvalidManifest("manifest or header JSON rejected"))?;
-
+    let (header, payload_start) = read_header(archive_bytes)?;
     let manifest = &header.manifest;
     if manifest.schema_version != 1 {
         return Err(PackageInstallError::InvalidManifest(
@@ -503,4 +471,43 @@ pub(super) fn parse_and_validate_archive<'a>(
         package_sha256: sha256_hex(archive_bytes),
         files,
     })
+}
+
+pub(super) fn read_header(
+    archive_bytes: &[u8],
+) -> Result<(HexDeviceArchiveHeader, usize), PackageInstallError> {
+    if archive_bytes.len() > MAX_ARCHIVE_BYTES {
+        return Err(PackageInstallError::LimitExceeded(
+            "archive exceeds MAX_ARCHIVE_BYTES",
+        ));
+    }
+    if archive_bytes.len() < HEXDEVICE_ARCHIVE_MAGIC.len() + 4 {
+        return Err(PackageInstallError::MalformedArchive("archive truncated"));
+    }
+    if &archive_bytes[..8] != HEXDEVICE_ARCHIVE_MAGIC {
+        return Err(PackageInstallError::MalformedArchive(
+            "invalid archive magic",
+        ));
+    }
+    let header_len = u32::from_le_bytes([
+        archive_bytes[8],
+        archive_bytes[9],
+        archive_bytes[10],
+        archive_bytes[11],
+    ]) as usize;
+    let payload_start =
+        12usize
+            .checked_add(header_len)
+            .ok_or(PackageInstallError::MalformedArchive(
+                "header length overflow",
+            ))?;
+    if payload_start > archive_bytes.len() {
+        return Err(PackageInstallError::MalformedArchive(
+            "header exceeds archive",
+        ));
+    }
+    let header: HexDeviceArchiveHeader = serde_json::from_slice(&archive_bytes[12..payload_start])
+        .map_err(|_| PackageInstallError::InvalidManifest("manifest or header JSON rejected"))?;
+
+    Ok((header, payload_start))
 }

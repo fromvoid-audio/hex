@@ -120,6 +120,69 @@ pub(crate) fn read_regular_file_bounded(
     read_open_file_bounded(&file, max_bytes, limit_message)
 }
 
+/// A self-signed release held inert until the user approves this exact snapshot.
+/// The embedded public key proves integrity only. It never grants future trust.
+pub struct PendingDeviceInstall {
+    bytes: Vec<u8>,
+    quarantine: Option<Vec<u8>>,
+    publisher: String,
+    key: String,
+    type_id: String,
+}
+
+impl PendingDeviceInstall {
+    pub fn inspect(path: &Path) -> Result<Self, PackageInstallError> {
+        let file = open_regular_file_nofollow(path, "package archive path")?;
+        let quarantine = read_quarantine_xattr_fd(&file);
+        let bytes = read_open_file_bounded(&file, MAX_ARCHIVE_BYTES, "package too large")?;
+        let (header, _) = super::super::archive::read_header(&bytes)?;
+        let super::super::PackageProvenance::SignedDistribution {
+            publisher_key_id, ..
+        } = header.manifest.provenance
+        else {
+            return Err(PackageInstallError::UntrustedProvenance(
+                "only signed releases can be installed from the desktop",
+            ));
+        };
+        let pending = Self {
+            bytes,
+            quarantine,
+            publisher: header.manifest.publisher_id,
+            key: publisher_key_id,
+            type_id: header.manifest.type_id,
+        };
+        parse_and_validate_archive(&pending.bytes, &pending.policy())?;
+        Ok(pending)
+    }
+
+    fn policy(&self) -> AdmissionPolicy {
+        let mut policy = AdmissionPolicy::host_default();
+        policy.allow_distribution_key(&self.publisher, &self.key);
+        policy
+    }
+
+    pub fn publisher(&self) -> &str {
+        &self.publisher
+    }
+    pub fn public_key(&self) -> &str {
+        &self.key
+    }
+    pub fn type_id(&self) -> &str {
+        &self.type_id
+    }
+
+    /// The caller must obtain explicit consent for the displayed publisher/key.
+    pub fn install_approved(self, root: &Path) -> Result<InstallOutcome, PackageInstallError> {
+        DevicePackageCatalog::open_and_recover(root)?.install_bytes_with_quarantine(
+            &self.bytes,
+            PackageOrigin::User,
+            self.quarantine.as_deref(),
+            &self.policy(),
+            None,
+        )
+    }
+}
+
 impl DevicePackageCatalog {
     /// Atomically validate and install a `.hexdevice` archive file into an
     /// immutable generation directory and commit it to `catalog.json`.
