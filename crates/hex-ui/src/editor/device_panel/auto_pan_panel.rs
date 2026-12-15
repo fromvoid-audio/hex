@@ -107,7 +107,8 @@ pub(super) fn preview(
         return cached.curve.clone();
     }
     let curve = (|| {
-        let mut draft = state.clone();
+        let mut draft =
+            hex_devices::device_previews::effect_preview_state(state).map_err(|e| e.to_string())?;
         for (index, value) in values.into_iter().enumerate() {
             if !same_value(value, canonical_values[index]) {
                 draft = hex_engine::patch_native_device_parameter_for_class(

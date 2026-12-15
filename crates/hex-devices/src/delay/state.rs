@@ -20,6 +20,11 @@ pub const RIGHT_DIVISION: ParameterId = ParameterId::from_static(8);
 pub const LEFT_OFFSET: ParameterId = ParameterId::from_static(9);
 pub const RIGHT_OFFSET: ParameterId = ParameterId::from_static(10);
 pub const LINK: ParameterId = ParameterId::from_static(11);
+pub const LINKED_PAIRS: [(ParameterId, ParameterId); 3] = [
+    (TIME, RIGHT_TIME),
+    (LEFT_SYNC, RIGHT_SYNC),
+    (LEFT_DIVISION, RIGHT_DIVISION),
+];
 pub const SMOOTHING: ParameterId = ParameterId::from_static(12);
 pub const PING_PONG: ParameterId = ParameterId::from_static(13);
 pub const FREEZE: ParameterId = ParameterId::from_static(14);
@@ -465,19 +470,11 @@ impl NativeDeviceMetadata for DelayDefinition {
         };
         s.set(id, v);
         if id == LINK && s.flag(LINK) {
-            for (left, right) in [
-                (TIME, RIGHT_TIME),
-                (LEFT_SYNC, RIGHT_SYNC),
-                (LEFT_DIVISION, RIGHT_DIVISION),
-            ] {
+            for (left, right) in LINKED_PAIRS {
                 s.set(right, s.value(left));
             }
         } else if s.flag(LINK) {
-            for (left, right) in [
-                (TIME, RIGHT_TIME),
-                (LEFT_SYNC, RIGHT_SYNC),
-                (LEFT_DIVISION, RIGHT_DIVISION),
-            ] {
+            for (left, right) in LINKED_PAIRS {
                 if id == left {
                     s.set(right, v);
                 } else if id == right {

@@ -34,3 +34,34 @@ pub use crate::saturator::{
     SaturatorTransferCurve, transfer_curve as native_saturator_transfer_curve,
 };
 pub use crate::shifter::{ShifterLfoPreview, lfo_preview as native_shifter_lfo_preview};
+
+/// Adapt an edited control bank for the panel's preview math only. The actual
+/// project, cache key, runtime and subsequent edits retain the package state.
+pub fn effect_preview_state(
+    state: &hex_lattice_contract::NativeDeviceState,
+) -> Result<hex_lattice_contract::NativeDeviceState, hex_lattice_contract::DeviceContractError> {
+    use hex_lattice_contract::DeviceContractError::InvalidDescriptor;
+    let panel = crate::effect_panel_type(state.type_id());
+    if panel == state.type_id() {
+        return Ok(state.clone());
+    }
+    let package = crate::native_registry()?
+        .definition(state.type_id())
+        .ok_or(InvalidDescriptor)?;
+    let builtin = crate::builtin_effect_registry()?
+        .definition(panel)
+        .ok_or(InvalidDescriptor)?;
+    let mut preview = builtin.default_state()?;
+    // Apply link mode before the timing pair so unlinked values stay independent.
+    if panel == crate::delay::TYPE_ID {
+        let link = crate::delay::LINK;
+        preview = builtin.patch_parameter(&preview, link, package.read_parameter(state, link)?)?;
+    }
+    for parameter in builtin.descriptors_for_state(&preview)? {
+        let value = package.read_parameter(state, parameter.id)?;
+        if value != builtin.read_parameter(&preview, parameter.id)? {
+            preview = builtin.patch_parameter(&preview, parameter.id, value)?;
+        }
+    }
+    Ok(preview)
+}

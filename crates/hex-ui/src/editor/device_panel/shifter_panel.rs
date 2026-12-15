@@ -63,6 +63,13 @@ pub(super) struct PreviewCache {
     curve: Result<ShifterLfoPreview, String>,
 }
 
+#[cfg(all(test, feature = "ui-test-support"))]
+impl PreviewCache {
+    pub(super) fn has_preview(&self) -> bool {
+        self.curve.is_ok()
+    }
+}
+
 fn same_value(a: ParameterValue, b: ParameterValue) -> bool {
     match (a, b) {
         (ParameterValue::Float(a), ParameterValue::Float(b)) => a.to_bits() == b.to_bits(),
@@ -133,7 +140,8 @@ pub(super) fn preview(
         return cached.curve.clone();
     }
     let curve = (|| {
-        let mut draft = state.clone();
+        let mut draft =
+            hex_devices::device_previews::effect_preview_state(state).map_err(|e| e.to_string())?;
         for (index, &id) in PREVIEW_PARAMS.iter().enumerate() {
             if !same_value(values[index], canonical_values[index]) {
                 draft = hex_engine::patch_native_device_parameter_for_class(
