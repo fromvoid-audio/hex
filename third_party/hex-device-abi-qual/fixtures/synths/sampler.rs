@@ -159,6 +159,7 @@ pub struct Settings {
     trigger: bool,
     base_note: u8,
     slices: usize,
+    authored: Option<hex_lattice_contract::NativeDeviceState>,
 }
 
 pub(super) fn prepare(
@@ -178,6 +179,7 @@ pub(super) fn prepare(
         trigger: true,
         base_note: 36,
         slices: 1,
+        authored: None,
     };
     if let Some(bank) = values {
         if bank.len() != meta.descriptors.len() {
@@ -203,17 +205,60 @@ pub(super) fn prepare(
     Some(Box::new(Synth::Sampler(settings)))
 }
 
+// Full editor setup supersedes the older normalized setup controls. Live
+// parameter events still use the same IDs for automation during playback.
+#[unsafe(no_mangle)]
+pub extern "C" fn sampler_restore(
+    synth: &mut Synth,
+    bytes: &[u8; PACKAGE_ABI_MAX_STATE_BYTES as usize],
+    len: u32,
+) -> bool {
+    let Synth::Sampler(settings) = synth else {
+        return false;
+    };
+    let Some((version, payload)) = bytes
+        .get(..len as usize)
+        .and_then(|b| b.split_first_chunk::<4>())
+    else {
+        return false;
+    };
+    let Ok(state) = hex_lattice_contract::NativeDeviceState::new(
+        SAMPLER,
+        u32::from_le_bytes(*version),
+        payload.to_vec(),
+    ) else {
+        return false;
+    };
+    if SamplerState::from_native(&state).is_err() {
+        return false;
+    }
+    settings.authored = Some(state);
+    true
+}
+
 impl Settings {
     pub(super) fn bind(&self, resources: &dyn DeviceResources, tail: &mut u32) -> Option<Synth> {
         let view = resources.get(0)?;
+        let binding = DeviceAssetReference {
+            slot: view.slot,
+            asset: view.identity.asset,
+        };
+        if let Some(authored) = &self.authored {
+            let state = authored.clone().with_asset_references(vec![binding]).ok()?;
+            return voices(
+                &DEFINITION,
+                &state,
+                self.rate,
+                resources,
+                &self.meta.live,
+                tail,
+            );
+        }
         let mut state = SamplerState::for_source_frames(view.pcm.frames())
             .ok()?
             .to_native()
             .ok()?
-            .with_asset_references(vec![DeviceAssetReference {
-                slot: view.slot,
-                asset: view.identity.asset,
-            }])
+            .with_asset_references(vec![binding])
             .ok()?;
         for &(i, raw) in &self.edits {
             state = if i < self.meta.live.len() {

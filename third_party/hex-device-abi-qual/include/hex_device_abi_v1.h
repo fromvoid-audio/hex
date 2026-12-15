@@ -37,6 +37,9 @@ extern "C" {
 #define HEX_CAP_INSTRUMENT_RESET (1ull << 16)
 /* Export hex_device_abi_v1_prepare. Input is the complete descriptor-order
    table. Return descriptor latency. Setup controls receive no process events. */
+/* Combined with HEX_CAP_STATE_PERSISTENCE, each fresh instance receives
+ * nonempty set_state before the full bank, then resource binding. Empty
+ * state uses create defaults. A failed stage rejects the instance. */
 #define HEX_CAP_INSTRUMENT_PREPARE (1ull << 17)
 /* Requires HEX_CAP_INSTRUMENT_PREPARE. The last prepare argument then
    points to two writable uint32_t values: latency and maximum release in

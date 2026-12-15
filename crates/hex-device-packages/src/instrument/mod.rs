@@ -80,6 +80,23 @@ impl InstalledPackageInstrument {
         Ok(self)
     }
 
+    /// Replace the opaque setup of a stateful instrument on control. The
+    /// module validates its own bytes before resource binding and publication.
+    pub fn with_preparation_state(
+        &self,
+        original: &NativeDeviceState,
+        setup: &[u8],
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        let required = CAP_STATE_PERSISTENCE | CAP_INSTRUMENT_PREPARE;
+        if self.capabilities() & required != required {
+            return Err(DeviceContractError::InvalidDescriptor);
+        }
+        let (params, _) = self.shared.validate_and_decode(original)?;
+        let payload = encode_param_wrapped_state(&self.shared.identity, &params, setup)?;
+        NativeDeviceState::new(self.shared.type_id, self.state_version(), payload)?
+            .with_host_metadata_from(original)
+    }
+
     pub fn capabilities(&self) -> u64 {
         self.shared.descriptor.capabilities
     }
@@ -171,39 +188,52 @@ const _: () = assert!(PACKAGE_ABI_MAX_PARAMS == PACKAGE_ABI_MAX_PARAM_EVENTS);
 // Keep resource factories inline. Apply setup values once on control and
 // keep them out of the runtime automation descriptors.
 #[derive(Clone, Copy)]
-#[allow(
-    clippy::large_enum_variant,
-    reason = "resource factories must have a fixed inline bound"
-)]
-enum InitialState {
-    Raw {
-        bytes: [u8; PACKAGE_ABI_MAX_STATE_BYTES as usize],
-        len: u16,
-    },
-    Parameters {
-        values: [f32; WIDE],
-        len: u16,
-    },
+struct InitialState {
+    // Pack the bank after the opaque bytes. Together they already fit in
+    // the project envelope, so mixed setups need no extra factory storage.
+    bytes: [u8; PACKAGE_ABI_MAX_STATE_BYTES as usize],
+    raw_len: u16,
+    count: u16,
 }
 
 impl InitialState {
+    fn new(raw: &[u8], params: &[(u32, f32)]) -> Result<Self, DeviceContractError> {
+        let mut bytes = [0; PACKAGE_ABI_MAX_STATE_BYTES as usize];
+        let (setup, bank) = bytes
+            .split_at_mut_checked(raw.len())
+            .ok_or(DeviceContractError::StateTooLarge)?;
+        setup.copy_from_slice(raw);
+        if params.len() > WIDE || params.len() > bank.len() / 4 {
+            return Err(DeviceContractError::StateTooLarge);
+        }
+        for (dst, (_, value)) in bank.chunks_exact_mut(4).zip(params) {
+            dst.copy_from_slice(&value.to_le_bytes());
+        }
+        Ok(Self {
+            bytes,
+            raw_len: raw.len() as u16,
+            count: params.len() as u16,
+        })
+    }
+
     fn apply(
         &self,
         instance: &mut PackageInstance,
         descriptor: &AbiDescriptor,
     ) -> Result<u32, AbiStatus> {
-        match self {
-            Self::Raw { bytes, len } => {
-                if *len != 0 {
-                    instance.set_state(&bytes[..usize::from(*len)])?;
-                }
-                Ok(descriptor.tail_frames)
-            }
-            Self::Parameters { values, len } => instance.prepare_instrument(
-                &values[..usize::from(*len)],
-                descriptor.reported_latency_frames,
-            ),
+        let (setup, bank) = self.bytes.split_at(usize::from(self.raw_len));
+        if !setup.is_empty() {
+            instance.set_state(setup)?;
         }
+        if self.count == 0 {
+            return Ok(descriptor.tail_frames);
+        }
+        let mut values = [0.; WIDE];
+        let values = &mut values[..usize::from(self.count)];
+        for (dst, bytes) in values.iter_mut().zip(bank.chunks_exact(4)) {
+            *dst = f32::from_le_bytes(bytes.try_into().map_err(|_| AbiStatus::InvalidArg)?);
+        }
+        instance.prepare_instrument(values, descriptor.reported_latency_frames)
     }
 }
 
@@ -322,28 +352,12 @@ impl InstalledPackageInstrument {
         if descriptor.capabilities & CAP_STATE_PERSISTENCE == 0 && !raw_state.is_empty() {
             return Err(DeviceContractError::MalformedState);
         }
-        let initial = if descriptor.capabilities & CAP_INSTRUMENT_PREPARE != 0 {
-            let mut values = [0.; WIDE];
-            for (slot, &(_, v)) in values.iter_mut().zip(&params) {
-                *slot = v;
-            }
-            InitialState::Parameters {
-                values,
-                len: u16::try_from(params.len())
-                    .map_err(|_| DeviceContractError::MalformedState)?,
-            }
+        let bank = if descriptor.capabilities & CAP_INSTRUMENT_PREPARE != 0 {
+            params.as_slice()
         } else {
-            let mut bytes = [0; PACKAGE_ABI_MAX_STATE_BYTES as usize];
-            bytes
-                .get_mut(..raw_state.len())
-                .ok_or(DeviceContractError::MalformedState)?
-                .copy_from_slice(raw_state);
-            InitialState::Raw {
-                bytes,
-                len: u16::try_from(raw_state.len())
-                    .map_err(|_| DeviceContractError::MalformedState)?,
-            }
+            &[]
         };
+        let initial = InitialState::new(raw_state, bank)?;
         let mut bindings = Bindings::<R> {
             entries: [AbiResourceDescriptor::empty(); R],
             len: state.asset_references().len(),

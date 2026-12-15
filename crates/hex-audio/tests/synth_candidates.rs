@@ -685,7 +685,11 @@ fn compare_sampled(
                         if mode == 2 {
                             authored = patch_sampler_slices_on_control(
                                 SamplerSliceEdit::Replace {
-                                    starts: vec![0, 128, 256, 384],
+                                    starts: if trigger {
+                                        vec![0, 91, 272, 401]
+                                    } else {
+                                        vec![0, 128, 256, 384]
+                                    },
                                     base_note: Some(60),
                                 },
                                 &authored,
@@ -699,6 +703,16 @@ fn compare_sampled(
                                 )
                                 .unwrap();
                             assert!(package.prepare_instrument(&invalid, &ctx).is_err());
+                            if trigger {
+                                let mut setup = authored.state_version().to_le_bytes().to_vec();
+                                setup.extend_from_slice(authored.payload());
+                                candidate =
+                                    package.with_preparation_state(&candidate, &setup).unwrap();
+                                let truncated = package
+                                    .with_preparation_state(&candidate, &setup[..5])
+                                    .unwrap();
+                                assert!(package.prepare_instrument(&truncated, &ctx).is_err());
+                            }
                         }
                         let a = prepare(stock, &authored);
                         let b = prepare(package, &candidate);
