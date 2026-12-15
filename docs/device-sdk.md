@@ -144,6 +144,19 @@ Hex sends current control values again. There is no synthetic reset frame.
 The comparison Sine bank reserves 64 voices including releases. When
 full, it retires the oldest released note before admitting a new one.
 
+## Prepare instrument parameters
+
+For structural settings, declare `HEX_CAP_INSTRUMENT_PREPARE` together
+with `HEX_CAP_TYPED_PARAMETERS`. Use `HEX_PARAM_SETUP` on each control
+that requires new voices. Export `hex_device_abi_v1_prepare` with the
+`HexPrepareFn` signature. Hex passes all values in descriptor order on
+the control thread, including settings that accept automation. Return
+the declared latency in frames and reject unsupported combinations.
+Hex tests the configuration before publishing and repeats it when
+creating each instance. Setup controls remain editable and saved, and
+only live controls receive parameter events. This mode stores the
+parameter table alone and excludes `HEX_CAP_STATE_PERSISTENCE`.
+
 ## Prepare latency and lookahead
 
 For an effect whose latency depends on the sample rate or a selector,

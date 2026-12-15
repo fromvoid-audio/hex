@@ -122,7 +122,7 @@ impl NativeDeviceMetadata for InstalledPackageEffect {
     ) -> Result<Option<ParameterSemantics>, DeviceContractError> {
         let value = self.shared.read_parameter(state, parameter)?;
         Ok((self.capabilities() & CAP_PARAMETER_EVENTS != 0
-            && self.shared.setup != Some(parameter))
+            && !self.shared.setup.contains(&parameter))
         .then_some(event_semantics(value)))
     }
 
@@ -219,7 +219,7 @@ impl NativeDeviceDefinition for InstalledPackageEffect {
                 .create_instance(context.sample_rate)
                 .map_err(|_| DeviceContractError::RuntimeAllocation)?;
             descriptor.reported_latency_frames = probe
-                .prepare_effect(&base_values[..params.len()])
+                .prepare_parameters(&base_values[..params.len()])
                 .map_err(|_| DeviceContractError::InvalidParameterValue)?;
             if descriptor.reported_latency_frames > hex_lattice::MAX_RESERVED_BYPASS_FRAMES {
                 return Err(DeviceContractError::UnsupportedProcessingClass);
@@ -228,7 +228,7 @@ impl NativeDeviceDefinition for InstalledPackageEffect {
         let factory = PreparedInstalledEffect {
             module: self.shared.module.clone(),
             descriptor,
-            setup: self.shared.setup,
+            setup: self.shared.setup.first().copied(),
             sample_rate: context.sample_rate,
             initial_raw_state: raw_state.to_vec(),
             parameters: self.shared.parameters.clone(),
@@ -308,7 +308,7 @@ impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
                 .map_err(|_| DeviceContractError::MalformedState)?;
         }
         if self.descriptor.capabilities & CAP_EFFECT_PREPARE != 0
-            && instance.prepare_effect(&self.base_values[..self.parameters.len()])
+            && instance.prepare_parameters(&self.base_values[..self.parameters.len()])
                 != Ok(self.descriptor.reported_latency_frames)
         {
             return Err(DeviceContractError::InvalidDescriptor);

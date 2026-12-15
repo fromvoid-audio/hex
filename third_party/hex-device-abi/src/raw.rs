@@ -341,18 +341,20 @@ impl RawPackageModule {
             } else {
                 None
             };
-        let prepare =
-            if descriptor.capabilities & hex_lattice_contract::package_abi::CAP_EFFECT_PREPARE != 0
-            {
-                // SAFETY: Negotiation requires this exact v1 symbol and signature.
-                Some(unsafe {
-                    *handle
-                        .get::<PrepareFn>(b"hex_device_abi_v1_prepare\0")
-                        .map_err(|_| AbiStatus::UnsupportedAbi)?
-                })
-            } else {
-                None
-            };
+        let prepare = if descriptor.capabilities
+            & (hex_lattice_contract::package_abi::CAP_EFFECT_PREPARE
+                | hex_lattice_contract::package_abi::CAP_INSTRUMENT_PREPARE)
+            != 0
+        {
+            // SAFETY: Negotiation requires this exact v1 symbol and signature.
+            Some(unsafe {
+                *handle
+                    .get::<PrepareFn>(b"hex_device_abi_v1_prepare\0")
+                    .map_err(|_| AbiStatus::UnsupportedAbi)?
+            })
+        } else {
+            None
+        };
         let resource_vtable = if (descriptor.capabilities & CAP_BORROWED_RESOURCES) != 0 {
             // SAFETY: The optional symbol has the v1 resource entry signature.
             let res_entry =
@@ -477,7 +479,7 @@ impl RawPackageModule {
 }
 
 impl RawPackageInstance {
-    pub(crate) fn prepare_effect(&mut self, values: &[f32]) -> Result<u32, AbiStatus> {
+    pub(crate) fn prepare_parameters(&mut self, values: &[f32]) -> Result<u32, AbiStatus> {
         if crate::is_in_realtime_callback() {
             return Err(AbiStatus::InvalidState);
         }

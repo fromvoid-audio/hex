@@ -153,7 +153,7 @@ def build_package(
         if target_os == "windows":
             # Clang targeting the MSVC ABI. Export only negotiated entry points.
             cmd.extend(["-Wl,/Brepro", "-Wl,/export:hex_device_abi_v1_entry"])
-            if capabilities & (1 << 14):
+            if capabilities & ((1 << 14) | (1 << 17)):
                 cmd.append("-Wl,/export:hex_device_abi_v1_prepare")
             if capabilities & (1 << 13):
                 cmd.append("-Wl,/export:hex_device_abi_v1_clock")
