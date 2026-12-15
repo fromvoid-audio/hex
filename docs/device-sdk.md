@@ -194,8 +194,9 @@ The checkout also includes `scripts/build_effect_candidates.py`. Use the
 same arguments as the Utility builder, adding `--effect chorus` to build
 one device. Build the matching validator first with
 `cargo build --locked -p hex-session --example hex-device-check`.
-Each archive links a standalone copy of the processor and uses the generic
-parameter panel. These comparison builds have independent IDs. They
+Each archive links a standalone copy of the processor. Hex shares native
+panels with recognized candidates whose entire typed control bank matches.
+Other packages use their declared UI or the generic parameter panel. These comparison builds have independent IDs. They
 do not replace built-in devices in existing projects.
 
 Effects and instruments with more than 64 controls must declare `HEX_CAP_WIDE_PARAMETERS`.
@@ -216,6 +217,14 @@ Effects with their own transaction buffers may combine
 `HexClockFn` signature. Copy the borrowed beat positions (Q32.32 quarter
 notes) and micro-BPM values for the next chunk only. A zero count means
 the host has no clock for that chunk.
+
+For dynamics meters, declare `HEX_CAP_DYNAMICS_METER` with
+`HEX_CAP_FINISH_BLOCK` and `HEX_CAP_PROCESS_HISTORY`. Export
+`hex_device_abi_v1_take_dynamics_meter` using `HexTakeDynamicsMeterFn`.
+Drain committed peaks only. Return 1 with nonnegative finite left and right
+gain reduction in dB, a nonnegative finite linear detector peak and a 0 or 1
+clip flag. Return 0 for no reading. Never retain the pointer, allocate or
+block. A rollback must discard speculative peaks.
 
 ## Use an effect on a Drum Rack pad
 

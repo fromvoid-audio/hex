@@ -71,6 +71,11 @@ impl RawPackageInstance {
     pub(crate) fn prepare_parameters(&mut self, _values: &[f32]) -> Result<[u32; 2], AbiStatus> {
         Err(AbiStatus::UnsupportedAbi)
     }
+    pub(crate) fn take_dynamics_meter(
+        &mut self,
+    ) -> Option<hex_lattice_contract::package_abi::AbiDynamicsMeter> {
+        None
+    }
     pub(crate) fn send_clock(
         &mut self,
         _frames: &[hex_lattice_contract::package_abi::AbiClockFrame],

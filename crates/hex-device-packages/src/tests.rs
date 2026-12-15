@@ -1904,6 +1904,37 @@ fn sidechain_negotiation_refuses_unmatched_keys_before_invoking_native_code() {
 }
 
 #[test]
+fn effect_meter_requires_the_negotiated_symbol_and_discards_invalid_output() {
+    let tmp = TempDir::new("meter");
+    let mut source = String::from("#define HEX_EXAMPLE_PAD 1\n");
+    source.push_str(
+        &include_str!("../../../third_party/hex-device-abi-qual/fixtures/soft_clip_v1.c").replace(
+            "HEX_CAP_PROCESS_HISTORY;",
+            "HEX_CAP_PROCESS_HISTORY | HEX_CAP_FINISH_BLOCK | HEX_CAP_DYNAMICS_METER;",
+        ),
+    );
+    source.push_str("\nvoid hex_device_abi_v1_finish_block(void *instance, uint32_t commit) { (void)instance; (void)commit; }\n");
+    let missing = compile_inline_fixture(&tmp, "missing_meter", &source);
+    assert!(matches!(
+        PackageModule::load(&missing),
+        Err(AbiStatus::UnsupportedAbi)
+    ));
+    source.push_str(
+        r#"
+uint32_t hex_device_abi_v1_take_dynamics_meter(void *instance, HexAbiDynamicsMeter *out) {
+    (void)instance;
+    out->post_input_peak = NAN;
+    return 1;
+}
+"#,
+    );
+    let invalid = compile_inline_fixture(&tmp, "invalid_meter", &source);
+    let module = PackageModule::load(&invalid).unwrap();
+    let mut instance = module.create_instance(48000).unwrap();
+    assert_eq!(instance.take_dynamics_meter(), None);
+}
+
+#[test]
 fn configured_effect_refuses_excessive_or_inconsistent_latency_before_rendering() {
     let tmp = TempDir::new("configured");
     let mut source = include_str!("../../../third_party/hex-device-abi-qual/fixtures/utility_v1.c")

@@ -195,6 +195,28 @@ pub const CAP_FINISH_BLOCK: u64 = 1 << 12;
 pub const CAP_EFFECT_CLOCK: u64 = 1 << 13;
 /// Configure an effect on control and report latency at the actual rate.
 pub const CAP_EFFECT_PREPARE: u64 = 1 << 14;
+/// Export hex_device_abi_v1_take_dynamics_meter for committed readings.
+pub const CAP_DYNAMICS_METER: u64 = 1 << 22;
+
+/// Fixed-size output borrowed for one drain. Positive gain reduction is in
+/// dB, detector peak is linear. Only 0 and 1 are valid clip indicators.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AbiDynamicsMeter {
+    pub reduction_db: [f32; 2],
+    pub post_input_peak: f32,
+    pub clipped: u32,
+}
+
+impl AbiDynamicsMeter {
+    pub fn is_valid(&self) -> bool {
+        self.clipped <= 1
+            && self.post_input_peak.is_finite()
+            && self.post_input_peak >= 0.0
+            && self.reduction_db.iter().all(|v| v.is_finite() && *v >= 0.0)
+    }
+}
+
 /// Setup-only value. Effects support one choice, instruments support multiple typed controls.
 pub const PARAM_SETUP: u32 = 1 << 16;
 #[derive(Clone, Copy, Debug, Default)]
@@ -229,6 +251,7 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_PROCESS_HISTORY
     | CAP_FINISH_BLOCK
     | CAP_EFFECT_CLOCK
+    | CAP_DYNAMICS_METER
     | CAP_EFFECT_PREPARE
     | CAP_WIDE_PARAMETERS
     | CAP_INSTRUMENT_RESET
@@ -385,6 +408,10 @@ impl AbiDescriptor {
             && (self.device_kind != DEVICE_KIND_AUDIO_EFFECT
                 || self.capabilities & (CAP_STATE_PERSISTENCE | CAP_ZERO_LATENCY) != 0
                 || self.reported_latency_frames != 0)
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
+        if self.capabilities & CAP_DYNAMICS_METER != 0 && self.capabilities & CAP_FINISH_BLOCK == 0
         {
             return Err(AbiStatus::InvalidArg);
         }
@@ -1115,6 +1142,41 @@ mod tests {
             reserved1: 0,
             type_id,
         }
+    }
+
+    #[test]
+    fn dynamics_meter_requires_committed_effect_and_finite_readings() {
+        let mut d = valid_descriptor();
+        d.capabilities |= CAP_DYNAMICS_METER;
+        assert!(d.validate().is_err());
+        d.capabilities |= CAP_PROCESS_HISTORY | CAP_FINISH_BLOCK;
+        assert!(d.validate().is_ok());
+        assert_eq!(std::mem::size_of::<AbiDynamicsMeter>(), 16);
+        let meter = AbiDynamicsMeter::default();
+        assert!(meter.is_valid());
+        for v in [f32::NAN, f32::INFINITY, -1.0] {
+            assert!(
+                !AbiDynamicsMeter {
+                    reduction_db: [0., v],
+                    ..meter
+                }
+                .is_valid()
+            );
+            assert!(
+                !AbiDynamicsMeter {
+                    post_input_peak: v,
+                    ..meter
+                }
+                .is_valid()
+            );
+        }
+        assert!(
+            !AbiDynamicsMeter {
+                clipped: 2,
+                ..meter
+            }
+            .is_valid()
+        );
     }
 
     #[test]

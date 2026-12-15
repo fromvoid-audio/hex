@@ -35,6 +35,7 @@ static int32_t describe(HexAbiDescriptor *d) {
         .capabilities = (WIDE ? HEX_CAP_WIDE_PARAMETERS : 0) | HEX_CAP_AUDIO_EFFECT | HEX_CAP_PARAMETER_EVENTS |
             (PREPARE ? HEX_CAP_EFFECT_PREPARE : (LATENCY ? 0 : HEX_CAP_ZERO_LATENCY)) |
             (KEYED ? HEX_CAP_STEREO_SIDECHAIN : 0) | HEX_CAP_TYPED_PARAMETERS |
+            (METER ? HEX_CAP_DYNAMICS_METER : 0) |
             HEX_CAP_PROCESS_HISTORY | HEX_CAP_FINISH_BLOCK | (USE_CLOCK ? HEX_CAP_EFFECT_CLOCK : 0),
         .reported_latency_frames = LATENCY,
         .parameter_count = effect_count(&source_id), .type_id_len = sizeof(type_id)-1, .tail_frames = UINT32_MAX,
@@ -151,6 +152,14 @@ uint32_t hex_device_abi_v1_is_quiet(const void *instance) {
 void hex_device_abi_v1_finish_block(void *instance, uint32_t commit) {
     effect_finish(((Instance *)instance)->processor, commit);
 }
+
+#if METER
+extern uint32_t effect_meter(Processor *, HexAbiDynamicsMeter *);
+uint32_t hex_device_abi_v1_take_dynamics_meter(void *instance, HexAbiDynamicsMeter *out) {
+    if (!instance || !out) return 0;
+    return effect_meter(((Instance *)instance)->processor, out);
+}
+#endif
 
 void hex_device_abi_v1_clock(void *instance, const HexAbiClockFrame *clock, uint32_t count) {
     Instance *s = instance;

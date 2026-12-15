@@ -188,6 +188,9 @@ fn signed_effects_match_their_registered_processors() {
                 reference.begin_block();
                 process(&mut *reference, &mut expected);
                 reference.commit_block();
+                let expected_meter = reference.take_dynamics_meter();
+                let cleared = reference.take_dynamics_meter();
+                let mut readings = [None; 3];
                 let stats = allocation_counter::measure(|| {
                     for commit in [false, true] {
                         actual.copy_from_slice(&signal);
@@ -195,8 +198,11 @@ fn signed_effects_match_their_registered_processors() {
                         process(&mut *rt, &mut actual);
                         if commit {
                             rt.commit_block();
+                            readings[1] = rt.take_dynamics_meter();
+                            readings[2] = rt.take_dynamics_meter();
                         } else {
                             rt.rollback_block();
+                            readings[0] = rt.take_dynamics_meter();
                         }
                     }
                 });
@@ -209,6 +215,13 @@ fn signed_effects_match_their_registered_processors() {
                     ),
                     (0, 0, 0, 0)
                 );
+                assert_eq!(readings, [cleared, expected_meter, cleared], "{name} {len}");
+                if matches!(name, "compressor" | "limiter" | "gate") && len == 1031 {
+                    assert!(
+                        expected_meter.is_some_and(|meter| meter.post_input_peak > 0.0),
+                        "{name}"
+                    );
+                }
                 for (i, (a, b)) in actual.iter().zip(expected).enumerate() {
                     assert_eq!(*a, b, "{name} frame {i} of {len}");
                 }

@@ -22,6 +22,7 @@ EFFECTS = {
 
 def build(name, library, work, args):
     latency = EFFECTS[name]
+    meter = name in {"compressor", "gate", "limiter"}
     keyed = name in {"compressor", "gate"}
     prepare = latency is None
     wide = name == "eq8"
@@ -29,7 +30,7 @@ def build(name, library, work, args):
     package = f"hex.pkg.{name}.full"
     source = work / f"{name}.c"
     source.write_text(f'#define SOURCE_ID "hex.{name}"\n#define PACKAGE_ID "{package}"\n'
-                      f'#define USE_CLOCK {int(clock)}\n#define WIDE {int(wide)}\n#define PREPARE {int(prepare)}\n#define KEYED {int(keyed)}\n#define LATENCY {latency or 0}\n' + (SOURCE / "device.c").read_text())
+                      f'#define METER {int(meter)}\n#define USE_CLOCK {int(clock)}\n#define WIDE {int(wide)}\n#define PREPARE {int(prepare)}\n#define KEYED {int(keyed)}\n#define LATENCY {latency or 0}\n' + (SOURCE / "device.c").read_text())
     archive = args.out / f"{name}.hexdevice"
     capabilities = 1 | 4 | 1024 | 2048 | 4096
     if prepare:
@@ -40,6 +41,8 @@ def build(name, library, work, args):
         capabilities |= 1 << 15
     if keyed:
         capabilities |= 1 << 9
+    if meter:
+        capabilities |= 1 << 22
     if clock:
         capabilities |= 1 << 13
     builder.build_package(
