@@ -31,9 +31,12 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
     device_panel::bind_modulator_keys(cx);
     cx.bind_keys([
         KeyBinding::new("cmd-,", OpenSettings, None),
+        KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("escape", ThemeSettingsEscape, Some("hex_theme_settings")),
         KeyBinding::new("§", ToggleMetronome, Some(METRONOME_KEY_CONTEXT)),
         KeyBinding::new("§", ToggleMetronome, Some("hex_browser")),
+        KeyBinding::new("cmd-k", ToggleMetronome, Some(METRONOME_KEY_CONTEXT)),
+        KeyBinding::new("cmd-k", ToggleMetronome, Some("hex_browser")),
         // `s` (toggle isolated solo for selected track(s)), `shift-s`
         // (additively toggle selected track(s) solo), `alt-s` (clear regular
         // solos while retaining locked solos), `shift-alt-s` (toggle locked
@@ -175,7 +178,6 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             Some(EDITOR_PRINTABLE_KEY_CONTEXT),
         ),
         KeyBinding::new("cmd-l", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT)),
-        KeyBinding::new("cmd-w", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT)),
         // `b` toggles draw mode inside the midi editor (`hex_midi`).
         // Arrangement has no draw mode, so `b` bounces and mutes sources there,
         // while `cmd-b` bounces while retaining the originals unmuted.
@@ -371,10 +373,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn section_key_metronome_binding_parses_and_respects_text_and_numeric_contexts() {
-        let keystroke = gpui::Keystroke::parse("§").expect("§ keystroke must parse");
-        assert_eq!(keystroke.key, "§");
-        assert_eq!(keystroke.modifiers, gpui::Modifiers::none());
+    fn metronome_bindings_parse_for_ansi_and_iso_and_respect_text_and_numeric_contexts() {
+        let iso = gpui::Keystroke::parse("§").expect("§ keystroke must parse");
+        assert_eq!(iso.key, "§");
+        assert_eq!(iso.modifiers, gpui::Modifiers::none());
+        let ansi = gpui::Keystroke::parse("cmd-k").expect("cmd-k keystroke must parse");
+        assert_eq!(ansi.key, "k");
+        assert_eq!(ansi.modifiers, gpui::Modifiers::command());
 
         let editor_predicate =
             gpui::KeyBindingContextPredicate::parse(METRONOME_KEY_CONTEXT).unwrap();
@@ -410,10 +415,13 @@ mod tests {
             &["hex_browser_inline_edit hex_text_editing"]
         ));
 
-        let editor_binding = KeyBinding::new("§", ToggleMetronome, Some(METRONOME_KEY_CONTEXT));
-        let browser_binding = KeyBinding::new("§", ToggleMetronome, Some("hex_browser"));
-        assert_eq!(editor_binding.keystrokes().len(), 1);
-        assert_eq!(browser_binding.keystrokes().len(), 1);
+        for chord in ["§", "cmd-k"] {
+            let editor_binding =
+                KeyBinding::new(chord, ToggleMetronome, Some(METRONOME_KEY_CONTEXT));
+            let browser_binding = KeyBinding::new(chord, ToggleMetronome, Some("hex_browser"));
+            assert_eq!(editor_binding.keystrokes().len(), 1);
+            assert_eq!(browser_binding.keystrokes().len(), 1);
+        }
     }
 
     #[test]
@@ -446,9 +454,9 @@ mod tests {
     }
 
     #[test]
-    fn command_w_loop_toggle_binding_parses_and_respects_text_editing_context() {
-        let keystroke = gpui::Keystroke::parse("cmd-w").expect("cmd-w keystroke must parse");
-        assert_eq!(keystroke.key, "w");
+    fn command_l_loop_toggle_binding_parses_and_respects_text_editing_context() {
+        let keystroke = gpui::Keystroke::parse("cmd-l").expect("cmd-l keystroke must parse");
+        assert_eq!(keystroke.key, "l");
         assert_eq!(keystroke.modifiers, gpui::Modifiers::command());
 
         let predicate = gpui::KeyBindingContextPredicate::parse(TOGGLE_LOOP_KEY_CONTEXT).unwrap();
@@ -467,7 +475,7 @@ mod tests {
         assert!(!matches(&["hex_project_tempo_editor hex_text_editing"]));
         assert!(!matches(&["hex_browser_search"]));
 
-        let binding = KeyBinding::new("cmd-w", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT));
+        let binding = KeyBinding::new("cmd-l", ToggleLoop, Some(TOGGLE_LOOP_KEY_CONTEXT));
         assert_eq!(binding.keystrokes().len(), 1);
     }
 
@@ -636,7 +644,7 @@ mod metronome_shortcut_ui_tests {
     use std::sync::Arc;
 
     #[gpui::test]
-    fn section_key_toggles_metronome_in_editor_and_browser_but_types_in_search(
+    fn metronome_shortcuts_toggle_in_editor_and_browser_but_section_key_types_in_search(
         cx: &mut TestAppContext,
     ) {
         cx.update(bind_editor_keys);
@@ -645,25 +653,44 @@ mod metronome_shortcut_ui_tests {
             hex_project::Project::new(48_000).unwrap(),
             Arc::default(),
         );
+        let _output_serial = hex_audio::worker_fixture::serial_output();
+        let (mut output, _backend) =
+            hex_audio::worker_fixture::open_after_retirement(48_000, true).unwrap();
+        let client = output.take_client().unwrap();
+        editor.update(cx, |view, _| {
+            view.audio = Some(crate::EditorAudio {
+                control: client,
+                sample_rate: 48_000,
+                label: "test".into(),
+                spectrum_error: None,
+                mode: hex_session::DocumentAudioMode::Resident,
+            });
+        });
         let visual = &mut VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
 
-        // Editor focus: `§` queues a metronome toggle.
+        // Editor focus: both `§` (ISO) and `cmd-k` (ANSI) queue a metronome toggle.
         visual.update(|window, cx| editor.read(cx).focus.focus(window));
-        visual.simulate_keystrokes("§");
-        visual.run_until_parked();
-        editor.update(visual, |view, _| {
-            assert!(
-                view.audio_pub
-                    .pending_audio_commands
-                    .iter()
-                    .any(|pending| matches!(pending.action, PlaybackAction::SetMetronome(true))),
-                "pressing § in editor must queue metronome enable"
-            );
-            view.audio_pub.pending_audio_commands.clear();
-        });
+        for chord in ["§", "cmd-k"] {
+            visual.simulate_keystrokes(chord);
+            visual.run_until_parked();
+            editor.update(visual, |view, _| {
+                assert!(
+                    view.audio_pub
+                        .pending_audio_commands
+                        .iter()
+                        .any(|pending| matches!(
+                            pending.action,
+                            PlaybackAction::SetMetronome(true)
+                        )),
+                    "pressing {chord} in editor must queue metronome enable"
+                );
+                view.audio_pub.pending_audio_commands.clear();
+                view.audio_pub.desired_metronome = None;
+            });
+        }
 
-        // Browser results focus: `§` also toggles the metronome.
+        // Browser results focus: both `§` and `cmd-k` toggle the metronome.
         editor.update(visual, |view, cx| {
             view.browser.open = true;
             view.browser.section = super::super::browser::BrowserSection::Instruments;
@@ -680,18 +707,24 @@ mod metronome_shortcut_ui_tests {
                 "hex_browser"
             );
         });
-        visual.simulate_keystrokes("§");
-        visual.run_until_parked();
-        editor.update(visual, |view, _| {
-            assert!(
-                view.audio_pub
-                    .pending_audio_commands
-                    .iter()
-                    .any(|pending| matches!(pending.action, PlaybackAction::SetMetronome(true))),
-                "pressing § in browser results must queue metronome enable"
-            );
-            view.audio_pub.pending_audio_commands.clear();
-        });
+        for chord in ["§", "cmd-k"] {
+            visual.simulate_keystrokes(chord);
+            visual.run_until_parked();
+            editor.update(visual, |view, _| {
+                assert!(
+                    view.audio_pub
+                        .pending_audio_commands
+                        .iter()
+                        .any(|pending| matches!(
+                            pending.action,
+                            PlaybackAction::SetMetronome(true)
+                        )),
+                    "pressing {chord} in browser results must queue metronome enable"
+                );
+                view.audio_pub.pending_audio_commands.clear();
+                view.audio_pub.desired_metronome = None;
+            });
+        }
 
         // Browser search focus: `§` types into search and does not toggle metronome.
         let search = visual.debug_bounds("browser-search").unwrap().center();
@@ -715,7 +748,7 @@ mod loop_toggle_shortcut_ui_tests {
     use std::sync::Arc;
 
     #[gpui::test]
-    fn command_w_toggles_loop_on_and_off_across_modes_and_respects_text_editing(
+    fn command_l_toggles_loop_on_and_off_across_modes_and_respects_text_editing(
         cx: &mut TestAppContext,
     ) {
         cx.update(bind_editor_keys);
@@ -746,8 +779,8 @@ mod loop_toggle_shortcut_ui_tests {
             })
         };
 
-        // Arrangement: cmd-w toggles loop on, preserving bounds.
-        visual.simulate_keystrokes("cmd-w");
+        // Arrangement: cmd-l toggles loop on, preserving bounds.
+        visual.simulate_keystrokes("cmd-l");
         super::super::loop_selection_ui_test::pump(&editor, visual);
         let region = loop_region(visual).unwrap();
         assert_eq!(
@@ -755,8 +788,8 @@ mod loop_toggle_shortcut_ui_tests {
             (24_000, 48_000, true)
         );
 
-        // Arrangement: cmd-w toggles loop off, preserving bounds.
-        visual.simulate_keystrokes("cmd-w");
+        // Arrangement: cmd-l toggles loop off, preserving bounds.
+        visual.simulate_keystrokes("cmd-l");
         super::super::loop_selection_ui_test::pump(&editor, visual);
         let region = loop_region(visual).unwrap();
         assert_eq!(
@@ -764,42 +797,42 @@ mod loop_toggle_shortcut_ui_tests {
             (24_000, 48_000, false)
         );
 
-        // Computer MIDI keyboard enabled: cmd-w still toggles loop on (unlike plain `w`).
+        // Computer MIDI keyboard enabled: cmd-l still toggles loop on (unlike plain `w`).
         editor.update(visual, |view, _| {
             view.recording.computer_keyboard.enabled = true;
         });
-        visual.simulate_keystrokes("cmd-w");
+        visual.simulate_keystrokes("cmd-l");
         super::super::loop_selection_ui_test::pump(&editor, visual);
         assert!(loop_region(visual).unwrap().enabled());
 
-        // Session mode: cmd-w toggles loop off.
+        // Session mode: cmd-l toggles loop off.
         editor.update(visual, |view, cx| {
             view.recording.computer_keyboard.enabled = false;
             view.mode = EditorMode::Session;
             cx.notify();
         });
-        visual.simulate_keystrokes("cmd-w");
+        visual.simulate_keystrokes("cmd-l");
         super::super::loop_selection_ui_test::pump(&editor, visual);
         assert!(!loop_region(visual).unwrap().enabled());
 
-        // Text editing (tempo field): cmd-w must not toggle loop.
+        // Text editing (tempo field): cmd-l must not toggle loop.
         let revision = editor.read_with(visual, |view, _| view.state.as_ref().unwrap().revision);
         let tempo = visual.debug_bounds("project-tempo-value").unwrap().center();
         visual.simulate_click(tempo, Modifiers::default());
         visual.run_until_parked();
-        visual.simulate_keystrokes("cmd-w");
+        visual.simulate_keystrokes("cmd-l");
         super::super::loop_selection_ui_test::pump(&editor, visual);
         editor.read_with(visual, |view, _| {
             assert_eq!(
                 view.state.as_ref().unwrap().revision,
                 revision,
-                "numeric text editing must prevent cmd-w loop toggle"
+                "numeric text editing must prevent cmd-l loop toggle"
             );
         });
         visual.simulate_keystrokes("escape");
         visual.update(|window, cx| editor.read(cx).focus.focus(window));
 
-        // No loop region present: cmd-w is a no-op and does not create one.
+        // No loop region present: cmd-l is a no-op and does not create one.
         editor.update(visual, |view, _| {
             assert!(view.enqueue(hex_session::service::Request::Edit(
                 hex_project::Command::from(hex_project::TrackCommand::ClearLoopRegion)
@@ -807,11 +840,49 @@ mod loop_toggle_shortcut_ui_tests {
         });
         super::super::loop_selection_ui_test::pump(&editor, visual);
         let revision = editor.read_with(visual, |view, _| view.state.as_ref().unwrap().revision);
-        visual.simulate_keystrokes("cmd-w");
+        visual.simulate_keystrokes("cmd-l");
         super::super::loop_selection_ui_test::pump(&editor, visual);
         assert!(loop_region(visual).is_none());
         editor.read_with(visual, |view, _| {
             assert_eq!(view.state.as_ref().unwrap().revision, revision);
+        });
+    }
+
+    #[gpui::test]
+    fn command_w_triggers_close_window_instead_of_loop_toggle(cx: &mut TestAppContext) {
+        cx.update(bind_editor_keys);
+        let (handle, editor) = super::super::clip_drag_ui_test::editor_window(
+            cx,
+            hex_project::Project::new(48_000).unwrap(),
+            Arc::default(),
+        );
+        let visual = &mut VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        visual.update(|window, cx| editor.read(cx).focus.focus(window));
+
+        // Seed a disabled loop region so the project is dirty and close prompts
+        // instead of closing immediately; verify cmd-w does NOT toggle looping.
+        editor.update(visual, |view, _| {
+            assert!(view.enqueue(hex_session::service::Request::Edit(
+                hex_project::Command::from(hex_project::TrackCommand::SetLoopRegion {
+                    start: 24_000,
+                    end: 48_000,
+                    enabled: false,
+                })
+            )));
+        });
+        super::super::loop_selection_ui_test::pump(&editor, visual);
+
+        visual.simulate_keystrokes("cmd-w");
+        visual.run_until_parked();
+        editor.read_with(visual, |view, _| {
+            let region = view.state.as_ref().unwrap().project.loop_region().unwrap();
+            assert!(!region.enabled(), "cmd-w must not toggle loop playback");
+            assert!(
+                view.persistence.close_prompt_open
+                    || view.persistence.automation_close_preflight.frozen(),
+                "cmd-w must route through window close guard on dirty project"
+            );
         });
     }
 }

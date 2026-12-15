@@ -1,6 +1,6 @@
 //! Native application menus dispatch the editor's existing guarded actions.
 use super::{
-    AddMidiClip, AddMidiTrack, AddTrack, CancelUpdate, ExportProject, ImportAudio,
+    AddMidiClip, AddMidiTrack, AddTrack, CancelUpdate, CloseWindow, ExportProject, ImportAudio,
     InstallUpdateOnQuit, NewProject, OpenAutomationRecovery, OpenProject, OpenRecentProject,
     OpenRelinkedProject, OpenSettings, PanTimelineLeft, PanTimelineRight, QuitFromMenu,
     RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject, RecoverUntitledProject, Redo,
@@ -82,6 +82,8 @@ fn application_menus(recent_projects: &[PathBuf]) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action(theme::text("import audio…"), ImportAudio),
                 MenuItem::action(theme::text("export wav…"), ExportProject),
+                MenuItem::separator(),
+                MenuItem::action(theme::text("close window"), CloseWindow),
             ],
         },
         Menu {

@@ -1,7 +1,7 @@
 //! Root action handlers for browser, naming, settings, transport, MIDI mode, and project lifecycle.
 
 use super::super::{
-    CancelDragOrStop, EditorView, ImportAudio, NewProject, NewStreamingProject,
+    CancelDragOrStop, CloseWindow, EditorView, ImportAudio, NewProject, NewStreamingProject,
     OpenAutomationRecovery, OpenProject, OpenRecentProject, OpenRelinkedProject,
     OpenStreamingProject, QuantizeArrangementClip, QuantizeMidiNotes, RecoverKeptSession,
     RecoverPreviousSave, RecoverSavedProject, RecoverUntitledProject, Redo, ResetDefaultTemplate,
@@ -295,6 +295,11 @@ impl EditorView {
         .on_action(cx.trace(|view, _: &TogglePlay, window, cx| {
             view.toggle_play_with_clip_cursor(view.focused_clip_editor_play_start(window));
             cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &CloseWindow, window, cx| {
+            if view.request_window_close(window, cx) {
+                window.remove_window();
+            }
         }))
         .on_action(cx.trace(|view, _: &ToggleMetronome, _, cx| {
             view.toggle_metronome();
