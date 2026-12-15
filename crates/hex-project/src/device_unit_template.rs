@@ -484,7 +484,17 @@ pub(crate) fn relative_modulation(bank: &DeviceModulation) -> Result<DeviceModul
     for (index, source) in sources.iter_mut().enumerate() {
         source.id = source_key(index)?;
     }
-    let mut routes = bank.routes().to_vec();
+    let mut routes: Vec<_> = bank
+        .routes()
+        .iter()
+        .copied()
+        .filter(|route| {
+            !matches!(
+                route.destination,
+                ModulationDestination::PeerDevice { .. } | ModulationDestination::Mixer(_)
+            )
+        })
+        .collect();
     for (index, route) in routes.iter_mut().enumerate() {
         route.id = ModulationRouteId::new((sources.len() + index) as u64 + 1)
             .map_err(|_| Invalid("portable modulation route identity is out of bounds"))?;
@@ -513,6 +523,14 @@ fn validate_relative_modulation(node: &PortableDeviceNode) -> Result<(), Invalid
         ));
     }
     for route in routes {
+        if matches!(
+            route.destination,
+            ModulationDestination::PeerDevice { .. } | ModulationDestination::Mixer(_)
+        ) {
+            return Err(Invalid(
+                "portable device presets cannot contain cross-device or mixer modulation routes",
+            ));
+        }
         if let ModulationDestination::Device {
             device_type,
             target,

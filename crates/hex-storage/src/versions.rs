@@ -39,7 +39,12 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = EXTENDED_DEVICE_MODULATION_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = DAW_WIDE_MODULATION_SCHEMA_VERSION;
+/// Schema 162 persists DAW-wide cross-device (`PeerDevice`) and track/return/main
+/// mixer (`Mixer`) modulation route destinations (`daw_wide_modulation` capability).
+/// Historical schemas `<= 161` migrate cleanly with no external routes, and
+/// projects without DAW-wide modulation routes retain their prior minimum schema.
+pub const DAW_WIDE_MODULATION_SCHEMA_VERSION: u32 = 162;
 /// Schema 161 persists device modulator banks on Subtractive, Wavetable,
 /// Multisample, Drum Rack, VST3 instruments, and track/source MIDI processors
 /// (`extended_device_modulation` capability). Historical schemas `<= 160`

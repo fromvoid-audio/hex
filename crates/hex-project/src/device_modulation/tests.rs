@@ -642,3 +642,231 @@ fn removing_a_slot_modulator_removes_all_its_mappings_in_one_undoable_edit() {
         &after_remove
     );
 }
+
+#[test]
+fn daw_wide_peer_device_and_mixer_routes_validate_reject_cycles_and_prune_on_delete() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track_a) = editor
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+            name: "a".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected track a");
+    };
+    let Created::Track(track_b) = editor
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+            name: "b".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected track b");
+    };
+    let Created::ReturnTrack(ret_a) = editor
+        .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+            name: "reverb".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected return track");
+    };
+    let effect_type = DeviceTypeId::from_static("hex.utility");
+    let effect_state = NativeDeviceState::new(effect_type, 1, vec![0; 4]).unwrap();
+    let Created::Device(dev_a) = editor
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
+            track: track_a,
+            before: None,
+            state: effect_state.clone(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected dev_a");
+    };
+    let Created::Device(dev_b) = editor
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
+            track: track_b,
+            before: None,
+            state: effect_state,
+        }))
+        .unwrap()
+    else {
+        panic!("expected dev_b");
+    };
+
+    // Valid PeerDevice (dev_a -> dev_b) and all 6 Mixer targets.
+    let next = editor.project().next_identity();
+    let s_a = source(next);
+    let peer_route = route(
+        next + 1,
+        next,
+        ModulationDestination::PeerDevice {
+            device: dev_b,
+            device_type: effect_type,
+            target: DeviceAutomationTarget::Parameter(ParameterId::from_static(1)),
+            vst3_class: None,
+        },
+    );
+    let mixer_routes = [
+        route(
+            next + 2,
+            next,
+            ModulationDestination::Mixer(MixerModulationTarget::TrackGain(track_b)),
+        ),
+        route(
+            next + 3,
+            next,
+            ModulationDestination::Mixer(MixerModulationTarget::TrackPan(track_b)),
+        ),
+        route(
+            next + 4,
+            next,
+            ModulationDestination::Mixer(MixerModulationTarget::TrackSend {
+                track: track_a,
+                return_track: ret_a,
+            }),
+        ),
+        route(
+            next + 5,
+            next,
+            ModulationDestination::Mixer(MixerModulationTarget::ReturnGain(ret_a)),
+        ),
+        route(
+            next + 6,
+            next,
+            ModulationDestination::Mixer(MixerModulationTarget::ReturnPan(ret_a)),
+        ),
+        route(
+            next + 7,
+            next,
+            ModulationDestination::Mixer(MixerModulationTarget::MainGain),
+        ),
+    ];
+    let mut all_routes = vec![peer_route];
+    all_routes.extend(mixer_routes);
+    let mod_a = DeviceModulation::new(vec![s_a], all_routes).unwrap();
+    editor
+        .execute(Command::from(
+            crate::DeviceCommand::ReplaceDeviceModulation {
+                device: dev_a,
+                modulation: mod_a.clone(),
+            },
+        ))
+        .unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .device(dev_a)
+            .unwrap()
+            .modulation()
+            .routes()
+            .len(),
+        7
+    );
+
+    // Self-targeting PeerDevice must fail.
+    let bad_next = editor.project().next_identity();
+    let self_peer = DeviceModulation::new(
+        vec![source(bad_next)],
+        vec![route(
+            bad_next + 1,
+            bad_next,
+            ModulationDestination::PeerDevice {
+                device: dev_b,
+                device_type: effect_type,
+                target: DeviceAutomationTarget::HostOutputGain,
+                vst3_class: None,
+            },
+        )],
+    )
+    .unwrap();
+    assert!(
+        editor
+            .execute(Command::from(
+                crate::DeviceCommand::ReplaceDeviceModulation {
+                    device: dev_b,
+                    modulation: self_peer,
+                },
+            ))
+            .is_err()
+    );
+
+    // Cross-device cycle (dev_b -> dev_a while dev_a -> dev_b is enabled) must fail.
+    let cyc_next = editor.project().next_identity();
+    let cycle_mod = DeviceModulation::new(
+        vec![source(cyc_next)],
+        vec![route(
+            cyc_next + 1,
+            cyc_next,
+            ModulationDestination::PeerDevice {
+                device: dev_a,
+                device_type: effect_type,
+                target: DeviceAutomationTarget::HostOutputGain,
+                vst3_class: None,
+            },
+        )],
+    )
+    .unwrap();
+    assert!(
+        editor
+            .execute(Command::from(
+                crate::DeviceCommand::ReplaceDeviceModulation {
+                    device: dev_b,
+                    modulation: cycle_mod,
+                },
+            ))
+            .is_err()
+    );
+
+    // Removing dev_b prunes only the PeerDevice route targeting dev_b, and Undo restores it.
+    editor
+        .execute(Command::from(crate::DeviceCommand::RemoveDevice(dev_b)))
+        .unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .device(dev_a)
+            .unwrap()
+            .modulation()
+            .routes()
+            .len(),
+        6
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project().device(dev_a).unwrap().modulation(), &mod_a);
+
+    // Removing ret_a prunes TrackSend, ReturnGain, and ReturnPan (3 routes), leaving 4.
+    editor
+        .execute(Command::from(crate::TrackCommand::RemoveReturnTrack(ret_a)))
+        .unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .device(dev_a)
+            .unwrap()
+            .modulation()
+            .routes()
+            .len(),
+        4
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project().device(dev_a).unwrap().modulation(), &mod_a);
+
+    // Removing track_b prunes PeerDevice(dev_b), TrackGain(track_b), TrackPan(track_b) (3 routes).
+    editor
+        .execute(Command::from(crate::TrackCommand::RemoveTracks(vec![
+            track_b,
+        ])))
+        .unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .device(dev_a)
+            .unwrap()
+            .modulation()
+            .routes()
+            .len(),
+        4
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project().device(dev_a).unwrap().modulation(), &mod_a);
+}

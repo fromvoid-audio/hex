@@ -3744,3 +3744,150 @@ fn schema_161_extended_device_modulation_roundtrip_and_version_gate() {
     json["version"] = serde_json::json!(crate::REFERENCE_TRACK_SCHEMA_VERSION);
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
 }
+
+#[test]
+fn schema_162_daw_wide_modulation_roundtrip_and_version_gate() {
+    use hex_lattice_contract::{
+        DeviceAutomationTarget, DeviceTypeId, NativeDeviceState, ParameterId,
+    };
+    use hex_project::{
+        Command, Created, DeviceCommand, DeviceModulation, DeviceModulationRoute, Editor,
+        ElementColor, MixerModulationTarget, ModulationAmount, ModulationDestination,
+        ModulationOutputId, ModulationRange, ModulationRouteId, ModulationSourceId, Modulator,
+        TrackCommand,
+    };
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track_a) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "lead".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected track a");
+    };
+    let Created::ReturnTrack(ret_a) = editor
+        .execute(Command::from(TrackCommand::AddReturnTrack {
+            name: "verb".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected return track");
+    };
+    let fx_type = DeviceTypeId::from_static("hex.utility");
+    let fx_state = NativeDeviceState::new(fx_type, 1, vec![0; 4]).unwrap();
+    let Created::Device(dev_a) = editor
+        .execute(Command::from(DeviceCommand::InsertDevice {
+            track: track_a,
+            before: None,
+            state: fx_state.clone(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected dev_a");
+    };
+    let Created::Device(dev_b) = editor
+        .execute(Command::from(DeviceCommand::InsertDevice {
+            track: track_a,
+            before: None,
+            state: fx_state,
+        }))
+        .unwrap()
+    else {
+        panic!("expected dev_b");
+    };
+
+    assert!(
+        crate::schema_version_for(editor.project()) < crate::DAW_WIDE_MODULATION_SCHEMA_VERSION
+    );
+
+    let next = editor.project().next_identity();
+    let source_id = ModulationSourceId::new(next).unwrap();
+    let macro_state =
+        NativeDeviceState::new(hex_lattice_contract::modulator::MACRO_VALUE, 1, vec![0; 4])
+            .unwrap();
+    let mk = |offset: u64, destination| DeviceModulationRoute {
+        id: ModulationRouteId::new(next + offset).unwrap(),
+        source: source_id,
+        output: ModulationOutputId::MAIN,
+        destination,
+        amount: ModulationAmount::new(0.5).unwrap(),
+        range: ModulationRange::default(),
+        enabled: true,
+    };
+    let modulation = DeviceModulation::new(
+        vec![Modulator {
+            id: source_id,
+            color: ElementColor::default(),
+            enabled: true,
+            state: macro_state,
+        }],
+        vec![
+            mk(
+                1,
+                ModulationDestination::PeerDevice {
+                    device: dev_b,
+                    device_type: fx_type,
+                    target: DeviceAutomationTarget::Parameter(ParameterId::from_static(1)),
+                    vst3_class: None,
+                },
+            ),
+            mk(
+                2,
+                ModulationDestination::Mixer(MixerModulationTarget::TrackGain(track_a)),
+            ),
+            mk(
+                3,
+                ModulationDestination::Mixer(MixerModulationTarget::TrackPan(track_a)),
+            ),
+            mk(
+                4,
+                ModulationDestination::Mixer(MixerModulationTarget::TrackSend {
+                    track: track_a,
+                    return_track: ret_a,
+                }),
+            ),
+            mk(
+                5,
+                ModulationDestination::Mixer(MixerModulationTarget::ReturnGain(ret_a)),
+            ),
+            mk(
+                6,
+                ModulationDestination::Mixer(MixerModulationTarget::ReturnPan(ret_a)),
+            ),
+            mk(
+                7,
+                ModulationDestination::Mixer(MixerModulationTarget::MainGain),
+            ),
+        ],
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(DeviceCommand::ReplaceDeviceModulation {
+            device: dev_a,
+            modulation,
+        }))
+        .unwrap();
+
+    let project = editor.project();
+    assert_eq!(
+        crate::schema_version_for(project),
+        crate::DAW_WIDE_MODULATION_SCHEMA_VERSION
+    );
+    let encoded = crate::encode(project).unwrap();
+    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::DAW_WIDE_MODULATION_SCHEMA_VERSION);
+    assert!(
+        json["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "daw_wide_modulation")
+    );
+    let decoded = crate::decode(&encoded).unwrap();
+    assert_eq!(&decoded, project);
+
+    // Downgrading schema 162 to 161 while carrying daw_wide_modulation must refuse cleanly.
+    json["version"] = serde_json::json!(crate::EXTENDED_DEVICE_MODULATION_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+}

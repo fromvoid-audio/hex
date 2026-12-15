@@ -272,6 +272,11 @@ impl BankDto {
                             .into(),
                         parameter: parameter.value(),
                     },
+                    ModulationDestination::PeerDevice { .. } | ModulationDestination::Mixer(_) => {
+                        return Err(StorageError::Invalid(
+                            "older schema cannot save daw-wide modulation routes",
+                        ));
+                    }
                 };
                 Ok(Route {
                     id: route.id.value(),
@@ -432,6 +437,18 @@ pub(crate) fn contains_extended_device_modulation(project: &Project) -> bool {
             .is_some_and(|device| !device.modulation().is_empty())
     });
     has_extended_source || has_track_midi_mod
+}
+
+/// Schema 162 persists cross-device (`PeerDevice`) and mixer (`Mixer`) modulation routes.
+pub(crate) fn contains_daw_wide_modulation(project: &Project) -> bool {
+    project.devices().any(|device| {
+        device.modulation().routes().iter().any(|route| {
+            matches!(
+                route.destination,
+                ModulationDestination::PeerDevice { .. } | ModulationDestination::Mixer(_)
+            )
+        })
+    })
 }
 
 const STEPS: DeviceTypeId = hex_lattice_contract::modulator::STEPS;

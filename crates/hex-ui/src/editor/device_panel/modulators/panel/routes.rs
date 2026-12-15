@@ -181,6 +181,90 @@ pub(super) fn route_destination_label(
                 format!("mix {input}")
             }
         }
+        ModulationDestination::PeerDevice {
+            device: target_id,
+            target,
+            ..
+        } => {
+            let name = view
+                .state
+                .as_ref()
+                .and_then(|state| state.project.device(target_id))
+                .map(|peer| peer.state().type_id())
+                .and_then(|type_id| {
+                    type_id
+                        .as_str()
+                        .ok()
+                        .map(|raw| raw.rsplit('.').next().unwrap_or(raw).to_owned())
+                })
+                .unwrap_or_else(|| "device".to_owned());
+            match target {
+                DeviceAutomationTarget::Parameter(p) => format!("{name} p{}", p.value()),
+                DeviceAutomationTarget::Vst3 { parameter } => format!("{name} p{parameter}"),
+                DeviceAutomationTarget::HostInputGain => format!("{name} in gain"),
+                DeviceAutomationTarget::HostOutputGain => format!("{name} out gain"),
+                DeviceAutomationTarget::HostBypass => format!("{name} bypass"),
+            }
+        }
+        ModulationDestination::Mixer(target) => match target {
+            hex_project::MixerModulationTarget::TrackGain(track) => view
+                .state
+                .as_ref()
+                .and_then(|state| state.project.track(track))
+                .map_or_else(
+                    || "track gain".to_owned(),
+                    |t| format!("{} gain", t.name().to_lowercase()),
+                ),
+            hex_project::MixerModulationTarget::TrackPan(track) => view
+                .state
+                .as_ref()
+                .and_then(|state| state.project.track(track))
+                .map_or_else(
+                    || "track pan".to_owned(),
+                    |t| format!("{} pan", t.name().to_lowercase()),
+                ),
+            hex_project::MixerModulationTarget::TrackSend {
+                track,
+                return_track,
+            } => {
+                let t = view
+                    .state
+                    .as_ref()
+                    .and_then(|s| s.project.track(track))
+                    .map(|t| t.name().to_lowercase());
+                let r = view
+                    .state
+                    .as_ref()
+                    .and_then(|s| {
+                        s.project
+                            .return_tracks()
+                            .iter()
+                            .find(|r| r.id() == return_track)
+                    })
+                    .map(|r| r.name().to_lowercase());
+                match (t, r) {
+                    (Some(t), Some(r)) => format!("{t} → {r}"),
+                    _ => "track send".to_owned(),
+                }
+            }
+            hex_project::MixerModulationTarget::ReturnGain(ret) => view
+                .state
+                .as_ref()
+                .and_then(|state| state.project.return_tracks().iter().find(|r| r.id() == ret))
+                .map_or_else(
+                    || "return gain".to_owned(),
+                    |r| format!("{} gain", r.name().to_lowercase()),
+                ),
+            hex_project::MixerModulationTarget::ReturnPan(ret) => view
+                .state
+                .as_ref()
+                .and_then(|state| state.project.return_tracks().iter().find(|r| r.id() == ret))
+                .map_or_else(
+                    || "return pan".to_owned(),
+                    |r| format!("{} pan", r.name().to_lowercase()),
+                ),
+            hex_project::MixerModulationTarget::MainGain => "main gain".to_owned(),
+        },
         _ => return None,
     };
     Some(label)
