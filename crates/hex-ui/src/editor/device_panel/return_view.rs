@@ -366,7 +366,8 @@ pub(super) fn render_return_effect(
                         .as_ref()
                         .map_or(48_000, |state| state.project.sample_rate()),
                 )
-            } else if let Some(schema) = view.device_panel.package_schemas.get(&id).cloned() {
+            } else if let Some(schema) = super::package_panel::installed_schema(device_view.type_id)
+            {
                 let snapshot = view.device_panel.package_snapshots.get(&id).cloned();
                 super::package_panel::render_body(
                     view,

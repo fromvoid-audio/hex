@@ -42,9 +42,11 @@ The host passes interleaved stereo blocks of at most 512 frames and at most
 64 note and 64 parameter events per block. Apply events at their sample
 offsets. Never allocate, lock, open files or panic in process. Keep state
 within the host envelope budget. Assets and presets in the corresponding
-lowercase project directories are packaged with relative paths. An optional
-panel.json is included as UI metadata. Packaging does not add custom panel
-rendering or import presets into the browser.
+lowercase project directories are packaged with relative paths. Edit the generated `panel.json` to lay out native controls. Each control
+binds to a numeric parameter ID from the device descriptor. The local build
+probe checks those bindings. Omit the file for generic parameter rows.
+Hex falls back to those rows with a warning for incompatible layouts.
+Packaged presets are not yet imported into the browser.
 
 ## Combine builds for multiple targets
 
@@ -67,7 +69,7 @@ have different identities. A native binary is still needed for each target.
 
 Share only the .hexdevice file in dist. Keep receipt.json for your own build
 records. Communicate the public key separately. Drop the file onto Hex's
-arrangement, verify the key and choose install. Look for the type ID in the
+arrangement, verify the key and choose install. Look for the display name in the
 browser. An already active type requires a restart to change generation.
 The app preserves system quarantine. Native code runs in the host process.
 

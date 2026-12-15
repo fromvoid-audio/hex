@@ -186,8 +186,22 @@ fn installed_utility_and_sine_install_render_zero_alloc_and_preserve_identity_en
 
     let before = hex_devices::native_registry().unwrap();
     let utility_id = DeviceTypeId::new("hex.pkg.utility").unwrap();
-    hex_devices::publish_effect_on_control(util_def).unwrap();
-    hex_devices::publish_instrument_on_control(sine_def).unwrap();
+    hex_devices::publish_effect_on_control(
+        util_def,
+        hex_devices::InstalledPresentation {
+            name: "utility".into(),
+            panel: None,
+        },
+    )
+    .unwrap();
+    hex_devices::publish_instrument_on_control(
+        sine_def,
+        hex_devices::InstalledPresentation {
+            name: "sine".into(),
+            panel: None,
+        },
+    )
+    .unwrap();
     assert!(before.definition(utility_id).is_none());
     let effect_reg = hex_devices::native_registry().unwrap();
     let inst_reg = hex_devices::native_instrument_registry().unwrap();
@@ -200,7 +214,11 @@ fn installed_utility_and_sine_install_render_zero_alloc_and_preserve_identity_en
         ),
     ] {
         let catalog = hex_engine::native_device_catalog_for_class(class).unwrap();
-        assert!(catalog.iter().any(|entry| entry.type_id == id));
+        let entry = catalog.iter().find(|entry| entry.type_id == id).unwrap();
+        assert_eq!(
+            entry.name,
+            if id == utility_id { "utility" } else { "sine" }
+        );
         let state = hex_engine::default_native_device_state_for_class(class, id).unwrap();
         assert_eq!(state.type_id(), id);
     }

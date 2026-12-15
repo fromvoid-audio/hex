@@ -42,6 +42,14 @@ def create(args):
                   sdk_sha256=builder.sha256_file(builder.PINNED_ABI_HEADER), rust=args.rust)
     args.directory.mkdir()
     (args.directory / "device.json").write_text(json.dumps(config, indent=2) + "\n")
+    labels = ["gain"] if args.instrument else ["drive", "mix", "trim"]
+    controls = [dict(kind="control", parameter_id=index, widget="dial", label=label)
+                for index, label in enumerate(labels, 1)]
+    section = dict(heading="oscillator" if args.instrument else "soft clip",
+                   columns=len(labels), items=controls)
+    panel = dict(ui_version=1, capabilities=["scalar", "sections"],
+                 frame_width=184 if args.instrument else 260, sections=[section])
+    (args.directory / "panel.json").write_text(json.dumps(panel, indent=2) + "\n")
     (args.directory / "device.c").write_text(source)
     if args.rust:
         (args.directory / "dsp.rs").write_text("#[unsafe(no_mangle)]\n" + dsp + "\n")

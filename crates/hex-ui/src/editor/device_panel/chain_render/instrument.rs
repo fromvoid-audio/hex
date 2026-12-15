@@ -133,7 +133,7 @@ pub(in crate::editor) fn render_instrument(
                         pad_chain = Some(chain);
                         body
                     } else if let Some(schema) =
-                        view.device_panel.package_schemas.get(&device_id).cloned()
+                        package_panel::installed_schema(device_view.type_id)
                     {
                         let snapshot = view.device_panel.package_snapshots.get(&device_id).cloned();
                         package_panel::render_body(

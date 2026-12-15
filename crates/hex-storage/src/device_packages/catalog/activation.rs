@@ -10,6 +10,7 @@ pub struct ApprovedModule {
     _snapshot: tempfile::TempDir,
     pub path: PathBuf,
     pub identity: PackageIdentityEnvelope,
+    pub panel: Option<Result<hex_lattice_contract::package_ui::PackageUiSchema, String>>,
 }
 
 fn approval(record: &InstalledPackageRecord) -> Result<String, PackageInstallError> {
@@ -117,6 +118,24 @@ impl DevicePackageCatalog {
             fs::create_dir_all(path.parent().ok_or_else(invalid)?)?;
             File::create_new(path)?.write_all(&bytes)?;
         }
+        let panel = manifest.ui_schema_path.as_ref().map(|relative| {
+            let bytes = read_regular_file_bounded(
+                &source.join(relative),
+                hex_lattice_contract::package_ui::MAX_PACKAGE_UI_JSON_BYTES,
+                "device panel",
+                "panel exceeds the size limit",
+            )
+            .map_err(|error| error.to_string())?;
+            if manifest.content_digests.get(relative) != Some(&sha256_hex(&bytes)) {
+                return Err("device panel digest mismatch".to_owned());
+            }
+            let json = std::str::from_utf8(&bytes).map_err(|_| "invalid device panel encoding")?;
+            let schema = crate::device_packages::parse_package_ui_json(json)?;
+            if schema.ui_version != manifest.ui_version {
+                return Err("device panel version mismatch".to_owned());
+            }
+            Ok(schema)
+        });
         let identity = PackageIdentityEnvelope {
             publisher_id: manifest.publisher_id.clone(),
             type_id: manifest.type_id.clone(),
@@ -131,6 +150,7 @@ impl DevicePackageCatalog {
         Ok(ApprovedModule {
             path: snapshot.path().join(&manifest.native_module_path),
             _snapshot: snapshot,
+            panel,
             identity,
         })
     }

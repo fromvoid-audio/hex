@@ -414,7 +414,7 @@ pub(in crate::editor::device_panel) fn effect_body(
             device_view,
             sample_rate,
         )
-    } else if let Some(schema) = view.device_panel.package_schemas.get(&device_id).cloned() {
+    } else if let Some(schema) = package_panel::installed_schema(device_view.type_id) {
         let snapshot = view.device_panel.package_snapshots.get(&device_id).cloned();
         package_panel::render_body(
             view,

@@ -29,6 +29,8 @@
 
 mod archive;
 mod catalog;
+mod panel;
+pub use panel::parse_package_ui_json;
 #[cfg(test)]
 mod tests;
 

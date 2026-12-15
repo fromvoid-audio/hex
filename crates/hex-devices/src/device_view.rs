@@ -654,6 +654,9 @@ pub fn native_device_view(state: &NativeDeviceState) -> Result<NativeDeviceView,
 }
 
 fn display_name(type_id: DeviceTypeId, name: Option<&str>) -> Result<String, DeviceViewError> {
+    if let Some(presentation) = crate::installed_presentation(type_id) {
+        return Ok(presentation.name.clone());
+    }
     match name {
         Some(name) => Ok(name.to_owned()),
         None => type_id

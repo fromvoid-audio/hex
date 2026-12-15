@@ -22,7 +22,9 @@ use hex_storage::device_packages::{
     AdmissionPolicy, DevicePackageCatalog, InstalledPackageRecord, PackageInstallError,
     PackageOrigin,
 };
-pub use hex_storage::device_packages::{InstallOutcome, PendingDeviceInstall};
+pub use hex_storage::device_packages::{
+    InstallOutcome, PendingDeviceInstall, parse_package_ui_json,
+};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 

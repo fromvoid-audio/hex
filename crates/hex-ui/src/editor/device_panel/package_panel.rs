@@ -23,11 +23,16 @@
 //!   text come only from read-only [`PackagePresentationSnapshot`] telemetry
 //!   and never mutate authored [`NativeDeviceState`] or Undo history.
 
-mod parse;
 mod render;
 
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod tests;
 
-pub use parse::parse_package_ui_json;
+pub use hex_session::package_ingress::parse_package_ui_json;
+
+pub(in crate::editor) fn installed_schema(
+    id: hex_lattice_contract::DeviceTypeId,
+) -> Option<&'static Result<hex_lattice_contract::package_ui::PackageUiSchema, String>> {
+    hex_devices::installed_presentation(id)?.panel.as_ref()
+}
 pub(in crate::editor) use render::{PackageRenderInput, frame_width, render_body};
