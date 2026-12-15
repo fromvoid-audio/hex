@@ -1,0 +1,62 @@
+# Hex device SDK v1
+
+The SDK directory runs independently of the Hex checkout. Use the SDK built
+for your OS and CPU. The current native loader targets Unix. The tested host
+is Apple Silicon. You need Python 3.10+, Clang, OpenSSL 3+ and, for Rust DSP,
+Rust 1.85+ with the 2024 edition. Use a private working directory. Keep your
+signing key outside every device project and never distribute it.
+
+## Build a first device
+
+Run from the extracted SDK directory. Set OPENSSL to your OpenSSL 3 executable
+if the system provides LibreSSL. Generate a key once, with a new filename.
+
+```sh
+export OPENSSL="$(brew --prefix openssl@3)/bin/openssl"
+mkdir -m 700 keys && "$OPENSSL" genpkey -algorithm ED25519 -out keys/publisher.pem
+./hex-device new warmth --publisher example.audio --type-id example.warmth --effect --rust
+./hex-device build warmth --key keys/publisher.pem
+./hex-device validate warmth/dist/warmth.hexdevice
+./hex-device new tone --publisher example.audio --type-id example.tone --instrument
+./hex-device build tone --key keys/publisher.pem
+```
+
+Choose your own distinct publisher and device IDs. The generated effect
+implements drive, mix and trim. The instrument implements polyphonic sine
+voices. Edit device.c for the ABI, parameter descriptors, events, state and
+processing. With --rust the C adapter delegates the sample shaper or oscillator
+to dsp.rs. The Rust object is linked into the same native module. The example
+uses scalar C-compatible arguments and no runtime allocation. For a full
+custom implementation follow third_party/hex-device-abi-qual/include/hex_device_abi_v1.h.
+
+Keep device.json and the descriptor in agreement, including versions and
+capability flags. Preserve parameter IDs across releases. Use a new package
+version for changed content. The build pins the SDK header digest, compiles
+the source, signs the manifest and probes the local module through the Hex
+host in a child process before publishing dist. **Build runs your native
+code with your permissions.** Only build projects you trust. Validation of an
+existing package checks structure, host, digests and signature without executing
+code. Compare the printed public key to an independently trusted publisher key.
+
+The host passes interleaved stereo blocks of at most 512 frames and at most
+64 note and 64 parameter events per block. Apply events at their sample
+offsets. Never allocate, lock, open files or panic in process. Keep state
+within the host envelope budget. Assets and presets in the corresponding
+lowercase project directories are packaged with relative paths. An optional
+panel.json is included as UI metadata. Packaging does not add custom panel
+rendering or import presets into the browser.
+
+## Install
+
+Share only the .hexdevice file in dist. Keep receipt.json for your own build
+records. Communicate the public key separately. Drop the file onto Hex's
+arrangement, verify the key and choose install. Look for the type ID in the
+browser. An already active type requires a restart to change generation.
+The app preserves system quarantine. Native code runs in the host process.
+
+## Build the SDK from the repository
+
+```sh
+python3 scripts/cargo-slot.py cargo build --locked -p hex-session --example hex-device-check
+python3 scripts/package_device_sdk.py /path/to/new-sdk-directory
+```

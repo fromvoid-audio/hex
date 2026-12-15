@@ -97,6 +97,8 @@ def build_package(
     out_archive: Path,
     out_receipt: Path,
     expected_sdk_header_sha256: str | None = None,
+    rust_dsp: Path | None = None,
+    resources: Path | None = None,
     signing_key: Path | None = None,
     openssl: str = "openssl",
     cc: str = "clang",
@@ -118,6 +120,14 @@ def build_package(
 
     with tempfile.TemporaryDirectory(prefix="hex-pkg-build-") as td:
         tmp_native = Path(td) / f"device.{ext}"
+        objects = []
+        if rust_dsp is not None:
+            obj = Path(td) / "dsp.o"
+            subprocess.run([
+                "rustc", "--edition=2024", "--crate-type=lib", "--emit=obj",
+                "-C", "opt-level=3", "-C", "panic=abort", str(rust_dsp), "-o", str(obj),
+            ], check=True)
+            objects.append(str(obj))
         cmd = [
             cc,
             "-std=c99",
@@ -130,10 +140,15 @@ def build_package(
             "-I",
             str(PINNED_ABI_HEADER.parent),
             str(c_source),
+            *objects,
             "-o",
             str(tmp_native),
             "-lm",
         ]
+        if target_os == "macos":
+            # ld otherwise embeds the random temporary output path in LC_ID_DYLIB.
+            module_id = sha256_bytes(type_id.encode("utf-8"))
+            cmd.append(f"-Wl,-install_name,@rpath/{module_id}.dylib")
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
             raise RuntimeError(f"native build failed:\n{res.stderr}")
@@ -151,6 +166,24 @@ def build_package(
     notice_rel = "notices/NOTICE.txt"
     files.append((notice_rel, notice_text.encode("utf-8")))
     assets.append(notice_rel)
+
+    presets: list[str] = []
+    if resources is not None:
+        for folder, paths in (("assets", assets), ("presets", presets)):
+            base = resources / folder
+            if base.is_symlink():
+                raise ValueError(f"linked resource directory: {folder}")
+            for item in sorted(base.rglob("*")):
+                if item.is_symlink() or not (item.is_dir() or item.is_file()):
+                    raise ValueError(f"invalid resource: {item}")
+                if item.is_file():
+                    if item.stat().st_size > 16 * 1024 * 1024 or len(files) >= 128:
+                        raise ValueError("device resource limit exceeded")
+                    rel = item.relative_to(resources).as_posix()
+                    files.append((rel, item.read_bytes()))
+                    paths.append(rel)
+                    if sum(len(data) for _, data in files) > 32 * 1024 * 1024:
+                        raise ValueError("device archive limit exceeded")
 
     # Sort deterministically by path for reproducible archives.
     files.sort(key=lambda item: item[0])
@@ -175,7 +208,7 @@ def build_package(
         "min_os_version": min_os_version,
         "native_module_path": native_rel,
         "ui_schema_path": ui_rel,
-        "presets": [],
+        "presets": presets,
         "assets": assets,
         "native_dependencies": [],
         "content_digests": content_digests,
@@ -237,6 +270,8 @@ def build_package(
         "provenance_tier": manifest["provenance"]["tier"],
         **{k: v for k, v in manifest["provenance"].items() if k in ("publisher_key_id", "authorization_sha256")},
     }
+    if rust_dsp is not None:
+        receipt["rust_dsp_sha256"] = sha256_file(rust_dsp)
     out_receipt.parent.mkdir(parents=True, exist_ok=True)
     out_receipt.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return receipt

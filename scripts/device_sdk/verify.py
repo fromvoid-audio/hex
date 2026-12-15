@@ -1,0 +1,63 @@
+"""Integration check for an already staged SDK, independent of the source tree."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def verify(sdk: Path) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        key = root / "publisher.pem"
+        subprocess.run([os.environ.get("OPENSSL", "openssl"), "genpkey", "-algorithm",
+                        "ED25519", "-out", key], check=True)
+
+        def run(*args, expected_error=None):
+            result = subprocess.run([sdk / "hex-device", *args], cwd=root,
+                                    text=True, capture_output=True, timeout=30)
+            if expected_error is None:
+                if result.returncode:
+                    raise RuntimeError(result.stderr)
+            elif result.returncode == 0 or expected_error not in result.stderr:
+                raise RuntimeError(f"expected {expected_error}, got {result.stderr}")
+
+        for kind in ("effect", "instrument"):
+            for rust in (True, False):
+                name = kind + ("_rust" if rust else "_c")
+                folder = root / name
+                run("new", name, "--publisher", "example.audio", "--type-id", f"example.{name}",
+                    f"--{kind}", *(["--rust"] if rust else []))
+                assets = folder / "assets"
+                assets.mkdir()
+                (assets / "sample").write_bytes(b"test resource")
+                run("build", name, "--key", key)
+                archive = folder / "dist" / f"{name}.hexdevice"
+                run("validate", archive)
+                original = archive.read_bytes()
+                run("build", name, "--key", key)
+                if original != archive.read_bytes():
+                    raise RuntimeError(f"non-reproducible output for {name}")
+                damaged = root / "damaged.hexdevice"
+                damaged.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+                run("validate", damaged, expected_error="digest mismatch")
+                link = assets / "linked"
+                link.symlink_to(key)
+                run("build", name, "--key", key, expected_error="invalid resource")
+                link.unlink()
+                config = folder / "device.json"
+                metadata = json.loads(config.read_text())
+                metadata["version"] = "2.0.0"
+                config.write_text(json.dumps(metadata))
+                run("build", name, "--key", key, expected_error="descriptor differs")
+                metadata["sdk_sha256"] = "0" * 64
+                config.write_text(json.dumps(metadata))
+                run("build", name, "--key", key, expected_error="SDK ABI header mismatch")
+                if original != archive.read_bytes():
+                    raise RuntimeError("failed build replaced previous release")
+                print(name, "passed")
+
+
+if __name__ == "__main__":
+    verify(Path(sys.argv[1]).resolve())
