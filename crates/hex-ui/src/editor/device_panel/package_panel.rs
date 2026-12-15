@@ -24,6 +24,9 @@
 //!   and never mutate authored [`NativeDeviceState`] or Undo history.
 
 mod render;
+pub(super) use render::OutputMeter;
+#[cfg(all(test, feature = "ui-test-support"))]
+pub(in crate::editor) use render::output_meter;
 
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod tests;

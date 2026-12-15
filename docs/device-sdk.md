@@ -44,7 +44,9 @@ offsets. Never allocate, lock, open files or panic in process. Keep state
 within the host envelope budget. Assets and presets in the corresponding
 lowercase project directories are packaged with relative paths. Edit the generated `panel.json` to lay out native controls. Each control
 binds to a numeric parameter ID from the device descriptor. The local build
-probe checks those bindings. Omit the file for generic parameter rows.
+probe checks those bindings. The starter meter uses `meter_id` 1 for the
+host's post-device output. Set `stereo` to false for the louder channel.
+Only meter 1 has a live host binding in this version. Omit the file for generic parameter rows.
 Hex falls back to those rows with a warning for incompatible layouts.
 Packaged presets are not yet imported into the browser.
 
