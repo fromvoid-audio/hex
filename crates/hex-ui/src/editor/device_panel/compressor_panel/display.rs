@@ -1350,7 +1350,10 @@ pub(in crate::editor::device_panel) fn tick_isolated(
             .state
             .as_ref()
             .and_then(|state| state.project.device(id).cloned())
-            .filter(|device| device.state().type_id().as_str() == Ok("hex.compressor"))
+            .filter(|device| {
+                hex_devices::effect_panel_type(device.state().type_id()).as_str()
+                    == Ok("hex.compressor")
+            })
         else {
             continue;
         };
