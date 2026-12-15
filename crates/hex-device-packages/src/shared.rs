@@ -95,21 +95,36 @@ pub(super) fn param_value_from_f32(desc: ParameterDescriptor, value: f32) -> Par
 
 pub(super) fn abi_param_to_descriptor(
     raw: &AbiParameterDescriptor,
+    capabilities: u64,
 ) -> Result<(ParameterDescriptor, String), DeviceContractError> {
     let name = raw
         .validate()
         .map_err(|_| DeviceContractError::InvalidDescriptor)?;
     let id = ParameterId::new(raw.id)?;
     let label = ParameterLabel::from_dynamic(name)?;
+    let (kind, default) = if raw
+        .is_boolean(capabilities)
+        .map_err(|_| DeviceContractError::InvalidDescriptor)?
+    {
+        (
+            ParameterKind::Bool,
+            ParameterValue::Bool(raw.default_value == 1.0),
+        )
+    } else {
+        (
+            ParameterKind::Float {
+                min: raw.min,
+                max: raw.max,
+                unit: None,
+            },
+            ParameterValue::Float(raw.default_value),
+        )
+    };
     let descriptor = ParameterDescriptor {
         id,
         label,
-        kind: ParameterKind::Float {
-            min: raw.min,
-            max: raw.max,
-            unit: None,
-        },
-        default: ParameterValue::Float(raw.default_value),
+        kind,
+        default,
         presentation: ParameterPresentation::Linear,
     };
     descriptor.validate_descriptor()?;
@@ -257,7 +272,7 @@ impl SharedPackageDefinition {
             let raw = module
                 .parameter_descriptor(i)
                 .map_err(|_| DeviceContractError::InvalidDescriptor)?;
-            let (desc, name) = abi_param_to_descriptor(&raw)?;
+            let (desc, name) = abi_param_to_descriptor(&raw, descriptor.capabilities)?;
             parameters.push(desc);
             parameter_names.push(name);
         }
@@ -356,7 +371,10 @@ impl SharedPackageDefinition {
             if id != desc.id.value() {
                 return Err(DeviceContractError::MalformedState);
             }
-            desc.validate(ParameterValue::Float(val))?;
+            let typed = param_value_from_f32(*desc, val);
+            if param_value_to_f32(*desc, typed)? != val {
+                return Err(DeviceContractError::MalformedState);
+            }
         }
         Ok((params, raw))
     }
@@ -367,11 +385,12 @@ impl SharedPackageDefinition {
         parameter: ParameterId,
     ) -> Result<ParameterValue, DeviceContractError> {
         let (params, _) = self.validate_and_decode(state)?;
-        let (_, val) = params
-            .into_iter()
-            .find(|&(id, _)| id == parameter.value())
-            .ok_or(DeviceContractError::UnknownParameter)?;
-        Ok(ParameterValue::Float(val))
+        self.parameters
+            .iter()
+            .zip(params)
+            .find(|(desc, _)| desc.id == parameter)
+            .map(|(desc, (_, value))| param_value_from_f32(*desc, value))
+            .ok_or(DeviceContractError::UnknownParameter)
     }
 
     pub(super) fn patch_parameter(
@@ -386,10 +405,7 @@ impl SharedPackageDefinition {
             .iter()
             .find(|d| d.id == parameter)
             .ok_or(DeviceContractError::UnknownParameter)?;
-        desc.validate(value)?;
-        let ParameterValue::Float(float_val) = value else {
-            return Err(DeviceContractError::InvalidParameterValue);
-        };
+        let float_val = param_value_to_f32(*desc, value)?;
 
         // Only instantiate and re-capture opaque state when the package declares
         // `CAP_STATE_PERSISTENCE`. Stateless / borrowed-resource packages persist

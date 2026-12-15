@@ -36,6 +36,29 @@ def verify(sdk: Path) -> None:
             preset.write_text(json.dumps(dict(name="bad", values=values)))
             run("build", "duck", "--key", key, expected_error=error)
         print("sidechain and presets passed")
+        # Turn mix into a dry/wet switch. Probe both the panel and strict
+        # binary preset values through the actual packaged host adapter.
+        switch = root / "switch"
+        run("new", "switch", "--publisher", "example.audio", "--type-id", "example.switch",
+            "--effect")
+        config = switch / "device.json"
+        metadata = json.loads(config.read_text())
+        metadata["capabilities"] |= 1 << 10
+        config.write_text(json.dumps(metadata))
+        source = switch / "device.c"
+        source.write_text(source.read_text().replace(
+            "HEX_CAP_AUDIO_EFFECT |", "HEX_CAP_TYPED_PARAMETERS | HEX_CAP_AUDIO_EFFECT |"
+        ).replace("out->id = PARAM_MIX;", "out->id = PARAM_MIX; out->flags = HEX_PARAM_BOOLEAN;"))
+        panel = switch / "panel.json"
+        layout = json.loads(panel.read_text())
+        layout["capabilities"].append("toggle")
+        layout["sections"][0]["items"][1].update(widget="toggle_switch", label="wet")
+        panel.write_text(json.dumps(layout))
+        run("build", "switch", "--key", key, expected_error="invalid device preset")
+        (switch / "presets/example.hexpreset.json").write_text(json.dumps(
+            dict(name="dry", values=[[2, 0]])))
+        run("build", "switch", "--key", key)
+        print("typed switch passed")
         run("new", "player", "--publisher", "example.audio", "--type-id", "example.player",
             "--instrument", "--sample-player", "--rust")
         run("build", "player", "--key", key)

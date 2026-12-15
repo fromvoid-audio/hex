@@ -35,6 +35,10 @@ extern "C" {
 #define HEX_CAP_CHANNEL_EXPRESSION (1ull << 7)
 #define HEX_CAP_BORROWED_RESOURCES (1ull << 8)
 #define HEX_CAP_STEREO_SIDECHAIN (1ull << 9)
+#define HEX_CAP_TYPED_PARAMETERS (1ull << 10)
+/* With HEX_CAP_TYPED_PARAMETERS, flags=0 is linear float. For a boolean
+ * declare min=0, max=1 and default and event values of exactly 0 or 1. */
+#define HEX_PARAM_BOOLEAN 1u
 
 #define HEX_NOTE_EVENT_ON 1u
 #define HEX_NOTE_EVENT_OFF 2u

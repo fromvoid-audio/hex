@@ -344,6 +344,78 @@ fn compile_inline_fixture(tmp: &TempDir, name: &str, source: &str) -> PathBuf {
 }
 
 #[test]
+fn typed_switch_round_trips_and_renders_exactly() {
+    let tmp = TempDir::new("switch");
+    let source = include_str!("../../../third_party/hex-device-abi-qual/fixtures/utility_v1.c")
+        .replace(
+            "HEX_CAP_AUDIO_EFFECT |",
+            "HEX_CAP_TYPED_PARAMETERS | HEX_CAP_AUDIO_EFFECT |",
+        )
+        .replace(
+            "out->id = PARAM_MUTE;",
+            "out->id = PARAM_MUTE; out->flags = HEX_PARAM_BOOLEAN;",
+        );
+    let lib = compile_inline_fixture(&tmp, "switch", &source);
+    let definition =
+        InstalledPackageEffect::load_on_control(&lib, "hex.factory", [0x82; 32]).unwrap();
+    let mute = ParameterId::from_static(5);
+    let initial = definition.default_state().unwrap();
+    assert_eq!(
+        definition.read_parameter(&initial, mute).unwrap(),
+        ParameterValue::Bool(false)
+    );
+    assert!(
+        definition
+            .patch_parameter(&initial, mute, ParameterValue::Float(1.))
+            .is_err()
+    );
+    let saved = definition
+        .patch_parameter(&initial, mute, ParameterValue::Bool(true))
+        .unwrap();
+    let (identity, mut params, raw) = shared::decode_param_wrapped_state(saved.payload()).unwrap();
+    params.last_mut().unwrap().1 = 0.25;
+    let broken = NativeDeviceState::new(
+        saved.type_id(),
+        saved.state_version(),
+        shared::encode_param_wrapped_state(&identity, &params, raw).unwrap(),
+    )
+    .unwrap();
+    assert!(definition.migrate_state(&broken).is_err());
+    let reopened =
+        InstalledPackageEffect::load_on_control(&lib, "hex.factory", [0x82; 32]).unwrap();
+    let state = reopened.migrate_state(&saved).unwrap();
+    assert_eq!(
+        reopened.read_parameter(&state, mute).unwrap(),
+        ParameterValue::Bool(true)
+    );
+    let context = DevicePreparationContext {
+        sample_rate: 48000,
+        tuning: &TuningTable::default(),
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let Some(PreparedProcessorFactory::Owned(factory)) =
+        reopened.prepare_runtime_factory(&state, &context).unwrap()
+    else {
+        panic!("expected effect")
+    };
+    let semantics = factory.parameter_modulation_semantics(mute).unwrap();
+    assert_eq!(
+        semantics.stepping,
+        hex_lattice_contract::ParameterStepping::Boolean
+    );
+    assert_eq!(
+        Some(semantics),
+        hex_lattice_contract::validated_parameter_semantics(&reopened, &state, mute).unwrap()
+    );
+    let mut rt = factory.create_runtime().unwrap();
+    let mut frames = [[0.25, -0.5]; 17];
+    rt.begin_block();
+    rt.process_block(&mut frames, &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+    assert_eq!(frames, [[0.; 2]; 17]);
+}
+
+#[test]
 fn effect_without_parameter_events_does_not_offer_dynamic_controls() {
     let tmp = TempDir::new("static");
     let source = include_str!("../../../third_party/hex-device-abi-qual/fixtures/utility_v1.c")
