@@ -18,6 +18,15 @@ CHECK = ROOT / ("hex-device-check.exe" if os.name == "nt" else "hex-device-check
 FIXTURES = ROOT / "third_party/hex-device-abi-qual/fixtures"
 
 
+def write_config(args, device_kind, capabilities):
+    config = dict(type_id=args.type_id, publisher_id=args.publisher, display_name=args.directory.name,
+                  version="1.0.0", device_kind=device_kind,
+                  capabilities=capabilities,
+                  sdk_sha256=builder.sha256_file(builder.PINNED_ABI_HEADER), rust=args.rust)
+    args.directory.mkdir()
+    (args.directory / "device.json").write_text(json.dumps(config, indent=2) + "\n")
+
+
 def create(args):
     if not re.fullmatch(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)+", args.type_id) or len(args.type_id) > 128:
         raise ValueError("use a lowercase dotted device id such as studio.echo")
@@ -27,6 +36,20 @@ def create(args):
         raise ValueError("sidechain requires an effect")
     if args.sample_player and not args.instrument:
         raise ValueError("sample player requires an instrument")
+    if args.external_audio or args.external_instrument:
+        if args.rust:
+            raise ValueError("hardware profiles have no DSP module")
+        settings = dict(return_port="", return_pair=0, hardware_latency_ms=0.0,
+                        latency_compensation_enabled=True)
+        if args.external_audio:
+            settings.update(device="external_audio", send_port="", send_pair=0,
+                            send_gain_db=0.0, return_gain_db=0.0, dry_wet=1.0)
+        else:
+            settings.update(device="external_instrument", midi_port="", midi_channel=1,
+                            program_change=None, bank_msb=None, bank_lsb=None, gain_db=0.0)
+        write_config(args, 4 if args.external_audio else 5, 0)
+        (args.directory / "hardware.json").write_text(json.dumps(settings, indent=2) + "\n")
+        return
     if args.midi:
         name, device_kind = "midi_velocity", 3
         # HEX_MIDI_CAPABILITIES in the staged v1 header.
@@ -74,12 +97,7 @@ def create(args):
     elif args.effect:
         source = "#define HEX_EXAMPLE_PAD\n" + source
         capabilities |= 1 << 11
-    config = dict(type_id=args.type_id, publisher_id=args.publisher, display_name=args.directory.name,
-                  version="1.0.0", device_kind=device_kind,
-                  capabilities=capabilities,
-                  sdk_sha256=builder.sha256_file(builder.PINNED_ABI_HEADER), rust=args.rust)
-    args.directory.mkdir()
-    (args.directory / "device.json").write_text(json.dumps(config, indent=2) + "\n")
+    write_config(args, device_kind, capabilities)
     presets = args.directory / "presets"
     presets.mkdir()
     (presets / "example.hexpreset.json").write_text(json.dumps(example, indent=2) + "\n")
@@ -101,6 +119,10 @@ def create(args):
 def build(args):
     folder = args.directory.resolve()
     config = json.loads((folder / "device.json").read_text())
+    profile = config["device_kind"] in builder.HARDWARE_KINDS
+    if profile and any((folder / name).exists() for name in
+                       ("device.c", "dsp.rs", "panel.json", "assets", "presets")):
+        raise ValueError("hardware profiles accept settings only")
     output = folder / "dist"
     output.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as temp:
@@ -109,8 +131,9 @@ def build(args):
         receipt = staging / "receipt.json"
         panel = folder / "panel.json"
         info = builder.build_package(
-            c_source=folder / "device.c", rust_dsp=folder / "dsp.rs" if config["rust"] else None,
-            resources=folder, type_id=config["type_id"], display_name=config["display_name"],
+            c_source=folder / ("hardware.json" if profile else "device.c"),
+            rust_dsp=folder / "dsp.rs" if config["rust"] else None,
+            resources=None if profile else folder, type_id=config["type_id"], display_name=config["display_name"],
             publisher_id=config["publisher_id"], device_kind=config["device_kind"],
             capabilities=config["capabilities"], version=builder.parse_version(config["version"]),
             state_version=config.get("state_version", 1), ui_version=config.get("ui_version", 1),
@@ -164,6 +187,8 @@ def main():
     new.add_argument("--type-id", required=True)
     new.add_argument("--publisher", required=True)
     kind = new.add_mutually_exclusive_group(required=True)
+    kind.add_argument("--external-audio", action="store_true", help="configure a hardware send and return")
+    kind.add_argument("--external-instrument", action="store_true", help="configure MIDI out and an audio return")
     kind.add_argument("--instrument", action="store_true")
     kind.add_argument("--midi", action="store_true", help="process notes before an instrument")
     kind.add_argument("--effect", action="store_true")

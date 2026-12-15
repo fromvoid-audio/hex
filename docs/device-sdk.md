@@ -65,6 +65,32 @@ host's post-device output. Set `stereo` to false for the louder channel.
 Only meter 1 has a live host binding in this version. Omit the file for generic parameter rows.
 Hex falls back to those rows with a warning for incompatible layouts.
 
+## Share an external hardware setup
+
+These starters package settings only. They use the same signing key and
+host target as other devices and need no compiler. Run the following from
+the SDK directory after creating your key.
+
+```sh
+./hex-device new loopback --publisher example.audio --type-id example.loopback --external-audio
+./hex-device new keysynth --publisher example.audio --type-id example.keysynth --external-instrument
+./hex-device build loopback --key keys/publisher.pem
+./hex-device build keysynth --key keys/publisher.pem
+```
+
+Edit `hardware.json` before building to supply your defaults. Keep it
+within 4096 bytes. Empty ports mean unassigned. Use stable host port IDs,
+stereo pair indices 0–31, gains from −60 to +12 dB and hardware latency
+from 0 to 1000 ms. Audio profiles support a dry/wet fraction from 0 to 1
+and always start with feedback protection on. Instrument profiles take
+a MIDI channel from 1 to 16. Use 0–127 or `null` for program and bank bytes.
+
+Drop the single file in `dist` into Hex, verify the publisher key and
+approve installation. Inserting a profile creates an editable external
+audio effect or external instrument. Check port assignments on each
+machine before playback. Saved projects keep their own settings even
+if the profile is later removed or updated.
+
 ## Add a switch
 
 Include `HEX_CAP_TYPED_PARAMETERS` (bit 10) in the module capabilities and
