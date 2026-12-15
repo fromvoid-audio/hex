@@ -1,6 +1,8 @@
 //! Stock voice engines linked independently into signed comparison modules.
 //! The external package borrows a resource view only during its C entry call.
+mod multisample;
 mod sampler;
+use hex_devices::multisample::instrument::MULTISAMPLE_TYPE_ID;
 mod table;
 use hex_devices::operator_state::OPERATOR_TYPE_ID;
 use hex_devices::sampler::state::TYPE_ID as SAMPLER;
@@ -34,6 +36,9 @@ fn metadata(name: &[u8; 128]) -> Option<&'static Metadata> {
     CACHE
         .get_or_init(|| {
             let d = definition(name)?;
+            if d.type_id() == MULTISAMPLE_TYPE_ID {
+                return multisample::metadata();
+            }
             if d.type_id() == SAMPLER {
                 return sampler::metadata();
             }
@@ -124,6 +129,7 @@ pub enum Synth {
     Analytic(sine::Bank),
     Unbound(WavetableState, u32, &'static [ParameterId]),
     Sampler(sampler::Settings),
+    Multisample(multisample::Settings),
     Mutable(Voices),
 }
 pub struct Voices {
@@ -158,6 +164,9 @@ fn prepare(
 ) -> Option<Box<Synth>> {
     let d = definition(name)?;
     let meta = metadata(name)?;
+    if d.type_id() == MULTISAMPLE_TYPE_ID {
+        return multisample::prepare(meta, sample_rate, values, tail);
+    }
     if d.type_id() == SAMPLER {
         return sampler::prepare(meta, sample_rate, values, tail);
     }
@@ -352,7 +361,8 @@ pub extern "C" fn synth_render(
     notes: &[AbiNoteEvent; 64],
     nn: u32,
     flags: u32,
-    source: Option<&table::Source>,
+    sources: &[Option<&table::Source>; 64],
+    count: u32,
 ) -> bool {
     let (Some(block), Some(params), Some(notes)) = (
         audio.get_mut(..frames as usize),
@@ -361,38 +371,48 @@ pub extern "C" fn synth_render(
     ) else {
         return false;
     };
-    let view = match source {
-        None => None,
-        Some(src) => {
-            let Some(view) = src.view() else { return false };
-            Some(view)
+    let Some(sources) = sources.get(..count as usize) else {
+        return false;
+    };
+    let mut render = |resources: &dyn DeviceResources| {
+        if flags == PROCESS_PREPARE_RESOURCES {
+            block.fill([0.; 2]);
+            if resources.is_empty() {
+                return matches!(
+                    s,
+                    Synth::Sampler(_) | Synth::Multisample(_) | Synth::Unbound(..)
+                );
+            }
+            let next = match s {
+                Synth::Sampler(settings) => settings.bind(resources),
+                Synth::Multisample(settings) => settings.bind(resources),
+                Synth::Unbound(authored, rate, live) => {
+                    table::bind(authored, *rate, live, resources)
+                }
+                _ => None,
+            };
+            let Some(next) = next else { return false };
+            *s = next;
+            return true;
+        }
+        match s {
+            Synth::Unbound(..) | Synth::Sampler(_) | Synth::Multisample(_) => {
+                block.fill([0.; 2]);
+                flags == 0 && resources.is_empty()
+            }
+            Synth::Analytic(bank) => {
+                params.is_empty() && bank.render(block, notes, flags).is_some()
+            }
+            Synth::Mutable(voices) => {
+                flags == 0 && voices.render(block, params, notes, resources).is_some()
+            }
         }
     };
-    let resources = BorrowedDeviceResources(view.as_slice());
-    if flags == PROCESS_PREPARE_RESOURCES {
-        block.fill([0.; 2]);
-        return match s {
-            Synth::Sampler(settings) => {
-                if resources.is_empty() {
-                    return true;
-                }
-                let Some(next) = settings.bind(&resources) else {
-                    return false;
-                };
-                *s = next;
-                true
-            }
-            _ => table::bind(s, &resources),
-        };
-    }
-    match s {
-        Synth::Unbound(..) | Synth::Sampler(_) => {
-            block.fill([0.; 2]);
-            flags == 0 && view.is_none()
-        }
-        Synth::Analytic(bank) => params.is_empty() && bank.render(block, notes, flags).is_some(),
-        Synth::Mutable(voices) => {
-            flags == 0 && voices.render(block, params, notes, &resources).is_some()
-        }
+    match sources {
+        [] => render(&EMPTY_DEVICE_RESOURCES),
+        [Some(src)] => src
+            .view()
+            .is_some_and(|view| render(&BorrowedDeviceResources(&[view]))),
+        _ => multisample::with_sources(sources, render).unwrap_or(false),
     }
 }
