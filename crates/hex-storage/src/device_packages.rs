@@ -29,6 +29,8 @@
 
 mod archive;
 mod catalog;
+mod hardware;
+pub use hardware::{DEVICE_KIND_EXTERNAL_AUDIO, DEVICE_KIND_EXTERNAL_INSTRUMENT, HardwareProfile};
 mod panel;
 pub use panel::parse_package_ui_json;
 #[cfg(test)]

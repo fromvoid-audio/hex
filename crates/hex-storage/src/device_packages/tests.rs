@@ -1311,3 +1311,90 @@ fn midi_archive_requires_exact_processor_capabilities() {
         ));
     }
 }
+
+#[test]
+fn signed_hardware_profiles_are_data_only_and_reverified_on_activation() {
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    let (dev, auth) = test_policy();
+    let fixture = make_valid_archive("hex.factory", "example.hardware", (1, 0, 0), 4, &auth);
+    let mut manifest = archive::parse_and_validate_archive(&fixture, &dev)
+        .unwrap()
+        .manifest;
+    let path = "host/device.json";
+    manifest.native_module_path = path.into();
+    manifest.ui_schema_path = None;
+    manifest.native_dependencies.clear();
+    manifest.presets.clear();
+    manifest.assets.clear();
+    manifest.capabilities = 0;
+    let audio=br#"{"device":"external_audio","send_port":"A","send_pair":1,"return_port":"B","return_pair":2,"send_gain_db":-5,"return_gain_db":2,"dry_wet":0.5,"hardware_latency_ms":12.5,"latency_compensation_enabled":true}"#;
+    let instrument=br#"{"device":"external_instrument","midi_port":"Keys","midi_channel":16,"return_port":"B","return_pair":2,"gain_db":2,"hardware_latency_ms":12.5,"latency_compensation_enabled":true}"#;
+    manifest.device_kind = DEVICE_KIND_EXTERNAL_INSTRUMENT;
+    manifest.content_digests = BTreeMap::from([(path.into(), sha256_hex(instrument))]);
+    assert!(hardware::parse(&manifest, instrument).is_ok());
+    assert!(hardware::parse(&manifest, audio).is_err());
+    for (key, value) in [
+        ("midi_channel", 0),
+        ("program_change", 128),
+        ("bank_lsb", 255),
+        ("return_pair", 32),
+        ("gain_db", 13),
+        ("hardware_latency_ms", 1001),
+        ("unknown", 1),
+    ] {
+        let mut invalid: serde_json::Value = serde_json::from_slice(instrument).unwrap();
+        invalid[key] = value.into();
+        assert!(
+            hardware::parse(&manifest, &serde_json::to_vec(&invalid).unwrap()).is_err(),
+            "{key}"
+        );
+    }
+    manifest.device_kind = DEVICE_KIND_EXTERNAL_AUDIO;
+    manifest
+        .content_digests
+        .insert("hidden.dylib".into(), sha256_hex(audio));
+    assert!(hardware::parse(&manifest, audio).is_err());
+    manifest.content_digests = BTreeMap::from([(path.into(), sha256_hex(audio))]);
+    let signer = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+    manifest.provenance = PackageProvenance::SignedDistribution {
+        publisher_key_id: archive::sha256_bytes_to_hex(signer.public_key().as_ref()),
+        signature_hex: String::new(),
+    };
+    let signature = signer.sign(&archive::signing_message(&manifest).unwrap());
+    let PackageProvenance::SignedDistribution { signature_hex, .. } = &mut manifest.provenance
+    else {
+        unreachable!()
+    };
+    *signature_hex = archive::sha256_bytes_to_hex(signature.as_ref());
+    let release = encode_hexdevice_archive(
+        &manifest,
+        &[(
+            path,
+            ArchiveEntryKind::RegularFile,
+            ArchiveCompression::Stored,
+            audio.len(),
+            audio,
+        )],
+    )
+    .unwrap();
+    let tmp = TempLib::new("hardware");
+    let source = tmp.0.join("hardware.hexdevice");
+    fs::write(&source, release).unwrap();
+    PendingDeviceInstall::inspect(&source)
+        .unwrap()
+        .install_approved(&tmp.0)
+        .unwrap();
+    let catalog = DevicePackageCatalog::open_and_recover(&tmp.0).unwrap();
+    let record = catalog.list().unwrap().pop().unwrap();
+    let module = catalog.approved_module(&record).unwrap();
+    assert!(!module.path.exists());
+    assert!(
+        matches!(module.hardware_profile,Some(HardwareProfile::ExternalAudio{send_port,send_pair:1,hardware_latency_ms:12.5,..}) if send_port=="A")
+    );
+    fs::write(
+        tmp.0.join(&record.generation_rel_dir).join(path),
+        instrument,
+    )
+    .unwrap();
+    assert!(catalog.approved_module(&record).is_err());
+}

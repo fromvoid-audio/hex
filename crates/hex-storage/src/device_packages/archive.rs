@@ -319,6 +319,7 @@ fn parse_single<'a>(
         ));
     }
     match manifest.device_kind {
+        kind if super::hardware::is_profile(kind) && manifest.capabilities == 0 => {}
         DEVICE_KIND_MIDI_PROCESSOR if manifest.capabilities == MIDI_CAPABILITIES => {}
         _ if manifest.capabilities & CAP_MIDI_PROCESSOR != 0 => {
             return Err(PackageInstallError::InvalidManifest(
@@ -440,7 +441,7 @@ fn parse_single<'a>(
         ));
     }
 
-    // Verify native module slice exists and has a valid executable header for target OS.
+    // Validate the signed entry point according to its archive kind.
     validate_relative_path(&manifest.native_module_path)?;
     let (_, native_bytes) = files
         .iter()
@@ -448,7 +449,11 @@ fn parse_single<'a>(
         .ok_or(PackageInstallError::InvalidManifest(
             "missing declared native_module_path",
         ))?;
-    validate_executable_header(&manifest.target_os, native_bytes)?;
+    if super::hardware::is_profile(manifest.device_kind) {
+        super::hardware::parse(manifest, native_bytes)?;
+    } else {
+        validate_executable_header(&manifest.target_os, native_bytes)?;
+    }
 
     // Verify every declared dependency, UI schema, preset, and asset exists in the archive.
     if let Some(ui) = &manifest.ui_schema_path {
