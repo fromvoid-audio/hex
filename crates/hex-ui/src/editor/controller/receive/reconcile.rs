@@ -735,6 +735,11 @@ impl EditorView {
             );
             self.audio_pub.pending_playback = Some(pending);
         }
+        if let Some(summary) = event.history_summary {
+            self.history_summary = summary;
+        } else if event.project_replaced {
+            self.history_summary = Arc::default();
+        }
         if event.request_complete
             || event.project_replaced
             || event.error.is_some()

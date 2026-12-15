@@ -1,5 +1,5 @@
 //! Background persistence and native menu routing for recent project paths.
-use super::{EditorView, OpenRecentProject, menus};
+use super::{EditorView, OpenRecentProject};
 use gpui::Context;
 use hex_preferences::RecentProjects;
 #[cfg(all(test, feature = "ui-test-support"))]
@@ -54,7 +54,7 @@ impl EditorView {
             self.settings.recent_projects.loading = false;
             self.settings.recent_projects.writable = false;
             self.error = Some("recent projects unavailable · home directory is unset".into());
-            menus::install(cx, self.settings.recent_projects.projects.paths());
+            self.sync_application_menus(cx);
             return;
         };
         #[cfg(test)]
@@ -118,7 +118,7 @@ impl EditorView {
                 }
             }
         }
-        menus::install(cx, self.settings.recent_projects.projects.paths());
+        self.sync_application_menus(cx);
     }
 
     pub(super) fn record_opened_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -141,7 +141,7 @@ impl EditorView {
         } else {
             self.queue_recent_projects_save(cx);
         }
-        menus::install(cx, self.settings.recent_projects.projects.paths());
+        self.sync_application_menus(cx);
     }
 
     fn queue_recent_projects_save(&mut self, cx: &mut Context<Self>) {

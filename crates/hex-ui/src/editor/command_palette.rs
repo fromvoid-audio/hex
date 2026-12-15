@@ -214,6 +214,14 @@ const COMMANDS: &[CommandEntry] = &[
     action_cmd!("undo", Edit, "undo", "cmd+z", "history revert", Undo),
     action_cmd!("redo", Edit, "redo", "cmd+shift+z", "history reapply", Redo),
     action_cmd!(
+        "toggle-undo-history",
+        Edit,
+        "open undo history",
+        "cmd+alt+z",
+        "stack steps timeline revisions",
+        ToggleUndoHistory
+    ),
+    action_cmd!(
         "cut-selection",
         Edit,
         "cut time selection",

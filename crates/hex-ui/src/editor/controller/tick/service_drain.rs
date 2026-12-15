@@ -113,7 +113,16 @@ impl EditorView {
                     if let Some(completed) = &event.bounce_complete {
                         self.finish_browser_sample_bounce(completed, cx);
                     }
+                    let history_before = (
+                        self.history_summary.next_undo().map(str::to_owned),
+                        self.history_summary.next_redo().map(str::to_owned),
+                    );
                     let opened = self.receive(event);
+                    if self.history_summary.next_undo() != history_before.0.as_deref()
+                        || self.history_summary.next_redo() != history_before.1.as_deref()
+                    {
+                        self.sync_application_menus(cx);
+                    }
                     if self.active_target_gain_db().map(f32::to_bits) != target_gain_before {
                         self.sync_all_meter_targets(cx);
                     }

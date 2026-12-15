@@ -5,18 +5,64 @@ use super::{
     OpenRecentProject, OpenRelinkedProject, OpenSettings, PanTimelineLeft, PanTimelineRight,
     QuitFromMenu, RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject,
     RecoverUntitledProject, Redo, RemoveTrack, ResetDefaultTemplate, SaveAndRestartForUpdate,
-    SaveAsDefaultTemplate, SaveAsProject, SaveProject, SplitClip, ToggleObjectTimeSelection, Undo,
-    WaveformZoomIn, WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
+    SaveAsDefaultTemplate, SaveAsProject, SaveProject, SplitClip, ToggleObjectTimeSelection,
+    ToggleUndoHistory, Undo, WaveformZoomIn, WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
 };
 use crate::theme;
 use gpui::{App, Menu, MenuItem};
 use std::path::PathBuf;
 
 pub(super) fn install(cx: &mut App, recent_projects: &[PathBuf]) {
-    cx.set_menus(application_menus(recent_projects));
+    install_with_history(cx, recent_projects, None, None);
 }
 
+pub(super) fn install_with_history(
+    cx: &mut App,
+    recent_projects: &[PathBuf],
+    next_undo: Option<&str>,
+    next_redo: Option<&str>,
+) {
+    cx.set_menus(application_menus_with_history(
+        recent_projects,
+        next_undo,
+        next_redo,
+    ));
+}
+
+const MAX_HISTORY_MENU_ACTION_CHARS: usize = 48;
+
+fn format_history_menu_label(verb: &str, action: Option<&str>) -> String {
+    let Some(action) = action.map(str::trim).filter(|s| !s.is_empty()) else {
+        return verb.to_string();
+    };
+    let lower = theme::text(action);
+    let mut chars = lower.chars();
+    let truncated: String = chars.by_ref().take(MAX_HISTORY_MENU_ACTION_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{verb} {truncated}…")
+    } else {
+        format!("{verb} {truncated}")
+    }
+}
+
+pub(super) fn undo_menu_label(action: Option<&str>) -> String {
+    format_history_menu_label("undo", action)
+}
+
+pub(super) fn redo_menu_label(action: Option<&str>) -> String {
+    format_history_menu_label("redo", action)
+}
+
+#[cfg(all(test, not(feature = "ui-test-support")))]
 fn application_menus(recent_projects: &[PathBuf]) -> Vec<Menu> {
+    application_menus_with_history(recent_projects, None, None)
+}
+
+fn application_menus_with_history(
+    recent_projects: &[PathBuf],
+    next_undo: Option<&str>,
+    next_redo: Option<&str>,
+) -> Vec<Menu> {
     vec![
         Menu {
             name: theme::text("hex"),
@@ -89,8 +135,9 @@ fn application_menus(recent_projects: &[PathBuf]) -> Vec<Menu> {
         Menu {
             name: theme::text("edit"),
             items: vec![
-                MenuItem::action(theme::text("undo"), Undo),
-                MenuItem::action(theme::text("redo"), Redo),
+                MenuItem::action(theme::text(undo_menu_label(next_undo)), Undo),
+                MenuItem::action(theme::text(redo_menu_label(next_redo)), Redo),
+                MenuItem::action(theme::text("undo history…"), ToggleUndoHistory),
                 MenuItem::separator(),
                 MenuItem::action(theme::text("split clip"), SplitClip),
                 MenuItem::action(
@@ -257,5 +304,27 @@ mod tests {
         assert!(has_action("view", &|a| a.as_any().is::<PanTimelineRight>()));
         assert!(has_action("view", &|a| a.as_any().is::<ZoomIn>()));
         assert!(has_action("view", &|a| a.as_any().is::<ZoomOut>()));
+    }
+
+    #[test]
+    fn undo_and_redo_menu_labels_reflect_active_history_actions() {
+        assert_eq!(undo_menu_label(None), "undo");
+        assert_eq!(redo_menu_label(None), "redo");
+        assert_eq!(undo_menu_label(Some("add track")), "undo add track");
+        assert_eq!(redo_menu_label(Some("Split Clip")), "redo split clip");
+
+        let menus = application_menus_with_history(&[], Some("add track"), Some("delete clip"));
+        let edit = menus.iter().find(|menu| menu.name == "edit").unwrap();
+        let names: Vec<&str> = edit
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Action { name, .. } => Some(name.as_ref()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names[0], "undo add track");
+        assert_eq!(names[1], "redo delete clip");
+        assert_eq!(names[2], "undo history…");
     }
 }
