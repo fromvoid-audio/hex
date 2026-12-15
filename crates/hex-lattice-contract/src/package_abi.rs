@@ -101,6 +101,9 @@ pub const PACKAGE_ABI_VERSION_V1: u32 = 1;
 pub const PACKAGE_ABI_MAX_FRAMES: u32 = 512;
 /// Maximum parameters declared by a v1 native device package.
 pub const PACKAGE_ABI_MAX_PARAMS: u32 = 64;
+/// Explicitly negotiated effect capacity. Same-sample changes are indivisible.
+pub const PACKAGE_ABI_WIDE_PARAMS: u32 = 640;
+pub const CAP_WIDE_PARAMETERS: u64 = 1 << 15;
 /// Maximum sample-offset parameter events per process call.
 pub const PACKAGE_ABI_MAX_PARAM_EVENTS: u32 = 64;
 /// Maximum sample-offset MIDI/note events per process call.
@@ -198,7 +201,8 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_PROCESS_HISTORY
     | CAP_FINISH_BLOCK
     | CAP_EFFECT_CLOCK
-    | CAP_EFFECT_PREPARE;
+    | CAP_EFFECT_PREPARE
+    | CAP_WIDE_PARAMETERS;
 
 /// Note & expressive event kinds in [`AbiNoteEvent::kind`].
 pub const NOTE_EVENT_ON: u32 = 1;
@@ -340,9 +344,17 @@ impl AbiDescriptor {
         if (self.capabilities & CAP_ZERO_LATENCY) != 0 && self.reported_latency_frames != 0 {
             return Err(AbiStatus::InvalidArg);
         }
-        if self.parameter_count > PACKAGE_ABI_MAX_PARAMS
-            || self.max_state_bytes > PACKAGE_ABI_MAX_STATE_BYTES
-        {
+        let limit = if self.capabilities & CAP_WIDE_PARAMETERS != 0 {
+            if self.device_kind != DEVICE_KIND_AUDIO_EFFECT
+                || self.capabilities & CAP_PARAMETER_EVENTS == 0
+            {
+                return Err(AbiStatus::InvalidArg);
+            }
+            PACKAGE_ABI_WIDE_PARAMS
+        } else {
+            PACKAGE_ABI_MAX_PARAMS
+        };
+        if self.parameter_count > limit || self.max_state_bytes > PACKAGE_ABI_MAX_STATE_BYTES {
             return Err(AbiStatus::InvalidArg);
         }
         let len = self.type_id_len as usize;
@@ -553,6 +565,15 @@ impl AbiProcessContext {
     }
 
     pub fn validate(&self) -> Result<(), AbiStatus> {
+        self.validate_for_capabilities(0)
+    }
+
+    pub fn validate_for_capabilities(&self, capabilities: u64) -> Result<(), AbiStatus> {
+        let event_limit = if capabilities & CAP_WIDE_PARAMETERS != 0 {
+            PACKAGE_ABI_WIDE_PARAMS
+        } else {
+            PACKAGE_ABI_MAX_PARAM_EVENTS
+        };
         if self.struct_size as usize != std::mem::size_of::<Self>() {
             return Err(AbiStatus::SizeMismatch);
         }
@@ -565,7 +586,7 @@ impl AbiProcessContext {
         if self.frames == 0 || self.frames > PACKAGE_ABI_MAX_FRAMES {
             return Err(AbiStatus::InvalidFrames);
         }
-        if self.param_event_count > PACKAGE_ABI_MAX_PARAM_EVENTS
+        if self.param_event_count > event_limit
             || self.note_event_count > PACKAGE_ABI_MAX_NOTE_EVENTS
             || self.flags & !(PROCESS_RESET | PROCESS_RESTORE | PROCESS_SNAPSHOT) != 0
             || self.reserved != 0
@@ -1050,6 +1071,16 @@ mod tests {
         future_abi.abi_version = PACKAGE_ABI_VERSION_V1 + 1;
         assert_eq!(future_abi.validate(), Err(AbiStatus::UnsupportedAbi));
 
+        let mut wide = desc;
+        wide.parameter_count = PACKAGE_ABI_WIDE_PARAMS;
+        assert!(wide.validate().is_err());
+        wide.capabilities |= CAP_WIDE_PARAMETERS;
+        assert!(wide.validate().is_ok());
+        let block = AbiProcessContext::new(48000, 1, wide.parameter_count, 0);
+        assert!(block.validate().is_err());
+        assert!(block.validate_for_capabilities(wide.capabilities).is_ok());
+        wide.parameter_count += 1;
+        assert!(wide.validate().is_err());
         let mut keyed = desc;
         keyed.capabilities |= CAP_STEREO_SIDECHAIN;
         assert!(keyed.validate().is_ok());

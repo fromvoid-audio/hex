@@ -106,6 +106,12 @@ Each archive links a standalone copy of the processor and uses the generic
 parameter panel. These comparison builds have independent IDs. They
 do not replace built-in devices in existing projects.
 
+Effects with more than 64 controls must declare `HEX_CAP_WIDE_PARAMETERS`.
+This allows up to 640 controls and 640 simultaneous parameter events. Keep
+descriptor order stable within a release. Hex saves wide banks in that order
+and requires the same signed release to restore them. The 4096-byte project
+state budget includes the package identity, controls and private state.
+
 Use `HEX_PARAM_CHOICE` for a selector with 2–64 labels. Implement the
 indexed label queries in the C header. For positive logarithmic controls
 use `HEX_PARAM_LOG`. The optional unit index is independent of the scale.

@@ -372,7 +372,8 @@ fn typed_switch_round_trips_and_renders_exactly() {
     let saved = definition
         .patch_parameter(&initial, mute, ParameterValue::Bool(true))
         .unwrap();
-    let (identity, mut params, raw) = shared::decode_param_wrapped_state(saved.payload()).unwrap();
+    let (identity, mut params, raw) =
+        shared::decode_param_wrapped_state(saved.payload(), &[]).unwrap();
     params.last_mut().unwrap().1 = 0.25;
     let broken = NativeDeviceState::new(
         saved.type_id(),
@@ -700,6 +701,40 @@ fn param_wrapped_state_enforces_exact_envelope_budget_and_rejects_oversized() {
         ui_version: 1,
         package_sha256: [0x11; 32],
     };
+    let descriptors: Vec<_> = (0..640)
+        .map(|i| ParameterDescriptor {
+            id: ParameterId::new(10000 + i * 5).unwrap(),
+            label: ParameterLabel::from_dynamic("level").unwrap(),
+            kind: ParameterKind::Float {
+                min: 0.,
+                max: 1.,
+                unit: None,
+            },
+            default: ParameterValue::Float(0.),
+            presentation: ParameterPresentation::Linear,
+        })
+        .collect();
+    let mut wide: Vec<_> = descriptors
+        .iter()
+        .enumerate()
+        .map(|(i, d)| (d.id.value(), i as f32 / 640.))
+        .collect();
+    for count in [518, 640] {
+        let raw = vec![3; shared::max_wrapped_raw_state_bytes(&identity, count)];
+        let bytes = shared::encode_param_wrapped_state(&identity, &wide[..count], &raw).unwrap();
+        let (_, values, decoded) =
+            shared::decode_param_wrapped_state(&bytes, &descriptors[..count]).unwrap();
+        assert_eq!(values, wide[..count]);
+        assert_eq!(decoded, raw);
+        assert!(shared::decode_param_wrapped_state(&bytes, &descriptors[..count - 1]).is_err());
+        assert!(shared::decode_param_wrapped_state(&bytes[1..], &descriptors[..count]).is_err());
+    }
+    wide[639].1 = f32::NAN;
+    let bytes = shared::encode_param_wrapped_state(&identity, &wide, &[]).unwrap();
+    assert!(shared::decode_param_wrapped_state(&bytes, &descriptors).is_err());
+    wide.push((99999, 0.));
+    assert!(shared::encode_param_wrapped_state(&identity, &wide, &[]).is_err());
+
     // M8: Exact max wrapped budget (accounting for envelope + HXPM param table) must
     // encode to exactly MAX_NATIVE_DEVICE_STATE_BYTES (4096 B) and round-trip into NativeDeviceState.
     let params: Vec<(u32, f32)> = (1..=64_u32).map(|id| (id, id as f32 * 0.25)).collect();
@@ -717,7 +752,7 @@ fn param_wrapped_state_enforces_exact_envelope_budget_and_rejects_oversized() {
     )
     .unwrap();
     let (decoded_id, decoded_params, decoded_raw) =
-        shared::decode_param_wrapped_state(native_state.payload()).unwrap();
+        shared::decode_param_wrapped_state(native_state.payload(), &[]).unwrap();
     assert_eq!(decoded_id, identity);
     assert_eq!(decoded_params, params);
     assert_eq!(decoded_raw, fit_raw.as_slice());
@@ -1040,7 +1075,7 @@ fn oversized_raw_state_rejected_set_state_errors_propagate_and_non_persistent_in
     forged_inner.extend_from_slice(&((max_raw + 1) as u16).to_le_bytes());
     let forged_payload = identity.encode_with_raw_state(&forged_inner).unwrap();
     assert_eq!(
-        shared::decode_param_wrapped_state(&forged_payload),
+        shared::decode_param_wrapped_state(&forged_payload, &[]),
         Err(DeviceContractError::MalformedState)
     );
 
