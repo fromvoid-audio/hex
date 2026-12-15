@@ -2747,6 +2747,12 @@ fn native_insert_case(location: NativeInsertLocation, middle: bool) {
 #[test]
 fn main_only_latency_preserves_real_return_reverb_and_captures() {
     use hex_project::{Command, Editor, Project};
+    // Keep the independent playback owners and their construction temporaries
+    // out of this comparison's shared debug-build stack frame.
+    fn playback(revision: Arc<PreparedRevision>) -> Box<SessionPlayback> {
+        Box::new(SessionPlayback::new(revision).unwrap())
+    }
+
     let (mut editor, track, bus, device, media, table) = real_main_limiter_reverb_fixture();
     let prepare = |project: &Project| {
         Arc::new(PreparedRevision::prepare(project, &media, Arc::clone(&table), None).unwrap())
@@ -2754,16 +2760,16 @@ fn main_only_latency_preserves_real_return_reverb_and_captures() {
     let starting_project = editor.project().clone();
     let initial = prepare(editor.project());
     assert!(initial.arrangement().main_latency_frames() > 0);
-    let mut original = SessionPlayback::new(Arc::clone(&initial)).unwrap();
-    let mut reference = SessionPlayback::new(Arc::clone(&initial)).unwrap();
-    let mut unchanged = SessionPlayback::new(Arc::clone(&initial)).unwrap();
-    let mut forced = SessionPlayback::new(Arc::clone(&initial)).unwrap();
-    let mut quiet = SessionPlayback::new(Arc::clone(&initial)).unwrap();
+    let mut original = playback(Arc::clone(&initial));
+    let mut reference = playback(Arc::clone(&initial));
+    let mut unchanged = playback(Arc::clone(&initial));
+    let mut forced = playback(Arc::clone(&initial));
+    let mut quiet = playback(Arc::clone(&initial));
     for playback in [&mut original, &mut reference, &mut unchanged, &mut forced] {
         playback.apply(SessionPlaybackCommand::Play).unwrap();
         playback.render(&mut vec![[0.0; 2]; 6000]).unwrap();
     }
-    let mut same_candidate = SessionPlayback::new(initial).unwrap();
+    let mut same_candidate = playback(initial);
     same_candidate.request_live_restart();
     same_candidate
         .try_inherit_state_live_from(&mut unchanged)
@@ -2775,19 +2781,19 @@ fn main_only_latency_preserves_real_return_reverb_and_captures() {
         )))
         .unwrap();
     let removed = prepare(editor.project());
-    let mut quiet_candidate = SessionPlayback::new(Arc::clone(&removed)).unwrap();
+    let mut quiet_candidate = playback(Arc::clone(&removed));
     quiet_candidate.request_live_restart();
     quiet_candidate
         .try_inherit_state_live_from(&mut quiet)
         .unwrap();
-    let mut refused = SessionPlayback::new(Arc::clone(&removed)).unwrap();
+    let mut refused = playback(Arc::clone(&removed));
     refused.request_live_restart();
     assert!(matches!(
         refused.try_inherit_state_live_from(&mut forced),
         Err(SessionPlaybackError::LatencyLayoutChanged)
     ));
 
-    let mut candidate = SessionPlayback::new(Arc::clone(&removed)).unwrap();
+    let mut candidate = playback(Arc::clone(&removed));
     let report = candidate
         .try_inherit_state_live_from(&mut original)
         .unwrap();
@@ -2826,7 +2832,7 @@ fn main_only_latency_preserves_real_return_reverb_and_captures() {
     }
 
     // A later equivalent revision must carry the already detached tail.
-    let mut later = SessionPlayback::new(Arc::clone(&removed)).unwrap();
+    let mut later = playback(Arc::clone(&removed));
     let report = later.try_inherit_state_live_from(&mut candidate).unwrap();
     assert!(!report.running_audio_restart);
     assert_eq!(
@@ -2856,7 +2862,7 @@ fn main_only_latency_preserves_real_return_reverb_and_captures() {
     assert_eq!(actual, expected);
     assert!(actual.iter().flatten().any(|sample| *sample != 0.0));
 
-    let mut bounced = SessionPlayback::new(removed).unwrap();
+    let mut bounced = playback(removed);
     bounced.request_live_restart();
     bounced
         .try_inherit_state_fenced_restart_from(&mut reference)
@@ -2900,8 +2906,8 @@ fn main_only_latency_preserves_real_return_reverb_and_captures() {
                 .unwrap();
         }
         let initial = prepare(editor.project());
-        let mut previous = SessionPlayback::new(Arc::clone(&initial)).unwrap();
-        let mut oracle = SessionPlayback::new(initial).unwrap();
+        let mut previous = playback(Arc::clone(&initial));
+        let mut oracle = playback(initial);
         for runtime in [&mut previous, &mut oracle] {
             runtime.apply(SessionPlaybackCommand::Play).unwrap();
             runtime.render(&mut vec![[0.0; 2]; 6000]).unwrap();
@@ -2911,7 +2917,7 @@ fn main_only_latency_preserves_real_return_reverb_and_captures() {
                 device,
             )))
             .unwrap();
-        let mut candidate = SessionPlayback::new(prepare(editor.project())).unwrap();
+        let mut candidate = playback(prepare(editor.project()));
         assert!(matches!(
             candidate.try_inherit_state_live_from(&mut previous),
             Err(SessionPlaybackError::LatencyLayoutChanged)
