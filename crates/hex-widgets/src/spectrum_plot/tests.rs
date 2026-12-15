@@ -5,12 +5,18 @@ use std::rc::Rc;
 #[test]
 fn malformed_or_excess_layers_are_refused_without_dropping_members() {
     let layer = SpectrumPlotLayer {
+        trace: None,
         points: vec![[0.0, 0.0], [1.0, 1.0]],
         peak: Some(vec![[0.0, 0.5], [1.0, 1.0]]),
         color: 0x123456,
     };
     assert!(SpectrumPlotLayers::new(vec![layer.clone(); MAX_SPECTRUM_PLOT_LAYERS]).is_some());
     assert!(SpectrumPlotLayers::new(vec![layer.clone(); MAX_SPECTRUM_PLOT_LAYERS + 1]).is_none());
+    let invalid_trace = SpectrumPlotLayer {
+        trace: Some(vec![[0.0, 0.0], [1.0, f32::NAN]]),
+        ..layer.clone()
+    };
+    assert!(SpectrumPlotLayers::new(vec![invalid_trace]).is_none());
     let invalid = SpectrumPlotLayer {
         points: vec![[1.0, 0.0], [0.0, 1.0]],
         ..layer

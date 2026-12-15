@@ -174,11 +174,13 @@ impl Sample {
                     ),
                     _ => SpectrumPlotLayers::new(vec![
                         SpectrumPlotLayer {
+                            trace: None,
                             points: points.to_vec(),
                             peak: None,
                             color: s.accent,
                         },
                         SpectrumPlotLayer {
+                            trace: None,
                             points: points.map(|[x, y]| [x, 1.0 - y]).to_vec(),
                             peak: None,
                             color: s.muted,

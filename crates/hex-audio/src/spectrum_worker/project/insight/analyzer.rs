@@ -36,6 +36,9 @@ pub(in super::super) struct MainInsightAnalyzer {
     peak_r: f32,
     corr_alpha: f32,
     peak_decay_per_sample: f32,
+    band_power: [f32; SPECTRUM_BANDS],
+    band_weight: f32,
+    frames_since_spectrum: usize,
     lufs: ShortTermLufsMeter,
     generation: Option<u64>,
 }
@@ -115,6 +118,9 @@ impl MainInsightAnalyzer {
             peak_r: 0.0,
             corr_alpha,
             peak_decay_per_sample,
+            band_power: [0.0; SPECTRUM_BANDS],
+            band_weight: 0.0,
+            frames_since_spectrum: 0,
             lufs: ShortTermLufsMeter::new(rate),
             generation: None,
         })
@@ -143,6 +149,9 @@ impl MainInsightAnalyzer {
         self.corr_rr = 0.0;
         self.peak_l = 0.0;
         self.peak_r = 0.0;
+        self.band_power.fill(0.0);
+        self.band_weight = 0.0;
+        self.frames_since_spectrum = 0;
         self.lufs.reset();
         self.generation = None;
     }
@@ -206,6 +215,7 @@ impl MainInsightAnalyzer {
             self.reset();
             self.generation = Some(generation);
         }
+        self.frames_since_spectrum = self.frames_since_spectrum.saturating_add(frames);
         for layer in 0..layer_count {
             let start = layer * layer_stride;
             if samples[start..start + frames]
@@ -411,6 +421,26 @@ impl MainInsightAnalyzer {
         true
     }
 
+    /// Weight new FFT observations by captured audio time, independent of UI refresh
+    /// and worker scheduling. Normalize the startup window to avoid a fade-in.
+    pub(in super::super) fn observe_spectrum(&mut self, bins: &[f32; SPECTRUM_BANDS]) {
+        let frames = std::mem::take(&mut self.frames_since_spectrum);
+        if frames == 0 {
+            return;
+        }
+        let alpha = -(-(frames as f32) / (5.0 * self.rate as f32)).exp_m1();
+        self.band_weight += alpha * (1.0 - self.band_weight);
+        let weight = alpha / self.band_weight;
+        for (mean, &db) in self.band_power.iter_mut().zip(bins) {
+            let power = if db > FLOOR_DBFS {
+                10.0_f32.powf(db / 10.0)
+            } else {
+                0.0
+            };
+            *mean += weight * (power - *mean);
+        }
+    }
+
     pub(in super::super) fn snapshot(&self) -> MainInsight {
         let mut waveform = [MainWaveformColumn::default(); MAIN_WAVEFORM_COLUMNS];
         let wlen = self.column_len.min(MAIN_WAVEFORM_COLUMNS);
@@ -454,6 +484,9 @@ impl MainInsightAnalyzer {
         };
         MainInsight {
             sample_rate_hz: self.rate,
+            rms_dbfs: self
+                .band_power
+                .map(|power| (10.0 * power.log10()).max(FLOOR_DBFS)),
             waveform,
             waveform_len: wlen as u16,
             column_cursor: self.column_cursor,
@@ -503,6 +536,9 @@ impl MainInsightAnalyzer {
             peak_r: _,
             corr_alpha: _,
             peak_decay_per_sample: _,
+            band_power: _,
+            band_weight: _,
+            frames_since_spectrum: _,
             lufs: _,
             generation: _,
         } = self;

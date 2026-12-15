@@ -15,7 +15,7 @@ use gpui::{
 use std::cell::RefCell;
 
 pub(super) const MAX_POINTS: usize = 256;
-const MAX_LAYERS: usize = 257;
+const MAX_LAYERS: usize = crate::MAX_SPECTRUM_PLOT_LAYERS;
 /// Stroke for the most prominent spectrum (EQ output, project master).
 pub(super) const PRIMARY_TRACE_WIDTH: Pixels = px(1.5);
 /// Stroke for supporting spectra (EQ input, project track layers).
@@ -510,6 +510,26 @@ impl<'a> PreparedSpectrum<'a> {
         })
     }
 
+    /// Finish the plot after fills and ribbons. Reuse live samples unless the
+    /// caller supplied an independent line for that layer.
+    pub(super) fn paint_traces(
+        &mut self,
+        traces: impl Iterator<Item = Option<&'a [[f32; 2]]>>,
+        window: &mut Window,
+    ) {
+        for (entry, trace) in self.layers.iter_mut().zip(traces) {
+            if let Some(points) = trace {
+                entry.layer.points = points;
+                entry.trace_paintable = paintable(&entry.layer, Pass::Trace)
+                    && points.iter().any(|point| point[1] > 0.0);
+                if entry.trace_paintable {
+                    sample_curve(points, self.plot, &mut entry.live_samples);
+                }
+            }
+        }
+        self.paint_pass(Pass::Trace, window);
+    }
+
     pub(super) fn paint_pass(&self, pass: Pass, window: &mut Window) {
         let alpha = if pass == Pass::Fill {
             self.fill_alpha
@@ -600,7 +620,7 @@ impl<'a> PreparedSpectrum<'a> {
 }
 
 fn fill_alpha(layers: usize) -> f32 {
-    // A bounded combined ink budget keeps even 257 overlapping layers subtle.
+    // A bounded combined ink budget keeps even a full set of overlapping layers subtle.
     // Float alpha retains small nonzero contributions without u8 quantization.
     (0.32 / layers.max(1) as f32).min(0.2)
 }

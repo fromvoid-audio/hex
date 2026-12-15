@@ -11,7 +11,8 @@ use crate::spectrum_painter::{self, Layer as SpectrumLayer, Pass as SpectrumPass
 use gpui::{Bounds, Pixels, SharedString, canvas, div, point, prelude::*, px, rgb, size};
 use std::{ops::Deref, sync::Arc};
 
-pub const MAX_SPECTRUM_PLOT_LAYERS: usize = 257;
+/// All 256 track layers plus the master and the independent reference.
+pub const MAX_SPECTRUM_PLOT_LAYERS: usize = 258;
 const MAX_POINTS: usize = 256;
 
 pub(super) const AXIS_LEFT_INSET: f32 = 6.0;
@@ -23,7 +24,10 @@ const MIN_AXES_HEIGHT: f32 = 48.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpectrumPlotLayer {
+    /// Live fill geometry. Also stroked unless a separate trace is supplied.
     pub points: Vec<[f32; 2]>,
+    /// Independent line geometry drawn above all fills, replacing the live outline.
+    pub trace: Option<Vec<[f32; 2]>>,
     /// Optional held-peak curve drawn as a thin line above the fill.
     pub peak: Option<Vec<[f32; 2]>>,
     pub color: u32,
@@ -47,9 +51,11 @@ impl SpectrumPlotLayers {
                 || !points.windows(2).all(|p| p[0][0] <= p[1][0])
         };
         if layers.len() > MAX_SPECTRUM_PLOT_LAYERS
-            || layers
-                .iter()
-                .any(|layer| invalid(&layer.points) || layer.peak.as_deref().is_some_and(invalid))
+            || layers.iter().any(|layer| {
+                invalid(&layer.points)
+                    || layer.trace.as_deref().is_some_and(invalid)
+                    || layer.peak.as_deref().is_some_and(invalid)
+            })
         {
             return None;
         }
@@ -223,21 +229,23 @@ pub fn layered_spectrum_plot_with_config(
                                 spectrum_painter::SECONDARY_TRACE_WIDTH
                             },
                         });
-                    let prepared = spectrum_painter::PreparedSpectrum::new(plot, spectra);
+                    let mut prepared = spectrum_painter::PreparedSpectrum::new(plot, spectra);
                     // 1. Gradient fills under every curve.
                     if let Some(prepared) = prepared.as_ref() {
                         prepared.paint_pass(SpectrumPass::Fill, window);
                     }
                     // 2. Calibrated logarithmic Hz + dBFS grid & axis labels (one layer).
                     axes::paint_grid_and_axes(bounds, plot, &config, use_axes, style, window, cx);
-                    // 3–5. Peak ribbon, held-peak traces, and live traces consecutively
-                    // in one Path batch using the already-sampled curves (zero re-sampling).
-                    if let Some(prepared) = prepared.as_ref() {
+                    // 3–5. Finish live geometry before reusing its buffers for independent lines.
+                    if let Some(prepared) = prepared.as_mut() {
                         if config.peak_ribbon {
                             prepared.paint_primary_peak_ribbon(window);
                         }
                         prepared.paint_pass(SpectrumPass::Peak, window);
-                        prepared.paint_pass(SpectrumPass::Trace, window);
+                        prepared.paint_traces(
+                            layers.iter().map(|layer| layer.trace.as_deref()),
+                            window,
+                        );
                     }
                     // 6. Optional frozen badge, layer legend, crosshair & readout pill.
                     overlays::paint_overlays(bounds, plot, &config, style, window, cx);

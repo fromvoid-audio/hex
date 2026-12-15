@@ -103,7 +103,9 @@ impl ProjectSpectrumCanvas {
 
         let primary_layer = self.layers.last();
         let trace_y = primary_layer
-            .map(|layer| sample_normalized_curve(&layer.points, norm_x))
+            .map(|layer| {
+                sample_normalized_curve(layer.trace.as_deref().unwrap_or(&layer.points), norm_x)
+            })
             .filter(|v| v.is_finite() && *v > 0.0);
         let peak_y = primary_layer
             .and_then(|layer| layer.peak.as_deref())
@@ -609,7 +611,7 @@ impl Render for ProjectSpectrumControlsCanvas {
             let peak_btn = Self::pill_button(
                 "project-spectrum-peak",
                 options.peak_mode.label(),
-                "peak trace (decay / max hold / off; right-click plot resets)",
+                "spectrum line (5s rms / max hold / off / peak decay; right-click resets peaks)",
                 options.peak_mode == PeakMode::Hold,
                 style,
                 self.editor.clone(),

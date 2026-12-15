@@ -6,6 +6,7 @@
 //! construction so `ingest` performs zero heap allocations.
 
 use super::super::SpectrumWorkerError;
+use crate::spectrum::{FLOOR_DBFS, SPECTRUM_BANDS};
 use hex_engine::Frame;
 
 /// Rolling multiband waveform history capacity (~4.27 s at 120 columns/sec).
@@ -69,6 +70,8 @@ pub struct MainWaveformColumn {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MainInsight {
     pub sample_rate_hz: u32,
+    /// Five-second exponential RMS per raw spectrum band, in the same scale as SpectrumFrame.
+    pub rms_dbfs: [f32; SPECTRUM_BANDS],
     /// Chronological rolling columns (indices `..waveform_len as usize`, oldest -> newest).
     pub waveform: [MainWaveformColumn; MAIN_WAVEFORM_COLUMNS],
     /// Number of valid columns currently in `waveform` (`0..=MAIN_WAVEFORM_COLUMNS`).
@@ -104,6 +107,7 @@ impl Default for MainInsight {
     fn default() -> Self {
         Self {
             sample_rate_hz: 48_000,
+            rms_dbfs: [FLOOR_DBFS; SPECTRUM_BANDS],
             waveform: [MainWaveformColumn::default(); MAIN_WAVEFORM_COLUMNS],
             waveform_len: 0,
             column_cursor: 0,
@@ -273,6 +277,24 @@ mod tests {
             pre_main: None,
             main_latency_frames: 0,
         })
+    }
+
+    #[test]
+    fn tonal_balance_averages_power_by_audio_time_and_resets_with_source() {
+        let mut analyzer = MainInsightAnalyzer::new(48_000).unwrap();
+        let block = [[0.0; 2]; 480];
+        assert!(ingest_master(&mut analyzer, 1, &block));
+        analyzer.observe_spectrum(&[-10.0; SPECTRUM_BANDS]);
+        assert!((analyzer.snapshot().rms_dbfs[0] + 10.0).abs() < 0.001);
+        assert!(ingest_master(&mut analyzer, 1, &block));
+        analyzer.observe_spectrum(&[-30.0; SPECTRUM_BANDS]);
+        // Equal durations at -10 and -30 dB average near -13 dB in power.
+        let average = analyzer.snapshot().rms_dbfs[0];
+        assert!((average + 12.97).abs() < 0.02);
+        analyzer.observe_spectrum(&[0.0; SPECTRUM_BANDS]);
+        assert_eq!(analyzer.snapshot().rms_dbfs[0], average);
+        assert!(ingest_master(&mut analyzer, 2, &block));
+        assert_eq!(analyzer.snapshot().rms_dbfs, [FLOOR_DBFS; SPECTRUM_BANDS]);
     }
 
     #[test]

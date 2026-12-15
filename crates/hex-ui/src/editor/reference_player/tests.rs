@@ -652,6 +652,7 @@ fn reference_audition_switches_waveform_stereo_insight_and_spectrum_to_ref_data(
             selected_peak_r: 0.19,
             selected_rms: 0.14,
         };
+        main_insight.rms_dbfs = [-16.0; SPECTRUM_BANDS];
         main_insight.waveform_len = 1;
         main_insight.column_cursor = 12;
         main_insight.scope_points[0] = [0.2, 0.2];
@@ -684,6 +685,7 @@ fn reference_audition_switches_waveform_stereo_insight_and_spectrum_to_ref_data(
             ref_insight.scope_len = 2;
             ref_insight.correlation = -0.35;
             ref_insight.balance = 0.42;
+            ref_insight.rms_dbfs = [-32.0; SPECTRUM_BANDS];
             ref_insight.peak_l = 0.88;
             ref_insight.peak_r = 0.72;
             ref_insight.rms_l = 0.55;
@@ -725,6 +727,7 @@ fn reference_audition_switches_waveform_stereo_insight_and_spectrum_to_ref_data(
         let (layers, legend) = view.project_spectrum_layers_and_legend(now, active_theme);
         assert_eq!(layers.len(), 1);
         assert_eq!(layers[0].color, master_color);
+        assert!(layers[0].trace.is_some());
         assert!(legend.is_empty());
     });
 
@@ -759,6 +762,7 @@ fn reference_audition_switches_waveform_stereo_insight_and_spectrum_to_ref_data(
         let (layers, legend) = view.project_spectrum_layers_and_legend(now, active_theme);
         assert_eq!(layers.len(), 1);
         assert_eq!(layers[0].color, reference_color);
+        assert!(layers[0].trace.is_some());
         let labels: Vec<&str> = legend.iter().map(|item| item.label.as_ref()).collect();
         assert_eq!(labels, vec!["reference"]);
 
@@ -778,6 +782,12 @@ fn reference_audition_switches_waveform_stereo_insight_and_spectrum_to_ref_data(
         let active_theme = theme::ActiveTheme::get(cx);
         let (layers, legend) = view.project_spectrum_layers_and_legend(now, active_theme);
         assert_eq!(layers.len(), 2);
+        // Loud reference transient over a quieter average, opposite to Main.
+        let reference = &layers[0];
+        let main = &layers[1];
+        assert!(reference.points[96][1] > main.points[96][1]);
+        assert!(reference.trace.as_ref().unwrap()[96][1] < main.trace.as_ref().unwrap()[96][1]);
+        assert!(layers.iter().all(|layer| layer.peak.is_none()));
         let labels: Vec<&str> = legend.iter().map(|item| item.label.as_ref()).collect();
         assert_eq!(labels, vec!["master", "reference"]);
         let (wf, st) = view.project_insight_data(now);

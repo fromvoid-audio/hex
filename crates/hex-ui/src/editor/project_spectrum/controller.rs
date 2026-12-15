@@ -25,29 +25,30 @@ impl EditorView {
         }
     }
 
-    fn spectrum_peak_curve(
-        &self,
+    fn insight_layer(
         frame: &SpectrumFrame,
-        rate: u32,
+        insight: Option<&MainInsight>,
+        color: u32,
         options: DisplayOptions,
-    ) -> Option<Vec<[f32; 2]>> {
-        match options.peak_mode {
-            PeakMode::Off => None,
-            PeakMode::Decay => {
-                let bands =
-                    process_display_bands(&frame.peak_dbfs, rate, options.slope, options.smoothing);
-                Some(map_bands_to_curve(&bands, rate, options.range))
-            }
-            PeakMode::Hold => {
-                let raw_hold = self
-                    .device_panel
-                    .project_spectrum
-                    .max_peak_dbfs
-                    .as_ref()
-                    .unwrap_or(&frame.peak_dbfs);
-                let bands = process_display_bands(raw_hold, rate, options.slope, options.smoothing);
-                Some(map_bands_to_curve(&bands, rate, options.range))
-            }
+        held: Option<&[f32; SPECTRUM_BANDS]>,
+    ) -> SpectrumPlotLayer {
+        let curve = |bins: &[f32; SPECTRUM_BANDS]| {
+            let bands =
+                process_display_bands(bins, frame.sample_rate_hz, options.slope, options.smoothing);
+            map_bands_to_curve(&bands, frame.sample_rate_hz, options.range)
+        };
+        let trace = (options.peak_mode == PeakMode::Rms)
+            .then(|| curve(insight.map_or(&[FLOOR_DBFS; SPECTRUM_BANDS], |data| &data.rms_dbfs)));
+        let peak = match options.peak_mode {
+            PeakMode::Rms | PeakMode::Off => None,
+            PeakMode::Decay => Some(curve(&frame.peak_dbfs)),
+            PeakMode::Hold => Some(curve(held.unwrap_or(&frame.peak_dbfs))),
+        };
+        SpectrumPlotLayer {
+            points: curve(&frame.bins_dbfs),
+            trace,
+            peak,
+            color,
         }
     }
 
@@ -572,7 +573,10 @@ impl EditorView {
             min_dbfs,
             max_dbfs,
             show_axes: true,
-            peak_ribbon: self.device_panel.project_spectrum.options.peak_mode != PeakMode::Off,
+            peak_ribbon: matches!(
+                self.device_panel.project_spectrum.options.peak_mode,
+                PeakMode::Hold | PeakMode::Decay
+            ),
             crosshair: None,
             badge: if self.device_panel.project_spectrum.options.frozen {
                 Some(SharedString::from("frozen"))
@@ -692,20 +696,14 @@ impl EditorView {
                 label: "reference".into(),
                 color: reference_color,
             }];
-            let rate = result.selection.sample_rate_hz;
             let layers = if let Some(ref_frame) = result.reference_frame.as_deref() {
-                let ref_live = process_display_bands(
-                    &ref_frame.bins_dbfs,
-                    rate,
-                    options.slope,
-                    options.smoothing,
-                );
-                let ref_peak = self.spectrum_peak_curve(ref_frame, rate, options);
-                SpectrumPlotLayers::new(vec![SpectrumPlotLayer {
-                    points: map_bands_to_curve(&ref_live, rate, options.range),
-                    peak: ref_peak,
-                    color: reference_color,
-                }])
+                SpectrumPlotLayers::new(vec![Self::insight_layer(
+                    ref_frame,
+                    result.reference_insight.as_deref(),
+                    reference_color,
+                    options,
+                    self.device_panel.project_spectrum.max_peak_dbfs.as_ref(),
+                )])
                 .unwrap_or_default()
             } else {
                 SpectrumPlotLayers::default()
@@ -798,44 +796,29 @@ impl EditorView {
             let bands =
                 process_display_bands(&frame.bins_dbfs, rate, options.slope, options.smoothing);
             layers.push(SpectrumPlotLayer {
+                trace: None,
                 points: map_bands_to_curve(&bands, rate, options.range),
                 peak: None,
                 color,
             });
         }
         if show_reference_layer && let Some(ref_frame) = result.reference_frame.as_deref() {
-            let ref_live =
-                process_display_bands(&ref_frame.bins_dbfs, rate, options.slope, options.smoothing);
-            let ref_peak = (options.peak_mode != PeakMode::Off).then(|| {
-                let bands = process_display_bands(
-                    &ref_frame.peak_dbfs,
-                    rate,
-                    options.slope,
-                    options.smoothing,
-                );
-                map_bands_to_curve(&bands, rate, options.range)
-            });
-            layers.push(SpectrumPlotLayer {
-                points: map_bands_to_curve(&ref_live, rate, options.range),
-                peak: ref_peak,
-                color: reference_color,
-            });
+            layers.push(Self::insight_layer(
+                ref_frame,
+                result.reference_insight.as_deref(),
+                reference_color,
+                options,
+                None,
+            ));
         }
-        // Real master stays contrasting and above every independent track
-        // layer, and alone carries a held-peak line to keep dense views legible.
-        let master_frame = &result.frames()[0];
-        let master_live = process_display_bands(
-            &master_frame.bins_dbfs,
-            rate,
-            options.slope,
-            options.smoothing,
-        );
-        let master_peak = self.spectrum_peak_curve(master_frame, rate, options);
-        layers.push(SpectrumPlotLayer {
-            points: map_bands_to_curve(&master_live, rate, options.range),
-            peak: master_peak,
-            color: master_color,
-        });
+        // Keep the master on top. Only the primary source owns max hold.
+        layers.push(Self::insight_layer(
+            &result.frames()[0],
+            Some(&result.main_insight),
+            master_color,
+            options,
+            self.device_panel.project_spectrum.max_peak_dbfs.as_ref(),
+        ));
         let layers = SpectrumPlotLayers::new(layers).unwrap_or_default();
         self.device_panel.project_spectrum.plot_cache = Some(PlotCache {
             generation: self.project_generation,
