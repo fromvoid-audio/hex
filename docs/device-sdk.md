@@ -27,13 +27,18 @@ mkdir -m 700 keys && "$OPENSSL" genpkey -algorithm ED25519 -out keys/publisher.p
 ./hex-device validate warmth/dist/warmth.hexdevice
 ./hex-device new tone --publisher example.audio --type-id example.tone --instrument
 ./hex-device build tone --key keys/publisher.pem
+./hex-device new touch --publisher example.audio --type-id example.touch --midi --rust
+./hex-device build touch --key keys/publisher.pem
 ```
 
 Choose your own distinct publisher and device IDs. The generated effect
 implements drive, mix and trim. The instrument implements polyphonic sine
-voices. Edit device.c for the ABI, parameter descriptors, events, state and
-processing. With --rust the C adapter delegates the sample shaper or oscillator
-to dsp.rs. The Rust object is linked into the same native module. The example
+voices. The MIDI starter scales note velocity and tracks up to 16 simultaneous
+notes by occurrence ID. Drop `touch/dist/touch.hexdevice` into Hex, check the
+publisher key and approve installation. Insert it before an instrument.
+Edit device.c for the ABI, parameter descriptors, events, state and
+processing. With --rust the C adapter delegates the sample shaper, oscillator
+or velocity function to dsp.rs. The Rust object is linked into the same native module. The example
 uses scalar C-compatible arguments and no runtime allocation. For a full
 custom implementation follow third_party/hex-device-abi-qual/include/hex_device_abi_v1.h.
 

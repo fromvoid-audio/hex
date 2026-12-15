@@ -25,6 +25,10 @@ def verify(sdk: Path) -> None:
 
         run("new", "invalid", "--publisher", "example.audio", "--type-id", "example.invalid",
             "--instrument", "--sidechain", expected_error="sidechain requires an effect")
+        run("new", "invalid", "--publisher", "example.audio", "--type-id", "example.invalid",
+            "--midi", "--sidechain", expected_error="sidechain requires an effect")
+        run("new", "invalid", "--publisher", "example.audio", "--type-id", "example.invalid",
+            "--midi", "--sample-player", expected_error="sample player requires an instrument")
         run("new", "duck", "--publisher", "example.audio", "--type-id", "example.duck",
             "--effect", "--sidechain", "--rust")
         run("build", "duck", "--key", key)
@@ -64,7 +68,7 @@ def verify(sdk: Path) -> None:
         run("build", "player", "--key", key)
         run("validate", root / "player/dist/player.hexdevice")
         print("sample player passed")
-        for kind in ("effect", "instrument"):
+        for kind in ("effect", "instrument", "midi"):
             for rust in (True, False):
                 name = kind + ("_rust" if rust else "_c")
                 folder = root / name

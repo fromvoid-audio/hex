@@ -23,14 +23,37 @@ def create(args):
         raise ValueError("use a lowercase dotted device id such as studio.echo")
     if not re.fullmatch(r"[a-z0-9_.-]{1,64}", args.publisher):
         raise ValueError("invalid publisher id")
-    if args.instrument and args.sidechain:
+    if args.sidechain and not args.effect:
         raise ValueError("sidechain requires an effect")
     if args.sample_player and not args.instrument:
         raise ValueError("sample player requires an instrument")
-    name = "resource_player" if args.sample_player else "sine" if args.instrument else "soft_clip"
-    source = (FIXTURES / f"{name}_v1.c").read_text().replace(f"hex.pkg.{name}", args.type_id)
-    if args.rust:
+    if args.midi:
+        name, device_kind = "midi_velocity", 3
+        # HEX_MIDI_CAPABILITIES in the staged v1 header.
+        capabilities = (1 << 20) | (1 << 10) | 4 | 8 | 16
+        heading, labels = "velocity", ["scale"]
+        example = dict(name="quiet", values=[[1, 0.25]])
+    elif args.instrument:
+        name, device_kind, capabilities = "sine", 2, 62
+        heading, labels = "oscillator", ["gain"]
+        example = dict(name="quiet", values=[[1, 0.25]])
         if args.sample_player:
+            name, heading = "resource_player", "sample player"
+            labels.append("release")
+            capabilities |= (1 << 8) | (1 << 19)
+    else:
+        name, device_kind, capabilities = "soft_clip", 1, 53
+        heading, labels = "soft clip", ["drive", "mix", "trim"]
+        example = dict(name="warm", values=[[1, 4.0], [2, 0.65], [3, 0.8]])
+    template_id = "example.velocity" if args.midi else f"hex.pkg.{name}"
+    source = (FIXTURES / f"{name}_v1.c").read_text().replace(template_id, args.type_id)
+    if args.rust:
+        if args.midi:
+            source = "extern float scale_velocity(float value, float scale);\n" + source.replace(
+                "scale * e->value", "scale_velocity(e->value, scale)"
+            )
+            dsp = 'pub extern "C" fn scale_velocity(value: f32, scale: f32) -> f32 { value * scale }'
+        elif args.sample_player:
             source = "extern double scale_sample(double sample, double scale);\n" + source
             for channel in ("sl", "sr"):
                 source = source.replace(f"(double){channel} * scale", f"scale_sample({channel}, scale)")
@@ -47,33 +70,25 @@ def create(args):
             dsp = "pub extern \"C\" fn shape(sample: f32, drive: f32) -> f32 { (sample * drive).tanh() }"
     if args.sidechain:
         source = "#define HEX_EXAMPLE_SIDECHAIN\n" + source
-    capabilities = 62 if args.instrument else 53
-    if args.sample_player:
-        capabilities |= (1 << 8) | (1 << 19)
-    if args.sidechain:
         capabilities |= 1 << 9
     config = dict(type_id=args.type_id, publisher_id=args.publisher, display_name=args.directory.name,
-                  version="1.0.0", device_kind=2 if args.instrument else 1,
+                  version="1.0.0", device_kind=device_kind,
                   capabilities=capabilities,
                   sdk_sha256=builder.sha256_file(builder.PINNED_ABI_HEADER), rust=args.rust)
     args.directory.mkdir()
     (args.directory / "device.json").write_text(json.dumps(config, indent=2) + "\n")
     presets = args.directory / "presets"
     presets.mkdir()
-    example = (dict(name="quiet", values=[[1, 0.25]]) if args.instrument else
-               dict(name="warm", values=[[1, 4.0], [2, 0.65], [3, 0.8]]))
     (presets / "example.hexpreset.json").write_text(json.dumps(example, indent=2) + "\n")
-    labels = ["gain"] if args.instrument else ["drive", "mix", "trim"]
-    if args.sample_player:
-        labels.append("release")
     controls = [dict(kind="control", parameter_id=index, widget="dial", label=label)
                 for index, label in enumerate(labels, 1)]
-    controls.append(dict(kind="meter", meter_id=1, label="out", stereo=True))
-    heading = "sample player" if args.sample_player else "oscillator" if args.instrument else "soft clip"
-    section = dict(heading=heading,
-                   columns=len(controls), items=controls)
-    panel = dict(ui_version=1, capabilities=["scalar", "sections", "meter"],
-                 frame_width=184 if args.instrument and not args.sample_player else 260, sections=[section])
+    features = ["scalar", "sections"]
+    if not args.midi:
+        features.append("meter")
+        controls.append(dict(kind="meter", meter_id=1, label="out", stereo=True))
+    section = dict(heading=heading, columns=len(controls), items=controls)
+    panel = dict(ui_version=1, capabilities=features,
+                 frame_width=184 if len(controls) <= 2 else 260, sections=[section])
     (args.directory / "panel.json").write_text(json.dumps(panel, indent=2) + "\n")
     (args.directory / "device.c").write_text(source)
     if args.rust:
@@ -147,6 +162,7 @@ def main():
     new.add_argument("--publisher", required=True)
     kind = new.add_mutually_exclusive_group(required=True)
     kind.add_argument("--instrument", action="store_true")
+    kind.add_argument("--midi", action="store_true", help="process notes before an instrument")
     kind.add_argument("--effect", action="store_true")
     new.add_argument("--rust", action="store_true")
     new.add_argument("--sample-player", action="store_true", help="play a borrowed project sample from slot one")
