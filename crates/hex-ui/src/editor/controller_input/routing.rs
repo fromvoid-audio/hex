@@ -122,19 +122,12 @@ impl EditorView {
                 state.project.track(track)?.instrument()
             })
             .filter(|instrument| !instrument.bypassed())
-            .is_some_and(|instrument| {
-                matches!(
-                    hex_devices::device_previews::instrument_panel_type(
-                        instrument.state().type_id()
-                    )
-                    .as_str(),
-                    Ok("hex.instrument.fm4"
-                        | "hex.instrument.subtractive"
-                        | "hex.instrument.wavetable"
-                        | "hex.instrument.multisample"
-                        | "hex.instrument.sampler")
-                )
+            .and_then(|instrument| {
+                hex_devices::native_instrument_registry()
+                    .ok()?
+                    .definition(instrument.state().type_id())
             })
+            .is_some_and(|instrument| instrument.supports_per_note_pitch())
     }
     /// Called for every rendered focus/clip context. Both leaving and entering
     /// establish a floor, excluding keys pressed while the editor was unfocused.

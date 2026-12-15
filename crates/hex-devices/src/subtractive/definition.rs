@@ -122,6 +122,10 @@ impl NativeDeviceMetadata for SubtractiveDefinition {
 }
 
 impl NativeInstrumentDefinition for SubtractiveDefinition {
+    fn supports_per_note_pitch(&self) -> bool {
+        true
+    }
+
     fn resource_factory_inline_bound(&self) -> Option<usize> {
         Some(std::mem::size_of::<Factory>())
     }

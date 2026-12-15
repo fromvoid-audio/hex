@@ -499,6 +499,10 @@ fn clamp_loop_to_region(state: &mut super::state::SamplerState) {
     }
 }
 impl NativeInstrumentDefinition for SamplerDefinition {
+    fn supports_per_note_pitch(&self) -> bool {
+        true
+    }
+
     fn resource_factory_inline_bound(&self) -> Option<usize> {
         Some(std::mem::size_of::<super::PreparedSamplerRuntime>())
     }

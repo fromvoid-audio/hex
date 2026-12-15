@@ -335,6 +335,12 @@ pub trait InstrumentControlModel: NativeDeviceMetadata {
 /// registry from effects because they prepare authored notes rather than a
 /// stereo effect matrix.
 pub trait NativeInstrumentDefinition: NativeDeviceMetadata {
+    /// Whether live controllers can send independent pitch bends for held
+    /// notes. This does not require the separate note pressure capability.
+    fn supports_per_note_pitch(&self) -> bool {
+        false
+    }
+
     /// Control-side editor projection. A compatible package can share a native
     /// control model without changing its project identity or DSP provider.
     fn editor_type(&self) -> DeviceTypeId {

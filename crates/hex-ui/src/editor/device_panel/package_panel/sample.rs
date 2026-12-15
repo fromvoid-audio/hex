@@ -101,10 +101,5 @@ pub(in crate::editor::device_panel) fn with_sample(
         .flex()
         .h_full()
         .child(slot)
-        .child(
-            div()
-                .w(px(super::frame_width(super::installed_schema(id))))
-                .h_full()
-                .child(body),
-        )
+        .child(div().flex_1().min_w_0().h_full().child(body))
 }
