@@ -36,7 +36,7 @@ mod tests;
 
 pub use archive::{encode_hexdevice_archive, sha256_hex};
 pub(crate) use catalog::read_regular_file_bounded;
-pub use catalog::{ApprovedModule, DevicePackageCatalog, PendingDeviceInstall};
+pub use catalog::{ApprovedModule, DevicePackageCatalog, PackagePreset, PendingDeviceInstall};
 
 /// Validate archive structure, digests, and provenance policy without writing
 /// to disk, returning the validated `(type_id, device_kind)` pair.

@@ -224,6 +224,7 @@ impl Sender {
                 | Request::SaveChainPreset { .. }
                 | Request::SaveDeviceUnitPreset { .. }
                 | Request::AppendChainPreset { .. }
+                | Request::LoadPackagePreset { .. }
                 | Request::LoadDevicePreset { .. }
                 | Request::DropNativeDevice {
                     source: NativeDeviceDropSource::Browser { .. },

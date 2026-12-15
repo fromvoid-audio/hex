@@ -134,6 +134,7 @@ impl Request {
                 | Request::SaveDeviceUnitPreset { .. }
                 | Request::SaveDeviceUnitDefault { .. }
                 | Request::AppendChainPreset { .. }
+                | Request::LoadPackagePreset { .. }
                 | Request::LoadDevicePreset { .. }
                 | Request::CompareDevice { .. }
                 | Request::Export(_)

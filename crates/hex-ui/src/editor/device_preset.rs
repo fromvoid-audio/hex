@@ -28,6 +28,7 @@ pub(super) enum PresetSave {
 #[derive(Clone, Copy)]
 pub(super) enum Action {
     Load,
+    Package(usize),
     Save,
     SaveDefault,
     SaveChain,
@@ -232,6 +233,12 @@ impl EditorView {
             .into_iter()
             .chain(multi.then_some((Action::SaveChain, "save selected chain")))
             .chain(sounds)
+            .chain(
+                hex_devices::installed_presentation(target.owner.type_id)
+                    .into_iter()
+                    .flat_map(|device| device.presets.iter().enumerate())
+                    .map(|(index, (name, _))| (Action::Package(index), name.as_str())),
+            )
             .map(|(action, label)| MenuItem {
                 label,
                 swatch: None,
@@ -258,6 +265,14 @@ impl EditorView {
         let owner = intent.target.owner;
         match intent.action {
             Action::Load => self.load_device_preset_dialog(owner, cx),
+            Action::Package(index) => {
+                if let Some(owner) = self.device_preset_ready(owner.device, owner.class, cx)
+                    && self.enqueue_device_barrier(Request::LoadPackagePreset { owner, index })
+                {
+                    self.error = None;
+                    self.status = "loading device preset".into();
+                }
+            }
             Action::Save => {
                 let directory = self.browser.directory.clone();
                 self.save_device_preset_in(owner, &directory, window, cx);

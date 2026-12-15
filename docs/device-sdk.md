@@ -59,7 +59,23 @@ probe checks those bindings. The starter meter uses `meter_id` 1 for the
 host's post-device output. Set `stereo` to false for the louder channel.
 Only meter 1 has a live host binding in this version. Omit the file for generic parameter rows.
 Hex falls back to those rows with a warning for incompatible layouts.
-Packaged presets are not yet imported into the browser.
+
+## Ship presets
+
+Add up to 32 files named `presets/*.hexpreset.json` (8 KiB each).
+For example, the effect starter includes this preset.
+
+```json
+{"name":"warm","values":[[1,4.0],[2,0.65],[3,0.8]]}
+```
+
+Choose a unique, nonempty name (48 bytes after lowercasing). Each pair
+contains a parameter ID and its plain value within the declared range.
+List each ID once. Unspecified parameters use the release defaults.
+The build rejects unknown controls and invalid values. To recall a preset,
+open the device's preset menu in Hex. Host trims stay in place. Undo
+restores the previous state. These parameter presets cannot replace a
+device with sample bindings.
 
 ## Add a stereo sidechain
 

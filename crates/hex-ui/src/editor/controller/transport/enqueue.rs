@@ -174,6 +174,7 @@ impl EditorView {
                 | Request::InsertPluginEffect(_)
                 | Request::CompareDevice { .. }
                 | Request::AppendChainPreset { .. }
+                | Request::LoadPackagePreset { .. }
                 | Request::LoadDevicePreset { .. }
                 | Request::SetDeviceParameter { .. }
                 | Request::BounceArrangement { .. }
@@ -618,6 +619,7 @@ impl EditorView {
                 | Request::ReplaceNativeDevice { .. }
                 | Request::CompareDevice { .. }
                 | Request::AppendChainPreset { .. }
+                | Request::LoadPackagePreset { .. }
                 | Request::LoadDevicePreset { .. }
                 | Request::SetDeviceParameter { .. }
                 | Request::InsertProjectSample { .. }

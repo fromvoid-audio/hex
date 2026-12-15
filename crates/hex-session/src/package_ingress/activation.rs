@@ -98,7 +98,33 @@ fn activate(
     if active.is_some() && !select {
         return Err("another device generation is active · restart to change versions".into());
     }
-    let presentation = |device: &dyn NativeDeviceMetadata| {
+    let presentation = |device: &dyn NativeDeviceMetadata,
+                        identity: &PackageIdentityEnvelope,
+                        capabilities| {
+        if identity != &expected || capabilities != record.manifest.capabilities {
+            return Err("installed device descriptor differs from the signed manifest".to_owned());
+        }
+        let mut presets = Vec::with_capacity(module.presets.len());
+        for preset in module.presets {
+            let mut state = device
+                .default_state()
+                .map_err(|_| "invalid device defaults")?;
+            for (id, value) in preset.values {
+                let parameter =
+                    hex_lattice_contract::ParameterId::new(id).map_err(|_| "invalid preset id")?;
+                state = device
+                    .patch_parameter(
+                        &state,
+                        parameter,
+                        hex_lattice_contract::ParameterValue::Float(value),
+                    )
+                    .map_err(|_| {
+                        format!("invalid device preset · {} · parameter {id}", preset.name)
+                    })?;
+            }
+            presets.push((preset.name, state));
+        }
+
         let panel = module.panel.map(|result| {
             result.and_then(|schema| {
                 let state = device
@@ -113,16 +139,12 @@ fn activate(
                 Ok(schema)
             })
         });
-        hex_devices::InstalledPresentation {
+        select_release()?;
+        Ok(hex_devices::InstalledPresentation {
             name: record.manifest.display_name.to_lowercase(),
             panel,
-        }
-    };
-    let validate_and_select = |identity: &PackageIdentityEnvelope, capabilities| {
-        if identity != &expected || capabilities != record.manifest.capabilities {
-            return Err("installed device descriptor differs from the signed manifest".to_owned());
-        }
-        select_release()
+            presets,
+        })
     };
     if effect {
         let device = InstalledPackageEffect::load_on_control(
@@ -131,11 +153,10 @@ fn activate(
             expected.package_sha256,
         )
         .map_err(|e| format!("effect unavailable · {e:?}"))?;
-        validate_and_select(device.package_identity(), device.capabilities())?;
+        let metadata = presentation(&device, device.package_identity(), device.capabilities())?;
         if active.is_some() {
             return Ok(Activation::RestartRequired);
         }
-        let metadata = presentation(&device);
         hex_devices::publish_effect_on_control(device, metadata)
     } else {
         let device = InstalledPackageInstrument::load_on_control(
@@ -144,11 +165,10 @@ fn activate(
             expected.package_sha256,
         )
         .map_err(|e| format!("instrument unavailable · {e:?}"))?;
-        validate_and_select(device.package_identity(), device.capabilities())?;
+        let metadata = presentation(&device, device.package_identity(), device.capabilities())?;
         if active.is_some() {
             return Ok(Activation::RestartRequired);
         }
-        let metadata = presentation(&device);
         hex_devices::publish_instrument_on_control(device, metadata)
     }
     .map_err(|e| format!("device registration failed · {e:?}"))?;

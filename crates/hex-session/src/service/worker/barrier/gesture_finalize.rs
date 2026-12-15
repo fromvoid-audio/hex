@@ -203,6 +203,7 @@ impl WorkerLoop {
                 Some("chain preset target changed".into())
             }
             Request::SaveDevicePreset { owner, .. }
+            | Request::LoadPackagePreset { owner, .. }
             | Request::LoadDevicePreset { owner, .. }
             | Request::SaveDeviceDefault { owner, .. }
             | Request::SaveDeviceUnitPreset { owner, .. }

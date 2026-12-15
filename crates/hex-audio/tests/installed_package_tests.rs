@@ -191,6 +191,7 @@ fn installed_utility_and_sine_install_render_zero_alloc_and_preserve_identity_en
         hex_devices::InstalledPresentation {
             name: "utility".into(),
             panel: None,
+            presets: Vec::new(),
         },
     )
     .unwrap();
@@ -199,6 +200,7 @@ fn installed_utility_and_sine_install_render_zero_alloc_and_preserve_identity_en
         hex_devices::InstalledPresentation {
             name: "sine".into(),
             panel: None,
+            presets: Vec::new(),
         },
     )
     .unwrap();
@@ -3192,6 +3194,7 @@ fn check_routed_effect(tmp: &TempDir, def: InstalledPackageEffect) {
         hex_devices::InstalledPresentation {
             name: "duck".into(),
             panel: None,
+            presets: Vec::new(),
         },
     )
     .unwrap();
