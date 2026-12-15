@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "third_party/hex-device-abi-qual/fixtures/utility"
 
 
-def compile_dsp(library):
+def compile_dsp(library, source):
     # Resolve exact artifacts from this Cargo invocation, never a stale glob.
     result = subprocess.run(
         ["cargo", "build", "--locked", "--release", "-p", "hex-devices", "--message-format=json-render-diagnostics"],
@@ -29,7 +29,7 @@ def compile_dsp(library):
             "-Cpanic=abort", "-L", f"dependency={libs['hex_lattice'].parent}"]
     for name in ("hex_devices", "hex_lattice", "hex_lattice_contract"):
         args.extend(["--extern", f"{name}={libs[name]}"])
-    subprocess.run([*args, SOURCE / "dsp.rs", "-o", library], check=True, cwd=ROOT)
+    subprocess.run([*args, source, "-o", library], check=True, cwd=ROOT)
 
 
 def main():
@@ -41,7 +41,7 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
         library = Path(temp) / "libutility.a"
-        compile_dsp(library)
+        compile_dsp(library, SOURCE / "dsp.rs")
         builder.build_package(
             c_source=SOURCE / "device.c", static_library=library,
             type_id="hex.pkg.utility.full", display_name="utility candidate",

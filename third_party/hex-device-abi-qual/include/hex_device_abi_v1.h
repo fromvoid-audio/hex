@@ -39,6 +39,27 @@ extern "C" {
 /* With HEX_CAP_TYPED_PARAMETERS, flags=0 is linear float. For a boolean
  * declare min=0, max=1 and default and event values of exactly 0 or 1. */
 #define HEX_PARAM_BOOLEAN 1u
+/* Choice range 0..N-1, 2..64 names. parameter_descriptor receives
+   HEX_CHOICE_QUERY | (index << 8) | choice. Return the same ID with
+   the choice label as name and a valid descriptor. */
+#define HEX_PARAM_CHOICE 32u
+#define HEX_CHOICE_QUERY (1u << 31)
+#define HEX_PARAM_LOG 64u
+/* Unit index shifted by 8: none, linear, db, hz, ms, %, dbfs, oct, °, deg, s, bit, ct, st. */
+#define HEX_PARAM_UNIT(i) ((i) << 8)
+/* Requires history. PROCESS_SNAPSHOT begins a transaction. The matching
+   void hex_device_abi_v1_finish_block(void*, uint32_t commit) ends it
+   synchronously instead of deferring restore to the next process call. */
+#define HEX_CAP_FINISH_BLOCK (1ull << 12)
+/* Before each effect chunk, copy the borrowed frames for the following
+   process call. Count zero means no clock. Zero tempo means unavailable. */
+#define HEX_CAP_EFFECT_CLOCK (1ull << 13)
+typedef struct HexAbiClockFrame {
+    uint64_t beat_q32;
+    uint32_t tempo_micro_bpm;
+    uint32_t beat_available;
+} HexAbiClockFrame;
+typedef void (*HexClockFn)(void *, const HexAbiClockFrame *, uint32_t);
 #define HEX_PARAM_CHANNEL_MODE 2u /* 0 stereo, 1 left, 2 right, 3 swap */
 #define HEX_PARAM_AMPLITUDE 4u /* linear, displayed in dB */
 #define HEX_PARAM_HZ 8u

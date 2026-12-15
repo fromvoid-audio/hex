@@ -96,6 +96,29 @@ comparison package in a temporary library. Only run it on trusted source.
 The candidate has a separate identity from both built-in Utility and the
 older five-control example. Existing projects keep their original devices.
 
+## Package other native effects
+
+The checkout also includes `scripts/build_effect_candidates.py`. Use the
+same arguments as the Utility builder, adding `--effect chorus` to build
+one device. Build the matching validator first with
+`cargo build --locked -p hex-session --example hex-device-check`.
+Each archive links a standalone copy of the processor and uses the generic
+parameter panel. These comparison builds have independent IDs. They
+do not replace built-in devices in existing projects.
+
+Use `HEX_PARAM_CHOICE` for a selector with 2–64 labels. Implement the
+indexed label queries in the C header. For positive logarithmic controls
+use `HEX_PARAM_LOG`. The optional unit index is independent of the scale.
+
+Effects with their own transaction buffers may combine
+`HEX_CAP_PROCESS_HISTORY` with `HEX_CAP_FINISH_BLOCK`. Begin on
+`HEX_PROCESS_SNAPSHOT`, then commit or roll back when the host calls
+`hex_device_abi_v1_finish_block`. For synchronized effects, opt into
+`HEX_CAP_EFFECT_CLOCK` and export `hex_device_abi_v1_clock` with the
+`HexClockFn` signature. Copy the borrowed beat positions (Q32.32 quarter
+notes) and micro-BPM values for the next chunk only. A zero count means
+the host has no clock for that chunk.
+
 ## Ship presets
 
 Add up to 32 files named `presets/*.hexpreset.json` (8 KiB each).

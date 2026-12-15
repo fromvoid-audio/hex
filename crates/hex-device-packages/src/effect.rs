@@ -1,6 +1,7 @@
 //! Generic installed `.hexdevice` audio effect adapter and zero-allocation callback runtime.
 use super::shared::*;
 use super::*;
+use hex_lattice_contract::package_abi::{AbiClockFrame, CAP_EFFECT_CLOCK};
 use hex_lattice_contract::{
     ParameterAccess, ParameterAutomation, ParameterChangeImpact, ParameterModulation,
     ParameterNormalization, ParameterSemantics, ParameterSmoothing, ParameterStepping,
@@ -310,6 +311,7 @@ impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
         param_descriptors[..param_count].copy_from_slice(&self.parameters[..param_count]);
         Ok(Box::new(InstalledEffectRuntime {
             instance,
+            supports_clock: self.descriptor.capabilities & CAP_EFFECT_CLOCK != 0,
             supports_sidechain: self.descriptor.capabilities & CAP_STEREO_SIDECHAIN != 0,
             supports_param_events: (self.descriptor.capabilities & CAP_PARAMETER_EVENTS) != 0,
             supports_borrowed_resources: (self.descriptor.capabilities & CAP_BORROWED_RESOURCES)
@@ -358,6 +360,7 @@ struct InstalledEffectRuntime {
     /// `AbiParamEvent` updates; control-only `get_state`/`set_state` are NEVER
     /// called on the audio callback thread.
     instance: PackageInstance,
+    supports_clock: bool,
     supports_sidechain: bool,
     supports_param_events: bool,
     supports_borrowed_resources: bool,
@@ -377,12 +380,31 @@ struct InstalledEffectRuntime {
 }
 
 impl InstalledEffectRuntime {
+    #[inline(never)]
+    fn send_clock(&mut self, clock: Option<(&dyn NativeInstrumentClock, usize)>, len: usize) {
+        let Some((clock, start)) = clock else {
+            self.instance.send_clock(&[]);
+            return;
+        };
+        let mut values = [AbiClockFrame::default(); PACKAGE_ABI_MAX_FRAMES as usize];
+        for (i, sample) in values.iter_mut().take(len).enumerate() {
+            let beat = clock.beat_at_offset(start + i);
+            sample.beat_available = u32::from(beat.is_some());
+            sample.beat_q32 = beat.unwrap_or_default();
+            sample.tempo_micro_bpm = clock
+                .tempo_micro_bpm_at_offset(start + i)
+                .unwrap_or_default();
+        }
+        self.instance.send_clock(&values[..len]);
+    }
+
     fn render_chunk(
         &mut self,
         chunk: &mut [StereoFrame],
         key: Option<&[StereoFrame]>,
         bypassed: bool,
         count: usize,
+        clock: Option<(&dyn NativeInstrumentClock, usize)>,
         resources: &dyn DeviceResources,
     ) -> bool {
         if !bypassed {
@@ -391,6 +413,9 @@ impl InstalledEffectRuntime {
         if !self.rendered {
             self.instance.snapshot_history();
             self.rendered = true;
+        }
+        if self.supports_clock {
+            self.send_clock(clock, chunk.len());
         }
         self.observe_tail_input(chunk);
         if call_process_with_borrowed_resources(
@@ -424,6 +449,7 @@ impl InstalledEffectRuntime {
         frames: &mut [StereoFrame],
         key: Option<&[StereoFrame]>,
         bypassed: bool,
+        clock: Option<&dyn NativeInstrumentClock>,
         automation: &dyn NativeParameterAutomation,
         resources: &dyn DeviceResources,
     ) -> Result<(), DeviceContractError> {
@@ -516,6 +542,7 @@ impl InstalledEffectRuntime {
                     key.map(|k| &k[seg_start..sample_offset]),
                     bypassed,
                     pending_count,
+                    clock.map(|c| (c, seg_start)),
                     resources,
                 ) {
                     if !bypassed {
@@ -547,6 +574,7 @@ impl InstalledEffectRuntime {
                 key.map(|k| &k[seg_start..]),
                 bypassed,
                 pending_count,
+                clock.map(|c| (c, seg_start)),
                 resources,
             );
         }
@@ -558,6 +586,7 @@ impl InstalledEffectRuntime {
         frames: &mut [StereoFrame],
         key: Option<&[StereoFrame]>,
         bypassed: bool,
+        clock: Option<&dyn NativeInstrumentClock>,
         resources: &dyn DeviceResources,
     ) {
         if frames.is_empty() {
@@ -598,6 +627,7 @@ impl InstalledEffectRuntime {
                 key.map(|k| &k[offset..end]),
                 bypassed,
                 if offset == 0 { pending_count } else { 0 },
+                clock.map(|c| (c, offset)),
                 resources,
             ) {
                 if !bypassed {
@@ -637,7 +667,7 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
     fn process_block_with_auxiliary(
         &mut self,
         block: hex_lattice::StereoAuxiliaryBlock<'_>,
-        _clock: Option<&dyn NativeInstrumentClock>,
+        clock: Option<&dyn NativeInstrumentClock>,
         automation: Option<&dyn NativeParameterAutomation>,
         bypassed: bool,
         resources: &dyn DeviceResources,
@@ -647,9 +677,9 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
         }
         let (frames, key) = block.into_parts();
         if let Some(lanes) = automation {
-            self.render_automated(frames, Some(key), bypassed, lanes, resources)
+            self.render_automated(frames, Some(key), bypassed, clock, lanes, resources)
         } else {
-            self.render_plain(frames, Some(key), bypassed, resources);
+            self.render_plain(frames, Some(key), bypassed, clock, resources);
             Ok(())
         }
     }
@@ -657,11 +687,11 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
     fn process_block_with_automation(
         &mut self,
         frames: &mut [StereoFrame],
-        _clock: Option<&dyn NativeInstrumentClock>,
+        clock: Option<&dyn NativeInstrumentClock>,
         automation: &dyn NativeParameterAutomation,
         resources: &dyn DeviceResources,
     ) -> Result<(), DeviceContractError> {
-        self.render_automated(frames, None, false, automation, resources)
+        self.render_automated(frames, None, false, clock, automation, resources)
     }
 
     fn fixed_storage_pair_bytes(&self) -> Option<usize> {
@@ -673,10 +703,21 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
     }
 
     fn process_block(&mut self, frames: &mut [StereoFrame], resources: &dyn DeviceResources) {
-        self.render_plain(frames, None, false, resources);
+        self.render_plain(frames, None, false, None, resources);
+    }
+    fn process_block_with_clock(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        resources: &dyn DeviceResources,
+    ) {
+        self.render_plain(frames, None, false, clock, resources);
     }
 
     fn commit_block(&mut self) {
+        if self.rendered {
+            self.instance.finish_block(true);
+        }
         self.rendered = false;
         self.committed_values = self.speculative_values;
         self.committed_tail_remaining = self.speculative_tail_remaining;
@@ -684,7 +725,9 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
 
     fn rollback_block(&mut self) {
         if self.rendered {
-            self.instance.restore_history();
+            if !self.instance.finish_block(false) {
+                self.instance.restore_history();
+            }
             self.rendered = false;
         }
         self.speculative_values = self.committed_values;

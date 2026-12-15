@@ -1,0 +1,142 @@
+#include "hex_device_abi_v1.h"
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* The offline builder defines SOURCE_ID, PACKAGE_ID and LATENCY. */
+static const uint8_t source_id[128] = SOURCE_ID;
+static const char type_id[] = PACKAGE_ID;
+typedef struct Processor Processor;
+extern uint32_t effect_count(const uint8_t (*)[128]);
+extern bool effect_param(const uint8_t (*)[128], uint32_t, HexAbiParameterDescriptor *);
+extern Processor *effect_new(const uint8_t (*)[128], uint32_t, uint32_t);
+extern void effect_free(Processor *processor);
+extern bool effect_render(Processor *, const float (*)[64], float (*)[512][2], uint32_t, uint32_t, const HexAbiClockFrame (*)[512], uint32_t);
+extern void effect_finish(Processor *, uint32_t);
+typedef struct {
+    Processor *processor;
+    uint32_t count;
+    uint32_t ids[64];
+    float values[64];
+    float audio[512][2];
+    HexAbiClockFrame clock[512];
+    uint32_t clock_count;
+} Instance;
+
+static int32_t describe(HexAbiDescriptor *d) {
+    if (!d) return HEX_ABI_INVALID_ARG;
+    *d = (HexAbiDescriptor){
+        .struct_size = sizeof(*d), .magic = HEX_PACKAGE_ABI_MAGIC,
+        .abi_version = 1, .device_kind = HEX_DEVICE_KIND_AUDIO_EFFECT,
+        .state_version = 1, .ui_version = 1, .package_major = 1,
+        .capabilities = HEX_CAP_AUDIO_EFFECT | HEX_CAP_PARAMETER_EVENTS |
+            (LATENCY ? 0 : HEX_CAP_ZERO_LATENCY) | HEX_CAP_TYPED_PARAMETERS |
+            HEX_CAP_PROCESS_HISTORY | HEX_CAP_FINISH_BLOCK | (USE_CLOCK ? HEX_CAP_EFFECT_CLOCK : 0),
+        .reported_latency_frames = LATENCY,
+        .parameter_count = effect_count(&source_id), .type_id_len = sizeof(type_id)-1, .tail_frames = UINT32_MAX,
+    };
+    memcpy(d->type_id, type_id, sizeof(type_id));
+    return HEX_ABI_OK;
+}
+
+static int32_t parameter(uint32_t i, HexAbiParameterDescriptor *d) {
+    if (!d) return HEX_ABI_INVALID_ARG;
+    *d = (HexAbiParameterDescriptor){.struct_size = sizeof(*d)};
+    return effect_param(&source_id, i, d) ? HEX_ABI_OK : HEX_ABI_INVALID_ARG;
+}
+
+static int32_t create(uint32_t rate, void **out) {
+    if (!out) return HEX_ABI_INVALID_ARG;
+    Instance *s = calloc(1, sizeof(*s));
+    if (!s) return HEX_ABI_INVALID_ARG;
+    s->processor = effect_new(&source_id, rate, LATENCY);
+    if (!s->processor) { free(s); return HEX_ABI_INVALID_ARG; }
+    s->count = effect_count(&source_id);
+    if (s->count > 64) { effect_free(s->processor); free(s); return HEX_ABI_INVALID_ARG; }
+    for (unsigned i = 0; i < s->count; ++i) {
+        HexAbiParameterDescriptor param;
+        if (parameter(i, &param) != HEX_ABI_OK) {
+            effect_free(s->processor); free(s); return HEX_ABI_INVALID_ARG;
+        }
+        s->ids[i] = param.id;
+        s->values[i] = param.default_value;
+    }
+    *out = s;
+    return HEX_ABI_OK;
+}
+
+static void destroy(void *instance) {
+    Instance *s = instance;
+    if (s) { effect_free(s->processor); free(s); }
+}
+
+/* All authored values use the host parameter table. */
+static int32_t set_state(void *s, const uint8_t *bytes, uint32_t len) {
+    (void)bytes;
+    return s && !len ? HEX_ABI_OK : HEX_ABI_INVALID_ARG;
+}
+static int32_t get_state(const void *s, uint8_t *bytes, uint32_t capacity, uint32_t *len) {
+    (void)bytes; (void)capacity;
+    if (!s || !len) return HEX_ABI_INVALID_ARG;
+    *len = 0;
+    return HEX_ABI_OK;
+}
+
+static int32_t process(void *instance, const HexAbiProcessContext *ctx, const float *in,
+                       float *out, const HexAbiParamEvent *events, const HexAbiNoteEvent *notes) {
+    (void)notes;
+    Instance *s = instance;
+    if (!s || !ctx || !in || !out || ctx->frames > 512 || ctx->note_event_count ||
+        ctx->param_event_count > HEX_PACKAGE_ABI_MAX_PARAM_EVENTS ||
+        (ctx->param_event_count && !events)) return HEX_ABI_INVALID_ARG;
+    uint32_t event = 0;
+    for (uint32_t start = 0; start < ctx->frames;) {
+        while (event < ctx->param_event_count && events[event].sample_offset == start) {
+            uint32_t id = events[event].parameter_id;
+            unsigned i = 0;
+            while (i < s->count && s->ids[i] != id) ++i;
+            if (i == s->count) return HEX_ABI_INVALID_ARG;
+            s->values[i] = events[event++].value;
+        }
+        uint32_t end = event < ctx->param_event_count ? events[event].sample_offset : ctx->frames;
+        if (end <= start || end > ctx->frames) return HEX_ABI_INVALID_ARG;
+        size_t bytes = (end-start) * sizeof(s->audio[0]);
+        memcpy(s->audio, in + 2*start, bytes);
+        if (!effect_render(s->processor, &s->values, &s->audio, end-start,
+                            start ? 0 : ctx->flags, &s->clock, s->clock_count == ctx->frames ? start : 512)) return HEX_ABI_INVALID_ARG;
+        memcpy(out + 2*start, s->audio, bytes);
+        start = end;
+    }
+    return event == ctx->param_event_count ? HEX_ABI_OK : HEX_ABI_INVALID_ARG;
+}
+
+int32_t hex_device_abi_v1_entry(uint32_t version, HexAbiVtableV1 *out) {
+    if (version != 1 || !out || out->struct_size != sizeof(*out)) return HEX_ABI_UNSUPPORTED_ABI;
+    *out = (HexAbiVtableV1){sizeof(*out), 1, describe, parameter, create, destroy, set_state, get_state, process};
+    return HEX_ABI_OK;
+}
+
+extern void effect_copy(Processor *, const Processor *);
+extern uint32_t effect_quiet(const Processor *);
+
+void hex_device_abi_v1_copy_history(void *destination, const void *source) {
+    Instance *dst = destination;
+    const Instance *src = source;
+    memcpy(dst->values, src->values, sizeof(dst->values));
+    effect_copy(dst->processor, src->processor);
+}
+
+uint32_t hex_device_abi_v1_is_quiet(const void *instance) {
+    const Instance *s = instance;
+    return effect_quiet(s->processor);
+}
+
+void hex_device_abi_v1_finish_block(void *instance, uint32_t commit) {
+    effect_finish(((Instance *)instance)->processor, commit);
+}
+
+void hex_device_abi_v1_clock(void *instance, const HexAbiClockFrame *clock, uint32_t count) {
+    Instance *s = instance;
+    s->clock_count = count <= 512 ? count : 0;
+    if (s->clock_count) memcpy(s->clock, clock, count * sizeof(*clock));
+}
