@@ -40,6 +40,29 @@ pub(in crate::editor) struct PackageRenderInput<'a> {
     pub(in crate::editor) snapshot: Option<&'a PackagePresentationSnapshot>,
 }
 
+/// Keep the host-owned key selector available even when a package omits its
+/// layout or falls back to generic parameter rows.
+pub(in crate::editor) fn with_sidechain(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    device: DeviceId,
+    device_view: &NativeDeviceView,
+    body: Stateful<Div>,
+) -> Stateful<Div> {
+    if device_view.port_capabilities.has_sidechain_input()
+        && let Some(control) = super::super::compressor_panel::sidechain::control(view, cx, device)
+    {
+        return div()
+            .id(("keyed-device", device.value()))
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(div().flex_1().min_h_0().child(body))
+            .child(control);
+    }
+    body
+}
+
 /// Generic declarative body renderer with zero device type-ID special cases.
 /// On schema parse/validation refusal, renders an explicit lowercase notice
 /// above functional generic [`parameter_rows::body`] controls.

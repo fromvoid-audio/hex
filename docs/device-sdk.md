@@ -62,7 +62,9 @@ Packaged presets are not yet imported into the browser.
 
 Use `./hex-device new duck --publisher example.audio --type-id example.duck --effect --sidechain`
 to generate an effect that attenuates the wet signal independently on each
-channel. Build and sign it as above. The example declares
+channel. Build and sign it as above. Insert it on a track, return or main
+chain and choose the key track with the sidechain selector. Disconnect
+the key to hear the unattenuated signal. The example declares
 `HEX_CAP_STEREO_SIDECHAIN` in the C descriptor and the corresponding bit
 in device.json. Both processing entries receive a `HexAbiSidechainContext`.
 Check its size before reading the key. Treat a null key as silence and use

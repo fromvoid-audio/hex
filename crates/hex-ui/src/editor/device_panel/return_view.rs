@@ -369,36 +369,40 @@ pub(super) fn render_return_effect(
                         .as_ref()
                         .map_or(48_000, |state| state.project.sample_rate()),
                 )
-            } else if let Some(schema) = super::package_panel::installed_schema(device_view.type_id)
-            {
-                let snapshot = view.device_panel.package_snapshots.get(&id).cloned();
-                super::package_panel::render_body(
-                    view,
-                    window,
-                    cx,
-                    super::package_panel::PackageRenderInput {
-                        device: id,
-                        identity: DeviceControlIdentity {
+            } else {
+                let body = if let Some(schema) =
+                    super::package_panel::installed_schema(device_view.type_id)
+                {
+                    let snapshot = view.device_panel.package_snapshots.get(&id).cloned();
+                    super::package_panel::render_body(
+                        view,
+                        window,
+                        cx,
+                        super::package_panel::PackageRenderInput {
+                            device: id,
+                            identity: DeviceControlIdentity {
+                                class: NativeDeviceClass::Effect,
+                                type_id: device_view.type_id,
+                            },
+                            device_view,
+                            schema: schema.as_ref().map_err(String::as_str),
+                            snapshot: snapshot.as_ref(),
+                        },
+                    )
+                } else {
+                    parameter_rows::body(
+                        view,
+                        window,
+                        cx,
+                        id,
+                        DeviceControlIdentity {
                             class: NativeDeviceClass::Effect,
                             type_id: device_view.type_id,
                         },
                         device_view,
-                        schema: schema.as_ref().map_err(String::as_str),
-                        snapshot: snapshot.as_ref(),
-                    },
-                )
-            } else {
-                parameter_rows::body(
-                    view,
-                    window,
-                    cx,
-                    id,
-                    DeviceControlIdentity {
-                        class: NativeDeviceClass::Effect,
-                        type_id: device_view.type_id,
-                    },
-                    device_view,
-                )
+                    )
+                };
+                super::package_panel::with_sidechain(view, cx, id, device_view, body)
             };
             hex_widgets::device_frame_with_panels(
                 device_drag_title(
