@@ -518,6 +518,31 @@ pub struct AbiParamEvent {
     pub reserved: u32,
 }
 
+/// MIDI processor events retain exact occurrence identity. Onsets use key
+/// and velocity, CC uses controller number and value. Per-note bend is in
+/// cents. Channel bend and expression bend are signed 14-bit values.
+/// Unused fields must be zero. Frame offsets are relative to the input block.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AbiMidiEvent {
+    pub occurrence_id: u64,
+    pub frame_offset: u32,
+    pub kind: u32,
+    pub key: u32,
+    pub value: i32,
+}
+
+pub const MIDI_ON: u32 = 1;
+pub const MIDI_OFF: u32 = 2;
+pub const MIDI_PRESSURE: u32 = 3;
+pub const MIDI_TIMBRE: u32 = 4;
+pub const MIDI_NOTE_BEND: u32 = 5;
+pub const MIDI_CC: u32 = 6;
+pub const MIDI_BEND: u32 = 7;
+pub const MIDI_CHANNEL_PRESSURE: u32 = 8;
+pub const MIDI_WHEEL: u32 = 9;
+pub const MIDI_EXPRESSION_BEND: u32 = 10;
+
 /// Sample-offset note event delivered to instrument `process`.
 ///
 /// Per-`kind` field invariants enforced by [`AbiNoteEvent::validate`]:
@@ -1011,6 +1036,8 @@ mod tests {
         assert_eq!(std::mem::size_of::<AbiParameterDescriptor>(), 96);
         assert_eq!(std::mem::size_of::<AbiParamEvent>(), 16);
         assert_eq!(std::mem::size_of::<AbiNoteEvent>(), 24);
+        assert_eq!(std::mem::size_of::<AbiMidiEvent>(), 24);
+        assert_eq!(std::mem::offset_of!(AbiMidiEvent, value), 20);
         assert_eq!(std::mem::size_of::<AbiProcessContext>(), 32);
         assert_eq!(std::mem::size_of::<AbiResourceDescriptor>(), 104);
         let valid_res = AbiResourceDescriptor {
