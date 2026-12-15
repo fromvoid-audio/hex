@@ -71,10 +71,15 @@ struct AbiVtableV1 {
     process: Option<ProcessFn>,
 }
 
+type ClockFn =
+    unsafe extern "C" fn(*mut c_void, *const hex_lattice_contract::package_abi::AbiClockFrame, u32);
+type FinishFn = unsafe extern "C" fn(*mut c_void, u32);
 type CopyHistoryFn = unsafe extern "C" fn(*mut c_void, *const c_void);
 type QuietFn = unsafe extern "C" fn(*const c_void) -> u32;
 struct LibraryLease {
     history: Option<(CopyHistoryFn, QuietFn)>,
+    clock: Option<ClockFn>,
+    finish: Option<FinishFn>,
     library: Option<Library>,
     vtable: AbiVtableV1,
     resource_vtable: Option<AbiResourceVtableV1>,
@@ -312,6 +317,28 @@ impl RawPackageModule {
         } else {
             None
         };
+        let finish =
+            if descriptor.capabilities & hex_lattice_contract::package_abi::CAP_FINISH_BLOCK != 0 {
+                // SAFETY: Required v1 signature. The lease retains the library.
+                Some(unsafe {
+                    *handle
+                        .get::<FinishFn>(b"hex_device_abi_v1_finish_block\0")
+                        .map_err(|_| AbiStatus::UnsupportedAbi)?
+                })
+            } else {
+                None
+            };
+        let clock =
+            if descriptor.capabilities & hex_lattice_contract::package_abi::CAP_EFFECT_CLOCK != 0 {
+                // SAFETY: Negotiation requires this exact symbol and signature.
+                Some(unsafe {
+                    *handle
+                        .get::<ClockFn>(b"hex_device_abi_v1_clock\0")
+                        .map_err(|_| AbiStatus::UnsupportedAbi)?
+                })
+            } else {
+                None
+            };
         let resource_vtable = if (descriptor.capabilities & CAP_BORROWED_RESOURCES) != 0 {
             // SAFETY: The optional symbol has the v1 resource entry signature.
             let res_entry =
@@ -343,6 +370,8 @@ impl RawPackageModule {
             lease: Arc::new(LibraryLease {
                 library: Some(handle),
                 history,
+                finish,
+                clock,
                 vtable,
                 resource_vtable,
                 descriptor,
@@ -361,7 +390,16 @@ impl RawPackageModule {
         if crate::is_in_realtime_callback() {
             return Err(AbiStatus::InvalidState);
         }
-        if index >= self.lease.descriptor.parameter_count {
+        use hex_lattice_contract::package_abi::{CAP_TYPED_PARAMETERS, CHOICE_QUERY};
+        let parameter = if index & CHOICE_QUERY != 0
+            && self.lease.descriptor.capabilities & CAP_TYPED_PARAMETERS != 0
+            && index & 255 < 64
+        {
+            (index & !CHOICE_QUERY) >> 8
+        } else {
+            index
+        };
+        if parameter >= self.lease.descriptor.parameter_count {
             return Err(AbiStatus::InvalidArg);
         }
         let mut out = AbiParameterDescriptor {
@@ -424,6 +462,28 @@ impl RawPackageModule {
 }
 
 impl RawPackageInstance {
+    pub(crate) fn send_clock(
+        &mut self,
+        frames: &[hex_lattice_contract::package_abi::AbiClockFrame],
+    ) {
+        if let Some(clock) = self.lease.clock
+            && frames.len() <= hex_lattice_contract::package_abi::PACKAGE_ABI_MAX_FRAMES as usize
+        {
+            // SAFETY: Unique live instance and bounded initialized frames loaned
+            // only for this call. The module must copy, never retain the pointer.
+            unsafe { clock(self.ptr, frames.as_ptr(), frames.len() as u32) };
+        }
+    }
+
+    pub(crate) fn finish_block(&mut self, commit: bool) -> bool {
+        if let Some(finish) = self.lease.finish {
+            // SAFETY: Unique live instance. This synchronous callback retains no borrow.
+            unsafe { finish(self.ptr, u32::from(commit)) };
+            return true;
+        }
+        false
+    }
+
     pub(crate) fn can_copy_history(&self, source: &Self) -> bool {
         self.lease.history.is_some()
             && self.sample_rate == source.sample_rate
@@ -901,6 +961,8 @@ mod tests {
             },
             resource_vtable: None,
             history: None,
+            finish: None,
+            clock: None,
             descriptor: AbiDescriptor {
                 struct_size: std::mem::size_of::<AbiDescriptor>() as u32,
                 magic: 0,
@@ -988,6 +1050,8 @@ mod tests {
                 },
                 resource_vtable: None,
                 history: None,
+                finish: None,
+                clock: None,
                 descriptor: AbiDescriptor {
                     struct_size: std::mem::size_of::<AbiDescriptor>() as u32,
                     magic: 0,
@@ -1083,6 +1147,8 @@ mod tests {
             },
             resource_vtable: None,
             history: None,
+            finish: None,
+            clock: None,
             descriptor: AbiDescriptor {
                 struct_size: std::mem::size_of::<AbiDescriptor>() as u32,
                 magic: 0,

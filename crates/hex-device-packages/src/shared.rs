@@ -1,8 +1,8 @@
 //! Shared `.hexdevice` C ABI v1 parameter wrapping, borrowed-resource dispatch, and definition core.
 use super::*;
 use hex_lattice_contract::package_abi::{
-    CAP_TYPED_PARAMETERS, PARAM_AMPLITUDE, PARAM_BOOLEAN, PARAM_CHANNEL_MODE, PARAM_HZ,
-    PARAM_STEREO_ONLY,
+    CAP_TYPED_PARAMETERS, CHOICE_QUERY, PARAM_AMPLITUDE, PARAM_BOOLEAN, PARAM_CHANNEL_MODE,
+    PARAM_CHOICE, PARAM_HZ, PARAM_LOG, PARAM_STEREO_ONLY, PARAM_UNIT_MASK, PARAM_UNITS,
 };
 
 /// Dispatch one C ABI process call using caller-borrowed immutable PCM
@@ -97,7 +97,33 @@ pub(super) fn param_value_from_f32(desc: ParameterDescriptor, value: f32) -> Par
     }
 }
 
-pub(super) fn abi_param_to_descriptor(
+// ParameterKind is Copy and requires static labels. Keep at most 1024
+// distinct tables (64 strings of <=64 bytes each) for the process lifetime.
+// Identical tables share one slot, including concurrent admissions.
+fn choice_labels(names: Vec<String>) -> Result<&'static [&'static str], DeviceContractError> {
+    use std::sync::OnceLock;
+    struct Table {
+        names: Vec<String>,
+        labels: OnceLock<Vec<&'static str>>,
+    }
+    static TABLES: [OnceLock<Table>; 1024] = [const { OnceLock::new() }; 1024];
+    for entry in &TABLES {
+        let table = entry.get_or_init(|| Table {
+            names: names.clone(),
+            labels: OnceLock::new(),
+        });
+        if table.names == names {
+            return Ok(table
+                .labels
+                .get_or_init(|| table.names.iter().map(String::as_str).collect()));
+        }
+    }
+    Err(DeviceContractError::InvalidDescriptor)
+}
+
+fn abi_param_to_descriptor(
+    module: &PackageModule,
+    index: u32,
     raw: &AbiParameterDescriptor,
     capabilities: u64,
 ) -> Result<(ParameterDescriptor, String), DeviceContractError> {
@@ -109,7 +135,29 @@ pub(super) fn abi_param_to_descriptor(
     let flags = raw
         .parameter_flags(capabilities)
         .map_err(|_| DeviceContractError::InvalidDescriptor)?;
-    let (kind, default) = match flags & !PARAM_STEREO_ONLY {
+    let (kind, default) = match flags & !(PARAM_STEREO_ONLY | PARAM_UNIT_MASK) {
+        PARAM_CHOICE => {
+            let mut labels = Vec::new();
+            for choice in 0..=raw.max as u32 {
+                let item = module
+                    .parameter_descriptor(CHOICE_QUERY | (index << 8) | choice)
+                    .map_err(|_| DeviceContractError::InvalidDescriptor)?;
+                let text = item
+                    .validate()
+                    .map_err(|_| DeviceContractError::InvalidDescriptor)?;
+                if item.id != raw.id || text.trim().is_empty() || text.chars().any(char::is_control)
+                {
+                    return Err(DeviceContractError::InvalidDescriptor);
+                }
+                labels.push(text.to_owned());
+            }
+            (
+                ParameterKind::Choice {
+                    labels: choice_labels(labels)?,
+                },
+                ParameterValue::Choice(raw.default_value as u32),
+            )
+        }
         PARAM_BOOLEAN => (
             ParameterKind::Bool,
             ParameterValue::Bool(raw.default_value == 1.),
@@ -124,7 +172,11 @@ pub(super) fn abi_param_to_descriptor(
             ParameterKind::Float {
                 min: raw.min,
                 max: raw.max,
-                unit: if flags & PARAM_AMPLITUDE != 0 {
+                unit: if flags & PARAM_UNIT_MASK != 0 {
+                    PARAM_UNITS
+                        .get(((flags & PARAM_UNIT_MASK) >> 8) as usize)
+                        .copied()
+                } else if flags & PARAM_AMPLITUDE != 0 {
                     Some("linear")
                 } else {
                     (flags & PARAM_HZ != 0).then_some("hz")
@@ -138,7 +190,9 @@ pub(super) fn abi_param_to_descriptor(
         label,
         kind,
         default,
-        presentation: if flags & PARAM_AMPLITUDE != 0 {
+        presentation: if flags & PARAM_LOG != 0 {
+            ParameterPresentation::Logarithmic
+        } else if flags & PARAM_AMPLITUDE != 0 {
             ParameterPresentation::LinearAmplitudeDecibels
         } else {
             ParameterPresentation::Linear
@@ -293,8 +347,9 @@ impl SharedPackageDefinition {
             let raw = module
                 .parameter_descriptor(i)
                 .map_err(|_| DeviceContractError::InvalidDescriptor)?;
-            let (desc, name) = abi_param_to_descriptor(&raw, descriptor.capabilities)?;
-            if matches!(desc.kind, ParameterKind::Choice { .. })
+            let (desc, name) = abi_param_to_descriptor(&module, i, &raw, descriptor.capabilities)?;
+            if descriptor.capabilities & CAP_TYPED_PARAMETERS != 0
+                && raw.flags == PARAM_CHANNEL_MODE
                 && channel_mode.replace(desc.id).is_some()
             {
                 return Err(DeviceContractError::InvalidDescriptor);

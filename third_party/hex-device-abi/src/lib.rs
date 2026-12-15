@@ -82,6 +82,14 @@ impl PackageModule {
 }
 
 impl PackageInstance {
+    /// Set the clock for the following bounded chunk. Empty means unavailable.
+    pub fn send_clock(&mut self, frames: &[hex_lattice_contract::package_abi::AbiClockFrame]) {
+        self.0.send_clock(frames)
+    }
+    /// Finish an opt-in module transaction. False means use snapshot rollback.
+    pub fn finish_block(&mut self, commit: bool) -> bool {
+        self.0.finish_block(commit)
+    }
     /// Only same-library, same-rate instances with negotiated history can hand off.
     pub fn can_copy_history(&self, source: &Self) -> bool {
         self.0.can_copy_history(&source.0)

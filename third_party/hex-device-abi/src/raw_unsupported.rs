@@ -60,6 +60,14 @@ impl RawPackageModule {
 }
 
 impl RawPackageInstance {
+    pub(crate) fn send_clock(
+        &mut self,
+        _frames: &[hex_lattice_contract::package_abi::AbiClockFrame],
+    ) {
+    }
+    pub(crate) fn finish_block(&mut self, _commit: bool) -> bool {
+        false
+    }
     pub(crate) fn can_copy_history(&self, _source: &Self) -> bool {
         false
     }

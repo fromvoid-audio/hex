@@ -1,0 +1,157 @@
+//! Exercise only modules built and staged by scripts/build_effect_candidates.py.
+#![cfg(feature = "allocation-probe")]
+use hex_device_packages::InstalledPackageEffect;
+use hex_lattice::{
+    DevicePreparationContext, EMPTY_DEVICE_RESOURCES, NativeDeviceDefinition,
+    NativeParameterAutomation, PreparedProcessorFactory, ProcessorChainOwner,
+    ProcessorInstanceIdentity, TuningTable,
+};
+use hex_lattice_contract::{
+    DeviceTypeId, NativeDeviceMetadata, ParameterDescriptor, ParameterId, ParameterKind,
+    ParameterValue,
+};
+
+struct Clock;
+impl hex_lattice::NativeInstrumentClock for Clock {
+    fn beat_at_offset(&self, i: usize) -> Option<u64> {
+        Some((i as u64 + 147) * 150_000)
+    }
+    fn tempo_micro_bpm_at_offset(&self, i: usize) -> Option<u32> {
+        Some(if i < 490 { 97_000_000 } else { 132_000_000 })
+    }
+}
+struct Controls {
+    ids: Vec<ParameterId>,
+    values: Vec<ParameterValue>,
+}
+impl NativeParameterAutomation for Controls {
+    fn parameter_ids(&self) -> &[ParameterId] {
+        &self.ids
+    }
+    fn value_at(&self, id: ParameterId, _: usize) -> Option<ParameterValue> {
+        self.values
+            .get(self.ids.iter().position(|x| *x == id)?)
+            .copied()
+    }
+}
+fn alternate(d: &ParameterDescriptor) -> ParameterValue {
+    match d.kind {
+        ParameterKind::Bool => ParameterValue::Bool(d.default == ParameterValue::Bool(false)),
+        ParameterKind::Choice { labels } => {
+            ParameterValue::Choice(if d.default == ParameterValue::Choice(0) {
+                (labels.len() - 1) as u32
+            } else {
+                0
+            })
+        }
+        ParameterKind::Float { min, max, .. } => ParameterValue::Float(min + (max - min) * 0.43),
+    }
+}
+#[test]
+#[ignore = "executes only locally built comparison packages via scripts/build_effect_candidates.py --verify"]
+fn signed_effects_match_their_registered_processors() {
+    let modules = std::env::var("HEX_EFFECT_MODULES").unwrap();
+    assert!(!modules.is_empty());
+    for line in modules.lines() {
+        let (name, path) = line.split_once('=').unwrap();
+        eprintln!("comparing {name}");
+        let package = InstalledPackageEffect::load_on_control(
+            std::path::Path::new(path),
+            "hex.factory",
+            [17; 32],
+        )
+        .unwrap();
+        assert_eq!(
+            package.type_id().as_str().unwrap(),
+            format!("hex.pkg.{name}.full")
+        );
+        let registry = hex_devices::native_registry().unwrap();
+        let stock = registry
+            .definition(DeviceTypeId::new(&format!("hex.{name}")).unwrap())
+            .unwrap();
+        let state = stock.default_state().unwrap();
+        let base = package.default_state().unwrap();
+        let descriptors = stock.descriptors_for_state(&state).unwrap();
+        assert_eq!(package.descriptors_for_state(&base).unwrap(), descriptors);
+        let mut controls = Controls {
+            ids: descriptors.iter().map(|d| d.id).collect(),
+            values: descriptors.iter().map(|d| d.default).collect(),
+        };
+        for d in &descriptors {
+            let value = alternate(d);
+            let patched = package.patch_parameter(&base, d.id, value).unwrap();
+            assert_eq!(package.read_parameter(&patched, d.id).unwrap(), value);
+        }
+        let ctx = DevicePreparationContext {
+            sample_rate: 48000,
+            tuning: &TuningTable::default(),
+            resources: &EMPTY_DEVICE_RESOURCES,
+        };
+        let identity = ProcessorInstanceIdentity::new(ProcessorChainOwner::Track(1), 1).unwrap();
+        let Some(PreparedProcessorFactory::Owned(original)) = stock
+            .prepare_automated_runtime_instance(identity, &state, &ctx, &controls.ids)
+            .unwrap()
+            .processor
+        else {
+            panic!()
+        };
+        let Some(PreparedProcessorFactory::Owned(factory)) =
+            package.prepare_runtime_factory(&base, &ctx).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            factory.algorithmic_latency_frames(),
+            original.algorithmic_latency_frames()
+        );
+        let mut reference = original.create_runtime().unwrap();
+        let mut rt = factory.create_runtime().unwrap();
+        for len in [1031, 257, 511] {
+            if len == 257 {
+                for (value, d) in controls.values.iter_mut().zip(&descriptors) {
+                    *value = alternate(d);
+                }
+            }
+            if len == 511 {
+                reference.reset();
+                rt.reset();
+            }
+            let clock = (len != 511).then_some(&Clock as &dyn hex_lattice::NativeInstrumentClock);
+            let signal: Vec<_> = (0..len)
+                .map(|i| [(i as f32 * 0.1).sin() * 0.32, -0.125])
+                .collect();
+            let mut expected = signal.clone();
+            let mut actual = signal.clone();
+            reference.begin_block();
+            reference
+                .process_block_with_automation(&mut expected, clock, &controls, ctx.resources)
+                .unwrap();
+            reference.commit_block();
+            let stats = allocation_counter::measure(|| {
+                for commit in [false, true] {
+                    actual.copy_from_slice(&signal);
+                    rt.begin_block();
+                    rt.process_block_with_automation(&mut actual, clock, &controls, ctx.resources)
+                        .unwrap();
+                    if commit {
+                        rt.commit_block();
+                    } else {
+                        rt.rollback_block();
+                    }
+                }
+            });
+            assert_eq!(
+                (
+                    stats.count_total,
+                    stats.bytes_total,
+                    stats.count_current,
+                    stats.bytes_current
+                ),
+                (0, 0, 0, 0)
+            );
+            for (i, (a, b)) in actual.iter().zip(expected).enumerate() {
+                assert_eq!(*a, b, "{name} frame {i} of {len}");
+            }
+        }
+    }
+}

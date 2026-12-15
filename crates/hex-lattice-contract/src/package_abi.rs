@@ -149,6 +149,26 @@ pub const PARAM_AMPLITUDE: u32 = 4;
 pub const PARAM_HZ: u32 = 8;
 /// Disable when the single channel mode selects left or right.
 pub const PARAM_STEREO_ONLY: u32 = 16;
+/// Indexed choice. Query each label at CHOICE_QUERY | (index << 8) | choice.
+pub const PARAM_CHOICE: u32 = 32;
+pub const CHOICE_QUERY: u32 = 1 << 31;
+pub const PARAM_LOG: u32 = 64;
+/// Bits 8..15 encode a unit index. Zero has no explicit unit.
+pub const PARAM_UNITS: &[&str] = &[
+    "", "linear", "db", "hz", "ms", "%", "dbfs", "oct", "°", "deg", "s", "bit", "ct", "st",
+];
+pub const PARAM_UNIT_MASK: u32 = 0xff00;
+/// Effect has its own speculative transaction. Finish once after all chunks.
+pub const CAP_FINISH_BLOCK: u64 = 1 << 12;
+/// Borrow the exact performance beat and tempo at every effect input frame.
+pub const CAP_EFFECT_CLOCK: u64 = 1 << 13;
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C)]
+pub struct AbiClockFrame {
+    pub beat_q32: u64,
+    pub tempo_micro_bpm: u32,
+    pub beat_available: u32,
+}
 /// Stateful effects must support bounded reset, rollback, snapshots, quiet
 /// query and transfer between equal-rate instances of the same loaded module.
 pub const CAP_PROCESS_HISTORY: u64 = 1 << 11;
@@ -171,7 +191,9 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_BORROWED_RESOURCES
     | CAP_STEREO_SIDECHAIN
     | CAP_TYPED_PARAMETERS
-    | CAP_PROCESS_HISTORY;
+    | CAP_PROCESS_HISTORY
+    | CAP_FINISH_BLOCK
+    | CAP_EFFECT_CLOCK;
 
 /// Note & expressive event kinds in [`AbiNoteEvent::kind`].
 pub const NOTE_EVENT_ON: u32 = 1;
@@ -287,7 +309,11 @@ impl AbiDescriptor {
         if (self.capabilities & !CAP_KNOWN_MASK_V1) != 0 {
             return Err(AbiStatus::UnsupportedAbi);
         }
-        if self.capabilities & (CAP_STEREO_SIDECHAIN | CAP_PROCESS_HISTORY) != 0
+        if self.capabilities & CAP_FINISH_BLOCK != 0 && self.capabilities & CAP_PROCESS_HISTORY == 0
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
+        if self.capabilities & (CAP_STEREO_SIDECHAIN | CAP_PROCESS_HISTORY | CAP_EFFECT_CLOCK) != 0
             && self.device_kind != DEVICE_KIND_AUDIO_EFFECT
         {
             return Err(AbiStatus::InvalidArg);
@@ -349,7 +375,21 @@ impl AbiParameterDescriptor {
         if capabilities & CAP_TYPED_PARAMETERS == 0 {
             return Ok(0);
         }
-        let valid = match self.flags & !PARAM_STEREO_ONLY {
+        let unit = (self.flags & PARAM_UNIT_MASK) >> 8;
+        let kind = self.flags & !(PARAM_STEREO_ONLY | PARAM_UNIT_MASK);
+        if unit as usize >= PARAM_UNITS.len()
+            || (unit != 0 && !matches!(kind, 0 | PARAM_LOG | PARAM_AMPLITUDE))
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
+        let valid = match kind {
+            PARAM_CHOICE => {
+                self.min == 0.
+                    && self.max.fract() == 0.
+                    && (1.0..=63.).contains(&self.max)
+                    && self.default_value.fract() == 0.
+            }
+            PARAM_LOG => self.min > 0.,
             0 => true,
             PARAM_BOOLEAN => {
                 self.min == 0. && self.max == 1. && matches!(self.default_value, 0. | 1.)
@@ -939,7 +979,20 @@ mod tests {
         param.default_value = 1.5;
         assert!(param.parameter_flags(CAP_TYPED_PARAMETERS).is_err());
         param.default_value = 0.;
-        param.flags |= PARAM_STEREO_ONLY;
+        param.flags = PARAM_CHOICE;
+        param.max = 63.;
+        assert_eq!(
+            param.parameter_flags(CAP_TYPED_PARAMETERS),
+            Ok(PARAM_CHOICE)
+        );
+        param.max = 64.;
+        assert!(param.parameter_flags(CAP_TYPED_PARAMETERS).is_err());
+        param.flags = PARAM_UNIT_MASK;
+        assert!(param.parameter_flags(CAP_TYPED_PARAMETERS).is_err());
+        param.flags = PARAM_LOG;
+        assert!(param.parameter_flags(CAP_TYPED_PARAMETERS).is_err());
+        param.max = 3.;
+        param.flags = PARAM_CHANNEL_MODE | PARAM_STEREO_ONLY;
         assert!(param.parameter_flags(CAP_TYPED_PARAMETERS).is_err());
     }
 
