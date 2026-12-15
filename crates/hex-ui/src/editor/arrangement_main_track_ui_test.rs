@@ -157,6 +157,11 @@ fn return_section_is_bounded_and_pinned_above_main_at_minimum_size(cx: &mut Test
 
 #[gpui::test]
 fn focusing_a_return_keeps_regular_selection_and_project_scope(cx: &mut TestAppContext) {
+    #[cfg(target_os = "macos")]
+    {
+        cx.use_native_text_system().expect("native text shaping");
+        cx.update(|cx| crate::theme::load_fonts(cx).expect("bundled fonts"));
+    }
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     let Created::Track(track) = editor
         .execute(Command::from(hex_project::TrackCommand::AddTrack {

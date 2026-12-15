@@ -266,6 +266,8 @@ impl EditorView {
                 .flex_shrink_0()
                 .child(self.return_volume(track, cx));
             let track_name_view = super::track_header::name(active_theme)
+                .flex()
+                .items_center()
                 .id(ElementId::Name(
                     format!("return-track-focus-{}", id.value()).into(),
                 ))
