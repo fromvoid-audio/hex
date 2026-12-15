@@ -202,8 +202,8 @@ struct MultiOutEndpoint {
     device_id: u64,
     bus_signals: [Frame; 4],
     exposed_aux_mask: u32,
-    /// When `Some(frame)`, emit impulses only on that callback frame index.
-    impulse_frame: Option<usize>,
+    /// Callback frames where the simulated bridge emits its signal.
+    audible: std::ops::RangeInclusive<usize>,
     /// Counter of frames staged for `device_id`.
     staged_counter: usize,
     fail_aux_bus: Option<usize>,
@@ -215,7 +215,7 @@ impl MultiOutEndpoint {
             device_id,
             bus_signals,
             exposed_aux_mask: (1 << 1) | (1 << 2) | (1 << 3),
-            impulse_frame: None,
+            audible: 0..=usize::MAX,
             staged_counter: 0,
             fail_aux_bus: None,
         }
@@ -223,19 +223,16 @@ impl MultiOutEndpoint {
 
     fn impulse_at(device_id: u64, frame: usize, bus_signals: [Frame; 4]) -> Self {
         Self {
-            device_id,
-            bus_signals,
-            exposed_aux_mask: (1 << 1) | (1 << 2) | (1 << 3),
-            impulse_frame: Some(frame),
-            staged_counter: 0,
-            fail_aux_bus: None,
+            audible: frame..=frame,
+            ..Self::constant(device_id, bus_signals)
         }
     }
 
     fn sample_for(&self, bus: usize, absolute_frame: usize) -> Frame {
-        match self.impulse_frame {
-            Some(target) if absolute_frame != target => [0.0, 0.0],
-            _ => self.bus_signals[bus],
+        if self.audible.contains(&absolute_frame) {
+            self.bus_signals[bus]
+        } else {
+            [0.0, 0.0]
         }
     }
 }
@@ -470,6 +467,9 @@ fn multi_output_live_routing_delivers_distinct_signals_with_meters_and_captures(
             [-0.3, 0.4], // Bus 3 -> Room return (gain 0.5 => [-0.15, 0.2])
         ],
     );
+
+    // The bridge owns its declared latency. No extra host PDC is applied here.
+    endpoint.audible = inst_def.bridge_latency as usize..=usize::MAX;
 
     let capture_ids = [
         OutputCaptureId::Track(ids.drums_track),

@@ -343,7 +343,9 @@ fn compensated_route_and_failed_render_preserve_the_frozen_snapshot_and_transact
     let mut tested = start(&f, Arc::clone(&revision), Arc::clone(&input), false);
     let mut oracle = start(&f, revision, oracle_input, false);
     assert!(tested.compensation.is_some());
-    let mut actual = [[0.0; 2]; 128];
+    // Span multiple compensated segments so the observer writes mid-render.
+    const FRAMES: usize = 1024;
+    let mut actual = [[0.0; 2]; FRAMES];
     let mut expected = actual;
     let mut observed = 0;
     tested
@@ -361,9 +363,9 @@ fn compensated_route_and_failed_render_preserve_the_frozen_snapshot_and_transact
     input.publish(value);
     tested.clocks.arrangement_frame = u64::MAX - 1;
     assert!(tested.render(&mut actual).is_err());
-    assert_eq!(actual, [[0.0; 2]; 128]);
-    assert_eq!(tested.performance_frame(), 128);
-    tested.clocks.arrangement_frame = 128;
+    assert_eq!(actual, [[0.0; 2]; FRAMES]);
+    assert_eq!(tested.performance_frame(), FRAMES as u64);
+    tested.clocks.arrangement_frame = FRAMES as u64;
     tested.render(&mut actual).unwrap();
     oracle.render(&mut expected).unwrap();
     assert_eq!(actual, expected, "failed renders preserve native history");
