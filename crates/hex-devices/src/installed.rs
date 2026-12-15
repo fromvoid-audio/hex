@@ -353,7 +353,11 @@ pub fn publish_template_on_control(template: InstalledTemplate) -> Result<(), De
         || !matches!(
             (template.class, template.state.type_id()),
             (NativeDeviceClass::Effect, EXTERNAL_AUDIO_EFFECT_TYPE_ID)
-                | (NativeDeviceClass::Instrument, EXTERNAL_INSTRUMENT_TYPE_ID)
+                | (
+                    NativeDeviceClass::Instrument,
+                    EXTERNAL_INSTRUMENT_TYPE_ID | DRUM_RACK_TYPE_ID
+                )
+                | (NativeDeviceClass::MidiProcessor, MIDI_RACK_TYPE_ID)
         )
     {
         return Err(DeviceContractError::InvalidDescriptor);

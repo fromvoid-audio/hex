@@ -1313,7 +1313,7 @@ fn midi_archive_requires_exact_processor_capabilities() {
 }
 
 #[test]
-fn signed_hardware_profiles_are_data_only_and_reverified_on_activation() {
+fn signed_host_profiles_are_data_only_and_reverified_on_activation() {
     use ring::signature::{Ed25519KeyPair, KeyPair};
     let (dev, auth) = test_policy();
     let fixture = make_valid_archive("hex.factory", "example.hardware", (1, 0, 0), 4, &auth);
@@ -1327,12 +1327,12 @@ fn signed_hardware_profiles_are_data_only_and_reverified_on_activation() {
     manifest.presets.clear();
     manifest.assets.clear();
     manifest.capabilities = 0;
-    let audio=br#"{"device":"external_audio","send_port":"A","send_pair":1,"return_port":"B","return_pair":2,"send_gain_db":-5,"return_gain_db":2,"dry_wet":0.5,"hardware_latency_ms":12.5,"latency_compensation_enabled":true}"#;
-    let instrument=br#"{"device":"external_instrument","midi_port":"Keys","midi_channel":16,"return_port":"B","return_pair":2,"gain_db":2,"hardware_latency_ms":12.5,"latency_compensation_enabled":true}"#;
+    let audio = br#"{"device":"external_audio","send_port":"A","send_pair":1,"return_port":"B","return_pair":2,"send_gain_db":-5,"return_gain_db":2,"dry_wet":0.5,"hardware_latency_ms":12.5,"latency_compensation_enabled":true}"#;
+    let instrument = br#"{"device":"external_instrument","midi_port":"Keys","midi_channel":16,"return_port":"B","return_pair":2,"gain_db":2,"hardware_latency_ms":12.5,"latency_compensation_enabled":true}"#;
     manifest.device_kind = DEVICE_KIND_EXTERNAL_INSTRUMENT;
     manifest.content_digests = BTreeMap::from([(path.into(), sha256_hex(instrument))]);
-    assert!(hardware::parse(&manifest, instrument).is_ok());
-    assert!(hardware::parse(&manifest, audio).is_err());
+    assert!(profile::parse(&manifest, instrument).is_ok());
+    assert!(profile::parse(&manifest, audio).is_err());
     for (key, value) in [
         ("midi_channel", 0),
         ("program_change", 128),
@@ -1345,15 +1345,28 @@ fn signed_hardware_profiles_are_data_only_and_reverified_on_activation() {
         let mut invalid: serde_json::Value = serde_json::from_slice(instrument).unwrap();
         invalid[key] = value.into();
         assert!(
-            hardware::parse(&manifest, &serde_json::to_vec(&invalid).unwrap()).is_err(),
+            profile::parse(&manifest, &serde_json::to_vec(&invalid).unwrap()).is_err(),
             "{key}"
         );
     }
+    manifest.device_kind = DEVICE_KIND_MIDI_RACK;
+    let single = br#"{"device":"midi_rack","branches":[{"bypassed":false}]}"#;
+    assert!(profile::parse(&manifest, single).is_err());
+    manifest.device_kind = DEVICE_KIND_DRUM_RACK;
+    let pad = serde_json::json!({"instrument":"hex.instrument.fm4","play_note":48,"effects":[]});
+    let mut rack = serde_json::json!({"device":"drum_rack","base_note":127,"pads":[pad.clone()]});
+    let parse_rack =
+        |rack: &serde_json::Value| profile::parse(&manifest, &serde_json::to_vec(rack).unwrap());
+    assert!(parse_rack(&rack).is_ok());
+    rack["pads"][0]["effects"] = serde_json::json!(vec!["hex.utility"; 9]);
+    assert!(parse_rack(&rack).is_err());
+    rack["pads"] = serde_json::json!([null, pad]);
+    assert!(parse_rack(&rack).is_err());
     manifest.device_kind = DEVICE_KIND_EXTERNAL_AUDIO;
     manifest
         .content_digests
         .insert("hidden.dylib".into(), sha256_hex(audio));
-    assert!(hardware::parse(&manifest, audio).is_err());
+    assert!(profile::parse(&manifest, audio).is_err());
     manifest.content_digests = BTreeMap::from([(path.into(), sha256_hex(audio))]);
     let signer = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
     manifest.provenance = PackageProvenance::SignedDistribution {
@@ -1389,7 +1402,7 @@ fn signed_hardware_profiles_are_data_only_and_reverified_on_activation() {
     let module = catalog.approved_module(&record).unwrap();
     assert!(!module.path.exists());
     assert!(
-        matches!(module.hardware_profile,Some(HardwareProfile::ExternalAudio{send_port,send_pair:1,hardware_latency_ms:12.5,..}) if send_port=="A")
+        matches!(module.host_profile,Some(HostProfile::ExternalAudio{send_port,send_pair:1,hardware_latency_ms:12.5,..}) if send_port=="A")
     );
     fs::write(
         tmp.0.join(&record.generation_rel_dir).join(path),

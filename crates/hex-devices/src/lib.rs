@@ -38,6 +38,7 @@ pub mod device_previews;
 pub mod device_view;
 pub mod drum_rack_drop;
 pub mod eq8;
+pub mod rack_template;
 pub use eq8::flexible as eq;
 pub mod eq_three;
 pub mod erosion;

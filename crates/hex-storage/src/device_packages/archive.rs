@@ -319,7 +319,7 @@ fn parse_single<'a>(
         ));
     }
     match manifest.device_kind {
-        kind if super::hardware::is_profile(kind) && manifest.capabilities == 0 => {}
+        kind if super::profile::is_profile(kind) && manifest.capabilities == 0 => {}
         DEVICE_KIND_MIDI_PROCESSOR if manifest.capabilities == MIDI_CAPABILITIES => {}
         _ if manifest.capabilities & CAP_MIDI_PROCESSOR != 0 => {
             return Err(PackageInstallError::InvalidManifest(
@@ -449,8 +449,8 @@ fn parse_single<'a>(
         .ok_or(PackageInstallError::InvalidManifest(
             "missing declared native_module_path",
         ))?;
-    if super::hardware::is_profile(manifest.device_kind) {
-        super::hardware::parse(manifest, native_bytes)?;
+    if super::profile::is_profile(manifest.device_kind) {
+        super::profile::parse(manifest, native_bytes)?;
     } else {
         validate_executable_header(&manifest.target_os, native_bytes)?;
     }

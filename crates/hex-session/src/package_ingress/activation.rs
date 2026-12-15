@@ -110,8 +110,8 @@ fn activate(
     if active.is_some() && !select {
         return Err("another device generation is active · restart to change versions".into());
     }
-    if let Some(profile) = module.hardware_profile {
-        let (class, state) = hardware_state(profile).map_err(|_| "invalid hardware settings")?;
+    if let Some(profile) = module.host_profile {
+        let (class, state) = profile_state(profile).map_err(|_| "invalid host device settings")?;
         select_release()?;
         if active.is_some() {
             return Ok(Activation::RestartRequired);
@@ -123,7 +123,7 @@ fn activate(
             class,
             state,
         })
-        .map_err(|e| format!("hardware registration failed · {e:?}"))?;
+        .map_err(|e| format!("profile registration failed · {e:?}"))?;
         return Ok(Activation::Active);
     }
     let presentation = |device: &dyn NativeDeviceMetadata,
@@ -259,8 +259,8 @@ pub fn restore_installed_devices() -> Result<(), String> {
     }
 }
 
-fn hardware_state(
-    profile: hex_storage::device_packages::HardwareProfile,
+fn profile_state(
+    profile: hex_storage::device_packages::HostProfile,
 ) -> Result<
     (hex_engine::NativeDeviceClass, NativeDeviceState),
     hex_lattice_contract::DeviceContractError,
@@ -271,9 +271,30 @@ fn hardware_state(
     };
     use hex_engine::NativeDeviceClass;
     use hex_lattice_contract::{HardwareAudioPortRef, HardwareMidiPortRef};
-    use hex_storage::device_packages::HardwareProfile;
+    use hex_storage::device_packages::HostProfile;
     match profile {
-        HardwareProfile::ExternalAudio {
+        HostProfile::MidiRack { branches } => {
+            let state = hex_devices::rack_template::midi_rack(
+                branches
+                    .each_ref()
+                    .map(|branch| (branch.processor.as_deref(), branch.bypassed)),
+            )?;
+            Ok((NativeDeviceClass::MidiProcessor, state))
+        }
+        HostProfile::DrumRack { base_note, pads } => {
+            let slots = pads.iter().map(|pad| {
+                pad.as_ref().map(|p| hex_devices::rack_template::DrumPad {
+                    instrument: &p.instrument,
+                    play_note: p.play_note,
+                    effects: &p.effects,
+                })
+            });
+            Ok((
+                NativeDeviceClass::Instrument,
+                hex_devices::rack_template::drum_rack(base_note, slots)?,
+            ))
+        }
+        HostProfile::ExternalAudio {
             send_port,
             send_pair,
             return_port,
@@ -297,7 +318,7 @@ fn hardware_state(
             }
             .encode_state()?,
         )),
-        HardwareProfile::ExternalInstrument {
+        HostProfile::ExternalInstrument {
             midi_port,
             midi_channel,
             program_change,
