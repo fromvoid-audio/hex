@@ -25,6 +25,7 @@ impl Project {
             candidate.prune_deleted_sidechains();
             candidate.prune_deleted_device_output_routes();
             candidate.prune_invalid_midi_routes();
+            candidate.prune_invalid_modulation_routes();
             alias_changed |= alias_plan.finish(&mut candidate)?;
         }
         if alias_changed {
@@ -266,6 +267,7 @@ fn validate_and_diff_candidate(
             candidate.prune_deleted_sidechains();
             candidate.prune_deleted_device_output_routes();
             candidate.prune_invalid_midi_routes();
+            candidate.prune_invalid_modulation_routes();
             if alias_changed {
                 candidate.validate_aliases()?;
             }

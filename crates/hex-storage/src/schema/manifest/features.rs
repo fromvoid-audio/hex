@@ -281,6 +281,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         "older schema cannot save explicit content view resampler laws",
         crate::schema::content_view_resampler::contains_explicit,
     ),
+    SchemaFeature::manifest(
+        "daw_wide_modulation",
+        crate::DAW_WIDE_MODULATION_SCHEMA_VERSION,
+        "older schema cannot save daw-wide modulation routes",
+        crate::schema::device_modulation::contains_daw_wide_modulation,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 162 cannot carry daw-wide modulation routes",
+        },
+    ),
     SchemaFeature::legacy(
         "device_automation_touch",
         crate::DEVICE_AUTOMATION_TOUCH_SCHEMA_VERSION,

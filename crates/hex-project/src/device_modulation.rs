@@ -8,7 +8,7 @@
 //! New source and route IDs reserve one contiguous range from the project cursor;
 //! history never rewinds it. An existing slot keeps its source type. Copies
 //! retain local IDs under a fresh DeviceId.
-use crate::{Created, DeviceId, ElementColor, Invalid, Project};
+use crate::{Created, DeviceId, ElementColor, Invalid, Project, ReturnId, TrackId};
 use hex_lattice_contract::{DeviceAutomationTarget, DeviceTypeId, NativeDeviceState, ParameterId};
 pub use hex_lattice_contract::{ModulationOutputId, ModulationSourceId};
 
@@ -73,6 +73,56 @@ pub struct Modulator {
     pub state: NativeDeviceState,
 }
 
+/// DAW-wide mixer parameter target for a device modulation route.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MixerModulationTarget {
+    TrackGain(TrackId),
+    TrackPan(TrackId),
+    TrackSend {
+        track: TrackId,
+        return_track: ReturnId,
+    },
+    ReturnGain(ReturnId),
+    ReturnPan(ReturnId),
+    MainGain,
+}
+
+impl MixerModulationTarget {
+    pub fn track_gain_from_raw(track: u64) -> Result<Self, Invalid> {
+        if track == 0 {
+            return Err(Invalid("track identity must be nonzero"));
+        }
+        Ok(Self::TrackGain(TrackId(track)))
+    }
+    pub fn track_pan_from_raw(track: u64) -> Result<Self, Invalid> {
+        if track == 0 {
+            return Err(Invalid("track identity must be nonzero"));
+        }
+        Ok(Self::TrackPan(TrackId(track)))
+    }
+    pub fn track_send_from_raw(track: u64, return_track: u64) -> Result<Self, Invalid> {
+        if track == 0 || return_track == 0 {
+            return Err(Invalid("track and return identities must be nonzero"));
+        }
+        Ok(Self::TrackSend {
+            track: TrackId(track),
+            return_track: ReturnId(return_track),
+        })
+    }
+    pub fn return_gain_from_raw(return_track: u64) -> Result<Self, Invalid> {
+        if return_track == 0 {
+            return Err(Invalid("return identity must be nonzero"));
+        }
+        Ok(Self::ReturnGain(ReturnId(return_track)))
+    }
+    pub fn return_pan_from_raw(return_track: u64) -> Result<Self, Invalid> {
+        if return_track == 0 {
+            return Err(Invalid("return identity must be nonzero"));
+        }
+        Ok(Self::ReturnPan(ReturnId(return_track)))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModulationDestination {
     Device {
@@ -85,6 +135,32 @@ pub enum ModulationDestination {
         module_type: DeviceTypeId,
         parameter: ParameterId,
     },
+    PeerDevice {
+        device: DeviceId,
+        device_type: DeviceTypeId,
+        target: DeviceAutomationTarget,
+        vst3_class: Option<[u8; 16]>,
+    },
+    Mixer(MixerModulationTarget),
+}
+
+impl ModulationDestination {
+    pub fn peer_device_from_raw(
+        device: u64,
+        device_type: DeviceTypeId,
+        target: DeviceAutomationTarget,
+        vst3_class: Option<[u8; 16]>,
+    ) -> Result<Self, Invalid> {
+        if device == 0 {
+            return Err(Invalid("device identity must be nonzero"));
+        }
+        Ok(Self::PeerDevice {
+            device: DeviceId(device),
+            device_type,
+            target,
+            vst3_class,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,7 +215,8 @@ impl DeviceModulation {
                 return Err(Invalid("modulation route source is missing"));
             }
             match route.destination {
-                ModulationDestination::Device { target, .. } => {
+                ModulationDestination::Device { target, .. }
+                | ModulationDestination::PeerDevice { target, .. } => {
                     target
                         .validate()
                         .map_err(|_| Invalid("invalid modulation destination"))?;
@@ -161,6 +238,7 @@ impl DeviceModulation {
                         return Err(Invalid("modulation destination source is missing"));
                     }
                 }
+                ModulationDestination::Mixer(_) => {}
             }
         }
         // Stable Kahn traversal, bounded by 32 nodes and 256 edges. Disabled
@@ -378,6 +456,83 @@ impl Project {
         self.validate_modulation_inventory(None, self.next_id)
     }
 
+    /// Prune cross-device and mixer modulation routes whose targets were removed
+    /// or replaced by an incompatible provider during another command.
+    pub(crate) fn prune_invalid_modulation_routes(&mut self) {
+        let mut updates: Vec<(DeviceId, DeviceModulation)> = Vec::new();
+        for device in self.devices() {
+            let owner = device.id();
+            let bank = device.modulation();
+            if !bank.routes().iter().any(|route| {
+                matches!(
+                    route.destination,
+                    ModulationDestination::PeerDevice { .. } | ModulationDestination::Mixer(_)
+                )
+            }) {
+                continue;
+            }
+            let kept: Vec<_> = bank
+                .routes()
+                .iter()
+                .copied()
+                .filter(|route| {
+                    self.external_modulation_destination_valid(owner, route.destination)
+                })
+                .collect();
+            if kept.len() != bank.routes().len()
+                && let Ok(pruned) = DeviceModulation::new(bank.sources().to_vec(), kept)
+            {
+                updates.push((owner, pruned));
+            }
+        }
+        for (device, modulation) in updates {
+            let _ = self.edit_device(device, move |entry| {
+                entry.modulation = modulation;
+                Ok(())
+            });
+        }
+    }
+
+    fn external_modulation_destination_valid(
+        &self,
+        owner: DeviceId,
+        destination: ModulationDestination,
+    ) -> bool {
+        match destination {
+            ModulationDestination::Device { .. } | ModulationDestination::Modulator { .. } => true,
+            ModulationDestination::PeerDevice {
+                device: target_id,
+                device_type,
+                target,
+                vst3_class,
+            } => {
+                if target_id == owner {
+                    return false;
+                }
+                let Some(peer) = self.device(target_id) else {
+                    return false;
+                };
+                (target.is_host() || peer.state().type_id() == device_type)
+                    && peer.automation_target_class(target).ok() == Some(vst3_class)
+            }
+            ModulationDestination::Mixer(target) => match target {
+                MixerModulationTarget::TrackGain(track)
+                | MixerModulationTarget::TrackPan(track) => self.track(track).is_some(),
+                MixerModulationTarget::TrackSend {
+                    track,
+                    return_track,
+                } => {
+                    self.track(track).is_some()
+                        && self.return_tracks().iter().any(|r| r.id() == return_track)
+                }
+                MixerModulationTarget::ReturnGain(ret) | MixerModulationTarget::ReturnPan(ret) => {
+                    self.return_tracks().iter().any(|r| r.id() == ret)
+                }
+                MixerModulationTarget::MainGain => true,
+            },
+        }
+    }
+
     fn validate_modulation_inventory(
         &self,
         replacement: Option<(DeviceId, &DeviceModulation)>,
@@ -386,9 +541,12 @@ impl Project {
         let mut sources = 0usize;
         let mut routes = 0usize;
         let mut bytes = 0usize;
+        let mut peer_edges: Vec<(DeviceId, DeviceId)> = Vec::new();
+        let mut peer_nodes: Vec<DeviceId> = Vec::new();
         for device in self.devices() {
+            let owner = device.id();
             let modulation = replacement
-                .filter(|(id, _)| *id == device.id())
+                .filter(|(id, _)| *id == owner)
                 .map_or(&device.modulation, |(_, value)| value);
             if modulation
                 .sources()
@@ -404,17 +562,82 @@ impl Project {
                 ));
             }
             for route in modulation.routes() {
-                if let ModulationDestination::Device {
-                    device_type,
-                    target,
-                    vst3_class,
-                } = route.destination
-                    && ((!target.is_host() && device.state().type_id() != device_type)
-                        || device.automation_target_class(target)? != vst3_class)
-                {
-                    return Err(Invalid(
-                        "modulation destination provider changed; remove or reassign its routes",
-                    ));
+                match route.destination {
+                    ModulationDestination::Device {
+                        device_type,
+                        target,
+                        vst3_class,
+                    } => {
+                        if (!target.is_host() && device.state().type_id() != device_type)
+                            || device.automation_target_class(target)? != vst3_class
+                        {
+                            return Err(Invalid(
+                                "modulation destination provider changed; remove or reassign its routes",
+                            ));
+                        }
+                    }
+                    ModulationDestination::Modulator { .. } => {}
+                    ModulationDestination::PeerDevice {
+                        device: target_id,
+                        device_type,
+                        target,
+                        vst3_class,
+                    } => {
+                        if target_id == owner {
+                            return Err(Invalid(
+                                "cross-device modulation destination must target a different device",
+                            ));
+                        }
+                        let peer = self.device(target_id).ok_or(Invalid(
+                            "cross-device modulation destination device is missing",
+                        ))?;
+                        if (!target.is_host() && peer.state().type_id() != device_type)
+                            || peer.automation_target_class(target)? != vst3_class
+                        {
+                            return Err(Invalid(
+                                "cross-device modulation destination provider changed; remove or reassign its routes",
+                            ));
+                        }
+                        if route.enabled {
+                            peer_edges.push((owner, target_id));
+                            if !peer_nodes.contains(&owner) {
+                                peer_nodes.push(owner);
+                            }
+                            if !peer_nodes.contains(&target_id) {
+                                peer_nodes.push(target_id);
+                            }
+                        }
+                    }
+                    ModulationDestination::Mixer(target) => match target {
+                        MixerModulationTarget::TrackGain(track)
+                        | MixerModulationTarget::TrackPan(track) => {
+                            if self.track(track).is_none() {
+                                return Err(Invalid("modulation destination track is missing"));
+                            }
+                        }
+                        MixerModulationTarget::TrackSend {
+                            track,
+                            return_track,
+                        } => {
+                            if self.track(track).is_none() {
+                                return Err(Invalid("modulation destination track is missing"));
+                            }
+                            if !self.return_tracks().iter().any(|r| r.id() == return_track) {
+                                return Err(Invalid(
+                                    "modulation destination return track is missing",
+                                ));
+                            }
+                        }
+                        MixerModulationTarget::ReturnGain(ret)
+                        | MixerModulationTarget::ReturnPan(ret) => {
+                            if !self.return_tracks().iter().any(|r| r.id() == ret) {
+                                return Err(Invalid(
+                                    "modulation destination return track is missing",
+                                ));
+                            }
+                        }
+                        MixerModulationTarget::MainGain => {}
+                    },
                 }
             }
             sources = sources
@@ -438,6 +661,25 @@ impl Project {
                 || bytes > MAX_PROJECT_MODULATOR_STATE_BYTES
             {
                 return Err(Invalid("project modulation capacity reached"));
+            }
+        }
+        if !peer_edges.is_empty() {
+            let mut visited = vec![false; peer_nodes.len()];
+            for _ in 0..peer_nodes.len() {
+                let next = peer_nodes.iter().enumerate().position(|(idx, &node)| {
+                    !visited[idx]
+                        && !peer_edges.iter().any(|&(src, dst)| {
+                            dst == node
+                                && peer_nodes
+                                    .iter()
+                                    .position(|&n| n == src)
+                                    .is_some_and(|src_idx| !visited[src_idx])
+                        })
+                });
+                let Some(next) = next else {
+                    return Err(Invalid("cross-device modulation routes form a cycle"));
+                };
+                visited[next] = true;
             }
         }
         Ok(())

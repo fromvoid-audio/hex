@@ -44,6 +44,17 @@ enum ModTargetDto {
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum MixerModTargetDto {
+    TrackGain { track: u64 },
+    TrackPan { track: u64 },
+    TrackSend { track: u64, return_track: u64 },
+    ReturnGain { return_track: u64 },
+    ReturnPan { return_track: u64 },
+    MainGain,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum ModDestinationDto {
     Device {
         device_type: String,
@@ -55,6 +66,16 @@ enum ModDestinationDto {
         source: u64,
         module_type: String,
         parameter: u32,
+    },
+    PeerDevice {
+        device: u64,
+        device_type: String,
+        target: ModTargetDto,
+        #[serde(deserialize_with = "required_option")]
+        vst3_class: Option<[u8; 16]>,
+    },
+    Mixer {
+        target: MixerModTargetDto,
     },
 }
 
@@ -165,6 +186,70 @@ impl ModulationSer {
                             .into(),
                         parameter: parameter.value(),
                     },
+                    ModulationDestination::PeerDevice {
+                        device,
+                        device_type,
+                        target,
+                        vst3_class,
+                    } => ModDestinationDto::PeerDevice {
+                        device: device.value(),
+                        device_type: device_type
+                            .as_str()
+                            .map_err(|_| {
+                                StorageError::Invalid("invalid modulation destination provider")
+                            })?
+                            .into(),
+                        target: match target {
+                            DeviceAutomationTarget::Parameter(p) => ModTargetDto::Parameter {
+                                parameter: p.value(),
+                            },
+                            DeviceAutomationTarget::HostInputGain => ModTargetDto::InputGain,
+                            DeviceAutomationTarget::HostOutputGain => ModTargetDto::OutputGain,
+                            DeviceAutomationTarget::HostBypass => {
+                                return Err(StorageError::Invalid(
+                                    "device bypass cannot be a modulation destination",
+                                ));
+                            }
+                            DeviceAutomationTarget::Vst3 { parameter } => {
+                                ModTargetDto::Vst3 { parameter }
+                            }
+                        },
+                        vst3_class,
+                    },
+                    ModulationDestination::Mixer(target) => ModDestinationDto::Mixer {
+                        target: match target {
+                            hex_project::MixerModulationTarget::TrackGain(track) => {
+                                MixerModTargetDto::TrackGain {
+                                    track: track.value(),
+                                }
+                            }
+                            hex_project::MixerModulationTarget::TrackPan(track) => {
+                                MixerModTargetDto::TrackPan {
+                                    track: track.value(),
+                                }
+                            }
+                            hex_project::MixerModulationTarget::TrackSend {
+                                track,
+                                return_track,
+                            } => MixerModTargetDto::TrackSend {
+                                track: track.value(),
+                                return_track: return_track.value(),
+                            },
+                            hex_project::MixerModulationTarget::ReturnGain(ret) => {
+                                MixerModTargetDto::ReturnGain {
+                                    return_track: ret.value(),
+                                }
+                            }
+                            hex_project::MixerModulationTarget::ReturnPan(ret) => {
+                                MixerModTargetDto::ReturnPan {
+                                    return_track: ret.value(),
+                                }
+                            }
+                            hex_project::MixerModulationTarget::MainGain => {
+                                MixerModTargetDto::MainGain
+                            }
+                        },
+                    },
                 };
                 Ok(ModRouteDto {
                     id: r.id.value(),
@@ -253,6 +338,66 @@ impl ModulationDe<'_> {
                     parameter: ParameterId::new(parameter)
                         .map_err(|_| StorageError::Invalid("invalid modulator parameter"))?,
                 },
+                ModDestinationDto::PeerDevice {
+                    device,
+                    device_type,
+                    target,
+                    vst3_class,
+                } => {
+                    let target = match target {
+                        ModTargetDto::Parameter { parameter } => {
+                            DeviceAutomationTarget::Parameter(ParameterId::new(parameter).map_err(
+                                |_| StorageError::Invalid("invalid modulation parameter"),
+                            )?)
+                        }
+                        ModTargetDto::InputGain => DeviceAutomationTarget::HostInputGain,
+                        ModTargetDto::OutputGain => DeviceAutomationTarget::HostOutputGain,
+                        ModTargetDto::Vst3 { parameter } => {
+                            DeviceAutomationTarget::Vst3 { parameter }
+                        }
+                    };
+                    target
+                        .validate()
+                        .map_err(|_| StorageError::Invalid("invalid modulation target"))?;
+                    ModulationDestination::peer_device_from_raw(
+                        device,
+                        DeviceTypeId::new(&device_type)
+                            .map_err(|_| StorageError::Invalid("invalid modulation provider"))?,
+                        target,
+                        vst3_class,
+                    )
+                    .map_err(invalid)?
+                }
+                ModDestinationDto::Mixer { target } => {
+                    let target = match target {
+                        MixerModTargetDto::TrackGain { track } => {
+                            hex_project::MixerModulationTarget::track_gain_from_raw(track)
+                                .map_err(invalid)?
+                        }
+                        MixerModTargetDto::TrackPan { track } => {
+                            hex_project::MixerModulationTarget::track_pan_from_raw(track)
+                                .map_err(invalid)?
+                        }
+                        MixerModTargetDto::TrackSend {
+                            track,
+                            return_track,
+                        } => hex_project::MixerModulationTarget::track_send_from_raw(
+                            track,
+                            return_track,
+                        )
+                        .map_err(invalid)?,
+                        MixerModTargetDto::ReturnGain { return_track } => {
+                            hex_project::MixerModulationTarget::return_gain_from_raw(return_track)
+                                .map_err(invalid)?
+                        }
+                        MixerModTargetDto::ReturnPan { return_track } => {
+                            hex_project::MixerModulationTarget::return_pan_from_raw(return_track)
+                                .map_err(invalid)?
+                        }
+                        MixerModTargetDto::MainGain => hex_project::MixerModulationTarget::MainGain,
+                    };
+                    ModulationDestination::Mixer(target)
+                }
             };
             routes.push(DeviceModulationRoute {
                 id: ModulationRouteId::new(r.id)
