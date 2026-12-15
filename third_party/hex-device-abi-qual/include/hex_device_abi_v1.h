@@ -32,6 +32,9 @@ extern "C" {
 #define HEX_CAP_AUDIO_EFFECT (1ull << 0)
 /* Reset voices before the next block's events, with fresh parameter targets. */
 #define HEX_CAP_INSTRUMENT_RESET (1ull << 16)
+/* Export hex_device_abi_v1_prepare. Input is the complete descriptor-order
+   table. Return descriptor latency. Setup controls receive no process events. */
+#define HEX_CAP_INSTRUMENT_PREPARE (1ull << 17)
 #define HEX_CAP_INSTRUMENT (1ull << 1)
 #define HEX_CAP_PARAMETER_EVENTS (1ull << 2)
 #define HEX_CAP_NOTE_EVENTS (1ull << 3)

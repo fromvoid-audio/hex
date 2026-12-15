@@ -5,6 +5,7 @@ mod runtime;
 
 use super::shared::*;
 use super::*;
+use hex_lattice_contract::package_abi::CAP_INSTRUMENT_PREPARE;
 use runtime::InstalledInstrumentRuntime;
 
 /// Generic `NativeInstrumentDefinition` backed by an installed `.hexdevice`
@@ -113,6 +114,41 @@ const STANDARD: usize = PACKAGE_ABI_MAX_PARAMS as usize;
 const WIDE: usize = hex_lattice_contract::package_abi::PACKAGE_ABI_WIDE_PARAMS as usize;
 const _: () = assert!(PACKAGE_ABI_MAX_PARAMS == PACKAGE_ABI_MAX_PARAM_EVENTS);
 
+// Keep resource factories inline. Apply setup values once on control and
+// keep them out of the runtime automation descriptors.
+#[derive(Clone, Copy)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "resource factories must have a fixed inline bound"
+)]
+enum InitialState {
+    Raw {
+        bytes: [u8; PACKAGE_ABI_MAX_STATE_BYTES as usize],
+        len: u16,
+    },
+    Parameters {
+        values: [f32; WIDE],
+        len: u16,
+    },
+}
+
+impl InitialState {
+    fn apply(&self, instance: &mut PackageInstance, latency: u32) -> Result<(), AbiStatus> {
+        match self {
+            Self::Raw { bytes, len } if *len != 0 => {
+                instance.set_state(&bytes[..usize::from(*len)])
+            }
+            Self::Raw { .. } => Ok(()),
+            Self::Parameters { values, len } => {
+                if instance.prepare_parameters(&values[..usize::from(*len)])? != latency {
+                    return Err(AbiStatus::InvalidArg);
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
 impl NativeInstrumentDefinition for InstalledPackageInstrument {
     fn supports_asset_resources(&self) -> bool {
         (self.shared.descriptor.capabilities & CAP_BORROWED_RESOURCES) != 0
@@ -156,14 +192,52 @@ impl InstalledPackageInstrument {
             return Err(DeviceContractError::AssetResourcesUnavailable);
         }
         context.validate_for(state)?;
-        let mut sorted_params = self.shared.parameters.clone();
-        sorted_params.sort_by_key(|desc| desc.id);
-        let mut base_values = [0.0f32; N];
-        let mut sorted_values = params;
-        sorted_values.sort_unstable_by_key(|&(id, _)| id);
-        for (slot, (_, value)) in base_values.iter_mut().zip(sorted_values) {
-            *slot = value;
+        let descriptor = self.shared.descriptor;
+        if descriptor.capabilities & CAP_STATE_PERSISTENCE == 0 && !raw_state.is_empty() {
+            return Err(DeviceContractError::MalformedState);
         }
+        let initial = if descriptor.capabilities & CAP_INSTRUMENT_PREPARE != 0 {
+            let mut values = [0.; WIDE];
+            for (slot, &(_, v)) in values.iter_mut().zip(&params) {
+                *slot = v;
+            }
+            InitialState::Parameters {
+                values,
+                len: u16::try_from(params.len())
+                    .map_err(|_| DeviceContractError::MalformedState)?,
+            }
+        } else {
+            let mut bytes = [0; PACKAGE_ABI_MAX_STATE_BYTES as usize];
+            bytes
+                .get_mut(..raw_state.len())
+                .ok_or(DeviceContractError::MalformedState)?
+                .copy_from_slice(raw_state);
+            InitialState::Raw {
+                bytes,
+                len: u16::try_from(raw_state.len())
+                    .map_err(|_| DeviceContractError::MalformedState)?,
+            }
+        };
+        if descriptor.capabilities & CAP_INSTRUMENT_PREPARE != 0 || !raw_state.is_empty() {
+            let mut probe = self
+                .shared
+                .module
+                .create_instance(context.sample_rate)
+                .map_err(|_| DeviceContractError::RuntimeAllocation)?;
+            initial
+                .apply(&mut probe, descriptor.reported_latency_frames)
+                .map_err(|_| DeviceContractError::MalformedState)?;
+        }
+        let mut live: Vec<_> = self
+            .shared
+            .parameters
+            .iter()
+            .copied()
+            .zip(params)
+            .filter(|(desc, _)| !self.shared.setup.contains(&desc.id))
+            .collect();
+        live.sort_unstable_by_key(|(desc, _)| desc.id);
+        let mut base_values = [0.; N];
         // Precompute exact per-MIDI-note detune cents from the host TuningTable on control
         // so the audio callback performs zero transcendental tuning math.
         let mut note_detune_cents = [0.0f32; 128];
@@ -178,24 +252,6 @@ impl InstalledPackageInstrument {
             };
             *slot = if cents.abs() < 1e-4 { 0.0 } else { cents };
         }
-        let mut initial_raw_state = [0u8; PACKAGE_ABI_MAX_STATE_BYTES as usize];
-        if raw_state.len() > initial_raw_state.len() {
-            return Err(DeviceContractError::MalformedState);
-        }
-        let initial_raw_state_len = raw_state.len();
-        initial_raw_state[..initial_raw_state_len].copy_from_slice(raw_state);
-        if (self.shared.descriptor.capabilities & CAP_STATE_PERSISTENCE) != 0
-            && initial_raw_state_len > 0
-        {
-            let mut probe = self
-                .shared
-                .module
-                .create_instance(context.sample_rate)
-                .map_err(|_| DeviceContractError::RuntimeAllocation)?;
-            probe
-                .set_state(&initial_raw_state[..initial_raw_state_len])
-                .map_err(|_| DeviceContractError::MalformedState)?;
-        }
         let mut param_descriptors = [ParameterDescriptor {
             id: ParameterId::from_static(1),
             label: ParameterLabel::from_static("param"),
@@ -207,14 +263,16 @@ impl InstalledPackageInstrument {
             default: ParameterValue::Float(0.0),
             presentation: ParameterPresentation::Linear,
         }; N];
-        let param_count = sorted_params.len();
-        param_descriptors[..param_count].copy_from_slice(&sorted_params);
+        let param_count = live.len();
+        for (i, (desc, (_, value))) in live.into_iter().enumerate() {
+            param_descriptors[i] = desc;
+            base_values[i] = value;
+        }
         Ok(Box::new(PreparedInstalledInstrument {
             module: self.shared.module.clone(),
             descriptor: self.shared.descriptor,
             sample_rate: context.sample_rate,
-            initial_raw_state,
-            initial_raw_state_len,
+            initial,
             parameters: param_descriptors,
             param_count,
             base_values,
@@ -228,8 +286,7 @@ struct PreparedInstalledInstrument<const N: usize> {
     module: PackageModule,
     descriptor: AbiDescriptor,
     sample_rate: u32,
-    initial_raw_state: [u8; PACKAGE_ABI_MAX_STATE_BYTES as usize],
-    initial_raw_state_len: usize,
+    initial: InitialState,
     parameters: [ParameterDescriptor; N],
     param_count: usize,
     base_values: [f32; N],
@@ -257,8 +314,7 @@ impl<const N: usize> PreparedNativeInstrument for PreparedInstalledInstrument<N>
             module: self.module.clone(),
             descriptor: self.descriptor,
             sample_rate: self.sample_rate,
-            initial_raw_state: self.initial_raw_state,
-            initial_raw_state_len: self.initial_raw_state_len,
+            initial: self.initial,
             parameters: self.parameters,
             param_count: self.param_count,
             base_values: self.base_values,
@@ -275,8 +331,7 @@ struct PreparedInstalledInstrumentFactory<const N: usize> {
     module: PackageModule,
     descriptor: AbiDescriptor,
     sample_rate: u32,
-    initial_raw_state: [u8; PACKAGE_ABI_MAX_STATE_BYTES as usize],
-    initial_raw_state_len: usize,
+    initial: InitialState,
     parameters: [ParameterDescriptor; N],
     param_count: usize,
     base_values: [f32; N],
@@ -327,22 +382,17 @@ impl<const N: usize> PreparedMutableInstrumentRuntime for PreparedInstalledInstr
     }
 
     fn create_runtime(&self) -> Box<dyn MutableInstrumentRuntime> {
-        let mut instance = self.module.create_instance(self.sample_rate).ok();
-        let mut faulted = instance.is_none();
-        if let Some(inst) = instance.as_mut() {
-            // Control-thread initialization: apply persisted state blob once at
-            // creation time; real-time processing/reset/copy_history never call
-            // control-side `get_state` or `set_state`.
-            if (self.descriptor.capabilities & CAP_STATE_PERSISTENCE) != 0
-                && self.initial_raw_state_len > 0
-                && inst
-                    .set_state(&self.initial_raw_state[..self.initial_raw_state_len])
-                    .is_err()
-            {
-                instance = None;
-                faulted = true;
-            }
-        }
+        let instance =
+            self.module
+                .create_instance(self.sample_rate)
+                .ok()
+                .and_then(|mut instance| {
+                    self.initial
+                        .apply(&mut instance, self.descriptor.reported_latency_frames)
+                        .ok()?;
+                    Some(instance)
+                });
+        let faulted = instance.is_none();
         Box::new(InstalledInstrumentRuntime::new(
             runtime::InstrumentRuntimeInit {
                 instance,

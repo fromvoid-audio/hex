@@ -60,7 +60,7 @@ impl RawPackageModule {
 }
 
 impl RawPackageInstance {
-    pub(crate) fn prepare_effect(&mut self, _values: &[f32]) -> Result<u32, AbiStatus> {
+    pub(crate) fn prepare_parameters(&mut self, _values: &[f32]) -> Result<u32, AbiStatus> {
         Err(AbiStatus::UnsupportedAbi)
     }
     pub(crate) fn send_clock(

@@ -352,7 +352,7 @@ pub(super) struct SharedPackageDefinition {
     pub(super) identity: PackageIdentityEnvelope,
     pub(super) parameters: Vec<ParameterDescriptor>,
     pub(super) stereo_only: Vec<ParameterId>,
-    pub(super) setup: Option<ParameterId>,
+    pub(super) setup: Vec<ParameterId>,
     pub(super) channel_mode: Option<ParameterId>,
     pub(super) parameter_names: Vec<String>,
     pub(super) default_raw_state: Vec<u8>,
@@ -377,7 +377,7 @@ impl SharedPackageDefinition {
         let mut parameters = Vec::with_capacity(descriptor.parameter_count as usize);
         let mut stereo_only = Vec::new();
         let mut channel_mode = None;
-        let mut setup = None;
+        let mut setup = Vec::new();
         let mut parameter_names = Vec::with_capacity(descriptor.parameter_count as usize);
         for i in 0..descriptor.parameter_count {
             let raw = module
@@ -395,11 +395,11 @@ impl SharedPackageDefinition {
             {
                 stereo_only.push(desc.id);
             }
-            if descriptor.capabilities & CAP_TYPED_PARAMETERS != 0
-                && raw.flags & PARAM_SETUP != 0
-                && setup.replace(desc.id).is_some()
-            {
-                return Err(DeviceContractError::InvalidDescriptor);
+            if descriptor.capabilities & CAP_TYPED_PARAMETERS != 0 && raw.flags & PARAM_SETUP != 0 {
+                if expected_kind == DEVICE_KIND_AUDIO_EFFECT && !setup.is_empty() {
+                    return Err(DeviceContractError::InvalidDescriptor);
+                }
+                setup.push(desc.id);
             }
             parameters.push(desc);
             parameter_names.push(name);

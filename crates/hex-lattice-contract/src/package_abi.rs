@@ -107,6 +107,9 @@ pub const CAP_WIDE_PARAMETERS: u64 = 1 << 15;
 /// Clear instrument voices before events in the next process call. The host
 /// resends current targets and never renders a synthetic frame for this reset.
 pub const CAP_INSTRUMENT_RESET: u64 = 1 << 16;
+/// Prepare the full typed instrument parameter bank on control. Setup-only
+/// descriptors remain editable, but do not participate in runtime events.
+pub const CAP_INSTRUMENT_PREPARE: u64 = 1 << 17;
 /// Default limit for sample-offset parameter events per process call.
 pub const PACKAGE_ABI_MAX_PARAM_EVENTS: u32 = 64;
 /// Maximum sample-offset MIDI/note events per process call.
@@ -171,7 +174,7 @@ pub const CAP_FINISH_BLOCK: u64 = 1 << 12;
 pub const CAP_EFFECT_CLOCK: u64 = 1 << 13;
 /// Configure an effect on control and report latency at the actual rate.
 pub const CAP_EFFECT_PREPARE: u64 = 1 << 14;
-/// One setup-only selector (for example lookahead), never a realtime lane.
+/// Setup-only value. Effects support one choice, instruments support multiple typed controls.
 pub const PARAM_SETUP: u32 = 1 << 16;
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(C)]
@@ -207,7 +210,8 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_EFFECT_CLOCK
     | CAP_EFFECT_PREPARE
     | CAP_WIDE_PARAMETERS
-    | CAP_INSTRUMENT_RESET;
+    | CAP_INSTRUMENT_RESET
+    | CAP_INSTRUMENT_PREPARE;
 
 /// Note & expressive event kinds in [`AbiNoteEvent::kind`].
 pub const NOTE_EVENT_ON: u32 = 1;
@@ -323,7 +327,14 @@ impl AbiDescriptor {
         if (self.capabilities & !CAP_KNOWN_MASK_V1) != 0 {
             return Err(AbiStatus::UnsupportedAbi);
         }
-        if self.capabilities & CAP_INSTRUMENT_RESET != 0
+        if self.capabilities & CAP_INSTRUMENT_PREPARE != 0
+            && (self.capabilities & CAP_STATE_PERSISTENCE != 0
+                || self.capabilities & CAP_TYPED_PARAMETERS == 0
+                || self.parameter_count == 0)
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
+        if self.capabilities & (CAP_INSTRUMENT_RESET | CAP_INSTRUMENT_PREPARE) != 0
             && self.device_kind != DEVICE_KIND_INSTRUMENT
         {
             return Err(AbiStatus::InvalidArg);
@@ -410,6 +421,7 @@ impl AbiParameterDescriptor {
             return Ok(0);
         }
         if self.flags & PARAM_SETUP != 0
+            && capabilities & CAP_INSTRUMENT_PREPARE == 0
             && (capabilities & CAP_EFFECT_PREPARE == 0 || self.flags != PARAM_SETUP | PARAM_CHOICE)
         {
             return Err(AbiStatus::InvalidArg);
