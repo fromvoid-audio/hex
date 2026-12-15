@@ -1379,13 +1379,76 @@ fn sample_service() -> Service {
     .unwrap()
 }
 
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "requires locally built signed sampler"]
+fn signed_sampler_preserves_identity_and_exact_slices() {
+    use crate::package_ingress::{InstallOutcome, PendingDeviceInstall, activate_installed};
+    use crate::service::sampler_parameter::clear_sampler_state;
+    use hex_devices::device_view::*;
+    use hex_lattice_contract::{
+        DeviceAssetKey, DeviceAssetReference, DeviceTypeId, NativeDeviceMetadata,
+    };
+    let kit = std::path::PathBuf::from(std::env::var_os("HEX_TEST_INSTRUMENTS").unwrap());
+    let root = crate::test_temp::TempDir::new("signed-sampler");
+    let InstallOutcome::Installed(record) =
+        PendingDeviceInstall::inspect(&kit.join("sampler.hexdevice"))
+            .unwrap()
+            .install_approved(root.path())
+            .unwrap()
+    else {
+        panic!("fresh library")
+    };
+    activate_installed(root.path(), &record).unwrap();
+    let id = DeviceTypeId::new(&record.type_id).unwrap();
+    let registry = hex_devices::native_instrument_registry().unwrap();
+    let definition = registry.definition(id).unwrap();
+    assert_eq!(
+        definition.editor_type(),
+        hex_devices::sampler::state::TYPE_ID
+    );
+    let empty = definition
+        .default_state()
+        .unwrap()
+        .with_output_gain_millidb(-3000)
+        .unwrap();
+    assert!(is_empty_sampler_state_on_control(&empty));
+    assert!(definition.descriptors_for_state(&empty).unwrap().is_empty());
+    let (state, slot) = sampler_replacement_template_on_control(&empty, 44100).unwrap();
+    let binding = DeviceAssetReference {
+        slot,
+        asset: DeviceAssetKey::new(9).unwrap(),
+    };
+    let loaded = state.with_asset_references(vec![binding]).unwrap();
+    let trimmed =
+        patch_sampler_parameter_on_control(SamplerParameter::StartFrame, &loaded, 31.).unwrap();
+    let slice = patch_sampler_parameter_on_control(SamplerParameter::Mode, &trimmed, 2.).unwrap();
+    let edited =
+        patch_sampler_slices_on_control(SamplerSliceEdit::Add { frame: 12347 }, &slice).unwrap();
+    assert_eq!(edited.type_id(), id);
+    assert_eq!(edited.output_gain_millidb(), -3000);
+    assert_eq!(
+        definition.descriptors_for_state(&edited).unwrap(),
+        hex_devices::sampler::catalog::DEFINITION.descriptors()
+    );
+    assert_eq!(edited.asset_references(), &[binding]);
+    assert_eq!(
+        sampler_slices_on_control(&edited).unwrap().unwrap().1,
+        [31, 12347]
+    );
+    assert!(is_sampler_configuration_history_on_control(&slice, &edited).unwrap());
+    let (next, _) = sampler_replacement_template_on_control(&edited, 800).unwrap();
+    assert_eq!(next.type_id(), id);
+    assert_eq!(sampler_slices_on_control(&next).unwrap().unwrap().1, [0]);
+    assert_eq!(clear_sampler_state(&next).unwrap(), empty);
+    exercise_package_sample_binding(id, None);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn resident_package_instrument_binds_and_replaces_a_sample() {
-    use crate::service::{SamplerLoadSlot, SamplerLoadTarget};
     use hex_lattice_contract::{DeviceTypeId, NativeDeviceMetadata};
     let files = sampler_export::tests::Files::new(true);
-    let other = sampler_export::tests::Files::new(false);
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../third_party/hex-device-abi-qual");
     let lib = files.source().with_file_name("resource.dylib");
@@ -1425,6 +1488,17 @@ fn resident_package_instrument_binds_and_replaces_a_sample() {
         },
     )
     .unwrap();
+    exercise_package_sample_binding(id, Some(quiet));
+}
+
+#[cfg(target_os = "macos")]
+fn exercise_package_sample_binding(
+    id: hex_lattice_contract::DeviceTypeId,
+    preset: Option<hex_lattice_contract::NativeDeviceState>,
+) {
+    use crate::service::{SamplerLoadSlot, SamplerLoadTarget};
+    let files = sampler_export::tests::Files::new(true);
+    let other = sampler_export::tests::Files::new(false);
     let service = sample_service();
     let run = |request| {
         service.submit(request).unwrap();
@@ -1511,35 +1585,57 @@ fn resident_package_instrument_binds_and_replaces_a_sample() {
     assert_eq!(binding(&run(Request::Undo)), files.source());
     let redone = run(Request::Redo);
     assert_eq!(binding(&redone), other.source());
-    let owner = crate::service::preset::Owner {
-        project_generation: generation,
-        revision: redone.state.revision,
-        device: redone
-            .state
-            .project
-            .track(track)
-            .unwrap()
-            .instrument()
-            .unwrap()
-            .id(),
-        class: hex_engine::NativeDeviceClass::Instrument,
-        type_id: id,
-    };
-    let recalled = run(Request::LoadPackagePreset { owner, index: 0 });
-    assert_eq!(binding(&recalled), other.source());
-    assert_eq!(
-        recalled
-            .state
-            .project
-            .device(owner.device)
-            .unwrap()
-            .state()
-            .payload(),
-        quiet.payload()
-    );
+    if let Some(quiet) = preset {
+        let owner = crate::service::preset::Owner {
+            project_generation: generation,
+            revision: redone.state.revision,
+            device: redone
+                .state
+                .project
+                .track(track)
+                .unwrap()
+                .instrument()
+                .unwrap()
+                .id(),
+            class: hex_engine::NativeDeviceClass::Instrument,
+            type_id: id,
+        };
+        let recalled = run(Request::LoadPackagePreset { owner, index: 0 });
+        assert_eq!(binding(&recalled), other.source());
+        assert_eq!(
+            recalled
+                .state
+                .project
+                .device(owner.device)
+                .unwrap()
+                .state()
+                .payload(),
+            quiet.payload()
+        );
+    }
     let path = files.source().with_file_name("player.hex");
     run(Request::SaveNew(path.clone()));
-    assert_eq!(binding(&run(Request::Open(path))), other.source());
+    let reopened = run(Request::Open(path));
+    assert_eq!(binding(&reopened), other.source());
+    let state = reopened
+        .state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .state();
+    assert_eq!(state.type_id(), id);
+    if hex_devices::device_previews::is_sampler(id) {
+        assert!(
+            hex_engine::sampler_parameter_value_on_control(
+                hex_engine::SamplerParameter::EndFrame,
+                state
+            )
+            .unwrap()
+                > 0.
+        );
+    }
 }
 
 #[test]

@@ -136,7 +136,12 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                     expected_state,
                                 },
                         } => {
-                            let (state, source_slot) = if let Some(slot) = package_slot {
+                            let (state, source_slot) = if let Some(slot) =
+                                package_slot.filter(|_| {
+                                    !hex_devices::device_previews::is_sampler(
+                                        expected_state.type_id(),
+                                    )
+                                }) {
                                 (expected_state.clone(), slot)
                             } else {
                                 hex_engine::sampler_replacement_template_on_control(

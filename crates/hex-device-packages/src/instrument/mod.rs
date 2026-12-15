@@ -34,6 +34,7 @@ impl<const R: usize> Bindings<R> {
 /// Generic `NativeInstrumentDefinition` backed by an installed `.hexdevice`
 /// instrument package (e.g. `hex.pkg.sine`).
 pub struct InstalledPackageInstrument {
+    prepared_editor: bool,
     controls: Option<&'static dyn hex_lattice::InstrumentControlModel>,
     shared: SharedPackageDefinition,
 }
@@ -53,6 +54,7 @@ impl InstalledPackageInstrument {
         )?;
         Ok(Self {
             shared,
+            prepared_editor: false,
             controls: None,
         })
     }
@@ -63,6 +65,24 @@ impl InstalledPackageInstrument {
         mut self,
         model: &'static dyn hex_lattice::InstrumentControlModel,
     ) -> Result<Self, DeviceContractError> {
+        if let Some(bank) = model.preparation_bank()? {
+            let required = CAP_STATE_PERSISTENCE | CAP_INSTRUMENT_PREPARE | CAP_RESOURCE_PREPARE;
+            if self.capabilities() & required == required
+                && bank == self.shared.parameters
+                && self.shared.default_raw_state.is_empty()
+                && self
+                    .shared
+                    .parameters
+                    .iter()
+                    .filter(|d| !self.shared.setup.contains(&d.id))
+                    .map(|d| d.id)
+                    .eq(model.descriptors().iter().map(|d| d.id))
+            {
+                self.controls = Some(model);
+                self.prepared_editor = true;
+            }
+            return Ok(self);
+        }
         let base = model.default_state()?;
         let mut descriptors = model.descriptors_for_state(&base)?;
         let defaults = model.control_values(&base)?;
@@ -131,11 +151,25 @@ impl NativeDeviceMetadata for InstalledPackageInstrument {
         hex_lattice_contract::STEREO_INSTRUMENT_PORTS
     }
 
+    fn parameter_semantics_for_state(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
+        if let Some(model) = self.controls.filter(|_| self.prepared_editor) {
+            return model.parameter_semantics_for_state(&self.editor_state(state)?, parameter);
+        }
+        Ok(None)
+    }
+
     fn parameter_enabled(
         &self,
         state: &NativeDeviceState,
         parameter: ParameterId,
     ) -> Result<bool, DeviceContractError> {
+        if let Some(model) = self.controls.filter(|_| self.prepared_editor) {
+            return model.parameter_enabled(&self.editor_state(state)?, parameter);
+        }
         self.shared.parameter_enabled(state, parameter)
     }
 
@@ -143,6 +177,9 @@ impl NativeDeviceMetadata for InstalledPackageInstrument {
         &self,
         state: &NativeDeviceState,
     ) -> Result<Vec<ParameterDescriptor>, DeviceContractError> {
+        if let Some(model) = self.controls.filter(|_| self.prepared_editor) {
+            return model.descriptors_for_state(&self.editor_state(state)?);
+        }
         let _ = self.shared.validate_and_decode(state)?;
         Ok(self.shared.parameters.clone())
     }
@@ -250,7 +287,27 @@ impl NativeInstrumentDefinition for InstalledPackageInstrument {
         let Some(model) = self.controls else {
             return self.migrate_state(state);
         };
-        let (params, _) = self.shared.validate_and_decode(state)?;
+        let (params, setup) = self.shared.validate_and_decode(state)?;
+        if self.prepared_editor {
+            let projected = if setup.is_empty() {
+                model.default_state()?
+            } else {
+                let (version, payload) = setup
+                    .split_first_chunk::<4>()
+                    .ok_or(DeviceContractError::MalformedState)?;
+                NativeDeviceState::new(
+                    model.type_id(),
+                    u32::from_le_bytes(*version),
+                    payload.to_vec(),
+                )?
+            };
+            let projected = projected
+                .with_asset_references(state.asset_references().to_vec())?
+                .with_input_gain_millidb(state.input_gain_millidb())?
+                .with_output_gain_millidb(state.output_gain_millidb())?;
+            model.static_descriptors_for_state(&projected)?;
+            return Ok(projected);
+        }
         let mut projected = model.default_state()?;
         for (desc, (_, raw)) in self.shared.parameters.iter().zip(params) {
             let value = param_value_from_f32(*desc, raw);
@@ -280,9 +337,27 @@ impl NativeInstrumentDefinition for InstalledPackageInstrument {
         {
             *slot = param_value_to_f32(*desc, value)?;
         }
+        let mut setup = Vec::new();
+        let raw = if self.prepared_editor {
+            let default = model.default_state()?;
+            if edited.payload() != default.payload()
+                || edited.state_version() != default.state_version()
+            {
+                setup.extend_from_slice(&edited.state_version().to_le_bytes());
+                setup.extend_from_slice(edited.payload());
+            }
+            setup.as_slice()
+        } else {
+            raw
+        };
         let payload = encode_param_wrapped_state(&self.shared.identity, &params, raw)?;
-        NativeDeviceState::new(self.shared.type_id, self.state_version(), payload)?
-            .with_host_metadata_from(original)
+        let result = NativeDeviceState::new(self.shared.type_id, self.state_version(), payload)?
+            .with_host_metadata_from(original)?;
+        if self.prepared_editor && result.asset_references() != edited.asset_references() {
+            result.with_asset_references(edited.asset_references().to_vec())
+        } else {
+            Ok(result)
+        }
     }
 
     fn supports_asset_resources(&self) -> bool {
