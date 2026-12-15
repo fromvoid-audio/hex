@@ -103,7 +103,27 @@ impl PackageInstance {
         param_events: &[AbiParamEvent],
         note_events: &[AbiNoteEvent],
     ) -> Result<(), AbiStatus> {
-        self.0.process(input, output, param_events, note_events)
+        self.0
+            .process(input, output, param_events, note_events, None)
+    }
+
+    /// Deliver an aligned, read-only key to an opted-in effect. A resource
+    /// slice selects the borrowed-resource entry even when that slice is empty.
+    pub fn process_with_sidechain(
+        &mut self,
+        input: &[[f32; 2]],
+        key: &[[f32; 2]],
+        output: &mut [[f32; 2]],
+        param_events: &[AbiParamEvent],
+        resources: Option<&[BorrowedAbiResource<'_>]>,
+    ) -> Result<(), AbiStatus> {
+        match resources {
+            Some(views) => {
+                self.0
+                    .process_with_resources(input, output, param_events, &[], views, Some(key))
+            }
+            None => self.0.process(input, output, param_events, &[], Some(key)),
+        }
     }
 
     /// Process one bounded stereo block with host-borrowed immutable original-rate
@@ -118,6 +138,6 @@ impl PackageInstance {
         resources: &[BorrowedAbiResource<'_>],
     ) -> Result<(), AbiStatus> {
         self.0
-            .process_with_resources(input, output, param_events, note_events, resources)
+            .process_with_resources(input, output, param_events, note_events, resources, None)
     }
 }

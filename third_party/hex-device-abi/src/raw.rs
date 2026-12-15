@@ -152,6 +152,39 @@ fn open_library(path: &Path) -> Result<Library, AbiStatus> {
     }
 }
 
+/// C-compatible extension. Pass a pointer derived from the entire struct
+/// so opted-in modules can access the key after checking the advertised size.
+#[repr(C)]
+struct SidechainContext {
+    base: AbiProcessContext,
+    key_stereo: *const f32,
+}
+
+impl SidechainContext {
+    fn new(
+        mut base: AbiProcessContext,
+        capabilities: u64,
+        key: Option<&[[f32; 2]]>,
+    ) -> Result<Self, AbiStatus> {
+        if capabilities & hex_lattice_contract::package_abi::CAP_STEREO_SIDECHAIN != 0 {
+            base.struct_size = std::mem::size_of::<Self>() as u32;
+        } else if key.is_some() {
+            return Err(AbiStatus::UnsupportedAbi);
+        }
+        let mut key_stereo = std::ptr::null();
+        if let Some(samples) = key {
+            if samples.len() != base.frames as usize {
+                return Err(AbiStatus::InvalidFrames);
+            }
+            if samples.iter().flatten().any(|sample| !sample.is_finite()) {
+                return Err(AbiStatus::InvalidArg);
+            }
+            key_stereo = samples.as_ptr().cast();
+        }
+        Ok(Self { base, key_stereo })
+    }
+}
+
 /// Validate input PCM finiteness and event offsets/ordering/finiteness before
 /// crossing the C ABI boundary.
 fn validate_process_inputs(
@@ -435,6 +468,7 @@ impl RawPackageInstance {
         output: &mut [[f32; 2]],
         param_events: &[AbiParamEvent],
         note_events: &[AbiNoteEvent],
+        key: Option<&[[f32; 2]]>,
     ) -> Result<(), AbiStatus> {
         if input.len() != output.len() {
             output.fill([0.0; 2]);
@@ -487,10 +521,14 @@ impl RawPackageInstance {
             note_events.as_ptr()
         };
         // SAFETY: Contiguous stereo slices of length `ctx.frames`, borrowed for the call only.
+        let ctx = SidechainContext::new(ctx, self.lease.descriptor.capabilities, key)
+            .inspect_err(|_| output.fill([0.; 2]))?;
+        // SAFETY: ctx has a C-compatible prefix and its borrowed key, if any,
+        // stays alive alongside the validated stereo buffers for this call.
         let status = AbiStatus::from_i32(unsafe {
             f(
                 self.ptr,
-                &ctx,
+                std::ptr::from_ref(&ctx).cast(),
                 input.as_ptr().cast::<f32>(),
                 output.as_mut_ptr().cast::<f32>(),
                 p_ptr,
@@ -515,6 +553,7 @@ impl RawPackageInstance {
         param_events: &[AbiParamEvent],
         note_events: &[AbiNoteEvent],
         resources: &[BorrowedAbiResource<'_>],
+        key: Option<&[[f32; 2]]>,
     ) -> Result<(), AbiStatus> {
         if input.len() != output.len() {
             output.fill([0.0; 2]);
@@ -621,10 +660,14 @@ impl RawPackageInstance {
         };
         // SAFETY: Contiguous stereo audio slices and read-only borrowed resource views
         // are valid strictly for the duration of this call; module cannot retain pointers.
+        let ctx = SidechainContext::new(ctx, self.lease.descriptor.capabilities, key)
+            .inspect_err(|_| output.fill([0.; 2]))?;
+        // SAFETY: ctx has a C-compatible prefix and its borrowed key, if any,
+        // stays alive alongside the validated stereo buffers for this call.
         let status = AbiStatus::from_i32(unsafe {
             f(
                 self.ptr,
-                &ctx,
+                std::ptr::from_ref(&ctx).cast(),
                 input.as_ptr().cast::<f32>(),
                 output.as_mut_ptr().cast::<f32>(),
                 p_ptr,

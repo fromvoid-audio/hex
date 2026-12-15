@@ -659,3 +659,13 @@ fn measure_boundary_comparison_matrix_and_write_raw_json() {
         fs::write(&path, &json).expect("write qualification json");
     }
 }
+
+#[test]
+fn base_context_runner_refuses_sidechain_extensions() {
+    let tmp = TempDir::new("unsupported-key");
+    let path = build_fixture(&tmp, "key", "sidechain_v1.c", &[]);
+    assert_eq!(
+        InProcessModule::load(&path).err(),
+        Some(AbiStatus::UnsupportedAbi)
+    );
+}

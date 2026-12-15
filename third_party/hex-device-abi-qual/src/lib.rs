@@ -33,7 +33,15 @@ pub struct InProcessInstance(raw::RawInstance);
 
 impl InProcessModule {
     pub fn load(path: &Path) -> Result<Self, AbiStatus> {
-        raw::RawModule::load(path).map(Self)
+        let module = raw::RawModule::load(path)?;
+        // This legacy qualification runner only sends the base process context.
+        if module.descriptor().capabilities
+            & hex_lattice_contract::package_abi::CAP_STEREO_SIDECHAIN
+            != 0
+        {
+            return Err(AbiStatus::UnsupportedAbi);
+        }
+        Ok(Self(module))
     }
 
     pub fn descriptor(&self) -> AbiDescriptor {

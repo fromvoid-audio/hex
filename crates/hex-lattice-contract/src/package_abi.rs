@@ -134,6 +134,9 @@ pub const CAP_CHANNEL_EXPRESSION: u64 = 1 << 7;
 /// Module consumes host-borrowed immutable original-rate PCM views via the
 /// optional `hex_device_abi_v1_resources_entry` vtable (`#3002`).
 pub const CAP_BORROWED_RESOURCES: u64 = 1 << 8;
+/// Effect accepts the extended process context with one borrowed stereo key.
+pub const CAP_STEREO_SIDECHAIN: u64 = 1 << 9;
+
 /// Bitmask of all capability bits defined in ABI v1.
 pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_INSTRUMENT
@@ -143,7 +146,8 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_STATE_PERSISTENCE
     | CAP_NOTE_EXPRESSION
     | CAP_CHANNEL_EXPRESSION
-    | CAP_BORROWED_RESOURCES;
+    | CAP_BORROWED_RESOURCES
+    | CAP_STEREO_SIDECHAIN;
 
 /// Note & expressive event kinds in [`AbiNoteEvent::kind`].
 pub const NOTE_EVENT_ON: u32 = 1;
@@ -258,6 +262,11 @@ impl AbiDescriptor {
         }
         if (self.capabilities & !CAP_KNOWN_MASK_V1) != 0 {
             return Err(AbiStatus::UnsupportedAbi);
+        }
+        if self.capabilities & CAP_STEREO_SIDECHAIN != 0
+            && self.device_kind != DEVICE_KIND_AUDIO_EFFECT
+        {
+            return Err(AbiStatus::InvalidArg);
         }
         match self.device_kind {
             DEVICE_KIND_AUDIO_EFFECT if (self.capabilities & CAP_AUDIO_EFFECT) != 0 => {}
@@ -878,6 +887,13 @@ mod tests {
         let mut future_abi = desc;
         future_abi.abi_version = PACKAGE_ABI_VERSION_V1 + 1;
         assert_eq!(future_abi.validate(), Err(AbiStatus::UnsupportedAbi));
+
+        let mut keyed = desc;
+        keyed.capabilities |= CAP_STEREO_SIDECHAIN;
+        assert!(keyed.validate().is_ok());
+        keyed.device_kind = DEVICE_KIND_INSTRUMENT;
+        keyed.capabilities = CAP_INSTRUMENT | CAP_STEREO_SIDECHAIN;
+        assert!(keyed.validate().is_err());
 
         let mut unknown_cap = desc;
         unknown_cap.capabilities |= 1 << 63;

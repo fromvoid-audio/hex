@@ -58,6 +58,16 @@ Only meter 1 has a live host binding in this version. Omit the file for generic 
 Hex falls back to those rows with a warning for incompatible layouts.
 Packaged presets are not yet imported into the browser.
 
+## Add a stereo sidechain
+
+Use `./hex-device new duck --publisher example.audio --type-id example.duck --effect --sidechain`
+to generate an effect that attenuates the wet signal independently on each
+channel. Build and sign it as above. The example declares
+`HEX_CAP_STEREO_SIDECHAIN` in the C descriptor and the corresponding bit
+in device.json. Both processing entries receive a `HexAbiSidechainContext`.
+Check its size before reading the key. Treat a null key as silence and use
+the samples only during the call. Older hosts reject this capability.
+
 ## Combine builds for multiple targets
 
 Build the same release independently on each target, using the same publisher

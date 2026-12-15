@@ -46,6 +46,14 @@ impl NativeDeviceMetadata for InstalledPackageEffect {
         self.shared.type_id
     }
 
+    fn auxiliary_input(&self) -> hex_lattice_contract::AuxiliaryInput {
+        if self.capabilities() & CAP_STEREO_SIDECHAIN != 0 {
+            hex_lattice_contract::AuxiliaryInput::Stereo
+        } else {
+            hex_lattice_contract::AuxiliaryInput::None
+        }
+    }
+
     fn state_version(&self) -> u32 {
         self.shared.descriptor.state_version
     }
@@ -210,6 +218,7 @@ impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
         param_descriptors[..param_count].copy_from_slice(&self.parameters[..param_count]);
         Ok(Box::new(InstalledEffectRuntime {
             instance,
+            supports_sidechain: self.descriptor.capabilities & CAP_STEREO_SIDECHAIN != 0,
             supports_param_events: (self.descriptor.capabilities & CAP_PARAMETER_EVENTS) != 0,
             supports_borrowed_resources: (self.descriptor.capabilities & CAP_BORROWED_RESOURCES)
                 != 0,
@@ -251,6 +260,7 @@ struct InstalledEffectRuntime {
     /// `AbiParamEvent` updates; control-only `get_state`/`set_state` are NEVER
     /// called on the audio callback thread.
     instance: PackageInstance,
+    supports_sidechain: bool,
     supports_param_events: bool,
     supports_borrowed_resources: bool,
     param_count: usize,
@@ -268,35 +278,46 @@ struct InstalledEffectRuntime {
 }
 
 impl InstalledEffectRuntime {
-    fn observe_tail_input(&mut self, frames: &[StereoFrame]) {
-        if self.tail_frames == 0 {
-            return;
+    fn render_chunk(
+        &mut self,
+        chunk: &mut [StereoFrame],
+        key: Option<&[StereoFrame]>,
+        bypassed: bool,
+        count: usize,
+        resources: &dyn DeviceResources,
+    ) -> bool {
+        if !bypassed {
+            sanitize_non_finite_frames(chunk);
         }
-        for &[l, r] in frames {
-            if l != 0.0 || r != 0.0 {
-                self.speculative_tail_remaining = self.tail_frames;
-            } else {
-                self.speculative_tail_remaining = self.speculative_tail_remaining.saturating_sub(1);
+        self.observe_tail_input(chunk);
+        if call_process_with_borrowed_resources(
+            &mut self.instance,
+            key,
+            chunk,
+            &mut self.audio_scratch[..chunk.len()],
+            &self.param_scratch[..count],
+            &[],
+            self.supports_borrowed_resources.then_some(resources),
+        )
+        .is_err()
+        {
+            self.faulted = true;
+            if !bypassed {
+                chunk.fill([0.; 2]);
             }
+            return false;
         }
+        if !bypassed {
+            chunk.copy_from_slice(&self.audio_scratch[..chunk.len()]);
+        }
+        true
     }
 
-    fn param_index(&self, id: ParameterId) -> Option<usize> {
-        self.param_descriptors[..self.param_count]
-            .iter()
-            .position(|desc| desc.id == id)
-    }
-}
-
-impl OwnedProcessorRuntime for InstalledEffectRuntime {
-    fn supports_parameter_automation(&self, parameter: ParameterId) -> bool {
-        self.supports_param_events && self.param_index(parameter).is_some()
-    }
-
-    fn process_block_with_automation(
+    fn render_automated(
         &mut self,
         frames: &mut [StereoFrame],
-        _clock: Option<&dyn NativeInstrumentClock>,
+        key: Option<&[StereoFrame]>,
+        bypassed: bool,
         automation: &dyn NativeParameterAutomation,
         resources: &dyn DeviceResources,
     ) -> Result<(), DeviceContractError> {
@@ -331,7 +352,9 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
             }
         }
         if self.faulted {
-            frames.fill([0.0; 2]);
+            if !bypassed {
+                frames.fill([0.0; 2]);
+            }
             return Ok(());
         }
 
@@ -382,25 +405,18 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
                 && (chunk_len >= max_chunk
                     || pending_count + changes_at_sample > self.param_scratch.len())
             {
-                let chunk = &mut frames[seg_start..sample_offset];
-                sanitize_non_finite_frames(chunk);
-                self.observe_tail_input(chunk);
-                if call_process_with_borrowed_resources(
-                    &mut self.instance,
-                    self.supports_borrowed_resources,
-                    chunk,
-                    &mut self.audio_scratch[..chunk.len()],
-                    &self.param_scratch[..pending_count],
-                    &[],
+                if !self.render_chunk(
+                    &mut frames[seg_start..sample_offset],
+                    key.map(|k| &k[seg_start..sample_offset]),
+                    bypassed,
+                    pending_count,
                     resources,
-                )
-                .is_err()
-                {
-                    self.faulted = true;
-                    frames[seg_start..].fill([0.0; 2]);
+                ) {
+                    if !bypassed {
+                        frames[seg_start..].fill([0.; 2]);
+                    }
                     return Ok(());
                 }
-                chunk.copy_from_slice(&self.audio_scratch[..chunk.len()]);
                 seg_start = sample_offset;
                 pending_count = 0;
             }
@@ -420,44 +436,31 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
         }
         // Flush trailing segment.
         if seg_start < frames.len() {
-            let chunk = &mut frames[seg_start..];
-            sanitize_non_finite_frames(chunk);
-            self.observe_tail_input(chunk);
-            if call_process_with_borrowed_resources(
-                &mut self.instance,
-                self.supports_borrowed_resources,
-                chunk,
-                &mut self.audio_scratch[..chunk.len()],
-                &self.param_scratch[..pending_count],
-                &[],
+            self.render_chunk(
+                &mut frames[seg_start..],
+                key.map(|k| &k[seg_start..]),
+                bypassed,
+                pending_count,
                 resources,
-            )
-            .is_err()
-            {
-                self.faulted = true;
-                chunk.fill([0.0; 2]);
-                return Ok(());
-            }
-            chunk.copy_from_slice(&self.audio_scratch[..chunk.len()]);
+            );
         }
         Ok(())
     }
 
-    fn fixed_storage_pair_bytes(&self) -> Option<usize> {
-        Some(std::mem::size_of::<Self>())
-    }
-
-    fn begin_block(&mut self) {
-        self.speculative_values = self.committed_values;
-        self.speculative_tail_remaining = self.committed_tail_remaining;
-    }
-
-    fn process_block(&mut self, frames: &mut [StereoFrame], resources: &dyn DeviceResources) {
+    fn render_plain(
+        &mut self,
+        frames: &mut [StereoFrame],
+        key: Option<&[StereoFrame]>,
+        bypassed: bool,
+        resources: &dyn DeviceResources,
+    ) {
         if frames.is_empty() {
             return;
         }
         if self.faulted {
-            frames.fill([0.0; 2]);
+            if !bypassed {
+                frames.fill([0.0; 2]);
+            }
             return;
         }
         // Restore authored base parameters via RT parameter events whenever the
@@ -484,34 +487,88 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
         let mut offset = 0usize;
         while offset < frames.len() {
             let end = (offset + max_chunk).min(frames.len());
-            let len = end - offset;
-            sanitize_non_finite_frames(&mut frames[offset..end]);
-            self.observe_tail_input(&frames[offset..end]);
-            let events = if offset == 0 {
-                &self.param_scratch[..pending_count]
-            } else {
-                &[]
-            };
-            if call_process_with_borrowed_resources(
-                &mut self.instance,
-                self.supports_borrowed_resources,
-                &frames[offset..end],
-                &mut self.audio_scratch[..len],
-                events,
-                &[],
+            if !self.render_chunk(
+                &mut frames[offset..end],
+                key.map(|k| &k[offset..end]),
+                bypassed,
+                if offset == 0 { pending_count } else { 0 },
                 resources,
-            )
-            .is_err()
-            {
-                self.faulted = true;
-                // Silence the entire remaining buffer slice so unprocessed dry
-                // input from trailing chunks can never leak through on fault.
-                frames[offset..].fill([0.0; 2]);
+            ) {
+                if !bypassed {
+                    frames[offset..].fill([0.; 2]);
+                }
                 return;
             }
-            frames[offset..end].copy_from_slice(&self.audio_scratch[..len]);
             offset = end;
         }
+    }
+
+    fn observe_tail_input(&mut self, frames: &[StereoFrame]) {
+        if self.tail_frames == 0 {
+            return;
+        }
+        for &[l, r] in frames {
+            if l != 0.0 || r != 0.0 {
+                self.speculative_tail_remaining = self.tail_frames;
+            } else {
+                self.speculative_tail_remaining = self.speculative_tail_remaining.saturating_sub(1);
+            }
+        }
+    }
+
+    fn param_index(&self, id: ParameterId) -> Option<usize> {
+        self.param_descriptors[..self.param_count]
+            .iter()
+            .position(|desc| desc.id == id)
+    }
+}
+
+impl OwnedProcessorRuntime for InstalledEffectRuntime {
+    fn supports_parameter_automation(&self, parameter: ParameterId) -> bool {
+        self.supports_param_events && self.param_index(parameter).is_some()
+    }
+
+    fn process_block_with_auxiliary(
+        &mut self,
+        block: hex_lattice::StereoAuxiliaryBlock<'_>,
+        _clock: Option<&dyn NativeInstrumentClock>,
+        automation: Option<&dyn NativeParameterAutomation>,
+        bypassed: bool,
+        resources: &dyn DeviceResources,
+    ) -> Result<(), DeviceContractError> {
+        if !self.supports_sidechain {
+            return Err(DeviceContractError::UnsupportedProcessingClass);
+        }
+        let (frames, key) = block.into_parts();
+        if let Some(lanes) = automation {
+            self.render_automated(frames, Some(key), bypassed, lanes, resources)
+        } else {
+            self.render_plain(frames, Some(key), bypassed, resources);
+            Ok(())
+        }
+    }
+
+    fn process_block_with_automation(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn NativeInstrumentClock>,
+        automation: &dyn NativeParameterAutomation,
+        resources: &dyn DeviceResources,
+    ) -> Result<(), DeviceContractError> {
+        self.render_automated(frames, None, false, automation, resources)
+    }
+
+    fn fixed_storage_pair_bytes(&self) -> Option<usize> {
+        Some(std::mem::size_of::<Self>())
+    }
+
+    fn begin_block(&mut self) {
+        self.speculative_values = self.committed_values;
+        self.speculative_tail_remaining = self.committed_tail_remaining;
+    }
+
+    fn process_block(&mut self, frames: &mut [StereoFrame], resources: &dyn DeviceResources) {
+        self.render_plain(frames, None, false, resources);
     }
 
     fn commit_block(&mut self) {

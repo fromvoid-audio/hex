@@ -34,6 +34,7 @@ extern "C" {
 #define HEX_CAP_NOTE_EXPRESSION (1ull << 6)
 #define HEX_CAP_CHANNEL_EXPRESSION (1ull << 7)
 #define HEX_CAP_BORROWED_RESOURCES (1ull << 8)
+#define HEX_CAP_STEREO_SIDECHAIN (1ull << 9)
 
 #define HEX_NOTE_EVENT_ON 1u
 #define HEX_NOTE_EVENT_OFF 2u
@@ -116,6 +117,15 @@ typedef struct HexAbiProcessContext {
     uint32_t flags;
     uint32_t reserved;
 } HexAbiProcessContext;
+
+/* Only effects advertising HEX_CAP_STEREO_SIDECHAIN receive this extension
+ * on both process entries. Check base.struct_size against sizeof(HexAbiSidechainContext)
+ * before casting the context. The key is interleaved stereo for base.frames
+ * frames, aligned to the main input, or NULL for silence. Never retain it. */
+typedef struct HexAbiSidechainContext {
+    HexAbiProcessContext base;
+    const float* key_stereo;
+} HexAbiSidechainContext;
 
 typedef struct HexAbiVtableV1 {
     uint32_t struct_size;

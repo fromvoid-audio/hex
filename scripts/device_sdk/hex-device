@@ -23,6 +23,8 @@ def create(args):
         raise ValueError("use a lowercase dotted device id such as studio.echo")
     if not re.fullmatch(r"[a-z0-9_.-]{1,64}", args.publisher):
         raise ValueError("invalid publisher id")
+    if args.instrument and args.sidechain:
+        raise ValueError("sidechain requires an effect")
     name = "sine" if args.instrument else "soft_clip"
     source = (FIXTURES / f"{name}_v1.c").read_text().replace(f"hex.pkg.{name}", args.type_id)
     if args.rust:
@@ -36,9 +38,11 @@ def create(args):
             for channel in ("l", "r"):
                 source = source.replace(f"tanhf(dry_{channel} * st->drive)", f"shape(dry_{channel}, st->drive)")
             dsp = "pub extern \"C\" fn shape(sample: f32, drive: f32) -> f32 { (sample * drive).tanh() }"
+    if args.sidechain:
+        source = "#define HEX_EXAMPLE_SIDECHAIN\n" + source
     config = dict(type_id=args.type_id, publisher_id=args.publisher, display_name=args.directory.name,
                   version="1.0.0", device_kind=2 if args.instrument else 1,
-                  capabilities=62 if args.instrument else 53,
+                  capabilities=62 if args.instrument else 53 | (512 if args.sidechain else 0),
                   sdk_sha256=builder.sha256_file(builder.PINNED_ABI_HEADER), rust=args.rust)
     args.directory.mkdir()
     (args.directory / "device.json").write_text(json.dumps(config, indent=2) + "\n")
@@ -125,6 +129,7 @@ def main():
     kind.add_argument("--instrument", action="store_true")
     kind.add_argument("--effect", action="store_true")
     new.add_argument("--rust", action="store_true")
+    new.add_argument("--sidechain", action="store_true", help="duck the wet effect from an external stereo key")
     compile_cmd = commands.add_parser("build", help="compile and run your own local device in a child process")
     compile_cmd.add_argument("directory", type=Path, default=Path("."), nargs="?")
     compile_cmd.add_argument("--key", type=Path, required=True)

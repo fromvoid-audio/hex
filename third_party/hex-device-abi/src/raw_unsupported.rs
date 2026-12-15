@@ -78,6 +78,7 @@ impl RawPackageInstance {
         output: &mut [[f32; 2]],
         _param_events: &[AbiParamEvent],
         _note_events: &[AbiNoteEvent],
+        _key: Option<&[[f32; 2]]>,
     ) -> Result<(), AbiStatus> {
         output.fill([0.0; 2]);
         Err(AbiStatus::UnsupportedAbi)
@@ -90,6 +91,7 @@ impl RawPackageInstance {
         _param_events: &[AbiParamEvent],
         _note_events: &[AbiNoteEvent],
         _resources: &[BorrowedAbiResource<'_>],
+        _key: Option<&[[f32; 2]]>,
     ) -> Result<(), AbiStatus> {
         output.fill([0.0; 2]);
         Err(AbiStatus::UnsupportedAbi)
