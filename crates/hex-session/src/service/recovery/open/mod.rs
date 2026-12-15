@@ -146,7 +146,17 @@ pub(in crate::service) fn open_source_with_file_backing(
     // boundary repeats this check because other callers enter it directly.
     let _private_sampler = validate_sampler_source_identity(&project)?;
     project = with_missing_media_offline(project, &project_dir, relinks)?;
-    let session = prepare_project_with_file_backing(current, project, &project_dir, options)?;
+    let session =
+        prepare_project_with_file_backing(current, project.clone(), &project_dir, options)
+            .map_err(|error| {
+                match project
+                    .devices()
+                    .find_map(|device| crate::package_ingress::missing_release(device.state()))
+                {
+                    Some(hint) => format!("{error} · {hint}"),
+                    None => error,
+                }
+            })?;
     Ok((session, project_dir, document, dirty))
 }
 

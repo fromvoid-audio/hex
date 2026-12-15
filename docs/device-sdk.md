@@ -92,7 +92,11 @@ have different identities. A native binary is still needed for each target.
 Share only the .hexdevice file in dist. Keep receipt.json for your own build
 records. Communicate the public key separately. Drop the file onto Hex's
 arrangement, verify the key and choose install. Look for the display name in the
-browser. An already active type requires a restart to change generation.
+browser. Installing selects that exact release for future launches, even when
+it is older. Restart Hex to switch an active device. If a project needs a
+different release, match its reported archive SHA-256 with `shasum -a 256
+file.hexdevice`, verify the key, drop that file, then restart and reopen.
+Keep the original archives. Rebuilding can change their identity.
 The app preserves system quarantine. Native code runs in the host process.
 
 ## Build the SDK from the repository

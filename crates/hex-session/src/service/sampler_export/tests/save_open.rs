@@ -326,6 +326,31 @@ fn failed_original_open_preserves_document_history_media_and_existing_sound() {
         }
         let rejected_bytes = fs::read(&open_path).unwrap();
         service.submit(Request::Open(open_path.clone())).unwrap();
+        // A missing file opens offline. Corrupt or mismatched content still
+        // refuses replacement and preserves the previous session below.
+        if matches!(case, "missing" | "unassigned-missing") {
+            let opened = event(&service);
+            assert!(
+                opened.open_complete && opened.project_replaced && opened.error.is_none(),
+                "{case}: {:?}",
+                opened.error
+            );
+            let missing = if case == "missing" {
+                &files.source
+            } else {
+                &unassigned.source
+            };
+            let project = &opened.state.project;
+            let offline = project
+                .assets()
+                .filter(|asset| project.asset_offline(asset.id()))
+                .map(|asset| asset.path())
+                .collect::<Vec<_>>();
+            assert_eq!(offline, [missing.as_path()]);
+            assert_eq!(fs::read(&open_path).unwrap(), rejected_bytes);
+            assert_eq!(fs::read(&saved).unwrap(), saved_bytes);
+            continue;
+        }
         let refused = event(&service);
         assert!(
             refused.open_complete && !refused.project_replaced && refused.error.is_some(),

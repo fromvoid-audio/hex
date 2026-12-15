@@ -3,7 +3,7 @@
 use super::EditorView;
 use crate::theme;
 use gpui::{AppContext, Context, PromptButton, PromptLevel, Window};
-use hex_session::package_ingress::{InstallOutcome, PendingDeviceInstall, activate_installed};
+use hex_session::package_ingress::{InstallOutcome, PendingDeviceInstall, select_installed};
 use std::path::PathBuf;
 
 impl EditorView {
@@ -46,9 +46,10 @@ impl EditorView {
                         continue;
                     }
                 };
+                let (major, minor, patch) = pending.version();
                 let detail = theme::text(format!(
-                    "{} contains native code that can run with your permissions. verify this key independently before installing.\n\npublisher  {}\npublic key  {}",
-                    pending.type_id(), pending.publisher(), pending.public_key()
+                    "{} {}.{}.{} contains native code that can run with your permissions. verify this key independently before installing. installing selects this version for future launches, even if it is older. restart to switch an active device.\n\npublisher  {}\npublic key  {}",
+                    pending.type_id(), major, minor, patch, pending.publisher(), pending.public_key()
                 ));
                 let Ok(answer) = cx.update_window(handle, |_, window, cx| {
                     window.prompt(
@@ -73,9 +74,12 @@ impl EditorView {
                     if record.quarantined {
                         return Ok("quarantined");
                     }
-                    activate_installed(&destination, &record)
+                    let activation = select_installed(&destination, &record)
                         .map_err(|error| format!("{status} · unavailable · {error}"))?;
-                    Ok::<_, String>(status)
+                    Ok::<_, String>(match activation {
+                        hex_session::package_ingress::Activation::Active => status,
+                        hex_session::package_ingress::Activation::RestartRequired => "version selected · restart hex",
+                    })
                 }).await;
                 match outcome {
                     Ok(status) => results.push(format!("{name} · {status}")),

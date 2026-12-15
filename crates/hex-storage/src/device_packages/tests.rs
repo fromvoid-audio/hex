@@ -1182,6 +1182,7 @@ fn signed_release_binds_publisher_metadata_and_payload_before_install() {
     ));
     fs::write(&source, &release).unwrap();
     let pending = PendingDeviceInstall::inspect(&source).unwrap();
+    assert_eq!(pending.version(), (1, 0, 0));
     assert_eq!(pending.publisher(), "hex.factory");
     assert_eq!(pending.public_key(), key);
     assert_eq!(pending.type_id(), "hex.pkg.utility");
@@ -1219,6 +1220,40 @@ fn signed_release_binds_publisher_metadata_and_payload_before_install() {
     ));
     let module = catalog.approved_module(&record).unwrap();
     assert_eq!(module.identity.type_id, record.type_id);
+    // A second signed release can be selected and rolled back without
+    // substituting a generation or executing anything during inspection.
+    let signature = signer.sign(&archive::signing_message(&manifest).unwrap());
+    let PackageProvenance::SignedDistribution { signature_hex, .. } = &mut manifest.provenance
+    else {
+        unreachable!()
+    };
+    *signature_hex = archive::sha256_bytes_to_hex(signature.as_ref());
+    fs::write(
+        &source,
+        encode_hexdevice_archive(&manifest, &files).unwrap(),
+    )
+    .unwrap();
+    catalog.select_verified_generation(&record).unwrap();
+    let InstallOutcome::Installed(newer) = PendingDeviceInstall::inspect(&source)
+        .unwrap()
+        .install_approved(&tmp.0)
+        .unwrap()
+    else {
+        panic!("expected a new generation")
+    };
+    assert!(catalog.approved_module(&newer).is_err());
+    catalog.approved_candidate(&newer).unwrap();
+    catalog.select_verified_generation(&newer).unwrap();
+    assert!(catalog.approved_module(&record).is_err());
+    let mut stale = record.clone();
+    stale.package_sha256 = newer.package_sha256.clone();
+    assert!(catalog.select_verified_generation(&stale).is_err());
+    catalog.approved_module(&newer).unwrap();
+    catalog.approved_candidate(&record).unwrap();
+    catalog.select_verified_generation(&record).unwrap();
+    let catalog = DevicePackageCatalog::open_and_recover(&tmp.0).unwrap();
+    catalog.approved_module(&record).unwrap();
+    assert!(catalog.approved_module(&newer).is_err());
     let path = tmp
         .0
         .join(&record.generation_rel_dir)
@@ -1226,6 +1261,6 @@ fn signed_release_binds_publisher_metadata_and_payload_before_install() {
     fs::write(path, b"tampered").unwrap();
     assert_eq!(fs::read(module.path).unwrap(), dummy_native_slice(4));
     assert!(catalog.approved_module(&record).is_err());
-    assert!(catalog.list_discoverable().unwrap().is_empty());
-    assert_eq!(catalog.list().unwrap().len(), 1);
+    assert_eq!(catalog.list_discoverable().unwrap(), vec![newer]);
+    assert_eq!(catalog.list().unwrap().len(), 2);
 }

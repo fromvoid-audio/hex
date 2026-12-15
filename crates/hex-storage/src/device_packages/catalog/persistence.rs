@@ -128,6 +128,7 @@ pub struct PendingDeviceInstall {
     publisher: String,
     key: String,
     type_id: String,
+    version: (u16, u16, u16),
 }
 
 impl PendingDeviceInstall {
@@ -136,6 +137,7 @@ impl PendingDeviceInstall {
         let quarantine = read_quarantine_xattr_fd(&file);
         let bytes = read_open_file_bounded(&file, MAX_ARCHIVE_BYTES, "package too large")?;
         let header = super::super::archive::host_header(&bytes)?;
+        let version = header.manifest.version_tuple();
         let super::super::PackageProvenance::SignedDistribution {
             publisher_key_id, ..
         } = header.manifest.provenance
@@ -146,6 +148,7 @@ impl PendingDeviceInstall {
         };
         let pending = Self {
             bytes,
+            version,
             quarantine,
             publisher: header.manifest.publisher_id,
             key: publisher_key_id,
@@ -159,6 +162,10 @@ impl PendingDeviceInstall {
         let mut policy = AdmissionPolicy::host_default();
         policy.allow_distribution_key(&self.publisher, &self.key);
         policy
+    }
+
+    pub fn version(&self) -> (u16, u16, u16) {
+        self.version
     }
 
     pub fn publisher(&self) -> &str {

@@ -14,7 +14,8 @@
 //!   hybrid `TrackId`, and existing effect/instrument slot rules.
 
 mod activation;
-pub use activation::{activate_installed, restore_installed_devices};
+pub(crate) use activation::missing_release;
+pub use activation::{Activation, activate_installed, restore_installed_devices, select_installed};
 use hex_lattice_contract::NativeDeviceState;
 use hex_lattice_contract::package_abi::{DEVICE_KIND_AUDIO_EFFECT, DEVICE_KIND_INSTRUMENT};
 use hex_project::{Command, Created, DeviceId, Editor, TrackId};
@@ -645,6 +646,23 @@ mod tests {
         };
         let payload = env.encode_with_raw_state(&[1, 2, 3]).unwrap();
         NativeDeviceState::new(DeviceTypeId::new(type_id).unwrap(), 1, payload).unwrap()
+    }
+
+    #[test]
+    fn missing_release_identifies_the_exact_archive() {
+        let state = dummy_package_state("example.echo");
+        let message = missing_release(&state).unwrap();
+        for part in [
+            "example.echo",
+            "1.0.0",
+            "hex.factory",
+            "restart hex",
+            &"55".repeat(32),
+        ] {
+            assert!(message.contains(part), "{message}");
+        }
+        let plain = NativeDeviceState::new(state.type_id(), 1, vec![0; 64]).unwrap();
+        assert_eq!(missing_release(&plain), None);
     }
 
     #[test]
