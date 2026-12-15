@@ -25,6 +25,9 @@ pub fn select_installed(
 }
 
 fn active_identity(id: DeviceTypeId) -> Option<PackageIdentityEnvelope> {
+    if let Some(template) = hex_devices::installed_template(id) {
+        return Some(template.identity.clone());
+    }
     hex_devices::installed_presentation(id)?;
     let state = hex_devices::native_registry()
         .and_then(|r| r.default_state(id))
@@ -38,10 +41,18 @@ fn active_identity(id: DeviceTypeId) -> Option<PackageIdentityEnvelope> {
         .map(|(identity, _)| identity)
 }
 
+pub(super) fn release_digest(release: &PackageIdentityEnvelope) -> Option<String> {
+    use std::fmt::Write;
+    let mut digest = String::with_capacity(64);
+    for byte in release.package_sha256 {
+        write!(digest, "{byte:02x}").ok()?;
+    }
+    Some(digest)
+}
+
 /// Explain the first missing pinned release on a failed open. Never resolve a
 /// library path or activate code from project state.
 pub(crate) fn missing_release(state: &NativeDeviceState) -> Option<String> {
-    use std::fmt::Write;
     let (release, _) = PackageIdentityEnvelope::decode_with_raw_state(state.payload()).ok()?;
     if state.type_id().as_str().ok()? != release.type_id
         || release.state_version != state.state_version()
@@ -49,10 +60,7 @@ pub(crate) fn missing_release(state: &NativeDeviceState) -> Option<String> {
     {
         return None;
     }
-    let mut digest = String::with_capacity(64);
-    for byte in release.package_sha256 {
-        write!(digest, "{byte:02x}").ok()?;
-    }
+    let digest = release_digest(&release)?;
     Some(format!(
         "missing device {} {}.{}.{} from {} · drop the matching .hexdevice, verify the publisher key, install and restart hex · sha256 {digest}",
         hex_storage::text::verbatim(release.type_id),
@@ -101,6 +109,22 @@ fn activate(
     }
     if active.is_some() && !select {
         return Err("another device generation is active · restart to change versions".into());
+    }
+    if let Some(profile) = module.hardware_profile {
+        let (class, state) = hardware_state(profile).map_err(|_| "invalid hardware settings")?;
+        select_release()?;
+        if active.is_some() {
+            return Ok(Activation::RestartRequired);
+        }
+        hex_devices::publish_template_on_control(hex_devices::InstalledTemplate {
+            id,
+            identity: expected,
+            name: record.manifest.display_name.to_lowercase(),
+            class,
+            state,
+        })
+        .map_err(|e| format!("hardware registration failed · {e:?}"))?;
+        return Ok(Activation::Active);
     }
     let presentation = |device: &dyn NativeDeviceMetadata,
                         identity: &PackageIdentityEnvelope,
@@ -232,5 +256,71 @@ pub fn restore_installed_devices() -> Result<(), String> {
         Ok(())
     } else {
         Err(failures.join(" · "))
+    }
+}
+
+fn hardware_state(
+    profile: hex_storage::device_packages::HardwareProfile,
+) -> Result<
+    (hex_engine::NativeDeviceClass, NativeDeviceState),
+    hex_lattice_contract::DeviceContractError,
+> {
+    use hex_devices::{
+        external_audio_effect::ExternalAudioEffectState,
+        external_instrument::ExternalInstrumentState,
+    };
+    use hex_engine::NativeDeviceClass;
+    use hex_lattice_contract::{HardwareAudioPortRef, HardwareMidiPortRef};
+    use hex_storage::device_packages::HardwareProfile;
+    match profile {
+        HardwareProfile::ExternalAudio {
+            send_port,
+            send_pair,
+            return_port,
+            return_pair,
+            send_gain_db,
+            return_gain_db,
+            dry_wet,
+            hardware_latency_ms,
+            latency_compensation_enabled,
+        } => Ok((
+            NativeDeviceClass::Effect,
+            ExternalAudioEffectState {
+                send: HardwareAudioPortRef::new(send_port, send_pair)?,
+                return_port: HardwareAudioPortRef::new(return_port, return_pair)?,
+                send_gain_db,
+                return_gain_db,
+                dry_wet,
+                hardware_latency_ms,
+                latency_compensation_enabled,
+                feedback_guard_enabled: true,
+            }
+            .encode_state()?,
+        )),
+        HardwareProfile::ExternalInstrument {
+            midi_port,
+            midi_channel,
+            program_change,
+            bank_msb,
+            bank_lsb,
+            return_port,
+            return_pair,
+            gain_db,
+            hardware_latency_ms,
+            latency_compensation_enabled,
+        } => Ok((
+            NativeDeviceClass::Instrument,
+            ExternalInstrumentState {
+                midi_out: HardwareMidiPortRef::new(midi_port, midi_channel)?,
+                audio_return: HardwareAudioPortRef::new(return_port, return_pair)?,
+                program_change,
+                bank_msb,
+                bank_lsb,
+                gain_db,
+                hardware_latency_ms,
+                latency_compensation_enabled,
+            }
+            .encode_state()?,
+        )),
     }
 }

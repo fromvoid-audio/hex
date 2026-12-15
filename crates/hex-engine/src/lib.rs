@@ -472,11 +472,14 @@ pub fn default_native_device_state(
     default_native_device_state_for_class(NativeDeviceClass::Effect, type_id)
 }
 
-/// Construct a metadata-only default from exactly one native class registry.
+/// Resolve an approved template or construct a default from its native class registry.
 pub fn default_native_device_state_for_class(
     class: NativeDeviceClass,
     type_id: hex_lattice_contract::DeviceTypeId,
 ) -> Result<hex_lattice_contract::NativeDeviceState, Invalid> {
+    if let Some(template) = hex_devices::installed_template(type_id).filter(|t| t.class == class) {
+        return Ok(template.state.clone());
+    }
     match class {
         NativeDeviceClass::MidiProcessor => hex_devices::native_midi_processor_registry()
             .map_err(|_| Invalid("invalid built-in native midi processor registry"))?

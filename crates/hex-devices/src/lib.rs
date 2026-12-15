@@ -98,8 +98,9 @@ use hex_lattice_contract::{
 use std::sync::OnceLock;
 mod installed;
 pub use installed::{
-    InstalledPresentation, installed_presentation, publish_effect_on_control,
-    publish_instrument_on_control, publish_midi_processor_on_control,
+    InstalledPresentation, InstalledTemplate, installed_presentation, installed_template,
+    publish_effect_on_control, publish_instrument_on_control, publish_midi_processor_on_control,
+    publish_template_on_control,
 };
 
 static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 27] = [

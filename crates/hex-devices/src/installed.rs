@@ -1,6 +1,7 @@
 //! Append-only process registry. The engine borrows definitions and snapshots
 //! for 'static. Retain one generation per type until exit, bounded by the same
 //! limit as Lattice. Readers never take the control-side writer lock.
+use crate::device_view::NativeDeviceClass;
 use crate::{native_instrument_registry, native_registry};
 use hex_lattice::drum_rack::{DRUM_RACK_TYPE_ID, DrumRackDefinition};
 use hex_lattice::midi_processor::{NativeMidiProcessorDefinition, NativeMidiProcessorRegistry};
@@ -9,7 +10,7 @@ use hex_lattice::{
     NativeDeviceDefinition, NativeDeviceRegistry, NativeInstrumentDefinition,
     NativeInstrumentRegistry,
 };
-use hex_lattice_contract::{DeviceContractError, MAX_NATIVE_DEVICE_TYPES, NativeDeviceMetadata};
+use hex_lattice_contract::{DeviceContractError, MAX_NATIVE_DEVICE_TYPES};
 use std::sync::{
     Mutex, OnceLock,
     atomic::{AtomicUsize, Ordering},
@@ -125,9 +126,9 @@ pub(super) fn instruments() -> Option<NativeInstrumentRegistry<'static>> {
     AUDIO.current()
 }
 
-fn check_type(definition: &dyn NativeDeviceMetadata) -> Result<(), DeviceContractError> {
-    let id = definition.type_id();
-    if native_registry()?.definition(id).is_some()
+fn check_type(id: DeviceTypeId) -> Result<(), DeviceContractError> {
+    if installed_template(id).is_some()
+        || native_registry()?.definition(id).is_some()
         || native_instrument_registry()?.definition(id).is_some()
         || crate::native_midi_processor_registry()?
             .definition(id)
@@ -145,8 +146,8 @@ pub fn publish_effect_on_control(
     let _guard = WRITER
         .lock()
         .map_err(|_| DeviceContractError::InvalidDescriptor)?;
-    check_type(&definition)?;
     let id = definition.type_id();
+    check_type(id)?;
     NativeDeviceRegistry::new(&[&definition])?;
     publish_audio(AudioChild::Effect(Box::new(definition)), (id, presentation))
 }
@@ -236,8 +237,8 @@ pub fn publish_instrument_on_control(
     let _guard = WRITER
         .lock()
         .map_err(|_| DeviceContractError::InvalidDescriptor)?;
-    check_type(&definition)?;
     let id = definition.type_id();
+    check_type(id)?;
     NativeInstrumentRegistry::new(&[&definition])?;
     publish_audio(
         AudioChild::Instrument(Box::new(definition)),
@@ -297,8 +298,8 @@ pub fn publish_midi_processor_on_control(
     let _guard = WRITER
         .lock()
         .map_err(|_| DeviceContractError::InvalidDescriptor)?;
-    check_type(&definition)?;
     let id = definition.type_id();
+    check_type(id)?;
     NativeMidiProcessorRegistry::new(&[&definition])?;
     let previous = crate::native_midi_processor_registry()?.definitions();
     if previous.len() >= MAX_NATIVE_DEVICE_TYPES {
@@ -315,4 +316,56 @@ pub fn publish_midi_processor_on_control(
         MidiGeneration::extend,
         NativeMidiProcessorRegistry::new,
     )
+}
+
+/// A browser entry with its own signed identity. Inserting a template copies
+/// canonical state, so projects retain host routing and need no template on reopen.
+pub struct InstalledTemplate {
+    pub id: DeviceTypeId,
+    pub identity: hex_lattice_contract::package_abi::PackageIdentityEnvelope,
+    pub name: String,
+    pub class: NativeDeviceClass,
+    pub state: hex_lattice_contract::NativeDeviceState,
+}
+
+static TEMPLATE_COUNT: AtomicUsize = AtomicUsize::new(0);
+static TEMPLATES: [OnceLock<InstalledTemplate>; MAX_NATIVE_DEVICE_TYPES] =
+    [const { OnceLock::new() }; MAX_NATIVE_DEVICE_TYPES];
+
+pub(crate) fn templates() -> impl Iterator<Item = &'static InstalledTemplate> {
+    TEMPLATES[..TEMPLATE_COUNT.load(Ordering::Acquire)]
+        .iter()
+        .filter_map(OnceLock::get)
+}
+
+pub fn installed_template(id: DeviceTypeId) -> Option<&'static InstalledTemplate> {
+    templates().find(|template| template.id == id)
+}
+
+pub fn publish_template_on_control(template: InstalledTemplate) -> Result<(), DeviceContractError> {
+    use hex_lattice_contract::{EXTERNAL_AUDIO_EFFECT_TYPE_ID, EXTERNAL_INSTRUMENT_TYPE_ID};
+    let _guard = WRITER
+        .lock()
+        .map_err(|_| DeviceContractError::InvalidDescriptor)?;
+    check_type(template.id)?;
+    if template.id.as_str()? != template.identity.type_id
+        || template.name.trim().is_empty()
+        || !matches!(
+            (template.class, template.state.type_id()),
+            (NativeDeviceClass::Effect, EXTERNAL_AUDIO_EFFECT_TYPE_ID)
+                | (NativeDeviceClass::Instrument, EXTERNAL_INSTRUMENT_TYPE_ID)
+        )
+    {
+        return Err(DeviceContractError::InvalidDescriptor);
+    }
+    crate::device_view::validate_native_device_state_for_class(template.class, &template.state)
+        .map_err(|_| DeviceContractError::InvalidDescriptor)?;
+    let index = TEMPLATE_COUNT.load(Ordering::Relaxed);
+    TEMPLATES
+        .get(index)
+        .ok_or(DeviceContractError::InvalidDescriptor)?
+        .set(template)
+        .map_err(|_| DeviceContractError::InvalidDescriptor)?;
+    TEMPLATE_COUNT.store(index + 1, Ordering::Release);
+    Ok(())
 }
