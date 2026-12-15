@@ -122,6 +122,10 @@ impl NativeDeviceMetadata for SubtractiveDefinition {
 }
 
 impl NativeInstrumentDefinition for SubtractiveDefinition {
+    fn supports_modulation_bank(&self, state: &NativeDeviceState) -> bool {
+        state.type_id() == NativeDeviceMetadata::type_id(self)
+    }
+
     fn supports_per_note_pitch(&self) -> bool {
         true
     }

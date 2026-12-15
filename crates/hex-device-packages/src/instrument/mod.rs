@@ -156,7 +156,7 @@ impl NativeDeviceMetadata for InstalledPackageInstrument {
         state: &NativeDeviceState,
         parameter: ParameterId,
     ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
-        if let Some(model) = self.controls.filter(|_| self.prepared_editor) {
+        if let Some(model) = self.controls {
             return model.parameter_semantics_for_state(&self.editor_state(state)?, parameter);
         }
         Ok(None)
@@ -167,7 +167,7 @@ impl NativeDeviceMetadata for InstalledPackageInstrument {
         state: &NativeDeviceState,
         parameter: ParameterId,
     ) -> Result<bool, DeviceContractError> {
-        if let Some(model) = self.controls.filter(|_| self.prepared_editor) {
+        if let Some(model) = self.controls {
             return model.parameter_enabled(&self.editor_state(state)?, parameter);
         }
         self.shared.parameter_enabled(state, parameter)
@@ -279,6 +279,16 @@ impl InitialState {
 }
 
 impl NativeInstrumentDefinition for InstalledPackageInstrument {
+    fn supports_modulation_bank(&self, state: &NativeDeviceState) -> bool {
+        let required =
+            CAP_PARAMETER_EVENTS | hex_lattice_contract::package_abi::CAP_INSTRUMENT_HISTORY;
+        self.capabilities() & required == required
+            && self.controls.is_some_and(|model| {
+                self.editor_state(state)
+                    .is_ok_and(|view| model.supports_modulation_bank(&view))
+            })
+    }
+
     fn supports_per_note_pitch(&self) -> bool {
         self.capabilities()
             & (CAP_NOTE_EXPRESSION | hex_lattice_contract::package_abi::CAP_NOTE_PITCH_TIMBRE)
@@ -499,8 +509,23 @@ impl InstalledPackageInstrument {
             default: ParameterValue::Float(0.0),
             presentation: ParameterPresentation::Linear,
         }; N];
+        // Resolve grants once on control. Both twins use the same live slots,
+        // without decoding package state or consulting a registry on render.
+        let controls = self
+            .controls
+            .filter(|_| descriptor.capabilities & CAP_PARAMETER_EVENTS != 0)
+            .map(|model| self.editor_state(state).map(|view| (model, view)))
+            .transpose()?;
+        let mut modulation = [None; N];
         let param_count = live.len();
         for (i, (desc, (_, value))) in live.into_iter().enumerate() {
+            if let Some((model, view)) = &controls {
+                modulation[i] = model
+                    .parameter_semantics_for_state(view, desc.id)?
+                    .filter(|s| {
+                        s.modulation == hex_lattice_contract::ParameterModulation::SampleRate
+                    });
+            }
             param_descriptors[i] = desc;
             base_values[i] = value;
         }
@@ -510,6 +535,7 @@ impl InstalledPackageInstrument {
             sample_rate: context.sample_rate,
             initial,
             parameters: param_descriptors,
+            modulation,
             param_count,
             base_values,
             tuning: *context.tuning,
@@ -524,6 +550,7 @@ struct PreparedInstalledInstrument<const N: usize, const R: usize> {
     sample_rate: u32,
     initial: InitialState,
     parameters: [ParameterDescriptor; N],
+    modulation: [Option<hex_lattice_contract::ParameterSemantics>; N],
     param_count: usize,
     base_values: [f32; N],
     tuning: hex_lattice::TuningTable,
@@ -554,6 +581,7 @@ impl<const N: usize, const R: usize> PreparedNativeInstrument
             sample_rate: self.sample_rate,
             initial: self.initial,
             parameters: self.parameters,
+            modulation: self.modulation,
             param_count: self.param_count,
             base_values: self.base_values,
             tuning: self.tuning,
@@ -571,6 +599,7 @@ struct PreparedInstalledInstrumentFactory<const N: usize, const R: usize> {
     sample_rate: u32,
     initial: InitialState,
     parameters: [ParameterDescriptor; N],
+    modulation: [Option<hex_lattice_contract::ParameterSemantics>; N],
     param_count: usize,
     base_values: [f32; N],
     tuning: hex_lattice::TuningTable,
@@ -591,6 +620,17 @@ impl<const N: usize, const R: usize> PreparedMutableInstrumentRuntime
         } else {
             &[]
         }
+    }
+
+    fn parameter_modulation_semantics(
+        &self,
+        parameter: ParameterId,
+    ) -> Option<hex_lattice_contract::ParameterSemantics> {
+        let index = self
+            .parameter_automation_descriptors()
+            .binary_search_by_key(&parameter, |desc| desc.id)
+            .ok()?;
+        self.modulation[index]
     }
 
     fn supports_note_pressure(&self) -> bool {
@@ -695,6 +735,7 @@ impl<const N: usize, const R: usize> PreparedInstalledInstrumentFactory<N, R> {
                 bindings: self.bindings,
                 param_count: self.param_count,
                 param_descriptors: self.parameters,
+                modulation: self.modulation,
                 base_values: self.base_values,
                 note_detune_cents: self.note_detune_cents(),
             },

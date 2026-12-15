@@ -459,6 +459,10 @@ impl NativeDeviceMetadata for Fm4Definition {
 }
 
 impl NativeInstrumentDefinition for Fm4Definition {
+    fn supports_modulation_bank(&self, state: &NativeDeviceState) -> bool {
+        state.type_id() == NativeDeviceMetadata::type_id(self)
+    }
+
     fn supports_per_note_pitch(&self) -> bool {
         true
     }

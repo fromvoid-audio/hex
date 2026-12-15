@@ -121,6 +121,9 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
                 assert_eq!(package.read_parameter(&base, d.id).unwrap(), d.default);
             }
             assert_eq!(package.descriptors_for_state(&base).unwrap(), descriptors);
+            let package = package
+                .with_control_model(&hex_devices::operator_state::OPERATOR_METADATA)
+                .unwrap();
             compare_operator(stock, &package, tuning);
             continue;
         }
@@ -662,6 +665,24 @@ fn compare_operator(
         tuning,
         resources: &EMPTY_DEVICE_RESOURCES,
     };
+    use hex_devices::operator_state::parameter::{GLOBAL_MODE, PAN};
+    for mode in [0, 1] {
+        let patch = |d: &dyn NativeInstrumentDefinition| {
+            d.patch_parameter(
+                &d.default_state().unwrap(),
+                GLOBAL_MODE,
+                ParameterValue::Choice(mode),
+            )
+            .unwrap()
+        };
+        let signed = patch(package);
+        let native = patch(stock);
+        assert_eq!(package.supports_modulation_bank(&signed), mode == 1);
+        assert_eq!(
+            package.parameter_enabled(&signed, PAN),
+            stock.parameter_enabled(&native, PAN)
+        );
+    }
     compare_synced_operator(stock, package, &ctx);
     let mut defaults = Vec::new();
     for edit in [false, true] {
@@ -686,8 +707,21 @@ fn compare_operator(
         let live = native.parameter_automation_descriptors();
         assert_eq!(live.len(), 33);
         assert_eq!(installed.parameter_automation_descriptors(), live);
-        let mut reference = native.create_runtime();
         let mut rt = installed.create_runtime();
+        let controls = rt.parameter_automation().unwrap();
+        for d in live {
+            assert_eq!(
+                controls.parameter_modulation_semantics(d.id),
+                installed.parameter_modulation_semantics(d.id)
+            );
+            assert_eq!(
+                installed.parameter_modulation_semantics(d.id),
+                native.parameter_modulation_semantics(d.id),
+                "{:?}",
+                d.id
+            );
+        }
+        let mut reference = native.create_runtime();
         if edit {
             let default = package
                 .prepare_instrument(&package.default_state().unwrap(), &ctx)

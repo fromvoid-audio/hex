@@ -47,6 +47,7 @@ pub(super) struct InstalledInstrumentRuntime<const N: usize, const R: usize> {
     pub(super) tail_frames_remaining: u64,
     pub(super) param_count: usize,
     pub(super) param_descriptors: [ParameterDescriptor; N],
+    pub(super) modulation: [Option<hex_lattice_contract::ParameterSemantics>; N],
     pub(super) base_values: [f32; N],
     pub(super) current_values: [f32; N],
     /// Parameter values last delivered to the live C instance via RT parameter events.
@@ -70,6 +71,7 @@ pub(super) struct InstrumentRuntimeInit<const N: usize, const R: usize> {
     pub(super) bindings: super::Bindings<R>,
     pub(super) param_count: usize,
     pub(super) param_descriptors: [ParameterDescriptor; N],
+    pub(super) modulation: [Option<hex_lattice_contract::ParameterSemantics>; N],
     pub(super) base_values: [f32; N],
     pub(super) note_detune_cents: [f32; 128],
 }
@@ -85,6 +87,7 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
             tail_frames_remaining: 0,
             param_count: init.param_count,
             param_descriptors: init.param_descriptors,
+            modulation: init.modulation,
             base_values: init.base_values,
             current_values: init.base_values,
             // Sentinel NaN forces initial base_values synchronization via AbiParamEvent on the
@@ -400,6 +403,13 @@ impl<const N: usize, const R: usize> InstrumentParameterRuntime
 {
     fn descriptors(&self) -> &[ParameterDescriptor] {
         &self.param_descriptors[..self.param_count]
+    }
+
+    fn parameter_modulation_semantics(
+        &self,
+        parameter: ParameterId,
+    ) -> Option<hex_lattice_contract::ParameterSemantics> {
+        self.modulation[self.param_index(parameter)?]
     }
 
     fn copy_targets(
@@ -774,6 +784,7 @@ mod tests {
             },
             param_count: 3,
             param_descriptors: descriptors,
+            modulation: [None; PACKAGE_ABI_MAX_PARAMS as usize],
             base_values,
             note_detune_cents: [0.0; 128],
         });
