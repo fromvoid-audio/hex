@@ -92,7 +92,19 @@ pub(super) fn render_body(
         .compressor_modes
         .get(&device)
         .copied()
-        .unwrap_or_default();
+        .unwrap_or_else(|| {
+            if view.state.as_ref().is_some_and(|state| {
+                state
+                    .project
+                    .sidechains()
+                    .iter()
+                    .any(|route| route.device == device)
+            }) {
+                display::Mode::Activity
+            } else {
+                display::Mode::Curve
+            }
+        });
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Effect,
         type_id: device_view.type_id,
@@ -279,14 +291,6 @@ pub(super) fn render_body(
         .child(field("thresh", threshold))
         .child(field("out", output));
     let footer = crate::device_composition::rail_column()
-        .child(
-            div()
-                .h(px(14.0))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .child(field("detector", detector)),
-        )
         .when(mode == display::Mode::Curve, |footer| {
             footer.child(
                 div()
@@ -315,7 +319,6 @@ pub(super) fn render_body(
                 .child(field("knee", knee))
                 .child(field("mix", mix)),
         )
-        .children(sidechain)
         .child(tabs);
     let main = crate::device_composition::plot_column(active_theme, toolbar, graph, footer)
         .text_size(px(8.0));
@@ -334,6 +337,7 @@ pub(super) fn render_body(
         .w(px(88.0))
         .flex_shrink_0()
         .text_size(px(8.0))
+        .child(row("detect", detector))
         .child(row("mode", mode_ctrl))
         .child(row("env", env_ctrl))
         .child(row("auto", auto_rel))
@@ -343,19 +347,24 @@ pub(super) fn render_body(
         .w(px(90.0))
         .flex_shrink_0()
         .text_size(px(8.0))
-        .child(row("sc db", sc_gain))
-        .child(row("sc %", sc_mix))
+        .child(row("gain", sc_gain))
+        .child(row("blend", sc_mix))
         .child(row("eq", sc_eq_mode))
         .child(row("freq", sc_eq_freq))
         .child(row("q", sc_eq_q));
     let extras = crate::device_composition::dense_rail(
         active_theme,
-        div()
-            .flex()
-            .flex_row()
-            .gap(px(6.0))
-            .child(mode_col)
-            .child(sc_col),
+        crate::device_composition::rail_column()
+            .text_size(px(8.0))
+            .children(sidechain)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(6.0))
+                    .child(mode_col)
+                    .child(sc_col),
+            ),
     )
     .w(px(192.0))
     .flex_shrink_0();

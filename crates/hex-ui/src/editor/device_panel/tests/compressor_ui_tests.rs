@@ -776,6 +776,14 @@ fn compressor_sidechain_dropdown_and_track_drop_share_one_undoable_route(cx: &mu
     pump_until(&editor, cx, |view| source(view) == Some(first));
     visual.run_until_parked();
 
+    let named = |name: &str| -> &'static str {
+        Box::leak(format!("compressor-{name}-{}", device.value()).into_boxed_str())
+    };
+    assert!(visual.debug_bounds(named("activity")).is_some());
+    let curve_tab = visual.debug_bounds(named("view-curve")).unwrap().center();
+    visual.simulate_click(curve_tab, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(named("transfer")).is_some());
     let drag = |visual: &mut VisualTestContext, track: TrackId| {
         let header = Box::leak(format!("session-track-{}", track.value()).into_boxed_str());
         let from = visual
@@ -794,6 +802,7 @@ fn compressor_sidechain_dropdown_and_track_drop_share_one_undoable_route(cx: &mu
     drag(&mut visual, second);
     pump_until(&editor, cx, |view| source(view) == Some(second));
     visual.run_until_parked();
+    assert!(visual.debug_bounds(named("transfer")).is_some());
     drag(&mut visual, blocked);
     assert_eq!(editor.read_with(cx, |view, _| source(view)), Some(second));
     editor.read_with(cx, |view, _| {
