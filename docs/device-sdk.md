@@ -65,6 +65,41 @@ host's post-device output. Set `stereo` to false for the louder channel.
 Only meter 1 has a live host binding in this version. Omit the file for generic parameter rows.
 Hex falls back to those rows with a warning for incompatible layouts.
 
+## Share a modulation source
+
+```sh
+./hex-device new motion --publisher example.audio --type-id example.motion --modulator lfo
+./hex-device build motion --key keys/publisher.pem
+./hex-device validate motion/dist/motion.hexdevice
+```
+
+Run `./hex-device new --help` for the 17 supported source names. Edit
+`modulator.json` before building. For example, use the following settings
+for a triangle wave that repeats every two quarter-note beats.
+
+```json
+{
+  "device": "modulator",
+  "source": {
+    "kind": "lfo",
+    "rate": {"beats_per_cycle": 2},
+    "phase": 0.25,
+    "waveform": "triangle"
+  }
+}
+```
+
+Use `{"hertz": 1.5}` for a free-running rate. LFO shapes are `sine`,
+`triangle`, `rising_ramp` and `square`. Phase is a fraction of a cycle
+from zero up to, but excluding, one. Keep the file within 4096 bytes.
+
+Drop the signed file into Hex and verify the publisher key. Choose
+`motion` in the modulation menu on a compatible device. Hex checks available
+outputs, audio inputs and note support. Each insertion copies the settings
+into the project. Routes and source identities belong to the project.
+The package supplies a preset for a host modulation engine. It contains
+no executable code.
+
 ## Share a rack
 
 Start with one of these examples and edit `rack.json` before building.

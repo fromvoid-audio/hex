@@ -18,6 +18,27 @@ CHECK = ROOT / ("hex-device-check.exe" if os.name == "nt" else "hex-device-check
 FIXTURES = ROOT / "third_party/hex-device-abi-qual/fixtures"
 
 
+MODULATORS = {
+    "adsr": dict(durations_micros=[5000, 100000, 200000], sustain=0.5, single_trigger=False),
+    "ahd_release": dict(durations_micros=[5000, 20000, 200000], curves=["linear", "linear"], single_trigger=False),
+    "audio_rate": {},
+    "button": dict(on=False),
+    "buttons": dict(on=[False, False]),
+    "envelope_follower": dict(attack_seconds=0.01, release_seconds=0.1),
+    "lfo": dict(rate=dict(hertz=1.0), phase=0.0, waveform="sine"),
+    "macro_four": dict(values=[0.0, 0.0, 0.0, 0.0]),
+    "macro": dict(value=0.0),
+    "math": dict(operation="multiply", inputs=[0.0, 1.0]),
+    "mix": dict(inputs=[0.0, 1.0], blend=0.5),
+    "note_counter": dict(steps=8, increment=1, bipolar=False),
+    "note_pressure": {},
+    "note_snapshots": dict(glide_micros=0, snapshots=[]),
+    "ramp": dict(duration_micros=500000, curve="linear", falling=False, looping=False),
+    "random_hold": dict(seed=1, rate_hz=1.0),
+    "steps": dict(timing=dict(free_micros=125000), direction="forward", pattern=[-32767, 0, 32767, 0]),
+}
+
+
 def write_config(args, device_kind, capabilities):
     config = dict(type_id=args.type_id, publisher_id=args.publisher, display_name=args.directory.name,
                   version="1.0.0", device_kind=device_kind,
@@ -44,6 +65,9 @@ def create(args):
         raise ValueError("sidechain requires an effect")
     if args.sample_player and not args.instrument:
         raise ValueError("sample player requires an instrument")
+    if args.modulator:
+        source = dict(kind=args.modulator, **MODULATORS[args.modulator])
+        return write_profile(args, 8, dict(device="modulator", source=source))
     if args.drum_rack or args.midi_rack:
         if args.drum_rack:
             settings = dict(device="drum_rack", base_note=36, pads=[
@@ -202,6 +226,7 @@ def main():
     new.add_argument("--type-id", required=True)
     new.add_argument("--publisher", required=True)
     kind = new.add_mutually_exclusive_group(required=True)
+    kind.add_argument("--modulator", choices=sorted(MODULATORS), help="start from a modulation source")
     kind.add_argument("--drum-rack", action="store_true", help="configure a drum pad grid and effects")
     kind.add_argument("--midi-rack", action="store_true", help="configure two MIDI branches")
     kind.add_argument("--external-audio", action="store_true", help="configure a hardware send and return")
