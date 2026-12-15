@@ -29,8 +29,11 @@
 
 mod archive;
 mod catalog;
-mod hardware;
-pub use hardware::{DEVICE_KIND_EXTERNAL_AUDIO, DEVICE_KIND_EXTERNAL_INSTRUMENT, HardwareProfile};
+mod profile;
+pub use profile::{
+    DEVICE_KIND_DRUM_RACK, DEVICE_KIND_EXTERNAL_AUDIO, DEVICE_KIND_EXTERNAL_INSTRUMENT,
+    DEVICE_KIND_MIDI_RACK, DrumPadProfile, HostProfile, MidiBranchProfile,
+};
 mod panel;
 pub use panel::parse_package_ui_json;
 #[cfg(test)]

@@ -22,8 +22,9 @@ use hex_lattice_contract::package_abi::{
 };
 use hex_project::{Command, Created, DeviceId, Editor, TrackId};
 use hex_storage::device_packages::{
-    AdmissionPolicy, DEVICE_KIND_EXTERNAL_AUDIO, DEVICE_KIND_EXTERNAL_INSTRUMENT,
-    DevicePackageCatalog, InstalledPackageRecord, PackageInstallError, PackageOrigin,
+    AdmissionPolicy, DEVICE_KIND_DRUM_RACK, DEVICE_KIND_EXTERNAL_AUDIO,
+    DEVICE_KIND_EXTERNAL_INSTRUMENT, DEVICE_KIND_MIDI_RACK, DevicePackageCatalog,
+    InstalledPackageRecord, PackageInstallError, PackageOrigin,
 };
 pub use hex_storage::device_packages::{
     InstallOutcome, PendingDeviceInstall, parse_package_ui_json,
@@ -146,8 +147,10 @@ pub struct PackageBrowserEntry {
 impl PackageBrowserEntry {
     pub fn from_record(record: &InstalledPackageRecord) -> Self {
         let category = match record.manifest.device_kind {
-            DEVICE_KIND_MIDI_PROCESSOR => PackageCategory::MidiProcessor,
-            DEVICE_KIND_INSTRUMENT | DEVICE_KIND_EXTERNAL_INSTRUMENT => PackageCategory::Instrument,
+            DEVICE_KIND_MIDI_PROCESSOR | DEVICE_KIND_MIDI_RACK => PackageCategory::MidiProcessor,
+            DEVICE_KIND_INSTRUMENT | DEVICE_KIND_EXTERNAL_INSTRUMENT | DEVICE_KIND_DRUM_RACK => {
+                PackageCategory::Instrument
+            }
             DEVICE_KIND_AUDIO_EFFECT | DEVICE_KIND_EXTERNAL_AUDIO => PackageCategory::Effect,
             _ => PackageCategory::Effect,
         };

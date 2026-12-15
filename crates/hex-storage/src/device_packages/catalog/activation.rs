@@ -1,7 +1,7 @@
 //! Desktop consent is separate from the catalog. A catalog entry alone never
 //! authorizes loading code. Bind approval to both the archive and signed manifest.
 use super::*;
-use crate::device_packages::{PackageProvenance, archive, hardware};
+use crate::device_packages::{PackageProvenance, archive, profile};
 use std::io::Write;
 
 /// Keep the verified copy alive through eager native loading. The original
@@ -10,7 +10,7 @@ pub struct ApprovedModule {
     _snapshot: tempfile::TempDir,
     /// Only executable packages have a file at this path.
     pub path: PathBuf,
-    pub hardware_profile: Option<hardware::HardwareProfile>,
+    pub host_profile: Option<profile::HostProfile>,
     pub identity: PackageIdentityEnvelope,
     pub presets: Vec<PackagePreset>,
     pub panel: Option<Result<hex_lattice_contract::package_ui::PackageUiSchema, String>>,
@@ -173,7 +173,7 @@ impl DevicePackageCatalog {
         let source = self.root.join(expected_dir);
         let snapshot = tempfile::tempdir()?;
         // Never resolve an unlisted sibling library from the writable installation.
-        let mut hardware_profile = None;
+        let mut host_profile = None;
         for relative in std::iter::once(&manifest.native_module_path).chain(
             manifest
                 .native_dependencies
@@ -192,8 +192,8 @@ impl DevicePackageCatalog {
             if sha256_hex(&bytes) != *expected {
                 return Err(PackageInstallError::DigestMismatch(relative.clone()));
             }
-            if hardware::is_profile(manifest.device_kind) {
-                hardware_profile = Some(hardware::parse(manifest, &bytes)?);
+            if profile::is_profile(manifest.device_kind) {
+                host_profile = Some(profile::parse(manifest, &bytes)?);
                 continue;
             }
             let path = snapshot.path().join(relative);
@@ -230,7 +230,7 @@ impl DevicePackageCatalog {
             package_sha256: hash,
         };
         Ok(ApprovedModule {
-            hardware_profile,
+            host_profile,
             presets: read_presets(&source, record)?,
             path: snapshot.path().join(&manifest.native_module_path),
             _snapshot: snapshot,

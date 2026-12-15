@@ -1,4 +1,4 @@
-//! Exercise signed local hardware fixtures in a dedicated registry process.
+//! Exercise signed local host profile fixtures in a dedicated registry process.
 use hex_devices::SineTable;
 use hex_devices::device_view::{
     NativeDeviceClass, native_device_catalog_for_class, native_device_ports_for_class,
@@ -13,10 +13,10 @@ use hex_session::package_ingress::{
 use std::{path::PathBuf, sync::Arc};
 
 #[test]
-#[ignore = "requires signed external_audio and external_instrument SDK fixtures"]
-fn installed_hardware_keeps_canonical_routing_after_reopen() {
-    let dir = PathBuf::from(std::env::var_os("HEX_HARDWARE_FIXTURES").unwrap());
-    let root = std::env::temp_dir().join(format!("hex-hardware-{}", std::process::id()));
+#[ignore = "requires signed hardware and rack fixtures"]
+fn installed_profile_keeps_canonical_routing_after_reopen() {
+    let dir = PathBuf::from(std::env::var_os("HEX_PROFILE_FIXTURES").unwrap());
+    let root = std::env::temp_dir().join(format!("hex-profiles-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
     for (file, class, category) in [
         (
@@ -28,6 +28,16 @@ fn installed_hardware_keeps_canonical_routing_after_reopen() {
             "external_instrument",
             NativeDeviceClass::Instrument,
             PackageCategory::Instrument,
+        ),
+        (
+            "drum_rack",
+            NativeDeviceClass::Instrument,
+            PackageCategory::Instrument,
+        ),
+        (
+            "midi_rack",
+            NativeDeviceClass::MidiProcessor,
+            PackageCategory::MidiProcessor,
         ),
     ] {
         let pending =
@@ -54,9 +64,12 @@ fn installed_hardware_keeps_canonical_routing_after_reopen() {
         );
         let state = default_native_device_state_for_class(class, id).unwrap();
         assert_ne!(state.type_id(), id);
-        assert!(
-            default_native_device_state_for_class(NativeDeviceClass::MidiProcessor, id).is_err()
-        );
+        let wrong_class = if class == NativeDeviceClass::MidiProcessor {
+            NativeDeviceClass::Instrument
+        } else {
+            NativeDeviceClass::MidiProcessor
+        };
+        assert!(default_native_device_state_for_class(wrong_class, id).is_err());
         assert_eq!(
             native_device_ports_for_class(class, id).unwrap(),
             native_device_ports_for_class(class, state.type_id()).unwrap()
@@ -107,7 +120,21 @@ fn installed_hardware_keeps_canonical_routing_after_reopen() {
         let reopened =
             hex_storage::decode(&hex_storage::encode(editor.project()).unwrap()).unwrap();
         let target = reopened.track(track).unwrap();
-        if class == NativeDeviceClass::Effect {
+        if file == "midi_rack" {
+            let saved = target.midi_processor().unwrap().state();
+            assert_eq!(saved, &state);
+            hex_devices::native_midi_processor_registry()
+                .unwrap()
+                .prepare_midi_processor(saved, 48000)
+                .unwrap();
+        } else if file == "drum_rack" {
+            let saved = target.instrument().unwrap().state();
+            assert_eq!(saved, &state);
+            let pads = hex_devices::drum_rack_drop::pad_summaries(saved).unwrap();
+            assert_eq!(pads[1].receive_note, 37);
+            assert_eq!(pads[1].play_note, 48);
+            assert_eq!(pads[1].effect_ids, [1]);
+        } else if class == NativeDeviceClass::Effect {
             let saved = target.devices()[0].state();
             assert_eq!(saved, &state);
             let fx = hex_devices::external_audio_effect::decode_state(saved).unwrap();
@@ -133,7 +160,10 @@ fn installed_hardware_keeps_canonical_routing_after_reopen() {
             None,
         )
         .unwrap();
-        assert!(prepared.has_active_external_hardware_devices());
+        assert_eq!(
+            prepared.has_active_external_hardware_devices(),
+            file.starts_with("external_")
+        );
     }
     std::fs::remove_dir_all(&root).unwrap();
 }
