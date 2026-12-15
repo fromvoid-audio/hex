@@ -60,6 +60,14 @@ impl RawPackageModule {
 }
 
 impl RawPackageInstance {
+    pub(crate) fn can_copy_history(&self, _source: &Self) -> bool {
+        false
+    }
+    pub(crate) fn copy_history(&mut self, _source: &Self) {}
+    pub(crate) fn is_quiet(&self) -> Option<bool> {
+        None
+    }
+    pub(crate) fn queue_history(&mut self, _flag: u32) {}
     pub(crate) fn sample_rate(&self) -> u32 {
         self.sample_rate
     }

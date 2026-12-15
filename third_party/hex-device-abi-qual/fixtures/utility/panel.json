@@ -1,0 +1,28 @@
+{
+  "ui_version": 1,
+  "capabilities": ["scalar", "toggle", "selector", "meter", "sections", "conditional_visibility"],
+  "frame_width": 484,
+  "sections": [
+    {"heading": "input", "columns": 2, "items": [
+      {"kind":"control","parameter_id":4,"widget":"selector_menu","label":"channel"},
+      {"kind":"control","parameter_id":7,"widget":"toggle_button","label":"mono"},
+      {"kind":"control","parameter_id":5,"widget":"toggle_button","label":"invert l"},
+      {"kind":"control","parameter_id":6,"widget":"toggle_button","label":"invert r"},
+      {"kind":"control","parameter_id":9,"widget":"toggle_button","label":"mid-side"},
+      {"kind":"control","parameter_id":3,"widget":"dial","label":"width","format":"percent","show_when":{"parameter_id":9,"equals_bool":false}},
+      {"kind":"control","parameter_id":10,"widget":"dial","label":"m/s","format":"mid_side","show_when":{"parameter_id":9,"equals_bool":true}}
+    ]},
+    {"heading": "filters", "columns": 2, "items": [
+      {"kind":"control","parameter_id":11,"widget":"toggle_button","label":"dc remove"},
+      {"kind":"control","parameter_id":12,"widget":"toggle_button","label":"bass mono"},
+      {"kind":"control","parameter_id":13,"widget":"dial","label":"cutoff"},
+      {"kind":"control","parameter_id":14,"widget":"toggle_button","label":"audition"}
+    ]},
+    {"heading": "output", "columns": 2, "items": [
+      {"kind":"control","parameter_id":1,"widget":"dial","label":"gain","format":"amplitude_db"},
+      {"kind":"control","parameter_id":2,"widget":"dial","label":"balance","format":"balance"},
+      {"kind":"control","parameter_id":8,"widget":"toggle_button","label":"mute"},
+      {"kind":"meter","meter_id":1,"label":"out","stereo":true}
+    ]}
+  ]
+}

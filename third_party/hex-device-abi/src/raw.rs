@@ -71,7 +71,10 @@ struct AbiVtableV1 {
     process: Option<ProcessFn>,
 }
 
+type CopyHistoryFn = unsafe extern "C" fn(*mut c_void, *const c_void);
+type QuietFn = unsafe extern "C" fn(*const c_void) -> u32;
 struct LibraryLease {
+    history: Option<(CopyHistoryFn, QuietFn)>,
     library: Option<Library>,
     vtable: AbiVtableV1,
     resource_vtable: Option<AbiResourceVtableV1>,
@@ -98,6 +101,7 @@ pub(crate) struct RawPackageModule {
 pub(crate) struct RawPackageInstance {
     lease: Arc<LibraryLease>,
     ptr: *mut c_void,
+    pending_flags: u32,
     sample_rate: u32,
 }
 
@@ -289,6 +293,25 @@ impl RawPackageModule {
             return Err(desc_status);
         }
         descriptor.validate()?;
+        let history = if descriptor.capabilities
+            & hex_lattice_contract::package_abi::CAP_PROCESS_HISTORY
+            != 0
+        {
+            // SAFETY: Negotiation requires both exact v1 signatures. The lease
+            // keeps the library loaded until all instances have retired.
+            Some(unsafe {
+                (
+                    *handle
+                        .get::<CopyHistoryFn>(b"hex_device_abi_v1_copy_history\0")
+                        .map_err(|_| AbiStatus::UnsupportedAbi)?,
+                    *handle
+                        .get::<QuietFn>(b"hex_device_abi_v1_is_quiet\0")
+                        .map_err(|_| AbiStatus::UnsupportedAbi)?,
+                )
+            })
+        } else {
+            None
+        };
         let resource_vtable = if (descriptor.capabilities & CAP_BORROWED_RESOURCES) != 0 {
             // SAFETY: The optional symbol has the v1 resource entry signature.
             let res_entry =
@@ -319,6 +342,7 @@ impl RawPackageModule {
         Ok(Self {
             lease: Arc::new(LibraryLease {
                 library: Some(handle),
+                history,
                 vtable,
                 resource_vtable,
                 descriptor,
@@ -389,6 +413,7 @@ impl RawPackageModule {
         Ok(RawPackageInstance {
             lease: Arc::clone(&self.lease),
             ptr,
+            pending_flags: 0,
             sample_rate,
         })
     }
@@ -399,6 +424,40 @@ impl RawPackageModule {
 }
 
 impl RawPackageInstance {
+    pub(crate) fn can_copy_history(&self, source: &Self) -> bool {
+        self.lease.history.is_some()
+            && self.sample_rate == source.sample_rate
+            && Arc::ptr_eq(&self.lease, &source.lease)
+    }
+
+    pub(crate) fn copy_history(&mut self, source: &Self) {
+        if self.can_copy_history(source)
+            && let Some((copy, _)) = self.lease.history
+        {
+            // SAFETY: Same loaded module and rate, exclusive destination and
+            // live, distinct source. No pointers escape the synchronous call.
+            unsafe { copy(self.ptr, source.ptr) };
+            self.pending_flags = source.pending_flags;
+        }
+    }
+
+    pub(crate) fn is_quiet(&self) -> Option<bool> {
+        self.lease.history.map(|(_, quiet)| {
+            // SAFETY: A live instance borrowed for one read-only callback.
+            unsafe { quiet(self.ptr) != 0 }
+        })
+    }
+
+    pub(crate) fn queue_history(&mut self, flag: u32) {
+        use hex_lattice_contract::package_abi::{CAP_PROCESS_HISTORY, PROCESS_RESET};
+        if self.lease.descriptor.capabilities & CAP_PROCESS_HISTORY != 0 {
+            if flag == PROCESS_RESET {
+                self.pending_flags = 0;
+            }
+            self.pending_flags |= flag;
+        }
+    }
+
     pub(crate) fn sample_rate(&self) -> u32 {
         self.sample_rate
     }
@@ -521,6 +580,8 @@ impl RawPackageInstance {
             note_events.as_ptr()
         };
         // SAFETY: Contiguous stereo slices of length `ctx.frames`, borrowed for the call only.
+        let mut ctx = ctx;
+        ctx.flags = std::mem::take(&mut self.pending_flags);
         let ctx = SidechainContext::new(ctx, self.lease.descriptor.capabilities, key)
             .inspect_err(|_| output.fill([0.; 2]))?;
         // SAFETY: ctx has a C-compatible prefix and its borrowed key, if any,
@@ -660,6 +721,8 @@ impl RawPackageInstance {
         };
         // SAFETY: Contiguous stereo audio slices and read-only borrowed resource views
         // are valid strictly for the duration of this call; module cannot retain pointers.
+        let mut ctx = ctx;
+        ctx.flags = std::mem::take(&mut self.pending_flags);
         let ctx = SidechainContext::new(ctx, self.lease.descriptor.capabilities, key)
             .inspect_err(|_| output.fill([0.; 2]))?;
         // SAFETY: ctx has a C-compatible prefix and its borrowed key, if any,
@@ -837,6 +900,7 @@ mod tests {
                 process: None,
             },
             resource_vtable: None,
+            history: None,
             descriptor: AbiDescriptor {
                 struct_size: std::mem::size_of::<AbiDescriptor>() as u32,
                 magic: 0,
@@ -870,6 +934,7 @@ mod tests {
             let rt_instance = RawPackageInstance {
                 lease: Arc::clone(&dummy_lease),
                 ptr: sentinel_ptr,
+                pending_flags: 0,
                 sample_rate: 48_000,
             };
             drop(rt_instance);
@@ -885,6 +950,7 @@ mod tests {
         let control_instance = RawPackageInstance {
             lease: dummy_lease,
             ptr: sentinel_ptr,
+            pending_flags: 0,
             sample_rate: 48_000,
         };
         drop(control_instance);
@@ -921,6 +987,7 @@ mod tests {
                     process: None,
                 },
                 resource_vtable: None,
+                history: None,
                 descriptor: AbiDescriptor {
                     struct_size: std::mem::size_of::<AbiDescriptor>() as u32,
                     magic: 0,
@@ -1015,6 +1082,7 @@ mod tests {
                 process: None,
             },
             resource_vtable: None,
+            history: None,
             descriptor: AbiDescriptor {
                 struct_size: std::mem::size_of::<AbiDescriptor>() as u32,
                 magic: 0,
@@ -1042,6 +1110,7 @@ mod tests {
         let mut instance = RawPackageInstance {
             lease,
             ptr: std::ptr::dangling_mut::<c_void>(),
+            pending_flags: 0,
             sample_rate: 48_000,
         };
 

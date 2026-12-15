@@ -117,6 +117,9 @@ fn activate(
                     Ok(ParameterValue::Bool(_)) if matches!(value, 0.0 | 1.0) => {
                         ParameterValue::Bool(value == 1.0)
                     }
+                    Ok(ParameterValue::Choice(_)) if value >= 0. && value.fract() == 0. => {
+                        ParameterValue::Choice(value as u32)
+                    }
                     Ok(ParameterValue::Float(_)) => ParameterValue::Float(value),
                     _ => {
                         return Err(format!(

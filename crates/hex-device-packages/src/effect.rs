@@ -4,9 +4,10 @@ use super::*;
 use hex_lattice_contract::{
     ParameterAccess, ParameterAutomation, ParameterChangeImpact, ParameterModulation,
     ParameterNormalization, ParameterSemantics, ParameterSmoothing, ParameterStepping,
+    package_abi::CAP_PROCESS_HISTORY,
 };
 
-/// ABI v1 exposes linear floats and optional discrete toggles. The adapter splits dense event streams
+/// ABI v1 exposes linear floats and optional discrete controls. The adapter splits dense event streams
 /// at sample boundaries, so event-capable effects can use the same normalized
 /// lane for arrangement automation and sample-rate modulation.
 const EVENT_SEMANTICS: ParameterSemantics = ParameterSemantics {
@@ -20,10 +21,14 @@ const EVENT_SEMANTICS: ParameterSemantics = ParameterSemantics {
 };
 
 fn event_semantics(value: ParameterValue) -> ParameterSemantics {
-    if matches!(value, ParameterValue::Bool(_)) {
+    if !matches!(value, ParameterValue::Float(_)) {
         ParameterSemantics {
             normalization: ParameterNormalization::Discrete,
-            stepping: ParameterStepping::Boolean,
+            stepping: if matches!(value, ParameterValue::Choice(_)) {
+                ParameterStepping::Choice
+            } else {
+                ParameterStepping::Boolean
+            },
             ..EVENT_SEMANTICS
         }
     } else {
@@ -89,6 +94,14 @@ impl NativeDeviceMetadata for InstalledPackageEffect {
 
     fn descriptors(&self) -> &'static [ParameterDescriptor] {
         &[]
+    }
+
+    fn parameter_enabled(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<bool, DeviceContractError> {
+        self.shared.parameter_enabled(state, parameter)
     }
 
     fn descriptors_for_state(
@@ -232,6 +245,10 @@ struct PreparedInstalledEffect {
 }
 
 impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
+    fn supports_power_off(&self) -> bool {
+        self.supports_smoothed_bypass() && self.descriptor.capabilities & CAP_PROCESS_HISTORY != 0
+    }
+
     fn supports_smoothed_bypass(&self) -> bool {
         self.descriptor.reported_latency_frames == 0
     }
@@ -315,11 +332,17 @@ impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
             tail_frames: u64::from(self.descriptor.tail_frames),
             committed_tail_remaining: 0,
             speculative_tail_remaining: 0,
+            rendered: false,
             faulted: false,
         }))
     }
 
     fn output_tail(&self) -> OutputTail {
+        if self.descriptor.tail_frames == u32::MAX
+            && self.descriptor.capabilities & CAP_PROCESS_HISTORY != 0
+        {
+            return OutputTail::Unbounded;
+        }
         OutputTail::Finite {
             max_tail_frames: u64::from(self.descriptor.tail_frames),
         }
@@ -349,6 +372,7 @@ struct InstalledEffectRuntime {
     tail_frames: u64,
     committed_tail_remaining: u64,
     speculative_tail_remaining: u64,
+    rendered: bool,
     faulted: bool,
 }
 
@@ -363,6 +387,10 @@ impl InstalledEffectRuntime {
     ) -> bool {
         if !bypassed {
             sanitize_non_finite_frames(chunk);
+        }
+        if !self.rendered {
+            self.instance.snapshot_history();
+            self.rendered = true;
         }
         self.observe_tail_input(chunk);
         if call_process_with_borrowed_resources(
@@ -381,6 +409,9 @@ impl InstalledEffectRuntime {
                 chunk.fill([0.; 2]);
             }
             return false;
+        }
+        if let Some(quiet) = self.instance.is_quiet() {
+            self.speculative_tail_remaining = u64::from(!quiet);
         }
         if !bypassed {
             chunk.copy_from_slice(&self.audio_scratch[..chunk.len()]);
@@ -638,8 +669,7 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
     }
 
     fn begin_block(&mut self) {
-        self.speculative_values = self.committed_values;
-        self.speculative_tail_remaining = self.committed_tail_remaining;
+        self.rollback_block();
     }
 
     fn process_block(&mut self, frames: &mut [StereoFrame], resources: &dyn DeviceResources) {
@@ -647,22 +677,49 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
     }
 
     fn commit_block(&mut self) {
+        self.rendered = false;
         self.committed_values = self.speculative_values;
         self.committed_tail_remaining = self.speculative_tail_remaining;
     }
 
     fn rollback_block(&mut self) {
+        if self.rendered {
+            self.instance.restore_history();
+            self.rendered = false;
+        }
         self.speculative_values = self.committed_values;
         self.speculative_tail_remaining = self.committed_tail_remaining;
     }
 
     fn reset(&mut self) {
+        self.rendered = false;
+        self.instance.request_reset();
+        self.applied_values.fill(f32::NAN);
         // Do not un-latch a genuinely faulted C instance on RT reset; only
         // control-side recreation may replace a faulted native module instance.
         self.committed_tail_remaining = 0;
         self.speculative_tail_remaining = 0;
         self.committed_values = self.base_values;
         self.speculative_values = self.base_values;
+    }
+
+    fn can_inherit_from(&self, previous: &dyn OwnedProcessorRuntime) -> bool {
+        !self.faulted
+            && previous.as_any().downcast_ref::<Self>().is_some_and(|old| {
+                !old.faulted && !old.rendered && self.instance.can_copy_history(&old.instance)
+            })
+    }
+
+    fn inherit_from(&mut self, previous: &dyn OwnedProcessorRuntime) {
+        if self.can_inherit_from(previous)
+            && let Some(old) = previous.as_any().downcast_ref::<Self>()
+        {
+            self.instance.copy_history(&old.instance);
+            self.applied_values = old.applied_values;
+            self.committed_tail_remaining = old.committed_tail_remaining;
+            self.speculative_tail_remaining = old.committed_tail_remaining;
+            self.rendered = false;
+        }
     }
 
     fn committed_is_quiescent(&self) -> bool {

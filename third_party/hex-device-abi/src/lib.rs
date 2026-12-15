@@ -82,6 +82,33 @@ impl PackageModule {
 }
 
 impl PackageInstance {
+    /// Only same-library, same-rate instances with negotiated history can hand off.
+    pub fn can_copy_history(&self, source: &Self) -> bool {
+        self.0.can_copy_history(&source.0)
+    }
+    pub fn copy_history(&mut self, source: &Self) {
+        self.0.copy_history(&source.0)
+    }
+    pub fn is_quiet(&self) -> Option<bool> {
+        self.0.is_quiet()
+    }
+
+    /// Queue a history clear before the next process block for opt-in modules.
+    pub fn request_reset(&mut self) {
+        self.0
+            .queue_history(hex_lattice_contract::package_abi::PROCESS_RESET);
+    }
+    /// Save private signal history before the first chunk of a transaction.
+    pub fn snapshot_history(&mut self) {
+        self.0
+            .queue_history(hex_lattice_contract::package_abi::PROCESS_SNAPSHOT);
+    }
+    /// Restore the previous snapshot before processing any more frames.
+    pub fn restore_history(&mut self) {
+        self.0
+            .queue_history(hex_lattice_contract::package_abi::PROCESS_RESTORE);
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.0.sample_rate()
     }

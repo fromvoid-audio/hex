@@ -39,6 +39,22 @@ extern "C" {
 /* With HEX_CAP_TYPED_PARAMETERS, flags=0 is linear float. For a boolean
  * declare min=0, max=1 and default and event values of exactly 0 or 1. */
 #define HEX_PARAM_BOOLEAN 1u
+#define HEX_PARAM_CHANNEL_MODE 2u /* 0 stereo, 1 left, 2 right, 3 swap */
+#define HEX_PARAM_AMPLITUDE 4u /* linear, displayed in dB */
+#define HEX_PARAM_HZ 8u
+#define HEX_PARAM_STEREO_ONLY 16u /* modifier: requires a single channel mode */
+/* Effects opting in must export both symbols below, keep all history inline
+ * or preallocated, and perform bounded, allocation-free copies and queries.
+ * Copy includes the live parameter table and last snapshot. No pointers may
+ * escape. tail_frames=UINT32_MAX means unbounded for these modules only. */
+typedef void (*HexCopyHistoryFn)(void* destination, const void* source);
+typedef uint32_t (*HexIsQuietFn)(const void* instance);
+#define HEX_COPY_HISTORY_SYMBOL "hex_device_abi_v1_copy_history"
+#define HEX_IS_QUIET_SYMBOL "hex_device_abi_v1_is_quiet"
+#define HEX_CAP_PROCESS_HISTORY (1ull << 11)
+#define HEX_PROCESS_RESTORE 2u /* restore DSP history only, retain live parameter table */
+#define HEX_PROCESS_SNAPSHOT 4u /* save DSP history after restore/reset and before events */
+#define HEX_PROCESS_RESET 1u /* clear history before applying this block's events */
 
 #define HEX_NOTE_EVENT_ON 1u
 #define HEX_NOTE_EVENT_OFF 2u

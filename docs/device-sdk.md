@@ -66,9 +66,35 @@ Include `HEX_CAP_TYPED_PARAMETERS` (bit 10) in the module capabilities and
 add 1024 to the starter's `device.json` capabilities. For each switch, set
 the parameter descriptor's `flags` to `HEX_PARAM_BOOLEAN`, minimum to 0
 and maximum to 1. Use exactly 0 or 1 for the default, events and preset values.
-Other controls keep flags zero. Add `"toggle"` to the panel capabilities
+Add `"toggle"` to the panel capabilities
 and use `"toggle_switch"` or `"toggle_button"` for the widget. Earlier
 hosts reject packages requesting this capability.
+
+## Add channel and display controls
+
+With typed parameters, use zero for a linear float, `HEX_PARAM_AMPLITUDE`
+for linear gain shown in dB, or `HEX_PARAM_HZ` for frequency. Use
+`HEX_PARAM_CHANNEL_MODE` for one selector ranging from 0 to 3 (stereo,
+left, right, swap). Use whole values and the `selector_menu` widget with
+the `selector` panel capability. Combine `HEX_PARAM_STEREO_ONLY` with
+a float or toggle to disable it in left and right modes.
+
+## Preserve effect history
+
+Stateful effects can opt into `HEX_CAP_PROCESS_HISTORY` (bit 11).
+Implement the copy and quiet callbacks declared in the header. Check
+`ctx->flags` before applying events. Clear DSP history on reset or
+restore the previous snapshot on rollback, then save a snapshot if
+requested. Keep current parameter values across rollback. A transaction
+can span many process calls. The host can copy the instance between
+matching revisions of the graph and can reset it after a power-off
+fade. Preallocate all storage during creation.
+
+From a Hex checkout, run `python3 scripts/cargo-slot.py python3 scripts/build_utility_candidate.py /tmp/utility-build --key /path/to/private.pem --verify`
+with an Ed25519 key and OpenSSL 3. This builds and executes a local
+comparison package in a temporary library. Only run it on trusted source.
+The candidate has a separate identity from both built-in Utility and the
+older five-control example. Existing projects keep their original devices.
 
 ## Ship presets
 
