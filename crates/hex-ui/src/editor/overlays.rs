@@ -8,6 +8,7 @@ pub(in crate::editor) enum ActiveOverlayKind {
     ContextMenu,
     ProjectSearch,
     CommandPalette,
+    UndoHistory,
     SilencePreview,
     TrackIoMenu,
     SendMenu,
@@ -34,6 +35,8 @@ impl EditorView {
             Some(ActiveOverlayKind::ProjectSearch)
         } else if self.command_palette.is_some() {
             Some(ActiveOverlayKind::CommandPalette)
+        } else if self.undo_history.is_some() {
+            Some(ActiveOverlayKind::UndoHistory)
         } else if self.settings.silence_removal.preview.is_some() {
             Some(ActiveOverlayKind::SilencePreview)
         } else if self.interaction.context_menu.is_some() {
@@ -111,6 +114,9 @@ impl EditorView {
     ) {
         if self.is_focal_mark_editor_open() {
             self.close_mark_type_editor(window, cx);
+        }
+        if self.undo_history.is_some() {
+            self.close_undo_history(window, cx);
         }
         if self.settings.changelog.is_open() {
             self.close_changelog(window, cx);

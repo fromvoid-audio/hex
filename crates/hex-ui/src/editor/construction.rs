@@ -824,6 +824,8 @@ impl EditorView {
             viewport: None,
             status,
             history_feedback: None,
+            history_summary: Arc::default(),
+            undo_history: None,
             error: device_defaults_error.map(Into::into),
             focus,
             project_generation: 0,

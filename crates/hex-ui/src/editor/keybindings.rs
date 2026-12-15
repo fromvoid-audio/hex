@@ -75,6 +75,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift-f", SearchProject, None),
         KeyBinding::new("cmd-shift-p", OpenCommandPalette, None),
         KeyBinding::new("cmd-/", OpenCommandPalette, None),
+        KeyBinding::new("cmd-alt-z", ToggleUndoHistory, None),
         KeyBinding::new("cmd-f", SearchBrowser, None),
         KeyBinding::new("`", OpenDeviceChain, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
         KeyBinding::new("alt-f", ApplyClipFades, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),

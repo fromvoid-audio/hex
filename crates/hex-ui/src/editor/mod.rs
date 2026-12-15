@@ -265,6 +265,7 @@ mod return_tracks;
 mod routing_controls;
 mod sample_recorder;
 mod scope_bounds;
+mod undo_history;
 #[cfg(feature = "ui-test-support")]
 pub(crate) use device_panel::operator_focus_fixture::exercise as operator_focus_fixture;
 #[cfg(feature = "ui-test-support")]
@@ -512,6 +513,7 @@ actions!(
         ExportProject,
         Undo,
         Redo,
+        ToggleUndoHistory,
         MoveLeft,
         MoveRight,
         MoveSceneUp,
@@ -692,6 +694,8 @@ pub(super) struct EditorView {
     viewport: Option<Viewport>,
     status: String,
     history_feedback: Option<(String, std::time::Instant)>,
+    history_summary: Arc<hex_session::service::HistorySummary>,
+    undo_history: Option<undo_history::Drawer>,
     pub(in crate::editor) error: Option<display_error::DisplayError>,
     focus: FocusHandle,
     pub(in crate::editor) project_generation: u64,

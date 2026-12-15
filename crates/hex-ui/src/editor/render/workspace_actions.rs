@@ -32,6 +32,12 @@ impl EditorView {
             }),
         )
         .capture_action(
+            cx.trace(|view, _: &super::super::ToggleUndoHistory, window, cx| {
+                view.toggle_undo_history(window, cx);
+                cx.stop_propagation();
+            }),
+        )
+        .capture_action(
             cx.trace(|view, _: &super::super::SearchBrowser, window, cx| {
                 if view.has_strict_blocking_modal() {
                     cx.stop_propagation();
