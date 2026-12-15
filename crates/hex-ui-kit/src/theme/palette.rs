@@ -28,8 +28,13 @@ pub enum PaletteRole {
     Primary,
     /// Recording is red independently of the editable interaction highlight.
     Recording,
-    /// Validation must remain recognizable when the highlight is changed.
+    /// Validation and hard-fault alerts must remain recognizable when the highlight is changed.
     Error,
+    /// Non-fatal cautions (unsaved state, missing files, elevated load, deadline misses) that
+    /// stay distinct from selection highlights and hard errors across custom themes.
+    Warning,
+    /// Healthy or confirmed status (e.g. within-budget telemetry) independent of custom highlights.
+    Success,
     PrimaryDark,
     Waveform,
     WaveBackground,
@@ -62,6 +67,8 @@ pub(super) struct ThemeTokens {
     pub(super) muted: u32,
     pub(super) primary_dark: u32,
     pub(super) error: u32,
+    pub(super) warning: u32,
+    pub(super) success: u32,
     pub(super) waveform: u32,
 }
 
@@ -121,10 +128,21 @@ impl ThemeTokens {
             clip_outline: mix(0x000000, darken(background, 42), 0.25),
             muted: mix(background, text, 0.68),
             primary_dark: mix(background, primary, 0.08),
-            error: [0xe35c5c, 0xb32828, 0x7a1111, 0x4c0000, 0xffcccc]
-                .into_iter()
-                .find(|red| contrast_ratio(*red, background) >= 4.5)
-                .unwrap_or_else(|| contrast_text(background, 0xe35c5c)),
+            error: semantic_ink(
+                &[0xe35c5c, 0xb32828, 0x7a1111, 0x4c0000, 0xffcccc],
+                background,
+                surface,
+            ),
+            warning: semantic_ink(
+                &[0xe5a54b, 0x9a5b00, 0x6b3e00, 0x452600, 0xffdfa8],
+                background,
+                surface,
+            ),
+            success: semantic_ink(
+                &[0x63c174, 0x1f7a3a, 0x145528, 0x0b3618, 0xc7f5cf],
+                background,
+                surface,
+            ),
             waveform: contrast_text(mix(primary, text, 0.15), text),
         }
     }
@@ -146,6 +164,8 @@ impl ThemeTokens {
             PaletteRole::Primary => self.colors.primary.packed(),
             PaletteRole::Recording => 0xc33737,
             PaletteRole::Error => self.error,
+            PaletteRole::Warning => self.warning,
+            PaletteRole::Success => self.success,
             PaletteRole::PrimaryDark => self.primary_dark,
             PaletteRole::Waveform => self.waveform,
             PaletteRole::Secondary => self.colors.secondary.packed(),
@@ -154,6 +174,16 @@ impl ThemeTokens {
             }
         }
     }
+}
+
+fn semantic_ink(candidates: &[u32], background: u32, surface: u32) -> u32 {
+    candidates
+        .iter()
+        .copied()
+        .find(|color| {
+            contrast_ratio(*color, background) >= 4.5 && contrast_ratio(*color, surface) >= 4.5
+        })
+        .unwrap_or_else(|| contrast_text(background, candidates[0]))
 }
 
 pub(super) fn locked_marker_colors_for(surface: u32, normal: u32) -> [u32; 2] {

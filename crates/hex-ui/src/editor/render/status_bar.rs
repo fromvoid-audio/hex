@@ -66,7 +66,7 @@ impl EditorView {
             .text_center();
         if unsaved {
             unsaved_slot = unsaved_slot
-                .text_color(rgb(active_theme.color(theme::PaletteRole::Primary)))
+                .text_color(rgb(active_theme.color(theme::PaletteRole::Warning)))
                 .tooltip(|_, cx| {
                     cx.new(|_| super::super::transport::MiniTooltip {
                         kind: crate::tooltips::Kind::Identification,
@@ -155,7 +155,7 @@ impl EditorView {
                                 .into()
                         }
                     })
-                    .text_color(rgb(active_theme.color(theme::PaletteRole::Primary)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Error)))
                     .child(error.display_text()),
             );
         } else if plugin_status.is_none()
@@ -272,7 +272,7 @@ impl EditorView {
                     .flex_shrink_0()
                     .cursor_pointer()
                     .on_click(cx.listener(|view, _, _, cx| view.missing_media_show_offline(cx)))
-                    .text_color(rgb(active_theme.color(theme::PaletteRole::Primary)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Warning)))
                     .tooltip(|_, cx| {
                         cx.new(|_| super::super::transport::MiniTooltip {
                             kind: crate::tooltips::Kind::Identification,
@@ -301,7 +301,7 @@ impl EditorView {
                 div()
                     .id("automatic-recovery-unavailable")
                     .debug_selector(|| "automatic-recovery-unavailable".into())
-                    .text_color(rgb(active_theme.color(theme::PaletteRole::Primary)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Warning)))
                     .child(theme::text(if can_restart {
                         "recovery unavailable"
                     } else {
@@ -337,7 +337,7 @@ impl EditorView {
                     .px_1()
                     .flex_shrink_0()
                     .text_color(rgb(active_theme.color(if actionable {
-                        theme::PaletteRole::Primary
+                        theme::PaletteRole::Warning
                     } else {
                         theme::PaletteRole::Muted
                     })))
@@ -408,7 +408,7 @@ impl EditorView {
             {
                 bar = bar.child(status_badge(
                     "editor-audio-diagnostics",
-                    active_theme.color(theme::PaletteRole::Primary),
+                    active_theme.color(audio_alert_role(render_fault)),
                     alert_label,
                     diagnostic,
                 ));
@@ -466,7 +466,7 @@ fn disk_overload_slot(
                 })
                 .into()
             })
-            .text_color(rgb(theme::color_in(theme, theme::PaletteRole::Primary)))
+            .text_color(rgb(theme::color_in(theme, theme::PaletteRole::Error)))
             .child(
                 div()
                     .debug_selector(|| "editor-disk-overload-lit".into())
@@ -495,6 +495,16 @@ fn status_badge(
             .into()
         })
         .child(theme::text(label))
+}
+
+/// Semantic palette role for the status-bar audio diagnostics badge: hard render
+/// faults map to `Error`, while deadline misses without a render fault map to `Warning`.
+fn audio_alert_role(render_fault: bool) -> theme::PaletteRole {
+    if render_fault {
+        theme::PaletteRole::Error
+    } else {
+        theme::PaletteRole::Warning
+    }
 }
 
 /// Pure formatting for the status-bar audio alert badge. Returns `None` during
@@ -528,7 +538,8 @@ fn format_audio_alert(
 #[cfg(test)]
 mod tests {
     use super::super::super::gain_lane::format_gain_db;
-    use super::format_audio_alert;
+    use super::{audio_alert_role, format_audio_alert};
+    use crate::theme::PaletteRole;
 
     #[test]
     fn gain_db_formatting_covers_silence_unity_boost_and_non_finite() {
@@ -566,5 +577,7 @@ mod tests {
                 "rev 560 · cb 7200µs · miss 3 · render fault".to_owned(),
             ))
         );
+        assert_eq!(audio_alert_role(false), PaletteRole::Warning);
+        assert_eq!(audio_alert_role(true), PaletteRole::Error);
     }
 }
