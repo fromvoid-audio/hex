@@ -25,7 +25,11 @@ def verify(sdk: Path) -> None:
 
         run("new", "invalid", "--publisher", "example.audio", "--type-id", "example.invalid",
             "--external-audio", "--rust", expected_error="no DSP module")
-        for name, field in [("external_audio", "send_pair"), ("external_instrument", "midi_channel")]:
+        for name, field, invalid in [
+            ("external_audio", "send_pair", 32), ("external_instrument", "midi_channel", 0),
+            ("drum_rack", "base_note", 127), ("midi_rack", "branches", []),
+        ]:
+            kind = "rack" if name.endswith("_rack") else "hardware"
             run("new", name, "--publisher", "example.audio", "--type-id", f"example.{name}",
                 "--" + name.replace("_", "-"))
             folder = root / name
@@ -35,21 +39,21 @@ def verify(sdk: Path) -> None:
             data = archive.read_bytes()
             offset = 12 + int.from_bytes(data[8:12], "little")
             header = json.loads(data[12:offset])
-            profile = folder / "hardware.json"
+            profile = folder / f"{kind}.json"
             if ([entry["path"] for entry in header["entries"]] != ["host/device.json"]
                     or data[offset:] != profile.read_bytes()):
-                raise RuntimeError("expected only the hardware settings")
+                raise RuntimeError("expected only the profile settings")
             settings = json.loads(profile.read_text())
-            settings[field] = 32
+            settings[field] = invalid
             profile.write_text(json.dumps(settings))
-            run("build", name, "--key", key, expected_error="invalid hardware profile")
+            run("build", name, "--key", key, expected_error=f"invalid {kind} profile")
             profile.write_bytes(data[offset:] + b" " * 4097)
             run("build", name, "--key", key, expected_error="exceeds 4096 bytes")
             profile.write_bytes(data[offset:])
             (folder / "device.c").touch()
             run("build", name, "--key", key, expected_error="settings only")
             if archive.read_bytes() != data:
-                raise RuntimeError("failed build replaced a good hardware profile")
+                raise RuntimeError("failed build replaced a good profile")
             print(f"{name} passed")
         run("new", "invalid", "--publisher", "example.audio", "--type-id", "example.invalid",
             "--instrument", "--sidechain", expected_error="sidechain requires an effect")
