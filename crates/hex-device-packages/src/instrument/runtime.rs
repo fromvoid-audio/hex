@@ -4,7 +4,7 @@
 use crate::shared::*;
 use crate::*;
 
-pub(super) struct InstalledInstrumentRuntime {
+pub(super) struct InstalledInstrumentRuntime<const N: usize> {
     pub(super) instance: Option<PackageInstance>,
     pub(super) capabilities: u64,
     pub(super) supports_borrowed_resources: bool,
@@ -12,36 +12,36 @@ pub(super) struct InstalledInstrumentRuntime {
     pub(super) max_release_tail_frames: u64,
     pub(super) tail_frames_remaining: u64,
     pub(super) param_count: usize,
-    pub(super) param_descriptors: [ParameterDescriptor; PACKAGE_ABI_MAX_PARAMS as usize],
-    pub(super) base_values: [f32; PACKAGE_ABI_MAX_PARAMS as usize],
-    pub(super) current_values: [f32; PACKAGE_ABI_MAX_PARAMS as usize],
+    pub(super) param_descriptors: [ParameterDescriptor; N],
+    pub(super) base_values: [f32; N],
+    pub(super) current_values: [f32; N],
     /// Parameter values last delivered to the live C instance via RT parameter events.
-    pub(super) applied_values: [f32; PACKAGE_ABI_MAX_PARAMS as usize],
+    pub(super) applied_values: [f32; N],
     pub(super) note_detune_cents: [f32; 128],
     pub(super) active_occurrences: [Option<(u64, u8)>; MAX_PACKAGE_VOICES],
     pub(super) pending_reset_notes: [Option<u8>; MAX_PACKAGE_VOICES],
     pub(super) pending_reset_all_notes_off: bool,
-    pub(super) param_scratch: [AbiParamEvent; PACKAGE_ABI_MAX_PARAM_EVENTS as usize],
+    pub(super) param_scratch: [AbiParamEvent; N],
     pub(super) note_scratch: [AbiNoteEvent; PACKAGE_ABI_MAX_NOTE_EVENTS as usize],
     pub(super) silence_in: [StereoFrame; PACKAGE_ABI_MAX_FRAMES as usize],
     pub(super) audio_scratch: [StereoFrame; PACKAGE_ABI_MAX_FRAMES as usize],
     pub(super) faulted: bool,
 }
 
-pub(super) struct InstrumentRuntimeInit {
+pub(super) struct InstrumentRuntimeInit<const N: usize> {
     pub(super) instance: Option<PackageInstance>,
     pub(super) faulted: bool,
     pub(super) capabilities: u64,
     pub(super) max_release_tail_frames: u64,
     pub(super) required_resource_count: usize,
     pub(super) param_count: usize,
-    pub(super) param_descriptors: [ParameterDescriptor; PACKAGE_ABI_MAX_PARAMS as usize],
-    pub(super) base_values: [f32; PACKAGE_ABI_MAX_PARAMS as usize],
+    pub(super) param_descriptors: [ParameterDescriptor; N],
+    pub(super) base_values: [f32; N],
     pub(super) note_detune_cents: [f32; 128],
 }
 
-impl InstalledInstrumentRuntime {
-    pub(super) fn new(init: InstrumentRuntimeInit) -> Self {
+impl<const N: usize> InstalledInstrumentRuntime<N> {
+    pub(super) fn new(init: InstrumentRuntimeInit<N>) -> Self {
         Self {
             instance: init.instance,
             capabilities: init.capabilities,
@@ -55,7 +55,7 @@ impl InstalledInstrumentRuntime {
             current_values: init.base_values,
             // Sentinel NaN forces initial base_values synchronization via AbiParamEvent on the
             // first rendered block (covering packages without CAP_STATE_PERSISTENCE too).
-            applied_values: [f32::NAN; PACKAGE_ABI_MAX_PARAMS as usize],
+            applied_values: [f32::NAN; N],
             note_detune_cents: init.note_detune_cents,
             active_occurrences: [None; MAX_PACKAGE_VOICES],
             pending_reset_notes: [None; MAX_PACKAGE_VOICES],
@@ -65,7 +65,7 @@ impl InstalledInstrumentRuntime {
                 parameter_id: 0,
                 value: 0.0,
                 reserved: 0,
-            }; PACKAGE_ABI_MAX_PARAM_EVENTS as usize],
+            }; N],
             note_scratch: [AbiNoteEvent {
                 sample_offset: 0,
                 kind: 0,
@@ -173,10 +173,10 @@ impl InstalledInstrumentRuntime {
         }
 
         let supports_params = self.supports_param_events();
-        let mut active_slots = [0usize; PACKAGE_ABI_MAX_PARAMS as usize];
+        let mut active_slots = [0usize; N];
         let mut active_count = 0usize;
         if supports_params {
-            let mut lane_present = [false; PACKAGE_ABI_MAX_PARAMS as usize];
+            let mut lane_present = [false; N];
             if let Some(auto) = values {
                 for &id in auto.parameter_ids() {
                     if let Some(slot) = self.param_index(id)
@@ -211,7 +211,7 @@ impl InstalledInstrumentRuntime {
         }
 
         // Single pass per sample over only active automated slots (no double inner loop).
-        let mut sample_changes = [(0usize, 0.0f32); PACKAGE_ABI_MAX_PARAMS as usize];
+        let mut sample_changes = [(0usize, 0.0f32); N];
         for sample_offset in 0..frames.len() {
             let mut param_changes = 0usize;
             if let Some(auto) = values
@@ -350,7 +350,7 @@ impl InstalledInstrumentRuntime {
     }
 }
 
-impl InstrumentParameterRuntime for InstalledInstrumentRuntime {
+impl<const N: usize> InstrumentParameterRuntime for InstalledInstrumentRuntime<N> {
     fn descriptors(&self) -> &[ParameterDescriptor] {
         &self.param_descriptors[..self.param_count]
     }
@@ -390,9 +390,9 @@ impl InstrumentParameterRuntime for InstalledInstrumentRuntime {
             return Err(NativeInstrumentRuntimeError::UnsupportedOccurrenceGain);
         }
         self.preflight_events(events, frame_count, resources)?;
-        let mut active_slots = [0usize; PACKAGE_ABI_MAX_PARAMS as usize];
+        let mut active_slots = [0usize; N];
         let mut active_count = 0usize;
-        let mut lane_present = [false; PACKAGE_ABI_MAX_PARAMS as usize];
+        let mut lane_present = [false; N];
         for &id in values.parameter_ids() {
             let Some(slot) = self.param_index(id) else {
                 return Err(NativeInstrumentRuntimeError::InvalidParameterAutomation);
@@ -429,7 +429,7 @@ impl InstrumentParameterRuntime for InstalledInstrumentRuntime {
     }
 }
 
-impl MutableInstrumentRuntime for InstalledInstrumentRuntime {
+impl<const N: usize> MutableInstrumentRuntime for InstalledInstrumentRuntime<N> {
     fn parameter_automation(&mut self) -> Option<&mut dyn InstrumentParameterRuntime> {
         self.supports_param_events()
             .then_some(self as &mut dyn InstrumentParameterRuntime)

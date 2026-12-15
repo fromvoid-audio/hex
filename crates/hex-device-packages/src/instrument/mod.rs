@@ -109,6 +109,10 @@ impl NativeDeviceMetadata for InstalledPackageInstrument {
     }
 }
 
+const STANDARD: usize = PACKAGE_ABI_MAX_PARAMS as usize;
+const WIDE: usize = hex_lattice_contract::package_abi::PACKAGE_ABI_WIDE_PARAMS as usize;
+const _: () = assert!(PACKAGE_ABI_MAX_PARAMS == PACKAGE_ABI_MAX_PARAM_EVENTS);
+
 impl NativeInstrumentDefinition for InstalledPackageInstrument {
     fn supports_asset_resources(&self) -> bool {
         (self.shared.descriptor.capabilities & CAP_BORROWED_RESOURCES) != 0
@@ -116,7 +120,11 @@ impl NativeInstrumentDefinition for InstalledPackageInstrument {
 
     fn resource_factory_inline_bound(&self) -> Option<usize> {
         self.supports_asset_resources()
-            .then_some(std::mem::size_of::<PreparedInstalledInstrumentFactory>())
+            .then_some(if self.shared.parameters.len() > STANDARD {
+                std::mem::size_of::<PreparedInstalledInstrumentFactory<WIDE>>()
+            } else {
+                std::mem::size_of::<PreparedInstalledInstrumentFactory<STANDARD>>()
+            })
     }
 
     fn prepare_instrument(
@@ -124,6 +132,25 @@ impl NativeInstrumentDefinition for InstalledPackageInstrument {
         state: &NativeDeviceState,
         context: &DevicePreparationContext<'_>,
     ) -> Result<Box<dyn PreparedNativeInstrument>, DeviceContractError> {
+        if self.shared.parameters.len() > STANDARD {
+            self.prepare_bank::<WIDE>(state, context)
+        } else {
+            self.prepare_bank::<STANDARD>(state, context)
+        }
+    }
+}
+
+impl InstalledPackageInstrument {
+    // Keep the original inline footprint for ordinary instruments, including
+    // prepared resource factories. A wide bank reserves a complete sample.
+    fn prepare_bank<const N: usize>(
+        &self,
+        state: &NativeDeviceState,
+        context: &DevicePreparationContext<'_>,
+    ) -> Result<Box<dyn PreparedNativeInstrument>, DeviceContractError> {
+        if self.shared.parameters.len() > N {
+            return Err(DeviceContractError::InvalidDescriptor);
+        }
         let (params, raw_state) = self.shared.validate_and_decode(state)?;
         if !state.asset_references().is_empty() && !self.supports_asset_resources() {
             return Err(DeviceContractError::AssetResourcesUnavailable);
@@ -131,24 +158,11 @@ impl NativeInstrumentDefinition for InstalledPackageInstrument {
         context.validate_for(state)?;
         let mut sorted_params = self.shared.parameters.clone();
         sorted_params.sort_by_key(|desc| desc.id);
-        let mut base_values = [0.0f32; PACKAGE_ABI_MAX_PARAMS as usize];
-        for (idx, desc) in sorted_params.iter().enumerate() {
-            let val = params
-                .iter()
-                .find(|&&(id, _)| id == desc.id.value())
-                .map(|&(_, v)| v)
-                .unwrap_or(match desc.default {
-                    ParameterValue::Float(v) => v,
-                    ParameterValue::Bool(b) => {
-                        if b {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    ParameterValue::Choice(c) => c as f32,
-                });
-            base_values[idx] = val;
+        let mut base_values = [0.0f32; N];
+        let mut sorted_values = params;
+        sorted_values.sort_unstable_by_key(|&(id, _)| id);
+        for (slot, (_, value)) in base_values.iter_mut().zip(sorted_values) {
+            *slot = value;
         }
         // Precompute exact per-MIDI-note detune cents from the host TuningTable on control
         // so the audio callback performs zero transcendental tuning math.
@@ -192,9 +206,9 @@ impl NativeInstrumentDefinition for InstalledPackageInstrument {
             },
             default: ParameterValue::Float(0.0),
             presentation: ParameterPresentation::Linear,
-        }; PACKAGE_ABI_MAX_PARAMS as usize];
-        let param_count = sorted_params.len().min(param_descriptors.len());
-        param_descriptors[..param_count].copy_from_slice(&sorted_params[..param_count]);
+        }; N];
+        let param_count = sorted_params.len();
+        param_descriptors[..param_count].copy_from_slice(&sorted_params);
         Ok(Box::new(PreparedInstalledInstrument {
             module: self.shared.module.clone(),
             descriptor: self.shared.descriptor,
@@ -210,20 +224,20 @@ impl NativeInstrumentDefinition for InstalledPackageInstrument {
     }
 }
 
-struct PreparedInstalledInstrument {
+struct PreparedInstalledInstrument<const N: usize> {
     module: PackageModule,
     descriptor: AbiDescriptor,
     sample_rate: u32,
     initial_raw_state: [u8; PACKAGE_ABI_MAX_STATE_BYTES as usize],
     initial_raw_state_len: usize,
-    parameters: [ParameterDescriptor; PACKAGE_ABI_MAX_PARAMS as usize],
+    parameters: [ParameterDescriptor; N],
     param_count: usize,
-    base_values: [f32; PACKAGE_ABI_MAX_PARAMS as usize],
+    base_values: [f32; N],
     note_detune_cents: [f32; 128],
     required_resource_count: usize,
 }
 
-impl PreparedNativeInstrument for PreparedInstalledInstrument {
+impl<const N: usize> PreparedNativeInstrument for PreparedInstalledInstrument<N> {
     fn algorithmic_latency_frames(&self) -> Option<u32> {
         Some(self.descriptor.reported_latency_frames)
     }
@@ -257,20 +271,20 @@ impl PreparedNativeInstrument for PreparedInstalledInstrument {
 /// Inline-only immutable factory for installed instrument packages (`#3002`).
 /// Owns zero variable heap buffers; holds only its `PackageModule` generation
 /// lease and fixed-size state/parameter metadata.
-struct PreparedInstalledInstrumentFactory {
+struct PreparedInstalledInstrumentFactory<const N: usize> {
     module: PackageModule,
     descriptor: AbiDescriptor,
     sample_rate: u32,
     initial_raw_state: [u8; PACKAGE_ABI_MAX_STATE_BYTES as usize],
     initial_raw_state_len: usize,
-    parameters: [ParameterDescriptor; PACKAGE_ABI_MAX_PARAMS as usize],
+    parameters: [ParameterDescriptor; N],
     param_count: usize,
-    base_values: [f32; PACKAGE_ABI_MAX_PARAMS as usize],
+    base_values: [f32; N],
     note_detune_cents: [f32; 128],
     required_resource_count: usize,
 }
 
-impl PreparedMutableInstrumentRuntime for PreparedInstalledInstrumentFactory {
+impl<const N: usize> PreparedMutableInstrumentRuntime for PreparedInstalledInstrumentFactory<N> {
     fn resource_factory_inline_bytes(&self) -> Option<usize> {
         ((self.descriptor.capabilities & CAP_BORROWED_RESOURCES) != 0)
             .then_some(std::mem::size_of::<Self>())
@@ -297,7 +311,7 @@ impl PreparedMutableInstrumentRuntime for PreparedInstalledInstrumentFactory {
     }
 
     fn declared_twin_bytes(&self) -> usize {
-        std::mem::size_of::<InstalledInstrumentRuntime>()
+        std::mem::size_of::<InstalledInstrumentRuntime<N>>()
     }
 
     fn max_events_per_block(&self) -> usize {

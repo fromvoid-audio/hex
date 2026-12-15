@@ -3,7 +3,7 @@
 use super::runtime::InstalledInstrumentRuntime;
 use crate::*;
 
-impl InstalledInstrumentRuntime {
+impl<const N: usize> InstalledInstrumentRuntime<N> {
     pub(super) fn translate_event(
         &mut self,
         ev: NativeInstrumentEvent,
