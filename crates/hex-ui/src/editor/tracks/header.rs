@@ -1,6 +1,8 @@
 //! Arrangement track row layout, track header controls, arm button and mixer strip.
 
 mod controls;
+#[cfg(test)]
+pub(in crate::editor) use controls::{TRACK_GAIN_LANE_GLYPH, TRACK_RETURN_SENDS_GLYPH};
 mod drag_previews;
 mod row;
 mod time_move_overlays;

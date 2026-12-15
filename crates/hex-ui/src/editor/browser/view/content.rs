@@ -21,7 +21,7 @@ impl EditorView {
                 .gap_1()
                 .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
                 .child(self.browser_icon(
-                    "▤",
+                    crate::editor::transport::BROWSER_TOGGLE_GLYPH,
                     "open browser · cmd+alt+b",
                     |view, _, cx| {
                         view.browser.results_focused = false;

@@ -38,6 +38,8 @@ use super::clip_name;
 mod clip_paint;
 mod drag_ghost;
 mod header;
+#[cfg(test)]
+pub(in crate::editor) use header::{TRACK_GAIN_LANE_GLYPH, TRACK_RETURN_SENDS_GLYPH};
 
 #[cfg(all(test, feature = "ui-test-support"))]
 use clip_paint::midi_note_body;

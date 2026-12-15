@@ -1,6 +1,9 @@
 //! Arrangement track header surface, name plate, arm/mute/solo/send/gain controls, and meters.
 use super::super::*;
 
+pub(in crate::editor) const TRACK_GAIN_LANE_GLYPH: &str = "∿";
+pub(in crate::editor) const TRACK_RETURN_SENDS_GLYPH: &str = "↪";
+
 impl EditorView {
     pub(in crate::editor::tracks) fn audio_arm_button(
         &self,
@@ -339,7 +342,7 @@ impl EditorView {
         }));
         let gain_lane = button(
             active_theme,
-            "a",
+            TRACK_GAIN_LANE_GLYPH,
             "show track gain automation",
             ("gain-lane", track_id.value()),
         )
@@ -353,7 +356,7 @@ impl EditorView {
         }));
         let sends = button(
             active_theme,
-            "↗",
+            TRACK_RETURN_SENDS_GLYPH,
             "edit return sends",
             ("track-return-sends", track_id.value()),
         )

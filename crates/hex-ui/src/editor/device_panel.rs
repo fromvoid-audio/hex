@@ -194,6 +194,8 @@ use header_style::{
     retained_source_path_label, source_summary_tooltip,
 };
 mod actions;
+#[cfg(test)]
+pub(in crate::editor) use actions::VST3_EDITOR_GLYPH;
 mod chain_render;
 mod drop_targets;
 mod state;

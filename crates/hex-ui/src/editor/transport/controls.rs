@@ -1,23 +1,34 @@
 //! Transport bar secondary controls, window chrome buttons, icons, and labels.
 use super::*;
 
+pub(in crate::editor) const BROWSER_TOGGLE_GLYPH: &str = "◧";
+pub(in crate::editor) const ARRANGEMENT_VIEW_GLYPH: &str = "▤";
+pub(in crate::editor) const CONSOLE_VIEW_GLYPH: &str = "▥";
+
 impl EditorView {
     pub(in crate::editor) fn browser_toggle_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let active_theme = theme::ActiveTheme::get(cx);
-        self.icon("▤", "toggle browser · cmd+alt+b", ToggleBrowser, cx)
-            .size(px(18.0))
-            .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-            .text_color(rgb(active_theme.color(if self.browser.open {
-                theme::PaletteRole::Primary
-            } else {
-                theme::PaletteRole::Muted
-            })))
+        self.icon(
+            BROWSER_TOGGLE_GLYPH,
+            "toggle browser · cmd+alt+b",
+            ToggleBrowser,
+            cx,
+        )
+        .size(px(18.0))
+        .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
+        .text_color(rgb(active_theme.color(if self.browser.open {
+            theme::PaletteRole::Primary
+        } else {
+            theme::PaletteRole::Muted
+        })))
     }
 
     pub(super) fn workspace_view_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let (glyph, next, next_name) = match self.mode {
-            EditorMode::Arrangement => ("▤", EditorMode::Session, "console view"),
-            EditorMode::Session => ("▦", EditorMode::Arrangement, "arrange view"),
+            EditorMode::Arrangement => {
+                (ARRANGEMENT_VIEW_GLYPH, EditorMode::Session, "console view")
+            }
+            EditorMode::Session => (CONSOLE_VIEW_GLYPH, EditorMode::Arrangement, "arrange view"),
         };
         let style = theme::action_style(&*cx);
         self.control_icon_description(
@@ -567,6 +578,35 @@ pub(in crate::editor) fn format_sample_rate(sample_rate: u32) -> String {
         )
     } else {
         format!("{sample_rate} hz")
+    }
+}
+
+#[cfg(test)]
+mod glyph_tests {
+    use super::{ARRANGEMENT_VIEW_GLYPH, BROWSER_TOGGLE_GLYPH, CONSOLE_VIEW_GLYPH};
+    use crate::editor::device_panel::VST3_EDITOR_GLYPH;
+    use crate::editor::tracks::{TRACK_GAIN_LANE_GLYPH, TRACK_RETURN_SENDS_GLYPH};
+    use crate::editor::transport::GLOBAL_AUTOMATION_GLYPH;
+
+    #[test]
+    fn primary_chrome_and_track_glyphs_are_pairwise_distinct() {
+        let glyphs = [
+            ("browser toggle", BROWSER_TOGGLE_GLYPH),
+            ("arrangement view", ARRANGEMENT_VIEW_GLYPH),
+            ("console view", CONSOLE_VIEW_GLYPH),
+            ("global automation", GLOBAL_AUTOMATION_GLYPH),
+            ("track gain lane", TRACK_GAIN_LANE_GLYPH),
+            ("track return sends", TRACK_RETURN_SENDS_GLYPH),
+            ("vst3 editor", VST3_EDITOR_GLYPH),
+        ];
+        for (i, (name_a, glyph_a)) in glyphs.iter().enumerate() {
+            for (name_b, glyph_b) in &glyphs[i + 1..] {
+                assert_ne!(
+                    glyph_a, glyph_b,
+                    "duplicate icon glyph {glyph_a:?} shared between {name_a} and {name_b}"
+                );
+            }
+        }
     }
 }
 

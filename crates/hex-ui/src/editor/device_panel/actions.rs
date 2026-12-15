@@ -227,6 +227,8 @@ pub(in crate::editor) fn device_actions(
     )
 }
 
+pub(in crate::editor) const VST3_EDITOR_GLYPH: &str = "↗";
+
 pub(in crate::editor) fn vst3_editor_button(
     view: &EditorView,
     id: DeviceId,
@@ -240,7 +242,7 @@ pub(in crate::editor) fn vst3_editor_button(
     action_button(
         &*cx,
         format!("device-vst3-editor-{}", id.value()),
-        "↗",
+        VST3_EDITOR_GLYPH,
         if open {
             "hide plugin editor"
         } else {
