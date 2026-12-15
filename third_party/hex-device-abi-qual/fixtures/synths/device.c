@@ -10,7 +10,7 @@ extern uint32_t synth_count(const uint8_t (*)[128]);
 extern bool synth_param(const uint8_t (*)[128], uint32_t, HexAbiParameterDescriptor *);
 extern Synth *synth_new(const uint8_t (*)[128], uint32_t);
 extern void synth_free(Synth *);
-extern bool synth_render(Synth *, float (*)[512][2], uint32_t, const HexAbiParamEvent (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, const HexAbiNoteEvent (*)[64], uint32_t, uint32_t);
+extern bool synth_render(Synth *, float (*)[512][2], uint32_t, const HexAbiParamEvent (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, const HexAbiNoteEvent (*)[64], uint32_t, uint32_t, const HexAbiResourceView *);
 
 typedef struct {
     Synth *synth;
@@ -28,6 +28,7 @@ static int32_t describe(HexAbiDescriptor *d) {
         .state_version = 1, .ui_version = 1, .package_major = 1, .package_patch = PREPARE,
         .capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_ZERO_LATENCY |
             (PREPARE ? HEX_CAP_INSTRUMENT_PREPARE | HEX_CAP_PREPARED_TAIL : 0) |
+            (BORROWED ? HEX_CAP_BORROWED_RESOURCES | HEX_CAP_RESOURCE_PREPARE : 0) |
             (WIDE ? HEX_CAP_WIDE_PARAMETERS : 0) |
             (ANALYTIC ? HEX_CAP_INSTRUMENT_RESET :
              HEX_CAP_PARAMETER_EVENTS | HEX_CAP_TYPED_PARAMETERS | HEX_CAP_CHANNEL_EXPRESSION),
@@ -72,8 +73,10 @@ static int32_t get_state(const void *s, uint8_t *bytes, uint32_t capacity, uint3
     return HEX_ABI_OK;
 }
 
-static int32_t process(void *instance, const HexAbiProcessContext *ctx, const float *input, float *output,
-                       const HexAbiParamEvent *params, const HexAbiNoteEvent *notes) {
+static int32_t process_resources(void *instance, const HexAbiProcessContext *ctx, const float *input, float *output,
+                       const HexAbiParamEvent *params, const HexAbiNoteEvent *notes,
+                       const HexAbiResourceView *views, uint32_t count) {
+    if (count > 1 || (count && !views)) return HEX_ABI_INVALID_ARG;
     (void)input;
     Instance *s = instance;
     if (!s || !ctx || !output || !ctx->frames || ctx->frames > 512 ||
@@ -82,10 +85,24 @@ static int32_t process(void *instance, const HexAbiProcessContext *ctx, const fl
     if (ctx->param_event_count) memcpy(s->params, params, ctx->param_event_count * sizeof(*params));
     if (ctx->note_event_count) memcpy(s->notes, notes, ctx->note_event_count * sizeof(*notes));
     if (!synth_render(s->synth, &s->audio, ctx->frames, &s->params, ctx->param_event_count,
-                      &s->notes, ctx->note_event_count, ctx->flags)) return HEX_ABI_INVALID_ARG;
+                      &s->notes, ctx->note_event_count, ctx->flags, count ? views : NULL)) return HEX_ABI_INVALID_ARG;
     memcpy(output, s->audio, ctx->frames * sizeof(s->audio[0]));
     return HEX_ABI_OK;
 }
+
+static int32_t process(void *instance, const HexAbiProcessContext *ctx, const float *input, float *output,
+                       const HexAbiParamEvent *params, const HexAbiNoteEvent *notes) {
+    if (BORROWED) return HEX_ABI_INVALID_ARG;
+    return process_resources(instance, ctx, input, output, params, notes, NULL, 0);
+}
+
+#if BORROWED
+int32_t hex_device_abi_v1_resources_entry(uint32_t version, HexAbiResourceVtableV1 *out) {
+    if (version != 1 || !out || out->struct_size != sizeof(*out)) return HEX_ABI_UNSUPPORTED_ABI;
+    *out = (HexAbiResourceVtableV1){sizeof(*out), 1, process_resources};
+    return HEX_ABI_OK;
+}
+#endif
 
 int32_t hex_device_abi_v1_entry(uint32_t version, HexAbiVtableV1 *out) {
     if (version != 1 || !out || out->struct_size != sizeof(*out)) return HEX_ABI_UNSUPPORTED_ABI;

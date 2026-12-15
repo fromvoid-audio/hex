@@ -25,7 +25,7 @@ impl hex_lattice::NativeParameterAutomation for Step {
 #[ignore = "requires locally built synth modules via scripts/build_synth_candidates.py --verify"]
 fn signed_synths_match_native_voices() {
     let modules = std::env::var("HEX_SYNTH_MODULES").unwrap();
-    assert_eq!(modules.lines().count(), 4);
+    assert_eq!(modules.lines().count(), 5);
     for line in modules.lines() {
         let (name, path) = line.split_once('=').unwrap();
         let package = InstalledPackageInstrument::load_on_control(
@@ -95,6 +95,10 @@ fn signed_synths_match_native_voices() {
             continue;
         }
         assert_eq!(package.descriptors_for_state(&base).unwrap(), descriptors);
+        if name == "wavetable" {
+            compare_wavetable(stock, &package);
+            continue;
+        }
         if name == "sine" {
             compare_analytic_sine(&package);
             continue;
@@ -169,12 +173,12 @@ fn signed_synths_match_native_voices() {
         ] {
             let expected = compare_block(
                 name,
-                &mut *reference,
-                &mut *rt,
+                (&mut *reference, &mut *rt),
                 events,
                 len,
                 reset,
                 automated.then_some(&attack),
+                &EMPTY_DEVICE_RESOURCES,
             );
             if len == 1031 {
                 if automated {
@@ -313,12 +317,12 @@ fn compare_operator(stock: &dyn NativeInstrumentDefinition, package: &InstalledP
             let step = Step(ParameterId::new(2).unwrap());
             let expected = compare_block(
                 "operator",
-                &mut *reference,
-                &mut *rt,
+                (&mut *reference, &mut *rt),
                 events,
                 len,
                 reset,
                 (len == 809).then_some(&step),
+                &EMPTY_DEVICE_RESOURCES,
             );
             if len == 1031 {
                 assert!(expected.iter().any(|f| f[0] != 0.));
@@ -332,14 +336,170 @@ fn compare_operator(stock: &dyn NativeInstrumentDefinition, package: &InstalledP
     }
 }
 
+fn compare_wavetable(stock: &dyn NativeInstrumentDefinition, package: &InstalledPackageInstrument) {
+    use hex_devices::wavetable::{
+        GAIN, INTERPOLATION, RELEASE, TABLE_POSITION, VOICE_LIMIT, WavetableState,
+    };
+    use hex_lattice::{
+        BorrowedDeviceResources, DeviceResourceIdentity, DeviceResourcePcm, DeviceResourceView,
+    };
+    use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot};
+
+    let binding = DeviceAssetReference {
+        slot: DeviceAssetSlot::new(1).unwrap(),
+        asset: DeviceAssetKey::new(7).unwrap(),
+    };
+    let mono: Vec<f32> = (0..512)
+        .map(|i| (i as f32 * if i < 256 { 0.024 } else { 0.073 }).sin())
+        .collect();
+    let stereo: Vec<_> = mono.iter().map(|&s| [s, -s * 0.75]).collect();
+    let on = [
+        Event::NoteOn {
+            frame_offset: 17,
+            occurrence_id: 1,
+            pitch: 61,
+            velocity: 99,
+        },
+        Event::PitchBend {
+            frame_offset: 513,
+            value: 1280,
+        },
+    ];
+    let off = [Event::NoteOff {
+        frame_offset: 9,
+        occurrence_id: 1,
+    }];
+    let mut empty = package
+        .prepare_instrument(
+            &package.default_state().unwrap(),
+            &DevicePreparationContext {
+                sample_rate: 48000,
+                tuning: &TuningTable::default(),
+                resources: &EMPTY_DEVICE_RESOURCES,
+            },
+        )
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap()
+        .create_runtime_with_resources(&EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    let mut silent = [[0.; 2]; 64];
+    empty
+        .preflight_events(&on[..1], silent.len(), &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    empty.process_block(&on[..1], &mut silent, &EMPTY_DEVICE_RESOURCES);
+    assert_eq!(silent, [[0.; 2]; 64]);
+
+    for pcm in [
+        DeviceResourcePcm::Mono(&mono),
+        DeviceResourcePcm::Stereo(&stereo),
+    ] {
+        let view = DeviceResourceView {
+            slot: binding.slot,
+            identity: DeviceResourceIdentity {
+                asset: binding.asset,
+                content: [3; 32],
+                derivation_version: 1,
+                derivation: [4; 32],
+            },
+            sample_rate: 32000,
+            pcm,
+        };
+        let views = [view];
+        let resources = BorrowedDeviceResources(&views);
+        for sample_rate in [44100, 48000, 96000] {
+            let ctx = DevicePreparationContext {
+                sample_rate,
+                tuning: &TuningTable::default(),
+                resources: &resources,
+            };
+            let mut native = WavetableState {
+                slot: Some(binding.slot),
+                ..WavetableState::empty()
+            }
+            .to_native_with_asset(binding)
+            .unwrap();
+            let mut installed = package
+                .default_state()
+                .unwrap()
+                .with_asset_references(vec![binding])
+                .unwrap();
+            let malformed = [DeviceResourceView {
+                pcm: DeviceResourcePcm::Mono(&mono[..511]),
+                ..view
+            }];
+            assert!(
+                package
+                    .prepare_instrument(
+                        &installed,
+                        &DevicePreparationContext {
+                            resources: &BorrowedDeviceResources(&malformed),
+                            ..ctx
+                        }
+                    )
+                    .is_err()
+            );
+            for (id, value) in [
+                (TABLE_POSITION, ParameterValue::Float(0.625)),
+                (GAIN, ParameterValue::Float(0.7)),
+                (INTERPOLATION, ParameterValue::Choice(0)),
+                (RELEASE, ParameterValue::Float(0.004)),
+                (VOICE_LIMIT, ParameterValue::Float(8.)),
+            ] {
+                native = stock.patch_parameter(&native, id, value).unwrap();
+                installed = package.patch_parameter(&installed, id, value).unwrap();
+            }
+            let prepare =
+                |def: &dyn NativeInstrumentDefinition,
+                 state: &hex_lattice_contract::NativeDeviceState| {
+                    def.prepare_instrument(state, &ctx)
+                        .unwrap()
+                        .prepare_mutable_runtime()
+                        .unwrap()
+                        .unwrap()
+                };
+            let a = prepare(stock, &native);
+            let b = prepare(package, &installed);
+            assert_eq!(a.max_release_tail_frames(), b.max_release_tail_frames());
+            let mut reference = a.create_runtime_with_resources(&resources).unwrap();
+            let mut rt = b.create_runtime_with_resources(&resources).unwrap();
+            for (events, len, reset) in [
+                (&on[..], 1031, false),
+                (&off[..], 511, false),
+                (&[][..], 129, false),
+                (&on[..], 1031, true),
+            ] {
+                let output = compare_block(
+                    "wavetable",
+                    (&mut *reference, &mut *rt),
+                    events,
+                    len,
+                    reset,
+                    None,
+                    &resources,
+                );
+                if events.is_empty() {
+                    assert!(output.iter().all(|f| *f == [0.; 2]));
+                } else {
+                    assert!(output.iter().any(|f| f[0] != 0.));
+                }
+            }
+        }
+    }
+}
+
 fn compare_block(
     name: &str,
-    reference: &mut dyn hex_lattice::MutableInstrumentRuntime,
-    rt: &mut dyn hex_lattice::MutableInstrumentRuntime,
+    (reference, rt): (
+        &mut dyn hex_lattice::MutableInstrumentRuntime,
+        &mut dyn hex_lattice::MutableInstrumentRuntime,
+    ),
     events: &[Event],
     len: usize,
     reset: bool,
     step: Option<&Step>,
+    resources: &dyn hex_lattice::DeviceResources,
 ) -> Vec<[f32; 2]> {
     let mut expected = vec![[0.; 2]; len];
     let mut actual = expected.clone();
@@ -348,17 +508,15 @@ fn compare_block(
     }
     let render = |voice: &mut dyn hex_lattice::MutableInstrumentRuntime,
                   frames: &mut [[f32; 2]]| {
-        voice
-            .preflight_events(events, len, &EMPTY_DEVICE_RESOURCES)
-            .unwrap();
+        voice.preflight_events(events, len, resources).unwrap();
         if let Some(step) = step {
             let controls = voice.parameter_automation().unwrap();
             controls
-                .preflight(events, len, None, &[], step, &EMPTY_DEVICE_RESOURCES)
+                .preflight(events, len, None, &[], step, resources)
                 .unwrap();
-            controls.process(events, frames, None, &[], step, &EMPTY_DEVICE_RESOURCES);
+            controls.process(events, frames, None, &[], step, resources);
         } else {
-            voice.process_block(events, frames, &EMPTY_DEVICE_RESOURCES);
+            voice.process_block(events, frames, resources);
         }
     };
     render(reference, &mut expected);
