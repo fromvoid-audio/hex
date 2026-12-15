@@ -165,8 +165,21 @@ impl EffectModulation {
         };
         let host_input_count = host_route_count(DeviceAutomationTarget::HostInputGain);
         let host_output_count = host_route_count(DeviceAutomationTarget::HostOutputGain);
-        let provider_count =
-            bank.routes().len() - source_route_count - host_input_count - host_output_count;
+        let external_route_count = bank
+            .routes()
+            .iter()
+            .filter(|route| {
+                matches!(
+                    route.destination,
+                    ModulationDestination::PeerDevice { .. } | ModulationDestination::Mixer(_)
+                )
+            })
+            .count();
+        let provider_count = bank.routes().len()
+            - source_route_count
+            - host_input_count
+            - host_output_count
+            - external_route_count;
         let (native_count, foreign_count) = if foreign_targets.is_some() {
             (0, provider_count)
         } else {
@@ -270,6 +283,10 @@ impl EffectModulation {
                             range,
                         });
                     }
+                }
+                ModulationDestination::PeerDevice { .. } | ModulationDestination::Mixer(_) => {
+                    // Evaluated at project scope by `DawModulationRuntime`.
+                    continue;
                 }
                 _ => return Err(Invalid("modulation destination is unsupported")),
             }

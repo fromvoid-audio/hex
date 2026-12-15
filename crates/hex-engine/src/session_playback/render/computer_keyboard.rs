@@ -191,7 +191,7 @@ impl SessionPlayback {
                         .checked_add(block_span)
                         .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
                     let chunk = &mut output[offset..end];
-                    self.with_render_scratch_and_scalar(|playback, render_scratch, _| {
+                    self.with_render_scratch_and_scalar(|playback, render_scratch, _, _| {
                         playback.render_compensated_monitor_block(
                             chunk,
                             compensated::CompensatedBlockCall {
@@ -257,6 +257,7 @@ impl SessionPlayback {
                     ForeignRenderStage {
                         foreign: &mut *foreign,
                         external: None,
+                        daw: None,
                     },
                 )?;
                 if drain_edit_tails {
@@ -562,6 +563,7 @@ impl SessionPlayback {
                 ForeignRenderStage {
                     foreign: &mut hex_lattice::foreign::RefuseForeign,
                     external: None,
+                    daw: None,
                 },
             )?;
             if drain_edit_tails {

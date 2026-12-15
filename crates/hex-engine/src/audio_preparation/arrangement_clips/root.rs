@@ -441,6 +441,7 @@ impl ArrangementRootAssembly {
                 has_streamed_sources,
                 requires_scalar_automation: false,
                 shared_contexts: contexts,
+                daw_modulation: None,
             });
         }
         #[cfg(test)]
@@ -480,6 +481,7 @@ impl ArrangementRootAssembly {
             has_streamed_sources: _,
             requires_scalar_automation: _,
             shared_contexts,
+            daw_modulation: _,
         }) = self.project.take()
         {
             self.signal_graph = signal_graph.or(self.signal_graph.take());
@@ -619,6 +621,7 @@ impl ArrangementRootAssembly {
                 has_streamed_sources: _,
                 requires_scalar_automation: _,
                 shared_contexts: _,
+                daw_modulation: _,
             } = project;
             if !source_effects.is_empty() {
                 return Err(AudioStorageError::UnsupportedGraph);

@@ -633,6 +633,7 @@ fn registry_suffix_respects_order_and_power_without_processing_receiver_clips() 
             &native,
             &context,
             None,
+            &[],
         )
         .unwrap()
     };

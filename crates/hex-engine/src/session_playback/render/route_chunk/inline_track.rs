@@ -21,6 +21,7 @@ struct InlineTrackContext<'a> {
     effect_clock: &'a crate::effect_clock::ArrangementEffectClock<'a>,
     table: &'a hex_devices::SineTable,
     external: Option<&'a dyn hex_lattice::NativeExternalAutomationSet>,
+    daw: Option<&'a crate::daw_modulation::DawModulationRuntime>,
 }
 
 struct InlineTrackIo<'a, 'p, 'obs, 'obs_in, 'cap, P: MediaPages + ?Sized> {
@@ -73,7 +74,11 @@ impl SessionPlayback {
         let observer = &mut *sinks.observer;
         let capture = &mut *sinks.capture;
         let wave = &mut *sinks.wave;
-        let ForeignRenderStage { foreign, external } = stage;
+        let ForeignRenderStage {
+            foreign,
+            external,
+            daw,
+        } = stage;
         let region = self.active_loop_region();
         let loop_fade = region.and_then(|region| {
             crate::loop_seam::LoopEndFade::new(region, revision.arrangement().sample_rate())
@@ -109,6 +114,7 @@ impl SessionPlayback {
             effect_clock: &effect_clock,
             table,
             external,
+            daw,
         };
         let inline_ctx = InlineTrackContext {
             revision,
@@ -121,6 +127,7 @@ impl SessionPlayback {
             effect_clock: &effect_clock,
             table,
             external,
+            daw,
         };
         let mut release_cursor = 0;
         let mut sub_start = 0;
@@ -217,7 +224,11 @@ impl SessionPlayback {
                 capture,
                 wave,
             },
-            ForeignRenderStage { foreign, external },
+            ForeignRenderStage {
+                foreign,
+                external,
+                daw,
+            },
         )
     }
 
@@ -247,6 +258,9 @@ impl SessionPlayback {
             .scratch
             .mixer_recording
             .affects_track(self.scratch.routes[index].id);
+        let daw_modulated_track = ctx
+            .daw
+            .is_some_and(|d| d.affects_track(self.scratch.routes[index].id));
         let recording_override = self
             .capture_gain
             .gain_recording_override
@@ -287,7 +301,8 @@ impl SessionPlayback {
         let smoothing = self.scratch.track_faders[index].active()
             && !track.has_gain_automation()
             && recording_override.is_none()
-            && !mixer_recording_track;
+            && !mixer_recording_track
+            && !daw_modulated_track;
         let has_source_effects = self.source_effects.has_chain(index);
         let power_off_slot = self.tails.receiver_power_off_slots[index]
             .map(usize::from)
@@ -305,6 +320,7 @@ impl SessionPlayback {
             || !track.sends().is_empty()
             || track.has_gain_automation()
             || mixer_recording_track
+            || daw_modulated_track
             || smoothing
             || self.telemetry.device_metering
             || self.jump_crossfade_active(performance_frame);
@@ -314,13 +330,15 @@ impl SessionPlayback {
             || live_target
             || smoothing
             || mixer_recording_track
+            || daw_modulated_track
             || track.requires_ordered_processing();
         let already_mixed = self.telemetry.device_metering
             && !ordered
             && !stateful_effects
             && track.sends().is_empty()
             && !track.has_gain_automation()
-            && !mixer_recording_track;
+            && !mixer_recording_track
+            && !daw_modulated_track;
         let release_range = advance_release_range(&self.scratch.releases, io.release_cursor, index);
         let has_current_release = self.scratch.releases[release_range.clone()]
             .iter()
@@ -394,6 +412,7 @@ impl SessionPlayback {
                             already_mixed,
                             smoothing,
                         },
+                        daw: ctx.daw,
                     },
                     render_output,
                     output,

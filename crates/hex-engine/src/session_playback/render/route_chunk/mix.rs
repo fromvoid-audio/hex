@@ -18,6 +18,7 @@ pub(super) struct TrackMixChunk<'a> {
     pub(super) arrangement_frame: u64,
     pub(super) frame_offset: usize,
     pub(super) options: TrackMixOptions,
+    pub(super) daw: Option<&'a crate::daw_modulation::DawModulationRuntime>,
 }
 
 pub(super) fn advance_track_index_range<T>(
@@ -117,6 +118,7 @@ impl SessionPlayback {
             arrangement_frame,
             frame_offset,
             options,
+            daw,
         } = chunk;
         let len = render_output.len();
         if len > 0 && arrangement_frame.checked_add((len - 1) as u64).is_none() {
@@ -133,9 +135,11 @@ impl SessionPlayback {
             .capture_gain
             .gain_recording_override
             .filter(|_| recording_track);
+        let daw_modulated_track = daw.is_some_and(|d| d.affects_track(track_id));
         let write_back = capture.is_some() || self.telemetry.device_metering;
         let static_mix = !recording_track
             && !mixer_recording_track
+            && !daw_modulated_track
             && !track.has_gain_automation()
             && !options.smoothing
             && !self.scratch.track_faders[index].mute_active()
@@ -199,13 +203,16 @@ impl SessionPlayback {
             } else {
                 Default::default()
             };
+            let daw_gain = daw.and_then(|d| d.track_gain_at(track_id, frame_index));
+            let daw_pan = daw.and_then(|d| d.track_pan_at(track_id, frame_index));
+            let has_daw_mix = daw_gain.is_some() || daw_pan.is_some();
             let mix = if let Some(gain) = live_gain {
                 track.recording_mix(gain)
-            } else if live_mixer.has_mix_override() {
+            } else if live_mixer.has_mix_override() || has_daw_mix {
                 track.mix_with_live_override(
                     content_frame,
-                    live_mixer.gain,
-                    live_mixer.balance,
+                    live_mixer.gain.or(daw_gain),
+                    live_mixer.balance.or(daw_pan),
                     live_mixer.muted,
                 )
             } else if track.has_gain_automation() {
@@ -214,7 +221,7 @@ impl SessionPlayback {
                 track.mix()
             };
             let tap_fader = self.scratch.track_faders[index];
-            let mix = if live_gain.is_some() || live_mixer.has_mix_override() {
+            let mix = if live_gain.is_some() || live_mixer.has_mix_override() || has_daw_mix {
                 self.scratch.track_faders[index].follow(mix.channel_gain());
                 if self.scratch.track_faders[index].mute_active() {
                     let scale = self.scratch.track_faders[index].next_mute_scale();
@@ -260,6 +267,15 @@ impl SessionPlayback {
                     let return_index = send.return_index;
                     let send_gain = live_mixer
                         .send_override(send_index)
+                        .or_else(|| {
+                            daw.and_then(|d| {
+                                d.track_send_at(
+                                    track_id,
+                                    return_buses[return_index].id,
+                                    frame_index,
+                                )
+                            })
+                        })
                         .unwrap_or_else(|| track.send_gain_at(send_index, content_frame));
                     let contribution = if return_buses[return_index].pre_fader {
                         tap_fader.pre_fader(mix, *source)

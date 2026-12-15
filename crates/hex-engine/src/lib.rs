@@ -10,11 +10,15 @@
 //! Does not edit canonical projects, open media files/devices, own page-worker queues or infer
 //! physical deadlines from headless checks. Callback paths borrow prepared data;
 //! control owns preparation and final destruction.
+mod daw_modulation;
 #[cfg(test)]
 mod external_hardware_tests;
 mod native_effect_storage;
 mod serial_effect_power;
 mod source_effect_stage;
+pub use daw_modulation::{
+    DAW_MODULATION_CHUNK_FRAMES, DawModulationRuntime, PreparedDawModulation,
+};
 pub(crate) use hex_devices::SineTable;
 pub use hex_lattice::ProcessorAuditionSelection;
 pub use hex_lattice::ProcessorChainOwner;

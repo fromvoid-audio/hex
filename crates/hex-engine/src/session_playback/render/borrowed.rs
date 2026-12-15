@@ -384,6 +384,9 @@ impl SessionPlayback {
                 tail.rollback_block();
             }
             self.return_effect_tails.rollback_block();
+            if let Some(daw) = self.daw_modulation.as_deref_mut() {
+                daw.rollback_block();
+            }
             if let Some(capture) = capture.as_mut() {
                 capture.invalidate();
             }

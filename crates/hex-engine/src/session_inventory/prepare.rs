@@ -194,6 +194,24 @@ impl PreparedSessionInventory {
             crate::gain_envelope::validate_project(project)?;
             crate::compile::validate_source_midi_roots(project)?;
         }
+        let daw_external_targets =
+            crate::daw_modulation::PreparedDawModulation::peer_external_targets(project)?;
+        let merged_external_buf: Vec<crate::device_automation::NativeParameterInputTarget>;
+        let external_inputs = if !daw_external_targets.is_empty() {
+            let mut merged = Vec::with_capacity(external_inputs.len() + daw_external_targets.len());
+            merged.extend_from_slice(external_inputs);
+            for target in daw_external_targets {
+                if !merged.iter().any(|existing| {
+                    existing.device() == target.device() && existing.target() == target.target()
+                }) {
+                    merged.push(target);
+                }
+            }
+            merged_external_buf = merged;
+            merged_external_buf.as_slice()
+        } else {
+            external_inputs
+        };
         let routed_plan = RoutedMidiPlan::prepare(project)?;
         if !project_already_validated {
             crate::return_feed_plan::ReturnFeedPlan::validate_admission(project)?;

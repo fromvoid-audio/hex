@@ -60,6 +60,26 @@ pub(super) fn compile_project_inner<'a>(
     // accepting a saved tuned project and silently playing equal temperament.
     validate_serial_effect_units(snapshot, registry)?;
     crate::device_automation::validate_project_with_registry(snapshot, registry)?;
+    let daw_modulation =
+        crate::daw_modulation::PreparedDawModulation::prepare(snapshot)?.map(Arc::new);
+    let merged_external_buf: Vec<crate::device_automation::NativeParameterInputTarget>;
+    let external_inputs = if let Some(daw) = daw_modulation.as_deref()
+        && !daw.external_targets().is_empty()
+    {
+        let mut merged = Vec::with_capacity(external_inputs.len() + daw.external_targets().len());
+        merged.extend_from_slice(external_inputs);
+        for &target in daw.external_targets() {
+            if !merged.iter().any(|existing| {
+                existing.device() == target.device() && existing.target() == target.target()
+            }) {
+                merged.push(target);
+            }
+        }
+        merged_external_buf = merged;
+        merged_external_buf.as_slice()
+    } else {
+        external_inputs
+    };
     let (foreign_bytes, _) = crate::foreign_automation::candidate::quote_ordinary(snapshot)
         .map_err(|_| Invalid("authored vst3 project exceeds its preparation bounds"))?;
     if foreign_bytes > hex_lattice::MAX_PROCESSOR_BANK_RUNTIME_BYTES {
@@ -355,6 +375,28 @@ pub(super) fn compile_project_inner<'a>(
                 send_envelopes.push(env);
             }
         }
+        if let Some(daw) = daw_modulation.as_deref() {
+            for return_id in daw.modulated_sends_for_track(track.id()) {
+                let return_index = snapshot
+                    .return_tracks()
+                    .iter()
+                    .position(|candidate| candidate.id() == return_id)
+                    .ok_or(Invalid(
+                        "modulated send return target is missing during compile",
+                    ))?;
+                if sends
+                    .iter()
+                    .any(|existing| existing.return_index == return_index)
+                {
+                    continue;
+                }
+                sends.push(crate::CompiledSend {
+                    return_index,
+                    gain: 0.0,
+                });
+                send_envelopes.push(None);
+            }
+        }
         let balance_envelope = if reads_auto {
             crate::mixer_envelope::PreparedMixerLane::prepare(
                 track.balance_lane(),
@@ -602,7 +644,14 @@ pub(super) fn compile_project_inner<'a>(
             tuning: project.shared_contexts().tuning(),
             resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
         };
-        prepare_source_effect_recipes(&project, snapshot, registry, &context, native_input)?
+        prepare_source_effect_recipes(
+            &project,
+            snapshot,
+            registry,
+            &context,
+            native_input,
+            external_inputs,
+        )?
     };
     project.signal_graph = crate::signal_graph::SignalGraph::prepare(&project, &feeds, snapshot)?;
     project.main_output_latency_frames = crate::main_chain::output_latency(
@@ -621,6 +670,17 @@ pub(super) fn compile_project_inner<'a>(
             track.source_mix = crate::PreparedTrackMix::identity();
         }
     }
+    if let Some(daw) = daw_modulation.as_deref() {
+        for track in &mut project.tracks {
+            if track
+                .canonical_track_id()
+                .is_some_and(|id| daw.affects_track(id))
+            {
+                track.source_mix = crate::PreparedTrackMix::identity();
+            }
+        }
+    }
+    project.daw_modulation = daw_modulation;
     Ok((
         project,
         previews.map(std::mem::take).unwrap_or_default(),

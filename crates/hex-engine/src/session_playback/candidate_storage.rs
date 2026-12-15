@@ -135,9 +135,11 @@ impl SessionPlayback {
                     return_fade: _,
                     jump_crossfade,
                 },
+            daw_modulation,
         } = self;
         // The closed owner has no source effect lease or backing quote yet.
         if native_removal.is_some()
+            || daw_modulation.is_some()
             || main_pass_delay.is_some()
             || jump_crossfade.is_some()
             || !source_effects.is_empty()

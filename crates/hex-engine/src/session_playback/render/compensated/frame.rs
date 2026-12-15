@@ -37,7 +37,11 @@ impl SessionPlayback {
             resident_source,
             live_audio,
         } = call;
-        let ForeignRenderStage { foreign, external } = stage;
+        let ForeignRenderStage {
+            foreign,
+            external,
+            daw,
+        } = stage;
         let loop_fade = self
             .active_loop_region_at(arrangement_frame)
             .and_then(|region| {
@@ -413,6 +417,7 @@ impl SessionPlayback {
                                             region.filter(|region| region.enabled())
                                         },
                                         timing: &timing,
+                                        daw,
                                     },
                                     index,
                                     &mut generator,
@@ -656,6 +661,10 @@ impl SessionPlayback {
                     }
                     frame = if bus.muted {
                         [0.0; 2]
+                    } else if let Some(daw) = daw.filter(|d| d.affects_return(bus.id)) {
+                        let gain = daw.return_gain_at(bus.id, 0).unwrap_or(bus.gain);
+                        let pan = daw.return_pan_at(bus.id, 0).unwrap_or(0.0);
+                        crate::daw_modulation::apply_gain_and_pan(frame, gain, pan)
                     } else {
                         [frame[0] * bus.gain, frame[1] * bus.gain]
                     };

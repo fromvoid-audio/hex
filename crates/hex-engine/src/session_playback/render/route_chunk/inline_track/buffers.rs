@@ -208,6 +208,7 @@ impl SessionPlayback {
                     ctx.region.filter(|region| region.enabled())
                 },
                 timing: ctx.timing,
+                daw: ctx.daw,
             },
             index,
             generator,

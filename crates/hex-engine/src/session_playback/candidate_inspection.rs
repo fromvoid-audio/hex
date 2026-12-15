@@ -346,6 +346,7 @@ impl SessionPlayback {
             return_chains,
             main_chain,
             render_scratch: _,
+            daw_modulation: _,
             return_effect_tails,
             mutable_instruments,
             foreign_arrangement,

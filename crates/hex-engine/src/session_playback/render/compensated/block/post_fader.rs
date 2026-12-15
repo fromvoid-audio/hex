@@ -805,7 +805,11 @@ impl SessionPlayback {
         let observer = &mut *io.observer;
         let capture = &mut *io.capture;
         let return_written_mask = &mut *io.return_written_mask;
-        let ForeignRenderStage { foreign, external } = stage;
+        let ForeignRenderStage {
+            foreign,
+            external,
+            daw: _,
+        } = stage;
         let count = ctx.count;
         if index < 64 && (*return_written_mask & (1_u64 << index)) == 0 {
             self.scratch.returns[index][..count].fill([0.0; 2]);

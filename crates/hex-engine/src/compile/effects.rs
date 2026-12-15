@@ -143,6 +143,7 @@ pub(crate) fn prepare_source_effect_recipes(
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     context: &hex_lattice::DevicePreparationContext<'_>,
     native_input: Option<crate::NativeParameterInputTarget>,
+    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
 ) -> Result<Vec<crate::source_effect_stage::PreparedSourceEffects>, Invalid> {
     let count = compiled
         .tracks
@@ -186,8 +187,14 @@ pub(crate) fn prepare_source_effect_recipes(
                     .is_some_and(|bound| bound.value() == receiver.get())
             })
         });
-        let instances =
-            prepare_source_effect_suffix_with_input(arrangement, source, registry, context, input)?;
+        let instances = prepare_source_effect_suffix_with_input(
+            arrangement,
+            source,
+            registry,
+            context,
+            input,
+            external_inputs,
+        )?;
         let factory_bytes = instances.iter().try_fold(0usize, |bytes, instance| {
             bytes
                 .checked_add(metadata::factory_bytes(instance, registry)?)
@@ -213,7 +220,7 @@ pub fn prepare_source_effect_suffix(
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     context: &hex_lattice::DevicePreparationContext<'_>,
 ) -> Result<Vec<hex_lattice::PreparedRuntimeInstance>, Invalid> {
-    prepare_source_effect_suffix_with_input(arrangement, source_id, registry, context, None)
+    prepare_source_effect_suffix_with_input(arrangement, source_id, registry, context, None, &[])
 }
 
 fn prepare_source_effect_suffix_with_input(
@@ -222,6 +229,7 @@ fn prepare_source_effect_suffix_with_input(
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     context: &hex_lattice::DevicePreparationContext<'_>,
     native_input: Option<crate::NativeParameterInputTarget>,
+    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
 ) -> Result<Vec<hex_lattice::PreparedRuntimeInstance>, Invalid> {
     let source = arrangement
         .native_source(source_id)
@@ -260,7 +268,7 @@ fn prepare_source_effect_suffix_with_input(
         context,
         registry,
         native_input,
-        &[],
+        external_inputs,
     )?;
     if !plan
         .device_chain
@@ -503,8 +511,13 @@ pub(crate) fn compile_effect_devices_reusing_previous(
                 hex_lattice_contract::DeviceAutomationTarget::Vst3 { .. }
             )
         });
-        let mut automation = if !reads_auto {
+        let has_external_for_device = external_inputs
+            .iter()
+            .any(|target| target.device() == device.id());
+        let mut automation = if !reads_auto && !has_external_for_device {
             hex_lattice::PreparedParameterAutomation::default()
+        } else if !reads_auto {
+            crate::device_automation::prepare_external_only(device, registry, external_inputs)?
         } else if has_vst3_lane {
             if external_inputs
                 .iter()
