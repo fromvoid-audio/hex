@@ -2944,6 +2944,7 @@ dependencies = [
  "hex-text",
  "hex-tuning",
  "libc",
+ "ring",
  "rustix 1.1.5",
  "same-file",
  "serde",

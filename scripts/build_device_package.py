@@ -7,7 +7,7 @@ deterministic `.hexdevice` archive (`HEXDEV01` format matching `hex-storage::dev
 and writes a provenance/build receipt containing source, pinned SDK header, compiler,
 target, and content SHA-256 hashes.
 
-Never invokes production code signing or purchases certificates; development/test
+Supply an Ed25519 private key to sign a distribution manifest. Unsigned development/test
 packages use an explicitly isolated `reviewed_development_test` provenance tier.
 """
 
@@ -52,6 +52,33 @@ def compiler_identity(cc: str) -> str:
     return out.splitlines()[0].strip() if out else cc
 
 
+def sign_manifest(manifest: dict[str, Any], key: Path, openssl: str) -> None:
+    """Sign the canonical manifest with OpenSSL 3+, keeping the private key local."""
+    public = subprocess.check_output(
+        [openssl, "pkey", "-in", str(key), "-pubout", "-outform", "DER"]
+    )
+    # RFC 8410 SubjectPublicKeyInfo for Ed25519, followed by the raw public key.
+    if len(public) != 44 or public[:12] != bytes.fromhex("302a300506032b6570032100"):
+        raise ValueError("expected an Ed25519 private key")
+    manifest["provenance"] = {
+        "tier": "signed_distribution",
+        "publisher_key_id": public[12:].hex(),
+        "signature_hex": "",
+    }
+    message = b"HEXDEV01/Ed25519/v1\0" + json.dumps(
+        manifest, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
+    with tempfile.TemporaryDirectory() as td:
+        path = Path(td) / "manifest"
+        path.write_bytes(message)
+        signature = subprocess.check_output(
+            [openssl, "pkeyutl", "-sign", "-rawin", "-inkey", str(key), "-in", str(path)]
+        )
+    if len(signature) != 64:
+        raise ValueError("expected a 64-byte Ed25519 signature")
+    manifest["provenance"]["signature_hex"] = signature.hex()
+
+
 def build_package(
     *,
     c_source: Path,
@@ -70,6 +97,8 @@ def build_package(
     out_archive: Path,
     out_receipt: Path,
     expected_sdk_header_sha256: str | None = None,
+    signing_key: Path | None = None,
+    openssl: str = "openssl",
     cc: str = "clang",
     min_os_version: str = "14.0",
 ) -> dict[str, Any]:
@@ -157,6 +186,9 @@ def build_package(
         },
     }
 
+    if signing_key is not None:
+        sign_manifest(manifest, signing_key, openssl)
+
     entries = [
         {
             "path": rel,
@@ -202,8 +234,8 @@ def build_package(
         "archive_path": str(out_archive),
         "archive_sha256": sha256_bytes(bytes(archive_bytes)),
         "content_digests": content_digests,
-        "provenance_tier": "reviewed_development_test",
-        "authorization_sha256": auth_sha,
+        "provenance_tier": manifest["provenance"]["tier"],
+        **{k: v for k, v in manifest["provenance"].items() if k in ("publisher_key_id", "authorization_sha256")},
     }
     out_receipt.parent.mkdir(parents=True, exist_ok=True)
     out_receipt.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -219,6 +251,8 @@ def parse_version(raw: str) -> tuple[int, int, int]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build a reproducible .hexdevice native package.")
+    parser.add_argument("--signing-key", type=Path)
+    parser.add_argument("--openssl", default="openssl")
     parser.add_argument("--source", required=True, type=Path)
     parser.add_argument("--type-id", required=True)
     parser.add_argument("--display-name", required=True)
@@ -240,6 +274,8 @@ def main(argv: list[str] | None = None) -> int:
     ui_schema = json.loads(args.ui_schema_json.read_text(encoding="utf-8")) if args.ui_schema_json else None
     try:
         receipt = build_package(
+            signing_key=args.signing_key,
+            openssl=args.openssl,
             c_source=args.source,
             type_id=args.type_id,
             display_name=args.display_name,

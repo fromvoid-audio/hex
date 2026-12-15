@@ -1137,3 +1137,66 @@ fn install_file_and_catalog_read_refuse_symlinks() {
     std::os::unix::fs::symlink(&moved_catalog, &catalog_path).unwrap();
     assert!(matches!(catalog.list(), Err(PackageInstallError::Io(_))));
 }
+
+#[test]
+fn signed_release_binds_publisher_metadata_and_payload_before_install() {
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    let (dev, auth) = test_policy();
+    let fixture = make_valid_archive("hex.factory", "hex.pkg.utility", (1, 0, 0), 4, &auth);
+    let parsed = archive::parse_and_validate_archive(&fixture, &dev).unwrap();
+    let mut manifest = parsed.manifest;
+    let files: Vec<_> = parsed
+        .files
+        .iter()
+        .map(|(path, bytes)| {
+            (
+                path.as_str(),
+                ArchiveEntryKind::RegularFile,
+                ArchiveCompression::Stored,
+                bytes.len(),
+                *bytes,
+            )
+        })
+        .collect();
+    let signer = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+    let key = archive::sha256_bytes_to_hex(signer.public_key().as_ref());
+    manifest.provenance = PackageProvenance::SignedDistribution {
+        publisher_key_id: key.clone(),
+        signature_hex: String::new(),
+    };
+    let signature = signer.sign(&archive::signing_message(&manifest).unwrap());
+    let PackageProvenance::SignedDistribution { signature_hex, .. } = &mut manifest.provenance
+    else {
+        unreachable!()
+    };
+    *signature_hex = archive::sha256_bytes_to_hex(signature.as_ref());
+    let release = encode_hexdevice_archive(&manifest, &files).unwrap();
+    let tmp = TempLib::new("signed");
+    let catalog = DevicePackageCatalog::open_and_recover(&tmp.0).unwrap();
+    let mut policy = AdmissionPolicy::host_default();
+    policy.allow_distribution_key("different.publisher", key.clone());
+    assert!(matches!(
+        catalog.install_bytes(&release, &policy, None),
+        Err(PackageInstallError::UntrustedProvenance(_))
+    ));
+    policy.allow_distribution_key("hex.factory", key);
+    let mut damaged = release.clone();
+    *damaged.last_mut().unwrap() ^= 1;
+    assert!(matches!(
+        catalog.install_bytes(&damaged, &policy, None),
+        Err(PackageInstallError::DigestMismatch(_))
+    ));
+    manifest.package_minor += 1;
+    let changed = encode_hexdevice_archive(&manifest, &files).unwrap();
+    assert!(matches!(
+        catalog.install_bytes(&changed, &policy, None),
+        Err(PackageInstallError::UntrustedProvenance(_))
+    ));
+    assert!(catalog.list().unwrap().is_empty());
+    assert!(matches!(
+        catalog.install_bytes(&release, &policy, None),
+        Ok(InstallOutcome::Installed(_))
+    ));
+    assert_eq!(catalog.list().unwrap().len(), 1);
+}
