@@ -6,7 +6,7 @@ use hex_lattice_contract::package_abi::*;
 #[derive(Clone, Copy)]
 struct Voice {
     note: PreparedVoice,
-    slot: u8,
+    id: u64,
     age: u64,
     gate: u64,
 }
@@ -42,13 +42,20 @@ impl Bank {
         })
     }
 
-    fn event(&mut self, event: &AbiNoteEvent) -> Option<()> {
+    pub fn active_ids(&self, out: &mut [u64]) -> usize {
+        for (dst, voice) in out.iter_mut().zip(&self.voices) {
+            *dst = voice.id;
+        }
+        out[..self.voices.len()].sort_unstable();
+        self.voices.len()
+    }
+    fn event(&mut self, event: &AbiNoteEvent, id: u64) -> Option<()> {
         match event.kind {
             NOTE_EVENT_ON => {
                 let velocity = (event.velocity * 127.).round() as u8;
                 let index = usize::from(event.note) * 127 + usize::from(velocity.checked_sub(1)?);
                 let note = (*self.prepared.get(index)?)?;
-                // Up to 16 held notes. If tails fill the rest of the bank,
+                // If release tails fill the rest of the bank,
                 // retire the oldest released occurrence before admitting more.
                 if self.voices.len() == 64 {
                     let released = self.voices.iter().position(|v| v.gate != u64::MAX)?;
@@ -56,7 +63,7 @@ impl Bank {
                 }
                 self.voices.push(Voice {
                     note,
-                    slot: event.channel,
+                    id,
                     age: 0,
                     gate: u64::MAX,
                 });
@@ -65,7 +72,7 @@ impl Bank {
                 let v = self
                     .voices
                     .iter_mut()
-                    .find(|v| v.slot == event.channel && v.gate == u64::MAX)?;
+                    .find(|v| v.id == id && v.gate == u64::MAX)?;
                 v.gate = v.age;
             }
             _ => return None,
@@ -77,6 +84,7 @@ impl Bank {
         &mut self,
         block: &mut [[f32; 2]],
         mut events: &[AbiNoteEvent],
+        mut ids: &[u64],
         flags: u32,
     ) -> Option<()> {
         if flags & PROCESS_RESET != 0 {
@@ -87,7 +95,9 @@ impl Bank {
                 .split_first()
                 .filter(|(e, _)| e.sample_offset as usize == frame)
             {
-                self.event(e)?;
+                let (&id, tail) = ids.split_first()?;
+                ids = tail;
+                self.event(e, id)?;
                 events = rest;
             }
             let mut sample = 0.;

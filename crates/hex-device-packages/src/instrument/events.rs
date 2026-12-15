@@ -22,8 +22,11 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
         local_offset: u32,
     ) -> Option<AbiNoteEvent> {
         let slotted = self.capabilities & CAP_NOTE_SLOTS != 0;
-        // The fixed occurrence table has exactly NOTE_SLOT_COUNT entries.
-        let channel = |slot: usize| if slotted { slot as u8 } else { 0 };
+        // The identity lane overrides legacy slots. Keep channel zero (16
+        // for per-note timbre) so ordinary v1 event validation still applies.
+        let use_slots = slotted
+            && self.capabilities & hex_lattice_contract::package_abi::CAP_VOICE_IDENTITIES == 0;
+        let channel = |slot: usize| if use_slots { slot as u8 } else { 0 };
         match ev {
             NativeInstrumentEvent::NoteOn {
                 occurrence_id,
@@ -31,7 +34,9 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                 velocity,
                 ..
             } => {
-                let slot = self.active_occurrences.iter().position(Option::is_none)?;
+                let slot = self.active_occurrences[..self.voice_limit]
+                    .iter()
+                    .position(Option::is_none)?;
                 self.active_occurrences[slot] = Some((occurrence_id, pitch));
                 let detune_cents = self.note_detune_cents[usize::from(pitch.min(127))];
                 Some(AbiNoteEvent {
@@ -216,7 +221,8 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
             }
             return Ok(());
         }
-        let mut active = self.active_occurrences;
+        let mut held = self.active_occurrences;
+        let active = &mut held[..self.voice_limit];
         let mut last_offset = 0usize;
         for &ev in events {
             let offset = ev.frame_offset();

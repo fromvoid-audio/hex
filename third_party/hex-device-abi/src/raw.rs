@@ -171,6 +171,12 @@ type InstrumentModulationFn = unsafe extern "C" fn(
     *const hex_lattice_contract::package_abi::AbiInstrumentModulation,
 );
 type InstrumentClockFn = unsafe extern "C" fn(*mut c_void, *const AbiInstrumentClock);
+type IdsFn =
+    unsafe extern "C" fn(*mut c_void, *const hex_lattice_contract::package_abi::AbiNoteIdentities);
+type VoiceStatusFn = unsafe extern "C" fn(
+    *const c_void,
+    *mut hex_lattice_contract::package_abi::AbiVoiceStatus,
+) -> i32;
 type PressureFn = unsafe extern "C" fn(
     *mut c_void,
     *const hex_lattice_contract::package_abi::AbiPressureRoute,
@@ -195,6 +201,7 @@ struct LibraryLease {
     prepare: Option<PrepareFn>,
     clock: Option<ClockFn>,
     instrument_clock: Option<(CheckClockFn, InstrumentClockFn)>,
+    identities: Option<(IdsFn, VoiceStatusFn)>,
     pressure: Option<PressureFn>,
     tuning: Option<TuningFn>,
     audition: Option<AuditionFn>,
@@ -512,6 +519,25 @@ impl RawPackageModule {
         } else {
             None
         };
+        let identities = if descriptor.capabilities
+            & hex_lattice_contract::package_abi::CAP_VOICE_IDENTITIES
+            != 0
+        {
+            // SAFETY: Negotiation requires both signatures. The module lease
+            // keeps the exports loaded for the instance lifetime.
+            Some(unsafe {
+                (
+                    *handle
+                        .get::<IdsFn>(b"hex_device_abi_v1_note_identities\0")
+                        .map_err(|_| AbiStatus::UnsupportedAbi)?,
+                    *handle
+                        .get::<VoiceStatusFn>(b"hex_device_abi_v1_voice_status\0")
+                        .map_err(|_| AbiStatus::UnsupportedAbi)?,
+                )
+            })
+        } else {
+            None
+        };
         let pressure = if descriptor.capabilities
             & hex_lattice_contract::package_abi::CAP_INSTRUMENT_PRESSURE
             != 0
@@ -624,6 +650,7 @@ impl RawPackageModule {
                 finish,
                 clock,
                 instrument_clock,
+                identities,
                 pressure,
                 tuning,
                 audition,
@@ -751,6 +778,32 @@ impl RawPackageInstance {
             // borrowed for this call only. The module must copy it.
             unsafe { send(self.ptr, clock) };
         }
+    }
+
+    pub(crate) fn note_identities(
+        &mut self,
+        ids: &hex_lattice_contract::package_abi::AbiNoteIdentities,
+    ) {
+        if let Some((send, _)) = self.lease.identities {
+            // SAFETY: Unique live instance, initialized array borrowed only
+            // during this synchronous call. The module must copy the IDs.
+            unsafe { send(self.ptr, ids) };
+        }
+    }
+
+    pub(crate) fn voice_status(
+        &self,
+    ) -> Result<hex_lattice_contract::package_abi::AbiVoiceStatus, AbiStatus> {
+        let (_, read) = self.lease.identities.ok_or(AbiStatus::UnsupportedAbi)?;
+        let mut status = hex_lattice_contract::package_abi::AbiVoiceStatus::empty();
+        // SAFETY: The negotiated read-only call borrows this live instance
+        // and a fixed initialized output for the call only.
+        let result = AbiStatus::from_i32(unsafe { read(self.ptr, &mut status) });
+        if result != AbiStatus::Ok {
+            return Err(result);
+        }
+        status.active()?;
+        Ok(status)
     }
 
     pub(crate) fn prepare_pressure(
@@ -1392,6 +1445,7 @@ mod tests {
             finish: None,
             clock: None,
             instrument_clock: None,
+            identities: None,
             pressure: None,
             tuning: None,
             audition: None,
@@ -1490,6 +1544,7 @@ mod tests {
                 finish: None,
                 clock: None,
                 instrument_clock: None,
+                identities: None,
                 pressure: None,
                 tuning: None,
                 audition: None,
@@ -1599,6 +1654,7 @@ mod tests {
             finish: None,
             clock: None,
             instrument_clock: None,
+            identities: None,
             pressure: None,
             tuning: Some(test_tuning),
             audition: None,

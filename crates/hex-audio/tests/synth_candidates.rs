@@ -115,6 +115,21 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
             .unwrap();
             if let Some(voice) = voice {
                 assert_eq!(
+                    factory.supports_active_occurrence_ids(),
+                    voice.supports_active_occurrence_ids(),
+                    "{name}"
+                );
+                assert_eq!(
+                    factory.max_active_occurrences(),
+                    voice.max_active_occurrences(),
+                    "{name}"
+                );
+                assert_eq!(
+                    factory.steals_releasing_voices(),
+                    voice.steals_releasing_voices(),
+                    "{name}"
+                );
+                assert_eq!(
                     factory.max_release_tail_frames(),
                     voice.max_release_tail_frames(),
                     "{name} at {sample_rate} Hz"
@@ -303,6 +318,44 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
             assert_eq!(render(false), smoothed);
             reference.reset();
             rt.reset();
+        }
+        if name == "fm4" {
+            let chord: Vec<_> = (0..32_u64)
+                .map(|id| Event::NoteOn {
+                    frame_offset: id as usize,
+                    occurrence_id: (1_u64 << 40) + id,
+                    pitch: 60,
+                    velocity: 15,
+                })
+                .collect();
+            compare_block(
+                name,
+                (&mut *reference, &mut *rt),
+                &chord,
+                511,
+                true,
+                None,
+                &EMPTY_DEVICE_RESOURCES,
+            );
+            let mut short = [0; 31];
+            assert!(rt.active_occurrence_ids(&mut short).is_err());
+            handoff(&mut rt, prepare(&package));
+            let off = [Event::NoteOff {
+                frame_offset: 1,
+                occurrence_id: (1_u64 << 40) + 22,
+            }];
+            compare_block(
+                name,
+                (&mut *reference, &mut *rt),
+                &off,
+                129,
+                false,
+                None,
+                &EMPTY_DEVICE_RESOURCES,
+            );
+            reference.reset();
+            rt.reset();
+            assert_eq!(rt.active_occurrence_ids(&mut short), Ok(0));
         }
         let mut default_audio = Vec::new();
         for (events, len, reset, automated) in [
@@ -1548,6 +1601,24 @@ fn compare_block(
         (0, 0, 0, 0)
     );
 
+    if reference.supports_active_occurrence_ids() {
+        let mut a = [0; 64];
+        let mut b = [0; 64];
+        let count = reference.active_occurrence_ids(&mut a).unwrap();
+        let stats = allocation_counter::measure(|| {
+            assert_eq!(rt.active_occurrence_ids(&mut b), Ok(count), "{name}");
+        });
+        assert_eq!(
+            (
+                stats.count_total,
+                stats.bytes_total,
+                stats.count_current,
+                stats.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+        assert_eq!(&a[..count], &b[..count], "{name}");
+    }
     for (i, (a, b)) in actual.iter().zip(&expected).enumerate() {
         assert_eq!(a, b, "{name} frame {i} of {len}");
     }

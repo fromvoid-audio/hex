@@ -100,7 +100,17 @@ Keep the source independent for rollback. Both calls must be bounded and
 allocation-free on audio. Legacy instruments continue to process in place and
 cannot preserve active voices across a graph replacement.
 
-For overlapping pitches, declare `HEX_CAP_NOTE_SLOTS` with note events and
+For full note identity, declare `HEX_CAP_VOICE_IDENTITIES` (bit 31) with
+`HEX_CAP_NOTE_SLOTS` and `HEX_CAP_INSTRUMENT_RESET`. Before each nonempty
+note event batch, copy the corresponding 64-bit IDs from
+`hex_device_abi_v1_note_identities`. Only the first `note_event_count` entries
+apply. Use the ID instead of the channel slot, with zero for channel events.
+Per-note CC74 uses channel 16. In `hex_device_abi_v1_voice_status`, report
+the prepared voice limit (1–64), whether new voices can steal release tails,
+and all sounding IDs in ascending order, including tails. Neither call may
+allocate or block.
+
+For legacy overlapping pitches, declare `HEX_CAP_NOTE_SLOTS` with note events and
 either instrument reset or channel expression. Note-on and note-off share a
 `channel` slot from 0 to 15. With `HEX_CAP_NOTE_EXPRESSION`, per-note bend
 and pressure use that slot too. Use `HEX_CAP_NOTE_PITCH_TIMBRE` for bend

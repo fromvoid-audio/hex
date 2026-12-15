@@ -7,10 +7,16 @@ use super::shared::*;
 use super::*;
 use hex_lattice_contract::package_abi::{
     AbiPressureRoute, CAP_INSTRUMENT_PREPARE, CAP_INSTRUMENT_PRESSURE, CAP_INSTRUMENT_TUNING,
-    CAP_RESOURCE_PREPARE, CAP_RESOURCE_TAIL,
+    CAP_RESOURCE_PREPARE, CAP_RESOURCE_TAIL, CAP_VOICE_IDENTITIES,
 };
 use hex_lattice_contract::{ParameterModulation, ParameterSemantics};
 use runtime::InstalledInstrumentRuntime;
+
+#[derive(Clone, Copy)]
+struct VoiceLimits {
+    capacity: usize,
+    steals_releasing: bool,
+}
 
 /// No metadata storage for existing packages. Opt-in instruments pin the
 /// ordered identities and shape, never an address or an owning PCM handle.
@@ -514,12 +520,19 @@ impl InstalledPackageInstrument {
             &[]
         };
         let initial = InitialState::new(raw_state, bank)?;
+        let mut voices = VoiceLimits {
+            capacity: MAX_PACKAGE_VOICES,
+            steals_releasing: false,
+        };
         let mut bindings = Bindings::<R> {
             entries: [AbiResourceDescriptor::empty(); R],
             len: state.asset_references().len(),
         };
         if descriptor.capabilities
-            & (CAP_INSTRUMENT_PREPARE | CAP_RESOURCE_PREPARE | CAP_INSTRUMENT_TUNING)
+            & (CAP_INSTRUMENT_PREPARE
+                | CAP_RESOURCE_PREPARE
+                | CAP_INSTRUMENT_TUNING
+                | CAP_VOICE_IDENTITIES)
             != 0
             || !raw_state.is_empty()
         {
@@ -547,6 +560,18 @@ impl InstalledPackageInstrument {
                         .prepare_instrument(&[], descriptor.reported_latency_frames)
                         .map_err(|_| DeviceContractError::MalformedState)?;
                 }
+            }
+            if descriptor.capabilities & CAP_VOICE_IDENTITIES != 0 {
+                let status = probe
+                    .voice_status()
+                    .map_err(|_| DeviceContractError::InvalidDescriptor)?;
+                if status.count != 0 {
+                    return Err(DeviceContractError::InvalidDescriptor);
+                }
+                voices = VoiceLimits {
+                    capacity: status.capacity as usize,
+                    steals_releasing: status.steals_releasing != 0,
+                };
             }
         }
         let mut live: Vec<_> = self
@@ -591,6 +616,7 @@ impl InstalledPackageInstrument {
             base_values[i] = value;
         }
         Ok(Box::new(PreparedInstalledInstrument {
+            voices,
             module: self.shared.module.clone(),
             descriptor,
             sample_rate: context.sample_rate,
@@ -610,6 +636,7 @@ struct PreparedInstalledInstrument<const N: usize, const R: usize> {
     descriptor: AbiDescriptor,
     sample_rate: u32,
     initial: InitialState,
+    voices: VoiceLimits,
     parameters: [ParameterDescriptor; N],
     modulation: [Option<ParameterSemantics>; N],
     param_count: usize,
@@ -675,6 +702,7 @@ impl<const N: usize, const R: usize> PreparedInstalledInstrument<N, R> {
             descriptor: self.descriptor,
             sample_rate: self.sample_rate,
             initial: self.initial,
+            voices: self.voices,
             parameters: self.parameters,
             modulation: self.modulation,
             param_count: self.param_count,
@@ -694,6 +722,7 @@ struct PreparedInstalledInstrumentFactory<const N: usize, const R: usize> {
     descriptor: AbiDescriptor,
     sample_rate: u32,
     initial: InitialState,
+    voices: VoiceLimits,
     parameters: [ParameterDescriptor; N],
     modulation: [Option<ParameterSemantics>; N],
     param_count: usize,
@@ -746,8 +775,16 @@ impl<const N: usize, const R: usize> PreparedMutableInstrumentRuntime
         PACKAGE_ABI_MAX_NOTE_EVENTS as usize
     }
 
+    fn supports_active_occurrence_ids(&self) -> bool {
+        self.descriptor.capabilities & CAP_VOICE_IDENTITIES != 0
+    }
+
     fn max_active_occurrences(&self) -> usize {
-        MAX_PACKAGE_VOICES
+        self.voices.capacity
+    }
+
+    fn steals_releasing_voices(&self) -> bool {
+        self.voices.steals_releasing
     }
 
     fn max_release_tail_frames(&self) -> u64 {
@@ -830,6 +867,7 @@ impl<const N: usize, const R: usize> PreparedInstalledInstrumentFactory<N, R> {
                 faulted,
                 capabilities: self.descriptor.capabilities,
                 pressure_enabled: self.pressure.is_some(),
+                voice_limit: self.voices.capacity,
                 max_release_tail_frames: u64::from(self.descriptor.tail_frames),
                 bindings: self.bindings,
                 param_count: self.param_count,
