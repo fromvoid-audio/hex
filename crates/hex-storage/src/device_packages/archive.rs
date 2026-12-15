@@ -1,5 +1,7 @@
 //! `.hexdevice` archive encoding, SHA-256 digests, and structural/provenance validation.
 
+mod bundle;
+
 use super::{
     AdmissionPolicy, ArchiveCompression, ArchiveEntryHeader, ArchiveEntryKind,
     HEXDEVICE_ARCHIVE_MAGIC, HexDeviceArchiveHeader, MAX_ARCHIVE_BYTES, MAX_ARCHIVE_FILES,
@@ -277,6 +279,16 @@ pub(super) fn parse_and_validate_archive<'a>(
     archive_bytes: &'a [u8],
     policy: &AdmissionPolicy,
 ) -> Result<ParsedPackage<'a>, PackageInstallError> {
+    if archive_bytes.starts_with(bundle::MAGIC) {
+        return bundle::parse(archive_bytes, policy);
+    }
+    parse_single(archive_bytes, policy)
+}
+
+fn parse_single<'a>(
+    archive_bytes: &'a [u8],
+    policy: &AdmissionPolicy,
+) -> Result<ParsedPackage<'a>, PackageInstallError> {
     let (header, payload_start) = read_header(archive_bytes)?;
     let manifest = &header.manifest;
     if manifest.schema_version != 1 {
@@ -473,7 +485,23 @@ pub(super) fn parse_and_validate_archive<'a>(
     })
 }
 
-pub(super) fn read_header(
+pub(super) fn host_header(bytes: &[u8]) -> Result<HexDeviceArchiveHeader, PackageInstallError> {
+    if bytes.starts_with(bundle::MAGIC) {
+        let policy = AdmissionPolicy::host_default();
+        for member in bundle::members(bytes)? {
+            let (header, _) = read_header(member)?;
+            if header.manifest.target_os == policy.current_os
+                && header.manifest.target_arch == policy.current_arch
+            {
+                return Ok(header);
+            }
+        }
+        return Err(bundle::NO_TARGET);
+    }
+    read_header(bytes).map(|(header, _)| header)
+}
+
+fn read_header(
     archive_bytes: &[u8],
 ) -> Result<(HexDeviceArchiveHeader, usize), PackageInstallError> {
     if archive_bytes.len() > MAX_ARCHIVE_BYTES {

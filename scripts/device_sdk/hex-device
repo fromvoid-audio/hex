@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -76,6 +77,33 @@ def build(args):
         print(dest)
 
 
+def bundle(args):
+    if not 2 <= len(args.inputs) <= 8:
+        raise ValueError("choose two to eight single-target releases")
+    if args.output.suffix.lower() != ".hexdevice" or args.output.resolve() in {path.resolve() for path in [args.key, *args.inputs]}:
+        raise ValueError("choose a separate bundle output")
+    limit = 32 * 1024 * 1024
+    remaining = limit - 8 - 64
+    parts = []
+    for path in args.inputs:
+        if not path.is_file() or path.stat().st_size + 4 > remaining:
+            raise ValueError("invalid input or bundle exceeds 32 MiB")
+        with path.open("rb") as file:
+            part = file.read(remaining)
+        if not part.startswith(b"HEXDEV01") or len(part) + 4 > remaining:
+            raise ValueError("expected a bounded single-target package")
+        parts.append(part)
+        remaining -= len(part) + 4
+    message = b"HEXDEV02" + b"".join(struct.pack("<I", len(p)) + p for p in sorted(parts))
+    signed = message + builder.sign_bytes(message, args.key, args.openssl)
+    with tempfile.TemporaryDirectory(dir=args.output.parent) as temp:
+        staged = Path(temp) / "bundle.hexdevice"
+        staged.write_bytes(signed)
+        subprocess.run([CHECK, staged], check=True, timeout=15)
+        staged.replace(args.output)
+    print(args.output)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -91,11 +119,18 @@ def main():
     compile_cmd.add_argument("directory", type=Path, default=Path("."), nargs="?")
     compile_cmd.add_argument("--key", type=Path, required=True)
     compile_cmd.add_argument("--openssl", default=os.environ.get("OPENSSL", "openssl"))
+    combine = commands.add_parser("bundle", help="sign releases built for different hosts together")
+    combine.add_argument("inputs", type=Path, nargs="+")
+    combine.add_argument("--output", type=Path, required=True)
+    combine.add_argument("--key", type=Path, required=True)
+    combine.add_argument("--openssl", default=os.environ.get("OPENSSL", "openssl"))
     validate = commands.add_parser("validate", help="inspect a signed package without loading its code")
     validate.add_argument("package", type=Path)
     args = parser.parse_args()
     if args.command == "new":
         create(args)
+    elif args.command == "bundle":
+        bundle(args)
     elif args.command == "build":
         build(args)
     else:

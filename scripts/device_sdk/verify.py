@@ -36,6 +36,11 @@ def verify(sdk: Path) -> None:
                 archive = folder / "dist" / f"{name}.hexdevice"
                 run("validate", archive)
                 original = archive.read_bytes()
+                duplicate = root / "duplicate.hexdevice"
+                run("bundle", archive, archive, "--key", key, "--output", duplicate,
+                    expected_error="duplicate bundle target")
+                if duplicate.exists():
+                    raise RuntimeError("published an invalid bundle")
                 run("build", name, "--key", key)
                 if original != archive.read_bytes():
                     raise RuntimeError(f"non-reproducible output for {name}")

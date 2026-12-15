@@ -135,7 +135,7 @@ impl PendingDeviceInstall {
         let file = open_regular_file_nofollow(path, "package archive path")?;
         let quarantine = read_quarantine_xattr_fd(&file);
         let bytes = read_open_file_bounded(&file, MAX_ARCHIVE_BYTES, "package too large")?;
-        let (header, _) = super::super::archive::read_header(&bytes)?;
+        let header = super::super::archive::host_header(&bytes)?;
         let super::super::PackageProvenance::SignedDistribution {
             publisher_key_id, ..
         } = header.manifest.provenance
@@ -183,7 +183,7 @@ impl PendingDeviceInstall {
         )?;
         let (InstallOutcome::Installed(record) | InstallOutcome::AlreadyInstalled(record)) =
             &outcome;
-        let (header, _) = super::super::archive::read_header(&self.bytes)?;
+        let header = super::super::archive::host_header(&self.bytes)?;
         if record.manifest != header.manifest || record.package_sha256 != sha256_hex(&self.bytes) {
             return Err(PackageInstallError::InvalidManifest(
                 "installed identity differs from approved snapshot",
