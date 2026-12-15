@@ -245,8 +245,21 @@ impl hex_lattice::PreparedOwnedProcessorRuntime for PreparedEq {
         &self,
         id: ParameterId,
     ) -> Option<hex_lattice_contract::ParameterSemantics> {
-        (id == OUTPUT_GAIN && self.supports_parameter_automation(id))
-            .then_some(OUTPUT_GAIN_SEMANTICS)
+        if id == OUTPUT_GAIN {
+            return self
+                .supports_parameter_automation(id)
+                .then_some(OUTPUT_GAIN_SEMANTICS);
+        }
+        let index = self
+            .configuration
+            .parameters
+            .binary_search_by_key(&id, |grant| grant.descriptor.id)
+            .ok()?;
+        let (node_index, field) = self.configuration.parameters[index].node_slot()?;
+        let semantics =
+            node_parameter_semantics(field, self.configuration.nodes[node_index].legacy_shelf);
+        (semantics.modulation == hex_lattice_contract::ParameterModulation::SampleRate)
+            .then_some(semantics)
     }
     fn parameter_automation_descriptor(&self, id: ParameterId) -> Option<ParameterDescriptor> {
         self.configuration

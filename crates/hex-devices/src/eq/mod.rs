@@ -30,6 +30,45 @@ const KINDS: &[&str] = &[
 const SLOPES: &[&str] = &["12 db/oct", "24 db/oct", "36 db/oct", "48 db/oct"];
 const BANKS: &[&str] = &["stereo", "left", "right", "mid", "side"];
 
+pub(super) fn node_parameter_semantics(
+    field: NodeParameter,
+    legacy_shelf: bool,
+) -> hex_lattice_contract::ParameterSemantics {
+    use hex_lattice_contract::{
+        ParameterAccess as A, ParameterAutomation as E, ParameterChangeImpact as I,
+        ParameterModulation as M, ParameterNormalization as N, ParameterSemantics,
+        ParameterSmoothing as S, ParameterStepping as T,
+    };
+    let unsupported = legacy_shelf
+        && matches!(
+            field,
+            NodeParameter::Kind | NodeParameter::Gain | NodeParameter::Q
+        );
+    let (normalization, stepping) = match field {
+        NodeParameter::Frequency | NodeParameter::Q => (N::PositiveLogarithmic, T::Continuous),
+        NodeParameter::Gain => (N::Linear, T::Continuous),
+        NodeParameter::Enabled => (N::Discrete, T::Boolean),
+        _ => (N::Discrete, T::Choice),
+    };
+    ParameterSemantics {
+        access: A::ReadWrite,
+        normalization,
+        stepping,
+        automation: if unsupported {
+            E::Unsupported
+        } else {
+            E::DeviceArrangementEnvelope
+        },
+        modulation: if unsupported {
+            M::Unsupported
+        } else {
+            M::SampleRate
+        },
+        smoothing: S::DeviceManaged,
+        change_impact: I::ValueOnly,
+    }
+}
+
 pub struct EqDefinition;
 pub static EQ_DEFINITION: EqDefinition = EqDefinition;
 
@@ -73,48 +112,20 @@ impl NativeDeviceMetadata for EqDefinition {
         if id == OUTPUT_GAIN {
             return Ok(Some(OUTPUT_GAIN_SEMANTICS));
         }
-        let (normalization, stepping, automation, smoothing) = if id == MODE {
-            (
-                N::Discrete,
-                T::Choice,
-                E::DeviceArrangementEnvelope,
-                S::DeviceManaged,
-            )
-        } else {
-            let (node, field) = NodeId::from_parameter(id)?;
-            let node = settings.node(node)?;
-            let automation = if node.legacy_shelf
-                && matches!(
-                    field,
-                    NodeParameter::Kind | NodeParameter::Gain | NodeParameter::Q
-                ) {
-                E::Unsupported
-            } else {
-                E::DeviceArrangementEnvelope
-            };
-            let (normalization, stepping) = match field {
-                NodeParameter::Frequency | NodeParameter::Q => {
-                    (N::PositiveLogarithmic, T::Continuous)
-                }
-                NodeParameter::Gain => (N::Linear, T::Continuous),
-                NodeParameter::Enabled => (N::Discrete, T::Boolean),
-                _ => (N::Discrete, T::Choice),
-            };
-            (normalization, stepping, automation, S::DeviceManaged)
-        };
-        Ok(Some(ParameterSemantics {
-            access: A::ReadWrite,
-            normalization,
-            stepping,
-            automation,
-            modulation: M::Unsupported,
-            smoothing,
-            change_impact: if id == MODE {
-                I::Structural
-            } else {
-                I::ValueOnly
-            },
-        }))
+        if id == MODE {
+            return Ok(Some(ParameterSemantics {
+                access: A::ReadWrite,
+                normalization: N::Discrete,
+                stepping: T::Choice,
+                automation: E::DeviceArrangementEnvelope,
+                modulation: M::Unsupported,
+                smoothing: S::DeviceManaged,
+                change_impact: I::Structural,
+            }));
+        }
+        let (node, field) = NodeId::from_parameter(id)?;
+        let node = settings.node(node)?;
+        Ok(Some(node_parameter_semantics(field, node.legacy_shelf)))
     }
     fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
         EqState::default().encode()
