@@ -10,8 +10,9 @@ use super::{
 };
 use hex_lattice_contract::DeviceTypeId;
 use hex_lattice_contract::package_abi::{
-    CAP_AUDIO_EFFECT, CAP_INSTRUMENT, CAP_KNOWN_MASK_V1, CAP_STEREO_SIDECHAIN,
-    DEVICE_KIND_AUDIO_EFFECT, DEVICE_KIND_INSTRUMENT, PACKAGE_ABI_VERSION_V1,
+    CAP_AUDIO_EFFECT, CAP_INSTRUMENT, CAP_KNOWN_MASK_V1, CAP_MIDI_PROCESSOR, CAP_STEREO_SIDECHAIN,
+    DEVICE_KIND_AUDIO_EFFECT, DEVICE_KIND_INSTRUMENT, DEVICE_KIND_MIDI_PROCESSOR,
+    MIDI_CAPABILITIES, PACKAGE_ABI_VERSION_V1,
 };
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -318,6 +319,12 @@ fn parse_single<'a>(
         ));
     }
     match manifest.device_kind {
+        DEVICE_KIND_MIDI_PROCESSOR if manifest.capabilities == MIDI_CAPABILITIES => {}
+        _ if manifest.capabilities & CAP_MIDI_PROCESSOR != 0 => {
+            return Err(PackageInstallError::InvalidManifest(
+                "device_kind/capability mismatch",
+            ));
+        }
         DEVICE_KIND_AUDIO_EFFECT if (manifest.capabilities & CAP_AUDIO_EFFECT) != 0 => {}
         DEVICE_KIND_INSTRUMENT
             if (manifest.capabilities & CAP_INSTRUMENT) != 0

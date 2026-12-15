@@ -1,6 +1,8 @@
 //! Approved device loading belongs on a control thread before project preparation.
 use super::*;
-use hex_device_packages::{InstalledPackageEffect, InstalledPackageInstrument};
+use hex_device_packages::{
+    InstalledPackageEffect, InstalledPackageInstrument, InstalledPackageMidiProcessor,
+};
 use hex_lattice_contract::{
     DeviceTypeId, NativeDeviceMetadata, package_abi::PackageIdentityEnvelope,
 };
@@ -27,6 +29,9 @@ fn active_identity(id: DeviceTypeId) -> Option<PackageIdentityEnvelope> {
     let state = hex_devices::native_registry()
         .and_then(|r| r.default_state(id))
         .or_else(|_| hex_devices::native_instrument_registry().and_then(|r| r.default_state(id)))
+        .or_else(|_| {
+            hex_devices::native_midi_processor_registry().and_then(|r| r.default_state(id))
+        })
         .ok()?;
     PackageIdentityEnvelope::decode_with_raw_state(state.payload())
         .ok()
@@ -72,7 +77,6 @@ fn activate(
     .map_err(|e| e.to_string())?;
     let expected = module.identity;
     let id = DeviceTypeId::new(&expected.type_id).map_err(|_| "invalid package type")?;
-    let effect = record.manifest.device_kind == DEVICE_KIND_AUDIO_EFFECT;
     let active = active_identity(id);
     if active.is_none()
         && (hex_devices::native_registry().is_ok_and(|registry| registry.definition(id).is_some())
@@ -158,30 +162,47 @@ fn activate(
             presets,
         })
     };
-    if effect {
-        let device = InstalledPackageEffect::load_on_control(
-            &module.path,
-            &expected.publisher_id,
-            expected.package_sha256,
-        )
-        .map_err(|e| format!("effect unavailable · {e:?}"))?;
-        let metadata = presentation(&device, device.package_identity(), device.capabilities())?;
-        if active.is_some() {
-            return Ok(Activation::RestartRequired);
+    match record.manifest.device_kind {
+        DEVICE_KIND_MIDI_PROCESSOR => {
+            let device = InstalledPackageMidiProcessor::load_on_control(
+                &module.path,
+                &expected.publisher_id,
+                expected.package_sha256,
+            )
+            .map_err(|e| format!("midi processor unavailable · {e:?}"))?;
+            let metadata = presentation(&device, device.package_identity(), device.capabilities())?;
+            if active.is_some() {
+                return Ok(Activation::RestartRequired);
+            }
+            hex_devices::publish_midi_processor_on_control(device, metadata)
         }
-        hex_devices::publish_effect_on_control(device, metadata)
-    } else {
-        let device = InstalledPackageInstrument::load_on_control(
-            &module.path,
-            &expected.publisher_id,
-            expected.package_sha256,
-        )
-        .map_err(|e| format!("instrument unavailable · {e:?}"))?;
-        let metadata = presentation(&device, device.package_identity(), device.capabilities())?;
-        if active.is_some() {
-            return Ok(Activation::RestartRequired);
+        DEVICE_KIND_AUDIO_EFFECT => {
+            let device = InstalledPackageEffect::load_on_control(
+                &module.path,
+                &expected.publisher_id,
+                expected.package_sha256,
+            )
+            .map_err(|e| format!("effect unavailable · {e:?}"))?;
+            let metadata = presentation(&device, device.package_identity(), device.capabilities())?;
+            if active.is_some() {
+                return Ok(Activation::RestartRequired);
+            }
+            hex_devices::publish_effect_on_control(device, metadata)
         }
-        hex_devices::publish_instrument_on_control(device, metadata)
+        DEVICE_KIND_INSTRUMENT => {
+            let device = InstalledPackageInstrument::load_on_control(
+                &module.path,
+                &expected.publisher_id,
+                expected.package_sha256,
+            )
+            .map_err(|e| format!("instrument unavailable · {e:?}"))?;
+            let metadata = presentation(&device, device.package_identity(), device.capabilities())?;
+            if active.is_some() {
+                return Ok(Activation::RestartRequired);
+            }
+            hex_devices::publish_instrument_on_control(device, metadata)
+        }
+        _ => return Err("unsupported package category".into()),
     }
     .map_err(|e| format!("device registration failed · {e:?}"))?;
     Ok(Activation::Active)

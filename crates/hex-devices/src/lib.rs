@@ -99,7 +99,7 @@ use std::sync::OnceLock;
 mod installed;
 pub use installed::{
     InstalledPresentation, installed_presentation, publish_effect_on_control,
-    publish_instrument_on_control,
+    publish_instrument_on_control, publish_midi_processor_on_control,
 };
 
 static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 27] = [
@@ -246,10 +246,13 @@ pub fn native_instrument_registry()
     Ok(created)
 }
 
-/// The immutable catalog of original bounded native MIDI processors, including
+/// The immutable snapshot of built-in and installed MIDI processors, including
 /// the bounded two-branch MIDI Rack (`hex.rack.midi`).
 pub fn native_midi_processor_registry()
 -> Result<hex_lattice::midi_processor::NativeMidiProcessorRegistry<'static>, DeviceContractError> {
+    if let Some(registry) = installed::midi() {
+        return Ok(registry);
+    }
     if let Some(&existing) = BUILTIN_NATIVE_MIDI_PROCESSOR_REGISTRY.get() {
         return Ok(existing);
     }

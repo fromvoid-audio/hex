@@ -2,6 +2,7 @@
 //! for 'static. Retain one generation per type until exit, bounded by the same
 //! limit as Lattice. Readers never take the control-side writer lock.
 use crate::{native_instrument_registry, native_registry};
+use hex_lattice::midi_processor::{NativeMidiProcessorDefinition, NativeMidiProcessorRegistry};
 use hex_lattice::{
     NativeDeviceDefinition, NativeDeviceRegistry, NativeInstrumentDefinition,
     NativeInstrumentRegistry,
@@ -25,6 +26,7 @@ pub fn installed_presentation(id: DeviceTypeId) -> Option<&'static InstalledPres
     EFFECTS
         .presentation(id)
         .or_else(|| INSTRUMENTS.presentation(id))
+        .or_else(|| MIDI.presentation(id))
 }
 
 static WRITER: Mutex<()> = Mutex::new(());
@@ -172,5 +174,36 @@ pub fn publish_instrument_on_control(
         native_instrument_registry()?.definitions(),
         |owner| owner,
         NativeInstrumentRegistry::new,
+    )
+}
+
+static MIDI: Snapshots<
+    dyn NativeMidiProcessorDefinition,
+    dyn NativeMidiProcessorDefinition,
+    NativeMidiProcessorRegistry<'static>,
+> = Snapshots::new();
+
+pub(super) fn midi() -> Option<NativeMidiProcessorRegistry<'static>> {
+    MIDI.current()
+}
+
+/// Publish an approved MIDI generation into a new immutable snapshot. The
+/// built-in rack retains its original, independently bounded leaf catalog.
+pub fn publish_midi_processor_on_control(
+    definition: impl NativeMidiProcessorDefinition + 'static,
+    presentation: InstalledPresentation,
+) -> Result<(), DeviceContractError> {
+    let _guard = WRITER
+        .lock()
+        .map_err(|_| DeviceContractError::InvalidDescriptor)?;
+    check_type(&definition)?;
+    let id = definition.type_id();
+    NativeMidiProcessorRegistry::new(&[&definition])?;
+    MIDI.publish(
+        Box::new(definition),
+        (id, presentation),
+        crate::native_midi_processor_registry()?.definitions(),
+        |owner| owner,
+        NativeMidiProcessorRegistry::new,
     )
 }
