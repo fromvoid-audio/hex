@@ -309,6 +309,11 @@ pub(super) fn commit_planned(
             file.frames,
             crate::IDENTITY_CONVERSION,
         )?;
+        let clip_label = if matches!(target, BounceTarget::MergedRange { .. }) {
+            "bounce".to_owned()
+        } else {
+            bounce_clip_name(original.name())
+        };
         let Created::Clip(clip) = project.apply(Command::from(crate::ClipCommand::PlaceClip {
             track: destination,
             asset,
@@ -321,6 +326,7 @@ pub(super) fn commit_planned(
         else {
             return Err(Invalid("bounce output was not adopted"));
         };
+        crate::clip_name::rename(project, clip, clip_label)?;
         first.get_or_insert(clip);
         last = Some(clip);
     }
@@ -559,6 +565,22 @@ fn bounce_track_name(source: &str) -> String {
     const SUFFIX: &str = " bounce";
     let end = source.floor_char_boundary(crate::MAX_NAME_BYTES - SUFFIX.len());
     format!("{}{SUFFIX}", &source[..end])
+}
+
+/// Human-readable clip label for bounced audio, keeping the collision-safe WAV
+/// filename nonce on disk out of the Arrangement clip header.
+fn bounce_clip_name(source: &str) -> String {
+    let trimmed = source.trim();
+    if trimmed.is_empty() {
+        return "bounce".to_owned();
+    }
+    let end = trimmed.floor_char_boundary(crate::MAX_NAME_BYTES);
+    let bounded = trimmed[..end].trim();
+    if bounded.is_empty() {
+        "bounce".to_owned()
+    } else {
+        bounded.to_owned()
+    }
 }
 
 fn collapse_group_in_place(project: &mut Project, group: TrackId) -> Result<TrackId, Invalid> {
