@@ -591,13 +591,14 @@ impl PreparedNativeMidiProcessor for PreparedNoteLengthMidiProcessor {
         self.max_work_units
     }
 
-    fn create_runtime(&self) -> Box<dyn MutableMidiProcessorRuntime> {
+    fn create_runtime(
+        &self,
+    ) -> Result<Box<dyn MutableMidiProcessorRuntime>, NativeMidiProcessorError> {
         let queue = BoundedFutureMidiQueue::new(
             FUTURE_MIDI_EVENT_QUEUE_CAPACITY,
             FUTURE_MIDI_RESERVED_NOTE_OFF_SLOTS,
-        )
-        .unwrap_or_default();
-        Box::new(NoteLengthMidiRuntime {
+        )?;
+        Ok(Box::new(NoteLengthMidiRuntime {
             config: *self,
             queue,
             next_generated_id: GENERATED_OCCURRENCE_ID_BASE,
@@ -605,7 +606,7 @@ impl PreparedNativeMidiProcessor for PreparedNoteLengthMidiProcessor {
             active_inputs_len: 0,
             active_generated: [EMPTY_GENERATED_NOTE; NOTE_LENGTH_MAX_ACTIVE_OCCURRENCES],
             active_generated_len: 0,
-        })
+        }))
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -976,9 +977,9 @@ mod tests {
             PreparedNoteLengthMidiProcessor::new(NoteLengthSettings::default(), 48_000).unwrap();
         let p44 =
             PreparedNoteLengthMidiProcessor::new(NoteLengthSettings::default(), 44_100).unwrap();
-        let rt48 = p48.create_runtime();
-        let rt48_same = p48.create_runtime();
-        let rt44 = p44.create_runtime();
+        let rt48 = p48.create_runtime().unwrap();
+        let rt48_same = p48.create_runtime().unwrap();
+        let rt44 = p44.create_runtime().unwrap();
         assert!(rt48_same.can_copy_history_from(rt48.as_ref()));
         assert!(!rt44.can_copy_history_from(rt48.as_ref()));
     }

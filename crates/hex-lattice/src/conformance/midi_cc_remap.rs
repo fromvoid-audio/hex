@@ -105,11 +105,13 @@ impl PreparedNativeMidiProcessor for PreparedCcRemapMidiProcessor {
         self.max_work_units
     }
 
-    fn create_runtime(&self) -> Box<dyn MutableMidiProcessorRuntime> {
-        Box::new(CcRemapRuntime {
+    fn create_runtime(
+        &self,
+    ) -> Result<Box<dyn MutableMidiProcessorRuntime>, NativeMidiProcessorError> {
+        Ok(Box::new(CcRemapRuntime {
             config: *self,
             active: [None; CC_REMAP_MAX_ACTIVE_OCCURRENCES],
-        })
+        }))
     }
 
     fn as_any(&self) -> &dyn Any {

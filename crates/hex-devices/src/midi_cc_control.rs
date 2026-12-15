@@ -704,13 +704,15 @@ impl PreparedNativeMidiProcessor for PreparedCcControlMidiProcessor {
         self.max_work_units
     }
 
-    fn create_runtime(&self) -> Box<dyn MutableMidiProcessorRuntime> {
-        Box::new(CcControlMidiRuntime {
+    fn create_runtime(
+        &self,
+    ) -> Result<Box<dyn MutableMidiProcessorRuntime>, NativeMidiProcessorError> {
+        Ok(Box::new(CcControlMidiRuntime {
             config: *self,
             last_emitted: [None; CC_SLOT_COUNT],
             active: [0; CC_CONTROL_MAX_ACTIVE_OCCURRENCES],
             active_len: 0,
-        })
+        }))
     }
 
     fn as_any(&self) -> &dyn Any {

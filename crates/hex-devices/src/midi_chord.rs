@@ -491,14 +491,16 @@ impl PreparedNativeMidiProcessor for PreparedChordMidiProcessor {
         self.max_work_units
     }
 
-    fn create_runtime(&self) -> Box<dyn MutableMidiProcessorRuntime> {
-        Box::new(ChordMidiRuntime {
+    fn create_runtime(
+        &self,
+    ) -> Result<Box<dyn MutableMidiProcessorRuntime>, NativeMidiProcessorError> {
+        Ok(Box::new(ChordMidiRuntime {
             config: *self,
             active: [EMPTY_CHORD_OCCURRENCE; CHORD_MAX_ACTIVE_OCCURRENCES],
             active_len: 0,
             active_voices: 0,
             next_generated_id: GENERATED_OCCURRENCE_BASE,
-        })
+        }))
     }
 
     fn as_any(&self) -> &dyn Any {

@@ -47,8 +47,8 @@ impl NativeMidiProcessorRuntimePair {
             return Err(NativeMidiProcessorError::RuntimeBudgetExceeded);
         }
 
-        let primary = prepared.create_runtime();
-        let scratch = prepared.create_runtime();
+        let primary = prepared.create_runtime()?;
+        let scratch = prepared.create_runtime()?;
         if !primary.can_copy_history_from(scratch.as_ref())
             || !scratch.can_copy_history_from(primary.as_ref())
             || !primary.is_quiescent()

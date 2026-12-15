@@ -146,16 +146,17 @@ impl PreparedNativeMidiProcessor for PreparedTimedGateMidiProcessor {
         self.max_work_units
     }
 
-    fn create_runtime(&self) -> Box<dyn MutableMidiProcessorRuntime> {
-        let queue = BoundedFutureMidiQueue::new(self.queue_capacity, self.reserved_note_offs)
-            .unwrap_or_default();
-        Box::new(TimedGateRuntime {
+    fn create_runtime(
+        &self,
+    ) -> Result<Box<dyn MutableMidiProcessorRuntime>, NativeMidiProcessorError> {
+        let queue = BoundedFutureMidiQueue::new(self.queue_capacity, self.reserved_note_offs)?;
+        Ok(Box::new(TimedGateRuntime {
             config: *self,
             queue,
             next_generated_id: GENERATED_OCCURRENCE_ID_BASE,
             active_inputs: [None; TIMED_GATE_MAX_ACTIVE_OCCURRENCES],
             active_generated: [None; TIMED_GATE_MAX_ACTIVE_OCCURRENCES],
-        })
+        }))
     }
 
     fn as_any(&self) -> &dyn Any {
