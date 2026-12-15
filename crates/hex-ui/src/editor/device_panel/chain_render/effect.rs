@@ -53,17 +53,20 @@ pub(in crate::editor) fn render_midi_processor(
             header_actions,
         ),
         Ok(device_view) => {
-            let body = parameter_rows::body(
-                view,
-                window,
-                cx,
-                device_id,
-                DeviceControlIdentity {
-                    class: NativeDeviceClass::MidiProcessor,
-                    type_id: device_view.type_id,
-                },
-                device_view,
-            );
+            let body = midi_processors::render_body(view, cx, device_id, device_view)
+                .unwrap_or_else(|| {
+                    parameter_rows::body(
+                        view,
+                        window,
+                        cx,
+                        device_id,
+                        DeviceControlIdentity {
+                            class: NativeDeviceClass::MidiProcessor,
+                            type_id: device_view.type_id,
+                        },
+                        device_view,
+                    )
+                });
             hex_widgets::device_frame_with_panels(
                 device_drag_title(
                     view,

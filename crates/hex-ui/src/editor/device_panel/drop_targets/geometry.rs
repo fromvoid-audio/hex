@@ -90,6 +90,12 @@ pub(in crate::editor::device_panel) fn native_frame_width(
         (NativeDeviceClass::Effect, Some("hex.overdrive")) => overdrive_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.rattle")) => rattle_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.shifter")) => shifter_panel::FRAME_WIDTH,
+        (NativeDeviceClass::MidiProcessor, _)
+            if midi_processors::frame_width(type_id).is_some() =>
+        {
+            midi_processors::frame_width(type_id)
+                .unwrap_or(crate::device_composition::GENERIC_FRAME_WIDTH)
+        }
         (NativeDeviceClass::Instrument, _) if package_panel::accepts_sample(type_id) => {
             package_panel::frame_width(package_panel::installed_schema(type_id))
                 + package_panel::SAMPLE_WIDTH

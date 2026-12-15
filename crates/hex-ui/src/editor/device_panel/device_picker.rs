@@ -195,17 +195,24 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEnt
                     {
                         continue;
                     }
+                    let midi_chain_full = class == NativeDeviceClass::MidiProcessor
+                        && matches!(owner, DevicePanelOwner::Track(track) if view
+                        .state
+                        .as_ref()
+                        .and_then(|state| state.project.track(track))
+                        .is_some_and(|track| {
+                            track.midi_processors().len()
+                                >= hex_project::MAX_MIDI_PROCESSORS_PER_TRACK
+                        }));
+                    if midi_chain_full {
+                        continue;
+                    }
                     let replacing = match (class, owner) {
                         (NativeDeviceClass::Instrument, DevicePanelOwner::Track(track)) => view
                             .state
                             .as_ref()
                             .and_then(|state| state.project.track(track))
                             .is_some_and(|track| track.instrument().is_some()),
-                        (NativeDeviceClass::MidiProcessor, DevicePanelOwner::Track(track)) => view
-                            .state
-                            .as_ref()
-                            .and_then(|state| state.project.track(track))
-                            .is_some_and(|track| track.midi_processor().is_some()),
                         _ => false,
                     };
                     let prefix = if nested_parent.is_some() {
@@ -484,26 +491,20 @@ fn activate(
                     let instrument = track_ref
                         .and_then(|track| track.instrument())
                         .map(hex_project::Device::id);
-                    let midi_processor = track_ref
-                        .and_then(|track| track.midi_processor())
-                        .map(hex_project::Device::id);
                     let placement = if section == hex_project::DeviceChainSection::Out {
                         TrackCatalogPlacement::InsertInOut { before }
                     } else {
-                        match (class, instrument, midi_processor) {
-                            (NativeDeviceClass::Instrument, Some(device), _) => {
+                        match (class, instrument) {
+                            (NativeDeviceClass::Instrument, Some(device)) => {
                                 TrackCatalogPlacement::ReplaceInstrument(device)
                             }
-                            (NativeDeviceClass::Instrument, None, _) => {
+                            (NativeDeviceClass::Instrument, None) => {
                                 TrackCatalogPlacement::Insert { before: None }
                             }
-                            (NativeDeviceClass::MidiProcessor, _, Some(device)) => {
-                                TrackCatalogPlacement::ReplaceMidiProcessor(device)
-                            }
-                            (NativeDeviceClass::MidiProcessor, _, None) => {
+                            (NativeDeviceClass::MidiProcessor, _) => {
                                 TrackCatalogPlacement::Insert { before: None }
                             }
-                            (NativeDeviceClass::Effect, _, _) => {
+                            (NativeDeviceClass::Effect, _) => {
                                 TrackCatalogPlacement::Insert { before }
                             }
                         }

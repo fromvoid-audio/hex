@@ -301,6 +301,63 @@ impl EditorView {
                 }
             }
             BrowserSection::Instruments => {
+                let filters: [(Option<hex_engine::NativeDeviceClass>, &str, &str); 4] = [
+                    (None, "all", "browser-device-filter-all"),
+                    (
+                        Some(hex_engine::NativeDeviceClass::Instrument),
+                        "instruments",
+                        "browser-device-filter-instruments",
+                    ),
+                    (
+                        Some(hex_engine::NativeDeviceClass::Effect),
+                        "effects",
+                        "browser-device-filter-effects",
+                    ),
+                    (
+                        Some(hex_engine::NativeDeviceClass::MidiProcessor),
+                        "midi",
+                        "browser-device-filter-midi",
+                    ),
+                ];
+                let mut filter_bar = div()
+                    .flex()
+                    .flex_wrap()
+                    .flex_shrink_0()
+                    .px_1()
+                    .gap_1()
+                    .border_b_1()
+                    .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+                    .debug_selector(|| "browser-device-class-filters".to_owned());
+                for (index, (class_filter, label, selector)) in filters.into_iter().enumerate() {
+                    let active = self.browser.device_class_filter == class_filter;
+                    filter_bar = filter_bar.child(
+                        div()
+                            .id(("browser-device-class-filter", index))
+                            .debug_selector(move || selector.to_owned())
+                            .h(px(22.0))
+                            .px_1()
+                            .flex()
+                            .items_center()
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(rgb(active_theme.color(if active {
+                                theme::PaletteRole::Secondary
+                            } else {
+                                theme::PaletteRole::Muted
+                            })))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |view, _, _, cx| {
+                                    view.browser.device_class_filter = class_filter;
+                                    view.browser.selected_index = 0;
+                                    view.browser.selected_indices.clear();
+                                    cx.notify();
+                                }),
+                            )
+                            .child(theme::text(label)),
+                    );
+                }
+                panel = panel.child(filter_bar);
                 let catalog_error = self
                     .browser
                     .device_catalog

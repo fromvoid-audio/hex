@@ -289,16 +289,20 @@ fn first_chain_before_anchor(
     project: &hex_project::Project,
     owner: DevicePanelOwner,
 ) -> Option<DeviceId> {
-    let midi_processor = match owner {
+    let track_midi_processors = match owner {
         DevicePanelOwner::Track(id) => project
             .track(id)
-            .and_then(|track| track.midi_processor())
-            .map(hex_project::Device::id),
-        _ => None,
+            .map(hex_project::Track::midi_processors)
+            .unwrap_or(&[]),
+        _ => &[],
     };
     section_chain_ids(project, owner, hex_project::DeviceChainSection::Main)
         .into_iter()
-        .find(|id| Some(*id) != midi_processor)
+        .find(|id| {
+            !track_midi_processors
+                .iter()
+                .any(|device| device.id() == *id)
+        })
 }
 
 #[derive(Clone, Copy)]

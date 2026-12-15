@@ -316,10 +316,8 @@ impl EditorView {
                 self.error = Some("choose an ordinary track for the midi processor".into());
                 return false;
             };
-            if target.midi_processor().is_some() {
-                self.error = Some(
-                    "midi processor slot occupied · use the device picker to replace it".into(),
-                );
+            if target.midi_processors().len() >= hex_project::MAX_MIDI_PROCESSORS_PER_TRACK {
+                self.error = Some("track midi processor limit reached".into());
                 return false;
             }
         }

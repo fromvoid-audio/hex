@@ -309,48 +309,64 @@ fn browser_instrument_enter_refuses_absent_stale_and_invalid_selection_without_q
 }
 
 #[gpui::test]
-fn browser_midi_append_preserves_an_occupied_slot(cx: &mut TestAppContext) {
+fn browser_midi_append_chains_multiple_processors_up_to_limit(cx: &mut TestAppContext) {
     use hex_engine::NativeDeviceClass::MidiProcessor;
     let directory = instrument_environment();
     let (handle, editor, original) = instrument_enter_worker_window(cx, &directory);
     let mut visual = VisualTestContext::from_window(handle, cx);
     let track = original.tracks()[0].id();
     visual.run_until_parked();
-    let id = editor.update(&mut visual, |view, cx| {
-        let (_, entry) = view
-            .browser_visible_devices(cx)
-            .into_iter()
+    let (pitch_id, chord_id) = editor.update(&mut visual, |view, cx| {
+        let visible = view.browser_visible_devices(cx);
+        let midi_count = visible
+            .iter()
+            .filter(|(class, _)| *class == MidiProcessor)
+            .count();
+        assert_eq!(
+            midi_count, 9,
+            "all 9 native MIDI effects must surface in browser"
+        );
+        let pitch = visible
+            .iter()
             .find(|(class, entry)| {
                 *class == MidiProcessor && entry.type_id.as_str() == Ok("hex.midi.pitch")
             })
-            .expect("MIDI processor in browser");
+            .expect("pitch in browser")
+            .1
+            .type_id;
+        let chord = visible
+            .iter()
+            .find(|(class, entry)| {
+                *class == MidiProcessor && entry.type_id.as_str() == Ok("hex.midi.chord")
+            })
+            .expect("chord in browser")
+            .1
+            .type_id;
         let request = view
-            .browser_device_append_request(track, MidiProcessor, entry.type_id, cx)
+            .browser_device_append_request(track, MidiProcessor, pitch, cx)
             .unwrap();
         assert!(view.enqueue_catalog_device(request));
-        entry.type_id
+        (pitch, chord)
     });
     pump_instrument_enter(&editor, &mut visual, 1);
     editor.update(&mut visual, |view, cx| {
-        let current = view
+        let append = view
+            .browser_device_append_request(track, MidiProcessor, chord_id, cx)
+            .unwrap();
+        assert!(view.enqueue_catalog_device(append));
+    });
+    pump_instrument_enter(&editor, &mut visual, 1);
+    editor.read_with(&visual, |view, _| {
+        let chain = view
             .state
             .as_ref()
             .unwrap()
             .project
             .track(track)
             .unwrap()
-            .midi_processor()
-            .unwrap();
-        assert_eq!(current.state().type_id(), id);
-        let append = view
-            .browser_device_append_request(track, MidiProcessor, id, cx)
-            .unwrap();
-        assert!(!view.enqueue_catalog_device(append));
-        assert!(
-            view.error
-                .as_ref()
-                .unwrap()
-                .contains("midi processor slot occupied")
-        );
+            .midi_processors();
+        assert_eq!(chain.len(), 2);
+        assert_eq!(chain[0].state().type_id(), pitch_id);
+        assert_eq!(chain[1].state().type_id(), chord_id);
     });
 }
