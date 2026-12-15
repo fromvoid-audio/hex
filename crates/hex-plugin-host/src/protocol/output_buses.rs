@@ -55,7 +55,7 @@ impl DiscreteAuxOutputConfig {
         Ok(())
     }
 
-    #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(crate) fn from_negotiated_outputs(
         buses: &[BusDescriptor],
         max_aux_buses: u8,

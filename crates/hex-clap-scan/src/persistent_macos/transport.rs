@@ -2,8 +2,10 @@
 //! and bounded stderr capture for `PersistentClapSession`.
 
 use super::*;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use std::io::Write;
 use std::{
-    io::{Read, Write},
+    io::Read,
     process::Child,
     time::{Duration, Instant},
 };
@@ -13,6 +15,7 @@ impl PersistentClapSession {
         let deadline = Instant::now() + self.command_timeout;
         match self.write_all_deadline(&frame, deadline) {
             Ok(()) => {}
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Err(IoDeadlineErr::TimedOut) => {
                 self.kill_and_reap(SessionPhase::TimedOut);
                 return Err(PersistentError::TimedOut {
@@ -33,6 +36,7 @@ impl PersistentClapSession {
         let mut hdr = [0u8; 12];
         match self.read_exact_deadline(&mut hdr, deadline) {
             Ok(()) => {}
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Err(IoDeadlineErr::TimedOut) => {
                 self.kill_and_reap(SessionPhase::TimedOut);
                 return Err(PersistentError::TimedOut {
@@ -69,6 +73,7 @@ impl PersistentClapSession {
         let mut payload = vec![0u8; payload_len];
         match self.read_exact_deadline(&mut payload, deadline) {
             Ok(()) => Ok(payload),
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             Err(IoDeadlineErr::TimedOut) => {
                 self.kill_and_reap(SessionPhase::TimedOut);
                 Err(PersistentError::TimedOut {
@@ -214,6 +219,7 @@ impl PersistentClapSession {
 }
 
 enum IoDeadlineErr {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     TimedOut,
     Broken,
 }

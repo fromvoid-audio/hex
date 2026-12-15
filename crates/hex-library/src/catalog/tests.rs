@@ -1,7 +1,9 @@
+#[cfg(target_os = "macos")]
 use super::scan::{VisitSource, Walk};
 use super::*;
 use crate::test_temp::TestTempDir;
 use crate::{DirectoryListing, EntryKind, sort_entries};
+#[cfg(target_os = "macos")]
 use std::collections::VecDeque;
 use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};

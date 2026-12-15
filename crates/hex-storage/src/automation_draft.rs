@@ -57,7 +57,7 @@ pub use group::{GroupApplication, GroupDraftEvent, MAX_GROUP_TARGETS, Vst3GroupT
 use group::{GroupHeader, GroupState};
 mod reader;
 pub use reader::DraftReader;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use reader::confirm_draft_path;
 mod records;
 use records::{RecordReader, clock_follows, put, seal, u32_at, u64_at, validate_capture_clock};

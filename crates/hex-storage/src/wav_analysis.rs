@@ -201,11 +201,16 @@ pub fn publish(dir: &Path, source: &Path, stamp: &[u8], bytes: &[u8]) -> io::Res
     Ok(())
 }
 
+// Keep the published file open through receipt publication on every platform.
+#[cfg(not(unix))]
+type SidecarLockGuard = File;
+
+#[cfg(unix)]
 struct SidecarLockGuard(File);
 
+#[cfg(unix)]
 impl Drop for SidecarLockGuard {
     fn drop(&mut self) {
-        #[cfg(unix)]
         let _ = self.0.unlock();
     }
 }
@@ -233,7 +238,10 @@ fn publish_sidecar(path: &Path, bytes: &[u8]) -> io::Result<SidecarLockGuard> {
     // A volume without locks supports initial publication only: the existing
     // sidecar update below requires a successful descriptor lock.
     match side.persist_noclobber(path) {
+        #[cfg(unix)]
         Ok(file) => Ok(SidecarLockGuard(file)),
+        #[cfg(not(unix))]
+        Ok(file) => Ok(file),
         Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
             replace_known_analysis(path, bytes)
         }

@@ -6,7 +6,11 @@ use crate::aggregator::MultiPortAggregator;
 use crate::held_notes::HeldNoteInput;
 #[cfg(any(target_os = "macos", test))]
 use crate::wake::{IdleBackoff, WorkerWake};
-use crate::worker::{Command, Event, Outbox, Port, Request, Sink, cancel_queued};
+#[cfg(any(target_os = "macos", test))]
+use crate::worker::Port;
+#[cfg(target_os = "macos")]
+use crate::worker::Sink;
+use crate::worker::{Command, Event, Outbox, Request, cancel_queued};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -15,7 +19,9 @@ use std::sync::{
 #[cfg(any(target_os = "macos", test))]
 use std::time::Duration;
 
+#[cfg(any(target_os = "macos", test))]
 const MAX_INPUT_PORTS: usize = 127;
+#[cfg(any(target_os = "macos", test))]
 const MAX_INPUT_PORT_NAME_BYTES: usize = 1024;
 #[cfg(any(target_os = "macos", test))]
 const INPUT_PUMP_ACTIVE_POLL: Duration = Duration::from_micros(500);
@@ -84,6 +90,7 @@ fn run_input_pump(
 
 /// Filters raw OS source metadata into valid [`Port`] descriptors, skipping
 /// individual malformed endpoints instead of failing discovery for all ports.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn filter_discovered_input_ports<I>(candidates: I) -> Result<Vec<Port>, String>
 where
     I: IntoIterator<Item = (Option<u32>, Option<String>)>,

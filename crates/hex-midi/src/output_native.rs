@@ -1,15 +1,18 @@
 //! Platform-specific hardware MIDI output backend (CoreMIDI destinations on
 //! macOS; explicit unsupported refusal on non-macOS targets).
 
-use crate::output::{
-    EncodedMidiMessage, MAX_OUTPUT_PORT_NAME_BYTES, MAX_OUTPUT_PORTS, OUTPUT_MAX_EVENTS_PER_DRAIN,
-    OutputBackend, OutputPort, OutputSendError,
-};
+#[cfg(target_os = "macos")]
+use crate::output::OUTPUT_MAX_EVENTS_PER_DRAIN;
+use crate::output::{EncodedMidiMessage, OutputBackend, OutputPort, OutputSendError};
+#[cfg(any(target_os = "macos", test))]
+use crate::output::{MAX_OUTPUT_PORT_NAME_BYTES, MAX_OUTPUT_PORTS};
+#[cfg(target_os = "macos")]
 use std::sync::Arc;
 
 /// Filters raw OS destination metadata into valid [`OutputPort`] descriptors,
 /// skipping individual malformed endpoints (missing unique ID, missing/empty/
 /// oversized display name) rather than failing discovery for all valid ports.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn filter_discovered_output_ports<I>(candidates: I) -> Result<Vec<OutputPort>, String>
 where
     I: IntoIterator<Item = (Option<u32>, Option<String>)>,

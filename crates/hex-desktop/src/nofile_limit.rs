@@ -97,51 +97,37 @@ impl NofileLimitReport {
 
 /// Raise the current process's soft `RLIMIT_NOFILE` up to [`TARGET_NOFILE`]
 /// (clamped to the current hard limit) without ever lowering an existing limit.
+#[cfg(unix)]
 pub(crate) fn raise_process_nofile_limit() -> NofileLimitReport {
-    #[cfg(unix)]
-    {
-        use nix::sys::resource::{RLIM_INFINITY, Resource, getrlimit, setrlimit};
+    use nix::sys::resource::{RLIM_INFINITY, Resource, getrlimit, setrlimit};
 
-        let decode = |value: nix::sys::resource::rlim_t| {
-            if value == RLIM_INFINITY {
-                LimitValue::Unlimited
-            } else {
-                LimitValue::Finite(value)
-            }
-        };
-        let encode = |value: LimitValue| -> Result<nix::sys::resource::rlim_t, String> {
-            match value {
-                LimitValue::Unlimited => Ok(RLIM_INFINITY),
-                LimitValue::Finite(raw) => nix::sys::resource::rlim_t::try_from(raw)
-                    .map_err(|_| "open-file limit exceeds platform rlim_t".to_owned()),
-            }
-        };
-
-        raise_nofile_limit_with(
-            || {
-                getrlimit(Resource::RLIMIT_NOFILE)
-                    .map(|(soft, hard)| (decode(soft), decode(hard)))
-                    .map_err(|err| err.to_string())
-            },
-            |soft, hard| {
-                let soft_raw = encode(soft)?;
-                let hard_raw = encode(hard)?;
-                setrlimit(Resource::RLIMIT_NOFILE, soft_raw, hard_raw)
-                    .map_err(|err| err.to_string())
-            },
-        )
-    }
-
-    #[cfg(not(unix))]
-    {
-        NofileLimitReport {
-            previous_soft: None,
-            effective_soft: None,
-            hard: None,
-            raised: false,
-            error: None,
+    let decode = |value: nix::sys::resource::rlim_t| {
+        if value == RLIM_INFINITY {
+            LimitValue::Unlimited
+        } else {
+            LimitValue::Finite(value)
         }
-    }
+    };
+    let encode = |value: LimitValue| -> Result<nix::sys::resource::rlim_t, String> {
+        match value {
+            LimitValue::Unlimited => Ok(RLIM_INFINITY),
+            LimitValue::Finite(raw) => nix::sys::resource::rlim_t::try_from(raw)
+                .map_err(|_| "open-file limit exceeds platform rlim_t".to_owned()),
+        }
+    };
+
+    raise_nofile_limit_with(
+        || {
+            getrlimit(Resource::RLIMIT_NOFILE)
+                .map(|(soft, hard)| (decode(soft), decode(hard)))
+                .map_err(|err| err.to_string())
+        },
+        |soft, hard| {
+            let soft_raw = encode(soft)?;
+            let hard_raw = encode(hard)?;
+            setrlimit(Resource::RLIMIT_NOFILE, soft_raw, hard_raw).map_err(|err| err.to_string())
+        },
+    )
 }
 
 fn raise_nofile_limit_with(
@@ -241,6 +227,7 @@ mod tests {
             vec![(LimitValue::Finite(TARGET_NOFILE), LimitValue::Unlimited)]
         );
         assert!(report.raised);
+        assert_eq!(report.effective_soft_u64(), Some(TARGET_NOFILE));
         assert_eq!(report.previous_soft, Some(LimitValue::Finite(256)));
         assert_eq!(
             report.effective_soft,

@@ -134,11 +134,10 @@ impl Drop for SlotLock {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn slot_lock_refuses_symlinks_and_directories_via_nofollow_open() {
         let dir = tempfile::tempdir().unwrap();
@@ -156,7 +155,6 @@ mod tests {
         assert!(lock_slot(&target).is_err());
     }
 
-    #[cfg(unix)]
     #[test]
     fn slot_lock_rejects_replaced_inode_and_invalid_length_post_lock() {
         let dir = tempfile::tempdir().unwrap();

@@ -1,3 +1,4 @@
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use super::transport::wait_child_with_eof_sentinel;
 use super::wire::{
     ParsedResponse, WireReader, WireWriter, decode_gui_host_events, parse_response_payload,
@@ -5,16 +6,15 @@ use super::wire::{
     validate_gui_scale, validate_process_request,
 };
 use super::*;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+use crate::containment_macos::{ContainmentError, MacosContainmentPolicy};
 use crate::{
-    Module,
-    containment_macos::{ContainmentError, MacosContainmentPolicy},
-    hash,
+    Module, hash,
     receipt_macos::{LoadedImage, Notice, RuntimeIdentity},
 };
+use std::{collections::BTreeMap, num::NonZeroU64, path::Path};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::{
-    collections::BTreeMap,
-    num::NonZeroU64,
-    path::Path,
     process::{Command, Stdio},
     time::{Duration, Instant},
 };

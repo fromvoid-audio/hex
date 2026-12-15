@@ -983,7 +983,7 @@ fn catalog_rejects_escaped_generation_rel_dir_content_digests_and_symlinks() {
     let catalog = DevicePackageCatalog::open_and_recover(&lib_root).unwrap();
     let (policy, auth) = test_policy();
     let archive = make_valid_archive("hex.factory", "hex.pkg.utility", (1, 0, 0), 7, &auth);
-    let InstallOutcome::Installed(rec) = catalog.install_bytes(&archive, &policy, None).unwrap()
+    let InstallOutcome::Installed(_rec) = catalog.install_bytes(&archive, &policy, None).unwrap()
     else {
         panic!("expected fresh install");
     };
@@ -1031,7 +1031,7 @@ fn catalog_rejects_escaped_generation_rel_dir_content_digests_and_symlinks() {
     #[cfg(unix)]
     {
         fs::write(&catalog_path, &orig_json).unwrap();
-        let gen_dir = lib_root.join(&rec.generation_rel_dir);
+        let gen_dir = lib_root.join(&_rec.generation_rel_dir);
         fs::remove_dir_all(&gen_dir).unwrap();
         std::os::unix::fs::symlink(&victim_dir, &gen_dir).unwrap();
         assert!(matches!(

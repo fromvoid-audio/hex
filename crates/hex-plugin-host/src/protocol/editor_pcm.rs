@@ -1,5 +1,7 @@
 //! Effective SDK editor input carried beside one original successful PCM reply.
 //! No editor receipt is consumed here and this is not host output acceptance.
+#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+use super::frames::read_pcm;
 use super::*;
 use crate::transport::{MAX_EVENTS, MAX_PARAMETER_POINTS, wire::HEADER_BYTES};
 #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
@@ -34,6 +36,7 @@ struct Layout {
     restore: usize,
     sdk_timing: bool,
     thread_cpu: bool,
+    #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
     discrete_aux: bool,
     discrete_aux_config: DiscreteAuxOutputConfig,
 }
@@ -156,6 +159,7 @@ fn layout(header: &[u8; HEADER_BYTES]) -> Result<Layout> {
         restore,
         sdk_timing,
         thread_cpu,
+        #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
         discrete_aux,
         discrete_aux_config,
     })
@@ -993,6 +997,7 @@ mod tests {
         worst[15] =
             DiscreteAuxOutputConfig::valid_mask(MAX_DISCRETE_AUX_STEREO_BUSES as u8).unwrap();
         let worst_extent = pcm_packet_extent(&worst).unwrap();
+        assert!(worst_extent >= HEADER_BYTES);
         #[cfg(unix)]
         {
             assert!(worst_extent <= crate::channel::PCM_BYTES);

@@ -213,7 +213,7 @@ impl Catalog {
     /// Incremental in-place VST3 record update for `scan_batch`, avoiding
     /// per-bundle full-catalog clones while preserving atomic entry validation
     /// and returning `(previous_entry_json_bytes, new_entry_json_bytes)`.
-    #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(crate) fn record_outcome_incremental(
         &mut self,
         path: PathBuf,

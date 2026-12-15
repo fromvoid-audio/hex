@@ -476,7 +476,7 @@ fn host_callback_subslices_frames_above_256_into_plugin_quanta_without_fault_or_
 
 #[test]
 fn subsliced_512_frame_44100_callback_stamps_exact_output_clock_offsets_without_double_counting() {
-    use crate::sample_recording::{End, OutputClockOrigin};
+    use crate::sample_recording::End;
     use hex_engine::playback::Playback;
     use hex_project::{Command, Created, Editor, Project};
 
@@ -626,7 +626,10 @@ fn subsliced_512_frame_44100_callback_stamps_exact_output_clock_offsets_without_
             assert_eq!(packet.frames as usize, QUANTUM);
             let clock = packet.clock;
             #[cfg(target_os = "macos")]
-            assert_eq!(clock.origin, OutputClockOrigin::CoreAudioHostTime);
+            assert_eq!(
+                clock.origin,
+                crate::sample_recording::OutputClockOrigin::CoreAudioHostTime
+            );
             (as_ns(clock.playback), clock.offset_frames)
         })
         .collect();

@@ -20,10 +20,12 @@ pub enum ProjectSource {
     },
 }
 
+#[cfg(target_os = "macos")]
 pub(crate) fn user_home_directory() -> Option<PathBuf> {
     user_home_directory_from(std::env::var_os("HOME"), std::env::var_os("USERPROFILE"))
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(super) fn user_home_directory_from(
     home: Option<std::ffi::OsString>,
     user_profile: Option<std::ffi::OsString>,

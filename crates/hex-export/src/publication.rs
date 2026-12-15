@@ -3,13 +3,16 @@ use super::*;
 use sha2::{Digest, Sha256};
 
 mod fs_ops;
+#[cfg(test)]
+pub(super) use fs_ops::publish_new;
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+pub(super) use fs_ops::rename_exclusive;
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 use fs_ops::{
     clone_from_file, clone_unsupported, copy_exclusive_from_file, exclusive_rename_step,
     rename_unsupported,
 };
 pub(super) use fs_ops::{exchange, publish_new_from_file, rename_directory_exclusive};
-#[cfg(test)]
-pub(super) use fs_ops::{publish_new, rename_exclusive};
 
 /// Maximum file size hashed completely by [`OverwriteConsent`]. Files larger
 /// than this ceiling hash bounded head, middle, and tail windows plus file
@@ -377,7 +380,7 @@ pub(super) fn digest_contents<R: Read + Seek>(
 ///    exclusively created destination (`O_CREAT | O_EXCL`). Preserves source-fd
 ///    binding, no-replace, and foreign files at the staging path, at the
 ///    documented trade-off of non-atomic creation on crash mid-copy.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SourceBoundOutcome {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -388,7 +391,7 @@ pub(super) enum SourceBoundOutcome {
 
 /// Publish a complete, synced staging file using the strongest source-bound
 /// primitive supported by the destination volume (`#8105`).
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 pub(super) fn publish_new_source_bound(
     source: &mut File,
     staging: &Path,
