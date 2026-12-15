@@ -1358,6 +1358,32 @@ fn v_paste_in_place_captures_audition_timing_only_when_playing_in_resident_mode(
         ));
     });
 
+    // A marked sample routes V through browser insertion with the same live clock.
+    editor.update(&mut visual, |view, _| {
+        view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::Resident;
+        let asset = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .assets()
+            .next()
+            .unwrap()
+            .id();
+        view.browser.marked_sample =
+            Some(super::browser::insertion::PendingBrowserInsertionSource::ProjectSample(asset));
+        view.test_probes.last_paste_in_place_audition = None;
+    });
+    visual.simulate_keystrokes("v");
+    editor.read_with(&visual, |view, _| {
+        let Some(Some(timing)) = view.test_probes.last_paste_in_place_audition.as_ref() else {
+            panic!("expected live timing for marked sample: {:?}", view.error);
+        };
+        assert_eq!(timing.output_identity, output_identity);
+        assert_eq!(timing.transport_epoch, expected_epoch);
+        assert_eq!(timing.grid, expected_grid);
+    });
+
     editor.update(&mut visual, |view, _| {
         view.audio = None;
     });

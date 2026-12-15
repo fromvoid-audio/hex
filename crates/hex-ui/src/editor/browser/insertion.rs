@@ -1,8 +1,8 @@
-//! Enter captures one selected Arrangement target before bounded worker preparation.
-//! Rapid Enter taps while a browser sample insertion is already in flight queue
+//! Enter and marked-sample V capture one selected Arrangement target before bounded worker preparation.
+//! Rapid taps while a browser sample insertion is already in flight queue
 //! their captured Arrangement target and submit sequentially once the current
 //! insertion completes, instead of failing as busy.
-use super::{EditorMode, EditorView};
+use super::{BrowserItemKey, EditorMode, EditorView};
 use crate::editor::pending_edit::{Disposition, Receipt};
 use gpui::Context;
 use hex_engine::playback::BrowserAuditionTiming;
@@ -102,6 +102,62 @@ impl BrowserInsertionFlight {
 }
 
 impl EditorView {
+    pub(in crate::editor) fn marked_browser_sample_focused(&self, window: &gpui::Window) -> bool {
+        self.browser.marked_sample.is_some()
+            && self.browser.results_focus.is_focused(window)
+            && self.browser.replacement.is_none()
+    }
+
+    pub(in crate::editor) fn mark_browser_sample(
+        &mut self,
+        toggle: bool,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.browser.results_focus.is_focused(window)
+            || self.browser.replacement.is_some()
+            || self.has_blocking_overlay()
+            || self.browser_place_unavailable()
+        {
+            return;
+        }
+        let source = if let Some(path) = self.browser_selected_sample(cx) {
+            PendingBrowserInsertionSource::AudioFile(path)
+        } else if let Some(ref key @ BrowserItemKey::ProjectSample(_, _, asset)) =
+            self.browser_selected_item(cx)
+        {
+            let source = PendingBrowserInsertionSource::ProjectSample(asset);
+            // Placement advances the revision. The same row can still clear its mark.
+            let clearing = toggle && self.browser.marked_sample.as_ref() == Some(&source);
+            if !clearing && !self.project_sample_current(key) {
+                return;
+            }
+            source
+        } else {
+            return;
+        };
+        if toggle && self.browser.marked_sample.as_ref() == Some(&source) {
+            self.browser.marked_sample = None;
+            self.status = "sample mark cleared".into();
+        } else {
+            self.status = "sample marked · v to place".into();
+            self.browser.marked_sample = Some(source);
+        }
+        cx.notify();
+    }
+
+    pub(in crate::editor) fn place_marked_sample(&mut self, cx: &gpui::App) -> bool {
+        let Some(source) = self.browser.marked_sample.clone() else {
+            return false;
+        };
+        if self.session_grid.focused_return.is_some() {
+            self.error = Some("sample insertion refused · select an arrangement track".into());
+        } else if let Err(error) = self.admit_browser_insertion(source, cx) {
+            self.error = Some(error.into());
+        }
+        true
+    }
+
     pub(super) fn insert_browser_project_sample(
         &mut self,
         generation: u64,

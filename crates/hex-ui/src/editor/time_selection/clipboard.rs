@@ -59,7 +59,12 @@ impl EditorView {
         self.paste_or_insert_time_selection(true, window);
     }
 
-    fn paste_shortcut_allowed(&self, window: &Window, cx: &Context<Self>) -> bool {
+    fn paste_shortcut_allowed(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+        browser_sample: bool,
+    ) -> bool {
         if self.recording.computer_keyboard.enabled
             || self.tracks.automation_view.enabled
             || self.tracks.name.is_editing()
@@ -83,11 +88,13 @@ impl EditorView {
         }
         !(self.midi_editor.focus.is_focused(window)
             || self.audio_detail.focus.is_focused(window)
-            || !(self.focus.is_focused(window) || self.track_header_focused(window)))
+            || !(self.focus.is_focused(window)
+                || self.track_header_focused(window)
+                || browser_sample))
     }
 
     pub(in super::super) fn paste_in_place(&mut self, window: &Window, cx: &Context<Self>) -> bool {
-        if !self.paste_shortcut_allowed(window, cx) {
+        if !self.paste_shortcut_allowed(window, cx, self.marked_browser_sample_focused(window)) {
             return false;
         }
         if self.mode != EditorMode::Arrangement {
@@ -106,6 +113,9 @@ impl EditorView {
             || self.recording.audio.pending_commit_path.is_some()
         {
             self.error = Some("paste in place refused · arrangement is busy".into());
+            return true;
+        }
+        if self.place_marked_sample(cx) {
             return true;
         }
         let Some(state) = self.state.as_ref() else {
@@ -156,7 +166,7 @@ impl EditorView {
     }
 
     pub(in super::super) fn paste_bounce(&mut self, window: &Window, cx: &Context<Self>) -> bool {
-        if !self.paste_shortcut_allowed(window, cx) {
+        if !self.paste_shortcut_allowed(window, cx, false) {
             return false;
         }
         if self.mode != EditorMode::Arrangement {

@@ -177,6 +177,7 @@ impl EditorView {
             self.audio_pub.vst3_dsp_dirty = false;
             self.audio_pub.vst3_pause_reset_attempted = false;
             self.browser.pending_insertions.clear();
+            self.browser.marked_sample = None;
         }
         if event.request_complete
             && event.computer_keyboard_complete.is_none()

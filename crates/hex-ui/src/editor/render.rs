@@ -241,10 +241,30 @@ impl Render for EditorView {
         let root = div()
             // Pointer presses leave the idle poll cadence before any handler runs.
             .capture_any_mouse_down(cx.listener(|view, _, _, _| view.wake_poll()))
-            // The keymap drops the hardware-repeat flag. Only the initial
-            // Return press may activate a result and start a sample import.
+            // The keymap drops the hardware-repeat flag. Only physical
+            // presses may toggle a mark or start a sample import.
             .when(key_context.contains("hex_browser"), |root| {
-                root.on_key_down(|event: &gpui::KeyDownEvent, window, cx| {
+                root.on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                    let key = &event.keystroke;
+                    if key.key == "c"
+                        && (!key.modifiers.modified()
+                            || key.modifiers == gpui::Modifiers::command())
+                    {
+                        if !event.is_held {
+                            view.mark_browser_sample(!key.modifiers.modified(), window, cx);
+                        }
+                        cx.stop_propagation();
+                    } else if key.key == "v"
+                        && !key.modifiers.modified()
+                        && view.marked_browser_sample_focused(window)
+                    {
+                        if !event.is_held && view.paste_in_place(window, cx) {
+                            cx.notify();
+                        }
+                        cx.stop_propagation();
+                    }
+                }))
+                .on_key_down(|event: &gpui::KeyDownEvent, window, cx| {
                     if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
                         if !event.is_held
                             && let Some(focus) = window.focused(cx)
