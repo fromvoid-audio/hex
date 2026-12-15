@@ -1,0 +1,89 @@
+#include "hex_device_abi_v1.h"
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const uint8_t source_id[128] = SOURCE_ID;
+static const char type_id[] = PACKAGE_ID;
+typedef struct Synth Synth;
+extern uint32_t synth_count(const uint8_t (*)[128]);
+extern bool synth_param(const uint8_t (*)[128], uint32_t, HexAbiParameterDescriptor *);
+extern Synth *synth_new(const uint8_t (*)[128], uint32_t);
+extern void synth_free(Synth *);
+extern bool synth_render(Synth *, float (*)[512][2], uint32_t, const HexAbiParamEvent (*)[64], uint32_t, const HexAbiNoteEvent (*)[64], uint32_t);
+
+typedef struct {
+    Synth *synth;
+    HexAbiParamEvent params[64];
+    HexAbiNoteEvent notes[64];
+    float audio[512][2];
+} Instance;
+
+static int32_t describe(HexAbiDescriptor *d) {
+    if (!d) return HEX_ABI_INVALID_ARG;
+    *d = (HexAbiDescriptor){
+        .struct_size = sizeof(*d), .magic = HEX_PACKAGE_ABI_MAGIC,
+        .abi_version = 1, .device_kind = HEX_DEVICE_KIND_INSTRUMENT,
+        .state_version = 1, .ui_version = 1, .package_major = 1,
+        .capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_PARAMETER_EVENTS | HEX_CAP_NOTE_EVENTS |
+            HEX_CAP_ZERO_LATENCY | HEX_CAP_TYPED_PARAMETERS | HEX_CAP_CHANNEL_EXPRESSION,
+        .parameter_count = synth_count(&source_id), .type_id_len = sizeof(type_id)-1,
+        .tail_frames = TAIL_FRAMES,
+    };
+    memcpy(d->type_id, type_id, sizeof(type_id));
+    return HEX_ABI_OK;
+}
+
+static int32_t parameter(uint32_t i, HexAbiParameterDescriptor *d) {
+    if (!d) return HEX_ABI_INVALID_ARG;
+    *d = (HexAbiParameterDescriptor){.struct_size = sizeof(*d)};
+    return synth_param(&source_id, i, d) ? HEX_ABI_OK : HEX_ABI_INVALID_ARG;
+}
+
+static int32_t create(uint32_t rate, void **out) {
+    if (!out) return HEX_ABI_INVALID_ARG;
+    Instance *s = calloc(1, sizeof(*s));
+    if (!s) return HEX_ABI_ALLOCATION_FAILED;
+    s->synth = synth_new(&source_id, rate);
+    if (!s->synth) { free(s); return HEX_ABI_INVALID_ARG; }
+    *out = s;
+    return HEX_ABI_OK;
+}
+
+static void destroy(void *instance) {
+    Instance *s = instance;
+    if (s) { synth_free(s->synth); free(s); }
+}
+
+/* All authored values use the host parameter table. */
+static int32_t set_state(void *s, const uint8_t *bytes, uint32_t len) {
+    (void)bytes;
+    return s && !len ? HEX_ABI_OK : HEX_ABI_INVALID_ARG;
+}
+static int32_t get_state(const void *s, uint8_t *bytes, uint32_t capacity, uint32_t *len) {
+    (void)bytes; (void)capacity;
+    if (!s || !len) return HEX_ABI_INVALID_ARG;
+    *len = 0;
+    return HEX_ABI_OK;
+}
+
+static int32_t process(void *instance, const HexAbiProcessContext *ctx, const float *input, float *output,
+                       const HexAbiParamEvent *params, const HexAbiNoteEvent *notes) {
+    (void)input;
+    Instance *s = instance;
+    if (!s || !ctx || !output || !ctx->frames || ctx->frames > 512 ||
+        ctx->param_event_count > 64 || ctx->note_event_count > 64 ||
+        (ctx->param_event_count && !params) || (ctx->note_event_count && !notes)) return HEX_ABI_INVALID_ARG;
+    if (ctx->param_event_count) memcpy(s->params, params, ctx->param_event_count * sizeof(*params));
+    if (ctx->note_event_count) memcpy(s->notes, notes, ctx->note_event_count * sizeof(*notes));
+    if (!synth_render(s->synth, &s->audio, ctx->frames, &s->params, ctx->param_event_count,
+                      &s->notes, ctx->note_event_count)) return HEX_ABI_INVALID_ARG;
+    memcpy(output, s->audio, ctx->frames * sizeof(s->audio[0]));
+    return HEX_ABI_OK;
+}
+
+int32_t hex_device_abi_v1_entry(uint32_t version, HexAbiVtableV1 *out) {
+    if (version != 1 || !out || out->struct_size != sizeof(*out)) return HEX_ABI_UNSUPPORTED_ABI;
+    *out = (HexAbiVtableV1){sizeof(*out), 1, describe, parameter, create, destroy, set_state, get_state, process};
+    return HEX_ABI_OK;
+}

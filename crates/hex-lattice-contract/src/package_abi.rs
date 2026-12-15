@@ -159,6 +159,7 @@ pub const PARAM_LOG: u32 = 64;
 /// Bits 8..15 encode a unit index. Zero has no explicit unit.
 pub const PARAM_UNITS: &[&str] = &[
     "", "linear", "db", "hz", "ms", "%", "dbfs", "oct", "°", "deg", "s", "bit", "ct", "st",
+    "turns", "x",
 ];
 pub const PARAM_UNIT_MASK: u32 = 0xff00;
 /// Effect has its own speculative transaction. Finish once after all chunks.

@@ -6,8 +6,7 @@ use hex_lattice::{
     ProcessorChainOwner, ProcessorInstanceIdentity, StereoMatrix, TuningTable,
 };
 use hex_lattice_contract::{
-    DeviceTypeId, ParameterDescriptor, ParameterId, ParameterKind, ParameterPresentation,
-    ParameterValue, package_abi::*,
+    DeviceTypeId, ParameterDescriptor, ParameterId, ParameterKind, ParameterValue, package_abi::*,
 };
 
 fn definition(name: &[u8; 128]) -> Option<&'static dyn NativeDeviceDefinition> {
@@ -31,73 +30,24 @@ pub extern "C" fn effect_param(
     index: u32,
     out: &mut AbiParameterDescriptor,
 ) -> bool {
-    let Some(list) = metadata(name) else {
+    let Some(provider) = definition(name) else {
         return false;
     };
-    let label_query = index & CHOICE_QUERY != 0;
-    let slot = if label_query {
-        (index & !CHOICE_QUERY) >> 8
-    } else {
-        index
-    };
-    let Some(d) = list.get(slot as usize) else {
+    let Ok(state) = provider.default_state() else {
         return false;
     };
-    out.id = d.id.value();
-    let mut label = d.label.as_str();
-    match d.kind {
-        ParameterKind::Bool => {
-            out.flags = PARAM_BOOLEAN;
-            out.max = 1.;
-        }
-        ParameterKind::Choice { labels } => {
-            out.flags = PARAM_CHOICE;
-            let Some(provider) = definition(name) else {
-                return false;
-            };
-            let Ok(state) = provider.default_state() else {
-                return false;
-            };
-            if !provider
-                .supports_parameter_automation(&state, d.id)
-                .unwrap_or(false)
-            {
-                out.flags |= PARAM_SETUP;
-            }
-            out.max = (labels.len() - 1) as f32;
-            if label_query {
-                let Some(text) = labels.get((index & 255) as usize) else {
-                    return false;
-                };
-                label = text;
-            }
-        }
-        ParameterKind::Float { min, max, unit } => {
-            out.min = min;
-            out.max = max;
-            let Some(unit) = PARAM_UNITS.iter().position(|u| *u == unit.unwrap_or("")) else {
-                return false;
-            };
-            out.flags = (unit as u32) << 8
-                | match d.presentation {
-                    ParameterPresentation::Linear => 0,
-                    ParameterPresentation::Logarithmic => PARAM_LOG,
-                    ParameterPresentation::LinearAmplitudeDecibels => PARAM_AMPLITUDE,
-                };
-        }
-    }
-    out.default_value = match d.default {
-        ParameterValue::Bool(b) => u8::from(b) as f32,
-        ParameterValue::Choice(c) => c as f32,
-        ParameterValue::Float(f) => f,
-    };
-    let Some(dst) = out.name.get_mut(..label.len()) else {
+    let Ok(list) = provider.descriptors_for_state(&state) else {
         return false;
     };
-    dst.copy_from_slice(label.as_bytes());
-    out.name_len = label.len() as u32;
-    true
+    parameters::describe(&list, index, out, |id| {
+        !provider
+            .supports_parameter_automation(&state, id)
+            .unwrap_or(false)
+    })
 }
+
+#[path = "../parameters.rs"]
+mod parameters;
 
 pub struct Processor {
     runtime: Box<dyn OwnedProcessorRuntime>,
