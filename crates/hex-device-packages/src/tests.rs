@@ -344,6 +344,27 @@ fn compile_inline_fixture(tmp: &TempDir, name: &str, source: &str) -> PathBuf {
 }
 
 #[test]
+fn effect_without_parameter_events_does_not_offer_dynamic_controls() {
+    let tmp = TempDir::new("static");
+    let source = include_str!("../../../third_party/hex-device-abi-qual/fixtures/utility_v1.c")
+        .replace("HEX_CAP_PARAMETER_EVENTS", "0");
+    let path = compile_inline_fixture(&tmp, "static", &source);
+    let definition =
+        InstalledPackageEffect::load_on_control(&path, "hex.factory", [0x42; 32]).unwrap();
+    let state = definition.default_state().unwrap();
+    let gain = ParameterId::from_static(1);
+    assert!(
+        !definition
+            .supports_parameter_automation(&state, gain)
+            .unwrap()
+    );
+    assert_eq!(
+        hex_lattice_contract::validated_parameter_semantics(&definition, &state, gain).unwrap(),
+        None
+    );
+}
+
+#[test]
 fn installed_effect_callback_avoids_state_io_and_fault_zeroes_all_trailing_chunks() {
     let tmp = TempDir::new("effect_rt_and_fault");
     let c_src = r#"

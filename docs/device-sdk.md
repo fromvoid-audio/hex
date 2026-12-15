@@ -48,7 +48,10 @@ code. Compare the printed public key to an independently trusted publisher key.
 
 The host passes interleaved stereo blocks of at most 512 frames and at most
 64 note and 64 parameter events per block. Apply events at their sample
-offsets. Never allocate, lock, open files or panic in process. Keep state
+offsets. Effects with `HEX_CAP_PARAMETER_EVENTS` accept arrangement automation
+and sample-rate modulation on linear float controls. The host can split a
+block to deliver dense changes. Keep DSP history across those calls.
+Never allocate, lock, open files or panic in process. Keep state
 within the host envelope budget. Assets and presets in the corresponding
 lowercase project directories are packaged with relative paths. Edit the generated `panel.json` to lay out native controls. Each control
 binds to a numeric parameter ID from the device descriptor. The local build

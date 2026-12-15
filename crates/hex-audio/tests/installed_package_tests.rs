@@ -3250,19 +3250,102 @@ fn check_routed_effect(tmp: &TempDir, def: InstalledPackageEffect) {
         let mut renderer = hex_engine::Renderer::new(revision.arrangement());
         renderer.play();
         let mut pcm = [[0.; 2]; 256];
+        #[cfg(feature = "allocation-probe")]
+        {
+            let m = allocation_counter::measure(|| renderer.render(&mut pcm).unwrap());
+            assert_eq!(
+                (
+                    m.count_total,
+                    m.bytes_total,
+                    m.count_current,
+                    m.bytes_current
+                ),
+                (0, 0, 0, 0)
+            );
+        }
+        #[cfg(not(feature = "allocation-probe"))]
         renderer.render(&mut pcm).unwrap();
-        pcm[128]
+        pcm
     };
-    let unkeyed = render(editor.project());
+    let unkeyed = render(editor.project())[128];
     assert!(editor.redo());
-    let path = tmp.path().join("keyed.hexproj");
-    hex_storage::save_new(&path, editor.project()).unwrap();
-    let reopened = hex_storage::load(&path).unwrap();
-    assert_eq!(reopened.sidechains(), editor.project().sidechains());
-    let keyed = render(&reopened);
+    let keyed = render(editor.project())[128];
     assert!(
         (unkeyed[0] - keyed[0] - 0.2f32.tanh() * 0.2).abs() < 1e-5,
         "{unkeyed:?} {keyed:?}"
     );
     assert_eq!(unkeyed[1], keyed[1]);
+
+    use hex_devices::modulation::lfo::{Rate, Settings};
+    use hex_project::{
+        AutomationCommand, AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime,
+        DeviceAutomationTarget, DeviceCommand, DeviceModulation, DeviceModulationRoute,
+        ModulationAmount, ModulationDestination, ModulationOutputId, ModulationRange,
+        ModulationRouteId, ModulationSourceId, Modulator,
+    };
+    let drive = ParameterId::from_static(1);
+    assert!(hex_engine::project_device_modulation_target_supported(
+        editor.project(),
+        device,
+        drive
+    ));
+    assert!(!hex_engine::project_device_modulation_target_supported(
+        editor.project(),
+        device,
+        ParameterId::from_static(999)
+    ));
+    // Drive spans 1..12. Author 4 and add a bipolar, four-sample LFO of depth 1.
+    editor
+        .execute(Command::from(AutomationCommand::ReplaceDeviceAutomation {
+            device,
+            parameter: drive,
+            points: vec![AutomationPoint {
+                beat: BeatTime::ZERO,
+                value: AutomationValue::new(3.0 / 11.0).unwrap(),
+                outgoing: AutomationInterpolation::Step,
+            }],
+        }))
+        .unwrap();
+    let next = editor.project().snapshot().next_id;
+    let lfo = Modulator {
+        id: ModulationSourceId::new(next).unwrap(),
+        color: Default::default(),
+        enabled: true,
+        state: Settings {
+            rate: Rate::Hertz(12000.),
+            phase: 0.,
+            ..Settings::default()
+        }
+        .encode()
+        .unwrap(),
+    };
+    let route = DeviceModulationRoute {
+        id: ModulationRouteId::new(next + 1).unwrap(),
+        source: lfo.id,
+        output: ModulationOutputId::MAIN,
+        destination: ModulationDestination::Device {
+            device_type: editor.project().device(device).unwrap().state().type_id(),
+            target: DeviceAutomationTarget::Parameter(drive),
+            vst3_class: None,
+        },
+        amount: ModulationAmount::new(1. / 11.).unwrap(),
+        range: ModulationRange::default(),
+        enabled: true,
+    };
+    editor
+        .execute(Command::from(DeviceCommand::ReplaceDeviceModulation {
+            device,
+            modulation: DeviceModulation::new(vec![lfo], vec![route]).unwrap(),
+        }))
+        .unwrap();
+    let path = tmp.path().join("keyed.hexproj");
+    hex_storage::save_new(&path, editor.project()).unwrap();
+    let reopened = hex_storage::load(&path).unwrap();
+    assert_eq!(reopened.sidechains(), editor.project().sidechains());
+    let pcm = render(&reopened);
+    for (index, [left, right]) in pcm.iter().enumerate().take(224).skip(128) {
+        let wet = [0.4f32, 0.5, 0.4, 0.3][index % 4].tanh();
+        assert!((right - wet).abs() < 1e-5, "{index}: {right} vs {wet}");
+        assert!((left - (0.25 + wet / 1.25)).abs() < 1e-5, "{index}: {left}");
+    }
 }
