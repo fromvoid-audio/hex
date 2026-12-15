@@ -1599,6 +1599,13 @@ fn multisample_per_note_mpe_timbre_and_pressure_modulate_targeted_voice_only() {
         .unwrap();
     assert!(factory.supports_note_pressure());
     assert!(factory.create_runtime().supports_note_pressure());
+    assert_eq!(
+        factory
+            .parameter_modulation_semantics(GAIN)
+            .map(|s| s.modulation),
+        Some(hex_lattice_contract::ParameterModulation::SampleRate)
+    );
+    assert_eq!(factory.parameter_modulation_semantics(VOICE_LIMIT), None);
 
     let render = |events: &[NativeInstrumentEvent]| {
         let mut rt = factory.create_runtime();

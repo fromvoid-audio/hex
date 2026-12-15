@@ -25,6 +25,25 @@ pub static WAVETABLE_DEFINITION: WavetableDefinition = WavetableDefinition;
 
 pub struct WavetableDefinition;
 
+impl WavetableDefinition {
+    pub(super) fn parameter_semantics(
+        parameter: ParameterId,
+    ) -> Option<hex_lattice_contract::ParameterSemantics> {
+        use hex_lattice_contract::{ParameterModulation, ParameterSemantics};
+        match parameter {
+            TABLE_POSITION | GAIN | ATTACK | RELEASE => Some(ParameterSemantics {
+                modulation: ParameterModulation::SampleRate,
+                ..crate::parameter_binding::SCALAR_ENVELOPE
+            }),
+            INTERPOLATION => Some(ParameterSemantics {
+                modulation: ParameterModulation::SampleRate,
+                ..crate::parameter_binding::CHOICE_ENVELOPE
+            }),
+            _ => None,
+        }
+    }
+}
+
 impl NativeDeviceMetadata for WavetableDefinition {
     fn type_id(&self) -> DeviceTypeId {
         WAVETABLE_TYPE_ID
@@ -58,10 +77,9 @@ impl NativeDeviceMetadata for WavetableDefinition {
     ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
         WavetableState::from_native(state)?;
         match parameter {
-            TABLE_POSITION | GAIN | ATTACK | RELEASE => {
-                Ok(Some(crate::parameter_binding::SCALAR_ENVELOPE))
+            TABLE_POSITION | GAIN | ATTACK | RELEASE | INTERPOLATION => {
+                Ok(Self::parameter_semantics(parameter))
             }
-            INTERPOLATION => Ok(Some(crate::parameter_binding::CHOICE_ENVELOPE)),
             VOICE_LIMIT => Ok(None),
             _ => Err(DeviceContractError::UnknownParameter),
         }
@@ -332,6 +350,13 @@ impl PreparedWavetableInstrumentRuntime {
 impl PreparedMutableInstrumentRuntime for PreparedWavetableInstrumentRuntime {
     fn parameter_automation_descriptors(&self) -> &[ParameterDescriptor] {
         &DESCRIPTORS[..5]
+    }
+
+    fn parameter_modulation_semantics(
+        &self,
+        parameter: ParameterId,
+    ) -> Option<hex_lattice_contract::ParameterSemantics> {
+        WavetableDefinition::parameter_semantics(parameter)
     }
 
     fn supports_active_occurrence_ids(&self) -> bool {

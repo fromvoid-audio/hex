@@ -635,6 +635,13 @@ impl hex_lattice::InstrumentParameterRuntime for MultisampleInstrumentRuntime {
         &super::DESCRIPTORS[..1]
     }
 
+    fn parameter_modulation_semantics(
+        &self,
+        parameter: hex_lattice_contract::ParameterId,
+    ) -> Option<hex_lattice_contract::ParameterSemantics> {
+        super::prepare::MultisampleDefinition::parameter_semantics(parameter)
+    }
+
     fn copy_targets(
         &self,
         output: &mut [Option<hex_lattice_contract::ParameterValue>],

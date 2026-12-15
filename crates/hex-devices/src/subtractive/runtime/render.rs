@@ -824,6 +824,13 @@ impl PreparedMutableInstrumentRuntime for Factory {
         &PARAMETERS
     }
 
+    fn parameter_modulation_semantics(
+        &self,
+        parameter: ParameterId,
+    ) -> Option<hex_lattice_contract::ParameterSemantics> {
+        super::super::definition::parameter_semantics(parameter)
+    }
+
     fn supports_active_occurrence_ids(&self) -> bool {
         true
     }
@@ -1096,6 +1103,13 @@ impl MutableInstrumentRuntime for Runtime {
 impl hex_lattice::InstrumentParameterRuntime for Runtime {
     fn descriptors(&self) -> &[ParameterDescriptor] {
         &PARAMETERS
+    }
+
+    fn parameter_modulation_semantics(
+        &self,
+        parameter: ParameterId,
+    ) -> Option<hex_lattice_contract::ParameterSemantics> {
+        super::super::definition::parameter_semantics(parameter)
     }
 
     fn copy_targets(&self, output: &mut [Option<ParameterValue>]) -> Result<(), RuntimeError> {

@@ -372,15 +372,7 @@ impl NativeDeviceMetadata for DrumRackDefinition<'_> {
     ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
         DrumRackSpec::decode_and_migrate_state(state)?;
         if parameter == PARAM_DRUM_RACK_GAIN {
-            Ok(Some(hex_lattice_contract::ParameterSemantics {
-                access: hex_lattice_contract::ParameterAccess::ReadWrite,
-                normalization: hex_lattice_contract::ParameterNormalization::Linear,
-                stepping: hex_lattice_contract::ParameterStepping::Continuous,
-                automation: hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope,
-                modulation: hex_lattice_contract::ParameterModulation::Unsupported,
-                smoothing: hex_lattice_contract::ParameterSmoothing::None,
-                change_impact: hex_lattice_contract::ParameterChangeImpact::ValueOnly,
-            }))
+            Ok(Some(DRUM_RACK_GAIN_SEMANTICS))
         } else {
             Err(DeviceContractError::UnknownParameter)
         }
@@ -749,9 +741,27 @@ impl PreparedInstrumentHistoryRetarget for DrumRackRetargetProof {
     }
 }
 
+pub(super) const DRUM_RACK_GAIN_SEMANTICS: hex_lattice_contract::ParameterSemantics =
+    hex_lattice_contract::ParameterSemantics {
+        access: hex_lattice_contract::ParameterAccess::ReadWrite,
+        normalization: hex_lattice_contract::ParameterNormalization::Linear,
+        stepping: hex_lattice_contract::ParameterStepping::Continuous,
+        automation: hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope,
+        modulation: hex_lattice_contract::ParameterModulation::SampleRate,
+        smoothing: hex_lattice_contract::ParameterSmoothing::None,
+        change_impact: hex_lattice_contract::ParameterChangeImpact::ValueOnly,
+    };
+
 impl PreparedMutableInstrumentRuntime for PreparedDrumRackRuntime {
     fn parameter_automation_descriptors(&self) -> &[ParameterDescriptor] {
         &DESCRIPTORS
+    }
+
+    fn parameter_modulation_semantics(
+        &self,
+        parameter: ParameterId,
+    ) -> Option<hex_lattice_contract::ParameterSemantics> {
+        (parameter == PARAM_DRUM_RACK_GAIN).then_some(DRUM_RACK_GAIN_SEMANTICS)
     }
 
     fn supports_active_occurrence_ids(&self) -> bool {

@@ -464,6 +464,17 @@ impl PreparedNativeMidiProcessor for PreparedPitchMidiProcessor {
         std::mem::size_of::<PitchMidiRuntime>()
     }
 
+    fn parameter_automation_descriptors(&self) -> &[ParameterDescriptor] {
+        &DESCRIPTORS
+    }
+
+    fn parameter_modulation_semantics(
+        &self,
+        parameter: ParameterId,
+    ) -> Option<hex_lattice_contract::ParameterSemantics> {
+        crate::parameter_binding::descriptor_modulation_semantics(&DESCRIPTORS, parameter)
+    }
+
     fn max_input_events_per_block(&self) -> usize {
         self.max_input_events
     }
@@ -1351,6 +1362,11 @@ mod tests {
             let descriptors =
                 hex_lattice_contract::validated_state_descriptors(def, &state).unwrap();
             assert!(!descriptors.is_empty());
+            let prepared = def.prepare_midi_processor(&state, 48_000).unwrap();
+            assert_eq!(
+                prepared.parameter_automation_descriptors().len(),
+                descriptors.len()
+            );
             for desc in descriptors {
                 let semantics =
                     hex_lattice_contract::validated_parameter_semantics(def, &state, desc.id)
@@ -1360,6 +1376,14 @@ mod tests {
                 assert_eq!(
                     semantics.automation,
                     ParameterAutomation::DeviceArrangementEnvelope
+                );
+                assert_eq!(
+                    semantics.modulation,
+                    hex_lattice_contract::ParameterModulation::SampleRate
+                );
+                assert_eq!(
+                    prepared.parameter_modulation_semantics(desc.id),
+                    Some(semantics)
                 );
             }
             assert_eq!(

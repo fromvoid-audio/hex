@@ -554,6 +554,17 @@ impl PreparedNativeMidiProcessor for PreparedArpeggiatorMidiProcessor {
         std::mem::size_of::<ArpeggiatorMidiRuntime>()
     }
 
+    fn parameter_automation_descriptors(&self) -> &[ParameterDescriptor] {
+        &DESCRIPTORS
+    }
+
+    fn parameter_modulation_semantics(
+        &self,
+        parameter: ParameterId,
+    ) -> Option<hex_lattice_contract::ParameterSemantics> {
+        crate::parameter_binding::descriptor_modulation_semantics(&DESCRIPTORS, parameter)
+    }
+
     fn max_input_events_per_block(&self) -> usize {
         self.max_input_events
     }

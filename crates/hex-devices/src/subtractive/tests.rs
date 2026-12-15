@@ -938,6 +938,10 @@ fn subtractive_automates_wave_cutoff_level_and_sustain_and_copies_targets() {
             sem.automation,
             hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope
         );
+        assert_eq!(
+            sem.modulation,
+            hex_lattice_contract::ParameterModulation::SampleRate
+        );
     }
 
     let tuning = TuningTable::default();

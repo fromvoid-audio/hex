@@ -106,6 +106,17 @@ impl<'a> MidiRackDefinition<'a> {
     }
 }
 
+const MIDI_RACK_BYPASS_SEMANTICS: hex_lattice_contract::ParameterSemantics =
+    hex_lattice_contract::ParameterSemantics {
+        access: hex_lattice_contract::ParameterAccess::ReadWrite,
+        normalization: hex_lattice_contract::ParameterNormalization::Discrete,
+        stepping: hex_lattice_contract::ParameterStepping::Boolean,
+        automation: hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope,
+        modulation: hex_lattice_contract::ParameterModulation::SampleRate,
+        smoothing: hex_lattice_contract::ParameterSmoothing::None,
+        change_impact: hex_lattice_contract::ParameterChangeImpact::ValueOnly,
+    };
+
 impl NativeDeviceMetadata for MidiRackDefinition<'_> {
     fn type_id(&self) -> DeviceTypeId {
         MIDI_RACK_TYPE_ID
@@ -131,16 +142,7 @@ impl NativeDeviceMetadata for MidiRackDefinition<'_> {
         MidiRackSpec::decode_state(state)?;
         match parameter {
             PARAM_MIDI_RACK_BRANCH_1_BYPASS | PARAM_MIDI_RACK_BRANCH_2_BYPASS => {
-                Ok(Some(hex_lattice_contract::ParameterSemantics {
-                    access: hex_lattice_contract::ParameterAccess::ReadWrite,
-                    normalization: hex_lattice_contract::ParameterNormalization::Discrete,
-                    stepping: hex_lattice_contract::ParameterStepping::Boolean,
-                    automation:
-                        hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope,
-                    modulation: hex_lattice_contract::ParameterModulation::Unsupported,
-                    smoothing: hex_lattice_contract::ParameterSmoothing::None,
-                    change_impact: hex_lattice_contract::ParameterChangeImpact::ValueOnly,
-                }))
+                Ok(Some(MIDI_RACK_BYPASS_SEMANTICS))
             }
             _ => Err(DeviceContractError::UnknownParameter),
         }
@@ -309,6 +311,21 @@ impl PreparedNativeMidiProcessor for PreparedMidiRack {
 
     fn declared_twin_bytes(&self) -> usize {
         self.declared_twin_bytes
+    }
+
+    fn parameter_automation_descriptors(&self) -> &[ParameterDescriptor] {
+        &DESCRIPTORS
+    }
+
+    fn parameter_modulation_semantics(
+        &self,
+        parameter: ParameterId,
+    ) -> Option<hex_lattice_contract::ParameterSemantics> {
+        matches!(
+            parameter,
+            PARAM_MIDI_RACK_BRANCH_1_BYPASS | PARAM_MIDI_RACK_BRANCH_2_BYPASS
+        )
+        .then_some(MIDI_RACK_BYPASS_SEMANTICS)
     }
 
     fn max_input_events_per_block(&self) -> usize {
