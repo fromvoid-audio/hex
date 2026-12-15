@@ -250,26 +250,6 @@ impl EditorView {
         self.device_panel.sample_recorder.armed.len() != before
     }
 
-    pub(super) fn sample_recorder_mode_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let label = if self.device_panel.sample_recorder.visible {
-            "spectrum"
-        } else {
-            "recorder"
-        };
-        button(
-            &*cx,
-            label,
-            "switch spectrum and recorder",
-            ("sample-recorder-mode", 0),
-        )
-        .on_click(cx.listener(|view, _, _, cx| {
-            view.device_panel.reference_player.visible = false;
-            view.device_panel.sample_recorder.visible = !view.device_panel.sample_recorder.visible;
-            view.tick_project_spectrum(cx);
-            cx.notify();
-        }))
-    }
-
     fn start_sample_take(&mut self) -> Result<Job, String> {
         self.sync_sample_arm_context();
         if self.persistence.opening_project {

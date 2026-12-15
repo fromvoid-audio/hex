@@ -231,6 +231,7 @@ impl EditorView {
         self.device_panel.project_spectrum.visible = true;
         self.device_panel.sample_recorder.visible = false;
         self.device_panel.reference_player.visible = true;
+        self.device_panel.project_spectrum.expanded = true;
         self.tick_project_spectrum(cx);
         cx.notify();
     }
@@ -242,33 +243,6 @@ impl EditorView {
         self.device_panel.reference_player.visible = false;
         self.tick_project_spectrum(cx);
         cx.notify();
-    }
-
-    /// Mode-switcher button shown in the Spectrum and Sample Recorder headers.
-    pub(in crate::editor) fn reference_player_mode_button(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let active = self.device_panel.reference_player.visible;
-        let label = if active { "spectrum" } else { "reference" };
-        button(
-            &*cx,
-            label,
-            "open reference track player",
-            ("reference-player-mode", 0),
-        )
-        .w_auto()
-        .px_1()
-        .whitespace_nowrap()
-        .debug_selector(|| "reference-player-mode".into())
-        .on_click(cx.listener(|view, _, _, cx| {
-            cx.stop_propagation();
-            if view.device_panel.reference_player.visible {
-                view.open_project_spectrum_mode(cx);
-            } else {
-                view.open_reference_player(cx);
-            }
-        }))
     }
 
     /// Compact A/B monitor toggle pill displayed in the main transport bar when a

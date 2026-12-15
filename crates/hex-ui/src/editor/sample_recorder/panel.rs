@@ -5,6 +5,7 @@ impl EditorView {
     pub(in crate::editor) fn sample_recorder_panel(
         &self,
         height: f32,
+        modes: Div,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let active_theme = theme::ActiveTheme::get(cx);
@@ -30,6 +31,7 @@ impl EditorView {
             .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
             .child(
                 div()
+                    .mt(px(hex_widgets::PANEL_FRAME_INSET))
                     .h(px(22.0))
                     .flex_shrink_0()
                     .flex()
@@ -43,8 +45,6 @@ impl EditorView {
                             .truncate()
                             .child(theme::text("sample recorder")),
                     )
-                    .child(self.sample_recorder_mode_button(cx))
-                    .child(self.reference_player_mode_button(cx))
                     .child(
                         button(
                             active_theme,
@@ -88,11 +88,18 @@ impl EditorView {
                             cx.notify();
                         })),
                     )
-                    .child(div().min_w_0().truncate().child(theme::text(format!(
-                        "{label} · {} armed · {}",
-                        self.device_panel.sample_recorder.armed.len(),
-                        self.rolling_status_label()
-                    )))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(theme::text(format!(
+                                "{label} · {} armed · {}",
+                                self.device_panel.sample_recorder.armed.len(),
+                                self.rolling_status_label()
+                            ))),
+                    )
+                    .child(modes),
             )
             .child(
                 div()
