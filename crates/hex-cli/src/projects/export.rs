@@ -5,16 +5,14 @@ use super::EXPORT_STACK_BYTES;
 use super::paths::refuse_protected_destination;
 use super::prepare::load_and_prepare_project;
 use hex_export::{ExportControl, ExportError, ExportFormat, ExportNormalization, ExportOptions};
+#[cfg(unix)]
+use std::sync::{Arc, atomic::Ordering};
 use std::{
     collections::HashSet,
     error::Error,
     io,
     path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
+    sync::{atomic::AtomicBool, mpsc},
     time::Duration,
 };
 

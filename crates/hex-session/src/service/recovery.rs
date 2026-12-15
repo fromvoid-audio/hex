@@ -29,6 +29,7 @@ use save_image::checkpoint_path;
 pub(super) use save_image::{PreparedCheckpoint, project_for_save};
 #[cfg(test)]
 pub(crate) use slots::untitled_recovery_path_from;
+#[cfg(target_os = "macos")]
 pub(crate) use slots::user_home_directory;
 pub use slots::{
     LeftoverRecovery, ProjectSource, claim_untitled_recovery_slot, kept_journal, leftover_recovery,

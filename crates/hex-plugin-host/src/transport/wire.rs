@@ -51,7 +51,7 @@ pub fn write(writer: &mut impl Write, block: &Block) -> io::Result<()> {
     write_with_parameters(writer, block, None, None, None)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn encode_into_slice(dst: &mut [u8], block: &Block) -> io::Result<usize> {
     encode_with_parameters_into_slice(dst, block, None, None, None, false)
 }

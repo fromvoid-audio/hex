@@ -327,6 +327,7 @@ impl MultiPortAggregator {
 
     /// Borrow the wait-free per-port packet queue for `port_index` so native
     /// callbacks push raw MIDI bytes without acquiring any mutex.
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn port_queue(&self, port_index: usize) -> Option<Arc<PortPacketQueue>> {
         self.port_queues.get(port_index).map(Arc::clone)
     }

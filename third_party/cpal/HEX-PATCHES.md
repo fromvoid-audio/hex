@@ -3,10 +3,13 @@
 Baseline: the published crates.io `cpal` 0.18.2 archive, SHA-256
 `6f02e8d0327b42d3e2e4ab2119af397344eb9fc54a34bf0ddeaa1277af8681f1`,
 with upstream VCS revision `e1612d5d98152f8dc2a62e1b51ef7cbf4f7f26b7`.
-The published archive and Apache-2.0 license are retained. Source changes are
+The published archive and Apache-2.0 license are retained. Core Audio changes are
 confined to `src/host/coreaudio/macos/device.rs` and its three public re-export
 and companion files (`src/host/coreaudio/macos/mod.rs`, `src/host/coreaudio/mod.rs`,
 `src/platform/mod.rs`).
+
+In `src/host/mod.rs`, Windows builds compile `frames_to_duration` only for
+ASIO or JACK. The default WASAPI backend has no caller for this helper.
 
 ## Retired upstream patches (0.17.3 -> 0.18.2)
 

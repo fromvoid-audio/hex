@@ -275,6 +275,7 @@ impl Reaper {
             join.thread().unpark();
         }
     }
+    #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
     pub(super) fn wake_offline(&self) {
         if self.completed.offline.is_some() {
             self.wake_worker();

@@ -374,19 +374,13 @@ impl EditorView {
         content
     }
 
+    #[cfg(target_os = "macos")]
     pub(in crate::editor::browser) fn open_folder_access_settings(
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        #[cfg(target_os = "macos")]
-        {
-            cx.open_url(MACOS_FILES_AND_FOLDERS_SETTINGS_URL);
-            self.status = "opened system settings · privacy & security".into();
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            self.status = "check folder read permissions in your system settings".into();
-        }
+        cx.open_url(MACOS_FILES_AND_FOLDERS_SETTINGS_URL);
+        self.status = "opened system settings · privacy & security".into();
         cx.notify();
     }
 

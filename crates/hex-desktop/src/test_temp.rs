@@ -40,6 +40,7 @@ impl TestTempDir {
         Self(path)
     }
 
+    #[cfg(unix)]
     pub(crate) fn new_canonical(prefix: &str) -> Self {
         let base = std::fs::canonicalize(std::env::temp_dir()).expect("canonicalize temp dir");
         let path = base.join(next_name(prefix, ""));

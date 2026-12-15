@@ -25,6 +25,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 mod managed_worker;
+#[cfg(any(unix, test))]
 mod nofile_limit;
 mod report_worker;
 mod screenshot_showcase;
@@ -48,8 +49,19 @@ pub(crate) fn desktop_diagnostic_build_identity() -> &'static str {
 
 /// Exits 1 after any fatal startup failure, once its alert is dismissed.
 fn main() -> ExitCode {
-    let nofile_limit = nofile_limit::raise_process_nofile_limit();
-    let _ = hex_ui::configure_playback_cache_for_nofile(nofile_limit.effective_soft_u64());
+    #[cfg(unix)]
+    let (soft_limit, limit_summary, limit_warning) = {
+        let report = nofile_limit::raise_process_nofile_limit();
+        (
+            report.effective_soft_u64(),
+            report.summary(),
+            report.warning(),
+        )
+    };
+    #[cfg(not(unix))]
+    let (soft_limit, limit_summary, limit_warning) =
+        (None, String::from("nofile=unavailable"), None::<String>);
+    let _ = hex_ui::configure_playback_cache_for_nofile(soft_limit);
     hex_ui::install_build_identity(DESKTOP_BUILD_IDENTITY);
     if let Some(code) = screenshot_showcase::maybe_run() {
         return code;
@@ -124,9 +136,9 @@ fn main() -> ExitCode {
     install_panic_hook(Arc::clone(&exit.log));
     let log_handle = exit.log_handle();
     if let Ok(handle) = &log_handle {
-        record_startup_identity(handle, &nofile_limit.summary());
+        record_startup_identity(handle, &limit_summary);
     }
-    if let Some(warning) = nofile_limit.warning() {
+    if let Some(warning) = limit_warning {
         record_startup_warning(log_handle.as_ref().ok(), &warning);
     }
     let midi_worker = match hex_midi::Worker::start() {

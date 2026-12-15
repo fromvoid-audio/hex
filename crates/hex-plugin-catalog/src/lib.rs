@@ -132,6 +132,7 @@ const CATALOG_VERSION_2: u32 = 2;
 const CATALOG_VERSION_3: u32 = 3;
 const CATALOG_VERSION_4: u32 = 4;
 
+#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
 pub(crate) use model::FailedScan;
 pub use model::{Catalog, ClapEntry, Entry};
 pub use projection::{PluginRole, PluginSelection, Row, RowClass};

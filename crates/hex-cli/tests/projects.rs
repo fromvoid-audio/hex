@@ -1060,7 +1060,7 @@ fn export_project_overwrite_refuses_input_project_and_source_media_including_ali
     let root_entries_before = snapshot_entries(directory.path());
     let media_entries_before = snapshot_entries(&media_dir);
 
-    let mut protected = vec![
+    let protected = vec![
         (project_path.to_string_lossy().into_owned(), "input project"),
         (
             project_hardlink.to_string_lossy().into_owned(),
@@ -1073,7 +1073,8 @@ fn export_project_overwrite_refuses_input_project_and_source_media_including_ali
         ),
     ];
     #[cfg(unix)]
-    {
+    let protected = {
+        let mut protected = protected;
         protected.push((
             project_via_alias.to_string_lossy().into_owned(),
             "input project",
@@ -1082,7 +1083,8 @@ fn export_project_overwrite_refuses_input_project_and_source_media_including_ali
             source_via_alias.to_string_lossy().into_owned(),
             "source media",
         ));
-    }
+        protected
+    };
 
     for (destination, expected) in protected {
         let output = run(

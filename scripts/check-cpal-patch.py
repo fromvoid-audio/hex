@@ -72,7 +72,7 @@ def main() -> int:
         print(f"cpal file inventory differs: {sorted(actual ^ (set(expected) | metadata))}", file=sys.stderr)
         return 1
     errors = []
-    allowed_delta = {"src/host/coreaudio/macos/device.rs", "src/host/coreaudio/macos/mod.rs",
+    allowed_delta = {"src/host/mod.rs", "src/host/coreaudio/macos/device.rs", "src/host/coreaudio/macos/mod.rs",
                      "src/host/coreaudio/mod.rs", "src/platform/mod.rs"}
     for name, digests in expected.items():
         path = root / name

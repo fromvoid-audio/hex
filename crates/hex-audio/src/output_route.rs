@@ -36,6 +36,7 @@ use std::{
 
 /// Short confirmation delay after a route change is observed so transient
 /// intermediate defaults during OS device switches are not published.
+#[cfg(target_os = "macos")]
 pub const ROUTE_SETTLE_DELAY: Duration = Duration::from_millis(25);
 
 /// Idle safety fallback interval between CoreAudio HAL notifications. Normal

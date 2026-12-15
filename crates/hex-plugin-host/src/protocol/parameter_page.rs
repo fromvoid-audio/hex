@@ -192,7 +192,7 @@ impl ParameterPage {
         &self.values[..usize::from(self.len)]
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
     pub(crate) fn from_test_slice(
         revision: u64,
         total: u16,

@@ -10,11 +10,12 @@
 use crate::hash;
 use std::{
     fmt,
-    io::Read,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::{Duration, Instant},
+    time::Duration,
 };
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use std::{io::Read, time::Instant};
 
 pub const DEFAULT_SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 pub const MAX_ALLOWED_ROOTS: usize = 16;

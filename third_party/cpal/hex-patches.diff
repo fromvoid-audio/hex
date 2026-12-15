@@ -2904,3 +2904,16 @@ index eb6a482..162679b 100644
  
      impl_platform_host!(
          CoreAudio => CoreAudioHost,
+diff --git a/src/host/mod.rs b/src/host/mod.rs
+index effd77eba..70a2ccb70 100644
+--- a/src/host/mod.rs
++++ b/src/host/mod.rs
+@@ -234,7 +234,7 @@ pub(crate) use error_emit::try_emit_error;
+     target_os = "dragonfly",
+     target_os = "freebsd",
+     target_os = "netbsd",
+-    target_os = "windows",
++    all(windows, any(feature = "asio", feature = "jack")),
+     target_vendor = "apple",
+     feature = "audioworklet",
+ ))]

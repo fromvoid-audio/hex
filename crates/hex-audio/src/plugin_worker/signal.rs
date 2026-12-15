@@ -48,6 +48,7 @@ pub(super) struct OfflineProgress {
 // immediately on new work or revocation. Bounded timeouts keep idle deadline
 // restoration and safety liveness checks responsive with ~20 wakeups/sec max.
 pub(super) const OFFLINE_IDLE: Duration = Duration::from_millis(10);
+#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
 pub(super) const QUIET_TRANSPORT: Duration = Duration::from_millis(80);
 pub(super) const LIVE_EVENT_IDLE_PARK: Duration = Duration::from_millis(50);
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -207,11 +208,6 @@ impl Signal {
                 .failure_diagnostics_dropped
                 .load(std::sync::atomic::Ordering::Relaxed)
                 > 0
-    }
-
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-    pub(super) fn has_failure_diagnostic(&self) -> bool {
-        false
     }
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

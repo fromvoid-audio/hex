@@ -64,6 +64,7 @@ pub const MAX_GUI_HOST_EVENTS: usize = 128;
 
 const REQ_MAGIC: &[u8; 8] = b"HCLPPQ01";
 const RESP_MAGIC: &[u8; 8] = b"HCLPPR01";
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const PIPE_CHUNK_LIMIT: usize = 512;
 
 const OP_CREATE_INIT: u8 = 1;

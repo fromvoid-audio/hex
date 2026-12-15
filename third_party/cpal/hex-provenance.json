@@ -250,7 +250,7 @@
       "original": "7d0e53518905f45338ca0c4fed3c1bc9507822da2fffe2d248ae1212b7fdf77e"
     },
     "src/host/mod.rs": {
-      "current": "991e359261b4d3dc5fcb8804fa5a0b1cb24faa3a78af2d49a9c8cd27aef845ef",
+      "current": "a5596ee3192298a4be83924a64f64f9aa50ba8c23cd93f0b8bf1b241c15caf6d",
       "original": "991e359261b4d3dc5fcb8804fa5a0b1cb24faa3a78af2d49a9c8cd27aef845ef"
     },
     "src/host/null/mod.rs": {
@@ -323,7 +323,7 @@
     }
   },
   "package": "cpal",
-  "patch_sha256": "251f97c13779c59eef68ec910fff226c9e6393ee96dec7d8d3cc967900c4bf2f",
+  "patch_sha256": "19db362344bc79c5c0bfd56d5645ee9cafcad0b7f34d42ae8557b1471c542f09",
   "upstream_vcs": "e1612d5d98152f8dc2a62e1b51ef7cbf4f7f26b7",
   "version": "0.18.2"
 }

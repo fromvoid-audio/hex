@@ -92,11 +92,10 @@ fn hash_linux_statvfs(stat: &rustix::fs::StatVfs) -> [u8; 32] {
     h.finalize().into()
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn macos_volume_identity_ignores_ephemeral_mount_fields_and_tracks_volume_fields() {
         let dir = tempfile::tempdir().unwrap();

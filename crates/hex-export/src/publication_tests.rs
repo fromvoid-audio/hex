@@ -1,5 +1,7 @@
 //! Unit tests for atomic publication custody, fault injection, recovery, and overwrite guards.
-use crate::tests::{Constant, TestDir, project, retained};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use crate::tests::{Constant, project};
+use crate::tests::{TestDir, retained};
 use crate::*;
 use hex_engine::Frame;
 use std::fs;

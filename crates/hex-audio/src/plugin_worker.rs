@@ -87,6 +87,7 @@ pub(crate) use state::Reaper;
 use state::*;
 mod transport;
 pub(crate) use transport::spawn;
+#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
 use transport::*;
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
