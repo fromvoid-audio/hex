@@ -125,6 +125,22 @@ Effects with their own transaction buffers may combine
 notes) and micro-BPM values for the next chunk only. A zero count means
 the host has no clock for that chunk.
 
+## Package MIDI processors
+
+Run `python3 scripts/build_midi_candidates.py OUT --key KEY --verify`
+with the same checker and signing tools as the effects. This builds Pitch,
+Chord, Velocity, Scale, Random, CC Control, Note Length and Arpeggiator under
+separate `hex.pkg.midi.*` identities. Each signed file contains its processor
+and uses the standard parameter panel. Insert it before an instrument.
+Verification loads only these local builds and compares their event streams
+and transactional state against the stock processors.
+
+For a small C example see `third_party/hex-device-abi-qual/fixtures/midi_velocity_v1.c`.
+Export `hex_device_abi_v1_midi` and declare `HEX_MIDI_CAPABILITIES`.
+Keep occurrence IDs intact across overlapping notes. Preflight must leave
+history unchanged. Bound event counts and work, support twin history copies,
+and flush held notes when requested. Use the query callback only within the call.
+
 ## Package Sine, FM4, Operator, Subtractive and Wavetable
 
 Run `scripts/build_synth_candidates.py` with the same output, signing key
