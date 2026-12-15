@@ -599,6 +599,7 @@ pub(in crate::editor) fn retire_transfer_previews(
     panel: &mut DevicePanelState,
     type_of: impl Fn(DeviceId) -> Option<hex_lattice_contract::DeviceTypeId>,
 ) {
+    let type_of = |device| type_of(device).map(hex_devices::effect_panel_type);
     panel.delay_panels.retain(|device, _| {
         type_of(*device).is_some_and(|type_id| type_id.as_str() == Ok("hex.delay"))
     });

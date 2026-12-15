@@ -190,6 +190,12 @@ fn matching_panel(
         "hex.pkg.redux.full" => "hex.redux",
         "hex.pkg.erosion.full" => "hex.erosion",
         "hex.pkg.phaser_flanger.full" => "hex.phaser_flanger",
+        "hex.pkg.auto-pan.full" => "hex.auto-pan",
+        "hex.pkg.shifter.full" => "hex.shifter",
+        "hex.pkg.reverb.full" => "hex.reverb",
+        "hex.pkg.overdrive.full" => "hex.overdrive",
+        "hex.pkg.saturator.full" => "hex.saturator",
+        "hex.pkg.delay.full" => "hex.delay",
         _ => return None,
     });
     let stock = crate::builtin_effect_registry().ok()?.definition(builtin)?;

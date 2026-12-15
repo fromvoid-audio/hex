@@ -43,6 +43,12 @@ fn event_semantics(value: ParameterValue) -> ParameterSemantics {
 /// effect package (e.g. `hex.pkg.utility`, `hex.pkg.soft_clip`).
 pub struct InstalledPackageEffect {
     shared: SharedPackageDefinition,
+    links: Option<LinkedControls>,
+}
+
+struct LinkedControls {
+    switch: ParameterId,
+    pairs: &'static [(ParameterId, ParameterId)],
 }
 
 impl InstalledPackageEffect {
@@ -58,7 +64,21 @@ impl InstalledPackageEffect {
             package_sha256,
             DEVICE_KIND_AUDIO_EFFECT,
         )?;
-        Ok(Self { shared })
+        Ok(Self {
+            shared,
+            links: None,
+        })
+    }
+
+    /// The host supplies pairs only after matching the complete typed bank.
+    /// This applies to authored transactions, never per-sample automation.
+    pub fn with_linked_controls(
+        mut self,
+        switch: ParameterId,
+        pairs: &'static [(ParameterId, ParameterId)],
+    ) -> Self {
+        self.links = Some(LinkedControls { switch, pairs });
+        self
     }
 
     pub fn capabilities(&self) -> u64 {
@@ -152,7 +172,20 @@ impl NativeDeviceMetadata for InstalledPackageEffect {
         parameter: ParameterId,
         value: ParameterValue,
     ) -> Result<NativeDeviceState, DeviceContractError> {
-        self.shared.patch_parameter(state, parameter, value)
+        let mut next = self.shared.patch_parameter(state, parameter, value)?;
+        if let Some(links) = &self.links
+            && self.read_parameter(&next, links.switch)? == ParameterValue::Bool(true)
+        {
+            for &(left, right) in links.pairs {
+                if parameter == links.switch || parameter == left {
+                    let source = self.read_parameter(&next, left)?;
+                    next = self.shared.patch_parameter(&next, right, source)?;
+                } else if parameter == right {
+                    next = self.shared.patch_parameter(&next, left, value)?;
+                }
+            }
+        }
+        Ok(next)
     }
 }
 

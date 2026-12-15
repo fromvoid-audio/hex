@@ -25,6 +25,13 @@ panel!(redux, "redux");
 panel!(erosion, "erosion");
 panel!(phaser_flanger, "phaser_flanger");
 
+panel!(auto_pan, "auto-pan");
+panel!(shifter, "shifter");
+panel!(reverb, "reverb");
+panel!(overdrive, "overdrive");
+panel!(saturator, "saturator");
+panel!(delay, "delay");
+
 fn exercise(cx: &mut TestAppContext, name: &str) {
     use hex_lattice_contract::DeviceTypeId;
     use hex_session::package_ingress::{InstallOutcome, PendingDeviceInstall, activate_installed};
@@ -57,7 +64,67 @@ fn exercise(cx: &mut TestAppContext, name: &str) {
         let width =
             |id| drop_targets::native_frame_width(view, NativeDeviceClass::Effect, device, id);
         assert_eq!(width(package), width(builtin), "{name}");
+        match name {
+            "auto-pan" => assert!(
+                auto_pan_panel::cached_preview(view, device)
+                    .unwrap()
+                    .is_ok()
+            ),
+            "overdrive" => assert!(overdrive_panel::cached_curve(view, device).is_some()),
+            "saturator" => assert!(saturator_panel::cached_curve(view, device).is_some()),
+            "delay" => assert!(view.device_panel.delay_panels[&device].has_preview()),
+            "reverb" => assert!(view.device_panel.reverb_previews[&device].has_preview()),
+            "shifter" => assert!(view.device_panel.shifter_previews[&device].has_preview()),
+            _ => return,
+        }
+        let stock = hex_engine::default_native_device_state(builtin).unwrap();
+        let metadata = hex_engine::native_device_view(&original).unwrap();
+        let (id, value) = metadata
+            .parameters
+            .iter()
+            .find_map(|parameter| {
+                let hex_lattice_contract::ParameterKind::Float { min, max, .. } =
+                    parameter.descriptor.kind
+                else {
+                    return None;
+                };
+                let value = ParameterValue::Float(min + (max - min) * 0.33);
+                (value != parameter.value).then_some((parameter.descriptor.id, value))
+            })
+            .unwrap();
+        let edited = hex_engine::patch_native_device_parameter(&original, id, value).unwrap();
+        assert_eq!(edited.type_id(), package);
+        assert_eq!(
+            hex_devices::device_previews::effect_preview_state(&edited).unwrap(),
+            hex_engine::patch_native_device_parameter(&stock, id, value).unwrap()
+        );
     });
+    if name == "delay" {
+        use hex_devices::delay::{LINK, RIGHT_TIME, TIME};
+        let mut installed = original.clone();
+        let mut stock = hex_engine::default_native_device_state(builtin).unwrap();
+        for (parameter, value) in [
+            (RIGHT_TIME, ParameterValue::Float(550.0)),
+            (LINK, ParameterValue::Bool(false)),
+            (TIME, ParameterValue::Float(200.0)),
+            (RIGHT_TIME, ParameterValue::Float(300.0)),
+            (LINK, ParameterValue::Bool(true)),
+        ] {
+            installed =
+                hex_engine::patch_native_device_parameter(&installed, parameter, value).unwrap();
+            stock = hex_engine::patch_native_device_parameter(&stock, parameter, value).unwrap();
+            for id in [TIME, RIGHT_TIME, LINK] {
+                assert_eq!(
+                    hex_engine::native_device_parameter(&installed, id).unwrap(),
+                    hex_engine::native_device_parameter(&stock, id).unwrap()
+                );
+            }
+            assert_eq!(
+                hex_devices::device_previews::effect_preview_state(&installed).unwrap(),
+                stock
+            );
+        }
+    }
     if name == "utility" {
         let selector = Box::leak(format!("utility-width-dial-{}", device.value()).into_boxed_str());
         assert!(visual.debug_bounds(selector).is_some());

@@ -17,6 +17,13 @@ pub(super) struct Panel {
     preview: Option<(NativeDeviceState, u32, Option<u32>)>,
 }
 
+#[cfg(all(test, feature = "ui-test-support"))]
+impl Panel {
+    pub(super) fn has_preview(&self) -> bool {
+        self.preview.is_some()
+    }
+}
+
 impl Panel {
     pub(super) fn entity_id(&self) -> gpui::EntityId {
         self.graph.entity_id()
@@ -85,7 +92,7 @@ fn control(
         device,
         DeviceControlIdentity {
             class: NativeDeviceClass::Effect,
-            type_id: TYPE_ID,
+            type_id: metadata.type_id,
         },
         parameter,
         presentation,
@@ -250,7 +257,8 @@ pub(super) fn render_body(
         .preview
         .as_ref()
         .is_none_or(|(state, r, color)| state != &draft || *r != rate || *color != accent)
-        && let Ok(preview) = filter_preview(&draft, rate)
+        && let Ok(state) = hex_devices::device_previews::effect_preview_state(&draft)
+        && let Ok(preview) = filter_preview(&state, rate)
     {
         let points = if preview.enabled {
             preview.points.to_vec()

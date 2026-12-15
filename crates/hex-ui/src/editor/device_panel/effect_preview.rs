@@ -92,7 +92,8 @@ fn patch_effect_state<const N: usize>(
     parameters: [ParameterId; N],
     values: [ParameterValue; N],
 ) -> Result<NativeDeviceState, String> {
-    let mut draft = state.clone();
+    let mut draft =
+        hex_devices::device_previews::effect_preview_state(state).map_err(|e| e.to_string())?;
     for (id, value) in parameters.into_iter().zip(values) {
         if hex_engine::native_device_parameter_for_class(NativeDeviceClass::Effect, &draft, id)
             .map_err(|error| error.to_string())?

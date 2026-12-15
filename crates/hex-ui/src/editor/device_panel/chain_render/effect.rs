@@ -365,15 +365,15 @@ pub(in crate::editor::device_panel) fn effect_body(
         limiter_panel::render_body(view, cx, device, device_view)
     } else if device_view.type_id.as_str() == Ok("hex.compressor") {
         compressor_panel::render_body(view, cx, device, device_view)
-    } else if device_view.type_id.as_str() == Ok("hex.saturator") {
+    } else if panel.as_str() == Ok("hex.saturator") {
         saturator_panel::render_body(view, cx, device_id, device.state(), device_view)
-    } else if device_view.type_id.as_str() == Ok("hex.reverb") {
+    } else if panel.as_str() == Ok("hex.reverb") {
         reverb_panel::render_body(view, cx, device_id, device_view)
-    } else if device_view.type_id.as_str() == Ok("hex.delay") {
+    } else if panel.as_str() == Ok("hex.delay") {
         delay_panel::render_body(view, cx, device_id, device.state(), device_view)
     } else if panel.as_str() == Ok("hex.kiln") {
         kiln_panel::render_body(view, cx, device_id, device_view)
-    } else if device_view.type_id.as_str() == Ok("hex.overdrive") {
+    } else if panel.as_str() == Ok("hex.overdrive") {
         overdrive_panel::render_body(view, cx, device_id, device.state(), device_view)
     } else if panel.as_str() == Ok("hex.rattle") {
         rattle_panel::render_body(view, cx, device, device_view)
@@ -383,11 +383,11 @@ pub(in crate::editor::device_panel) fn effect_body(
         filter_panel::render_body(view, cx, device, device_view, owner)
     } else if device_view.type_id.as_str() == Ok("hex.gate") {
         gate_panel::render_body(view, cx, device, device_view)
-    } else if device_view.type_id.as_str() == Ok("hex.auto-pan") {
+    } else if panel.as_str() == Ok("hex.auto-pan") {
         auto_pan_panel::render_body(view, cx, device_id, device_view)
     } else if panel.as_str() == Ok("hex.chorus") {
         chorus_panel::render_body(view, cx, device_id, device_view)
-    } else if device_view.type_id.as_str() == Ok("hex.shifter") {
+    } else if panel.as_str() == Ok("hex.shifter") {
         shifter_panel::render_body(view, cx, device_id, device_view)
     } else if device_view.type_id.as_str() == Ok("hex.eq") {
         let sample_rate = view

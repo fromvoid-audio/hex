@@ -20,6 +20,14 @@ pub(super) struct PreviewCache {
     rate: u32,
     curve: Result<ReverbPreview, String>,
 }
+
+#[cfg(all(test, feature = "ui-test-support"))]
+impl PreviewCache {
+    pub(super) fn has_preview(&self) -> bool {
+        self.curve.is_ok()
+    }
+}
+
 fn preview(
     view: &mut EditorView,
     device: DeviceId,
@@ -57,8 +65,9 @@ fn preview(
         return cache.curve.clone();
     }
     let state = authored.clone();
-    let mut draft = state.clone();
     let curve = (|| {
+        let mut draft = hex_devices::device_previews::effect_preview_state(&state)
+            .map_err(|e| e.to_string())?;
         for (i, value) in values.iter().enumerate() {
             let id = ParameterId::from_static(i as u32 + 1);
             if metadata

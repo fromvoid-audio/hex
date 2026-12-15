@@ -213,6 +213,19 @@ fn activate(
             if active.is_some() {
                 return Ok(Activation::RestartRequired);
             }
+            let device = if id.as_str() == Ok("hex.pkg.delay.full")
+                && device
+                    .default_state()
+                    .and_then(|state| device.descriptors_for_state(&state))
+                    .is_ok_and(|bank| bank == hex_devices::delay::DEFINITION.descriptors())
+            {
+                device.with_linked_controls(
+                    hex_devices::delay::LINK,
+                    &hex_devices::delay::LINKED_PAIRS,
+                )
+            } else {
+                device
+            };
             hex_devices::publish_effect_on_control(device, metadata)
         }
         DEVICE_KIND_INSTRUMENT => {
