@@ -2378,3 +2378,81 @@ fn reused_compressor_block_scratch_and_cached_floors_match_scalar_after_alpha_ch
         );
     }
 }
+
+#[test]
+fn kick_hold_and_range_are_linked_sample_timed_and_partition_independent() {
+    let mut state = COMPRESSOR_DEFINITION.default_state().unwrap();
+    for (id, value) in [
+        (parameter::THRESHOLD, -30.0),
+        (parameter::KNEE, 0.0),
+        (parameter::ATTACK, 0.1),
+        (parameter::RELEASE, 5.0),
+        (parameter::HOLD, 30.0),
+        (parameter::RANGE, 9.0),
+    ] {
+        state = patch(&state, id, value);
+    }
+    let curve = transfer_curve(&state).unwrap();
+    assert!((curve.points[128][1] * 90.0 - 66.0 + 9.0).abs() < 1e-5);
+    for rate in [44_100, 48_000, 96_000] {
+        let ms = rate as usize / 1000;
+        let mut key = vec![[0.0; 2]; ms * 100];
+        key[0][1] = 0.05;
+        key[ms * 15][0] = 1.0;
+        let render = |block_size| {
+            let mut processor = runtime(&state, rate);
+            let mut main = vec![[0.5, -0.25]; key.len()];
+            let mut scratch = vec![[0.0; 2]; block_size];
+            for (audio, key) in main.chunks_mut(block_size).zip(key.chunks(block_size)) {
+                let block =
+                    StereoAuxiliaryBlock::new(audio, Some(key), &mut scratch, key.len()).unwrap();
+                processor
+                    .process_block_with_auxiliary(
+                        block,
+                        None,
+                        None,
+                        false,
+                        &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                    )
+                    .unwrap();
+            }
+            main
+        };
+        let audio = render(127);
+        assert_eq!(audio, render(512));
+        let floor = 0.5 * 10.0_f32.powf(-9.0 / 20.0);
+        assert!(audio[ms * 12][0] < 0.45 && audio[ms * 12][0] > floor);
+        assert!((audio[ms * 44][0] - floor).abs() < 0.001);
+        assert!(
+            audio
+                .iter()
+                .all(|[l, r]| *l >= floor - 0.0001 && *l == -2.0 * r)
+        );
+        assert!((audio.last().unwrap()[0] - 0.5).abs() < 0.001);
+    }
+}
+
+#[test]
+fn v5_preserves_curves_and_v6_rejects_invalid_hold_and_range() {
+    let settings = CompressorSettings {
+        attack_curve: BallisticsCurve::SlowStart,
+        release_curve: BallisticsCurve::Adaptive,
+        ..Default::default()
+    };
+    let current = encode(settings).unwrap();
+    let previous =
+        NativeDeviceState::new(COMPRESSOR_TYPE_ID, 5, current.payload()[..80].to_vec()).unwrap();
+    assert_eq!(
+        COMPRESSOR_DEFINITION.migrate_state(&previous).unwrap(),
+        current
+    );
+    for (offset, invalid) in [(80, f32::NAN), (80, 251.0), (84, -1.0), (84, 61.0)] {
+        let mut payload = current.payload().to_vec();
+        payload[offset..offset + 4].copy_from_slice(&invalid.to_le_bytes());
+        let bad = NativeDeviceState::new(COMPRESSOR_TYPE_ID, 6, payload).unwrap();
+        assert_eq!(
+            decode(&bad),
+            Err(DeviceContractError::InvalidParameterValue)
+        );
+    }
+}

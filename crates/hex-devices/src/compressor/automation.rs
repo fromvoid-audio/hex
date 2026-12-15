@@ -43,8 +43,12 @@ impl CompressorSettings {
             sidechain_eq_q,
             attack_curve,
             release_curve,
+            hold_ms,
+            range_db,
         } = self;
-        let _: [&f32; 11] = [
+        let _: [&f32; 13] = [
+            hold_ms,
+            range_db,
             threshold_db,
             ratio,
             attack_ms,
@@ -176,6 +180,7 @@ impl CompressorRuntime {
             makeup_db_smoothed,
             reduction_db,
             ballistics,
+            hold,
             meter,
             mix_ramp,
             sidechain_eq,
@@ -192,6 +197,7 @@ impl CompressorRuntime {
         let _: &SidechainEq = sidechain_eq;
         let _: &BallisticsCoeffs = ballistics_coeffs;
         let _: &GainBallistics = ballistics;
+        let _: &super::runtime::DetectorHold = hold;
         let _: &usize = lookahead_pos;
         let _: &[StereoFrame; MAX_LOOKAHEAD_FRAMES] = lookahead_buf;
         let _: [&f64; 12] = [
@@ -370,6 +376,7 @@ impl CompressorRuntime {
         meter: &mut super::CompressorBlockMeter,
     ) -> Result<bool, DeviceContractError> {
         if bypassed
+            || !self.can_use_legacy_detector()
             || self.uses_custom_ballistics()
             || self.lookahead_frames != 0
             || !self.detector_ramp.is_settled()
@@ -666,7 +673,7 @@ mod tests {
     #[test]
     fn all_automatable_dense_controls_match_canonical_pcm_at_both_rates() {
         let ids = automatable_ids();
-        assert_eq!(ids.len(), 19);
+        assert_eq!(ids.len(), 21);
         let mut values = Dense {
             ids: ids.clone(),
             start: 0,

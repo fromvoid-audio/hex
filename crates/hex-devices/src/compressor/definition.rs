@@ -232,6 +232,7 @@ impl crate::inline_owned::InlinePreparedProcessor for PreparedCompressor {
             makeup_db_smoothed: initial_makeup,
             reduction_db: 0.0,
             ballistics: GainBallistics::new(),
+            hold: Default::default(),
             meter: DynamicsMeter::default(),
             mix_ramp: hex_dsp::LinearRamp::settled(f64::from(self.settings.dry_wet)),
             sidechain_eq: SidechainEq::new(

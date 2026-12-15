@@ -40,9 +40,12 @@ const SC_EQ_FREQ: ParameterId = ParameterId::from_static(17);
 const SC_EQ_Q: ParameterId = ParameterId::from_static(18);
 const ATTACK_CURVE: ParameterId = ParameterId::from_static(19);
 const RELEASE_CURVE: ParameterId = ParameterId::from_static(20);
+const HOLD: ParameterId = ParameterId::from_static(21);
+const RANGE: ParameterId = ParameterId::from_static(22);
 const PARAMETERS: [ParameterId; 7] = [THRESHOLD, RATIO, KNEE, OUTPUT, MIX, MODE, AUTO_MAKEUP];
 
-pub(super) type PreviewCache = effect_preview::PreviewCache<CompressorTransferCurve, 7>;
+pub(super) type PreviewCache =
+    effect_preview::PreviewCache<CompressorTransferCurve, 7, Option<ParameterValue>>;
 
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(super) fn cached_curve(
@@ -61,6 +64,23 @@ fn preview(
     state: &NativeDeviceState,
     device_view: &NativeDeviceView,
 ) -> Result<CompressorTransferCurve, String> {
+    // Signed v5 compressors have the original twenty controls. Only
+    // include a range override for devices that actually expose it.
+    let range = device_view
+        .parameters
+        .iter()
+        .find(|p| p.descriptor.id == RANGE)
+        .and_then(|p| {
+            let value = effective_parameter_value(
+                view,
+                ParameterKey {
+                    device,
+                    parameter: RANGE,
+                },
+                p.value,
+            );
+            (value != p.value).then_some(value)
+        });
     effect_preview::resolve(
         view,
         effect_preview::PreviewQuery {
@@ -69,10 +89,23 @@ fn preview(
             device_view,
             parameters: PARAMETERS,
             missing_error: "missing compressor parameter",
-            extra: (),
+            extra: range,
         },
         |view| &mut view.device_panel.compressor_previews,
         |draft| {
+            let patched;
+            let draft = if let Some(value) = range {
+                patched = hex_engine::patch_native_device_parameter_for_class(
+                    NativeDeviceClass::Effect,
+                    draft,
+                    RANGE,
+                    value,
+                )
+                .map_err(|error| error.to_string())?;
+                &patched
+            } else {
+                draft
+            };
             hex_devices::device_previews::native_compressor_transfer_curve(draft)
                 .map_err(|error| error.to_string())
         },
@@ -151,6 +184,16 @@ pub(super) fn render_body(
         ),
         None => div().child(theme::text("unsupported")),
     };
+    let ducking = device_view
+        .parameters
+        .iter()
+        .any(|p| p.descriptor.id == HOLD)
+        .then(|| {
+            (
+                control(HOLD, ControlPresentation::InlineValue),
+                control(RANGE, ControlPresentation::InlineValue),
+            )
+        });
     let ratio = control(RATIO, ControlPresentation::CompactDial);
     let attack = control(ATTACK, ControlPresentation::CompactDial);
     let release = control(RELEASE, ControlPresentation::CompactDial);
@@ -319,6 +362,18 @@ pub(super) fn render_body(
                 .child(field("knee", knee))
                 .child(field("mix", mix)),
         )
+        .when_some(ducking, |footer, (hold, range)| {
+            footer.child(
+                div()
+                    .h(px(14.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(field("hold", hold))
+                    .child(field("range", range)),
+            )
+        })
         .child(tabs);
     let main = crate::device_composition::plot_column(active_theme, toolbar, graph, footer)
         .text_size(px(8.0));

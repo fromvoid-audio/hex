@@ -19,6 +19,7 @@ impl CompressorRuntime {
         }
         let mut meter = CompressorBlockMeter::new();
         if !bypassed
+            && self.can_use_legacy_detector()
             && !self.uses_custom_ballistics()
             && self.lookahead_frames == 0
             && self.detector_ramp.is_settled()
@@ -500,6 +501,7 @@ impl NativeProcessorRuntime for CompressorRuntime {
             self.makeup_db_smoothed = previous.makeup_db_smoothed;
             self.reduction_db = previous.reduction_db;
             self.ballistics = previous.ballistics;
+            self.hold = previous.hold;
             if !previous.uses_custom_ballistics() && self.uses_custom_ballistics() {
                 self.ballistics.sync_from_applied_gr(
                     (-previous.reduction_db).max(0.0),
