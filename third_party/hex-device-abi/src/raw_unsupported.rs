@@ -60,6 +60,14 @@ impl RawPackageModule {
 }
 
 impl RawPackageInstance {
+    pub(crate) fn midi(
+        &self,
+        _: &hex_lattice_contract::package_abi::AbiMidiRequest,
+        _: crate::MidiCall<'_>,
+    ) -> Result<hex_lattice_contract::package_abi::AbiMidiReply, AbiStatus> {
+        Err(AbiStatus::UnsupportedAbi)
+    }
+
     pub(crate) fn prepare_parameters(&mut self, _values: &[f32]) -> Result<[u32; 2], AbiStatus> {
         Err(AbiStatus::UnsupportedAbi)
     }

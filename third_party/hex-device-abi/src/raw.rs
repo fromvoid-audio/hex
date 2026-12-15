@@ -4,15 +4,107 @@
 
 use crate::{BorrowedAbiPcm, BorrowedAbiResource};
 use hex_lattice_contract::package_abi::{
-    AbiDescriptor, AbiNoteEvent, AbiParamEvent, AbiParameterDescriptor, AbiProcessContext,
-    AbiResourceDescriptor, AbiStatus, CAP_BORROWED_RESOURCES, PACKAGE_ABI_MAX_RESOURCES,
-    PACKAGE_ABI_VERSION_V1, RESOURCE_LAYOUT_MONO, RESOURCE_LAYOUT_STEREO_INTERLEAVED,
-    validate_pcm_output,
+    AbiDescriptor, AbiMidiReply, AbiMidiRequest, AbiNoteEvent, AbiParamEvent,
+    AbiParameterDescriptor, AbiProcessContext, AbiResourceDescriptor, AbiStatus,
+    CAP_BORROWED_RESOURCES, PACKAGE_ABI_MAX_RESOURCES, PACKAGE_ABI_VERSION_V1,
+    RESOURCE_LAYOUT_MONO, RESOURCE_LAYOUT_STEREO_INTERLEAVED, validate_pcm_output,
 };
 use libloading::Library;
 use std::ffi::c_void;
 use std::path::Path;
 use std::sync::Arc;
+
+type MidiQueryFn = unsafe extern "C" fn(*const c_void, u32, u32) -> u64;
+type MidiFn = unsafe extern "C" fn(
+    *mut c_void,
+    *const c_void,
+    &AbiMidiRequest,
+    &mut AbiMidiReply,
+    Option<&crate::MidiEvents>,
+    Option<&mut crate::MidiEvents>,
+    *const c_void,
+    MidiQueryFn,
+) -> i32;
+
+struct QueryContext<'a> {
+    frames: u32,
+    query: Option<&'a dyn crate::MidiQuery>,
+}
+unsafe extern "C" fn midi_query(context: *const c_void, id: u32, offset: u32) -> u64 {
+    // SAFETY: v1 modules must use the exact context provided by midi(),
+    // synchronously and on this thread. The borrow ends before midi returns.
+    let ctx = unsafe { &*context.cast::<QueryContext<'_>>() };
+    if id == 0 {
+        ctx.query
+            .filter(|_| offset <= ctx.frames)
+            .and_then(|q| q.beat(offset))
+            .unwrap_or(u64::MAX)
+    } else {
+        ctx.query
+            .filter(|_| offset < ctx.frames)
+            .and_then(|q| q.parameter(id, offset))
+            .filter(|v| v.is_finite())
+            .map_or(0, |v| u64::from(v.to_bits()) + 1)
+    }
+}
+
+impl RawPackageInstance {
+    pub(crate) fn midi(
+        &self,
+        r: &AbiMidiRequest,
+        call: crate::MidiCall<'_>,
+    ) -> Result<AbiMidiReply, AbiStatus> {
+        let dispatch = self.lease.midi.ok_or(AbiStatus::UnsupportedAbi)?;
+        use hex_lattice_contract::package_abi::{MIDI_NARROW, MIDI_PREPARE};
+        if (matches!(r.op, MIDI_PREPARE | MIDI_NARROW) && crate::is_in_realtime_callback())
+            || (r.op == MIDI_PREPARE && r.parameter_count != self.lease.descriptor.parameter_count)
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
+        let source = if let Some(source) = call.source {
+            if !Arc::ptr_eq(&self.lease, &source.0.lease)
+                || self.sample_rate != source.0.sample_rate
+                || self.ptr == source.0.ptr
+            {
+                return Err(AbiStatus::InvalidArg);
+            }
+            source.0.ptr.cast_const()
+        } else {
+            std::ptr::null()
+        };
+        let mut reply = AbiMidiReply::default();
+        let context = QueryContext {
+            frames: r.frames,
+            query: call.query,
+        };
+        // SAFETY: The negotiated symbol and both instances are leased through
+        // this call. MidiCall validated direction and array extents. Only
+        // midi_write permits mutation of the instance. No pointers escape.
+        let status = AbiStatus::from_i32(unsafe {
+            dispatch(
+                self.ptr,
+                source,
+                r,
+                &mut reply,
+                call.input,
+                call.output,
+                std::ptr::from_ref(&context).cast(),
+                midi_query,
+            )
+        });
+        if status != AbiStatus::Ok {
+            return Err(status);
+        }
+        if reply.count > r.output_capacity
+            || reply.quiet > 1
+            || reply.pending > 1
+            || reply.compatible > 1
+        {
+            return Err(AbiStatus::InvalidOutput);
+        }
+        Ok(reply)
+    }
+}
 
 type DescribeFn = unsafe extern "C" fn(*mut AbiDescriptor) -> i32;
 type ParamDescFn = unsafe extern "C" fn(u32, *mut AbiParameterDescriptor) -> i32;
@@ -78,6 +170,7 @@ type FinishFn = unsafe extern "C" fn(*mut c_void, u32);
 type CopyHistoryFn = unsafe extern "C" fn(*mut c_void, *const c_void);
 type QuietFn = unsafe extern "C" fn(*const c_void) -> u32;
 struct LibraryLease {
+    midi: Option<MidiFn>,
     history: Option<(CopyHistoryFn, QuietFn)>,
     prepare: Option<PrepareFn>,
     clock: Option<ClockFn>,
@@ -300,6 +393,19 @@ impl RawPackageModule {
             return Err(desc_status);
         }
         descriptor.validate()?;
+        let midi = if descriptor.device_kind
+            == hex_lattice_contract::package_abi::DEVICE_KIND_MIDI_PROCESSOR
+        {
+            // SAFETY: The MIDI kind requires this exact v1 entry signature.
+            // Retain the symbol with its library for all created instances.
+            Some(unsafe {
+                *handle
+                    .get::<MidiFn>(b"hex_device_abi_v1_midi\0")
+                    .map_err(|_| AbiStatus::UnsupportedAbi)?
+            })
+        } else {
+            None
+        };
         let history = if descriptor.capabilities
             & hex_lattice_contract::package_abi::CAP_PROCESS_HISTORY
             != 0
@@ -385,6 +491,7 @@ impl RawPackageModule {
         Ok(Self {
             lease: Arc::new(LibraryLease {
                 library: Some(handle),
+                midi,
                 history,
                 finish,
                 clock,
@@ -1035,6 +1142,7 @@ mod tests {
                 process: None,
             },
             resource_vtable: None,
+            midi: None,
             history: None,
             finish: None,
             clock: None,
@@ -1125,6 +1233,7 @@ mod tests {
                     process: None,
                 },
                 resource_vtable: None,
+                midi: None,
                 history: None,
                 finish: None,
                 clock: None,
@@ -1223,6 +1332,7 @@ mod tests {
                 process: None,
             },
             resource_vtable: None,
+            midi: None,
             history: None,
             finish: None,
             clock: None,
