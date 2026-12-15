@@ -695,6 +695,7 @@ impl EditorView {
             {
                 cx.notify();
             }
+            view.schedule_window_bounds_save(window, cx);
         });
         focus.focus(window);
         let browser = browser::BrowserState::new(
@@ -739,6 +740,11 @@ impl EditorView {
             theme_preferences_path
                 .as_ref()
                 .map(|path| path.with_file_name("ui-scale.json")),
+        );
+        let window_bounds_persistence = window_lifecycle::WindowBoundsPersistence::new(
+            theme_preferences_path
+                .as_ref()
+                .map(|path| path.with_file_name("window-bounds.json")),
         );
         let silence_removal = silence_removal_settings::State::new(
             theme_preferences_path
@@ -792,6 +798,7 @@ impl EditorView {
                 track_defaults,
                 waveform_threshold,
                 ui_scale,
+                window_bounds: window_bounds_persistence,
                 silence_removal,
                 tuning: tuning::TuningState::new(cx),
             },

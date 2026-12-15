@@ -26,6 +26,7 @@ mod ui_scale;
 mod vst3_editor;
 pub mod vst3_parameter_cache;
 mod waveform_threshold;
+mod window_bounds;
 
 pub use audio_device::{
     AudioDevicePreferences, SUPPORTED_BUFFER_SIZES, SUPPORTED_SAMPLE_RATES,
@@ -92,6 +93,11 @@ pub use waveform_threshold::{
     WaveformThresholdPreferences, load_waveform_threshold_preferences,
     save_waveform_threshold_preferences, waveform_threshold_preferences_path,
 };
+pub use window_bounds::{
+    DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, MAX_WINDOW_COORDINATE, MAX_WINDOW_DIMENSION,
+    MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, WindowBoundsMode, WindowBoundsPreferences,
+    load_window_bounds_preferences, save_window_bounds_preferences, window_bounds_preferences_path,
+};
 
 #[cfg(test)]
 mod tests {
@@ -145,6 +151,11 @@ mod tests {
         assert_eq!(
             silence_removal_preferences_path(home),
             base.join("silence-removal.json")
+        );
+        assert_eq!(ui_scale_preferences_path(home), base.join("ui-scale.json"));
+        assert_eq!(
+            window_bounds_preferences_path(home),
+            base.join("window-bounds.json")
         );
 
         assert!(storage::app_support_dir_with_env(None, None, None, None).is_err());
