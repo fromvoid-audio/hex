@@ -3180,4 +3180,89 @@ fn installed_sidechain_tracks_key_and_automation_across_chunk_boundaries() {
             }
         }
     }
+    check_routed_effect(&tmp, def);
+}
+
+fn check_routed_effect(tmp: &TempDir, def: InstalledPackageEffect) {
+    use hex_project::{Command, Created, Editor, Project};
+    use std::sync::Arc;
+    let state = def.default_state().unwrap();
+    hex_devices::publish_effect_on_control(
+        def,
+        hex_devices::InstalledPresentation {
+            name: "duck".into(),
+            panel: None,
+        },
+    )
+    .unwrap();
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let mut media = std::collections::BTreeMap::new();
+    let [source, dest] = [("key", [0.25, 0.]), ("signal", [0.1, 0.1])].map(|(name, frame)| {
+        let Created::Imported { track, asset, .. } = editor
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: name.into(),
+                    path: format!("{name}.wav").into(),
+                    source_sample_rate: 48000,
+                    source_frames: 256,
+                    playback_frames: 256,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("import")
+        };
+        media.insert(
+            asset,
+            hex_engine::Audio::new(48000, vec![frame; 256]).unwrap(),
+        );
+        track
+    });
+    let Created::Device(device) = editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: dest,
+            before: None,
+            state,
+        }))
+        .unwrap()
+    else {
+        panic!("device")
+    };
+    let route = |source| {
+        Command::from(hex_project::RoutingCommand::SetSidechain {
+            device,
+            source: Some(source),
+        })
+    };
+    assert!(editor.execute(route(dest)).is_err());
+    editor.execute(route(source)).unwrap();
+    assert!(editor.undo());
+    assert!(editor.project().sidechains().is_empty());
+    let render = |project: &Project| {
+        let revision = hex_engine::PreparedRevision::prepare(
+            project,
+            &media,
+            Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap();
+        let mut renderer = hex_engine::Renderer::new(revision.arrangement());
+        renderer.play();
+        let mut pcm = [[0.; 2]; 256];
+        renderer.render(&mut pcm).unwrap();
+        pcm[128]
+    };
+    let unkeyed = render(editor.project());
+    assert!(editor.redo());
+    let path = tmp.path().join("keyed.hexproj");
+    hex_storage::save_new(&path, editor.project()).unwrap();
+    let reopened = hex_storage::load(&path).unwrap();
+    assert_eq!(reopened.sidechains(), editor.project().sidechains());
+    let keyed = render(&reopened);
+    assert!(
+        (unkeyed[0] - keyed[0] - 0.2f32.tanh() * 0.2).abs() < 1e-5,
+        "{unkeyed:?} {keyed:?}"
+    );
+    assert_eq!(unkeyed[1], keyed[1]);
 }

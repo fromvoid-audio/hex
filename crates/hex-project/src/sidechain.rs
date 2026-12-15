@@ -1,4 +1,4 @@
-//! One post-mixer stereo track tap per native Compressor instance.
+//! One post-mixer stereo track tap per supported effect instance.
 use crate::{Created, DeviceId, Invalid, Project, RoutingOwner, TrackId};
 use hex_lattice_contract::DeviceTypeId;
 
@@ -17,6 +17,18 @@ pub struct SidechainRouteSnapshot {
     pub source: u64,
 }
 
+// Project recovery must preserve a valid package route without loading code.
+// The prepared graph verifies the active definition's sidechain port and the
+// adapter checks the exact pinned identity before invoking the processor.
+fn is_package_state(state: &hex_lattice_contract::NativeDeviceState) -> bool {
+    use hex_lattice_contract::package_abi::{PACKAGE_ABI_VERSION_V1, PackageIdentityEnvelope};
+    PackageIdentityEnvelope::decode_with_raw_state(state.payload()).is_ok_and(|(identity, _)| {
+        identity.abi_version == PACKAGE_ABI_VERSION_V1
+            && identity.state_version == state.state_version()
+            && state.type_id().as_str() == Ok(identity.type_id.as_str())
+    })
+}
+
 impl Project {
     pub fn sidechains(&self) -> &[SidechainRoute] {
         &self.sidechains
@@ -32,6 +44,7 @@ impl Project {
         if device_type != DeviceTypeId::from_static("hex.compressor")
             && device_type != DeviceTypeId::from_static("hex.gate")
             && device_type != hex_lattice_contract::VST3_DEVICE_TYPE_ID
+            && !is_package_state(effect.state())
         {
             return Err(Invalid("device does not support a sidechain"));
         }

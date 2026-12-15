@@ -38,4 +38,4 @@ pub(in crate::editor) fn installed_schema(
 ) -> Option<&'static Result<hex_lattice_contract::package_ui::PackageUiSchema, String>> {
     hex_devices::installed_presentation(id)?.panel.as_ref()
 }
-pub(in crate::editor) use render::{PackageRenderInput, frame_width, render_body};
+pub(in crate::editor) use render::{PackageRenderInput, frame_width, render_body, with_sidechain};

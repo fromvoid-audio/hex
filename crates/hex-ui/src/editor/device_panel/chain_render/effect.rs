@@ -414,34 +414,37 @@ pub(in crate::editor::device_panel) fn effect_body(
             device_view,
             sample_rate,
         )
-    } else if let Some(schema) = package_panel::installed_schema(device_view.type_id) {
-        let snapshot = view.device_panel.package_snapshots.get(&device_id).cloned();
-        package_panel::render_body(
-            view,
-            window,
-            cx,
-            package_panel::PackageRenderInput {
-                device: device_id,
-                identity: DeviceControlIdentity {
+    } else {
+        let body = if let Some(schema) = package_panel::installed_schema(device_view.type_id) {
+            let snapshot = view.device_panel.package_snapshots.get(&device_id).cloned();
+            package_panel::render_body(
+                view,
+                window,
+                cx,
+                package_panel::PackageRenderInput {
+                    device: device_id,
+                    identity: DeviceControlIdentity {
+                        class: NativeDeviceClass::Effect,
+                        type_id: device_view.type_id,
+                    },
+                    device_view,
+                    schema: schema.as_ref().map_err(String::as_str),
+                    snapshot: snapshot.as_ref(),
+                },
+            )
+        } else {
+            parameter_rows::body(
+                view,
+                window,
+                cx,
+                device_id,
+                DeviceControlIdentity {
                     class: NativeDeviceClass::Effect,
                     type_id: device_view.type_id,
                 },
                 device_view,
-                schema: schema.as_ref().map_err(String::as_str),
-                snapshot: snapshot.as_ref(),
-            },
-        )
-    } else {
-        parameter_rows::body(
-            view,
-            window,
-            cx,
-            device_id,
-            DeviceControlIdentity {
-                class: NativeDeviceClass::Effect,
-                type_id: device_view.type_id,
-            },
-            device_view,
-        )
+            )
+        };
+        package_panel::with_sidechain(view, cx, device_id, device_view, body)
     }
 }

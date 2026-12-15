@@ -67,8 +67,10 @@ pub(in crate::editor::device_panel) fn control(
             "vst3-sidechain"
         } else if device_type == hex_lattice_contract::DeviceTypeId::from_static("hex.gate") {
             "gate-sidechain"
-        } else {
+        } else if device_type == hex_lattice_contract::DeviceTypeId::from_static("hex.compressor") {
             "compressor-sidechain"
+        } else {
+            "package-sidechain"
         };
         let sources: Arc<[_]> = std::iter::once(None)
             .chain(
