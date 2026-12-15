@@ -1,7 +1,10 @@
 mod controls;
 use super::{EditorMode, EditorView, Stop, ToggleBrowser, TogglePlay, header};
 use crate::theme;
+pub(in crate::editor) use controls::BROWSER_TOGGLE_GLYPH;
 use gpui::{Context, Div, Stateful, Window, div, prelude::*, px, rgb};
+
+pub(in crate::editor) const GLOBAL_AUTOMATION_GLYPH: &str = "a";
 
 #[derive(Clone, Copy)]
 pub(super) enum TransportIcon {
@@ -385,7 +388,7 @@ impl EditorView {
             )
             .child(
                 self.control_icon_description(
-                    "a",
+                    GLOBAL_AUTOMATION_GLYPH,
                     automation_hint,
                     automation_hint.into(),
                     automation_style,
