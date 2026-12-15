@@ -1,6 +1,6 @@
 //! # Purpose
 //! Generic host adapters allowing installed `.hexdevice` C ABI v1 packages
-//! (effects and instruments) to execute through the ordinary `hex-lattice` /
+//! (effects, instruments and MIDI processors) to execute through the ordinary `hex-lattice` /
 //! `hex-engine` registry, preparation, and callback publication paths (`#2992`).
 //!
 //! # Dependencies
@@ -33,6 +33,7 @@
 //!   nondestructively without modifying stored state.
 
 use hex_device_abi::{BorrowedAbiPcm, BorrowedAbiResource, PackageInstance, PackageModule};
+use hex_lattice::midi_processor::NativeMidiProcessorDefinition;
 use hex_lattice::{
     DevicePreparationContext, DeviceResourcePcm, DeviceResources, InstrumentParameterRuntime,
     MutableInstrumentRuntime, NativeDeviceDefinition, NativeInstrumentClock,
@@ -67,11 +68,13 @@ const EMPTY_MONO_PCM: &[f32] = &[];
 
 mod effect;
 mod instrument;
+mod midi;
 mod shared;
 mod unavailable;
 
 pub use effect::InstalledPackageEffect;
 pub use instrument::InstalledPackageInstrument;
+pub use midi::InstalledPackageMidiProcessor;
 pub use unavailable::{UnavailablePackageEffect, UnavailablePackageInstrument};
 
 /// Neutral control-side load specification for one admitted installed package
@@ -85,13 +88,12 @@ pub struct InstalledPackageLoadEntry {
     pub device_kind: u32,
 }
 
-/// Generic control-loaded bank of installed `.hexdevice` effect and instrument
-/// definitions (`#3004`). Builds ordinary `NativeDeviceRegistry` and
-/// `NativeInstrumentRegistry` views purely from admitted on-disk catalog
-/// packages with zero hardcoded device-type switches or static fallbacks.
+/// Control-loaded bank of admitted effects, instruments and MIDI processors.
+/// Provides definition references for each ordinary Lattice registry.
 pub struct InstalledPackageRuntimeBank {
     effects: Vec<InstalledPackageEffect>,
     instruments: Vec<InstalledPackageInstrument>,
+    midi: Vec<InstalledPackageMidiProcessor>,
 }
 
 impl InstalledPackageRuntimeBank {
@@ -101,6 +103,7 @@ impl InstalledPackageRuntimeBank {
     ) -> Result<Self, DeviceContractError> {
         let mut effects = Vec::new();
         let mut instruments = Vec::new();
+        let mut midi = Vec::new();
         for entry in entries {
             match entry.device_kind {
                 DEVICE_KIND_AUDIO_EFFECT => {
@@ -117,12 +120,20 @@ impl InstalledPackageRuntimeBank {
                         entry.package_sha256,
                     )?);
                 }
+                hex_lattice_contract::package_abi::DEVICE_KIND_MIDI_PROCESSOR => {
+                    midi.push(InstalledPackageMidiProcessor::load_on_control(
+                        &entry.dylib_path,
+                        entry.publisher_id.clone(),
+                        entry.package_sha256,
+                    )?)
+                }
                 _ => return Err(DeviceContractError::WrongDeviceType),
             }
         }
         Ok(Self {
             effects,
             instruments,
+            midi,
         })
     }
 
@@ -134,6 +145,15 @@ impl InstalledPackageRuntimeBank {
         &self.instruments
     }
 
+    pub fn midi_processors(&self) -> &[InstalledPackageMidiProcessor] {
+        &self.midi
+    }
+    pub fn midi_refs(&self) -> Vec<&dyn NativeMidiProcessorDefinition> {
+        self.midi
+            .iter()
+            .map(|d| d as &dyn NativeMidiProcessorDefinition)
+            .collect()
+    }
     pub fn effect_refs(&self) -> Vec<&dyn NativeDeviceDefinition> {
         self.effects
             .iter()

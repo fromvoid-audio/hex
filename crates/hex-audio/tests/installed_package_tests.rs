@@ -3353,3 +3353,76 @@ fn check_routed_effect(tmp: &TempDir, def: InstalledPackageEffect) {
         assert!((left - (0.25 + wet / 1.25)).abs() < 1e-5, "{index}: {left}");
     }
 }
+
+#[test]
+#[cfg(feature = "allocation-probe")]
+fn midi_package_processing_flush_and_rollback_allocate_nothing_on_host() {
+    use hex_device_packages::InstalledPackageMidiProcessor;
+    use hex_lattice::midi_processor::{
+        NativeMidiProcessorDefinition, NativeMidiProcessorLimits, NativeMidiProcessorRuntimePair,
+    };
+    let temp = TempDir::new("midi");
+    let path = temp.path().join("velocity.dylib");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../third_party/hex-device-abi-qual");
+    assert!(
+        Command::new("clang")
+            .args(["-std=c99", "-O2", "-shared", "-fPIC", "-I"])
+            .arg(root.join("include"))
+            .arg(root.join("fixtures/midi_velocity_v1.c"))
+            .arg("-o")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let device = InstalledPackageMidiProcessor::load_on_control(&path, "test", [9; 32]).unwrap();
+    let factory = device
+        .prepare_midi_processor(&device.default_state().unwrap(), 48000)
+        .unwrap();
+    let mut pair = NativeMidiProcessorRuntimePair::new(
+        factory.as_ref(),
+        NativeMidiProcessorLimits {
+            max_pair_bytes: 256 * 1024,
+            max_input_events_per_block: 259,
+            max_output_events_per_block: 259,
+            max_active_occurrences: 64,
+            max_work_units_per_block: 1036,
+        },
+    )
+    .unwrap();
+    let on = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 62,
+        velocity: 72,
+    }];
+    let mut out = on;
+    let measured = allocation_counter::measure(|| {
+        pair.begin_block();
+        pair.process_block(&on, 128, &mut out, None).unwrap();
+        pair.commit_block();
+        pair.begin_block();
+        pair.flush_active_note_offs(8, 128, &mut out).unwrap();
+        pair.rollback_block();
+        pair.begin_block();
+        pair.flush_active_note_offs(12, 128, &mut out).unwrap();
+        pair.commit_block();
+        pair.reset();
+    });
+    assert_eq!(
+        out,
+        [NativeInstrumentEvent::NoteOff {
+            frame_offset: 12,
+            occurrence_id: 1
+        }]
+    );
+    assert_eq!(
+        (
+            measured.count_total,
+            measured.bytes_total,
+            measured.count_current,
+            measured.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+}

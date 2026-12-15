@@ -508,6 +508,12 @@ impl SharedPackageDefinition {
         }
         let (identity, params, raw) =
             decode_param_wrapped_state(state.payload(), &self.parameters)?;
+        if self.descriptor.device_kind
+            == hex_lattice_contract::package_abi::DEVICE_KIND_MIDI_PROCESSOR
+            && (!raw.is_empty() || !state.asset_references().is_empty())
+        {
+            return Err(DeviceContractError::MalformedState);
+        }
         // Refuse mismatched package generation nondestructively.
         if identity != self.identity {
             return Err(DeviceContractError::UnsupportedStateVersion);

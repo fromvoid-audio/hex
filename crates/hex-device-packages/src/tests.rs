@@ -1950,3 +1950,133 @@ int32_t hex_device_abi_v1_prepare(void* instance, const float* values, uint32_t 
         Err(DeviceContractError::InvalidDescriptor)
     ));
 }
+
+fn midi_limits() -> hex_lattice::midi_processor::NativeMidiProcessorLimits {
+    hex_lattice::midi_processor::NativeMidiProcessorLimits {
+        max_pair_bytes: 256 * 1024,
+        max_input_events_per_block: 259,
+        max_output_events_per_block: 259,
+        max_active_occurrences: 64,
+        max_work_units_per_block: 1036,
+    }
+}
+
+#[test]
+fn midi_module_preserves_identity_automation_and_transactional_release() {
+    use hex_lattice::midi_processor::{
+        NativeMidiProcessorRegistry, NativeMidiProcessorRuntimePair,
+    };
+    use hex_lattice_contract::package_abi::DEVICE_KIND_MIDI_PROCESSOR;
+    let tmp = TempDir::new("midi");
+    let path = compile_fixture(&tmp, "velocity", "midi_velocity_v1.c");
+    let bank = InstalledPackageRuntimeBank::load_on_control(&[InstalledPackageLoadEntry {
+        dylib_path: path.clone(),
+        publisher_id: "test".into(),
+        package_sha256: [7; 32],
+        device_kind: DEVICE_KIND_MIDI_PROCESSOR,
+    }])
+    .unwrap();
+    let defs = bank.midi_refs();
+    let registry = NativeMidiProcessorRegistry::new(&defs).unwrap();
+    let device = &bank.midi_processors()[0];
+    let id = ParameterId::new(1).unwrap();
+    let initial = registry
+        .default_state(NativeDeviceMetadata::type_id(device))
+        .unwrap();
+    let edited = registry
+        .patch_parameter(&initial, id, ParameterValue::Float(0.5))
+        .unwrap();
+    assert_eq!(registry.migrate_state(&edited).unwrap(), edited);
+    let other = InstalledPackageMidiProcessor::load_on_control(&path, "test", [8; 32]).unwrap();
+    assert!(other.migrate_state(&edited).is_err());
+    let factory = registry.prepare_midi_processor(&edited, 48000).unwrap();
+    let mut pair = NativeMidiProcessorRuntimePair::new(factory.as_ref(), midi_limits()).unwrap();
+    struct Lane(ParameterId);
+    impl NativeParameterAutomation for Lane {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            std::slice::from_ref(&self.0)
+        }
+        fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
+            (id == self.0 && offset == 11).then_some(ParameterValue::Float(1.5))
+        }
+    }
+    let note = |frame_offset, occurrence_id, velocity| NativeInstrumentEvent::NoteOn {
+        frame_offset,
+        occurrence_id,
+        pitch: 61,
+        velocity,
+    };
+    let off = |occurrence_id| NativeInstrumentEvent::NoteOff {
+        frame_offset: 5,
+        occurrence_id,
+    };
+    let input = [note(3, 1, 80), note(11, u64::MAX, 80)];
+    let mut out = [off(1); 2];
+    pair.begin_block();
+    assert!(pair.process_block(&input, 16, &mut out[..1], None).is_err());
+    assert_eq!(pair.speculative_active_occurrences(), 0);
+    assert_eq!(
+        pair.process_block_with_automation(&input, 16, &mut out, None, Some(&Lane(id))),
+        Ok(2)
+    );
+    assert_eq!(out, [note(3, 1, 40), note(11, u64::MAX, 120)]);
+    pair.commit_block();
+    pair.begin_block();
+    assert_eq!(pair.process_block(&[off(1)], 16, &mut out, None), Ok(1));
+    pair.rollback_block();
+    assert_eq!(pair.committed_active_occurrences(), 2);
+    pair.begin_block();
+    assert_eq!(pair.flush_active_note_offs(5, 16, &mut out), Ok(2));
+    assert_eq!(out, [off(1), off(u64::MAX)]);
+    pair.commit_block();
+    assert!(pair.committed_is_quiescent());
+    pair.begin_block();
+    pair.process_block(&input, 16, &mut out, None).unwrap();
+    pair.commit_block();
+    pair.reset();
+    assert!(pair.committed_is_quiescent());
+}
+
+#[test]
+fn malformed_midi_declarations_and_outputs_never_commit() {
+    use hex_lattice::midi_processor::{NativeMidiProcessorError, NativeMidiProcessorRuntimePair};
+    let tmp = TempDir::new("bad-midi");
+    let source =
+        include_str!("../../../third_party/hex-device-abi-qual/fixtures/midi_velocity_v1.c")
+            .replace(
+                "reply->max_active = VOICES;",
+                "reply->max_active = v->scale == 0 ? 0 : VOICES;",
+            )
+            .replace("out[i] = e;", "out[i] = (HexAbiMidiEvent){0};");
+    let path = compile_inline_fixture(&tmp, "bad", &source);
+    let device = InstalledPackageMidiProcessor::load_on_control(&path, "test", [7; 32]).unwrap();
+    let initial = device.default_state().unwrap();
+    let bad = device
+        .patch_parameter(
+            &initial,
+            ParameterId::new(1).unwrap(),
+            ParameterValue::Float(0.),
+        )
+        .unwrap();
+    assert!(matches!(
+        device.prepare_midi_processor(&bad, 48000),
+        Err(DeviceContractError::InvalidDescriptor)
+    ));
+    let factory = device.prepare_midi_processor(&initial, 48000).unwrap();
+    let mut pair = NativeMidiProcessorRuntimePair::new(factory.as_ref(), midi_limits()).unwrap();
+    let input = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 3,
+        occurrence_id: 1,
+        pitch: 60,
+        velocity: 80,
+    }];
+    let mut output = input;
+    pair.begin_block();
+    assert_eq!(
+        pair.process_block(&input, 16, &mut output, None),
+        Err(NativeMidiProcessorError::InvalidOutputEventBatch)
+    );
+    assert!(pair.speculative_is_quiescent());
+    pair.rollback_block();
+    assert!(pair.committed_is_quiescent());
+}
