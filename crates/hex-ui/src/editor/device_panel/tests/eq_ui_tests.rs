@@ -1,6 +1,15 @@
 use super::*;
 use hex_devices::eq::{EQ_TYPE_ID, EqState};
 fn fixture(legacy: bool) -> (Service, Arc<ViewState>, TrackId, DeviceId) {
+    fixture_for(if legacy {
+        hex_lattice_contract::DeviceTypeId::from_static("hex.eq8")
+    } else {
+        EQ_TYPE_ID
+    })
+}
+fn fixture_for(
+    kind: hex_lattice_contract::DeviceTypeId,
+) -> (Service, Arc<ViewState>, TrackId, DeviceId) {
     let service = Service::new(48000, 16, 8000000).unwrap();
     let _ = receive_service_event(&service);
     service
@@ -21,11 +30,7 @@ fn fixture(legacy: bool) -> (Service, Arc<ViewState>, TrackId, DeviceId) {
         .submit(Request::AddNativeDevice {
             track,
             class: NativeDeviceClass::Effect,
-            type_id: Box::new(if legacy {
-                hex_lattice_contract::DeviceTypeId::from_static("hex.eq8")
-            } else {
-                EQ_TYPE_ID
-            }),
+            type_id: Box::new(kind),
             before: None,
         })
         .unwrap();
@@ -57,7 +62,7 @@ pub(super) fn eq_double_click(visual: &mut VisualTestContext, position: gpui::Po
 }
 
 fn read(view: &EditorView, device: DeviceId) -> EqState {
-    EqState::decode(
+    EqState::from_editor(
         view.state
             .as_ref()
             .unwrap()
@@ -265,7 +270,7 @@ fn eq_remove_key_history(cx: &mut TestAppContext, key: &str) {
     assert!(reopened.error.is_none());
     assert!(reopened.state.project.track(track).is_some());
     assert_eq!(
-        EqState::decode(reopened.state.project.device(device).unwrap().state()).unwrap(),
+        EqState::from_editor(reopened.state.project.device(device).unwrap().state()).unwrap(),
         removed
     );
     std::fs::remove_file(path).unwrap();
@@ -530,8 +535,37 @@ enum CreationOwner {
 }
 
 fn creation_history_and_round_trip(cx: &mut TestAppContext, owner: CreationOwner) {
+    exercise_creation(cx, owner, EQ_TYPE_ID);
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[gpui::test]
+#[ignore = "requires locally built signed node EQ"]
+fn signed_eq_node_creation_and_reopen(cx: &mut TestAppContext) {
+    use hex_session::package_ingress::{InstallOutcome, PendingDeviceInstall, activate_installed};
+    let kit = std::path::PathBuf::from(std::env::var_os("HEX_TEST_EFFECTS").unwrap());
+    let root = std::path::PathBuf::from(std::env::var_os("HEX_TEST_LIBRARY").unwrap());
+    let InstallOutcome::Installed(record) =
+        PendingDeviceInstall::inspect(&kit.join("eq.hexdevice"))
+            .unwrap()
+            .install_approved(&root)
+            .unwrap()
+    else {
+        panic!("fresh library")
+    };
+    activate_installed(&root, &record).unwrap();
+    let id = hex_lattice_contract::DeviceTypeId::new(&record.type_id).unwrap();
+    exercise_creation(cx, CreationOwner::Track, id);
+    exercise_creation(&mut cx.new_app(), CreationOwner::Return, id);
+}
+
+fn exercise_creation(
+    cx: &mut TestAppContext,
+    owner: CreationOwner,
+    kind: hex_lattice_contract::DeviceTypeId,
+) {
     cx.update(hex_widgets::bind_numeric_control_keys);
-    let (service, mut state, track, mut device) = fixture(false);
+    let (service, mut state, track, mut device) = fixture_for(kind);
     if owner != CreationOwner::Track {
         service
             .submit(Request::Edit(Command::from(
@@ -546,7 +580,9 @@ fn creation_history_and_round_trip(cx: &mut TestAppContext, owner: CreationOwner
                 hex_project::DeviceCommand::InsertReturnDevice {
                     return_track: state.project.return_tracks()[0].id(),
                     before: None,
-                    state: EqState::default().encode().unwrap(),
+                    state: state.project.track(track).unwrap().devices()[0]
+                        .state()
+                        .clone(),
                 },
             )))
             .unwrap();
@@ -607,7 +643,7 @@ fn creation_history_and_round_trip(cx: &mut TestAppContext, owner: CreationOwner
                 assert_eq!(view.selected_track, Some(track));
                 &project.return_tracks()[0].devices()[0]
             };
-            assert_eq!(entry.state().type_id(), EQ_TYPE_ID);
+            assert_eq!(entry.state().type_id(), kind);
             entry.id()
         });
         visual.run_until_parked();
@@ -787,7 +823,17 @@ fn creation_history_and_round_trip(cx: &mut TestAppContext, owner: CreationOwner
     let reopened = receive_service_event(&reload);
     assert!(reopened.error.is_none());
     assert_eq!(
-        EqState::decode(reopened.state.project.device(device).unwrap().state()).unwrap(),
+        reopened
+            .state
+            .project
+            .device(device)
+            .unwrap()
+            .state()
+            .type_id(),
+        kind
+    );
+    assert_eq!(
+        EqState::from_editor(reopened.state.project.device(device).unwrap().state()).unwrap(),
         authored
     );
     if owner != CreationOwner::Track {

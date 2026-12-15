@@ -449,10 +449,10 @@ pub(super) fn focus_listener(
                 move |view: &mut EditorView, window: &mut Window, cx: &mut Context<EditorView>| {
                     if view.project_generation == generation
                         && view.state.as_ref().is_some_and(|state| {
-                            state
-                                .project
-                                .device(device)
-                                .is_some_and(|device| device.state().type_id() == eq::EQ_TYPE_ID)
+                            state.project.device(device).is_some_and(|device| {
+                                hex_devices::effect_panel_type(device.state().type_id())
+                                    == eq::EQ_TYPE_ID
+                            })
                         })
                     {
                         view.device_panel.select_only(Some(device));

@@ -57,12 +57,9 @@ fn patch(
 ) -> Result<NativeDeviceState, &'static str> {
     const INVALID: &str = "invalid drum pad editor change";
     if let Some(creation) = s.creation {
-        let mut eq = hex_devices::eq::EqState::decode(state).map_err(|_| INVALID)?;
+        let mut eq = hex_devices::eq::EqState::from_editor(state).map_err(|_| INVALID)?;
         eq.add(creation.node).map_err(|_| INVALID)?;
-        return eq
-            .encode()
-            .and_then(|next| next.with_host_metadata_from(state))
-            .map_err(|_| INVALID);
+        return eq.encode_for(state).map_err(|_| INVALID);
     }
     let params = match s.target {
         GestureTarget::DeviceParameter { parameter, .. } => {

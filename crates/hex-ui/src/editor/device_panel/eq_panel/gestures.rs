@@ -269,7 +269,7 @@ pub(in crate::editor::device_panel) fn group_event(
             view.device_panel.message = Some("wait for the current device edit, then retry".into());
             return;
         }
-        let Some(state) = current(view, device).and_then(|state| EqState::decode(&state).ok())
+        let Some(state) = current(view, device).and_then(|state| EqState::from_editor(&state).ok())
         else {
             return;
         };
@@ -490,7 +490,7 @@ pub(super) fn scroll_event(
     }
     if event.phase == hex_widgets::ResponseGraphScrollPhase::Begin
         && !current(view, device)
-            .and_then(|s| EqState::decode(&s).ok())
+            .and_then(|s| EqState::from_editor(&s).ok())
             .is_some_and(|state| {
                 let (all, cuts) = scroll_nodes(view, device, &state, cx);
                 if event.shift { cuts } else { all }.contains(&event.node_id)
@@ -531,7 +531,7 @@ pub(in crate::editor::device_panel) fn scroll_event_core(
         let Some(expected) = current(view, device) else {
             return;
         };
-        let Ok(state) = EqState::decode(&expected) else {
+        let Ok(state) = EqState::from_editor(&expected) else {
             return;
         };
         let Ok(id) = NodeId::new(u64::from(event.node_id)) else {
@@ -620,7 +620,7 @@ pub(in crate::editor::device_panel) fn scroll_event_core(
         return;
     }
     if !current(view, device)
-        .and_then(|state| EqState::decode(&state).ok())
+        .and_then(|state| EqState::from_editor(&state).ok())
         .is_some_and(|state| {
             state
                 .node(scroll.initial.id)

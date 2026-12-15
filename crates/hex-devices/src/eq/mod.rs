@@ -7,6 +7,35 @@ pub use runtime::{EQ_RUNTIME_BYTES, EqRuntime, PreparedEq};
 pub use state::{AutomationLane, AutomationPoint, EqState, Node, NodeId, NodeKind, NodeParameter};
 
 pub const EQ_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.eq");
+impl EqState {
+    /// Resolve editor data through the registered provider. Keep the original
+    /// package as the expected state for history and gesture comparisons.
+    pub fn from_editor(state: &NativeDeviceState) -> Result<Self, DeviceContractError> {
+        if state.type_id() == EQ_TYPE_ID {
+            return Self::decode(state);
+        }
+        Self::decode(&crate::device_previews::effect_preview_state(state)?)
+    }
+
+    /// Encode a topology change against the exact source generation.
+    pub fn encode_for(
+        &self,
+        original: &NativeDeviceState,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        let edited = self.encode()?;
+        if original.type_id() == EQ_TYPE_ID {
+            return edited.with_host_metadata_from(original);
+        }
+        if crate::effect_panel_type(original.type_id()) != EQ_TYPE_ID {
+            return Err(DeviceContractError::WrongDeviceType);
+        }
+        crate::native_registry()?
+            .definition(original.type_id())
+            .ok_or(DeviceContractError::WrongDeviceType)?
+            .apply_editor_state(original, &edited)
+    }
+}
+
 pub const MAX_NODES: usize = 64;
 pub const MAX_LANES: usize = 64;
 pub const MAX_POINTS: usize = 160;

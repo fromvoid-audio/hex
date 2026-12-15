@@ -80,7 +80,7 @@ pub(super) fn submit(
     let reserved_ids = if reserve == 0 {
         0
     } else {
-        EqState::decode(&state).map_or(reserve, |s| {
+        EqState::from_editor(&state).map_or(reserve, |s| {
             u64::from(s.next_node_id).saturating_sub(next).max(reserve)
         })
     };
@@ -113,10 +113,10 @@ pub(super) fn edit(
     let Some(next) = view.state.as_ref().map(|s| s.project.next_identity()) else {
         return;
     };
-    let result = EqState::decode(&expected).and_then(|mut s| {
+    let result = EqState::from_editor(&expected).and_then(|mut s| {
         let first = next.max(u64::from(s.next_node_id));
         change(&mut s, first)?;
-        s.encode()
+        s.encode_for(&expected)
     });
     match result {
         Ok(state) => submit(view, cx, device, expected, state, reserve),
@@ -258,7 +258,7 @@ pub(super) fn response_model(
             selected: selected == Some(n.id) || group.contains(&n.id),
         })
         .collect();
-    let identity = hex_engine::PostNodeIdentity::new(owner, device.value(), eq::EQ_TYPE_ID);
+    let identity = hex_engine::PostNodeIdentity::new(owner, device.value(), device_view.type_id);
     let spectra = spectrum::result(view, identity);
     let show_input = view
         .device_panel
@@ -284,7 +284,11 @@ pub(in crate::editor::device_panel) fn push_live_spectrum(
     cx: &mut Context<EditorView>,
 ) -> bool {
     let upper = (panel.sample_rate as f32 * 0.49).min(20_000.0);
-    let identity = hex_engine::PostNodeIdentity::new(panel.owner, device.value(), eq::EQ_TYPE_ID);
+    let identity = hex_engine::PostNodeIdentity::new(
+        panel.owner,
+        device.value(),
+        panel.authored_state.type_id(),
+    );
     let spectra = spectrum::result(view, identity);
     let (analyzer, input_analyzer, analyzer_peak) =
         spectrum_layers(spectra, panel.show_input, upper);
