@@ -273,7 +273,7 @@ fn model(input: &Input) -> Option<(ResponseGraphModel, ResponseGraphAxes)> {
         MIN_HZ * (upper / MIN_HZ).powf(index as f32 / (POINTS - 1) as f32)
     });
     let response = hex_devices::device_previews::native_operator_filter_frequency_response(
-        &input.state,
+        &hex_devices::device_previews::instrument_editor_state(&input.state).ok()?,
         input.rate,
         &frequencies,
     )

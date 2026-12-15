@@ -239,6 +239,15 @@ fn activate(
             if active.is_some() {
                 return Ok(Activation::RestartRequired);
             }
+            let device = if id.as_str() == Ok("hex.pkg.operator.full")
+                && !matches!(metadata.panel, Some(Err(_)))
+            {
+                device
+                    .with_control_model(&hex_devices::operator_state::OPERATOR_METADATA)
+                    .map_err(|_| "operator package control bank is incompatible".to_string())?
+            } else {
+                device
+            };
             hex_devices::publish_instrument_on_control(device, metadata)
         }
         _ => return Err("unsupported package category".into()),

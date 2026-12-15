@@ -250,7 +250,10 @@ impl Action {
                         .native_source(source)
                         .is_some_and(|definition| {
                             matches!(
-                                definition.instrument().state().type_id().as_str(),
+                                hex_devices::device_previews::instrument_panel_type(
+                                    definition.instrument().state().type_id()
+                                )
+                                .as_str(),
                                 Ok("hex.instrument.fm4"
                                     | "hex.instrument.operator"
                                     | "hex.instrument.sampler"
@@ -498,7 +501,10 @@ fn details(
         },
     ];
     if matches!(
-        definition.instrument().state().type_id().as_str(),
+        hex_devices::device_previews::instrument_panel_type(
+            definition.instrument().state().type_id()
+        )
+        .as_str(),
         Ok("hex.instrument.fm4"
             | "hex.instrument.operator"
             | "hex.instrument.sampler"

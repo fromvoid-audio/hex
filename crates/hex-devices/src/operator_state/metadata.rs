@@ -16,6 +16,19 @@ use hex_lattice_contract::{
 pub struct OperatorMetadata;
 pub static OPERATOR_METADATA: OperatorMetadata = OperatorMetadata;
 
+impl hex_lattice::InstrumentControlModel for OperatorMetadata {
+    fn control_values(
+        &self,
+        state: &NativeDeviceState,
+    ) -> Result<Vec<ParameterValue>, DeviceContractError> {
+        let settings = OperatorSettings::from_state(state)?;
+        PARAMETERS
+            .iter()
+            .map(|d| read_parameter_from_settings(&settings, d.id))
+            .collect()
+    }
+}
+
 impl NativeDeviceMetadata for OperatorMetadata {
     fn type_id(&self) -> DeviceTypeId {
         OPERATOR_TYPE_ID

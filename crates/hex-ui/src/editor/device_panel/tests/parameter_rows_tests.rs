@@ -92,6 +92,7 @@ fn exercise(
                 class,
                 fixture_state,
                 Ok(NativeDeviceView {
+                    editor_projection: None,
                     type_id: fixture_type,
                     name: "mixed row fixture".into(),
                     parameters: parameters(),

@@ -229,7 +229,7 @@ pub(in crate::editor) fn render_track(
             }
             identities.get(device).is_some_and(|identity| {
                 identity.class == NativeDeviceClass::Instrument
-                    && identity.type_id.as_str().ok() == Some("hex.instrument.operator")
+                    && hex_devices::device_previews::is_operator(identity.type_id)
             })
         });
         view.device_panel
@@ -251,7 +251,7 @@ pub(in crate::editor) fn render_track(
             .iter()
             .filter_map(|(device, identity)| {
                 (identity.class == NativeDeviceClass::Instrument
-                    && identity.type_id.as_str().ok() == Some("hex.instrument.operator"))
+                    && hex_devices::device_previews::is_operator(identity.type_id))
                 .then_some(*device)
             })
             .collect();

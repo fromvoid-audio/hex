@@ -31,7 +31,7 @@ pub(in crate::editor) fn render_instrument(
         NativeDeviceClass::Instrument,
         device_view.as_ref().ok(),
     );
-    let is_operator = device.state().type_id().as_str() == Ok("hex.instrument.operator");
+    let is_operator = hex_devices::device_previews::is_operator(device.state().type_id());
     let is_sampler = device.state().type_id().as_str() == Ok("hex.instrument.sampler");
     let leading = bypass_action(view, device, NativeDeviceClass::Instrument, cx);
     let header_actions = instrument_actions(view, track, device, selected, device_view.is_ok(), cx);
@@ -110,7 +110,7 @@ pub(in crate::editor) fn render_instrument(
     } else {
         match &device_view {
             Ok(device_view) => {
-                if is_operator && device_view.type_id.as_str() == Ok("hex.instrument.operator") {
+                if is_operator && hex_devices::device_previews::is_operator(device_view.type_id) {
                     let body = operator_panel::render_body(view, cx, device_id, device_view);
                     let macros = modulators::macro_panel(view, cx, device, device_view, false);
                     let modulation = modulators::panel(view, cx, device, device_view, false);

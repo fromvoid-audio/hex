@@ -145,10 +145,10 @@ pub mod multi_output {
     };
 }
 pub use instrument::{
-    ANALYTIC_NOTE_PAYLOAD_WORDS, AnalyticNoteContinuation, MAX_SHARED_ANALYTIC_CONTEXT_BYTES,
-    NativeInstrumentDefinition, NativeInstrumentRegistry, PreparedAnalyticNote,
-    PreparedNativeInstrument, PreparedSharedAnalyticContext, PreparedSharedAnalyticNote,
-    PreparedStorageDeclaration, SHARED_ANALYTIC_NOTE_PAYLOAD_WORDS,
+    ANALYTIC_NOTE_PAYLOAD_WORDS, AnalyticNoteContinuation, InstrumentControlModel,
+    MAX_SHARED_ANALYTIC_CONTEXT_BYTES, NativeInstrumentDefinition, NativeInstrumentRegistry,
+    PreparedAnalyticNote, PreparedNativeInstrument, PreparedSharedAnalyticContext,
+    PreparedSharedAnalyticNote, PreparedStorageDeclaration, SHARED_ANALYTIC_NOTE_PAYLOAD_WORDS,
 };
 pub use instrument_gain::{
     INSTRUMENT_GAIN_UNITY, MAX_INSTRUMENT_OCCURRENCE_GAIN, NativeInstrumentOccurrenceGain,

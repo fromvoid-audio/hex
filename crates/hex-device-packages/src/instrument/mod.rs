@@ -34,6 +34,7 @@ impl<const R: usize> Bindings<R> {
 /// Generic `NativeInstrumentDefinition` backed by an installed `.hexdevice`
 /// instrument package (e.g. `hex.pkg.sine`).
 pub struct InstalledPackageInstrument {
+    controls: Option<&'static dyn hex_lattice::InstrumentControlModel>,
     shared: SharedPackageDefinition,
 }
 
@@ -50,7 +51,33 @@ impl InstalledPackageInstrument {
             package_sha256,
             DEVICE_KIND_INSTRUMENT,
         )?;
-        Ok(Self { shared })
+        Ok(Self {
+            shared,
+            controls: None,
+        })
+    }
+
+    /// Bind only an exact fixed bank, including authored initial values.
+    /// Setup-only instruments carry the whole bank to the external processor.
+    pub fn with_control_model(
+        mut self,
+        model: &'static dyn hex_lattice::InstrumentControlModel,
+    ) -> Result<Self, DeviceContractError> {
+        let base = model.default_state()?;
+        let mut descriptors = model.descriptors_for_state(&base)?;
+        let defaults = model.control_values(&base)?;
+        if descriptors.len() != defaults.len() {
+            return Err(DeviceContractError::InvalidDescriptor);
+        }
+        for (descriptor, value) in descriptors.iter_mut().zip(defaults) {
+            descriptor.default = value;
+        }
+        if descriptors == self.shared.parameters
+            && self.capabilities() & CAP_INSTRUMENT_PREPARE != 0
+        {
+            self.controls = Some(model);
+        }
+        Ok(self)
     }
 
     pub fn capabilities(&self) -> u64 {
@@ -129,6 +156,10 @@ impl NativeDeviceMetadata for InstalledPackageInstrument {
         parameter: ParameterId,
         value: ParameterValue,
     ) -> Result<NativeDeviceState, DeviceContractError> {
+        if let Some(model) = self.controls {
+            let edited = model.patch_parameter(&self.editor_state(state)?, parameter, value)?;
+            return self.apply_editor_state(state, &edited);
+        }
         self.shared.patch_parameter(state, parameter, value)
     }
 }
@@ -177,6 +208,53 @@ impl InitialState {
 }
 
 impl NativeInstrumentDefinition for InstalledPackageInstrument {
+    fn editor_type(&self) -> DeviceTypeId {
+        self.controls
+            .map_or(self.shared.type_id, |model| model.type_id())
+    }
+
+    fn editor_state(
+        &self,
+        state: &NativeDeviceState,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        let Some(model) = self.controls else {
+            return self.migrate_state(state);
+        };
+        let (params, _) = self.shared.validate_and_decode(state)?;
+        let mut projected = model.default_state()?;
+        for (desc, (_, raw)) in self.shared.parameters.iter().zip(params) {
+            let value = param_value_from_f32(*desc, raw);
+            if value != desc.default {
+                projected = model.patch_parameter(&projected, desc.id, value)?;
+            }
+        }
+        Ok(projected)
+    }
+
+    fn apply_editor_state(
+        &self,
+        original: &NativeDeviceState,
+        edited: &NativeDeviceState,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        let Some(model) = self.controls else {
+            return self
+                .migrate_state(edited)?
+                .with_host_metadata_from(original);
+        };
+        let (mut params, raw) = self.shared.validate_and_decode(original)?;
+        let values = model.control_values(edited)?;
+        if values.len() != params.len() {
+            return Err(DeviceContractError::InvalidDescriptor);
+        }
+        for ((desc, (_, slot)), value) in self.shared.parameters.iter().zip(&mut params).zip(values)
+        {
+            *slot = param_value_to_f32(*desc, value)?;
+        }
+        let payload = encode_param_wrapped_state(&self.shared.identity, &params, raw)?;
+        NativeDeviceState::new(self.shared.type_id, self.state_version(), payload)?
+            .with_host_metadata_from(original)
+    }
+
     fn supports_asset_resources(&self) -> bool {
         (self.shared.descriptor.capabilities & CAP_BORROWED_RESOURCES) != 0
     }

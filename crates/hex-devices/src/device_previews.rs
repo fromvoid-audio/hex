@@ -65,3 +65,29 @@ pub fn effect_preview_state(
     }
     Ok(preview)
 }
+
+/// Resolve only the presentation type of an installed instrument.
+pub fn instrument_panel_type(
+    id: hex_lattice_contract::DeviceTypeId,
+) -> hex_lattice_contract::DeviceTypeId {
+    if !id.as_str().is_ok_and(|s| s.starts_with("hex.pkg.")) {
+        return id;
+    }
+    crate::native_instrument_registry()
+        .ok()
+        .and_then(|registry| registry.definition(id))
+        .map_or(id, |definition| definition.editor_type())
+}
+
+pub fn is_operator(id: hex_lattice_contract::DeviceTypeId) -> bool {
+    instrument_panel_type(id) == crate::operator_state::OPERATOR_TYPE_ID
+}
+
+pub fn instrument_editor_state(
+    state: &hex_lattice_contract::NativeDeviceState,
+) -> Result<hex_lattice_contract::NativeDeviceState, hex_lattice_contract::DeviceContractError> {
+    crate::native_instrument_registry()?
+        .definition(state.type_id())
+        .ok_or(hex_lattice_contract::DeviceContractError::WrongDeviceType)?
+        .editor_state(state)
+}
