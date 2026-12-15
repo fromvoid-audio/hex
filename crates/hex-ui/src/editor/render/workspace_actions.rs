@@ -26,6 +26,12 @@ impl EditorView {
             }),
         )
         .capture_action(
+            cx.trace(|view, _: &super::super::OpenCommandPalette, window, cx| {
+                view.open_command_palette(window, cx);
+                cx.stop_propagation();
+            }),
+        )
+        .capture_action(
             cx.trace(|view, _: &super::super::SearchBrowser, window, cx| {
                 if view.has_strict_blocking_modal() {
                     cx.stop_propagation();

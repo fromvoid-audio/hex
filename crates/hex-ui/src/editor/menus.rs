@@ -1,12 +1,12 @@
 //! Native application menus dispatch the editor's existing guarded actions.
 use super::{
     AddMidiClip, AddMidiTrack, AddTrack, CancelUpdate, CloseWindow, ExportProject, ImportAudio,
-    InstallUpdateOnQuit, NewProject, OpenAutomationRecovery, OpenProject, OpenRecentProject,
-    OpenRelinkedProject, OpenSettings, PanTimelineLeft, PanTimelineRight, QuitFromMenu,
-    RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject, RecoverUntitledProject, Redo,
-    RemoveTrack, ResetDefaultTemplate, SaveAndRestartForUpdate, SaveAsDefaultTemplate,
-    SaveAsProject, SaveProject, SplitClip, ToggleObjectTimeSelection, Undo, WaveformZoomIn,
-    WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
+    InstallUpdateOnQuit, NewProject, OpenAutomationRecovery, OpenCommandPalette, OpenProject,
+    OpenRecentProject, OpenRelinkedProject, OpenSettings, PanTimelineLeft, PanTimelineRight,
+    QuitFromMenu, RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject,
+    RecoverUntitledProject, Redo, RemoveTrack, ResetDefaultTemplate, SaveAndRestartForUpdate,
+    SaveAsDefaultTemplate, SaveAsProject, SaveProject, SplitClip, ToggleObjectTimeSelection, Undo,
+    WaveformZoomIn, WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
 };
 use crate::theme;
 use gpui::{App, Menu, MenuItem};
@@ -112,6 +112,11 @@ fn application_menus(recent_projects: &[PathBuf]) -> Vec<Menu> {
         Menu {
             name: theme::text("view"),
             items: vec![
+                MenuItem::action(
+                    theme::text("command palette & shortcuts…"),
+                    OpenCommandPalette,
+                ),
+                MenuItem::separator(),
                 MenuItem::action(
                     theme::text("track performance indicators"),
                     super::ToggleTrackPerformance,

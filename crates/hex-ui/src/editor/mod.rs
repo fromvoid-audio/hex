@@ -139,6 +139,7 @@ pub use device_panel::package_panel::parse_package_ui_json;
 mod capture_automation;
 mod capture_history;
 mod capture_midi;
+mod command_palette;
 mod device_preset;
 mod dialogs;
 mod disk_overload;
@@ -458,6 +459,7 @@ actions!(
         ToggleTrackPerformance,
         SearchProject,
         SearchBrowser,
+        OpenCommandPalette,
         OpenDeviceChain,
         ApplyClipFades,
         CreateSelectionFades,
@@ -686,6 +688,7 @@ pub(super) struct EditorView {
     matched: Option<matched_comparison::Comparison>,
     variation: Option<midi::variation::Panel>,
     project_search: Option<project_search::Search>,
+    command_palette: Option<command_palette::Palette>,
     viewport: Option<Viewport>,
     status: String,
     history_feedback: Option<(String, std::time::Instant)>,

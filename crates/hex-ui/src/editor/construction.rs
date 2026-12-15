@@ -820,6 +820,7 @@ impl EditorView {
             matched: None,
             variation: None,
             project_search: None,
+            command_palette: None,
             viewport: None,
             status,
             history_feedback: None,
