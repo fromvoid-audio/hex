@@ -892,7 +892,27 @@ mod tests {
     }
 
     #[gpui::test]
+    fn eq_waits_for_rejected_loop_republish_before_loading_once(cx: &mut TestAppContext) {
+        exercise_paused_republish(cx, RecoveryCase::PauseWithEq);
+    }
+
+    #[gpui::test]
+    fn eq_waits_for_rejected_loop_stop_restore(cx: &mut TestAppContext) {
+        exercise_paused_republish(cx, RecoveryCase::StopWithEq);
+    }
+
+    #[gpui::test]
     fn session_runtime_refusal_republishes_on_pause_and_resumes_play(cx: &mut TestAppContext) {
+        exercise_paused_republish(cx, RecoveryCase::Pause);
+    }
+
+    enum RecoveryCase {
+        Pause,
+        PauseWithEq,
+        StopWithEq,
+    }
+
+    fn exercise_paused_republish(cx: &mut TestAppContext, case: RecoveryCase) {
         use hex_project::{Command, LoopRegion};
         use std::sync::atomic::Ordering::{Acquire, Release};
 
@@ -992,10 +1012,54 @@ mod tests {
             assert!(view.paused_republish_waiting_for_current());
         });
 
-        // Pause via Space (TogglePlay): once paused, the editor must republish
-        // the refused canonical revision automatically instead of stranding
-        // audio on `before_revision`.
-        editor.update(cx, |view, _| view.toggle_play());
+        let eq = hex_lattice_contract::DeviceTypeId::from_static("hex.eq");
+        let insert_eq = !matches!(case, RecoveryCase::Pause);
+        if insert_eq {
+            editor.update(cx, |view, _| {
+                let track = view.state.as_ref().unwrap().project.tracks()[0].id();
+                let generation = view.project_generation;
+                let request = || Request::LoadTrackCatalogDevice {
+                    project_generation: generation,
+                    revision: edited_revision,
+                    track,
+                    class: hex_engine::NativeDeviceClass::Effect,
+                    type_id: eq,
+                    placement: hex_session::service::TrackCatalogPlacement::Insert { before: None },
+                    control: std::sync::Arc::default(),
+                };
+                assert!(view.enqueue_catalog_device(request()));
+                assert!(!view.enqueue_catalog_device(request()));
+                view.cancel_plugin_effect();
+                assert!(view.tick_waiting_effect());
+                assert!(view.device_panel.pending_plugin_effect.is_none());
+                assert!(view.device_panel.failed_plugin_proposal.is_none());
+
+                assert!(view.enqueue_catalog_device(request()));
+                view.project_generation += 1;
+                assert!(view.tick_waiting_effect());
+                assert!(view.device_panel.pending_plugin_effect.is_none());
+                view.project_generation = generation;
+
+                assert!(view.enqueue_catalog_device(request()));
+                assert!(!view.tick_waiting_effect());
+                assert!(
+                    view.device_panel
+                        .pending_plugin_effect
+                        .as_ref()
+                        .unwrap()
+                        .status
+                        .contains("pause or stop")
+                );
+                assert!(view.audio_status().unwrap().playing.load(Acquire));
+            });
+        }
+
+        // Both explicit transport actions must restore the edited revision
+        // before admitting a device against it.
+        editor.update(cx, |view, _| match case {
+            RecoveryCase::StopWithEq => view.stop(),
+            _ => view.toggle_play(),
+        });
         loop {
             fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
             let republished = editor.update(cx, |view, cx| {
@@ -1024,6 +1088,33 @@ mod tests {
             std::thread::yield_now();
         }
 
+        let expected_revision = if insert_eq {
+            loop {
+                fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+                let loaded = editor.update(cx, |view, cx| {
+                    view.tick(cx);
+                    assert!(view.error.is_none(), "{:?}", view.error);
+                    let state = view.state.as_ref().unwrap();
+                    if view.device_panel.pending_plugin_effect.is_some()
+                        || view.applied_project_revision() != Some(state.revision)
+                    {
+                        return None;
+                    }
+                    let chain = state.project.tracks()[0].devices();
+                    assert_eq!(chain.len(), 1);
+                    assert_eq!(chain[0].state().type_id(), eq);
+                    Some(state.revision)
+                });
+                if let Some(revision) = loaded {
+                    break revision;
+                }
+                assert!(Instant::now() < deadline, "eq did not settle");
+                std::thread::yield_now();
+            }
+        } else {
+            edited_revision
+        };
+
         // Pressing Space (TogglePlay) again must start playback cleanly rather
         // than reporting "playback source is unavailable".
         editor.update(cx, |view, _| view.toggle_play());
@@ -1047,7 +1138,7 @@ mod tests {
         }
         editor.read_with(cx, |view, _| {
             assert!(view.error.is_none(), "unexpected error: {:?}", view.error);
-            assert_eq!(view.applied_project_revision(), Some(edited_revision));
+            assert_eq!(view.applied_project_revision(), Some(expected_revision));
         });
         fixture.finish(cx);
     }

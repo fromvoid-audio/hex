@@ -348,14 +348,43 @@ impl EditorView {
                 || type_id.as_str().unwrap_or("device").to_owned(),
                 |entry| entry.name,
             );
-        if !self.enqueue_device_barrier(request) {
-            return false;
-        }
+        let waiting = if let Request::LoadTrackCatalogDevice {
+            class: hex_engine::NativeDeviceClass::Effect,
+            revision,
+            project_generation,
+            ..
+        } = &request
+            && let Some(crate::editor::audio_admission::PausedRepublish::WaitingForPause {
+                project,
+                output,
+                ..
+            }) = self.audio_pub.paused_republish
+            && self.paused_republish_matches_current(project, output)
+            && project.generation == *project_generation
+            && project.revision == *revision
+        {
+            Some(WaitingEffect {
+                project,
+                output,
+                request: Box::new(request),
+            })
+        } else {
+            if !self.enqueue_device_barrier(request) {
+                return false;
+            }
+            None
+        };
         if let Some(device) = super::super::recent_devices::native_recent_device(type_id) {
             self.track_pending_recent_device(Arc::clone(&control), device);
         }
-        let status = format!("loading device · {name}");
+        let loading = if waiting.is_some() {
+            "pause or stop to load"
+        } else {
+            "loading device"
+        };
+        let status = format!("{loading} · {name}");
         self.device_panel.pending_plugin_effect = Some(PendingPluginEffect {
+            waiting,
             control,
             trace: None,
             status,
@@ -363,12 +392,63 @@ impl EditorView {
                 destination,
                 before,
                 name,
-                loading: "loading device",
+                loading,
                 before_empty: self.pending_edits.next_empty_track_id,
             },
         });
         self.device_panel.failed_plugin_proposal = None;
         self.error = None;
+        true
+    }
+
+    /// Re-enter normal gesture and submission handling only after the sound
+    /// owner has acknowledged this exact project on the original output.
+    pub(in super::super) fn tick_waiting_effect(&mut self) -> bool {
+        let Some(pending) = &self.device_panel.pending_plugin_effect else {
+            return false;
+        };
+        let Some(waiting) = &pending.waiting else {
+            return false;
+        };
+        if pending.control.is_cancelled()
+            || !self.paused_republish_matches_current(waiting.project, waiting.output)
+        {
+            let control = Arc::clone(&pending.control);
+            return self.retire_plugin_effect(
+                &control,
+                false,
+                Some("project or audio output changed · insert the device again"),
+            );
+        }
+        if self.audio_pub.stopped_playback_restore.is_some() {
+            return false;
+        }
+        if self.applied_project_revision() != Some(waiting.project.revision) {
+            if self.audio_pub.paused_republish.is_some()
+                && !self.paused_republish_exhausted_for_current()
+            {
+                return false;
+            }
+            let control = Arc::clone(&pending.control);
+            return self.retire_plugin_effect(
+                &control,
+                false,
+                Some("audio update failed · stop playback and insert the device again"),
+            );
+        }
+        let Some(pending) = self.device_panel.pending_plugin_effect.as_mut() else {
+            return false;
+        };
+        let Some(waiting) = pending.waiting.take() else {
+            return false;
+        };
+        let control = Arc::clone(&pending.control);
+        pending.proposal.loading = "loading device";
+        pending.status = format!("loading device · {}", pending.proposal.name);
+        if !self.enqueue_device_barrier(*waiting.request) {
+            let error = self.error.clone();
+            self.retire_plugin_effect(&control, false, error.as_deref());
+        }
         true
     }
 
@@ -511,6 +591,7 @@ impl EditorView {
             self.status.clone_from(&status);
             self.device_panel.pending_plugin_effect = Some(PendingPluginEffect {
                 control,
+                waiting: None,
                 trace: trace.map(Rc::new),
                 status,
                 proposal: PluginProposal {
