@@ -36,13 +36,13 @@ panel!(overdrive, "overdrive");
 panel!(saturator, "saturator");
 panel!(delay, "delay");
 
-fn exercise(cx: &mut TestAppContext, name: &str) {
-    use hex_lattice_contract::DeviceTypeId;
+use hex_lattice_contract::DeviceTypeId;
+
+fn install(name: &str) -> (DeviceTypeId, u64) {
     use hex_session::package_ingress::{InstallOutcome, PendingDeviceInstall, activate_installed};
     let kit = std::path::PathBuf::from(std::env::var_os("HEX_TEST_EFFECTS").unwrap());
     let root = std::path::PathBuf::from(std::env::var_os("HEX_TEST_LIBRARY").unwrap());
     let root = root.join(name);
-    cx.update(hex_widgets::bind_numeric_control_keys);
 
     let path = kit.join(format!("{name}.hexdevice"));
     let InstallOutcome::Installed(record) = PendingDeviceInstall::inspect(&path)
@@ -53,10 +53,76 @@ fn exercise(cx: &mut TestAppContext, name: &str) {
         panic!("fresh library")
     };
     let package = DeviceTypeId::new(&record.type_id).unwrap();
-    if name == "filter" {
+    if matches!(name, "filter" | "eq8") {
         assert!(!hex_audio::spectrum_target::supports_spectrum(package));
     }
     activate_installed(&root, &record).unwrap();
+    (package, record.manifest.capabilities)
+}
+
+fn signed_eq8() -> (DeviceTypeId, bool) {
+    static EQ8: std::sync::OnceLock<(DeviceTypeId, u64)> = std::sync::OnceLock::new();
+    let (package, caps) = *EQ8.get_or_init(|| install("eq8"));
+    (
+        package,
+        caps & hex_lattice_contract::package_abi::CAP_AUDITION != 0,
+    )
+}
+
+#[gpui::test]
+#[ignore = "requires locally built signed effects"]
+fn eq8_graph(cx: &mut TestAppContext) {
+    cx.update(hex_widgets::bind_numeric_control_keys);
+    let (package, audition) = signed_eq8();
+    eq8_marquee_tests::exercise_graph(cx, package, audition);
+}
+
+#[gpui::test]
+#[ignore = "requires locally built signed effects"]
+fn eq8_owners(cx: &mut TestAppContext) {
+    cx.update(hex_widgets::bind_numeric_control_keys);
+    let (package, _) = signed_eq8();
+    selection_and_reorder_tests::exercise_eq8_owners(cx, package);
+}
+
+#[test]
+#[ignore = "requires locally built signed effects"]
+fn eq8_conditional_gain() {
+    let (package, _) = signed_eq8();
+    let band_kind = hex_devices::eq8::parameter::kind(0, 0);
+    let gain = hex_devices::eq8::parameter::gain(0, 0);
+    for kind in [0, 3] {
+        let edited = |id| {
+            let base = hex_engine::default_native_device_state(id).unwrap();
+            hex_engine::patch_native_device_parameter(
+                &base,
+                band_kind,
+                ParameterValue::Choice(kind),
+            )
+            .unwrap()
+        };
+        let signed = edited(package);
+        let stock = edited(hex_devices::eq8::EQ8_TYPE_ID);
+        assert_eq!(
+            hex_devices::device_previews::effect_preview_state(&signed).unwrap(),
+            stock
+        );
+        let metadata = hex_engine::native_device_view(&signed).unwrap();
+        assert_eq!(
+            metadata
+                .parameters
+                .iter()
+                .find(|p| p.descriptor.id == gain)
+                .unwrap()
+                .enabled,
+            kind == 0
+        );
+    }
+}
+
+fn exercise(cx: &mut TestAppContext, name: &str) {
+    cx.update(hex_widgets::bind_numeric_control_keys);
+    let (package, _) = install(name);
     if name == "filter" {
         filter_ui_tests::exercise_filter(cx, package);
         return;

@@ -578,7 +578,7 @@ pub(in crate::editor) fn clear_removed_processor_audition_target(
                     device.value() == target.identity.device_id
                         && identity.class == NativeDeviceClass::Effect
                         && identity.type_id == target.identity.device_type
-                        && matches!(identity.type_id.as_str(), Ok("hex.eq8" | "hex.eq"))
+                        && eq8_panel::is_eq_panel(identity.type_id)
                 })
         })
     }) == Some(true);

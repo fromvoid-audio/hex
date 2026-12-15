@@ -6,6 +6,7 @@ pub(super) fn graph_entity(
     cx: &mut Context<EditorView>,
     device: DeviceId,
     owner: hex_engine::ProcessorChainOwner,
+    type_id: hex_lattice_contract::DeviceTypeId,
     model: ResponseGraphModel,
 ) -> Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
@@ -50,7 +51,7 @@ pub(super) fn graph_entity(
                 _marquee_subscription: marquee,
                 group_drag: None,
                 owner,
-                type_id: hex_lattice_contract::DeviceTypeId::from_static("hex.eq8"),
+                type_id,
             }
         });
     let Some(graph) = view.device_panel.eq8_graphs.get_mut(&device) else {
@@ -486,8 +487,9 @@ pub(super) fn graph_model(
             return None;
         }
         let frequencies = logarithmic_frequencies(MIN_HZ, upper, RESPONSE_POINTS)?;
+        let preview = hex_devices::device_previews::effect_preview_state(&display_state).ok()?;
         let lanes =
-            hex_engine::native_effect_frequency_response(&display_state, sample_rate, &frequencies)
+            hex_engine::native_effect_frequency_response(&preview, sample_rate, &frequencies)
                 .ok()??;
         view.device_panel.eq8_responses.insert(
             device,

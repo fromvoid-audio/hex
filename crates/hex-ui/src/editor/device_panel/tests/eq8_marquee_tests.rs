@@ -3,6 +3,13 @@ use super::*;
 fn window(
     cx: &mut TestAppContext,
 ) -> (gpui::AnyWindowHandle, Entity<EditorView>, TrackId, DeviceId) {
+    window_for(cx, hex_devices::eq8::EQ8_TYPE_ID)
+}
+
+fn window_for(
+    cx: &mut TestAppContext,
+    type_id: hex_lattice_contract::DeviceTypeId,
+) -> (gpui::AnyWindowHandle, Entity<EditorView>, TrackId, DeviceId) {
     cx.update(hex_widgets::bind_response_graph_keys);
     let service = Service::new(48_000, 16, 8_000_000).unwrap();
     receive_service_event(&service);
@@ -19,7 +26,7 @@ fn window(
         .submit(Request::AddNativeDevice {
             track,
             class: NativeDeviceClass::Effect,
-            type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static("hex.eq8")),
+            type_id: Box::new(type_id),
             before: None,
         })
         .unwrap();
@@ -107,11 +114,29 @@ fn marquee(visual: &mut VisualTestContext, points: [gpui::Point<gpui::Pixels>; 2
 
 #[gpui::test]
 fn eq8_marquee_group_move_and_disable_each_commit_one_undo(cx: &mut TestAppContext) {
-    let (handle, editor, track, device) = window(cx);
+    exercise_graph(cx, hex_devices::eq8::EQ8_TYPE_ID, true);
+}
+
+pub(super) fn exercise_graph(
+    cx: &mut TestAppContext,
+    type_id: hex_lattice_contract::DeviceTypeId,
+    audition: bool,
+) {
+    let (handle, editor, track, device) = window_for(cx, type_id);
+    let mut callback = editor.update(cx, |v, cx| {
+        cx.notify();
+        install_spectrum_test_channel(v)
+    });
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let (plot, points) = geometry(&editor, cx, device);
+    callback.begin_block();
+    assert_eq!(callback.current().unwrap().identity.device_type, type_id);
     let before = editor.read_with(cx, |v, _| {
+        assert_eq!(
+            v.device_panel.eq8_audition_toggles.contains_key(&device),
+            audition
+        );
         v.state
             .as_ref()
             .unwrap()

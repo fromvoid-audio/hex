@@ -262,7 +262,7 @@ pub(in crate::editor) fn render_track(
             .iter()
             .filter_map(|(device, identity)| {
                 (identity.class == NativeDeviceClass::Effect
-                    && matches!(identity.type_id.as_str(), Ok("hex.eq8" | "hex.eq")))
+                    && eq8_panel::is_eq_panel(identity.type_id))
                 .then_some(*device)
             })
             .collect();
