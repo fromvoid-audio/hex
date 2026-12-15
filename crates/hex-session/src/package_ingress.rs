@@ -22,8 +22,8 @@ use hex_lattice_contract::package_abi::{
 };
 use hex_project::{Command, Created, DeviceId, Editor, TrackId};
 use hex_storage::device_packages::{
-    AdmissionPolicy, DevicePackageCatalog, InstalledPackageRecord, PackageInstallError,
-    PackageOrigin,
+    AdmissionPolicy, DEVICE_KIND_EXTERNAL_AUDIO, DEVICE_KIND_EXTERNAL_INSTRUMENT,
+    DevicePackageCatalog, InstalledPackageRecord, PackageInstallError, PackageOrigin,
 };
 pub use hex_storage::device_packages::{
     InstallOutcome, PendingDeviceInstall, parse_package_ui_json,
@@ -147,8 +147,8 @@ impl PackageBrowserEntry {
     pub fn from_record(record: &InstalledPackageRecord) -> Self {
         let category = match record.manifest.device_kind {
             DEVICE_KIND_MIDI_PROCESSOR => PackageCategory::MidiProcessor,
-            DEVICE_KIND_INSTRUMENT => PackageCategory::Instrument,
-            DEVICE_KIND_AUDIO_EFFECT => PackageCategory::Effect,
+            DEVICE_KIND_INSTRUMENT | DEVICE_KIND_EXTERNAL_INSTRUMENT => PackageCategory::Instrument,
+            DEVICE_KIND_AUDIO_EFFECT | DEVICE_KIND_EXTERNAL_AUDIO => PackageCategory::Effect,
             _ => PackageCategory::Effect,
         };
         let availability = if record.quarantined {
@@ -411,7 +411,23 @@ pub fn insert_discovered_package(
             entry.availability.as_lowercase_label()
         ));
     }
-    if default_state.type_id().as_str().ok() != Some(entry.type_id.as_str()) {
+    if let Some(template) = hex_lattice_contract::DeviceTypeId::new(&entry.type_id)
+        .ok()
+        .and_then(hex_devices::installed_template)
+    {
+        let class = match entry.category {
+            PackageCategory::MidiProcessor => hex_engine::NativeDeviceClass::MidiProcessor,
+            PackageCategory::Instrument => hex_engine::NativeDeviceClass::Instrument,
+            PackageCategory::Effect => hex_engine::NativeDeviceClass::Effect,
+        };
+        if template.class != class
+            || template.state != default_state
+            || activation::release_digest(&template.identity).as_deref()
+                != Some(entry.package_sha256.as_str())
+        {
+            return Err("package insert refused · template changed".into());
+        }
+    } else if default_state.type_id().as_str().ok() != Some(entry.type_id.as_str()) {
         return Err("package insert refused · device state type mismatch".to_owned());
     }
     let track = editor.project().track(destination.track).ok_or_else(|| {

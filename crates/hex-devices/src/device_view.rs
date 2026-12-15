@@ -342,7 +342,7 @@ pub fn native_device_catalog() -> Result<Vec<NativeDeviceCatalogEntry>, DeviceVi
 pub fn native_device_catalog_for_class(
     class: NativeDeviceClass,
 ) -> Result<Vec<NativeDeviceCatalogEntry>, DeviceViewError> {
-    match class {
+    let mut entries = match class {
         NativeDeviceClass::MidiProcessor => {
             let registry = crate::native_midi_processor_registry()
                 .map_err(|_| DeviceViewError("invalid built-in native midi processor registry"))?;
@@ -358,7 +358,21 @@ pub fn native_device_catalog_for_class(
                 .map_err(|_| DeviceViewError("invalid built-in native instrument registry"))?;
             catalog_entries(registry.definitions())
         }
+    }?;
+    for template in crate::installed::templates().filter(|t| t.class == class) {
+        let canonical = entries
+            .iter()
+            .find(|entry| entry.type_id == template.state.type_id())
+            .ok_or(DeviceViewError("template device is unavailable"))?;
+        entries.push(NativeDeviceCatalogEntry {
+            type_id: template.id,
+            name: template.name.clone(),
+            parameters: canonical.parameters,
+            ports: canonical.ports,
+            port_capabilities: canonical.port_capabilities,
+        });
     }
+    Ok(entries)
 }
 
 /// Resolve validated static port descriptors for one registered native device type.
@@ -366,6 +380,9 @@ pub fn native_device_ports_for_class(
     class: NativeDeviceClass,
     type_id: DeviceTypeId,
 ) -> Result<&'static [hex_lattice_contract::DevicePortDescriptor], DeviceViewError> {
+    let type_id = crate::installed_template(type_id)
+        .filter(|t| t.class == class)
+        .map_or(type_id, |t| t.state.type_id());
     let ports = match class {
         NativeDeviceClass::MidiProcessor => {
             let registry = crate::native_midi_processor_registry()
