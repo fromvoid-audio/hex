@@ -325,6 +325,8 @@ pub struct NativeDeviceParameterView {
 /// this by canonical state identity instead of resolving the registry per knob.
 #[derive(Clone, Debug)]
 pub struct NativeDeviceView {
+    /// Cached control data for compatible instrument panels, never authored state.
+    pub editor_projection: Option<NativeDeviceState>,
     pub type_id: DeviceTypeId,
     pub name: String,
     pub parameters: Vec<NativeDeviceParameterView>,
@@ -554,6 +556,19 @@ pub fn native_device_view_for_class(
             let migrated = registry
                 .migrate_state(state)
                 .map_err(|_| DeviceViewError("native device state is unsupported or malformed"))?;
+            if definition.editor_type() != state.type_id() {
+                let projected = definition
+                    .editor_state(&migrated)
+                    .map_err(|_| DeviceViewError("instrument control state is invalid"))?;
+                let model = registry
+                    .definition(definition.editor_type())
+                    .ok_or(DeviceViewError("instrument control model is unavailable"))?;
+                let mut view = build_view(&projected, model, &projected)?;
+                view.editor_projection = Some(projected);
+                view.type_id = state.type_id();
+                view.name = display_name(state.type_id(), definition.display_name())?;
+                return Ok(view);
+            }
             build_view(state, definition, &migrated)
         }
     }
@@ -683,6 +698,7 @@ fn build_view<D: NativeDeviceMetadata + ?Sized>(
     let port_capabilities = hex_lattice_contract::DevicePortCapabilities::from_ports(ports)
         .map_err(|_| DeviceViewError("native device port descriptors are invalid"))?;
     Ok(NativeDeviceView {
+        editor_projection: None,
         type_id: state.type_id(),
         name: display_name(state.type_id(), definition.display_name())?,
         parameters,

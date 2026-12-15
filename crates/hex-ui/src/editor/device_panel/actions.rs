@@ -328,7 +328,7 @@ pub(in crate::editor) fn binding_policy(
     presentation: ControlPresentation,
     display: ControlText,
 ) -> bindings::BindingPolicy {
-    let tab_navigation = identity.type_id.as_str() == Ok("hex.instrument.operator");
+    let tab_navigation = hex_devices::device_previews::is_operator(identity.type_id);
     let toggle_appearance = if presentation == ControlPresentation::CompactButton {
         match display.label {
             Some("") => ToggleAppearance::MicroSquare,

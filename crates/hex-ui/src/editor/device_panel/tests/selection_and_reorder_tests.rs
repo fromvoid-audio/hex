@@ -1437,6 +1437,70 @@ pub(super) fn exercise_eq8_owners(
 fn operator_panel_exposes_shared_controls_across_operator_envelope_and_routing_pages(
     cx: &mut TestAppContext,
 ) {
+    exercise_operator_panel(cx, hex_devices::operator_state::OPERATOR_TYPE_ID);
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[gpui::test]
+#[ignore = "requires locally built signed operator"]
+fn signed_operator_panel(cx: &mut TestAppContext) {
+    exercise_operator_panel(cx, signed_operator());
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn signed_operator() -> hex_lattice_contract::DeviceTypeId {
+    static ID: std::sync::OnceLock<hex_lattice_contract::DeviceTypeId> = std::sync::OnceLock::new();
+    *ID.get_or_init(|| {
+        use hex_session::package_ingress::{
+            InstallOutcome, PendingDeviceInstall, activate_installed,
+        };
+        let kit = std::path::PathBuf::from(std::env::var_os("HEX_TEST_INSTRUMENTS").unwrap());
+        let root = std::path::PathBuf::from(std::env::var_os("HEX_TEST_LIBRARY").unwrap());
+        let InstallOutcome::Installed(record) =
+            PendingDeviceInstall::inspect(&kit.join("operator.hexdevice"))
+                .unwrap()
+                .install_approved(&root)
+                .unwrap()
+        else {
+            panic!("fresh library")
+        };
+        activate_installed(&root, &record).unwrap();
+        hex_lattice_contract::DeviceTypeId::new(&record.type_id).unwrap()
+    })
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "requires locally built signed operator"]
+fn signed_operator_routing_round_trips() {
+    use hex_devices::operator_state::{OPERATOR_TYPE_ID, parameter::ALGORITHM};
+    let package = signed_operator();
+    let registry = hex_devices::native_instrument_registry().unwrap();
+    let installed = registry.definition(package).unwrap();
+    let stock = registry.definition(OPERATOR_TYPE_ID).unwrap();
+    let mut signed = installed.default_state().unwrap();
+    let mut native = stock.default_state().unwrap();
+    for choice in 1..=11 {
+        let value = ParameterValue::Choice(choice);
+        signed = installed
+            .patch_parameter(&signed, ALGORITHM, value)
+            .unwrap();
+        native = stock.patch_parameter(&native, ALGORITHM, value).unwrap();
+        assert_eq!(signed.type_id(), package);
+        let projected = installed.editor_state(&signed).unwrap();
+        assert_eq!(
+            hex_devices::device_previews::native_operator_fm_summary(&projected)
+                .unwrap()
+                .matrix,
+            hex_devices::device_previews::native_operator_fm_summary(&native)
+                .unwrap()
+                .matrix
+        );
+        assert_eq!(installed.read_parameter(&signed, ALGORITHM).unwrap(), value);
+    }
+}
+
+fn exercise_operator_panel(cx: &mut TestAppContext, type_id: hex_lattice_contract::DeviceTypeId) {
     cx.update(hex_widgets::bind_numeric_control_keys);
     let (service, _state, track, _, _, _) = actor_utility_fixture();
     service
@@ -1461,9 +1525,7 @@ fn operator_panel_exposes_shared_controls_across_operator_envelope_and_routing_p
         .submit(Request::AddNativeDevice {
             track,
             class: NativeDeviceClass::Instrument,
-            type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static(
-                "hex.instrument.operator",
-            )),
+            type_id: Box::new(type_id),
             before: None,
         })
         .expect("add native Operator");
@@ -1475,10 +1537,7 @@ fn operator_panel_exposes_shared_controls_across_operator_envelope_and_routing_p
         .expect("track")
         .instrument()
         .expect("Operator instrument");
-    assert_eq!(
-        instrument.state().type_id().as_str(),
-        Ok("hex.instrument.operator")
-    );
+    assert_eq!(instrument.state().type_id(), type_id);
     let instrument_id = instrument.id();
     // Custom authored routing retains all new global controls without exposing a matrix.
     service
@@ -1950,6 +2009,20 @@ fn operator_panel_exposes_shared_controls_across_operator_envelope_and_routing_p
 fn operator_envelope_graph_keyboard_edit_is_canonical_undoable_and_persistent(
     cx: &mut TestAppContext,
 ) {
+    exercise_operator_envelope(cx, hex_devices::operator_state::OPERATOR_TYPE_ID);
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[gpui::test]
+#[ignore = "requires locally built signed operator"]
+fn signed_operator_envelope(cx: &mut TestAppContext) {
+    exercise_operator_envelope(cx, signed_operator());
+}
+
+fn exercise_operator_envelope(
+    cx: &mut TestAppContext,
+    type_id: hex_lattice_contract::DeviceTypeId,
+) {
     cx.update(hex_widgets::bind_numeric_control_keys);
     let (service, _state, track, _, _, _) = actor_utility_fixture();
     service
@@ -1962,9 +2035,7 @@ fn operator_envelope_graph_keyboard_edit_is_canonical_undoable_and_persistent(
         .submit(Request::AddNativeDevice {
             track,
             class: NativeDeviceClass::Instrument,
-            type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static(
-                "hex.instrument.operator",
-            )),
+            type_id: Box::new(type_id),
             before: None,
         })
         .expect("add native Operator");

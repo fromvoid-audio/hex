@@ -60,14 +60,17 @@ pub(super) fn operator_row(
     cx: &mut Context<EditorView>,
     device: DeviceId,
     identity: DeviceControlIdentity,
-    parameters: &[NativeDeviceParameterView],
+    metadata: &NativeDeviceView,
     operator: usize,
     armed_fm_source: Option<usize>,
 ) -> Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
     let base = operator as u32 * 3 + 1;
-    let device_state = crate::editor::device_panel::drum_panel::voice::editor_device(view, device)
-        .map(|d| d.state().clone());
+    let parameters = &metadata.parameters;
+    let device_state = metadata.editor_projection.clone().or_else(|| {
+        crate::editor::device_panel::drum_panel::voice::editor_device(view, device)
+            .map(|d| d.state().clone())
+    });
     let fm_summary = device_state
         .as_ref()
         .and_then(|state| hex_devices::device_previews::native_operator_fm_summary(state).ok());
@@ -120,6 +123,13 @@ pub(super) fn operator_row(
                 else {
                     return;
                 };
+                let original = current;
+                let Ok(current) = hex_devices::device_previews::instrument_editor_state(&original)
+                else {
+                    view.error = Some("operator controls are unavailable".into());
+                    cx.notify();
+                    return;
+                };
                 let next = if event.modifiers().shift && mapped {
                     let next_depth = if mod_depth >= 0.99 {
                         hex_devices::device_previews::NATIVE_OPERATOR_DEFAULT_FM_DEPTH_TURNS
@@ -134,6 +144,15 @@ pub(super) fn operator_row(
                         &current, src, operator,
                     )
                 };
+                let next = next.map_err(|error| error.reason()).and_then(|state| {
+                    hex_devices::native_instrument_registry()
+                        .ok()
+                        .and_then(|registry| registry.definition(original.type_id()))
+                        .and_then(|definition| {
+                            definition.apply_editor_state(&original, &state).ok()
+                        })
+                        .ok_or("operator routing edit was refused")
+                });
                 match next {
                     Ok(state)
                         if super::super::drum_panel::voice::address(view, device).is_some() =>
@@ -148,7 +167,7 @@ pub(super) fn operator_row(
                         ));
                     }
                     Err(error) => {
-                        view.error = Some(error.reason().into());
+                        view.error = Some(error.into());
                     }
                 }
                 cx.notify();

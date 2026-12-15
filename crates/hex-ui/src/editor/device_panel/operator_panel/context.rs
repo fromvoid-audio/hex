@@ -35,7 +35,7 @@ impl Owner {
             let definition = state.project.native_source(source)?;
             let instrument = definition.instrument();
             if instrument.id() != device
-                || instrument.state().type_id().as_str() != Ok("hex.instrument.operator")
+                || !hex_devices::device_previews::is_operator(instrument.state().type_id())
                 || state
                     .project
                     .tracks()
@@ -53,7 +53,7 @@ impl Owner {
         let track = state.project.tracks().iter().find(|track| {
             track.instrument().is_some_and(|instrument| {
                 instrument.id() == device
-                    && instrument.state().type_id().as_str() == Ok("hex.instrument.operator")
+                    && hex_devices::device_previews::is_operator(instrument.state().type_id())
             })
         })?;
         Some(Self {
@@ -88,7 +88,7 @@ impl Owner {
                 })
                 .is_some_and(|instrument| {
                     instrument.id() == self.device
-                        && instrument.state().type_id().as_str() == Ok("hex.instrument.operator")
+                        && hex_devices::device_previews::is_operator(instrument.state().type_id())
                 })
     }
 

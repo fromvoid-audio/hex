@@ -315,7 +315,7 @@ pub(super) fn body(
             (class, model.state().clone(), Ok(metadata.clone())),
         );
     }
-    let operator = metadata.type_id.as_str() == Ok("hex.instrument.operator");
+    let operator = hex_devices::device_previews::is_operator(metadata.type_id);
     let panel = if slot != 0 {
         let owner = match view.device_panel.owner {
             Some(DevicePanelOwner::Track(id)) => hex_engine::ProcessorChainOwner::Track(id.value()),
@@ -395,7 +395,7 @@ impl CachedVoice {
         self.devices
             .first()
             .filter(|(_, device)| {
-                device.state().type_id().as_str() == Ok("hex.instrument.operator")
+                hex_devices::device_previews::is_operator(device.state().type_id())
             })
             .map(|(_, device)| device.id())
     }

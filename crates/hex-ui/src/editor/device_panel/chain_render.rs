@@ -58,7 +58,10 @@ fn reconcile_owner_inner(
                 .native_source(source)
                 .is_some_and(|definition| {
                     matches!(
-                        definition.instrument().state().type_id().as_str(),
+                        hex_devices::device_previews::instrument_panel_type(
+                            definition.instrument().state().type_id()
+                        )
+                        .as_str(),
                         Ok("hex.instrument.fm4"
                             | "hex.instrument.operator"
                             | "hex.instrument.sampler"
@@ -154,7 +157,7 @@ pub(in crate::editor) fn view(
             .iter()
             .filter_map(|source| {
                 let device = source.instrument();
-                (device.state().type_id().as_str().ok() == Some("hex.instrument.operator"))
+                (hex_devices::device_previews::is_operator(device.state().type_id()))
                     .then_some(device.id())
             })
             .collect();

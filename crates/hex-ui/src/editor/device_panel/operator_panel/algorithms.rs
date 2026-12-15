@@ -36,7 +36,11 @@ pub(super) fn selector(
         let custom_summary = crate::editor::device_panel::drum_panel::voice::editor_device(
             view, device,
         )
-        .and_then(|d| hex_devices::device_previews::native_operator_fm_summary(d.state()).ok());
+        .and_then(|d| {
+            hex_devices::device_previews::instrument_editor_state(d.state())
+                .and_then(|state| hex_devices::device_previews::native_operator_fm_summary(&state))
+                .ok()
+        });
         let mut custom_tile = div()
             .debug_selector(|| "operator-routing-custom".into())
             .w(px(38.0))

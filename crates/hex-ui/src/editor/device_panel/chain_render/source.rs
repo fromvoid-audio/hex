@@ -36,7 +36,8 @@ pub(in crate::editor) fn render_source(
         device.id(),
         (identity.class, device.state().clone(), Ok(metadata.clone())),
     );
-    let type_name = metadata.type_id.as_str();
+    let panel_type = hex_devices::device_previews::instrument_panel_type(metadata.type_id);
+    let type_name = panel_type.as_str();
     let sampler_source = type_name == Ok("hex.instrument.sampler");
     let body = if sampler_source {
         let owner = hex_session::service::SamplerParameterOwner::Source(source);

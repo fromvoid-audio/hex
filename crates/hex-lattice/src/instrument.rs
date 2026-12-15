@@ -314,10 +314,42 @@ pub trait PreparedNativeInstrument: Send + Sync {
     }
 }
 
+/// A fixed bank shared with a portable instrument. Decode once per edit,
+/// returning validated values in descriptor order. This is control-only.
+pub trait InstrumentControlModel: NativeDeviceMetadata {
+    fn control_values(
+        &self,
+        state: &NativeDeviceState,
+    ) -> Result<Vec<hex_lattice_contract::ParameterValue>, DeviceContractError>;
+}
+
 /// Registered analytic instrument definition. Instruments use a separate
 /// registry from effects because they prepare authored notes rather than a
 /// stereo effect matrix.
 pub trait NativeInstrumentDefinition: NativeDeviceMetadata {
+    /// Control-side editor projection. A compatible package can share a native
+    /// control model without changing its project identity or DSP provider.
+    fn editor_type(&self) -> DeviceTypeId {
+        self.type_id()
+    }
+
+    fn editor_state(
+        &self,
+        state: &NativeDeviceState,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        self.migrate_state(state)
+    }
+
+    /// Translate a whole editor edit back to this exact installed generation.
+    fn apply_editor_state(
+        &self,
+        original: &NativeDeviceState,
+        edited: &NativeDeviceState,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        self.migrate_state(edited)?
+            .with_host_metadata_from(original)
+    }
+
     /// Pre-allocation bound for one inline-only resource factory/prepared module payload.
     /// Default unknown; resource-aware hosts cross-check the actual factory's declaration after
     /// compilation. This quote grants neither source custody nor heap/graph provenance.

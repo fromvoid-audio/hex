@@ -9,7 +9,7 @@ pub(in crate::editor::device_panel) fn choice_order(
     parameter: ParameterId,
     count: usize,
 ) -> Vec<u32> {
-    if identity.type_id.as_str() == Ok("hex.instrument.operator")
+    if hex_devices::device_previews::is_operator(identity.type_id)
         && (57..=60).contains(&parameter.value())
         && count == 23
     {

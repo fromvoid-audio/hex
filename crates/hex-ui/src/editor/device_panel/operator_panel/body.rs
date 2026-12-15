@@ -38,7 +38,7 @@ pub(in crate::editor::device_panel) fn render_body(
             cx,
             device,
             identity,
-            parameters,
+            device_view,
             operator,
             state.armed_fm_source,
         ));
