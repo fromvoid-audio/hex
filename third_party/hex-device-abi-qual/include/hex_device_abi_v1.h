@@ -102,6 +102,15 @@ extern "C" {
    int32_t hex_device_abi_v1_check_clock(const void *, const HexAbiInstrumentClock *);
    void hex_device_abi_v1_instrument_clock(void *, const HexAbiInstrumentClock *); */
 #define HEX_CAP_INSTRUMENT_CLOCK (1ull << 27)
+/* Optional note instrument twin exports. For matching module, sample rate
+ * and resource identities, can_copy returns 1 for compatible immutable
+ * configurations, 0 otherwise. Its answer must survive render and reset.
+ * After success copy all future-sample history, including held and released
+ * voices and live targets. Do not retain source pointers or modify the source.
+ * Both calls run synchronously on audio, bounded, allocation-free and infallible.
+ * uint32_t hex_device_abi_v1_can_copy_history(const void *dst, const void *src);
+ * void hex_device_abi_v1_copy_history(void *dst, const void *src); */
+#define HEX_CAP_INSTRUMENT_HISTORY (1ull << 28)
 typedef struct HexAbiInstrumentClock {
     uint32_t frames;
     uint32_t transport; /* 0 unknown, 1 stopped, 2 running */

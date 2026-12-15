@@ -234,6 +234,7 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
             (&[][..], 127, true, false),
             (&on[..], 1031, false, true),
         ] {
+            handoff(&mut rt, prepare(&package));
             let expected = compare_block(
                 name,
                 (&mut *reference, &mut *rt),
@@ -450,13 +451,13 @@ fn compare_analytic_sine(
         let a = native.prepare_note(57, 127).unwrap();
         let b = native.prepare_note(72, 59).unwrap();
         let overlap = native.prepare_note(57, 48).unwrap();
-        let mut rt = package
+        let factory = package
             .prepare_instrument(&package.default_state().unwrap(), &ctx)
             .unwrap()
             .prepare_mutable_runtime()
             .unwrap()
-            .unwrap()
-            .create_runtime();
+            .unwrap();
+        let mut rt = factory.create_runtime();
         let notes = [
             Event::NoteOn {
                 frame_offset: 0,
@@ -491,6 +492,7 @@ fn compare_analytic_sine(
         ];
         let mut offset = 0;
         for len in [701, 257, 513, 4093] {
+            handoff(&mut rt, factory.create_runtime());
             let events = if offset == 0 { &notes[..] } else { &[] };
             let mut out = vec![[0.; 2]; len];
             rt.preflight_events(events, len, ctx.resources).unwrap();
@@ -686,6 +688,16 @@ fn compare_operator(
         assert_eq!(installed.parameter_automation_descriptors(), live);
         let mut reference = native.create_runtime();
         let mut rt = installed.create_runtime();
+        if edit {
+            let default = package
+                .prepare_instrument(&package.default_state().unwrap(), &ctx)
+                .unwrap()
+                .prepare_mutable_runtime()
+                .unwrap()
+                .unwrap()
+                .create_runtime();
+            assert!(!rt.can_copy_history_from(default.as_ref()));
+        }
         let on = [Event::NoteOn {
             frame_offset: 13,
             occurrence_id: 1,
@@ -703,6 +715,7 @@ fn compare_operator(
             (&[][..], 129, true),
             (&on[..], 809, false),
         ] {
+            handoff(&mut rt, installed.create_runtime());
             let step = Step(ParameterId::new(2).unwrap());
             let expected = compare_block(
                 "operator",
@@ -1021,6 +1034,10 @@ fn compare_sampled(
                 (&[][..], 129, false),
                 (&on[..], 1031, true),
             ] {
+                handoff(
+                    &mut rt,
+                    b.create_runtime_with_resources(&resources).unwrap(),
+                );
                 let output = compare_block(
                     name,
                     (&mut *reference, &mut *rt),
@@ -1255,6 +1272,10 @@ fn compare_multisample(
                     frame_offset: 5,
                     occurrence_id: 1,
                 }];
+                handoff(
+                    &mut rt,
+                    b.create_runtime_with_resources(&resources).unwrap(),
+                );
                 let out = compare_block(
                     "multisample",
                     (&mut *reference, &mut *rt),
@@ -1268,6 +1289,27 @@ fn compare_multisample(
             }
         }
     }
+}
+
+fn handoff(
+    source: &mut Box<dyn hex_lattice::MutableInstrumentRuntime>,
+    mut candidate: Box<dyn hex_lattice::MutableInstrumentRuntime>,
+) {
+    assert!(candidate.supports_speculative_clone());
+    let stats = allocation_counter::measure(|| {
+        assert!(candidate.can_copy_history_from(source.as_ref()));
+        candidate.copy_history_from(source.as_ref());
+    });
+    assert_eq!(
+        (
+            stats.count_total,
+            stats.bytes_total,
+            stats.count_current,
+            stats.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+    *source = candidate;
 }
 
 fn compare_block(

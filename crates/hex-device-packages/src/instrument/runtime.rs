@@ -667,18 +667,44 @@ impl<const N: usize, const R: usize> MutableInstrumentRuntime for InstalledInstr
                 && self.tail_frames_remaining == 0)
     }
 
-    fn can_copy_history_from(&self, _previous: &dyn MutableInstrumentRuntime) -> bool {
-        // Opaque C ABI DSP voices cannot be serialized or cloned on the audio thread.
-        false
+    fn can_copy_history_from(&self, previous: &dyn MutableInstrumentRuntime) -> bool {
+        let Some(old) = previous.as_any().downcast_ref::<Self>() else {
+            return false;
+        };
+        self.supports_speculative_clone()
+            && self.bindings.len == old.bindings.len
+            && self.bindings.entries[..self.bindings.len]
+                == old.bindings.entries[..old.bindings.len]
+            && self
+                .instance
+                .as_ref()
+                .zip(old.instance.as_ref())
+                .is_some_and(|(next, prior)| next.can_copy_history(prior))
     }
 
     fn supports_speculative_clone(&self) -> bool {
-        // Drive `primary` in place after preflight so consecutive audio blocks
-        // never swap to an unseeded silent C instance on `commit_block`.
-        false
+        self.capabilities & hex_lattice_contract::package_abi::CAP_INSTRUMENT_HISTORY != 0
     }
 
-    fn copy_history_from(&mut self, _previous: &dyn MutableInstrumentRuntime) {}
+    fn copy_history_from(&mut self, previous: &dyn MutableInstrumentRuntime) {
+        let Some(old) = previous
+            .as_any()
+            .downcast_ref::<Self>()
+            .filter(|old| self.can_copy_history_from(*old))
+        else {
+            return;
+        };
+        if let Some((next, prior)) = self.instance.as_mut().zip(old.instance.as_ref()) {
+            next.copy_history(prior);
+            self.current_values = old.current_values;
+            self.applied_values = old.applied_values;
+            self.active_occurrences = old.active_occurrences;
+            self.pending_reset_notes = old.pending_reset_notes;
+            self.pending_reset_all_notes_off = old.pending_reset_all_notes_off;
+            self.tail_frames_remaining = old.tail_frames_remaining;
+            self.faulted = old.faulted;
+        }
+    }
 
     fn fixed_storage_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
