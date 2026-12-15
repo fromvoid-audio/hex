@@ -395,7 +395,7 @@ pub(super) fn render_body(
             let border = active.color(if mask & (1u128 << pitch) != 0 || velocity != 0 {
                 Role::Primary
             } else if occupied {
-                Role::SecondaryText
+                Role::Muted
             } else {
                 Role::Border
             });
@@ -422,11 +422,7 @@ pub(super) fn render_body(
                         .flex()
                         .w_full()
                         .justify_between()
-                        .text_color(color(if audible {
-                            Role::Primary
-                        } else {
-                            Role::SecondaryText
-                        }))
+                        .text_color(color(if audible { Role::Primary } else { Role::Muted }))
                         .when_some(
                             pad.color.checked_sub(1).and_then(|i| {
                                 hex_project::ElementColor::TRACK_CHOICES.get(usize::from(i))

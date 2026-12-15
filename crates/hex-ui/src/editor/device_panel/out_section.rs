@@ -416,7 +416,7 @@ pub(super) fn status_bar_toggle(
             if open {
                 theme::PaletteRole::Secondary
             } else if out_count > 0 {
-                theme::PaletteRole::SecondaryText
+                theme::PaletteRole::Text
             } else {
                 theme::PaletteRole::Muted
             },

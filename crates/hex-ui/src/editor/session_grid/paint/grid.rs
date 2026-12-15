@@ -383,7 +383,6 @@ impl EditorView {
                                     .children(self.track_tags_header(track, cx)),
                             )
                             .children(self.route_marker_for_track(
-                                active_theme,
                                 track.id().value(),
                                 route_snapshot,
                                 routes_ready,

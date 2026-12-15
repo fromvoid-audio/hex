@@ -160,7 +160,7 @@ pub(super) fn navigator(
                 } else if pad.occupied_type.is_some() {
                     Role::Text
                 } else {
-                    Role::SecondaryText
+                    Role::Muted
                 };
                 strip = strip.child(
                     hex_widgets::device_identity_marker(active.color(role))

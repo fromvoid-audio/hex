@@ -15,7 +15,9 @@ pub enum PaletteRole {
     Clip,
     ClipFill,
     ClipText,
-    SecondaryText,
+    /// High-contrast foreground ink for text/icons placed directly on a [`Self::Secondary`] fill.
+    /// Do not use on dark `Background`/`Surface`/`Raised` chrome; use [`Self::Muted`] or [`Self::Text`].
+    OnSecondary,
     Hover,
     Border,
     /// Unselected clip boundary/outline stroke.
@@ -51,7 +53,7 @@ pub(super) struct ThemeTokens {
     pub(super) clip: u32,
     pub(super) clip_fill: u32,
     pub(super) clip_text: u32,
-    pub(super) secondary_text: u32,
+    pub(super) on_secondary: u32,
     pub(super) surface: u32,
     pub(super) raised: u32,
     pub(super) hover: u32,
@@ -110,7 +112,7 @@ impl ThemeTokens {
             clip: mix(background, text, 0.15),
             clip_fill: mix(primary, text, 0.15),
             clip_text: contrast_text(mix(primary, text, 0.15), text),
-            secondary_text: contrast_text(colors.secondary.packed(), text),
+            on_secondary: contrast_text(colors.secondary.packed(), text),
             surface: lighten(background, 5),
             raised: darken(background, 6),
             hover: lighten(background, 12),
@@ -135,7 +137,7 @@ impl ThemeTokens {
             PaletteRole::Clip => self.clip,
             PaletteRole::ClipFill => self.clip_fill,
             PaletteRole::ClipText => self.clip_text,
-            PaletteRole::SecondaryText => self.secondary_text,
+            PaletteRole::OnSecondary => self.on_secondary,
             PaletteRole::Hover | PaletteRole::Grid => self.hover,
             PaletteRole::Border => self.border,
             PaletteRole::ClipOutline => self.clip_outline,

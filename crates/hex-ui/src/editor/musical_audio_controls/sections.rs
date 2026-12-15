@@ -177,7 +177,7 @@ pub(super) fn beats_controls(
                 .text_color(rgb(active_theme.color(if active {
                     theme::PaletteRole::Text
                 } else {
-                    theme::PaletteRole::SecondaryText
+                    theme::PaletteRole::Muted
                 })))
                 .debug_selector(move || selector.into()),
         );

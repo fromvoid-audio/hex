@@ -119,7 +119,7 @@ pub(super) fn warp_header(
                 .text_color(rgb(active_theme.color(if selected {
                     theme::PaletteRole::Text
                 } else {
-                    theme::PaletteRole::SecondaryText
+                    theme::PaletteRole::Muted
                 })))
                 .debug_selector(move || format!("audio-clip-warp-mode-{index}")),
             );
@@ -258,7 +258,7 @@ pub(super) fn view(
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(active_theme.color(theme::PaletteRole::SecondaryText)))
+                            .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                             .child(theme::text(if interior {
                                 format!("#{index}")
                             } else if index == 0 {
@@ -370,9 +370,7 @@ pub(super) fn view(
                         .child(
                             div()
                                 .text_xs()
-                                .text_color(rgb(
-                                    active_theme.color(theme::PaletteRole::SecondaryText)
-                                ))
+                                .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                                 .child(theme::text(format!("point {index}"))),
                         )
                         .child(

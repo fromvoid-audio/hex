@@ -232,7 +232,6 @@ impl EditorView {
                         .child(self.clip_name_label(clip_id, &title))
                         .children(route_markers.into_iter().flatten().map(|marker| {
                             self.route_marker(
-                                active_theme,
                                 marker.glyph,
                                 marker.label,
                                 track_id.value(),
@@ -382,7 +381,6 @@ impl EditorView {
                         .child(self.clip_name_label(clip_id, clip.name()))
                         .children(route_markers.into_iter().flatten().map(|marker| {
                             self.route_marker(
-                                active_theme,
                                 marker.glyph,
                                 marker.label,
                                 track_id.value(),

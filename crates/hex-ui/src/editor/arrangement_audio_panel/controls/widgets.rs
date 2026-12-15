@@ -220,7 +220,7 @@ pub(in crate::editor::arrangement_audio_panel) fn number(
         .flex_shrink_0()
         .truncate()
         .text_xs()
-        .text_color(rgb(active_theme.color(theme::PaletteRole::SecondaryText)))
+        .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
         .child(theme::text(label));
     let row = div()
         .h(px(20.))

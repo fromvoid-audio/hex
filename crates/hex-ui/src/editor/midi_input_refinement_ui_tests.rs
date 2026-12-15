@@ -457,7 +457,7 @@ fn idle_hover_selected_note_paint_are_distinct_on_completed_frames(cx: &mut Test
     visual.simulate_mouse_move(at, None, Modifiers::default());
     visual.run_until_parked();
     assert_eq!(
-        count(&mut visual, crate::theme::PaletteRole::SecondaryText, 1.0),
+        count(&mut visual, crate::theme::PaletteRole::Muted, 1.0),
         1,
         "hover has a subtle outline"
     );
@@ -469,10 +469,7 @@ fn idle_hover_selected_note_paint_are_distinct_on_completed_frames(cx: &mut Test
         1,
         "primary selection keeps its strong accent under hover"
     );
-    assert_eq!(
-        count(&mut visual, crate::theme::PaletteRole::SecondaryText, 1.0),
-        0
-    );
+    assert_eq!(count(&mut visual, crate::theme::PaletteRole::Muted, 1.0), 0);
 }
 
 #[gpui::test]

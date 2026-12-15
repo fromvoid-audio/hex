@@ -651,7 +651,7 @@ pub(super) fn button(
         })
         .text_color(rgb(theme::color_in(
             active_theme,
-            theme::PaletteRole::SecondaryText,
+            theme::PaletteRole::Muted,
         )))
         .when(available, |style| {
             style.hover(move |style| {

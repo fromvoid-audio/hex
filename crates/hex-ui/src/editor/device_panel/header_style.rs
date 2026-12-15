@@ -22,7 +22,7 @@ pub(super) fn retained_source_path_badge(
         .truncate()
         .text_color(rgb(theme::readable_text(
             background,
-            theme::color_in(active_theme, theme::PaletteRole::SecondaryText),
+            theme::color_in(active_theme, theme::PaletteRole::Muted),
         )))
         .child(theme::text(label))
 }
