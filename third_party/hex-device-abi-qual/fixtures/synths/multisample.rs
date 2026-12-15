@@ -138,7 +138,11 @@ pub(super) fn prepare(
 }
 
 impl Settings {
-    pub(super) fn bind(&self, resources: &dyn DeviceResources) -> Option<Synth> {
+    pub(super) fn bind(
+        &self,
+        resources: &dyn DeviceResources,
+        tuning: &TuningTable,
+    ) -> Option<Synth> {
         let references = (0..resources.len())
             .map(|i| {
                 let view = resources.get(i)?;
@@ -157,6 +161,7 @@ impl Settings {
             resources,
             &[GAIN],
             &mut tail,
+            tuning,
         )?;
         (tail == self.tail).then_some(next)
     }

@@ -551,7 +551,8 @@ impl SineTable {
         let frequency = 440.0_f64 * 2.0_f64.powf((f64::from(pitch) - 69.0) / 12.0);
         self.prepare_voice_frequency(sample_rate, frequency, velocity)
     }
-    fn prepare_voice_frequency(
+    /// Prepare a sine voice from the exact project frequency on control.
+    pub fn prepare_voice_frequency(
         &self,
         sample_rate: u32,
         frequency: f64,

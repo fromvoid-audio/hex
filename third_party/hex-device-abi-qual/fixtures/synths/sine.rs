@@ -17,12 +17,16 @@ pub struct Bank {
 }
 
 impl Bank {
-    pub fn new(rate: u32) -> Option<Self> {
+    pub fn new(rate: u32, hz: &[f64; 128]) -> Option<Self> {
         let table = SineTable::new();
         table.prepare_voice(rate, 0, 1).ok()?;
         let prepared = (0..128u8)
             .flat_map(|pitch| (1..=127u8).map(move |velocity| (pitch, velocity)))
-            .map(|(pitch, velocity)| table.prepare_voice(rate, pitch, velocity).ok())
+            .map(|(pitch, velocity)| {
+                table
+                    .prepare_voice_frequency(rate, hz[usize::from(pitch)], velocity)
+                    .ok()
+            })
             .collect();
         Some(Self {
             table,

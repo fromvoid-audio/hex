@@ -34,7 +34,7 @@ def main():
             prepare = not analytic
             wide = name in ("operator", "multisample")
             expressive = name not in ("sine", "operator", "fm4")
-            capabilities = 2 | 8 | 16 | (1 << 24) | ((1 << 16) if analytic else 4 | 128 | 1024)
+            capabilities = 2 | 8 | 16 | (1 << 24) | (1 << 26) | ((1 << 16) if analytic else 4 | 128 | 1024)
             if name == "fm4":
                 capabilities |= 1 << 25
             elif expressive:
@@ -67,7 +67,7 @@ def main():
                 c_source=source, static_library=library, type_id=package,
                 display_name=name + (" modes candidate" if resource_tail else " candidate"), publisher_id="hex.factory",
                 device_kind=2, capabilities=capabilities,
-                version=(1, 0, 1 + int(prepare) + 2 * int(resource_tail)), state_version=1, ui_version=1, ui_schema=None,
+                version=(1, 0, 2 + int(prepare) + 2 * int(resource_tail)), state_version=1, ui_version=1, ui_schema=None,
                 notice_text="hex synth comparison build", auth_token="", reviewer_note="",
                 out_archive=archive, out_receipt=args.out / f"{name}.json",
                 signing_key=args.key, openssl=args.openssl,

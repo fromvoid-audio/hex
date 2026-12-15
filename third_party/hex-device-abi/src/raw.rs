@@ -164,6 +164,7 @@ struct AbiVtableV1 {
 }
 
 type PrepareFn = unsafe extern "C" fn(*mut c_void, *const f32, u32, *mut u32) -> i32;
+type TuningFn = unsafe extern "C" fn(*mut c_void, *const f64) -> i32;
 type AuditionFn = unsafe extern "C" fn(*mut c_void, u32, u32, u8) -> u64;
 type MeterFn = unsafe extern "C" fn(
     *mut c_void,
@@ -179,6 +180,7 @@ struct LibraryLease {
     history: Option<(CopyHistoryFn, QuietFn)>,
     prepare: Option<PrepareFn>,
     clock: Option<ClockFn>,
+    tuning: Option<TuningFn>,
     audition: Option<AuditionFn>,
     meter: Option<MeterFn>,
     finish: Option<FinishFn>,
@@ -443,6 +445,19 @@ impl RawPackageModule {
             } else {
                 None
             };
+        let tuning = if descriptor.capabilities
+            & hex_lattice_contract::package_abi::CAP_INSTRUMENT_TUNING
+            != 0
+        {
+            // SAFETY: v1 tuning requires this signature. The lease retains the library.
+            Some(unsafe {
+                *handle
+                    .get::<TuningFn>(b"hex_device_abi_v1_tuning\0")
+                    .map_err(|_| AbiStatus::UnsupportedAbi)?
+            })
+        } else {
+            None
+        };
         let audition =
             if descriptor.capabilities & hex_lattice_contract::package_abi::CAP_AUDITION != 0 {
                 // SAFETY: v1 audition requires this exact symbol and C signature.
@@ -525,6 +540,7 @@ impl RawPackageModule {
                 history,
                 finish,
                 clock,
+                tuning,
                 audition,
                 meter,
                 prepare,
@@ -618,6 +634,22 @@ impl RawPackageModule {
 }
 
 impl RawPackageInstance {
+    pub(crate) fn prepare_tuning(&mut self, hz: &[f64; 128]) -> Result<(), AbiStatus> {
+        if crate::is_in_realtime_callback() {
+            return Err(AbiStatus::InvalidState);
+        }
+        let call = self.lease.tuning.ok_or(AbiStatus::UnsupportedAbi)?;
+        if hz.iter().any(|f| !f.is_finite() || *f <= 0.) {
+            return Err(AbiStatus::InvalidArg);
+        }
+        // SAFETY: Control owns the live instance and lends exactly 128
+        // initialized doubles for this synchronous call.
+        match AbiStatus::from_i32(unsafe { call(self.ptr, hz.as_ptr()) }) {
+            AbiStatus::Ok => Ok(()),
+            error => Err(error),
+        }
+    }
+
     pub(crate) fn prepare_parameters(&mut self, values: &[f32]) -> Result<[u32; 2], AbiStatus> {
         if crate::is_in_realtime_callback() {
             return Err(AbiStatus::InvalidState);
@@ -1206,6 +1238,7 @@ mod tests {
             history: None,
             finish: None,
             clock: None,
+            tuning: None,
             audition: None,
             meter: None,
             prepare: None,
@@ -1299,6 +1332,7 @@ mod tests {
                 history: None,
                 finish: None,
                 clock: None,
+                tuning: None,
                 audition: None,
                 meter: None,
                 prepare: None,
@@ -1382,6 +1416,9 @@ mod tests {
         }
         unsafe extern "C" fn test_destroy(_inst: *mut c_void) {}
 
+        extern "C" fn test_tuning(_instance: *mut c_void, _hz: *const f64) -> i32 {
+            AbiStatus::Ok as i32
+        }
         let lease = Arc::new(LibraryLease {
             library: None,
             vtable: AbiVtableV1 {
@@ -1400,6 +1437,7 @@ mod tests {
             history: None,
             finish: None,
             clock: None,
+            tuning: Some(test_tuning),
             audition: None,
             meter: None,
             prepare: None,
@@ -1447,12 +1485,22 @@ mod tests {
                 instance.prepare_resources(&[]),
                 Err(AbiStatus::InvalidState)
             );
+            assert_eq!(
+                instance.prepare_tuning(&[440.; 128]),
+                Err(AbiStatus::InvalidState)
+            );
             assert_eq!(instance.set_state(&[]).err(), Some(AbiStatus::InvalidState));
             assert_eq!(
                 instance.get_state(&mut []).err(),
                 Some(AbiStatus::InvalidState)
             );
         }
+        for invalid in [0., -1., f64::NAN, f64::INFINITY] {
+            let mut hz = [440.; 128];
+            hz[127] = invalid;
+            assert_eq!(instance.prepare_tuning(&hz), Err(AbiStatus::InvalidArg));
+        }
+        assert_eq!(instance.prepare_tuning(&[440.; 128]), Ok(()));
         assert_eq!(PARAM_DESC_CALLS.load(Ordering::SeqCst), before_desc);
         assert_eq!(SET_STATE_CALLS.load(Ordering::SeqCst), before_set);
         assert_eq!(GET_STATE_CALLS.load(Ordering::SeqCst), before_get);

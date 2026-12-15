@@ -6,7 +6,7 @@ mod runtime;
 use super::shared::*;
 use super::*;
 use hex_lattice_contract::package_abi::{
-    CAP_INSTRUMENT_PREPARE, CAP_RESOURCE_PREPARE, CAP_RESOURCE_TAIL,
+    CAP_INSTRUMENT_PREPARE, CAP_INSTRUMENT_TUNING, CAP_RESOURCE_PREPARE, CAP_RESOURCE_TAIL,
 };
 use runtime::InstalledInstrumentRuntime;
 
@@ -257,7 +257,11 @@ impl InitialState {
         &self,
         instance: &mut PackageInstance,
         descriptor: &AbiDescriptor,
+        tuning: &hex_lattice::TuningTable,
     ) -> Result<u32, AbiStatus> {
+        if descriptor.capabilities & CAP_INSTRUMENT_TUNING != 0 {
+            instance.prepare_tuning(tuning.frequencies())?;
+        }
         let (setup, bank) = self.bytes.split_at(usize::from(self.raw_len));
         if !setup.is_empty() {
             instance.set_state(setup)?;
@@ -437,7 +441,9 @@ impl InstalledPackageInstrument {
             entries: [AbiResourceDescriptor::empty(); R],
             len: state.asset_references().len(),
         };
-        if descriptor.capabilities & (CAP_INSTRUMENT_PREPARE | CAP_RESOURCE_PREPARE) != 0
+        if descriptor.capabilities
+            & (CAP_INSTRUMENT_PREPARE | CAP_RESOURCE_PREPARE | CAP_INSTRUMENT_TUNING)
+            != 0
             || !raw_state.is_empty()
         {
             let mut probe = self
@@ -446,7 +452,7 @@ impl InstalledPackageInstrument {
                 .create_instance(context.sample_rate)
                 .map_err(|_| DeviceContractError::RuntimeAllocation)?;
             descriptor.tail_frames = initial
-                .apply(&mut probe, &descriptor)
+                .apply(&mut probe, &descriptor, context.tuning)
                 .map_err(|_| DeviceContractError::MalformedState)?;
             if R != 0 {
                 with_resource_views(context.resources, |views| {
@@ -476,20 +482,6 @@ impl InstalledPackageInstrument {
             .collect();
         live.sort_unstable_by_key(|(desc, _)| desc.id);
         let mut base_values = [0.; N];
-        // Precompute exact per-MIDI-note detune cents from the host TuningTable on control
-        // so the audio callback performs zero transcendental tuning math.
-        let mut note_detune_cents = [0.0f32; 128];
-        let freqs = context.tuning.frequencies();
-        for (pitch, slot) in note_detune_cents.iter_mut().enumerate() {
-            let standard_hz = 440.0 * 2.0_f64.powf((pitch as f64 - 69.0) / 12.0);
-            let tuned_hz = freqs[pitch];
-            let cents = if tuned_hz.is_finite() && tuned_hz > 0.0 {
-                (1200.0 * (tuned_hz / standard_hz).log2()) as f32
-            } else {
-                0.0
-            };
-            *slot = if cents.abs() < 1e-4 { 0.0 } else { cents };
-        }
         let mut param_descriptors = [ParameterDescriptor {
             id: ParameterId::from_static(1),
             label: ParameterLabel::from_static("param"),
@@ -514,7 +506,7 @@ impl InstalledPackageInstrument {
             parameters: param_descriptors,
             param_count,
             base_values,
-            note_detune_cents,
+            tuning: *context.tuning,
             bindings,
         }))
     }
@@ -528,7 +520,7 @@ struct PreparedInstalledInstrument<const N: usize, const R: usize> {
     parameters: [ParameterDescriptor; N],
     param_count: usize,
     base_values: [f32; N],
-    note_detune_cents: [f32; 128],
+    tuning: hex_lattice::TuningTable,
     bindings: Bindings<R>,
 }
 
@@ -558,7 +550,7 @@ impl<const N: usize, const R: usize> PreparedNativeInstrument
             parameters: self.parameters,
             param_count: self.param_count,
             base_values: self.base_values,
-            note_detune_cents: self.note_detune_cents,
+            tuning: self.tuning,
             bindings: self.bindings,
         })))
     }
@@ -575,7 +567,7 @@ struct PreparedInstalledInstrumentFactory<const N: usize, const R: usize> {
     parameters: [ParameterDescriptor; N],
     param_count: usize,
     base_values: [f32; N],
-    note_detune_cents: [f32; 128],
+    tuning: hex_lattice::TuningTable,
     bindings: Bindings<R>,
 }
 
@@ -656,7 +648,7 @@ impl<const N: usize, const R: usize> PreparedInstalledInstrumentFactory<N, R> {
             .map_err(|_| NativeInstrumentRuntimeError::RuntimeBudgetExceeded)?;
         let mut tail = self
             .initial
-            .apply(&mut instance, &self.descriptor)
+            .apply(&mut instance, &self.descriptor, &self.tuning)
             .map_err(|_| NativeInstrumentRuntimeError::InvalidEventBatch)?;
         if R != 0 {
             with_resource_views(resources, |views| instance.prepare_resources(views))
@@ -673,6 +665,19 @@ impl<const N: usize, const R: usize> PreparedInstalledInstrumentFactory<N, R> {
         Ok(instance)
     }
 
+    // Runtime construction is on control. Older modules expect note-on
+    // offsets relative to equal temperament, with no callback logarithms.
+    fn note_detune_cents(&self) -> [f32; 128] {
+        if self.descriptor.capabilities & CAP_INSTRUMENT_TUNING != 0 || self.tuning.is_neutral() {
+            return [0.; 128];
+        }
+        std::array::from_fn(|pitch| {
+            let standard_hz = 440.0 * 2.0_f64.powf((pitch as f64 - 69.0) / 12.0);
+            let cents = (1200.0 * (self.tuning.frequencies()[pitch] / standard_hz).log2()) as f32;
+            if cents.abs() < 1e-4 { 0.0 } else { cents }
+        })
+    }
+
     fn runtime(&self, instance: Option<PackageInstance>) -> Box<dyn MutableInstrumentRuntime> {
         let faulted = instance.is_none();
         Box::new(InstalledInstrumentRuntime::new(
@@ -685,7 +690,7 @@ impl<const N: usize, const R: usize> PreparedInstalledInstrumentFactory<N, R> {
                 param_count: self.param_count,
                 param_descriptors: self.parameters,
                 base_values: self.base_values,
-                note_detune_cents: self.note_detune_cents,
+                note_detune_cents: self.note_detune_cents(),
             },
         ))
     }
