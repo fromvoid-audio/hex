@@ -14,6 +14,28 @@ use std::fmt;
 /// A registered memoryless linear effect definition. Implementations own their
 /// parameter codec in the contract trait and prepare a validated matrix here.
 pub trait NativeDeviceDefinition: NativeDeviceMetadata {
+    /// Control-side editor projection for effects with state-dependent controls.
+    /// The project and processor retain the installed generation's identity.
+    fn editor_type(&self) -> DeviceTypeId {
+        self.type_id()
+    }
+
+    fn editor_state(
+        &self,
+        state: &NativeDeviceState,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        self.migrate_state(state)?.with_host_metadata_from(state)
+    }
+
+    fn apply_editor_state(
+        &self,
+        original: &NativeDeviceState,
+        edited: &NativeDeviceState,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        self.migrate_state(edited)?
+            .with_host_metadata_from(original)
+    }
+
     /// Control-side availability of the runtime's transient selector. The
     /// active runtime still validates the requested band and lane.
     fn supports_transient_audition(&self) -> bool {

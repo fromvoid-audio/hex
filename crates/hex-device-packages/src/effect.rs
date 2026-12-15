@@ -44,6 +44,7 @@ fn event_semantics(value: ParameterValue) -> ParameterSemantics {
 pub struct InstalledPackageEffect {
     shared: SharedPackageDefinition,
     links: Option<LinkedControls>,
+    model: Option<&'static dyn NativeDeviceDefinition>,
 }
 
 struct LinkedControls {
@@ -67,7 +68,26 @@ impl InstalledPackageEffect {
         Ok(Self {
             shared,
             links: None,
+            model: None,
         })
+    }
+
+    /// Bind an explicitly selected state codec only when the installed module
+    /// declares the matching globals, state version and wide event capacity.
+    pub fn with_state_model(mut self, model: &'static dyn NativeDeviceDefinition) -> Self {
+        let required = CAP_STATE_PERSISTENCE
+            | CAP_PARAMETER_EVENTS
+            | hex_lattice_contract::package_abi::CAP_WIDE_PARAMETERS;
+        if self.capabilities() & required == required
+            && self.shared.descriptor.max_state_bytes == PACKAGE_ABI_MAX_STATE_BYTES
+            && self.state_version() == model.state_version()
+            && self.shared.parameters == model.descriptors()
+            && self.shared.default_raw_state.is_empty()
+            && self.shared.setup.is_empty()
+        {
+            self.model = Some(model);
+        }
+        self
     }
 
     /// The host supplies pairs only after matching the complete typed bank.
@@ -124,6 +144,9 @@ impl NativeDeviceMetadata for InstalledPackageEffect {
         state: &NativeDeviceState,
         parameter: ParameterId,
     ) -> Result<bool, DeviceContractError> {
+        if let Some(model) = self.model {
+            return model.parameter_enabled(&self.editor_state(state)?, parameter);
+        }
         self.shared.parameter_enabled(state, parameter)
     }
 
@@ -131,6 +154,9 @@ impl NativeDeviceMetadata for InstalledPackageEffect {
         &self,
         state: &NativeDeviceState,
     ) -> Result<Vec<ParameterDescriptor>, DeviceContractError> {
+        if let Some(model) = self.model {
+            return model.descriptors_for_state(&self.editor_state(state)?);
+        }
         let _ = self.shared.validate_and_decode(state)?;
         Ok(self.shared.parameters.clone())
     }
@@ -140,6 +166,9 @@ impl NativeDeviceMetadata for InstalledPackageEffect {
         state: &NativeDeviceState,
         parameter: ParameterId,
     ) -> Result<Option<ParameterSemantics>, DeviceContractError> {
+        if let Some(model) = self.model {
+            return model.parameter_semantics_for_state(&self.editor_state(state)?, parameter);
+        }
         let value = self.shared.read_parameter(state, parameter)?;
         Ok((self.capabilities() & CAP_PARAMETER_EVENTS != 0
             && !self.shared.setup.contains(&parameter))
@@ -154,7 +183,11 @@ impl NativeDeviceMetadata for InstalledPackageEffect {
         &self,
         state: &NativeDeviceState,
     ) -> Result<NativeDeviceState, DeviceContractError> {
-        let _ = self.shared.validate_and_decode(state)?;
+        if self.model.is_some() {
+            self.editor_state(state)?;
+        } else {
+            self.shared.validate_and_decode(state)?;
+        }
         Ok(state.clone())
     }
 
@@ -163,6 +196,9 @@ impl NativeDeviceMetadata for InstalledPackageEffect {
         state: &NativeDeviceState,
         parameter: ParameterId,
     ) -> Result<ParameterValue, DeviceContractError> {
+        if let Some(model) = self.model {
+            return model.read_parameter(&self.editor_state(state)?, parameter);
+        }
         self.shared.read_parameter(state, parameter)
     }
 
@@ -172,6 +208,10 @@ impl NativeDeviceMetadata for InstalledPackageEffect {
         parameter: ParameterId,
         value: ParameterValue,
     ) -> Result<NativeDeviceState, DeviceContractError> {
+        if let Some(model) = self.model {
+            let edited = model.patch_parameter(&self.editor_state(state)?, parameter, value)?;
+            return self.apply_editor_state(state, &edited);
+        }
         let mut next = self.shared.patch_parameter(state, parameter, value)?;
         if let Some(links) = &self.links
             && self.read_parameter(&next, links.switch)? == ParameterValue::Bool(true)
@@ -190,6 +230,57 @@ impl NativeDeviceMetadata for InstalledPackageEffect {
 }
 
 impl NativeDeviceDefinition for InstalledPackageEffect {
+    fn editor_type(&self) -> DeviceTypeId {
+        self.model
+            .map_or(self.shared.type_id, |model| model.type_id())
+    }
+
+    fn editor_state(
+        &self,
+        state: &NativeDeviceState,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        let Some(model) = self.model else {
+            return self.migrate_state(state);
+        };
+        let (globals, raw) = self.shared.validate_and_decode(state)?;
+        state.require_asset_free_processing()?;
+        let mut editor = if raw.is_empty() {
+            model.default_state()?
+        } else {
+            NativeDeviceState::new(model.type_id(), model.state_version(), raw.to_vec())?
+        };
+        for (d, (_, raw)) in self.shared.parameters.iter().zip(globals) {
+            let value = param_value_from_f32(*d, raw);
+            if model.read_parameter(&editor, d.id)? != value {
+                editor = model.patch_parameter(&editor, d.id, value)?;
+            }
+        }
+        editor
+            .with_input_gain_millidb(state.input_gain_millidb())?
+            .with_output_gain_millidb(state.output_gain_millidb())
+    }
+
+    fn apply_editor_state(
+        &self,
+        original: &NativeDeviceState,
+        edited: &NativeDeviceState,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        let Some(model) = self.model else {
+            return self
+                .migrate_state(edited)?
+                .with_host_metadata_from(original);
+        };
+        let (mut globals, _) = self.shared.validate_and_decode(original)?;
+        edited.require_asset_free_processing()?;
+        let state = model.migrate_state(edited)?;
+        for (d, (_, slot)) in self.shared.parameters.iter().zip(&mut globals) {
+            *slot = param_value_to_f32(*d, model.read_parameter(&state, d.id)?)?;
+        }
+        let payload = encode_param_wrapped_state(&self.shared.identity, &globals, state.payload())?;
+        NativeDeviceState::new(self.shared.type_id, self.state_version(), payload)?
+            .with_host_metadata_from(original)
+    }
+
     fn supports_transient_audition(&self) -> bool {
         self.capabilities() & hex_lattice_contract::package_abi::CAP_AUDITION != 0
     }
@@ -208,6 +299,9 @@ impl NativeDeviceDefinition for InstalledPackageEffect {
         state: &NativeDeviceState,
         parameter: ParameterId,
     ) -> Result<bool, DeviceContractError> {
+        if let Some(model) = self.model {
+            return model.supports_parameter_automation(&self.editor_state(state)?, parameter);
+        }
         Ok(self
             .parameter_semantics_for_state(state, parameter)?
             .is_some())
@@ -255,8 +349,31 @@ impl NativeDeviceDefinition for InstalledPackageEffect {
             return Err(DeviceContractError::AssetResourcesUnavailable);
         }
         context.validate_for(state)?;
-        // validate_and_decode checked every ID and value in descriptor order.
-        let base_values: Box<[f32]> = params.iter().map(|&(_, v)| v).collect();
+        let (parameters, base_values, initial_raw_state) = if let Some(model) = self.model {
+            let editor = self.editor_state(state)?;
+            let mut parameters = Vec::new();
+            let mut values = Vec::new();
+            for d in model.descriptors_for_state(&editor)? {
+                if model.supports_parameter_automation(&editor, d.id)? {
+                    values.push(param_value_to_f32(d, model.read_parameter(&editor, d.id)?)?);
+                    parameters.push(d);
+                }
+            }
+            if parameters.len() > PACKAGE_ABI_WIDE_PARAMS as usize {
+                return Err(DeviceContractError::InvalidDescriptor);
+            }
+            (
+                parameters,
+                values.into_boxed_slice(),
+                editor.payload().to_vec(),
+            )
+        } else {
+            (
+                self.shared.parameters.clone(),
+                params.iter().map(|&(_, v)| v).collect(),
+                raw_state.to_vec(),
+            )
+        };
         let mut descriptor = self.shared.descriptor;
         if descriptor.capabilities & CAP_EFFECT_PREPARE != 0 {
             let mut probe = self
@@ -276,8 +393,8 @@ impl NativeDeviceDefinition for InstalledPackageEffect {
             descriptor,
             setup: self.shared.setup.first().copied(),
             sample_rate: context.sample_rate,
-            initial_raw_state: raw_state.to_vec(),
-            parameters: self.shared.parameters.clone(),
+            initial_raw_state,
+            parameters,
             base_values,
         };
         Ok(Some(PreparedProcessorFactory::Owned(Arc::new(factory))))
@@ -928,7 +1045,19 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
             && let Some(old) = previous.as_any().downcast_ref::<Self>()
         {
             self.instance.copy_history(&old.instance);
-            self.applied_values.copy_from_slice(&old.applied_values);
+            // The processor inherits filter history by node identity. Refresh
+            // all targets if the previous event table used different slots.
+            if self.param_descriptors.len() == old.param_descriptors.len()
+                && self
+                    .param_descriptors
+                    .iter()
+                    .zip(&old.param_descriptors)
+                    .all(|(a, b)| a.id == b.id)
+            {
+                self.applied_values.copy_from_slice(&old.applied_values);
+            } else {
+                self.applied_values.fill(f32::NAN);
+            }
             self.committed_tail_remaining = old.committed_tail_remaining;
             self.speculative_tail_remaining = old.committed_tail_remaining;
             self.rendered = false;

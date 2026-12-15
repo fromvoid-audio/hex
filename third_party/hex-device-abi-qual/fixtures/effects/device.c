@@ -15,6 +15,10 @@ extern bool effect_render(Processor *, const float (*)[HEX_PACKAGE_ABI_WIDE_PARA
 extern void effect_finish(Processor *, uint32_t);
 typedef struct {
     Processor *processor;
+#if NODE_STATE
+    uint8_t state[HEX_PACKAGE_ABI_MAX_STATE_BYTES];
+    uint32_t state_len;
+#endif
     uint32_t count;
     uint32_t ids[HEX_PACKAGE_ABI_WIDE_PARAMS];
     uint32_t setup_id;
@@ -32,7 +36,10 @@ static int32_t describe(HexAbiDescriptor *d) {
         .struct_size = sizeof(*d), .magic = HEX_PACKAGE_ABI_MAGIC,
         .abi_version = 1, .device_kind = HEX_DEVICE_KIND_AUDIO_EFFECT,
         .state_version = 1, .ui_version = 1, .package_major = 1,
-        .capabilities = (WIDE ? HEX_CAP_WIDE_PARAMETERS : 0) | HEX_CAP_AUDIO_EFFECT | HEX_CAP_PARAMETER_EVENTS |
+#if NODE_STATE
+        .package_patch = 1, .max_state_bytes = HEX_PACKAGE_ABI_MAX_STATE_BYTES,
+#endif
+        .capabilities = (NODE_STATE ? HEX_CAP_STATE_PERSISTENCE : 0) | (WIDE ? HEX_CAP_WIDE_PARAMETERS : 0) | HEX_CAP_AUDIO_EFFECT | HEX_CAP_PARAMETER_EVENTS |
             (PREPARE ? HEX_CAP_EFFECT_PREPARE : (LATENCY ? 0 : HEX_CAP_ZERO_LATENCY)) |
             (KEYED ? HEX_CAP_STEREO_SIDECHAIN : 0) | HEX_CAP_TYPED_PARAMETERS |
             (AUDITION ? HEX_CAP_AUDITION : 0) |
@@ -82,15 +89,39 @@ static void destroy(void *instance) {
     if (s) { effect_free(s->processor); free(s); }
 }
 
-/* All authored values use the host parameter table. */
+#if NODE_STATE
+extern Processor *effect_restore_eq(uint32_t, const uint8_t (*)[HEX_PACKAGE_ABI_MAX_STATE_BYTES],
+    uint32_t, uint32_t (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], float (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t *);
+#endif
 static int32_t set_state(void *s, const uint8_t *bytes, uint32_t len) {
+#if NODE_STATE
+    Instance *inst = s;
+    if (!inst || len > sizeof(inst->state) || (len && !bytes)) return HEX_ABI_INVALID_ARG;
+    uint8_t state[HEX_PACKAGE_ABI_MAX_STATE_BYTES] = {0};
+    if (len) memcpy(state, bytes, len);
+    Processor *next = effect_restore_eq(inst->rate, &state, len, &inst->ids, &inst->values, &inst->count);
+    if (!next) return HEX_ABI_INVALID_ARG;
+    effect_free(inst->processor);
+    inst->processor = next;
+    memcpy(inst->state, state, len);
+    inst->state_len = len;
+    return HEX_ABI_OK;
+#else
     (void)bytes;
     return s && !len ? HEX_ABI_OK : HEX_ABI_INVALID_ARG;
+#endif
 }
 static int32_t get_state(const void *s, uint8_t *bytes, uint32_t capacity, uint32_t *len) {
     (void)bytes; (void)capacity;
     if (!s || !len) return HEX_ABI_INVALID_ARG;
+#if NODE_STATE
+    const Instance *inst = s;
+    if (capacity < inst->state_len || (inst->state_len && !bytes)) return HEX_ABI_INVALID_ARG;
+    if (inst->state_len) memcpy(bytes, inst->state, inst->state_len);
+    *len = inst->state_len;
+#else
     *len = 0;
+#endif
     return HEX_ABI_OK;
 }
 

@@ -26,18 +26,20 @@ def build(name, library, work, args):
     keyed = name in {"compressor", "gate"}
     prepare = latency is None
     audition = name in {"eq8", "eq"}
-    wide = name == "eq8"
+    wide = name in {"eq8", "eq"}
     clock = name in {"auto-pan", "delay", "eq", "filter", "shifter"}
     package = f"hex.pkg.{name}.full"
     source = work / f"{name}.c"
     source.write_text(f'#define SOURCE_ID "hex.{name}"\n#define PACKAGE_ID "{package}"\n'
-                      f'#define AUDITION {int(audition)}\n#define METER {int(meter)}\n#define USE_CLOCK {int(clock)}\n#define WIDE {int(wide)}\n#define PREPARE {int(prepare)}\n#define KEYED {int(keyed)}\n#define LATENCY {latency or 0}\n' + (SOURCE / "device.c").read_text())
+                      f'#define NODE_STATE {int(name == "eq")}\n#define AUDITION {int(audition)}\n#define METER {int(meter)}\n#define USE_CLOCK {int(clock)}\n#define WIDE {int(wide)}\n#define PREPARE {int(prepare)}\n#define KEYED {int(keyed)}\n#define LATENCY {latency or 0}\n' + (SOURCE / "device.c").read_text())
     archive = args.out / f"{name}.hexdevice"
     capabilities = 1 | 4 | 1024 | 2048 | 4096
     if prepare:
         capabilities |= 1 << 14
     elif latency == 0:
         capabilities |= 1 << 4
+    if name == "eq":
+        capabilities |= 1 << 5
     if wide:
         capabilities |= 1 << 15
     if keyed:
@@ -52,7 +54,7 @@ def build(name, library, work, args):
         c_source=source, static_library=library, type_id=package,
         display_name=name.replace("_", " ") + " candidate", publisher_id="hex.factory",
         device_kind=1, capabilities=capabilities,
-        version=(1, 0, 0), state_version=1, ui_version=1, ui_schema=None,
+        version=(1, 0, int(name == "eq")), state_version=1, ui_version=1, ui_schema=None,
         notice_text="hex effect comparison build", auth_token="", reviewer_note="",
         out_archive=archive, out_receipt=args.out / f"{name}.json",
         signing_key=args.key, openssl=args.openssl,
