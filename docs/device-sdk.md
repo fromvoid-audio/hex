@@ -240,6 +240,10 @@ restores the previous state. Sample bindings stay with the device.
 
 ## Play a project sample
 
+The v1 host passes at most 128 borrowed PCM views per call
+(`HEX_PACKAGE_ABI_MAX_RESOURCES`). A device may impose a smaller limit.
+The sample player handles one slot and Multisample handles up to 64.
+
 Run `./hex-device new player --publisher example.audio --type-id example.player --instrument --sample-player --rust`.
 Build and install it, insert it on a track in a resident project, then
 select that track. Right-click a WAV in the browser and choose **load sample

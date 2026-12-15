@@ -593,6 +593,7 @@ fn compare_multisample(
         DeviceResourcePcm::Stereo(&stereo),
     ]
     .into_iter()
+    .chain(std::iter::repeat_n(DeviceResourcePcm::Mono(&mono), 7))
     .enumerate()
     .map(|(i, pcm)| DeviceResourceView {
         slot: DeviceAssetSlot::new(1 + i as u32).unwrap(),
@@ -628,7 +629,7 @@ fn compare_multisample(
         gain: 1.,
         release_seconds: 0.05,
     };
-    for count in 1..=2 {
+    for count in [1, 2, 9] {
         let resources = BorrowedDeviceResources(&views[..count]);
         let mut installed = base
             .clone()
@@ -636,7 +637,7 @@ fn compare_multisample(
             .unwrap();
         let mut map = MultisampleState::empty();
         map.zones.push(first);
-        if count == 2 {
+        if count >= 2 {
             map.overlap_policy = ZoneOverlapPolicy::LayerAll;
             map.zones[0].high_key = 63;
             map.zones[0].release_seconds = 0.004;
@@ -649,6 +650,31 @@ fn compare_multisample(
                 release_seconds: 0.006,
                 ..first
             });
+            // Slot nine must contribute to the rendered sample, even though
+            // the first SDK header once advertised only eight resource views.
+            for (i, binding) in bindings.iter().enumerate().take(count).skip(2) {
+                let key = if i == 8 { 67 } else { i as u8 };
+                map.zones.push(KeyZoneSpec {
+                    slot: binding.slot,
+                    low_key: key,
+                    high_key: key,
+                    ..first
+                });
+                let slot_parameter = 4 + 9 * i as u32;
+                for (id, value) in [
+                    (slot_parameter, (i + 1) as f32),
+                    (slot_parameter + 1, key as f32),
+                    (slot_parameter + 2, key as f32),
+                ] {
+                    installed = package
+                        .patch_parameter(
+                            &installed,
+                            ParameterId::new(id).unwrap(),
+                            ParameterValue::Float(value),
+                        )
+                        .unwrap();
+                }
+            }
             // The final zone shares slot one and layers with both earlier zones.
             map.zones.push(KeyZoneSpec {
                 low_key: 61,
@@ -697,7 +723,7 @@ fn compare_multisample(
                 tuning: &TuningTable::default(),
                 resources: &resources,
             };
-            if count == 2 {
+            if count >= 2 {
                 let missing = installed
                     .clone()
                     .with_asset_references(bindings[..1].to_vec())
@@ -753,7 +779,7 @@ fn compare_multisample(
                 assert!(out.iter().any(|frame| frame[0] != 0.));
                 assert_eq!(
                     out.iter().any(|frame| frame[0] != frame[1]),
-                    count == 2 && velocity >= 70
+                    count >= 2 && velocity >= 70
                 );
                 let off = [Event::NoteOff {
                     frame_offset: 5,
