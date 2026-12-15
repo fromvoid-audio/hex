@@ -430,3 +430,30 @@ The app preserves system quarantine. Native code runs in the host process.
 python3 scripts/cargo-slot.py cargo build --locked -p hex-session --example hex-device-check
 python3 scripts/package_device_sdk.py /path/to/new-sdk-directory
 ```
+
+## Build all comparison devices from a Hex checkout
+
+On macOS arm64, use a trusted checkout, a local Ed25519 signing key, OpenSSL 3
+and a new destination directory. This command builds and executes native
+code from the checkout in a temporary test library.
+
+```sh
+python3 scripts/cargo-slot.py python3 scripts/build_device_kit.py "/path/to/new kit" --key /path/to/private.pem --openssl /opt/homebrew/opt/openssl@3/bin/openssl
+```
+
+The output contains the standalone SDK ZIP and three numbered folders.
+The first contains 26 effects. The second contains seven instruments and
+eight MIDI processors. The third contains two rack templates, two hardware
+profiles and 17 modulation presets. Hex supplies the processing and routing
+for those templates, profiles and presets.
+
+The builder checks that the signed files share a public key, activates them
+in a fresh library and checks that every device ID is discoverable before
+publishing the directory. It leaves out signing keys and build receipts.
+To check the files, run `shasum -a 256 -c SHA256SUMS` inside the kit.
+
+Drag the files from **one numbered folder at a time** into Hex. Review the
+publisher key against a trusted copy of `Publisher fingerprints.txt` before
+approval. Hex accepts at most 32 files per drop. Keep the original kit for
+projects that use it. These comparison devices have their own identities
+and leave built-in providers in place.
