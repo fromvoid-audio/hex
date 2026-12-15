@@ -154,15 +154,9 @@ impl RuntimeInputs {
             },
             RequiredInput::Keyboard => match &self.keyboard {
                 Some((_, input)) if input.is_cancelled() => "computer keyboard input was cancelled",
-                Some((track, _))
-                    if project
-                        .track(*track)
-                        .and_then(hex_project::Track::instrument)
-                        .is_none_or(hex_project::Device::bypassed) =>
-                {
-                    "computer keyboard track has no active instrument"
-                }
-                _ => "computer keyboard input could not bind to the current audio",
+                Some((track, _)) => keyboard_unavailable_reason(project, playback, *track)
+                    .unwrap_or("computer keyboard input could not bind to the current audio"),
+                None => "computer keyboard input could not bind to the current audio",
             },
             RequiredInput::Audition => "tuning audition input was cancelled",
         }
@@ -175,10 +169,7 @@ impl RuntimeInputs {
     ) -> Result<(), SessionError> {
         if let Some((track, input)) = &self.keyboard {
             let valid = !input.is_cancelled()
-                && project
-                    .track(*track)
-                    .and_then(hex_project::Track::instrument)
-                    .is_some_and(|device| !device.bypassed());
+                && keyboard_unavailable_reason(project, playback, *track).is_none();
             if valid {
                 playback.prepare_computer_keyboard(project, *track, Arc::clone(input))?;
             } else {
@@ -232,6 +223,131 @@ impl RuntimeInputs {
                 .is_some_and(|next| Arc::ptr_eq(input, next))
         {
             input.cancel();
+        }
+    }
+}
+
+// An unavailable hosted instrument keeps its authored identity in the project
+// but has no keyboard endpoint in this candidate. Retire the optional client
+// only after acceptance, just like bypass or removal.
+fn keyboard_unavailable_reason(
+    project: &Project,
+    playback: &Playback,
+    track: hex_project::TrackId,
+) -> Option<&'static str> {
+    let Some(device) = project
+        .track(track)
+        .and_then(hex_project::Track::instrument)
+        .filter(|device| !device.bypassed())
+    else {
+        return Some("computer keyboard track has no active instrument");
+    };
+    (device.state().type_id() == hex_lattice_contract::VST3_DEVICE_TYPE_ID
+        && playback
+            .foreign_instrument_binding_on_control(track, device.id())
+            .is_none())
+    .then_some("computer keyboard vst3 instrument is unavailable")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hex_project::{Command, Created, Editor, TrackCommand, TrackDeviceSlot};
+
+    #[test]
+    fn unavailable_vst3_keyboard_does_not_block_recovery_or_cancel_before_acceptance() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let state = hex_plugin_state::encode(hex_plugin_state::State {
+            identity: hex_plugin_state::Identity {
+                class: hex_plugin_state::ClassId::new([1; 16]).unwrap(),
+                binary: hex_plugin_state::BinaryIdentity {
+                    executable_sha256: [2; 32],
+                    info_sha256: [3; 32],
+                },
+            },
+            component: Some(b"keys"),
+            controller: None,
+        })
+        .unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state,
+            }))
+            .unwrap()
+        else {
+            panic!("expected track")
+        };
+        let project = editor.project();
+        let id = project
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id()
+            .value();
+        let devices = [(
+            hex_engine::ProcessorChainOwner::Track(track.value()),
+            id,
+            true,
+            hex_lattice_contract::ForeignProcessorBinding {
+                root: 1,
+                instance: id,
+                graph: 1,
+                epoch: 1,
+            },
+        )];
+        let resources = PreparedDeviceResources::prepare_on_control(
+            &Default::default(),
+            project,
+            1024 * 1024,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        let input = Arc::new(ComputerKeyboardInput::default());
+        let current = RuntimeInputs {
+            keyboard: Some((track, Arc::clone(&input))),
+            ..Default::default()
+        };
+        for available in [true, false] {
+            let revision = hex_engine::AudioCandidateEffects::with_test_foreign_devices(
+                if available { &devices } else { &[] },
+                std::num::NonZeroU64::MIN,
+                7,
+                |effects| {
+                    effects.prepare_registered_revision(
+                        project,
+                        &Default::default(),
+                        hex_engine::PreparedDeviceResourcesInputs {
+                            sine_table: Arc::new(hex_devices::SineTable::new()),
+                            previous_session: None,
+                            transforms: &Default::default(),
+                            resources: &resources,
+                            max_scan_frames: 1024,
+                            cancel: &Default::default(),
+                        },
+                        None,
+                    )
+                },
+            )
+            .unwrap();
+            let mut playback =
+                Playback::try_from_prepared_with_device_resources(Arc::new(revision), &resources)
+                    .unwrap();
+            let mut next = current.clone();
+            next.attach(project, &mut playback, &resources).unwrap();
+            assert_eq!(next.satisfies(&current, RequiredInput::Keyboard), available);
+            if !available {
+                assert_eq!(
+                    current.unbound_reason(project, &playback, RequiredInput::Keyboard),
+                    "computer keyboard vst3 instrument is unavailable"
+                );
+            }
+            assert!(!input.is_cancelled());
+            next.cancel_retired_from(&current);
+            assert_eq!(input.is_cancelled(), !available);
         }
     }
 }
