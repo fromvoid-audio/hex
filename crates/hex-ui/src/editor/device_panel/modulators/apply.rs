@@ -463,6 +463,85 @@ fn mapping_destination(
                 vst3_class: None,
             }
         }
+        MappingTarget::PeerDevice(peer_id, parameter) => {
+            let slot = input(source.source)?;
+            if !source_supports_daw_wide_targets(slot) {
+                return Err(Invalid(
+                    "audio-input and note-triggered modulators cannot target cross-device or mixer routes",
+                ));
+            }
+            if peer_route_would_cycle(project, id, peer_id) {
+                return Err(Invalid("cross-device modulation routes form a cycle"));
+            }
+            let peer = project
+                .device(peer_id)
+                .ok_or(Invalid("target device no longer exists"))?;
+            if !hex_engine::project_device_modulation_target_supported(project, peer_id, parameter)
+            {
+                return Err(Invalid(
+                    "this parameter does not support sample-rate modulation",
+                ));
+            }
+            ModulationDestination::PeerDevice {
+                device: peer_id,
+                device_type: peer.state().type_id(),
+                target: DeviceAutomationTarget::Parameter(parameter),
+                vst3_class: None,
+            }
+        }
+        MappingTarget::PeerHostGain(peer_id, stage) => {
+            let slot = input(source.source)?;
+            if !source_supports_daw_wide_targets(slot) {
+                return Err(Invalid(
+                    "audio-input and note-triggered modulators cannot target cross-device or mixer routes",
+                ));
+            }
+            if peer_route_would_cycle(project, id, peer_id) {
+                return Err(Invalid("cross-device modulation routes form a cycle"));
+            }
+            let peer = project
+                .device(peer_id)
+                .ok_or(Invalid("target device no longer exists"))?;
+            if !hex_engine::project_device_host_gain_modulation_supported(project, peer_id) {
+                return Err(Invalid("this device does not support this host gain stage"));
+            }
+            ModulationDestination::PeerDevice {
+                device: peer_id,
+                device_type: peer.state().type_id(),
+                target: stage.mapping().0,
+                vst3_class: None,
+            }
+        }
+        MappingTarget::Mixer(mixer_target) => {
+            let slot = input(source.source)?;
+            if !source_supports_daw_wide_targets(slot) {
+                return Err(Invalid(
+                    "audio-input and note-triggered modulators cannot target cross-device or mixer routes",
+                ));
+            }
+            let valid = match mixer_target {
+                MixerModulationTarget::TrackGain(track)
+                | MixerModulationTarget::TrackPan(track) => project.track(track).is_some(),
+                MixerModulationTarget::TrackSend {
+                    track,
+                    return_track,
+                } => {
+                    project.track(track).is_some()
+                        && project
+                            .return_tracks()
+                            .iter()
+                            .any(|bus| bus.id() == return_track)
+                }
+                MixerModulationTarget::ReturnGain(ret) | MixerModulationTarget::ReturnPan(ret) => {
+                    project.return_tracks().iter().any(|bus| bus.id() == ret)
+                }
+                MixerModulationTarget::MainGain => true,
+            };
+            if !valid {
+                return Err(Invalid("mixer modulation target no longer exists"));
+            }
+            ModulationDestination::Mixer(mixer_target)
+        }
         MappingTarget::Macro(target) => macro_destination(target),
         MappingTarget::MacroFour(target, parameter) => {
             let target = input(target)?;

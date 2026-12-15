@@ -35,42 +35,65 @@ fn native_mapping_overlay(
     device: DeviceId,
     target: &NativeDeviceParameterView,
 ) -> Option<AnyElement> {
-    let (_, source) = view
-        .device_panel
-        .mapping_source
-        .filter(|(owner, _)| *owner == device)?;
+    let (owner, source) = view.device_panel.mapping_source?;
+    let is_peer = owner != device;
     let state = view.state.as_ref()?;
-    let bank = state.project.device(device)?.modulation();
+    let bank = state.project.device(owner)?.modulation();
     let parameter = target.descriptor.id;
+    let source_slot = bank.sources().iter().find(|row| source.valid_for(row))?;
     if !target.enabled
         || !target
             .semantics
             .is_some_and(|semantics| semantics.modulation == ParameterModulation::SampleRate)
-        || !bank.sources().iter().any(|row| source.valid_for(row))
+    {
+        return None;
+    }
+    if is_peer
+        && (!source_supports_daw_wide_targets(source_slot)
+            || peer_route_would_cycle(&state.project, owner, device))
     {
         return None;
     }
     let assigned = bank.routes().iter().find(|route| {
         source.owns(route)
-            && matches!(
-                route.destination,
-                ModulationDestination::Device { target: DeviceAutomationTarget::Parameter(id), .. }
-                    if id == parameter
-            )
+            && if is_peer {
+                matches!(
+                    route.destination,
+                    ModulationDestination::PeerDevice {
+                        device: peer_id,
+                        target: DeviceAutomationTarget::Parameter(id),
+                        ..
+                    } if peer_id == device && id == parameter
+                )
+            } else {
+                matches!(
+                    route.destination,
+                    ModulationDestination::Device {
+                        target: DeviceAutomationTarget::Parameter(id),
+                        ..
+                    } if id == parameter
+                )
+            }
     });
     if assigned.is_none()
         && (bank.routes().len() >= hex_project::MAX_MODULATION_ROUTES_PER_DEVICE
-            || (is_pressure_source(bank.sources(), source.source)
+            || (!is_peer
+                && is_pressure_source(bank.sources(), source.source)
                 && (!hex_engine::fm4_note_pressure_parameter_supported(parameter)
                     || bank.routes().iter().any(|route| source.owns(route)))))
     {
         return None;
     }
     let accent_color = source_accent_color(&*cx, bank, source.source);
+    let mapping = if is_peer {
+        MappingTarget::PeerDevice(device, parameter)
+    } else {
+        MappingTarget::Device(parameter)
+    };
     let target = target_drag::Target {
-        device,
+        device: owner,
         source,
-        mapping: MappingTarget::Device(parameter),
+        mapping,
     };
     Some(mapped_target_overlay(
         view,
@@ -82,6 +105,55 @@ fn native_mapping_overlay(
             accent_color,
             selector: format!("map-target-{}-{}", device.value(), parameter.value()),
             depth_selector: format!("map-depth-{}-{}", device.value(), parameter.value()),
+        },
+    ))
+}
+
+pub(in crate::editor) fn mixer_target_overlay(
+    view: &EditorView,
+    cx: &mut Context<EditorView>,
+    mixer_target: MixerModulationTarget,
+) -> Option<AnyElement> {
+    let (owner, source) = view.device_panel.mapping_source?;
+    let state = view.state.as_ref()?;
+    let bank = state.project.device(owner)?.modulation();
+    let source_slot = bank.sources().iter().find(|row| source.valid_for(row))?;
+    if !source_supports_daw_wide_targets(source_slot) {
+        return None;
+    }
+    let assigned = bank.routes().iter().find(|route| {
+        source.owns(route) && route.destination == ModulationDestination::Mixer(mixer_target)
+    });
+    if assigned.is_none() && bank.routes().len() >= hex_project::MAX_MODULATION_ROUTES_PER_DEVICE {
+        return None;
+    }
+    let accent_color = source_accent_color(&*cx, bank, source.source);
+    let suffix = match mixer_target {
+        MixerModulationTarget::TrackGain(id) => format!("track-gain-{}", id.value()),
+        MixerModulationTarget::TrackPan(id) => format!("track-pan-{}", id.value()),
+        MixerModulationTarget::TrackSend {
+            track,
+            return_track,
+        } => format!("track-send-{}-{}", track.value(), return_track.value()),
+        MixerModulationTarget::ReturnGain(id) => format!("return-gain-{}", id.value()),
+        MixerModulationTarget::ReturnPan(id) => format!("return-pan-{}", id.value()),
+        MixerModulationTarget::MainGain => "main-gain".into(),
+    };
+    let target = target_drag::Target {
+        device: owner,
+        source,
+        mapping: MappingTarget::Mixer(mixer_target),
+    };
+    Some(mapped_target_overlay(
+        view,
+        cx,
+        target,
+        assigned,
+        MappedTargetOverlaySpec {
+            revision: state.revision,
+            accent_color,
+            selector: format!("map-mixer-{suffix}"),
+            depth_selector: format!("map-mixer-depth-{suffix}"),
         },
     ))
 }

@@ -40,10 +40,10 @@ struct Origin {
 
 impl Origin {
     fn current(self, view: &EditorView) -> bool {
-        view.audio_detail.clip_view_open
-            && view.device_panel.active
+        let panel_required = !matches!(self.target.mapping, MappingTarget::Mixer(_));
+        (!panel_required || (view.audio_detail.clip_view_open && view.device_panel.active))
             && self.generation == view.project_generation
-            && self.owner == view.device_panel.owner
+            && (!panel_required || self.owner == view.device_panel.owner)
             && self.mode == view.mode
             && view.device_panel.mapping_source == Some((self.target.device, self.target.source))
             && match self.target.mapping {

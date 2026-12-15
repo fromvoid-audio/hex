@@ -400,3 +400,225 @@ fn subtractive_drum_rack_and_midi_pitch_admit_modulators_and_note_sources() {
     .unwrap();
     assert_eq!(drum_added.sources().len(), 2);
 }
+
+#[test]
+fn cross_device_and_mixer_mapping_enforces_acyclicity_source_class_and_undo_redo() {
+    use hex_devices::utility::parameter::GAIN;
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track_a) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "a".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track_a");
+    };
+    let Created::Track(track_b) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "b".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track_b");
+    };
+    let Created::ReturnTrack(ret) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "rev".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("ret");
+    };
+    let util_state =
+        hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID).unwrap();
+    let Created::Device(dev_a) = editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: track_a,
+            before: None,
+            state: util_state.clone(),
+        }))
+        .unwrap()
+    else {
+        panic!("dev_a");
+    };
+    let Created::Device(dev_b) = editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track: track_b,
+            before: None,
+            state: util_state,
+        }))
+        .unwrap()
+    else {
+        panic!("dev_b");
+    };
+
+    // Add LFO + Envelope Follower to dev_a and LFO to dev_b.
+    for (dev, kind) in [
+        (dev_a, SourceKind::Lfo),
+        (dev_a, SourceKind::Follower),
+        (dev_b, SourceKind::Lfo),
+    ] {
+        let modulation = apply(
+            editor.project(),
+            dev,
+            Edit::Add(SourceChoice::builtin(kind)),
+        )
+        .unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation {
+                    device: dev,
+                    modulation,
+                },
+            ))
+            .unwrap();
+    }
+    let lfo_a = editor
+        .project()
+        .device(dev_a)
+        .unwrap()
+        .modulation()
+        .sources()[0]
+        .id;
+    let follower_a = editor
+        .project()
+        .device(dev_a)
+        .unwrap()
+        .modulation()
+        .sources()[1]
+        .id;
+    let lfo_b = editor
+        .project()
+        .device(dev_b)
+        .unwrap()
+        .modulation()
+        .sources()[0]
+        .id;
+
+    // Audio-input modulator (Follower) must be refused on PeerDevice and Mixer targets.
+    assert!(
+        apply(
+            editor.project(),
+            dev_a,
+            Edit::Map(
+                MappingOutput::main(follower_a),
+                MappingTarget::PeerDevice(dev_b, GAIN),
+                0.25,
+            ),
+        )
+        .is_err()
+    );
+    assert!(
+        apply(
+            editor.project(),
+            dev_a,
+            Edit::Map(
+                MappingOutput::main(follower_a),
+                MappingTarget::Mixer(MixerModulationTarget::MainGain),
+                0.25,
+            ),
+        )
+        .is_err()
+    );
+
+    // Map dev_a LFO -> dev_b GAIN (cross-device PeerDevice).
+    let peer_mapped = apply(
+        editor.project(),
+        dev_a,
+        Edit::Map(
+            MappingOutput::main(lfo_a),
+            MappingTarget::PeerDevice(dev_b, GAIN),
+            0.35,
+        ),
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: dev_a,
+                modulation: peer_mapped,
+            },
+        ))
+        .unwrap();
+    assert!(peer_route_would_cycle(editor.project(), dev_b, dev_a));
+
+    // Closing the cycle dev_b LFO -> dev_a GAIN must be refused.
+    assert_eq!(
+        apply(
+            editor.project(),
+            dev_b,
+            Edit::Map(
+                MappingOutput::main(lfo_b),
+                MappingTarget::PeerDevice(dev_a, GAIN),
+                0.25,
+            ),
+        ),
+        Err(Invalid("cross-device modulation routes form a cycle")),
+    );
+
+    // Map all 6 MixerModulationTarget variants from dev_a LFO and verify Undo/Redo.
+    let mixer_targets = [
+        MixerModulationTarget::TrackGain(track_b),
+        MixerModulationTarget::TrackPan(track_b),
+        MixerModulationTarget::TrackSend {
+            track: track_b,
+            return_track: ret,
+        },
+        MixerModulationTarget::ReturnGain(ret),
+        MixerModulationTarget::ReturnPan(ret),
+        MixerModulationTarget::MainGain,
+    ];
+    for target in mixer_targets {
+        let next_mod = apply(
+            editor.project(),
+            dev_a,
+            Edit::Map(
+                MappingOutput::main(lfo_a),
+                MappingTarget::Mixer(target),
+                0.2,
+            ),
+        )
+        .unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation {
+                    device: dev_a,
+                    modulation: next_mod,
+                },
+            ))
+            .unwrap();
+    }
+    assert_eq!(
+        editor
+            .project()
+            .device(dev_a)
+            .unwrap()
+            .modulation()
+            .routes()
+            .len(),
+        7
+    );
+
+    assert!(editor.undo());
+    assert_eq!(
+        editor
+            .project()
+            .device(dev_a)
+            .unwrap()
+            .modulation()
+            .routes()
+            .len(),
+        6
+    );
+    assert!(editor.redo());
+    assert_eq!(
+        editor
+            .project()
+            .device(dev_a)
+            .unwrap()
+            .modulation()
+            .routes()
+            .len(),
+        7
+    );
+}

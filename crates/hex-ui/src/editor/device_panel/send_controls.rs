@@ -309,22 +309,36 @@ fn return_send_control_with_presentation(
             cx,
         )
     }));
+    let mod_overlay = super::modulators::mixer_target_overlay(
+        view,
+        cx,
+        hex_project::MixerModulationTarget::TrackSend {
+            track,
+            return_track,
+        },
+    );
     if presentation == NumericControlPresentation::MicroDial {
         container
+            .relative()
             .flex_shrink_0()
             .w(px(hex_widgets::MICRO_DIAL_WIDTH))
             .h(px(hex_widgets::MICRO_DIAL_HEIGHT))
             .child(control.entity.clone())
+            .children(mod_overlay)
     } else if presentation == NumericControlPresentation::MixerSendDial {
         container
+            .relative()
             .w(px(64.0))
             .h(px(48.0))
             .child(control.entity.clone())
+            .children(mod_overlay)
     } else {
         container
+            .relative()
             .w(px(136.0))
             .h(px(18.0))
             .child(control.entity.clone())
+            .children(mod_overlay)
     }
 }
 

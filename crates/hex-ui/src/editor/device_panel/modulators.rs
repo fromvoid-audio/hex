@@ -28,8 +28,8 @@ use hex_devices::modulation::steps;
 use hex_lattice_contract::{ParameterId, ParameterModulation};
 use hex_project::{
     Device, DeviceAutomationTarget, DeviceModulation, DeviceModulationRoute, Invalid,
-    ModulationAmount, ModulationDestination, ModulationOutputId, ModulationRange,
-    ModulationRouteId, ModulationSourceId, Modulator,
+    MixerModulationTarget, ModulationAmount, ModulationDestination, ModulationOutputId,
+    ModulationRange, ModulationRouteId, ModulationSourceId, Modulator,
 };
 
 const DEFAULT_MAPPING_DEPTH: f32 = 0.1;
@@ -197,10 +197,57 @@ enum MappingTarget {
     Device(ParameterId),
     Vst3(vst3_parameters::MappingTarget),
     HostGain(HostGainTarget),
+    PeerDevice(DeviceId, ParameterId),
+    PeerHostGain(DeviceId, HostGainTarget),
+    Mixer(MixerModulationTarget),
     Macro(ModulationSourceId),
     MacroFour(ModulationSourceId, ParameterId),
     LfoRate(ModulationSourceId),
     CompositionInput(ModulationSourceId, ParameterId),
+}
+
+pub(super) fn source_supports_daw_wide_targets(slot: &Modulator) -> bool {
+    !matches!(
+        slot.state.type_id(),
+        follower::TYPE_ID
+            | audio_rate::TYPE_ID
+            | pressure::TYPE_ID
+            | note_counter::TYPE_ID
+            | note_snapshots::TYPE_ID
+            | ramp::TYPE_ID
+            | ahd_release::TYPE_ID
+            | adsr::TYPE_ID
+    )
+}
+
+pub(super) fn peer_route_would_cycle(
+    project: &hex_project::Project,
+    source_device: DeviceId,
+    target_device: DeviceId,
+) -> bool {
+    if source_device == target_device {
+        return true;
+    }
+    let mut visited = Vec::new();
+    let mut stack = vec![target_device];
+    while let Some(current) = stack.pop() {
+        if current == source_device {
+            return true;
+        }
+        if visited.contains(&current) {
+            continue;
+        }
+        visited.push(current);
+        let Some(device) = project.device(current) else {
+            continue;
+        };
+        for route in device.modulation().routes().iter().filter(|r| r.enabled) {
+            if let ModulationDestination::PeerDevice { device: next, .. } = route.destination {
+                stack.push(next);
+            }
+        }
+    }
+    false
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -537,6 +584,7 @@ pub(in crate::editor) use panel::BrowserRemap;
 mod source_card;
 
 use apply::*;
+pub(in crate::editor) use overlays::mixer_target_overlay;
 use overlays::*;
 pub(super) use overlays::{target_overlay, vst3_route_destination, vst3_target_overlay};
 pub(super) use panel::{
