@@ -43,7 +43,7 @@ def main():
                 capabilities |= 1 << 15
             resource_tail = name == "sampler"
             if resource_tail:
-                capabilities |= 1 << 21
+                capabilities |= (1 << 21) | (1 << 5)
             package = "hex.pkg.sampler.modes" if resource_tail else f"hex.pkg.{name}.full"
             source = work / f"{name}.c"
             source.write_text(f'#define SOURCE_ID "hex.instrument.{name}"\n'
@@ -60,7 +60,7 @@ def main():
                 c_source=source, static_library=library, type_id=package,
                 display_name=name + (" modes candidate" if resource_tail else " candidate"), publisher_id="hex.factory",
                 device_kind=2, capabilities=capabilities,
-                version=(1, 0, int(prepare) + int(resource_tail)), state_version=1, ui_version=1, ui_schema=None,
+                version=(1, 0, int(prepare) + 2 * int(resource_tail)), state_version=1, ui_version=1, ui_schema=None,
                 notice_text="hex synth comparison build", auth_token="", reviewer_note="",
                 out_archive=archive, out_receipt=args.out / f"{name}.json",
                 signing_key=args.key, openssl=args.openssl,

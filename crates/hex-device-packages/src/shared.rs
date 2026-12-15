@@ -1,9 +1,9 @@
 //! Shared `.hexdevice` C ABI v1 parameter wrapping, borrowed-resource dispatch, and definition core.
 use super::*;
 use hex_lattice_contract::package_abi::{
-    CAP_RESOURCE_PREPARE, CAP_TYPED_PARAMETERS, CHOICE_QUERY, PACKAGE_ABI_WIDE_PARAMS,
-    PARAM_AMPLITUDE, PARAM_BOOLEAN, PARAM_CHANNEL_MODE, PARAM_CHOICE, PARAM_HZ, PARAM_LOG,
-    PARAM_SETUP, PARAM_STEREO_ONLY, PARAM_UNIT_MASK, PARAM_UNITS,
+    CAP_INSTRUMENT_PREPARE, CAP_RESOURCE_PREPARE, CAP_TYPED_PARAMETERS, CHOICE_QUERY,
+    PACKAGE_ABI_WIDE_PARAMS, PARAM_AMPLITUDE, PARAM_BOOLEAN, PARAM_CHANNEL_MODE, PARAM_CHOICE,
+    PARAM_HZ, PARAM_LOG, PARAM_SETUP, PARAM_STEREO_ONLY, PARAM_UNIT_MASK, PARAM_UNITS,
 };
 
 /// Dispatch one C ABI process call using caller-borrowed immutable PCM
@@ -578,11 +578,11 @@ impl SharedPackageDefinition {
             .ok_or(DeviceContractError::UnknownParameter)?;
         let float_val = param_value_to_f32(*desc, value)?;
 
-        // A parameter edit has no track lease. Prepared-resource instruments
+        // A parameter edit has no track lease. Prepared instruments
         // keep their opaque bytes unchanged and receive the edited table at
         // setup or through the initial parameter events on the first block.
         let new_raw = if self.descriptor.capabilities
-            & (CAP_STATE_PERSISTENCE | CAP_RESOURCE_PREPARE)
+            & (CAP_STATE_PERSISTENCE | CAP_RESOURCE_PREPARE | CAP_INSTRUMENT_PREPARE)
             == CAP_STATE_PERSISTENCE
         {
             let mut inst = self

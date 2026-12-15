@@ -109,6 +109,8 @@ pub const CAP_WIDE_PARAMETERS: u64 = 1 << 15;
 pub const CAP_INSTRUMENT_RESET: u64 = 1 << 16;
 /// Prepare the full typed instrument parameter bank on control. Setup-only
 /// descriptors remain editable, but do not participate in runtime events.
+/// With CAP_STATE_PERSISTENCE, restore nonempty opaque setup first, then
+/// prepare the full bank and finally bind resources, on every fresh instance.
 pub const CAP_INSTRUMENT_PREPARE: u64 = 1 << 17;
 /// Prepare returns latency followed by the configured release bound, in
 /// frames at this instance's rate. The descriptor still bounds every rate.
@@ -410,9 +412,7 @@ impl AbiDescriptor {
             return Err(AbiStatus::InvalidArg);
         }
         if self.capabilities & CAP_INSTRUMENT_PREPARE != 0
-            && (self.capabilities & CAP_STATE_PERSISTENCE != 0
-                || self.capabilities & CAP_TYPED_PARAMETERS == 0
-                || self.parameter_count == 0)
+            && (self.capabilities & CAP_TYPED_PARAMETERS == 0 || self.parameter_count == 0)
         {
             return Err(AbiStatus::InvalidArg);
         }
@@ -1439,6 +1439,8 @@ mod tests {
         timed.capabilities |= CAP_RESOURCE_TAIL;
         assert_eq!(timed.validate(), Err(AbiStatus::InvalidArg));
         timed.capabilities |= CAP_PREPARED_TAIL | CAP_INSTRUMENT_PREPARE | CAP_TYPED_PARAMETERS;
+        assert!(timed.validate().is_ok());
+        timed.capabilities |= CAP_STATE_PERSISTENCE;
         assert!(timed.validate().is_ok());
         timed.capabilities &= !CAP_RESOURCE_PREPARE;
         assert_eq!(timed.validate(), Err(AbiStatus::InvalidArg));

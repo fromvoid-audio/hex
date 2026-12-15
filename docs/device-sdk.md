@@ -331,8 +331,12 @@ the control thread, including settings that accept automation. Return
 the declared latency in frames and reject unsupported combinations.
 Hex tests the configuration before publishing and repeats it when
 creating each instance. Setup controls remain editable and saved, and
-only live controls receive parameter events. This mode stores the
-parameter table alone and excludes `HEX_CAP_STATE_PERSISTENCE`.
+only live controls receive parameter events. To save additional setup such as
+slice markers, declare `HEX_CAP_STATE_PERSISTENCE` and a nonzero
+`max_state_bytes`. Each new instance receives nonempty saved bytes via
+`set_state` before the full bank and any resource binding. Empty state
+uses the instance defaults. Parameter edits preserve those bytes and
+update the bank. The combined state must fit the package envelope.
 
 If the release depends on sample rate or settings, also declare
 `HEX_CAP_PREPARED_TAIL`. The last argument of `hex_device_abi_v1_prepare`
