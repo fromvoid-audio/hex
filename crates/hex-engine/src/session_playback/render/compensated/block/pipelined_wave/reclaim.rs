@@ -88,7 +88,7 @@ impl SessionPlayback {
                 )
                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
         }
-        self.finish_pipelined_track_into_main(
+        self.finish_pipelined_track_into_main::<BLOCK_FRAMES>(
             index,
             audio,
             track_ctx,
@@ -102,7 +102,7 @@ impl SessionPlayback {
         )
     }
 
-    pub(super) fn finish_pipelined_track_into_main(
+    pub(super) fn finish_pipelined_track_into_main<const BLOCK_FRAMES: usize>(
         &mut self,
         index: usize,
         audio: &mut [Frame],
@@ -116,7 +116,7 @@ impl SessionPlayback {
             return_written_mask,
             main_accum,
         } = mix;
-        self.finish_pipelined_main_track_audio(
+        self.finish_pipelined_main_track_audio::<BLOCK_FRAMES>(
             index,
             audio,
             track_ctx,

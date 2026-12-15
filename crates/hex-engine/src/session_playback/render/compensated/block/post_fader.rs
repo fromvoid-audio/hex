@@ -332,7 +332,7 @@ impl SessionPlayback {
     /// Apply track fader and route sends directly from an in-place post-effect
     /// audio slice (without copying through `self.resident_source_scratch`) for
     /// pipelined Main-routed tracks with no sidechain keys or Group outputs.
-    pub(super) fn finish_pipelined_main_track_audio(
+    pub(super) fn finish_pipelined_main_track_audio<const BLOCK_FRAMES: usize>(
         &mut self,
         index: usize,
         audio: &mut [Frame],
@@ -355,8 +355,10 @@ impl SessionPlayback {
             .filter(|_| recording_track);
         let sample_rate = self.revision.arrangement().sample_rate();
         let return_buses = self.revision.arrangement().return_buses();
-        let mut tap = [[0.0; 2]; 256];
-        let pre = &mut tap[..ctx.count];
+        let mut tap = [[0.0; 2]; BLOCK_FRAMES];
+        let pre = tap
+            .get_mut(..ctx.count)
+            .ok_or(SessionPlaybackError::DeviceRuntime)?;
         let needs_pre =
             needs_pre_fader(track, return_buses, &self.scratch.mixer_recording, route.id);
 

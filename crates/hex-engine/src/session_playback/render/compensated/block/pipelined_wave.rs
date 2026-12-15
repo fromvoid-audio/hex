@@ -658,7 +658,7 @@ impl SessionPlayback {
                                     return;
                                 }
                                 let work_start = self.telemetry.render_work.track(index);
-                                track_res = self.finish_pipelined_track_into_main(
+                                track_res = self.finish_pipelined_track_into_main::<BLOCK_FRAMES>(
                                     index,
                                     audio,
                                     &track_ctx,
