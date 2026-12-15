@@ -1,6 +1,23 @@
 //! Generic installed `.hexdevice` audio effect adapter and zero-allocation callback runtime.
 use super::shared::*;
 use super::*;
+use hex_lattice_contract::{
+    ParameterAccess, ParameterAutomation, ParameterChangeImpact, ParameterModulation,
+    ParameterNormalization, ParameterSemantics, ParameterSmoothing, ParameterStepping,
+};
+
+/// ABI v1 exposes linear float controls. The adapter splits dense event streams
+/// at sample boundaries, so event-capable effects can use the same normalized
+/// lane for arrangement automation and sample-rate modulation.
+const EVENT_SEMANTICS: ParameterSemantics = ParameterSemantics {
+    access: ParameterAccess::ReadWrite,
+    normalization: ParameterNormalization::Linear,
+    stepping: ParameterStepping::Continuous,
+    automation: ParameterAutomation::DeviceArrangementEnvelope,
+    modulation: ParameterModulation::SampleRate,
+    smoothing: ParameterSmoothing::Unspecified,
+    change_impact: ParameterChangeImpact::ValueOnly,
+};
 
 /// Generic `NativeDeviceDefinition` backed by an installed `.hexdevice` audio
 /// effect package (e.g. `hex.pkg.utility`, `hex.pkg.soft_clip`).
@@ -70,6 +87,15 @@ impl NativeDeviceMetadata for InstalledPackageEffect {
         Ok(self.shared.parameters.clone())
     }
 
+    fn parameter_semantics_for_state(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<Option<ParameterSemantics>, DeviceContractError> {
+        self.shared.read_parameter(state, parameter)?;
+        Ok((self.capabilities() & CAP_PARAMETER_EVENTS != 0).then_some(EVENT_SEMANTICS))
+    }
+
     fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
         self.shared.default_state()
     }
@@ -101,6 +127,38 @@ impl NativeDeviceMetadata for InstalledPackageEffect {
 }
 
 impl NativeDeviceDefinition for InstalledPackageEffect {
+    fn supports_parameter_automation(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<bool, DeviceContractError> {
+        Ok(self
+            .parameter_semantics_for_state(state, parameter)?
+            .is_some())
+    }
+
+    fn prepare_automated_runtime_instance(
+        &self,
+        _identity: hex_lattice::ProcessorInstanceIdentity,
+        state: &NativeDeviceState,
+        context: &DevicePreparationContext<'_>,
+        parameters: &[ParameterId],
+    ) -> Result<hex_lattice::PreparedRuntimeDevice, DeviceContractError> {
+        let processor = self
+            .prepare_runtime_factory(state, context)?
+            .ok_or(DeviceContractError::UnsupportedProcessingClass)?;
+        if parameters
+            .iter()
+            .any(|&id| !processor.supports_parameter_automation(id))
+        {
+            return Err(DeviceContractError::UnsupportedProcessingClass);
+        }
+        Ok(hex_lattice::PreparedRuntimeDevice {
+            matrix: StereoMatrix::identity(),
+            processor: Some(processor),
+        })
+    }
+
     fn prepare_matrix(
         &self,
         state: &NativeDeviceState,
@@ -181,6 +239,11 @@ impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
 
     fn supports_parameter_automation(&self, parameter: ParameterId) -> bool {
         self.parameter_automation_descriptor(parameter).is_some()
+    }
+
+    fn parameter_modulation_semantics(&self, parameter: ParameterId) -> Option<ParameterSemantics> {
+        self.supports_parameter_automation(parameter)
+            .then_some(EVENT_SEMANTICS)
     }
 
     fn runtime_version(&self) -> u32 {
