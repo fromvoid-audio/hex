@@ -34,6 +34,14 @@ impl PreparedMutableInstrumentRuntime for Factory {
     fn create_runtime(&self) -> Box<dyn MutableInstrumentRuntime> {
         Box::new(Runtime(self.0.clone()))
     }
+    fn create_runtime_with_resources(
+        &self,
+        resources: &dyn DeviceResources,
+    ) -> Result<Box<dyn MutableInstrumentRuntime>, NativeInstrumentRuntimeError> {
+        let runtime = self.create_runtime();
+        runtime.preflight_events(&[], 1, resources)?;
+        Ok(runtime)
+    }
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -147,16 +155,29 @@ mod tests {
                 resources: &resources,
             };
             let factory = prepare(&state, &context, 0).unwrap();
-            let mut pair = NativeInstrumentRuntimePair::new(
-                &factory,
-                NativeInstrumentRuntimeLimits {
-                    max_pair_bytes: 4096,
-                    max_events_per_block: 1,
-                    max_active_occurrences: 1,
-                    max_tail_frames: 4,
-                },
-            )
-            .unwrap();
+            let limits = NativeInstrumentRuntimeLimits {
+                max_pair_bytes: 4096,
+                max_events_per_block: 1,
+                max_active_occurrences: 1,
+                max_tail_frames: 4,
+            };
+            assert!(matches!(
+                NativeInstrumentRuntimePair::new(&factory, limits),
+                Err(NativeInstrumentRuntimeError::ResourceUnavailable)
+            ));
+            assert!(matches!(
+                NativeInstrumentRuntimePair::new(
+                    &factory,
+                    NativeInstrumentRuntimeLimits {
+                        max_pair_bytes: 0,
+                        ..limits
+                    }
+                ),
+                Err(NativeInstrumentRuntimeError::RuntimeBudgetExceeded)
+            ));
+            let mut pair =
+                NativeInstrumentRuntimePair::new_with_resources(&factory, limits, &resources)
+                    .unwrap();
             let bad = [DeviceResourceView {
                 identity: DeviceResourceIdentity {
                     content: [9; 32],
@@ -165,6 +186,10 @@ mod tests {
                 ..views[0]
             }];
             let stale = BorrowedDeviceResources(&bad);
+            assert!(matches!(
+                NativeInstrumentRuntimePair::new_with_resources(&factory, limits, &stale),
+                Err(NativeInstrumentRuntimeError::ResourceUnavailable)
+            ));
             assert_eq!(
                 pair.preflight_event_batch(&[], 2, &stale),
                 Err(NativeInstrumentRuntimeError::ResourceUnavailable)

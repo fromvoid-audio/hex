@@ -327,6 +327,16 @@ pub trait PreparedMutableInstrumentRuntime: Send + Sync {
     fn max_active_occurrences(&self) -> usize;
     fn max_release_tail_frames(&self) -> u64;
     fn create_runtime(&self) -> Box<dyn MutableInstrumentRuntime>;
+    /// Control-side construction after budget admission. Both twins borrow the
+    /// exact track inventory. A factory may derive bounded state or refuse a
+    /// missing source. It must not retain a borrowed PCM pointer or acquire
+    /// custody of the source. Rendering borrows the same inventory separately.
+    fn create_runtime_with_resources(
+        &self,
+        _resources: &dyn crate::DeviceResources,
+    ) -> Result<Box<dyn MutableInstrumentRuntime>, NativeInstrumentRuntimeError> {
+        Ok(self.create_runtime())
+    }
     fn as_any(&self) -> &dyn Any;
 
     /// Prepare an opt-in proof for this exact target configuration. The proof

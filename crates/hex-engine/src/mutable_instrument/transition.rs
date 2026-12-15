@@ -115,13 +115,21 @@ impl MutableInstrumentTrackRuntime {
         prepared: &dyn PreparedMutableInstrumentRuntime,
         sample_rate: u32,
     ) -> Result<Self, MutableInstrumentRuntimeError> {
+        Self::new_with_lease(prepared, sample_rate, None)
+    }
+
+    pub(crate) fn new_with_lease(
+        prepared: &dyn PreparedMutableInstrumentRuntime,
+        sample_rate: u32,
+        resources: Option<crate::native_device_resources::PreparedDeviceResourceLease>,
+    ) -> Result<Self, MutableInstrumentRuntimeError> {
         let max_tail_frames =
             max_mutable_tail_frames(sample_rate).ok_or(MutableInstrumentRuntimeError::Budget)?;
         frozen_parameters::FrozenParameters::quote(
             prepared.parameter_automation_descriptors().len(),
         )
         .ok_or(MutableInstrumentRuntimeError::Budget)?;
-        let pair = NativeInstrumentRuntimePair::new(
+        let pair = NativeInstrumentRuntimePair::new_with_resources(
             prepared,
             NativeInstrumentRuntimeLimits {
                 max_pair_bytes: MAX_STATEFUL_RUNTIME_PAIR_BYTES,
@@ -129,6 +137,10 @@ impl MutableInstrumentTrackRuntime {
                 max_active_occurrences: MAX_SIMULTANEOUS_VOICES_PER_TRACK,
                 max_tail_frames,
             },
+            resources.as_ref().map_or(
+                &hex_lattice::EMPTY_DEVICE_RESOURCES as &dyn hex_lattice::DeviceResources,
+                crate::native_device_resources::PreparedDeviceResourceLease::resources,
+            ),
         )
         .map_err(map_runtime_error)?;
         let pair_bytes = pair
@@ -161,7 +173,7 @@ impl MutableInstrumentTrackRuntime {
             source_midi_processors: Vec::new(),
             output_trim: None,
             bypass_state: super::InstrumentBypassState::new(),
-            resources: None,
+            resources,
             expression_identity: None,
             expression: None,
             primary,
