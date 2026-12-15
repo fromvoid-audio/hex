@@ -20,19 +20,23 @@ pub(super) fn prepare(
     if entry.state() != expected {
         return Err(Invalid("eq source changed; refresh and retry the edit"));
     }
-    if state.type_id() != EQ_TYPE_ID || ![EQ_TYPE_ID, EQ8_TYPE_ID].contains(&expected.type_id()) {
+    let upgrade = expected.type_id() == EQ8_TYPE_ID && state.type_id() == EQ_TYPE_ID;
+    if !upgrade
+        && (state.type_id() != expected.type_id()
+            || hex_devices::effect_panel_type(expected.type_id()) != EQ_TYPE_ID)
+    {
         return Err(Invalid("eq edit has an unsupported provider"));
     }
     expected
         .require_asset_free_processing()
         .and_then(|_| state.require_asset_free_processing())
         .map_err(|_| Invalid("eq edit cannot discard unsupported asset bindings"))?;
-    let next = EqState::decode(&state).map_err(|_| Invalid("eq edit state is malformed"))?;
-    let automation = if expected.type_id() == EQ8_TYPE_ID {
+    let next = EqState::from_editor(&state).map_err(|_| Invalid("eq edit state is malformed"))?;
+    let automation = if upgrade {
         legacy::prepare(entry, expected, &state, &next)?
     } else {
         let prior =
-            EqState::decode(expected).map_err(|_| Invalid("eq source state is malformed"))?;
+            EqState::from_editor(expected).map_err(|_| Invalid("eq source state is malformed"))?;
         let mut removed = Vec::new();
         for node in prior.nodes {
             if next.nodes.iter().any(|candidate| candidate.id == node.id) {

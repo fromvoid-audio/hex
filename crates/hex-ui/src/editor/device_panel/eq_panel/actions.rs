@@ -47,7 +47,7 @@ pub(in crate::editor::device_panel) fn nested_pair_begin_for_test(
     node_id: u32,
 ) -> bool {
     let state = current(view, device)
-        .and_then(|raw| EqState::decode(&raw).ok())
+        .and_then(|raw| EqState::from_editor(&raw).ok())
         .expect("eq state");
     let node = *state
         .node(NodeId::new(u64::from(node_id)).expect("eq node id"))
@@ -154,7 +154,7 @@ impl EditorView {
                     .map(|preview| &preview.state.project)
                     .unwrap_or(&event.state.project);
                 if let Some(entry) = accepted.device(*device)
-                    && let Ok(state) = EqState::decode(entry.state())
+                    && let Ok(state) = EqState::from_editor(entry.state())
                 {
                     creation.state = state;
                 }
@@ -172,7 +172,7 @@ impl EditorView {
                     .state
                     .project
                     .device(*device)
-                    .and_then(|entry| EqState::decode(entry.state()).ok())
+                    .and_then(|entry| EqState::from_editor(entry.state()).ok())
                     .is_some_and(|state| state == creation.state);
             if committed {
                 if panel.bank

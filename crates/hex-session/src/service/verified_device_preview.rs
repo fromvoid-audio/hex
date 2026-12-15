@@ -77,7 +77,8 @@ impl VerifiedDeviceParameterSource {
             if !pad_filter
                 && !filter_pair
                 && !matches!(active.target, GestureTarget::DeviceParameter { .. })
-                && before.state().type_id() != hex_devices::eq::EQ_TYPE_ID
+                && hex_devices::effect_panel_type(before.state().type_id())
+                    != hex_devices::eq::EQ_TYPE_ID
             {
                 return Err(SessionError::Invalid(
                     "live preview is unavailable for this control in streaming documents",

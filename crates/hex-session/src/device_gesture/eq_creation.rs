@@ -61,7 +61,7 @@ impl EqNodeCreationSnapshot {
                 },
             ));
         }
-        let mut eq = EqState::decode(entry.state())
+        let mut eq = EqState::from_editor(entry.state())
             .map_err(|_| SessionError::Invalid("eq source is unsupported or malformed"))?;
         let expected = NodeId::new(self.next_id.max(u64::from(eq.next_node_id)))
             .map_err(|_| SessionError::Invalid("eq node identity space exhausted"))?;
@@ -74,8 +74,7 @@ impl EqNodeCreationSnapshot {
             .checked_sub(self.next_id)
             .ok_or(SessionError::Invalid("eq identity reservation overflow"))?;
         let state = eq
-            .encode()
-            .and_then(|state| state.with_host_metadata_from(entry.state()))
+            .encode_for(entry.state())
             .map_err(|_| SessionError::Invalid("eq creation state is unsupported"))?;
         Ok(Command::from(
             hex_project::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {

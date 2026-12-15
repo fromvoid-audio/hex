@@ -392,7 +392,7 @@ pub(in crate::editor::device_panel) fn effect_body(
         chorus_panel::render_body(view, cx, device_id, device_view)
     } else if panel.as_str() == Ok("hex.shifter") {
         shifter_panel::render_body(view, cx, device_id, device_view)
-    } else if device_view.type_id.as_str() == Ok("hex.eq") {
+    } else if panel.as_str() == Ok("hex.eq") {
         let sample_rate = view
             .state
             .as_ref()

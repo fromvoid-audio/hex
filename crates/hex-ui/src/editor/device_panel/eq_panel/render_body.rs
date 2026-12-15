@@ -64,7 +64,7 @@ pub(in crate::editor::device_panel) fn render_body(
     sample_rate: u32,
 ) -> Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
-    let Ok(state) = EqState::decode(canonical) else {
+    let Ok(state) = EqState::from_editor(canonical) else {
         return div()
             .id("eq-unavailable")
             .child(theme::text("eq state unavailable"));
@@ -242,7 +242,7 @@ pub(in crate::editor::device_panel) fn render_body(
     }
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Effect,
-        type_id: eq::EQ_TYPE_ID,
+        type_id: canonical.type_id(),
     };
     let mut toolbar = div()
         .debug_selector(move || format!("eq-toolbar-{}", device.value()))
@@ -296,7 +296,7 @@ pub(in crate::editor::device_panel) fn render_body(
     }
     toolbar = toolbar.child(theme::text(format!("{} / 64", state.nodes.len())));
     toolbar = {
-        let control = spectrum::toggle(view, cx, device, owner, eq::EQ_TYPE_ID);
+        let control = spectrum::toggle(view, cx, device, owner, canonical.type_id());
         toolbar.child(control)
     };
     let show_input = view

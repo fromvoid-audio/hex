@@ -55,7 +55,7 @@ pub(super) fn audition(view: &mut EditorView, device: DeviceId, id: NodeId) {
     let Some(encoded) = current(view, device) else {
         return;
     };
-    let Ok(settings) = EqState::decode(&encoded) else {
+    let Ok(settings) = EqState::from_editor(&encoded) else {
         return;
     };
     let Ok(node) = settings.node(id) else {
@@ -68,7 +68,7 @@ pub(super) fn audition(view: &mut EditorView, device: DeviceId, id: NodeId) {
     };
     if let Some(audio) = view.audio.as_mut() {
         let target = hex_audio::processor_audition::ProcessorAuditionTarget {
-            identity: hex_engine::PostNodeIdentity::new(owner, device.value(), eq::EQ_TYPE_ID),
+            identity: hex_engine::PostNodeIdentity::new(owner, device.value(), encoded.type_id()),
             project_generation: view.project_generation,
             activation_floor: floor,
             sample_rate_hz: audio.sample_rate,
@@ -126,7 +126,7 @@ pub(in crate::editor::device_panel) fn toggle_selected_nodes_enabled(
     let Some(expected) = current(view, device) else {
         return false;
     };
-    let Ok(decoded) = EqState::decode(&expected) else {
+    let Ok(decoded) = EqState::from_editor(&expected) else {
         return false;
     };
     let active_ids: Vec<NodeId> = selected_ids
@@ -263,7 +263,7 @@ pub(super) fn begin_creation(
     };
     let sample_rate = project.sample_rate();
     let result: Result<Creation, String> = (|| {
-        let mut state = EqState::decode(&expected).map_err(|e| e.to_string())?;
+        let mut state = EqState::from_editor(&expected).map_err(|e| e.to_string())?;
         let id =
             NodeId::new(next_id.max(u64::from(state.next_node_id))).map_err(|e| e.to_string())?;
         let mut node = Node::new(id, frequency_from_x(position[0], sample_rate), 0.0, bank)
@@ -458,7 +458,7 @@ pub(super) fn handle_event(
     let Some(expected) = current(view, device) else {
         return;
     };
-    let Ok(state) = EqState::decode(&expected) else {
+    let Ok(state) = EqState::from_editor(&expected) else {
         return;
     };
     let Ok(node) = state.node(id) else {

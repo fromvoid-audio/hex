@@ -583,8 +583,8 @@ impl Pending {
         self.insertion.destination.devices(project).is_ok()
             && project.next_identity() == self.next_identity
             && project.device(device).is_some_and(|device| {
-                device.state().type_id()
-                    == hex_lattice_contract::DeviceTypeId::from_static("hex.eq")
+                hex_devices::effect_panel_type(device.state().type_id())
+                    == hex_devices::eq::EQ_TYPE_ID
             })
     }
 

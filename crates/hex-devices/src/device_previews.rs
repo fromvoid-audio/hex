@@ -48,6 +48,9 @@ pub fn effect_preview_state(
     let package = crate::native_registry()?
         .definition(state.type_id())
         .ok_or(InvalidDescriptor)?;
+    if package.editor_type() == panel {
+        return package.editor_state(state);
+    }
     let builtin = crate::builtin_effect_registry()?
         .definition(panel)
         .ok_or(InvalidDescriptor)?;
