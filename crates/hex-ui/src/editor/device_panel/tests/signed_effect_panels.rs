@@ -12,6 +12,7 @@ macro_rules! panel {
     };
 }
 
+panel!(filter, "filter");
 panel!(gate, "gate");
 panel!(compressor, "compressor");
 panel!(limiter, "limiter");
@@ -51,8 +52,15 @@ fn exercise(cx: &mut TestAppContext, name: &str) {
     else {
         panic!("fresh library")
     };
-    activate_installed(&root, &record).unwrap();
     let package = DeviceTypeId::new(&record.type_id).unwrap();
+    if name == "filter" {
+        assert!(!hex_audio::spectrum_target::supports_spectrum(package));
+    }
+    activate_installed(&root, &record).unwrap();
+    if name == "filter" {
+        filter_ui_tests::exercise_filter(cx, package);
+        return;
+    }
     let builtin = DeviceTypeId::new(&format!("hex.{name}")).unwrap();
     let (service, state, track, device) = actor_native_effect_fixture(package);
     let original = state.project.track(track).unwrap().devices()[0]

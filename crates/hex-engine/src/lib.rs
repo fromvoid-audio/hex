@@ -125,12 +125,12 @@ pub use native_device_view::{
     native_device_parameter_for_class, native_device_port_capabilities_for_class,
     native_device_ports_for_class, native_device_view, native_device_view_for_class,
     native_effect_admitted_for_nested_parent, native_effect_admitted_for_source_child,
-    native_effect_frequency_response, patch_sampler_parameter_on_control,
-    patch_sampler_slices_on_control, project_device_ancestor_bypassed,
-    project_device_nesting_depth, sampler_parameter_active_on_control,
-    sampler_parameter_value_on_control, sampler_replacement_template_on_control,
-    sampler_slices_on_control, validate_native_device_state_for_class,
-    validate_sampler_replacement_on_control,
+    native_effect_frequency_response, native_effect_supports_spectrum,
+    patch_sampler_parameter_on_control, patch_sampler_slices_on_control,
+    project_device_ancestor_bypassed, project_device_nesting_depth,
+    sampler_parameter_active_on_control, sampler_parameter_value_on_control,
+    sampler_replacement_template_on_control, sampler_slices_on_control,
+    validate_native_device_state_for_class, validate_sampler_replacement_on_control,
 };
 pub use signal_graph::validate_project_device_port_graph;
 

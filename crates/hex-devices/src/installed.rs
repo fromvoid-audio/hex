@@ -178,6 +178,7 @@ fn matching_panel(
     definition: &dyn NativeDeviceDefinition,
 ) -> Option<(DeviceTypeId, DeviceTypeId)> {
     let builtin = DeviceTypeId::from_static(match id.as_str().ok()? {
+        "hex.pkg.filter.full" => "hex.filter",
         "hex.pkg.gate.full" => "hex.gate",
         "hex.pkg.compressor.full" => "hex.compressor",
         "hex.pkg.limiter.full" => "hex.limiter",

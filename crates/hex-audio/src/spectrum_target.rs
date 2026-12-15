@@ -14,7 +14,7 @@ pub use targets::{MAX_SPECTRUM_TARGETS, SpectrumTargetRequest, SpectrumTargets};
 
 /// Only processors with a mounted frequency display can request an FFT tap.
 pub fn supports_spectrum(kind: hex_engine::DeviceTypeId) -> bool {
-    matches!(kind.as_str(), Ok("hex.eq" | "hex.eq8" | "hex.filter"))
+    hex_engine::native_effect_supports_spectrum(kind)
 }
 
 pub const TARGET_COMMAND_CAPACITY: usize = 8;

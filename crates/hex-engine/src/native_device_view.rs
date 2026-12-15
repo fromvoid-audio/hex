@@ -248,6 +248,14 @@ pub fn native_device_parameter_for_class(
         .map_err(|error| Invalid(error.message()))
 }
 
+/// Admission only. Keep the actual processor identity for capture and display.
+pub fn native_effect_supports_spectrum(kind: DeviceTypeId) -> bool {
+    matches!(
+        hex_devices::effect_panel_type(kind).as_str(),
+        Ok("hex.eq" | "hex.eq8" | "hex.filter")
+    )
+}
+
 pub fn native_effect_frequency_response(
     state: &NativeDeviceState,
     sample_rate: u32,
