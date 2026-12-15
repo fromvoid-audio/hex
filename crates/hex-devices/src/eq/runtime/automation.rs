@@ -342,10 +342,12 @@ impl EqRuntime {
         let mut live_grants = [None; hex_lattice::MAX_TRANSIENT_BATCH];
         let mut live_count = 0usize;
         let mut has_gain_or_mode = false;
+        let mut modulated_node_mask = 0_u64;
         let mut preflight_nodes = Nodes::new(&self.configuration);
         let mut nodes = Nodes::new(&self.configuration);
         for (slot, &id) in bindings.iter_mut().zip(ids) {
             let is_live = values.is_live_transient_override(id);
+            let is_modulated = values.has_sample_rate_modulation(id);
             match self
                 .configuration
                 .parameters
@@ -360,6 +362,9 @@ impl EqRuntime {
                         if is_live {
                             preflight_nodes.add_live_node_field(&self.configuration, index, field);
                             nodes.add_live_node_field(&self.configuration, index, field);
+                        }
+                        if is_modulated {
+                            modulated_node_mask |= 1_u64 << index;
                         }
                     } else {
                         has_gain_or_mode = true;
@@ -402,10 +407,10 @@ impl EqRuntime {
                     }
                 }
             }
-            let mut live_bits = preflight_nodes.live_mask;
-            while live_bits != 0 {
-                let index = live_bits.trailing_zeros() as usize;
-                live_bits &= live_bits - 1;
+            let mut checked_bits = preflight_nodes.live_mask | modulated_node_mask;
+            while checked_bits != 0 {
+                let index = checked_bits.trailing_zeros() as usize;
+                checked_bits &= checked_bits - 1;
                 if let Some(patch) = preflight_nodes.patches[index]
                     && patch.node.enabled
                     && !stages_are_finite(&design(patch.node, self.sample_rate))
@@ -1338,5 +1343,136 @@ mod live_transient_batch_tests {
         );
         nan_chain.rollback_block();
         assert_eq!(buf, untouched);
+    }
+
+    #[test]
+    fn per_band_eq_node_parameters_declare_sample_rate_modulation_and_modulate_audio() {
+        use hex_lattice::{NativeParameterAutomation, PreparedOwnedProcessorRuntime};
+        use hex_lattice_contract::ParameterModulation;
+
+        let mut eq = EqState::default();
+        let node_id = NodeId::new(1).unwrap();
+        let mut bell = Node::new(node_id, 1_000.0, 0.0, 0).unwrap();
+        bell.kind = NodeKind::Bell;
+        bell.q = 1.4;
+        eq.add(bell).unwrap();
+        let mut shelf = Node::new(NodeId::new(2).unwrap(), 200.0, 0.0, 1).unwrap();
+        shelf.kind = NodeKind::LowShelf;
+        shelf.legacy_shelf = true;
+        eq.add(shelf).unwrap();
+
+        let encoded = eq.encode().unwrap();
+        let freq_id = node_id.parameter(NodeParameter::Frequency).unwrap();
+        let gain_id = node_id.parameter(NodeParameter::Gain).unwrap();
+        let q_id = node_id.parameter(NodeParameter::Q).unwrap();
+        let legacy_gain_id = NodeId::new(2)
+            .unwrap()
+            .parameter(NodeParameter::Gain)
+            .unwrap();
+
+        for id in [freq_id, gain_id, q_id, OUTPUT_GAIN] {
+            let sem = EQ_DEFINITION
+                .parameter_semantics_for_state(&encoded, id)
+                .unwrap()
+                .expect("semantics");
+            assert_eq!(sem.modulation, ParameterModulation::SampleRate);
+        }
+        assert_eq!(
+            EQ_DEFINITION
+                .parameter_semantics_for_state(&encoded, MODE)
+                .unwrap()
+                .unwrap()
+                .modulation,
+            ParameterModulation::Unsupported
+        );
+        assert_eq!(
+            EQ_DEFINITION
+                .parameter_semantics_for_state(&encoded, legacy_gain_id)
+                .unwrap()
+                .unwrap()
+                .modulation,
+            ParameterModulation::Unsupported
+        );
+
+        let prepared = PreparedEq::prepare(eq, 48_000, &[freq_id, gain_id, q_id]).unwrap();
+        for id in [freq_id, gain_id, q_id] {
+            assert_eq!(
+                prepared
+                    .parameter_modulation_semantics(id)
+                    .map(|s| s.modulation),
+                Some(ParameterModulation::SampleRate)
+            );
+        }
+        assert!(prepared.parameter_modulation_semantics(MODE).is_none());
+
+        struct ModValues {
+            ids: [ParameterId; 1],
+            gain_db: f32,
+        }
+        impl NativeParameterAutomation for ModValues {
+            fn parameter_ids(&self) -> &[ParameterId] {
+                &self.ids
+            }
+            fn value_at(&self, id: ParameterId, _offset: usize) -> Option<ParameterValue> {
+                (id == self.ids[0]).then_some(ParameterValue::Float(self.gain_db))
+            }
+            fn values_at(
+                &self,
+                _offset: usize,
+                out: &mut [Option<ParameterValue>],
+            ) -> Result<(), DeviceContractError> {
+                out[0] = Some(ParameterValue::Float(self.gain_db));
+                Ok(())
+            }
+            fn has_sample_rate_modulation(&self, id: ParameterId) -> bool {
+                id == self.ids[0]
+            }
+        }
+
+        let mut base_runtime = prepared.create_runtime().unwrap();
+        let mut mod_runtime = prepared.create_runtime().unwrap();
+        let tone: Vec<StereoFrame> = (0..512)
+            .map(|i| {
+                let s = 0.25 * (2.0 * std::f32::consts::PI * 1_000.0 * (i as f32) / 48_000.0).sin();
+                [s, s]
+            })
+            .collect();
+        let mut base_buf = tone.clone();
+        let mut mod_buf = tone;
+        let flat = ModValues {
+            ids: [gain_id],
+            gain_db: 0.0,
+        };
+        let boosted = ModValues {
+            ids: [gain_id],
+            gain_db: 12.0,
+        };
+        struct NoRes;
+        impl hex_lattice::DeviceResources for NoRes {
+            fn len(&self) -> usize {
+                0
+            }
+            fn get(&self, _: usize) -> Option<hex_lattice::DeviceResourceView<'_>> {
+                None
+            }
+        }
+        base_runtime
+            .process_block_with_automation(&mut base_buf, None, &flat, &NoRes)
+            .unwrap();
+        mod_runtime
+            .process_block_with_automation(&mut mod_buf, None, &boosted, &NoRes)
+            .unwrap();
+
+        let rms = |buf: &[StereoFrame]| -> f32 {
+            let tail = &buf[256..];
+            (tail.iter().map(|f| f[0] * f[0]).sum::<f32>() / tail.len() as f32).sqrt()
+        };
+        assert!(mod_buf.iter().all(|f| f[0].is_finite() && f[1].is_finite()));
+        assert!(
+            rms(&mod_buf) > rms(&base_buf) * 2.0,
+            "modulated +12 dB 1 kHz bell must audibly boost 1 kHz tone (base={}, mod={})",
+            rms(&base_buf),
+            rms(&mod_buf)
+        );
     }
 }
