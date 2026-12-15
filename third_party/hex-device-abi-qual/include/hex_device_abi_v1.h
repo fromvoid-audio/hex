@@ -116,6 +116,16 @@ extern "C" {
  * bit i%64 of word i/64. A set bit means direct sample-rate modulation.
  * void hex_device_abi_v1_instrument_modulation(void *, const uint64_t (*)[10]); */
 #define HEX_CAP_INSTRUMENT_MODULATION (1ull << 29)
+/* Control only, after tuning and before bank preparation. A nonzero source
+ * may have no mapped target (parameter zero). Amount and endpoints in [-1,1].
+ * int32_t hex_device_abi_v1_prepare_pressure(void *, const HexAbiPressureRoute *); */
+#define HEX_CAP_INSTRUMENT_PRESSURE (1ull << 30)
+typedef struct {
+    uint64_t source;
+    uint32_t parameter;
+    float amount;
+    float range[2];
+} HexAbiPressureRoute;
 typedef struct HexAbiInstrumentClock {
     uint32_t frames;
     uint32_t transport; /* 0 unknown, 1 stopped, 2 running */

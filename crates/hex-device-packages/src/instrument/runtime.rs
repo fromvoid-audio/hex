@@ -41,6 +41,7 @@ fn send_instrument_clock(
 pub(super) struct InstalledInstrumentRuntime<const N: usize, const R: usize> {
     pub(super) instance: Option<PackageInstance>,
     pub(super) capabilities: u64,
+    pub(super) pressure_enabled: bool,
     pub(super) supports_borrowed_resources: bool,
     pub(super) bindings: super::Bindings<R>,
     pub(super) max_release_tail_frames: u64,
@@ -67,6 +68,7 @@ pub(super) struct InstrumentRuntimeInit<const N: usize, const R: usize> {
     pub(super) instance: Option<PackageInstance>,
     pub(super) faulted: bool,
     pub(super) capabilities: u64,
+    pub(super) pressure_enabled: bool,
     pub(super) max_release_tail_frames: u64,
     pub(super) bindings: super::Bindings<R>,
     pub(super) param_count: usize,
@@ -81,6 +83,7 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
         Self {
             instance: init.instance,
             capabilities: init.capabilities,
+            pressure_enabled: init.pressure_enabled,
             supports_borrowed_resources: (init.capabilities & CAP_BORROWED_RESOURCES) != 0,
             bindings: init.bindings,
             max_release_tail_frames: init.max_release_tail_frames,
@@ -124,7 +127,7 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
     }
 
     pub(super) fn supports_note_expression(&self) -> bool {
-        (self.capabilities & CAP_NOTE_EXPRESSION) != 0
+        self.pressure_enabled || (self.capabilities & CAP_NOTE_EXPRESSION) != 0
     }
 
     pub(super) fn supports_channel_expression(&self) -> bool {
@@ -792,6 +795,7 @@ mod tests {
                 len: 0,
             },
             param_count: 3,
+            pressure_enabled: false,
             param_descriptors: descriptors,
             modulation: [None; PACKAGE_ABI_MAX_PARAMS as usize],
             base_values,

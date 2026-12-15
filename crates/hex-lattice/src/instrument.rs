@@ -341,6 +341,12 @@ pub trait NativeInstrumentDefinition: NativeDeviceMetadata {
         false
     }
 
+    /// A dedicated per-occurrence pressure source can be prepared for
+    /// carrier mapping. Independent of ordinary MIDI expression support.
+    fn supports_pressure_mapping(&self) -> bool {
+        false
+    }
+
     /// Whether live controllers can send independent pitch bends for held
     /// notes. This does not require the separate note pressure capability.
     fn supports_per_note_pitch(&self) -> bool {

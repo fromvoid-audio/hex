@@ -1072,9 +1072,36 @@ enum Fm4MappingFixture {
 }
 
 fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFixture) {
+    exercise_fm4_provider(cx, fixture, hex_devices::fm4::device::FM4_TYPE_ID);
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[gpui::test]
+#[ignore = "requires locally built signed fm4"]
+fn signed_fm4_pressure(cx: &mut TestAppContext) {
+    use hex_session::package_ingress::{InstallOutcome, PendingDeviceInstall, activate_installed};
+    let kit = std::path::PathBuf::from(std::env::var_os("HEX_TEST_INSTRUMENTS").unwrap());
+    let root = std::path::PathBuf::from(std::env::var_os("HEX_TEST_LIBRARY").unwrap());
+    let InstallOutcome::Installed(record) =
+        PendingDeviceInstall::inspect(&kit.join("fm4.hexdevice"))
+            .unwrap()
+            .install_approved(&root)
+            .unwrap()
+    else {
+        panic!("fresh library")
+    };
+    activate_installed(&root, &record).unwrap();
+    let id = hex_lattice_contract::DeviceTypeId::new(&record.type_id).unwrap();
+    exercise_fm4_provider(cx, Fm4MappingFixture::Pressure, id);
+}
+
+fn exercise_fm4_provider(
+    cx: &mut TestAppContext,
+    fixture: Fm4MappingFixture,
+    type_id: hex_lattice_contract::DeviceTypeId,
+) {
     cx.update(hex_widgets::bind_numeric_control_keys);
-    use hex_devices::fm4::device::{FM4_DEFINITION, FM4_TYPE_ID, parameter};
-    use hex_lattice_contract::NativeDeviceMetadata;
+    use hex_devices::fm4::device::parameter;
     use hex_project::{DeviceAutomationTarget, ModulationDestination};
 
     let pressure = matches!(fixture, Fm4MappingFixture::Pressure);
@@ -1089,13 +1116,15 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
     let edge_targets = [parameter::modulation(2, 1), parameter::modulation(3, 2)];
     let service = Service::new(48_000, 8, 8_000_000).unwrap();
     receive_service_event(&service);
-    let mut original = FM4_DEFINITION.default_state().unwrap();
+    let registry = hex_devices::native_instrument_registry().unwrap();
+    let definition = registry.definition(type_id).unwrap();
+    let mut original = definition.default_state().unwrap();
     if output_trim {
         original = original.with_output_gain_millidb(-6_000).unwrap();
     }
     if edges {
         for id in edge_targets {
-            original = FM4_DEFINITION
+            original = definition
                 .patch_parameter(&original, id, ParameterValue::Float(0.25))
                 .unwrap();
         }
@@ -1451,7 +1480,7 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
             assert_eq!(
                 route.destination,
                 ModulationDestination::Device {
-                    device_type: FM4_TYPE_ID,
+                    device_type: type_id,
                     target: DeviceAutomationTarget::HostOutputGain,
                     vst3_class: None,
                 }
@@ -1583,7 +1612,7 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
             assert_eq!(
                 route.destination,
                 ModulationDestination::Device {
-                    device_type: FM4_TYPE_ID,
+                    device_type: type_id,
                     target: DeviceAutomationTarget::Parameter(target),
                     vst3_class: None,
                 }

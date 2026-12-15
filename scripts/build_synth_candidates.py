@@ -37,7 +37,7 @@ def main():
             capabilities = 2 | 8 | 16 | (1 << 24) | (1 << 26) | (1 << 28) | ((1 << 16) if analytic else 4 | 128 | 1024)
             modulation = name == "fm4"
             if modulation:
-                capabilities |= (1 << 29) | (1 << 16)
+                capabilities |= (1 << 29) | (1 << 16) | (1 << 30)
             clocked = name == "operator"
             if clocked:
                 capabilities |= 1 << 27
@@ -57,7 +57,7 @@ def main():
             if resource_tail:
                 capabilities |= (1 << 21) | (1 << 5)
             package = "hex.pkg.sampler.modes" if resource_tail else f"hex.pkg.{name}.full"
-            patch = {"sine": 3, "operator": 6, "sampler": 6, "fm4": 5}.get(name, 4)
+            patch = {"sine": 3, "operator": 6, "sampler": 6, "fm4": 6}.get(name, 4)
             source = work / f"{name}.c"
             source.write_text(f'#define SOURCE_ID "hex.instrument.{name}"\n'
                               f'#define PACKAGE_ID "{package}"\n'
