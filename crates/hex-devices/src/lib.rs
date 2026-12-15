@@ -186,6 +186,12 @@ pub fn native_registry()
     if let Some(registry) = installed::effects() {
         return Ok(registry);
     }
+    builtin_effect_registry()
+}
+
+// Drum Rack's legacy pad processor path cannot run owned package effects.
+fn builtin_effect_registry()
+-> Result<hex_lattice::NativeDeviceRegistry<'static>, DeviceContractError> {
     if let Some(&existing) = BUILTIN_NATIVE_DEVICE_REGISTRY.get() {
         return Ok(existing);
     }
@@ -194,9 +200,12 @@ pub fn native_registry()
     Ok(created)
 }
 
-/// The immutable catalog of leaf native instruments (excluding composite racks).
+/// A snapshot of built-in and approved leaf instruments, excluding composite racks.
 pub fn native_leaf_instrument_registry()
 -> Result<&'static hex_lattice::NativeInstrumentRegistry<'static>, DeviceContractError> {
+    if let Some(registry) = installed::instrument_leaves() {
+        return Ok(registry);
+    }
     if let Some(existing) = BUILTIN_LEAF_INSTRUMENT_REGISTRY.get() {
         return Ok(existing);
     }
@@ -221,8 +230,8 @@ pub fn native_instrument_registry()
         existing
     } else {
         let leaf = native_leaf_instrument_registry()?;
-        let created =
-            hex_lattice::drum_rack::DrumRackDefinition::new(leaf)?.with_effects(native_registry()?);
+        let created = hex_lattice::drum_rack::DrumRackDefinition::new(leaf)?
+            .with_effects(builtin_effect_registry()?);
         let _ = BUILTIN_DRUM_RACK_DEFINITION.set(created);
         BUILTIN_DRUM_RACK_DEFINITION
             .get()

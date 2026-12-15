@@ -2,6 +2,7 @@
 //! for 'static. Retain one generation per type until exit, bounded by the same
 //! limit as Lattice. Readers never take the control-side writer lock.
 use crate::{native_instrument_registry, native_registry};
+use hex_lattice::drum_rack::{DRUM_RACK_TYPE_ID, DrumRackDefinition};
 use hex_lattice::midi_processor::{NativeMidiProcessorDefinition, NativeMidiProcessorRegistry};
 use hex_lattice::midi_rack::{MIDI_RACK_TYPE_ID, MidiRackDefinition};
 use hex_lattice::{
@@ -66,9 +67,13 @@ impl<T: ?Sized, D: ?Sized + 'static, R: Copy> Snapshots<T, D, R> {
             .find_map(|(key, value)| (*key == id).then_some(value))
     }
 
-    fn current(&self) -> Option<R> {
+    fn latest(&self) -> Option<&Slot<T, D, R>> {
         let index = self.count.load(Ordering::Acquire).checked_sub(1)?;
-        self.slots[index].registry.get().copied()
+        self.slots.get(index)
+    }
+
+    fn current(&self) -> Option<R> {
+        self.latest()?.registry.get().copied()
     }
 
     // Only called under WRITER after checking the type ID and metadata.
@@ -113,7 +118,7 @@ static EFFECTS: Snapshots<
     NativeDeviceRegistry<'static>,
 > = Snapshots::new();
 static INSTRUMENTS: Snapshots<
-    dyn NativeInstrumentDefinition + Send,
+    InstrumentGeneration,
     dyn NativeInstrumentDefinition,
     NativeInstrumentRegistry<'static>,
 > = Snapshots::new();
@@ -160,6 +165,44 @@ pub fn publish_effect_on_control(
     )
 }
 
+// A pad and its containing rack must resolve the same approved leaves.
+// Keep both views alive with their shared immutable generation.
+struct InstrumentGeneration {
+    instrument: Box<dyn NativeInstrumentDefinition + Send>,
+    leaves: OnceLock<Vec<&'static dyn NativeInstrumentDefinition>>,
+    registry: OnceLock<NativeInstrumentRegistry<'static>>,
+    rack: OnceLock<DrumRackDefinition<'static>>,
+}
+
+impl InstrumentGeneration {
+    fn extend(
+        &'static self,
+        definitions: &mut Vec<&'static dyn NativeInstrumentDefinition>,
+    ) -> Result<(), DeviceContractError> {
+        let rack_index = definitions
+            .iter()
+            .position(|d| d.type_id() == DRUM_RACK_TYPE_ID)
+            .ok_or(DeviceContractError::WrongDeviceType)?;
+        definitions.push(self.instrument.as_ref());
+        let leaves = self.leaves.get_or_init(|| {
+            definitions
+                .iter()
+                .copied()
+                .filter(|d| d.type_id() != DRUM_RACK_TYPE_ID)
+                .collect()
+        });
+        let registry = NativeInstrumentRegistry::new(leaves)?;
+        let rack = DrumRackDefinition::new(self.registry.get_or_init(|| registry))?
+            .with_effects(crate::builtin_effect_registry()?);
+        definitions[rack_index] = self.rack.get_or_init(|| rack);
+        Ok(())
+    }
+}
+
+pub(super) fn instrument_leaves() -> Option<&'static NativeInstrumentRegistry<'static>> {
+    INSTRUMENTS.latest()?.owner.get()?.registry.get()
+}
+
 pub fn publish_instrument_on_control(
     definition: impl NativeInstrumentDefinition + Send + 'static,
     presentation: InstalledPresentation,
@@ -171,13 +214,15 @@ pub fn publish_instrument_on_control(
     let id = definition.type_id();
     NativeInstrumentRegistry::new(&[&definition])?;
     INSTRUMENTS.publish(
-        Box::new(definition),
+        Box::new(InstrumentGeneration {
+            instrument: Box::new(definition),
+            leaves: OnceLock::new(),
+            registry: OnceLock::new(),
+            rack: OnceLock::new(),
+        }),
         (id, presentation),
         native_instrument_registry()?.definitions(),
-        |owner, next| {
-            next.push(owner);
-            Ok(())
-        },
+        InstrumentGeneration::extend,
         NativeInstrumentRegistry::new,
     )
 }
