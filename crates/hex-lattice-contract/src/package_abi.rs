@@ -116,6 +116,10 @@ pub const CAP_PREPARED_TAIL: u64 = 1 << 18;
 /// Instrument-only control call through the borrowed resource entry after
 /// state and parameter preparation. No PCM pointer may outlive that call.
 pub const CAP_RESOURCE_PREPARE: u64 = 1 << 19;
+/// After resource preparation, an empty bank queries the final latency and
+/// release bound without changing the configured instrument. The initial
+/// nonempty bank reports provisional timing, still within descriptor bounds.
+pub const CAP_RESOURCE_TAIL: u64 = 1 << 21;
 /// One silent frame, no events or other flags. Do not advance DSP history.
 pub const PROCESS_PREPARE_RESOURCES: u32 = 8;
 /// Default limit for sample-offset parameter events per process call.
@@ -231,6 +235,7 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_INSTRUMENT_PREPARE
     | CAP_PREPARED_TAIL
     | CAP_RESOURCE_PREPARE
+    | CAP_RESOURCE_TAIL
     | CAP_MIDI_PROCESSOR;
 
 /// Note & expressive event kinds in [`AbiNoteEvent::kind`].
@@ -350,6 +355,12 @@ impl AbiDescriptor {
         if self.capabilities & CAP_RESOURCE_PREPARE != 0
             && (self.device_kind != DEVICE_KIND_INSTRUMENT
                 || self.capabilities & CAP_BORROWED_RESOURCES == 0)
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
+        if self.capabilities & CAP_RESOURCE_TAIL != 0
+            && (self.capabilities & CAP_RESOURCE_PREPARE == 0
+                || self.capabilities & CAP_PREPARED_TAIL == 0)
         {
             return Err(AbiStatus::InvalidArg);
         }
@@ -1335,6 +1346,13 @@ mod tests {
         assert_eq!(desc.validate(), Err(AbiStatus::InvalidArg));
         desc.capabilities |= CAP_BORROWED_RESOURCES;
         assert!(desc.validate().is_ok());
+        let mut timed = desc;
+        timed.capabilities |= CAP_RESOURCE_TAIL;
+        assert_eq!(timed.validate(), Err(AbiStatus::InvalidArg));
+        timed.capabilities |= CAP_PREPARED_TAIL | CAP_INSTRUMENT_PREPARE | CAP_TYPED_PARAMETERS;
+        assert!(timed.validate().is_ok());
+        timed.capabilities &= !CAP_RESOURCE_PREPARE;
+        assert_eq!(timed.validate(), Err(AbiStatus::InvalidArg));
         let mut call = AbiProcessContext::new(48000, 1, 0, 0);
         call.flags = PROCESS_PREPARE_RESOURCES;
         assert!(call.validate_for_capabilities(desc.capabilities).is_ok());

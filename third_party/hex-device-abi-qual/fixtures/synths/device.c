@@ -10,11 +10,11 @@ extern uint32_t synth_count(const uint8_t (*)[128]);
 extern bool synth_param(const uint8_t (*)[128], uint32_t, HexAbiParameterDescriptor *);
 extern Synth *synth_new(const uint8_t (*)[128], uint32_t);
 extern void synth_free(Synth *);
-extern bool synth_render(Synth *, float (*)[512][2], uint32_t, const HexAbiParamEvent (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, const HexAbiNoteEvent (*)[64], uint32_t, uint32_t, const HexAbiResourceView *(*)[64], uint32_t);
+extern bool synth_render(Synth *, float (*)[512][2], uint32_t, const HexAbiParamEvent (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, const HexAbiNoteEvent (*)[64], uint32_t, uint32_t, const HexAbiResourceView *(*)[64], uint32_t, uint32_t *);
 
 typedef struct {
     Synth *synth;
-    uint32_t rate;
+    uint32_t rate, tail;
     HexAbiParamEvent params[HEX_PACKAGE_ABI_WIDE_PARAMS];
     HexAbiNoteEvent notes[64];
     float audio[512][2];
@@ -25,10 +25,11 @@ static int32_t describe(HexAbiDescriptor *d) {
     *d = (HexAbiDescriptor){
         .struct_size = sizeof(*d), .magic = HEX_PACKAGE_ABI_MAGIC,
         .abi_version = 1, .device_kind = HEX_DEVICE_KIND_INSTRUMENT,
-        .state_version = 1, .ui_version = 1, .package_major = 1, .package_patch = PREPARE,
+        .state_version = 1, .ui_version = 1, .package_major = 1, .package_patch = PREPARE + RESOURCE_TAIL,
         .capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_ZERO_LATENCY |
             (PREPARE ? HEX_CAP_INSTRUMENT_PREPARE | HEX_CAP_PREPARED_TAIL : 0) |
             (BORROWED ? HEX_CAP_BORROWED_RESOURCES | HEX_CAP_RESOURCE_PREPARE : 0) |
+            (RESOURCE_TAIL ? HEX_CAP_RESOURCE_TAIL : 0) |
             (WIDE ? HEX_CAP_WIDE_PARAMETERS : 0) |
             (ANALYTIC ? HEX_CAP_INSTRUMENT_RESET :
              HEX_CAP_PARAMETER_EVENTS | HEX_CAP_TYPED_PARAMETERS | HEX_CAP_CHANNEL_EXPRESSION),
@@ -88,7 +89,7 @@ static int32_t process_resources(void *instance, const HexAbiProcessContext *ctx
     const HexAbiResourceView *sources[64] = {0};
     for (uint32_t i = 0; i < count; ++i) sources[i] = &views[i];
     if (!synth_render(s->synth, &s->audio, ctx->frames, &s->params, ctx->param_event_count,
-                      &s->notes, ctx->note_event_count, ctx->flags, &sources, count)) return HEX_ABI_INVALID_ARG;
+                      &s->notes, ctx->note_event_count, ctx->flags, &sources, count, &s->tail)) return HEX_ABI_INVALID_ARG;
     memcpy(output, s->audio, ctx->frames * sizeof(s->audio[0]));
     return HEX_ABI_OK;
 }
@@ -118,12 +119,18 @@ extern Synth *synth_prepare(const uint8_t (*)[128], uint32_t, const float (*)[HE
 int32_t hex_device_abi_v1_prepare(void *instance, const float *values, uint32_t count, uint32_t *timing) {
     Instance *s = instance;
     if (!s || !values || count > HEX_PACKAGE_ABI_WIDE_PARAMS || !timing) return HEX_ABI_INVALID_ARG;
+    if (RESOURCE_TAIL && !count) {
+        timing[0] = 0;
+        timing[1] = s->tail;
+        return HEX_ABI_OK;
+    }
     float bank[HEX_PACKAGE_ABI_WIDE_PARAMS] = {0};
     memcpy(bank, values, count * sizeof(*values));
     Synth *next = synth_prepare(&source_id, s->rate, &bank, count, &timing[1]);
     if (!next) return HEX_ABI_INVALID_ARG;
     synth_free(s->synth);
     s->synth = next;
+    s->tail = timing[1];
     timing[0] = 0;
     return HEX_ABI_OK;
 }

@@ -363,6 +363,7 @@ pub extern "C" fn synth_render(
     flags: u32,
     sources: &[Option<&table::Source>; 64],
     count: u32,
+    tail: &mut u32,
 ) -> bool {
     let (Some(block), Some(params), Some(notes)) = (
         audio.get_mut(..frames as usize),
@@ -384,7 +385,7 @@ pub extern "C" fn synth_render(
                 );
             }
             let next = match s {
-                Synth::Sampler(settings) => settings.bind(resources),
+                Synth::Sampler(settings) => settings.bind(resources, tail),
                 Synth::Multisample(settings) => settings.bind(resources),
                 Synth::Unbound(authored, rate, live) => {
                     table::bind(authored, *rate, live, resources)

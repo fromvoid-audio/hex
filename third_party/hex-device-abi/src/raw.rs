@@ -591,7 +591,11 @@ impl RawPackageInstance {
             return Err(AbiStatus::InvalidState);
         }
         let prepare = self.lease.prepare.ok_or(AbiStatus::UnsupportedAbi)?;
-        if values.len() != self.lease.descriptor.parameter_count as usize
+        let query = values.is_empty()
+            && self.lease.descriptor.capabilities
+                & hex_lattice_contract::package_abi::CAP_RESOURCE_TAIL
+                != 0;
+        if (!query && values.len() != self.lease.descriptor.parameter_count as usize)
             || values.iter().any(|v| !v.is_finite())
         {
             return Err(AbiStatus::InvalidArg);

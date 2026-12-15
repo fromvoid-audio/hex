@@ -1,11 +1,13 @@
-//! Classic playback only. Resolve normalized region controls against the
+//! Resolve normalized region controls against the
 //! admitted source on control. No media or native state enters the archive.
 use super::*;
 use hex_devices::sampler::{
-    catalog::{DEFINITION, RELEASE},
+    MAX_SLICES,
+    catalog::DEFINITION,
     control::{
         SamplerParameter::{self, *},
-        patch_sampler_parameter_on_control, sampler_parameter_value_on_control,
+        SamplerSliceEdit, patch_sampler_parameter_on_control, patch_sampler_slices_on_control,
+        sampler_parameter_value_on_control,
     },
     state::SamplerState,
 };
@@ -102,6 +104,50 @@ pub(super) fn metadata() -> Option<Metadata> {
             presentation: ParameterPresentation::Linear,
         });
     }
+    for (id, label, kind, default) in [
+        (
+            53,
+            "mode",
+            ParameterKind::Choice {
+                labels: &["classic", "one shot", "slice"],
+            },
+            ParameterValue::Choice(0),
+        ),
+        (
+            54,
+            "trigger",
+            ParameterKind::Bool,
+            ParameterValue::Bool(true),
+        ),
+        (
+            55,
+            "slice base note",
+            ParameterKind::Float {
+                min: 0.,
+                max: 127.,
+                unit: None,
+            },
+            ParameterValue::Float(36.),
+        ),
+        (
+            56,
+            "equal slices",
+            ParameterKind::Float {
+                min: 1.,
+                max: MAX_SLICES as f32,
+                unit: None,
+            },
+            ParameterValue::Float(1.),
+        ),
+    ] {
+        descriptors.push(ParameterDescriptor {
+            id: ParameterId::new(id).ok()?,
+            label: ParameterLabel::from_static(label),
+            kind,
+            default,
+            presentation: ParameterPresentation::Linear,
+        });
+    }
     Some(Metadata { descriptors, live })
 }
 
@@ -109,7 +155,10 @@ pub struct Settings {
     meta: &'static Metadata,
     rate: u32,
     edits: Vec<(usize, f32)>,
-    tail: u32,
+    mode: u32,
+    trigger: bool,
+    base_note: u8,
+    slices: usize,
 }
 
 pub(super) fn prepare(
@@ -118,43 +167,44 @@ pub(super) fn prepare(
     values: Option<&[f32]>,
     tail: &mut u32,
 ) -> Option<Box<Synth>> {
-    let mut edits = Vec::new();
-    if values.is_some_and(|v| v.len() != meta.descriptors.len()) {
-        return None;
-    }
-    for (i, d) in meta.descriptors.iter().enumerate() {
-        let value = if let Some(bank) = values {
-            let raw = *bank.get(i)?;
+    // Empty instruments have no tail. Binding computes the duration from
+    // the actual PCM rate, trimmed region, pitch range and gate mode.
+    *tail = 0;
+    let mut settings = Settings {
+        meta,
+        rate,
+        edits: Vec::new(),
+        mode: 0,
+        trigger: true,
+        base_note: 36,
+        slices: 1,
+    };
+    if let Some(bank) = values {
+        if bank.len() != meta.descriptors.len() {
+            return None;
+        }
+        for (i, (d, &raw)) in meta.descriptors.iter().zip(bank).enumerate() {
             let v = typed(d, raw)?;
-            if v != d.default {
-                edits.push((i, raw));
+            match (d.id.value(), v) {
+                (53, ParameterValue::Choice(mode)) => settings.mode = mode,
+                (54, ParameterValue::Bool(trigger)) => settings.trigger = trigger,
+                (55, ParameterValue::Float(note)) => settings.base_note = note.round() as u8,
+                (56, ParameterValue::Float(count)) => settings.slices = count.round() as usize,
+                _ if v != d.default => settings.edits.push((i, raw)),
+                _ => {}
             }
-            v
-        } else {
-            d.default
-        };
-        if d.id == RELEASE {
-            let ParameterValue::Float(seconds) = value else {
-                return None;
-            };
-            *tail = (f64::from(seconds).max(0.002) * f64::from(rate))
-                .round()
-                .max(1.) as u32;
         }
     }
     // Enable loops before trimming so native edits clamp their bounds.
-    let live_edits = edits.partition_point(|(i, _)| *i < meta.live.len());
-    edits.rotate_left(live_edits);
-    Some(Box::new(Synth::Sampler(Settings {
-        meta,
-        rate,
-        edits,
-        tail: *tail,
-    })))
+    let live_edits = settings
+        .edits
+        .partition_point(|(i, _)| *i < meta.live.len());
+    settings.edits.rotate_left(live_edits);
+    Some(Box::new(Synth::Sampler(settings)))
 }
 
 impl Settings {
-    pub(super) fn bind(&self, resources: &dyn DeviceResources) -> Option<Synth> {
+    pub(super) fn bind(&self, resources: &dyn DeviceResources, tail: &mut u32) -> Option<Synth> {
         let view = resources.get(0)?;
         let mut state = SamplerState::for_source_frames(view.pcm.frames())
             .ok()?
@@ -176,15 +226,38 @@ impl Settings {
                 patch_sampler_parameter_on_control(p, &state, f64::from(value)).ok()?
             };
         }
-        let mut tail = 0;
-        let next = voices(
+        // The trimmed region determines the first marker and every split.
+        if self.mode != 0 {
+            state = patch_sampler_parameter_on_control(Mode, &state, f64::from(self.mode)).ok()?;
+            state =
+                patch_sampler_parameter_on_control(Gate, &state, f64::from(u8::from(self.trigger)))
+                    .ok()?;
+        }
+        if self.mode == 2 {
+            let region = SamplerState::from_native(&state).ok()?.region;
+            let len = region.end.checked_sub(region.start)?;
+            if self.slices > len || usize::from(self.base_note) + self.slices > 128 {
+                return None;
+            }
+            let starts = (0..self.slices)
+                .map(|i| region.start + (len as u128 * i as u128 / self.slices as u128) as usize)
+                .collect();
+            state = patch_sampler_slices_on_control(
+                SamplerSliceEdit::Replace {
+                    starts,
+                    base_note: Some(self.base_note),
+                },
+                &state,
+            )
+            .ok()?;
+        }
+        voices(
             &DEFINITION,
             &state,
             self.rate,
             resources,
             &self.meta.live,
-            &mut tail,
-        )?;
-        (tail == self.tail).then_some(next)
+            tail,
+        )
     }
 }

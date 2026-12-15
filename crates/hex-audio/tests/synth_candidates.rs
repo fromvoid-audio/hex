@@ -36,7 +36,11 @@ fn signed_synths_match_native_voices() {
         .unwrap();
         assert_eq!(
             package.type_id().as_str().unwrap(),
-            format!("hex.pkg.{name}.full")
+            if name == "sampler" {
+                "hex.pkg.sampler.modes".to_owned()
+            } else {
+                format!("hex.pkg.{name}.full")
+            }
         );
         let registry = hex_devices::native_leaf_instrument_registry().unwrap();
         let stock = registry
@@ -46,7 +50,7 @@ fn signed_synths_match_native_voices() {
         let native = stock.default_state().unwrap();
         if name == "sampler" {
             let bank = package.descriptors_for_state(&base).unwrap();
-            assert_eq!(bank.len(), 52);
+            assert_eq!(bank.len(), 56);
             assert!(
                 bank[..18]
                     .iter()
@@ -323,7 +327,7 @@ fn check_sample_pad(rack: &hex_lattice_contract::NativeDeviceState, events: &[Ev
     use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot};
     let registry = hex_devices::native_instrument_registry().unwrap();
     let child = registry
-        .default_state(DeviceTypeId::new("hex.pkg.sampler.full").unwrap())
+        .default_state(DeviceTypeId::new("hex.pkg.sampler.modes").unwrap())
         .unwrap()
         .with_asset_references(vec![DeviceAssetReference {
             slot: DeviceAssetSlot::new(1).unwrap(),
@@ -629,10 +633,22 @@ fn compare_sampled(
                     )
                     .is_err()
             );
+            let prepare =
+                |def: &dyn NativeInstrumentDefinition,
+                 state: &hex_lattice_contract::NativeDeviceState| {
+                    def.prepare_instrument(state, &ctx)
+                        .unwrap()
+                        .prepare_mutable_runtime()
+                        .unwrap()
+                        .unwrap()
+                };
             let native = if name == "sampler" {
                 use hex_devices::sampler::{
                     catalog as params,
-                    control::{SamplerParameter, patch_sampler_parameter_on_control},
+                    control::{
+                        SamplerParameter, SamplerSliceEdit, patch_sampler_parameter_on_control,
+                        patch_sampler_slices_on_control,
+                    },
                     state::SamplerState,
                 };
                 let mut native = SamplerState::for_source_frames(mono.len())
@@ -641,6 +657,74 @@ fn compare_sampled(
                     .unwrap()
                     .with_asset_references(vec![binding])
                     .unwrap();
+                for mode in [1, 2] {
+                    for trigger in [false, true] {
+                        let mut candidate = installed.clone();
+                        for (id, value) in [
+                            (53, ParameterValue::Choice(mode)),
+                            (54, ParameterValue::Bool(trigger)),
+                            (55, ParameterValue::Float(60.)),
+                            (56, ParameterValue::Float(4.)),
+                        ] {
+                            candidate = package
+                                .patch_parameter(&candidate, ParameterId::new(id).unwrap(), value)
+                                .unwrap();
+                        }
+                        let mut authored = patch_sampler_parameter_on_control(
+                            SamplerParameter::Mode,
+                            &native,
+                            f64::from(mode),
+                        )
+                        .unwrap();
+                        authored = patch_sampler_parameter_on_control(
+                            SamplerParameter::Gate,
+                            &authored,
+                            f64::from(u8::from(trigger)),
+                        )
+                        .unwrap();
+                        if mode == 2 {
+                            authored = patch_sampler_slices_on_control(
+                                SamplerSliceEdit::Replace {
+                                    starts: vec![0, 128, 256, 384],
+                                    base_note: Some(60),
+                                },
+                                &authored,
+                            )
+                            .unwrap();
+                            let invalid = package
+                                .patch_parameter(
+                                    &candidate,
+                                    ParameterId::new(55).unwrap(),
+                                    ParameterValue::Float(126.),
+                                )
+                                .unwrap();
+                            assert!(package.prepare_instrument(&invalid, &ctx).is_err());
+                        }
+                        let a = prepare(stock, &authored);
+                        let b = prepare(package, &candidate);
+                        assert_eq!(a.max_release_tail_frames(), b.max_release_tail_frames());
+                        let mut reference = a.create_runtime_with_resources(&resources).unwrap();
+                        let mut rt = b.create_runtime_with_resources(&resources).unwrap();
+                        for reset in [false, true] {
+                            let output = compare_block(
+                                name,
+                                (&mut *reference, &mut *rt),
+                                &[
+                                    on[0],
+                                    Event::NoteOff {
+                                        frame_offset: 42,
+                                        occurrence_id: 1,
+                                    },
+                                ],
+                                511,
+                                reset,
+                                None,
+                                &resources,
+                            );
+                            assert!(output[17..42].iter().any(|f| f[0] != 0.));
+                        }
+                    }
+                }
                 let defaults = package
                     .prepare_instrument(&installed, &ctx)
                     .unwrap()
@@ -716,15 +800,6 @@ fn compare_sampled(
                 }
                 native
             };
-            let prepare =
-                |def: &dyn NativeInstrumentDefinition,
-                 state: &hex_lattice_contract::NativeDeviceState| {
-                    def.prepare_instrument(state, &ctx)
-                        .unwrap()
-                        .prepare_mutable_runtime()
-                        .unwrap()
-                        .unwrap()
-                };
             let a = prepare(stock, &native);
             let b = prepare(package, &installed);
             assert_eq!(a.max_release_tail_frames(), b.max_release_tail_frames());
