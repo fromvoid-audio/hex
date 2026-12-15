@@ -1,10 +1,18 @@
 # Hex device SDK v1
 
 The SDK directory runs independently of the Hex checkout. Use the SDK built
-for your OS and CPU. The current native loader targets Unix. The tested host
-is Apple Silicon. You need Python 3.10+, Clang, OpenSSL 3+ and, for Rust DSP,
+for your OS and CPU. The native loader supports Unix and Windows. Apple Silicon is the
+tested host. Windows x64 support is experimental. You need Python 3.10+, Clang, OpenSSL 3+ and, for Rust DSP,
 Rust 1.85+ with the 2024 edition. Use a private working directory. Keep your
 signing key outside every device project and never distribute it.
+
+On Windows 11 x64, run from a Visual Studio x64 developer prompt with
+Clang targeting MSVC, the Windows SDK, OpenSSL 3 and Python on PATH. Use
+the MSVC Rust toolchain for Rust DSP. Run `python hex-device` in place of
+`./hex-device`. The Windows SDK includes `hex-device-check.exe`. Create
+a private key directory and use `openssl genpkey -algorithm ED25519 -out keys/publisher.pem`.
+The loader resolves DLL dependencies from the admitted module directory
+and System32. Build a separate release for each platform before bundling.
 
 ## Build a first device
 

@@ -1,4 +1,4 @@
-//! Strictly isolated POSIX `dlopen`/`dlsym`/`dlclose` + Hex C ABI v1 vtable
+//! Strictly isolated platform loader + Hex C ABI v1 vtable
 //! wrapper (`#2992`). All `unsafe` FFI lives exclusively in this private module.
 #![allow(unsafe_code)]
 
@@ -9,8 +9,8 @@ use hex_lattice_contract::package_abi::{
     PACKAGE_ABI_VERSION_V1, RESOURCE_LAYOUT_MONO, RESOURCE_LAYOUT_STEREO_INTERLEAVED,
     validate_pcm_output,
 };
-use std::ffi::{CString, c_void};
-use std::os::unix::ffi::OsStrExt;
+use libloading::Library;
+use std::ffi::c_void;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -72,31 +72,20 @@ struct AbiVtableV1 {
 }
 
 struct LibraryLease {
-    raw: *mut c_void,
+    library: Option<Library>,
     vtable: AbiVtableV1,
     resource_vtable: Option<AbiResourceVtableV1>,
     descriptor: AbiDescriptor,
 }
 
-// SAFETY: `LibraryLease` holds an immutable `dlopen` handle and negotiated C
-// function pointers; `dlclose` runs only after every `RawInstance` holding an
-// `Arc<LibraryLease>` has been destroyed on control.
-unsafe impl Send for LibraryLease {}
-unsafe impl Sync for LibraryLease {}
-
 impl Drop for LibraryLease {
     fn drop(&mut self) {
-        if !self.raw.is_null() {
-            if crate::is_in_realtime_callback() {
-                crate::record_realtime_drop_violation();
-                self.raw = std::ptr::null_mut();
-                return;
-            }
-            // SAFETY: `self.raw` was opened by `dlopen` and all instances have dropped on control.
-            unsafe {
-                libc::dlclose(self.raw);
-            }
-            self.raw = std::ptr::null_mut();
+        if crate::is_in_realtime_callback()
+            && let Some(library) = self.library.take()
+        {
+            // A lifecycle violation must never invoke library finalizers on audio.
+            crate::record_realtime_drop_violation();
+            std::mem::forget(library);
         }
     }
 }
@@ -134,30 +123,32 @@ impl Drop for RawPackageInstance {
     }
 }
 
-/// RAII guard for a freshly `dlopen`-ed handle during module negotiation so
-/// every error branch closes the library cleanly without manual `dlclose` calls.
-struct DlopenGuard(*mut c_void);
-
-impl DlopenGuard {
-    fn as_ptr(&self) -> *mut c_void {
-        self.0
+/// Only the admitted snapshot is opened. Do not search the working directory
+/// or PATH for dependencies of a Windows package. Unix retains eager local binding.
+fn open_library(path: &Path) -> Result<Library, AbiStatus> {
+    #[cfg(unix)]
+    {
+        use libloading::os::unix::{Library as Native, RTLD_LOCAL, RTLD_NOW};
+        // SAFETY: The caller has admitted this native module for in-process execution.
+        unsafe { Native::open(Some(path), RTLD_LOCAL | RTLD_NOW) }
+            .map(Into::into)
+            .map_err(|_| AbiStatus::InternalFault)
     }
-
-    fn into_raw(mut self) -> *mut c_void {
-        let raw = self.0;
-        self.0 = std::ptr::null_mut();
-        raw
-    }
-}
-
-impl Drop for DlopenGuard {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: `self.0` was opened by `dlopen` and ownership was not transferred.
-            unsafe {
-                libc::dlclose(self.0);
-            }
+    #[cfg(windows)]
+    {
+        use libloading::os::windows::{
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, Library as Native,
+        };
+        let path = std::fs::canonicalize(path).map_err(|_| AbiStatus::InvalidArg)?;
+        // SAFETY: Same admission as Unix. Use an absolute path and constrain dependency lookup.
+        unsafe {
+            Native::load_with_flags(
+                path,
+                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+            )
         }
+        .map(Into::into)
+        .map_err(|_| AbiStatus::InternalFault)
     }
 }
 
@@ -202,22 +193,11 @@ impl RawPackageModule {
         if crate::is_in_realtime_callback() {
             return Err(AbiStatus::InvalidState);
         }
-        let c_path =
-            CString::new(path.as_os_str().as_bytes()).map_err(|_| AbiStatus::InvalidArg)?;
-        // SAFETY: Valid NUL-terminated path; eager local binding keeps symbols isolated.
-        let raw = unsafe { libc::dlopen(c_path.as_ptr(), libc::RTLD_LOCAL | libc::RTLD_NOW) };
-        if raw.is_null() {
-            return Err(AbiStatus::InternalFault);
-        }
-        let handle = DlopenGuard(raw);
-        let symbol = CString::new("hex_device_abi_v1_entry").map_err(|_| AbiStatus::InvalidArg)?;
-        // SAFETY: `handle` is a valid dlopen handle and `symbol` is NUL-terminated.
-        let sym = unsafe { libc::dlsym(handle.as_ptr(), symbol.as_ptr()) };
-        if sym.is_null() {
-            return Err(AbiStatus::UnsupportedAbi);
-        }
-        // SAFETY: Contractually matches `HexDeviceAbiEntryFn` in `hex_device_abi_v1.h`.
-        let entry: EntryFn = unsafe { std::mem::transmute(sym) };
+        let handle = open_library(path)?;
+        // SAFETY: The named v1 symbol has the C header's EntryFn signature.
+        // The negotiated table is retained alongside this library in the lease.
+        let entry = unsafe { handle.get::<EntryFn>(b"hex_device_abi_v1_entry\0") }
+            .map_err(|_| AbiStatus::UnsupportedAbi)?;
         let expected_vtable_size = std::mem::size_of::<AbiVtableV1>() as u32;
         let mut vtable = AbiVtableV1 {
             struct_size: expected_vtable_size,
@@ -277,15 +257,10 @@ impl RawPackageModule {
         }
         descriptor.validate()?;
         let resource_vtable = if (descriptor.capabilities & CAP_BORROWED_RESOURCES) != 0 {
-            let res_symbol = CString::new("hex_device_abi_v1_resources_entry")
-                .map_err(|_| AbiStatus::InvalidArg)?;
-            // SAFETY: `handle` is a valid dlopen handle and `res_symbol` is NUL-terminated.
-            let res_sym = unsafe { libc::dlsym(handle.as_ptr(), res_symbol.as_ptr()) };
-            if res_sym.is_null() {
-                return Err(AbiStatus::UnsupportedAbi);
-            }
-            // SAFETY: Contractually matches `HexDeviceAbiResourcesEntryFn`.
-            let res_entry: ResourcesEntryFn = unsafe { std::mem::transmute(res_sym) };
+            // SAFETY: The optional symbol has the v1 resource entry signature.
+            let res_entry =
+                unsafe { handle.get::<ResourcesEntryFn>(b"hex_device_abi_v1_resources_entry\0") }
+                    .map_err(|_| AbiStatus::UnsupportedAbi)?;
             let expected_rv_size = std::mem::size_of::<AbiResourceVtableV1>() as u32;
             let mut rv = AbiResourceVtableV1 {
                 struct_size: expected_rv_size,
@@ -310,7 +285,7 @@ impl RawPackageModule {
         };
         Ok(Self {
             lease: Arc::new(LibraryLease {
-                raw: handle.into_raw(),
+                library: Some(handle),
                 vtable,
                 resource_vtable,
                 descriptor,
@@ -806,7 +781,7 @@ mod tests {
         }
 
         let dummy_lease = Arc::new(LibraryLease {
-            raw: std::ptr::null_mut(),
+            library: None,
             vtable: AbiVtableV1 {
                 struct_size: std::mem::size_of::<AbiVtableV1>() as u32,
                 abi_version: PACKAGE_ABI_VERSION_V1,
@@ -890,7 +865,7 @@ mod tests {
 
         let module = RawPackageModule {
             lease: Arc::new(LibraryLease {
-                raw: std::ptr::null_mut(),
+                library: None,
                 vtable: AbiVtableV1 {
                     struct_size: std::mem::size_of::<AbiVtableV1>() as u32,
                     abi_version: PACKAGE_ABI_VERSION_V1,
@@ -984,7 +959,7 @@ mod tests {
         unsafe extern "C" fn test_destroy(_inst: *mut c_void) {}
 
         let lease = Arc::new(LibraryLease {
-            raw: std::ptr::null_mut(),
+            library: None,
             vtable: AbiVtableV1 {
                 struct_size: std::mem::size_of::<AbiVtableV1>() as u32,
                 abi_version: PACKAGE_ABI_VERSION_V1,

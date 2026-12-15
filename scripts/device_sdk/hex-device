@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import build_device_package as builder  # noqa: E402
 
-CHECK = ROOT / "hex-device-check"
+CHECK = ROOT / ("hex-device-check.exe" if os.name == "nt" else "hex-device-check")
 FIXTURES = ROOT / "third_party/hex-device-abi-qual/fixtures"
 
 
@@ -76,6 +76,7 @@ def build(args):
             notice_text=config.get("notice", config["publisher_id"]), auth_token="", reviewer_note="",
             out_archive=archive, out_receipt=receipt, expected_sdk_header_sha256=config["sdk_sha256"],
             signing_key=args.key, openssl=args.openssl,
+            min_os_version=config.get("min_os_version", "11" if os.name == "nt" else "14.0"),
         )
         subprocess.run([CHECK, archive, "--probe-local-build", staging / "probe"], check=True, timeout=15)
         dest = output / archive.name
