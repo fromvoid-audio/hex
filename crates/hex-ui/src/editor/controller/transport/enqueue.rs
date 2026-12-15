@@ -14,7 +14,23 @@ impl EditorView {
                 return false;
             }
         };
-        self.enqueue_with_clip_scope(request, false)
+        let replaces_sample = matches!(
+            request,
+            Request::CopyClips(_)
+                | Request::CutClips(_)
+                | Request::CopyTimeRange(_)
+                | Request::CutTimeRange(_)
+                | Request::TrackClipboard {
+                    action: hex_session::service::TrackClipboardAction::Copy(_)
+                        | hex_session::service::TrackClipboardAction::Cut(_),
+                    ..
+                }
+        );
+        let admitted = self.enqueue_with_clip_scope(request, false);
+        if admitted && replaces_sample {
+            self.browser.marked_sample = None;
+        }
+        admitted
     }
 
     /// Submit an import whose producer already owns its warp policy.
@@ -383,6 +399,11 @@ impl EditorView {
                 audition_timing,
             } => {
                 self.test_probes.last_time_request = Some(("paste", Some((*track, *frame))));
+                self.test_probes.last_paste_in_place_audition = Some(audition_timing.clone());
+            }
+            Request::InsertProjectSample {
+                audition_timing, ..
+            } => {
                 self.test_probes.last_paste_in_place_audition = Some(audition_timing.clone());
             }
             Request::PasteTimeRangeInto(range) => {

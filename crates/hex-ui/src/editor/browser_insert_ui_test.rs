@@ -1819,7 +1819,9 @@ fn replacing_project_retires_accepted_browser_paths(cx: &mut TestAppContext) {
     let (handle, editor, _directory, path) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
     select_sample(&editor, visual);
+    visual.simulate_keystrokes("c");
     let generation = editor.update(visual, |view, cx| {
+        assert!(view.browser.marked_sample.is_some());
         view.insert_browser_audio(path.clone(), cx);
         view.insert_browser_audio(path, cx);
         assert_eq!(view.browser.pending_insertions.len(), 1);
@@ -1847,6 +1849,7 @@ fn replacing_project_retires_accepted_browser_paths(cx: &mut TestAppContext) {
     receive_worker(&editor, visual, false);
     editor.read_with(visual, |view, _| {
         assert!(view.project_generation > generation);
+        assert!(view.browser.marked_sample.is_none());
         assert!(view.state.as_ref().unwrap().project.tracks().is_empty());
         assert!(view.browser.pending_insertions.is_empty());
     });
@@ -2066,5 +2069,101 @@ fn project_search_jumps_to_sample_without_inserting_it(cx: &mut TestAppContext) 
             path
         );
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+    });
+}
+
+#[gpui::test]
+fn marked_sample_follows_v_taps_across_tracks_without_following_browser_focus(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor, _directory, path) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let first = select_sample(&editor, visual);
+    let second = editor.update(visual, |view, _| {
+        view.set_input_quantization(hex_project::InputQuantization::Off);
+        view.audio_pub.offline_cursor = 100;
+        view.state.as_ref().unwrap().project.tracks()[1].id()
+    });
+    visual.simulate_keystrokes("c");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("browser-sample-mark-0").is_some());
+    visual.simulate_keystrokes("c");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("browser-sample-mark-0").is_none());
+    visual.simulate_keystrokes("cmd-c");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("browser-sample-mark-0").is_some());
+    visual.simulate_keystrokes("v");
+    editor.read_with(visual, |view, _| {
+        assert_eq!(
+            view.test_probes.last_enqueued_import_to_track,
+            Some((path.clone(), first, 100, true))
+        )
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.focus.focus(window);
+            view.selected_track = Some(second);
+            view.audio_pub.offline_cursor = 200;
+            cx.notify();
+        })
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("v");
+    receive_worker(&editor, visual, false);
+    editor.read_with(visual, |view, _| {
+        let p = &view.state.as_ref().unwrap().project;
+        for (track, start) in [(first, 100), (second, 200)] {
+            let clips = p.track(track).unwrap().clips();
+            assert_eq!(clips.len(), 1);
+            assert_eq!(clips[0].start(), start);
+            assert_eq!(p.asset(clips[0].asset()).unwrap().path(), path);
+        }
+    });
+    visual.simulate_keystrokes("cmd-z");
+    receive_worker(&editor, visual, false);
+    editor.read_with(visual, |view, _| {
+        let p = &view.state.as_ref().unwrap().project;
+        assert!(p.track(second).unwrap().clips().is_empty());
+        assert_eq!(p.track(first).unwrap().clips().len(), 1);
+    });
+}
+
+#[gpui::test]
+fn marked_sample_reuses_project_asset_until_clip_copy(cx: &mut TestAppContext) {
+    let (handle, editor, _directory, path) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1400.0), px(900.0)));
+    let track = select_sample(&editor, visual);
+    editor.update(visual, |view, _| {
+        view.set_input_quantization(hex_project::InputQuantization::Off);
+        view.audio_pub.offline_cursor = 100;
+    });
+    visual.simulate_keystrokes("enter");
+    receive_worker(&editor, visual, false);
+    for selector in ["browser-project-samples", "browser-project-sample-0"] {
+        let bounds = visual.debug_bounds(selector).unwrap();
+        visual.simulate_click(bounds.center(), Modifiers::default());
+        visual.run_until_parked();
+    }
+    visual.simulate_keystrokes("c");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("browser-sample-mark-0").is_some());
+    std::fs::remove_file(path).unwrap();
+    for frame in [1000, 2000] {
+        editor.update(visual, |view, _| view.audio_pub.offline_cursor = frame);
+        visual.simulate_keystrokes("v");
+        receive_worker(&editor, visual, false);
+    }
+    editor.update(visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let clips = project.track(track).unwrap().clips();
+        assert_eq!(
+            clips.iter().map(|clip| clip.start()).collect::<Vec<_>>(),
+            [100, 1000, 2000]
+        );
+        assert!(clips.iter().all(|clip| clip.asset() == clips[0].asset()));
+        assert!(view.enqueue(Request::CopyClips(vec![clips[0].id()])));
+        assert!(view.browser.marked_sample.is_none());
     });
 }

@@ -1,6 +1,47 @@
 //! Browser file, project-sample, and device row rendering with drag wiring.
+use super::super::insertion::PendingBrowserInsertionSource;
 use super::super::*;
 use super::file_row_tooltip;
+
+fn sample_row(active_theme: theme::ActiveTheme, selected: bool, marked: bool, index: usize) -> Div {
+    result_row(active_theme, selected).when(marked, |row| {
+        let color = active_theme.color(theme::PaletteRole::WarmAccent);
+        row.child(
+            div()
+                .debug_selector(move || format!("browser-sample-mark-{index}"))
+                .flex_shrink_0()
+                .px(px(4.0))
+                .rounded(px(2.0))
+                .bg(rgb(color))
+                .text_color(rgb(theme::readable_text(
+                    color,
+                    active_theme.color(theme::PaletteRole::Background),
+                )))
+                .child(theme::text("v")),
+        )
+    })
+}
+
+fn sample_label(
+    active_theme: theme::ActiveTheme,
+    value: impl AsRef<str>,
+    selected: bool,
+    marked: bool,
+) -> Div {
+    let label = result_label(active_theme, value, selected, theme::PaletteRole::Text);
+    if !marked {
+        return label;
+    }
+    let accent = active_theme.color(theme::PaletteRole::WarmAccent);
+    if selected {
+        label.bg(rgb(accent)).text_color(rgb(theme::readable_text(
+            accent,
+            active_theme.color(theme::PaletteRole::Background),
+        )))
+    } else {
+        label.text_color(rgb(accent))
+    }
+}
 
 impl EditorView {
     pub(in crate::editor::browser) fn with_browser_audio_drag(
@@ -101,7 +142,9 @@ impl EditorView {
             Some(payload)
         });
         let active_theme = theme::ActiveTheme::get(cx);
-        let row = result_row(active_theme, selected)
+        let marked = self.browser.marked_sample
+            == Some(PendingBrowserInsertionSource::ProjectSample(row.asset));
+        let row = sample_row(active_theme, selected, marked, index)
             .id(("browser-project-sample", row.asset.value()))
             .debug_selector(move || format!("browser-project-sample-{index}"))
             .cursor_pointer()
@@ -121,11 +164,11 @@ impl EditorView {
                     cx.notify();
                 }),
             )
-            .child(result_label(
+            .child(sample_label(
                 active_theme,
                 hex_session::service::text::verbatim(&row.name),
                 selected,
-                theme::PaletteRole::Text,
+                marked,
             ));
         if let Some(payload) = payload {
             Self::with_browser_audio_drag(row, payload, cx)
@@ -185,7 +228,9 @@ impl EditorView {
         let selected = self.browser_row_selected(index);
         let click_path = path.clone();
         let click_kind = entry.kind;
-        let mut row = result_row(active_theme, selected)
+        let marked = entry.kind == EntryKind::WaveAudio
+            && matches!(&self.browser.marked_sample, Some(PendingBrowserInsertionSource::AudioFile(file)) if *file == path);
+        let mut row = sample_row(active_theme, selected, marked, index)
             .id(gpui::SharedString::from(tree::row_id(&path)))
             .debug_selector(|| format!("browser-entry-{index}"))
             .on_mouse_down(
@@ -346,11 +391,11 @@ impl EditorView {
             )
             .child(control)
             .child(
-                result_label(
+                sample_label(
                     active_theme,
                     hex_session::service::text::verbatim(entry.name),
                     selected,
-                    theme::PaletteRole::Text,
+                    marked,
                 )
                 .debug_selector(move || format!("browser-entry-label-{index}")),
             )
