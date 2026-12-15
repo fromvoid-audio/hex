@@ -263,6 +263,45 @@ fn voices(
 #[unsafe(no_mangle)]
 pub extern "C" fn synth_free(_synth: Box<Synth>) {}
 
+struct Clock<'a>(&'a AbiInstrumentClock, usize);
+
+impl hex_lattice::NativeInstrumentClock for Clock<'_> {
+    fn beat_at_offset(&self, offset: usize) -> Option<u64> {
+        let index = self.1.checked_add(offset)?;
+        if index > self.0.frames as usize {
+            return None;
+        }
+        self.0
+            .beats
+            .get(index)
+            .copied()
+            .filter(|beat| *beat != u64::MAX)
+    }
+
+    fn transport_is_running(&self) -> Option<bool> {
+        match self.0.transport {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn synth_check_clock(s: &Synth, clock: &AbiInstrumentClock) -> bool {
+    let Synth::Mutable(voices) = s else {
+        return false;
+    };
+    voices
+        .runtime
+        .preflight_clock(
+            Some(&Clock(clock, 0)),
+            clock.frames as usize,
+            &EMPTY_DEVICE_RESOURCES,
+        )
+        .is_ok()
+}
+
 impl Voices {
     fn occurrence(&self, slot: u8) -> Option<std::num::NonZeroU64> {
         let (_, id) = (*self.held.get(usize::from(slot))?)?;
@@ -337,6 +376,7 @@ impl Voices {
         block: &mut [[f32; 2]],
         mut params: &[AbiParamEvent],
         mut notes: &[AbiNoteEvent],
+        clock: Option<&AbiInstrumentClock>,
         resources: &dyn DeviceResources,
     ) -> Option<()> {
         block.fill([0.; 2]);
@@ -378,14 +418,18 @@ impl Voices {
             self.runtime
                 .preflight_events(batch, end - start, resources)
                 .ok()?;
+            let segment = clock.map(|timing| Clock(timing, start));
+            let timing = segment
+                .as_ref()
+                .map(|c| c as &dyn hex_lattice::NativeInstrumentClock);
             let automation = self.runtime.parameter_automation()?;
             automation
-                .preflight(batch, end - start, None, &[], &self.controls, resources)
+                .preflight(batch, end - start, timing, &[], &self.controls, resources)
                 .ok()?;
             automation.process(
                 batch,
                 &mut block[start..end],
-                None,
+                timing,
                 &[],
                 &self.controls,
                 resources,
@@ -409,6 +453,7 @@ pub extern "C" fn synth_render(
     count: u32,
     tail: &mut u32,
     hz: &[f64; 128],
+    clock: Option<&AbiInstrumentClock>,
 ) -> bool {
     let (Some(block), Some(params), Some(notes)) = (
         audio.get_mut(..frames as usize),
@@ -453,7 +498,10 @@ pub extern "C" fn synth_render(
                 params.is_empty() && bank.render(block, notes, flags).is_some()
             }
             Synth::Mutable(voices) => {
-                flags == 0 && voices.render(block, params, notes, resources).is_some()
+                flags == 0
+                    && voices
+                        .render(block, params, notes, clock, resources)
+                        .is_some()
             }
         }
     };

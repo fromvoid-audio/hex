@@ -68,6 +68,17 @@ impl RawPackageInstance {
         Err(AbiStatus::UnsupportedAbi)
     }
 
+    pub(crate) fn check_clock(
+        &self,
+        _: &hex_lattice_contract::package_abi::AbiInstrumentClock,
+    ) -> bool {
+        false
+    }
+    pub(crate) fn instrument_clock(
+        &mut self,
+        _: &hex_lattice_contract::package_abi::AbiInstrumentClock,
+    ) {
+    }
     pub(crate) fn prepare_tuning(&mut self, _hz: &[f64; 128]) -> Result<(), AbiStatus> {
         Err(AbiStatus::UnsupportedAbi)
     }

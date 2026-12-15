@@ -127,6 +127,9 @@ def compile_module(c_source: Path, rust_dsp: Path | None, static_library: Path |
                 cmd.append("-Wl,/export:hex_device_abi_v1_midi")
             if capabilities & ((1 << 14) | (1 << 17)):
                 cmd.append("-Wl,/export:hex_device_abi_v1_prepare")
+            if capabilities & (1 << 27):
+                cmd.extend(["-Wl,/export:hex_device_abi_v1_check_clock",
+                            "-Wl,/export:hex_device_abi_v1_instrument_clock"])
             if capabilities & (1 << 26):
                 cmd.append("-Wl,/export:hex_device_abi_v1_tuning")
             if capabilities & (1 << 23):

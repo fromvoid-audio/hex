@@ -85,6 +85,22 @@ impl PackageModule {
 }
 
 impl PackageInstance {
+    /// Read-only preflight of a bounded instrument timing segment.
+    pub fn check_clock(
+        &self,
+        clock: &hex_lattice_contract::package_abi::AbiInstrumentClock,
+    ) -> bool {
+        self.0.check_clock(clock)
+    }
+
+    /// Deliver only the timing for the immediately following process call.
+    pub fn instrument_clock(
+        &mut self,
+        clock: &hex_lattice_contract::package_abi::AbiInstrumentClock,
+    ) {
+        self.0.instrument_clock(clock);
+    }
+
     /// Control only. Set the exact MIDI frequencies before any other preparation.
     pub fn prepare_tuning(&mut self, hz: &[f64; 128]) -> Result<(), AbiStatus> {
         self.0.prepare_tuning(hz)

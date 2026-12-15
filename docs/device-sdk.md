@@ -56,6 +56,15 @@ The host passes interleaved stereo blocks of at most 512 frames and at most
 offsets. Effects with `HEX_CAP_PARAMETER_EVENTS` accept arrangement automation
 and sample-rate modulation on linear float controls. The host can split a
 block to deliver dense changes. Keep DSP history across those calls.
+For beat-synced instruments, `HEX_CAP_INSTRUMENT_CLOCK` requires two
+realtime-safe exports. Use `hex_device_abi_v1_check_clock` to validate
+timing without changing the instance. Return `HEX_ABI_OK` when usable.
+The host may subdivide a checked interval for automation. It sends
+`hex_device_abi_v1_instrument_clock` immediately before each render segment.
+Copy the Q32.32 performance beats through the end boundary, including
+`beats[frames]`. A beat of `UINT64_MAX` is unavailable. Transport is
+0 for unknown, 1 for stopped and 2 for running.
+
 To prepare voices in project tuning, declare `HEX_CAP_INSTRUMENT_TUNING`
 with note events and export
 `int32_t hex_device_abi_v1_tuning(void *instance, const double *hz)`.

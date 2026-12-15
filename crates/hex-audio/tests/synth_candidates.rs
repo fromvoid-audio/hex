@@ -527,6 +527,113 @@ fn compare_analytic_sine(
     }
 }
 
+fn compare_synced_operator(
+    stock: &dyn NativeInstrumentDefinition,
+    package: &InstalledPackageInstrument,
+    ctx: &DevicePreparationContext<'_>,
+) {
+    struct Clock(u64);
+    impl hex_lattice::NativeInstrumentClock for Clock {
+        fn beat_at_offset(&self, offset: usize) -> Option<u64> {
+            let frame = offset as u64;
+            Some(frame.min(380) * self.0 + frame.saturating_sub(380) * 295_279)
+        }
+        fn transport_is_running(&self) -> Option<bool> {
+            Some(true)
+        }
+    }
+    struct MissingEnd;
+    impl hex_lattice::NativeInstrumentClock for MissingEnd {
+        fn beat_at_offset(&self, offset: usize) -> Option<u64> {
+            (offset < 1031).then_some(offset as u64)
+        }
+    }
+    let prepare = |d: &dyn NativeInstrumentDefinition| {
+        let mut state = d.default_state().unwrap();
+        for (id, value) in [
+            (82, ParameterValue::Bool(true)),
+            (84, ParameterValue::Bool(true)),
+            (87, ParameterValue::Float(100.)),
+        ] {
+            state = d
+                .patch_parameter(&state, ParameterId::new(id).unwrap(), value)
+                .unwrap();
+        }
+        d.prepare_instrument(&state, ctx).unwrap()
+    };
+    let native = prepare(stock)
+        .prepare_mutable_continuation_runtime()
+        .unwrap()
+        .unwrap();
+    let signed = prepare(package).prepare_mutable_runtime().unwrap().unwrap();
+    let events = [Event::NoteOn {
+        frame_offset: 17,
+        occurrence_id: 1,
+        pitch: 56,
+        velocity: 113,
+    }];
+    let render = |factory: &dyn hex_lattice::PreparedMutableInstrumentRuntime,
+                  clock: &Clock,
+                  automated: bool| {
+        let mut runtime = factory.create_runtime();
+        let mut frames = vec![[0.; 2]; 1031];
+        assert!(
+            runtime
+                .preflight_clock(None, frames.len(), ctx.resources)
+                .is_err()
+        );
+        assert!(
+            runtime
+                .preflight_clock(Some(&MissingEnd), frames.len(), ctx.resources)
+                .is_err()
+        );
+        let stats = allocation_counter::measure(|| {
+            runtime
+                .preflight_clock(Some(clock), frames.len(), ctx.resources)
+                .unwrap();
+            runtime
+                .preflight_events(&events, frames.len(), ctx.resources)
+                .unwrap();
+            if automated {
+                let step = Step(ParameterId::new(2).unwrap());
+                let automation = runtime.parameter_automation().unwrap();
+                automation
+                    .preflight(
+                        &events,
+                        frames.len(),
+                        Some(clock),
+                        &[],
+                        &step,
+                        ctx.resources,
+                    )
+                    .unwrap();
+                automation.process(&events, &mut frames, Some(clock), &[], &step, ctx.resources);
+            } else {
+                runtime.process_block_with_clock(&events, &mut frames, Some(clock), ctx.resources);
+            }
+        });
+        assert_eq!(
+            (
+                stats.count_total,
+                stats.bytes_total,
+                stats.count_current,
+                stats.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+        frames
+    };
+    for automated in [false, true] {
+        let clock = Clock(178_957);
+        let reference = render(&*native, &clock, automated);
+        assert_ne!(reference, render(&*native, &Clock(90_000), automated));
+        let actual = render(&*signed, &clock, automated);
+        for (index, (a, b)) in reference.iter().zip(actual).enumerate() {
+            assert_eq!(*a, b, "synced operator at frame {index}");
+        }
+    }
+}
+
 fn compare_operator(
     stock: &dyn NativeInstrumentDefinition,
     package: &InstalledPackageInstrument,
@@ -537,6 +644,7 @@ fn compare_operator(
         tuning,
         resources: &EMPTY_DEVICE_RESOURCES,
     };
+    compare_synced_operator(stock, package, &ctx);
     let mut defaults = Vec::new();
     for edit in [false, true] {
         let prepare = |d: &dyn NativeInstrumentDefinition| {
