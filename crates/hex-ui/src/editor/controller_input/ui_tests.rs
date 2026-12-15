@@ -1634,9 +1634,7 @@ fn live_expression_defers_while_computer_keyboard_or_audio_publication_is_in_fli
 }
 
 #[gpui::test]
-fn mpe_pitch_support_allows_subtractive_wavetable_multisample_sampler_and_fm4(
-    cx: &mut gpui::TestAppContext,
-) {
+fn mpe_pitch_support_follows_the_selected_instrument(cx: &mut gpui::TestAppContext) {
     use crate::editor::midi_canvas::creation_tests::{fixture, pump};
     use hex_lattice_contract::NativeDeviceMetadata;
 
@@ -1648,6 +1646,13 @@ fn mpe_pitch_support_allows_subtractive_wavetable_multisample_sampler_and_fm4(
             "sine",
             hex_project::default_instrument_state().unwrap(),
             false,
+        ),
+        (
+            "operator",
+            hex_devices::operator_state::OPERATOR_METADATA
+                .default_state()
+                .unwrap(),
+            true,
         ),
         (
             "fm4",

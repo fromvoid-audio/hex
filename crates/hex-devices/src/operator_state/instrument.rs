@@ -21,6 +21,10 @@ pub(in crate::operator_state) struct FilterVoiceSeed {
 }
 
 impl NativeInstrumentDefinition for OperatorMetadata {
+    fn supports_per_note_pitch(&self) -> bool {
+        true
+    }
+
     fn prepare_instrument(
         &self,
         state: &NativeDeviceState,

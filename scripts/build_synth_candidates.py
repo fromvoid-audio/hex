@@ -38,7 +38,8 @@ def main():
             clocked = name == "operator"
             if clocked:
                 capabilities |= 1 << 27
-            if name == "fm4":
+            pitch_timbre = name in ("fm4", "operator")
+            if pitch_timbre:
                 capabilities |= 1 << 25
             elif expressive:
                 capabilities |= 1 << 6
@@ -53,16 +54,18 @@ def main():
             if resource_tail:
                 capabilities |= (1 << 21) | (1 << 5)
             package = "hex.pkg.sampler.modes" if resource_tail else f"hex.pkg.{name}.full"
+            patch = {"sine": 2, "operator": 5, "sampler": 5}.get(name, 3)
             source = work / f"{name}.c"
             source.write_text(f'#define SOURCE_ID "hex.instrument.{name}"\n'
                               f'#define PACKAGE_ID "{package}"\n'
+                              f'#define PACKAGE_PATCH {patch}\n'
                               f'#define MULTI {int(name == "multisample")}\n'
                               f'#define BORROWED {int(borrowed)}\n'
                               f'#define RESOURCE_TAIL {int(resource_tail)}\n'
                               f'#define WIDE {int(wide)}\n'
                               f'#define PREPARE {int(prepare)}\n'
                               f'#define CLOCKED {int(clocked)}\n'
-                              f'#define PITCH_TIMBRE {int(name == "fm4")}\n'
+                              f'#define PITCH_TIMBRE {int(pitch_timbre)}\n'
                               f'#define EXPRESSIVE {int(expressive)}\n'
                               f'#define ANALYTIC {int(analytic)}\n'
                               f'#define TAIL_FRAMES {release_ms * 384}u\n' + (SOURCE / "device.c").read_text())
@@ -71,7 +74,7 @@ def main():
                 c_source=source, static_library=library, type_id=package,
                 display_name=name + (" modes candidate" if resource_tail else " candidate"), publisher_id="hex.factory",
                 device_kind=2, capabilities=capabilities,
-                version=(1, 0, 2 + int(prepare) + 2 * int(resource_tail) + int(clocked)), state_version=1, ui_version=1, ui_schema=None,
+                version=(1, 0, patch), state_version=1, ui_version=1, ui_schema=None,
                 notice_text="hex synth comparison build", auth_token="", reviewer_note="",
                 out_archive=archive, out_receipt=args.out / f"{name}.json",
                 signing_key=args.key, openssl=args.openssl,
