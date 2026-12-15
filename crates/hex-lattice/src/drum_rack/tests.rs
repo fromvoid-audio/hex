@@ -2327,12 +2327,20 @@ fn drum_rack_automates_master_gain_per_sample_and_copies_targets() {
         semantics.automation,
         hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope
     );
+    assert_eq!(
+        semantics.modulation,
+        hex_lattice_contract::ParameterModulation::SampleRate
+    );
 
     let prepared = rack_def
         .prepare_instrument(&state, &context(&EMPTY_DEVICE_RESOURCES))
         .unwrap();
     let factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
     assert_eq!(factory.parameter_automation_descriptors().len(), 1);
+    assert_eq!(
+        factory.parameter_modulation_semantics(PARAM_DRUM_RACK_GAIN),
+        Some(semantics)
+    );
     let mut pair = crate::NativeInstrumentRuntimePair::new(
         factory.as_ref(),
         NativeInstrumentRuntimeLimits {

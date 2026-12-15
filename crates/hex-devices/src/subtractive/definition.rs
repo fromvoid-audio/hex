@@ -6,6 +6,46 @@ pub static SUBTRACTIVE_DEFINITION: SubtractiveDefinition = SubtractiveDefinition
 
 pub struct SubtractiveDefinition;
 
+pub(super) fn parameter_semantics(
+    parameter: ParameterId,
+) -> Option<hex_lattice_contract::ParameterSemantics> {
+    use hex_lattice_contract::{
+        ParameterModulation, ParameterNormalization, ParameterSemantics, ParameterSmoothing,
+    };
+    let semantics = match parameter {
+        parameter::OSC1_WAVE | parameter::OSC2_WAVE => ParameterSemantics {
+            modulation: ParameterModulation::SampleRate,
+            ..crate::parameter_binding::CHOICE_ENVELOPE
+        },
+        parameter::FILTER_CUTOFF => ParameterSemantics {
+            normalization: ParameterNormalization::PositiveLogarithmic,
+            modulation: ParameterModulation::SampleRate,
+            smoothing: ParameterSmoothing::DeviceManaged,
+            ..crate::parameter_binding::SCALAR_ENVELOPE
+        },
+        parameter::OSC1_LEVEL | parameter::OSC2_LEVEL | parameter::FILTER_RESONANCE => {
+            ParameterSemantics {
+                modulation: ParameterModulation::SampleRate,
+                smoothing: ParameterSmoothing::DeviceManaged,
+                ..crate::parameter_binding::SCALAR_ENVELOPE
+            }
+        }
+        parameter::OSC1_SEMITONES
+        | parameter::OSC1_DETUNE
+        | parameter::OSC2_SEMITONES
+        | parameter::OSC2_DETUNE
+        | parameter::ATTACK
+        | parameter::DECAY
+        | parameter::SUSTAIN
+        | parameter::RELEASE => ParameterSemantics {
+            modulation: ParameterModulation::SampleRate,
+            ..crate::parameter_binding::SCALAR_ENVELOPE
+        },
+        _ => return None,
+    };
+    Some(semantics)
+}
+
 impl NativeDeviceMetadata for SubtractiveDefinition {
     fn type_id(&self) -> DeviceTypeId {
         SUBTRACTIVE_TYPE_ID
@@ -38,35 +78,9 @@ impl NativeDeviceMetadata for SubtractiveDefinition {
         parameter: ParameterId,
     ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
         SubtractiveSettings::from_state(state)?;
-        use hex_lattice_contract::{
-            ParameterNormalization, ParameterSemantics, ParameterSmoothing,
-        };
-        let semantics = match parameter {
-            parameter::OSC1_WAVE | parameter::OSC2_WAVE => {
-                crate::parameter_binding::CHOICE_ENVELOPE
-            }
-            parameter::FILTER_CUTOFF => ParameterSemantics {
-                normalization: ParameterNormalization::PositiveLogarithmic,
-                smoothing: ParameterSmoothing::DeviceManaged,
-                ..crate::parameter_binding::SCALAR_ENVELOPE
-            },
-            parameter::OSC1_LEVEL | parameter::OSC2_LEVEL | parameter::FILTER_RESONANCE => {
-                ParameterSemantics {
-                    smoothing: ParameterSmoothing::DeviceManaged,
-                    ..crate::parameter_binding::SCALAR_ENVELOPE
-                }
-            }
-            parameter::OSC1_SEMITONES
-            | parameter::OSC1_DETUNE
-            | parameter::OSC2_SEMITONES
-            | parameter::OSC2_DETUNE
-            | parameter::ATTACK
-            | parameter::DECAY
-            | parameter::SUSTAIN
-            | parameter::RELEASE => crate::parameter_binding::SCALAR_ENVELOPE,
-            _ => return Err(DeviceContractError::UnknownParameter),
-        };
-        Ok(Some(semantics))
+        parameter_semantics(parameter)
+            .map(Some)
+            .ok_or(DeviceContractError::UnknownParameter)
     }
 
     fn ports(&self) -> &'static [hex_lattice_contract::DevicePortDescriptor] {

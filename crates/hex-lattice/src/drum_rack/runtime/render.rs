@@ -678,6 +678,14 @@ impl crate::InstrumentParameterRuntime for DrumRackRuntime {
         &DESCRIPTORS
     }
 
+    fn parameter_modulation_semantics(
+        &self,
+        parameter: hex_lattice_contract::ParameterId,
+    ) -> Option<hex_lattice_contract::ParameterSemantics> {
+        (parameter == PARAM_DRUM_RACK_GAIN)
+            .then_some(super::super::definition::DRUM_RACK_GAIN_SEMANTICS)
+    }
+
     fn copy_targets(
         &self,
         output: &mut [Option<ParameterValue>],

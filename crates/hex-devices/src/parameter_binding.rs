@@ -118,10 +118,10 @@ pub(crate) const CHOICE_ENVELOPE: ParameterSemantics = ParameterSemantics {
     ..SCALAR_ENVELOPE
 };
 
-/// Derive canonical `DeviceArrangementEnvelope` semantics from a descriptor's
-/// kind and presentation (used by built-in MIDI processors).
+/// Derive canonical `DeviceArrangementEnvelope` + `SampleRate` modulation
+/// semantics from a descriptor's kind and presentation (used by built-in MIDI processors).
 pub(crate) fn descriptor_envelope_semantics(descriptor: ParameterDescriptor) -> ParameterSemantics {
-    match descriptor.kind {
+    let base = match descriptor.kind {
         hex_lattice_contract::ParameterKind::Float { .. } => ParameterSemantics {
             normalization: if descriptor.presentation
                 == hex_lattice_contract::ParameterPresentation::Logarithmic
@@ -134,7 +134,24 @@ pub(crate) fn descriptor_envelope_semantics(descriptor: ParameterDescriptor) -> 
         },
         hex_lattice_contract::ParameterKind::Bool => BOOLEAN_ENVELOPE,
         hex_lattice_contract::ParameterKind::Choice { .. } => CHOICE_ENVELOPE,
+    };
+    ParameterSemantics {
+        modulation: hex_lattice_contract::ParameterModulation::SampleRate,
+        ..base
     }
+}
+
+/// Look up `SampleRate` modulation semantics for `parameter` in `descriptors`
+/// (shared by built-in MIDI processor prepared factories).
+pub(crate) fn descriptor_modulation_semantics(
+    descriptors: &[ParameterDescriptor],
+    parameter: ParameterId,
+) -> Option<ParameterSemantics> {
+    descriptors
+        .iter()
+        .find(|descriptor| descriptor.id == parameter)
+        .copied()
+        .map(descriptor_envelope_semantics)
 }
 pub(crate) const fn descriptors<C, const N: usize>(
     bindings: &[Binding<C>; N],

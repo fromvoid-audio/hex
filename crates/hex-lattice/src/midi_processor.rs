@@ -24,6 +24,7 @@ pub use pair::NativeMidiProcessorRuntimePair;
 use super::{MAX_NATIVE_DEVICE_TYPES, NativeInstrumentClock, NativeInstrumentEvent};
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
+    ParameterDescriptor, ParameterId, ParameterSemantics,
 };
 use std::{any::Any, fmt};
 
@@ -348,6 +349,15 @@ impl<'a> NativeMidiProcessorRegistry<'a> {
 pub trait PreparedNativeMidiProcessor: Send + Sync {
     fn runtime_version(&self) -> u32;
     fn declared_twin_bytes(&self) -> usize;
+    fn parameter_automation_descriptors(&self) -> &[ParameterDescriptor] {
+        &[]
+    }
+    fn parameter_modulation_semantics(
+        &self,
+        _parameter: ParameterId,
+    ) -> Option<ParameterSemantics> {
+        None
+    }
     fn max_input_events_per_block(&self) -> usize;
     fn max_output_events_per_block(&self) -> usize;
     fn max_active_occurrences(&self) -> usize;

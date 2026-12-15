@@ -28,6 +28,21 @@ pub static MULTISAMPLE_DEFINITION: MultisampleDefinition = MultisampleDefinition
 
 pub struct MultisampleDefinition;
 
+impl MultisampleDefinition {
+    pub(super) fn parameter_semantics(
+        parameter: ParameterId,
+    ) -> Option<hex_lattice_contract::ParameterSemantics> {
+        use hex_lattice_contract::{ParameterModulation, ParameterSemantics};
+        match parameter {
+            GAIN => Some(ParameterSemantics {
+                modulation: ParameterModulation::SampleRate,
+                ..crate::parameter_binding::SCALAR_ENVELOPE
+            }),
+            _ => None,
+        }
+    }
+}
+
 impl NativeDeviceMetadata for MultisampleDefinition {
     fn type_id(&self) -> DeviceTypeId {
         MULTISAMPLE_TYPE_ID
@@ -61,7 +76,7 @@ impl NativeDeviceMetadata for MultisampleDefinition {
     ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
         MultisampleState::from_native(state)?;
         match parameter {
-            GAIN => Ok(Some(crate::parameter_binding::SCALAR_ENVELOPE)),
+            GAIN => Ok(Self::parameter_semantics(parameter)),
             OVERLAP_POLICY | VOICE_LIMIT => Ok(None),
             _ => Err(DeviceContractError::UnknownParameter),
         }
@@ -419,6 +434,13 @@ impl PreparedMultisampleInstrumentRuntime {
 impl PreparedMutableInstrumentRuntime for PreparedMultisampleInstrumentRuntime {
     fn parameter_automation_descriptors(&self) -> &[ParameterDescriptor] {
         &DESCRIPTORS[..1]
+    }
+
+    fn parameter_modulation_semantics(
+        &self,
+        parameter: ParameterId,
+    ) -> Option<hex_lattice_contract::ParameterSemantics> {
+        MultisampleDefinition::parameter_semantics(parameter)
     }
 
     fn supports_active_occurrence_ids(&self) -> bool {

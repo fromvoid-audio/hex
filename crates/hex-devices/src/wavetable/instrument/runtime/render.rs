@@ -616,6 +616,13 @@ impl InstrumentParameterRuntime for WavetableInstrumentRuntime {
         &DESCRIPTORS[..5]
     }
 
+    fn parameter_modulation_semantics(
+        &self,
+        parameter: hex_lattice_contract::ParameterId,
+    ) -> Option<hex_lattice_contract::ParameterSemantics> {
+        super::super::definition::WavetableDefinition::parameter_semantics(parameter)
+    }
+
     fn copy_targets(
         &self,
         output: &mut [Option<ParameterValue>],
