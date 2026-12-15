@@ -238,6 +238,10 @@ impl EqDefinition {
     }
 }
 impl NativeDeviceDefinition for EqDefinition {
+    fn supports_transient_audition(&self) -> bool {
+        true
+    }
+
     fn source_effect_factory_bytes(&self) -> Option<usize> {
         Some(runtime::PreparedEq::source_factory_bytes_bound())
     }

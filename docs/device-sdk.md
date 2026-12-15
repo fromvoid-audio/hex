@@ -218,6 +218,18 @@ Effects with their own transaction buffers may combine
 notes) and micro-BPM values for the next chunk only. A zero count means
 the host has no clock for that chunk.
 
+For transient band audition, declare `HEX_CAP_AUDITION` with process history
+and finish-block support. Export `hex_device_abi_v1_audition` using
+`HexAuditionFn`. The two queries are read-only. Report only valid selectors
+for the current configuration. Return zero for no request or encode the
+current request as `1 + index + ((uint64_t)lane << 32)`. Selection after
+successful preflight must be infallible. Release smoothly, cancel immediately,
+and update both histories so rollback cannot resurrect an old selection.
+For these processors the host sends `HEX_AUDITION_RESET` for a synchronous
+full processor reset in place of a deferred reset flag. Subsequent queries
+must immediately reflect the reset configuration.
+All operations run synchronously without allocation or blocking.
+
 For dynamics meters, declare `HEX_CAP_DYNAMICS_METER` with
 `HEX_CAP_FINISH_BLOCK` and `HEX_CAP_PROCESS_HISTORY`. Export
 `hex_device_abi_v1_take_dynamics_meter` using `HexTakeDynamicsMeterFn`.

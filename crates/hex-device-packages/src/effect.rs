@@ -190,6 +190,10 @@ impl NativeDeviceMetadata for InstalledPackageEffect {
 }
 
 impl NativeDeviceDefinition for InstalledPackageEffect {
+    fn supports_transient_audition(&self) -> bool {
+        self.capabilities() & hex_lattice_contract::package_abi::CAP_AUDITION != 0
+    }
+
     fn prepare_processor(
         &self,
         _state: &NativeDeviceState,
@@ -386,6 +390,9 @@ impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
         Ok(Box::new(InstalledEffectRuntime {
             instance,
             setup,
+            supports_audition: self.descriptor.capabilities
+                & hex_lattice_contract::package_abi::CAP_AUDITION
+                != 0,
             supports_clock: self.descriptor.capabilities & CAP_EFFECT_CLOCK != 0,
             supports_sidechain: self.descriptor.capabilities & CAP_STEREO_SIDECHAIN != 0,
             supports_param_events: (self.descriptor.capabilities & CAP_PARAMETER_EVENTS) != 0,
@@ -440,6 +447,7 @@ struct InstalledEffectRuntime {
     /// called on the audio callback thread.
     instance: PackageInstance,
     setup: Option<(ParameterId, u32)>,
+    supports_audition: bool,
     supports_clock: bool,
     supports_sidechain: bool,
     supports_param_events: bool,
@@ -776,7 +784,45 @@ impl InstalledEffectRuntime {
     }
 }
 
+impl hex_lattice::NativeProcessorAudition for InstalledEffectRuntime {
+    fn can_select(&self, selection: hex_lattice::ProcessorAuditionSelection) -> bool {
+        !self.faulted
+            && !self.rendered
+            && self.instance.can_audition(selection.index, selection.lane) == Some(true)
+    }
+
+    fn requested_selection(&self) -> Option<hex_lattice::ProcessorAuditionSelection> {
+        self.transient_audition_requested_selection()
+    }
+
+    fn select(&mut self, selection: Option<hex_lattice::ProcessorAuditionSelection>) {
+        self.instance
+            .select_audition(selection.map(|s| (s.index, s.lane)));
+    }
+
+    fn cancel_immediately(&mut self) {
+        self.instance.cancel_audition();
+    }
+}
+
 impl OwnedProcessorRuntime for InstalledEffectRuntime {
+    fn transient_audition(&mut self) -> Option<&mut dyn hex_lattice::NativeProcessorAudition> {
+        if self.faulted || self.rendered || !self.supports_audition {
+            return None;
+        }
+        Some(self)
+    }
+
+    fn transient_audition_requested_selection(
+        &self,
+    ) -> Option<hex_lattice::ProcessorAuditionSelection> {
+        if self.faulted {
+            return None;
+        }
+        let (index, lane) = self.instance.requested_audition()?;
+        Some(hex_lattice::ProcessorAuditionSelection { index, lane })
+    }
+
     fn supports_parameter_automation(&self, parameter: ParameterId) -> bool {
         self.supports_param_events && self.param_index(parameter).is_some()
     }
@@ -855,7 +901,9 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
 
     fn reset(&mut self) {
         self.rendered = false;
-        self.instance.request_reset();
+        if !self.faulted {
+            self.instance.request_reset();
+        }
         self.applied_values.fill(f32::NAN);
         // Do not un-latch a genuinely faulted C instance on RT reset; only
         // control-side recreation may replace a faulted native module instance.

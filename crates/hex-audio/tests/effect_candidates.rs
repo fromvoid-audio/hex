@@ -90,6 +90,10 @@ fn signed_effects_match_their_registered_processors() {
             let patched = package.patch_parameter(&base, d.id, value).unwrap();
             assert_eq!(package.read_parameter(&patched, d.id).unwrap(), value);
         }
+        assert_eq!(
+            stock.supports_transient_audition(),
+            package.supports_transient_audition()
+        );
         assert_eq!(stock.auxiliary_input(), package.auxiliary_input());
         let keyed = stock.auxiliary_input() == hex_lattice_contract::AuxiliaryInput::Stereo;
         let rates: &[u32] = if keyed || matches!(name, "limiter" | "declick") {
@@ -136,7 +140,12 @@ fn signed_effects_match_their_registered_processors() {
             );
             let mut reference = original.create_runtime().unwrap();
             let mut rt = factory.create_runtime().unwrap();
-            for len in [1031, 257, 511] {
+            let blocks: &[usize] = if name == "eq8" {
+                &[1031, 257, 320, 321, 322, 323, 324, 325, 511]
+            } else {
+                &[1031, 257, 511]
+            };
+            for &len in blocks {
                 if len == 257 {
                     for (value, d) in controls.values.iter_mut().zip(&dynamic) {
                         *value = alternate(d);
@@ -145,6 +154,38 @@ fn signed_effects_match_their_registered_processors() {
                 if len == 511 {
                     reference.reset();
                     rt.reset();
+                }
+                let audition = |runtime: &mut dyn hex_lattice::OwnedProcessorRuntime| {
+                    use hex_lattice::ProcessorAuditionSelection as Selection;
+                    let a = runtime.transient_audition().unwrap();
+                    assert!(!a.can_select(Selection {
+                        index: u32::MAX,
+                        lane: 0
+                    }));
+                    assert!(!a.can_select(Selection { index: 0, lane: 2 }));
+                    let first = Selection { index: 0, lane: 0 };
+                    match len {
+                        320 | 321 | 323 | 325 => {
+                            let target = if len == 321 {
+                                Selection { index: 1, lane: 1 }
+                            } else {
+                                first
+                            };
+                            assert!(a.can_select(target));
+                            a.select(Some(target));
+                            assert_eq!(a.requested_selection(), Some(target));
+                        }
+                        322 => a.select(None),
+                        324 => a.cancel_immediately(),
+                        511 => {
+                            assert!(!a.can_select(first));
+                            assert_eq!(a.requested_selection(), None);
+                        }
+                        _ => {}
+                    }
+                };
+                if name == "eq8" {
+                    audition(&mut *reference);
                 }
                 let clock =
                     (len != 511).then_some(&Clock as &dyn hex_lattice::NativeInstrumentClock);
@@ -192,6 +233,9 @@ fn signed_effects_match_their_registered_processors() {
                 let cleared = reference.take_dynamics_meter();
                 let mut readings = [None; 3];
                 let stats = allocation_counter::measure(|| {
+                    if name == "eq8" {
+                        audition(&mut *rt);
+                    }
                     for commit in [false, true] {
                         actual.copy_from_slice(&signal);
                         rt.begin_block();
@@ -214,6 +258,10 @@ fn signed_effects_match_their_registered_processors() {
                         stats.bytes_current
                     ),
                     (0, 0, 0, 0)
+                );
+                assert_eq!(
+                    rt.transient_audition_requested_selection(),
+                    reference.transient_audition_requested_selection()
                 );
                 assert_eq!(readings, [cleared, expected_meter, cleared], "{name} {len}");
                 if matches!(name, "compressor" | "limiter" | "gate") && len == 1031 {

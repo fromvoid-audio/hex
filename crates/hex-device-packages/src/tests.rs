@@ -1932,6 +1932,30 @@ uint32_t hex_device_abi_v1_take_dynamics_meter(void *instance, HexAbiDynamicsMet
     let module = PackageModule::load(&invalid).unwrap();
     let mut instance = module.create_instance(48000).unwrap();
     assert_eq!(instance.take_dynamics_meter(), None);
+    assert_eq!(instance.can_audition(0, 0), None);
+
+    let mut source = source.replace(
+        "HEX_CAP_DYNAMICS_METER;",
+        "HEX_CAP_DYNAMICS_METER | HEX_CAP_AUDITION;",
+    );
+    let missing = compile_inline_fixture(&tmp, "missing_audition", &source);
+    assert!(matches!(
+        PackageModule::load(&missing),
+        Err(AbiStatus::UnsupportedAbi)
+    ));
+    source.push_str(
+        r#"
+uint64_t hex_device_abi_v1_audition(void *instance, uint32_t op, uint32_t index, uint8_t lane) {
+    (void)instance; (void)op; (void)index; (void)lane;
+    return UINT64_MAX;
+}
+"#,
+    );
+    let invalid = compile_inline_fixture(&tmp, "invalid_audition", &source);
+    let module = PackageModule::load(&invalid).unwrap();
+    let instance = module.create_instance(48000).unwrap();
+    assert_eq!(instance.can_audition(0, 0), Some(false));
+    assert_eq!(instance.requested_audition(), None);
 }
 
 #[test]

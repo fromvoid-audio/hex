@@ -78,6 +78,18 @@ extern "C" {
    void hex_device_abi_v1_finish_block(void*, uint32_t commit) ends it
    synchronously instead of deferring restore to the next process call. */
 #define HEX_CAP_FINISH_BLOCK (1ull << 12)
+/* Optional effect export hex_device_abi_v1_audition requires HEX_CAP_FINISH_BLOCK. Query operations never mutate.
+ * CAN_SELECT returns 0 or 1. REQUESTED returns 0 or 1 + index + (lane << 32)
+ * using uint64_t arithmetic. Commands return zero and must not fail. */
+#define HEX_CAP_AUDITION (1ull << 23)
+#define HEX_AUDITION_CAN_SELECT 0u
+#define HEX_AUDITION_REQUESTED 1u
+#define HEX_AUDITION_SELECT 2u
+#define HEX_AUDITION_RELEASE 3u
+#define HEX_AUDITION_CANCEL 4u
+#define HEX_AUDITION_RESET 5u /* synchronous full processor reset */
+typedef uint64_t (*HexAuditionFn)(void *, uint32_t op, uint32_t index, uint8_t lane);
+
 /* Effect only. Requires HEX_CAP_FINISH_BLOCK. Drain after commit, never
    retain the output or allocate. Report 1 for a reading, 0 for none. */
 #define HEX_CAP_DYNAMICS_METER (1ull << 22)
