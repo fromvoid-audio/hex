@@ -65,6 +65,32 @@ host's post-device output. Set `stereo` to false for the louder channel.
 Only meter 1 has a live host binding in this version. Omit the file for generic parameter rows.
 Hex falls back to those rows with a warning for incompatible layouts.
 
+## Share a rack
+
+Start with one of these examples and edit `rack.json` before building.
+
+```sh
+./hex-device new kit --publisher example.audio --type-id example.kit --drum-rack
+./hex-device new split --publisher example.audio --type-id example.split --midi-rack
+./hex-device build kit --key keys/publisher.pem
+./hex-device build split --key keys/publisher.pem
+```
+
+The drum starter leaves note 36 empty and sends note 37 to an FM4 playing
+note 48 through Utility. Each pad advances the receive note by one. Use
+`null` to leave a slot empty. Keep receive and play notes within 0–127.
+A template holds up to 16 populated pads and 16 effects overall, with at
+most eight effects per pad. The MIDI starter uses two parallel branches.
+Set `processor` to a built-in MIDI processor ID or `null` and set
+`bypassed` for each branch.
+
+Keep the file within 4096 bytes. Templates start with built-in device
+defaults. Nested racks, external hardware and separately installed devices
+cannot be referenced in this file. After dropping and approving the signed
+`.hexdevice`, choose the rack by name in the device picker. Edit it like a
+normal rack, including adding compatible installed devices. Save the project
+to keep these edits.
+
 ## Share an external hardware setup
 
 These starters package settings only. They use the same signing key and

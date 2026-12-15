@@ -27,6 +27,14 @@ def write_config(args, device_kind, capabilities):
     (args.directory / "device.json").write_text(json.dumps(config, indent=2) + "\n")
 
 
+def write_profile(args, device_kind, settings):
+    if args.rust:
+        raise ValueError("device profiles have no DSP module")
+    write_config(args, device_kind, 0)
+    path = args.directory / builder.PROFILE_FILES[device_kind]
+    path.write_text(json.dumps(settings, indent=2) + "\n")
+
+
 def create(args):
     if not re.fullmatch(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)+", args.type_id) or len(args.type_id) > 128:
         raise ValueError("use a lowercase dotted device id such as studio.echo")
@@ -36,9 +44,18 @@ def create(args):
         raise ValueError("sidechain requires an effect")
     if args.sample_player and not args.instrument:
         raise ValueError("sample player requires an instrument")
+    if args.drum_rack or args.midi_rack:
+        if args.drum_rack:
+            settings = dict(device="drum_rack", base_note=36, pads=[
+                None, dict(instrument="hex.instrument.fm4", play_note=48, effects=["hex.utility"]),
+            ])
+        else:
+            settings = dict(device="midi_rack", branches=[
+                dict(processor="hex.midi.pitch", bypassed=False),
+                dict(processor="hex.midi.velocity", bypassed=True),
+            ])
+        return write_profile(args, 6 if args.drum_rack else 7, settings)
     if args.external_audio or args.external_instrument:
-        if args.rust:
-            raise ValueError("hardware profiles have no DSP module")
         settings = dict(return_port="", return_pair=0, hardware_latency_ms=0.0,
                         latency_compensation_enabled=True)
         if args.external_audio:
@@ -47,9 +64,7 @@ def create(args):
         else:
             settings.update(device="external_instrument", midi_port="", midi_channel=1,
                             program_change=None, bank_msb=None, bank_lsb=None, gain_db=0.0)
-        write_config(args, 4 if args.external_audio else 5, 0)
-        (args.directory / "hardware.json").write_text(json.dumps(settings, indent=2) + "\n")
-        return
+        return write_profile(args, 4 if args.external_audio else 5, settings)
     if args.midi:
         name, device_kind = "midi_velocity", 3
         # HEX_MIDI_CAPABILITIES in the staged v1 header.
@@ -119,10 +134,10 @@ def create(args):
 def build(args):
     folder = args.directory.resolve()
     config = json.loads((folder / "device.json").read_text())
-    profile = config["device_kind"] in builder.HARDWARE_KINDS
+    profile = builder.PROFILE_FILES.get(config["device_kind"])
     if profile and any((folder / name).exists() for name in
                        ("device.c", "dsp.rs", "panel.json", "assets", "presets")):
-        raise ValueError("hardware profiles accept settings only")
+        raise ValueError("device profiles accept settings only")
     output = folder / "dist"
     output.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as temp:
@@ -131,7 +146,7 @@ def build(args):
         receipt = staging / "receipt.json"
         panel = folder / "panel.json"
         info = builder.build_package(
-            c_source=folder / ("hardware.json" if profile else "device.c"),
+            c_source=folder / (profile or "device.c"),
             rust_dsp=folder / "dsp.rs" if config["rust"] else None,
             resources=None if profile else folder, type_id=config["type_id"], display_name=config["display_name"],
             publisher_id=config["publisher_id"], device_kind=config["device_kind"],
@@ -187,6 +202,8 @@ def main():
     new.add_argument("--type-id", required=True)
     new.add_argument("--publisher", required=True)
     kind = new.add_mutually_exclusive_group(required=True)
+    kind.add_argument("--drum-rack", action="store_true", help="configure a drum pad grid and effects")
+    kind.add_argument("--midi-rack", action="store_true", help="configure two MIDI branches")
     kind.add_argument("--external-audio", action="store_true", help="configure a hardware send and return")
     kind.add_argument("--external-instrument", action="store_true", help="configure MIDI out and an audio return")
     kind.add_argument("--instrument", action="store_true")

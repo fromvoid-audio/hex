@@ -83,7 +83,7 @@ def sign_bytes(message: bytes, key: Path, openssl: str) -> bytes:
     return signature
 
 
-HARDWARE_KINDS = (4, 5)
+PROFILE_FILES = {4: "hardware.json", 5: "hardware.json", 6: "rack.json", 7: "rack.json"}
 
 
 def compile_module(c_source: Path, rust_dsp: Path | None, static_library: Path | None,
@@ -180,15 +180,15 @@ def build_package(
         raise FileNotFoundError(f"device source missing: {c_source}")
 
     target_os, target_arch = host_target()
-    profile = device_kind in HARDWARE_KINDS
+    profile = device_kind in PROFILE_FILES
     if profile:
         if capabilities or rust_dsp or static_library or ui_schema is not None or resources:
-            raise ValueError("hardware profiles accept settings only")
+            raise ValueError("device profiles accept settings only")
         native_rel = "host/device.json"
         with c_source.open("rb") as source:
             native_bytes = source.read(4097)
         if len(native_bytes) > 4096:
-            raise ValueError("hardware profile exceeds 4096 bytes")
+            raise ValueError("device profile exceeds 4096 bytes")
     else:
         native_rel, native_bytes = compile_module(
             c_source, rust_dsp, static_library, cc, target_os, type_id, capabilities
