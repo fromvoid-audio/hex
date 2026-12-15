@@ -49,7 +49,7 @@ fn test_policy() -> (AdmissionPolicy, String) {
     (policy, auth)
 }
 
-fn make_valid_archive(
+pub(super) fn make_valid_archive(
     publisher: &str,
     type_id: &str,
     version: (u16, u16, u16),

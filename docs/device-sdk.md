@@ -46,6 +46,23 @@ lowercase project directories are packaged with relative paths. An optional
 panel.json is included as UI metadata. Packaging does not add custom panel
 rendering or import presets into the browser.
 
+## Combine builds for multiple targets
+
+Build the same release independently on each target, using the same publisher
+key, device ID, versions, capabilities and shared resources. On one of those
+hosts combine the signed releases into one file. For example, run
+
+```sh
+./hex-device bundle arm64.hexdevice intel.hexdevice --key keys/publisher.pem --output warmth.hexdevice
+./hex-device validate warmth.hexdevice
+```
+
+The bundle carries two to eight distinct targets within the 32 MiB package
+limit. Hex checks every member and the outer signature before installing the
+matching module. Each machine pins the same bundle digest in saved state.
+Distribute the identical bundle to every machine. Standalone member archives
+have different identities. A native binary is still needed for each target.
+
 ## Install
 
 Share only the .hexdevice file in dist. Keep receipt.json for your own build

@@ -68,15 +68,19 @@ def sign_manifest(manifest: dict[str, Any], key: Path, openssl: str) -> None:
     message = b"HEXDEV01/Ed25519/v1\0" + json.dumps(
         manifest, sort_keys=True, ensure_ascii=False, separators=(",", ":")
     ).encode("utf-8")
+    manifest["provenance"]["signature_hex"] = sign_bytes(message, key, openssl).hex()
+
+
+def sign_bytes(message: bytes, key: Path, openssl: str) -> bytes:
     with tempfile.TemporaryDirectory() as td:
-        path = Path(td) / "manifest"
+        path = Path(td) / "message"
         path.write_bytes(message)
         signature = subprocess.check_output(
             [openssl, "pkeyutl", "-sign", "-rawin", "-inkey", str(key), "-in", str(path)]
         )
     if len(signature) != 64:
         raise ValueError("expected a 64-byte Ed25519 signature")
-    manifest["provenance"]["signature_hex"] = signature.hex()
+    return signature
 
 
 def build_package(
