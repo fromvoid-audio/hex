@@ -7,6 +7,7 @@ use super::*;
 pub(in crate::editor) enum ActiveOverlayKind {
     ContextMenu,
     ProjectSearch,
+    CommandPalette,
     SilencePreview,
     TrackIoMenu,
     SendMenu,
@@ -31,6 +32,8 @@ impl EditorView {
     pub(in crate::editor) fn active_overlay_kind(&self) -> Option<ActiveOverlayKind> {
         if self.project_search.is_some() {
             Some(ActiveOverlayKind::ProjectSearch)
+        } else if self.command_palette.is_some() {
+            Some(ActiveOverlayKind::CommandPalette)
         } else if self.settings.silence_removal.preview.is_some() {
             Some(ActiveOverlayKind::SilencePreview)
         } else if self.interaction.context_menu.is_some() {
@@ -90,6 +93,7 @@ impl EditorView {
     /// may open sibling panels, toggle the browser, or steal focus.
     pub(in crate::editor) fn has_strict_blocking_modal(&self) -> bool {
         self.project_search.is_some()
+            || self.command_palette.is_some()
             || self.settings.silence_removal.preview.is_some()
             || self.device_panel.insert_confirmation.is_some()
             || self.settings.missing_media.is_some()

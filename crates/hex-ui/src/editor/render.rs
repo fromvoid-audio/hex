@@ -146,6 +146,8 @@ impl Render for EditorView {
             "hex_variations"
         } else if self.project_search.is_some() {
             "hex_project_search hex_text_editing"
+        } else if self.command_palette.is_some() {
+            "hex_command_palette hex_text_editing"
         } else if self.settings.silence_removal.preview.is_some() {
             "hex_silence_preview"
         } else if device_confirmation_active {
@@ -322,12 +324,14 @@ impl Render for EditorView {
                     picker.is_some()
                         || device_confirmation_active
                         || self.project_search.is_some()
+                        || self.command_palette.is_some()
                         || self.settings.silence_removal.preview.is_some(),
                 );
                 picker
             })
             .children(super::device_panel::source_name_overlay(self, cx))
             .children(self.project_search_overlay(cx))
+            .children(self.command_palette_overlay(cx))
             .children(self.silence_preview_overlay(window, cx))
             .children(self.variation_overlay(window, cx))
             .children(self.device_insert_confirmation_overlay(window, cx))
