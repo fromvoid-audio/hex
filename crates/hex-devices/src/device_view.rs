@@ -619,7 +619,12 @@ pub fn native_device_view_for_class(
                 let model = registry
                     .definition(definition.editor_type())
                     .ok_or(DeviceViewError("instrument control model is unavailable"))?;
-                let mut view = build_view(&projected, model, &projected)?;
+                // Sampler retains the oldest compatible authored payload.
+                // Descriptor validation requires the registry-current version.
+                let current = model
+                    .migrate_state(&projected)
+                    .map_err(|_| DeviceViewError("instrument control state is invalid"))?;
+                let mut view = build_view(&projected, model, &current)?;
                 view.editor_projection = Some(projected);
                 view.type_id = state.type_id();
                 view.name = display_name(state.type_id(), definition.display_name())?;

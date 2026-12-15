@@ -226,7 +226,7 @@ impl Target {
                 (matches!(
                     self.owner,
                     hex_session::service::SamplerParameterOwner::Track(_)
-                ) || device.state().type_id().as_str() == Ok("hex.instrument.sampler"))
+                ) || hex_devices::device_previews::is_sampler(device.state().type_id()))
                     && (!self.parameter.is_source_frame()
                         || view.sampler_source_target_current(device))
             })
@@ -570,7 +570,7 @@ impl EditorView {
         }
         hex_engine::sampler_parameter_value_on_control(parameter, device.state())
     }
-    fn sampler_source_target_current(&self, device: &hex_project::Device) -> bool {
+    pub(super) fn sampler_source_target_current(&self, device: &hex_project::Device) -> bool {
         let Some(state) = self.state.as_ref() else {
             return false;
         };

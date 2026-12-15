@@ -56,7 +56,7 @@ impl SourceTarget {
             _ => return None,
         };
         if instrument.id() != device
-            || instrument.state().type_id().as_str().ok() != Some("hex.instrument.sampler")
+            || !hex_devices::device_previews::is_sampler(instrument.state().type_id())
         {
             return None;
         }

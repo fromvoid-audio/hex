@@ -124,7 +124,10 @@ impl EditorView {
             .filter(|instrument| !instrument.bypassed())
             .is_some_and(|instrument| {
                 matches!(
-                    instrument.state().type_id().as_str(),
+                    hex_devices::device_previews::instrument_panel_type(
+                        instrument.state().type_id()
+                    )
+                    .as_str(),
                     Ok("hex.instrument.fm4"
                         | "hex.instrument.subtractive"
                         | "hex.instrument.wavetable"

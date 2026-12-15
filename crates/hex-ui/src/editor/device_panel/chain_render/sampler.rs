@@ -116,13 +116,14 @@ pub(super) fn panel(
     view: &mut EditorView,
     owner: SamplerParameterOwner,
     device: &hex_project::Device,
+    editor_state: &hex_lattice_contract::NativeDeviceState,
     modulation_view: Option<&NativeDeviceView>,
     status: &str,
     cx: &mut Context<EditorView>,
 ) -> Div {
-    let authored = if hex_engine::is_empty_sampler_state_on_control(device.state()) {
+    let authored = if hex_engine::is_empty_sampler_state_on_control(editor_state) {
         None
-    } else if let Ok(state) = SamplerState::from_native(device.state()) {
+    } else if let Ok(state) = SamplerState::from_native(editor_state) {
         Some(state)
     } else {
         return div().child(theme::text("sampler state unavailable"));

@@ -46,6 +46,10 @@ pub(in crate::editor) fn render_source(
             view,
             owner,
             device,
+            metadata
+                .editor_projection
+                .as_ref()
+                .unwrap_or(device.state()),
             modulation_view,
             "drop a browser sample here to replace",
             cx,

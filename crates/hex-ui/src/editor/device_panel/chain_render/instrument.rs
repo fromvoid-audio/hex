@@ -32,7 +32,7 @@ pub(in crate::editor) fn render_instrument(
         device_view.as_ref().ok(),
     );
     let is_operator = hex_devices::device_previews::is_operator(device.state().type_id());
-    let is_sampler = device.state().type_id().as_str() == Ok("hex.instrument.sampler");
+    let is_sampler = hex_devices::device_previews::is_sampler(device.state().type_id());
     let leading = bypass_action(view, device, NativeDeviceClass::Instrument, cx);
     let header_actions = instrument_actions(view, track, device, selected, device_view.is_ok(), cx);
     let mut pad_chain = None;
@@ -66,7 +66,7 @@ pub(in crate::editor) fn render_instrument(
     } else if is_sampler {
         let readiness = if view.sampler_parameter_pending() {
             "preparing sampler edit · waiting for audio"
-        } else if view.first_sampler_current() {
+        } else if view.sampler_audio_current(device) {
             "audio ready"
         } else {
             "audio not ready · offline export supported"
@@ -84,6 +84,11 @@ pub(in crate::editor) fn render_instrument(
             view,
             hex_session::service::SamplerParameterOwner::Track(track),
             device,
+            device_view
+                .as_ref()
+                .ok()
+                .and_then(|v| v.editor_projection.as_ref())
+                .unwrap_or(device.state()),
             modulation_view,
             readiness,
             cx,

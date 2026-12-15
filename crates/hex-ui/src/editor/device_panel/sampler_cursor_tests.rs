@@ -10,6 +10,18 @@ pub(super) fn fixture(
     frames: u64,
     stereo: bool,
 ) -> (gpui::AnyWindowHandle, Entity<EditorView>, TrackId, DeviceId) {
+    fixture_with_state(cx, frames, stereo, std::convert::identity)
+}
+
+#[cfg(feature = "ui-test-support")]
+pub(super) fn fixture_with_state(
+    cx: &mut TestAppContext,
+    frames: u64,
+    stereo: bool,
+    state: impl FnOnce(
+        hex_lattice_contract::NativeDeviceState,
+    ) -> hex_lattice_contract::NativeDeviceState,
+) -> (gpui::AnyWindowHandle, Entity<EditorView>, TrackId, DeviceId) {
     let mut model = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = model
         .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
@@ -41,7 +53,7 @@ pub(super) fn fixture(
         .execute(Command::from(
             hex_project::DeviceCommand::InsertInstrument {
                 track,
-                state: device_state,
+                state: state(device_state),
             },
         ))
         .unwrap()
