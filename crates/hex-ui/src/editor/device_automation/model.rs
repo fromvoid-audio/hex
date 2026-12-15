@@ -293,7 +293,8 @@ pub(in crate::editor) fn devices(
                     )
                     .chain(
                         track
-                            .midi_processor()
+                            .midi_processors()
+                            .iter()
                             .map(|device| (device, NativeDeviceClass::MidiProcessor)),
                     )
                     .chain(
@@ -373,8 +374,9 @@ impl Target {
                 {
                     (device, NativeDeviceClass::Instrument)
                 } else if let Some(device) = track
-                    .midi_processor()
-                    .filter(|device| device.id() == self.device)
+                    .midi_processors()
+                    .iter()
+                    .find(|device| device.id() == self.device)
                 {
                     (device, NativeDeviceClass::MidiProcessor)
                 } else {

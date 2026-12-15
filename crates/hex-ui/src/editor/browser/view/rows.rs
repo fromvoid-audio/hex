@@ -432,17 +432,32 @@ impl EditorView {
                         selected,
                         theme::PaletteRole::Muted,
                     )))
-                    .child(theme::text(
-                        if class == hex_engine::NativeDeviceClass::Instrument {
-                            "⌘"
-                        } else {
-                            "◈"
-                        },
-                    )),
+                    .child(theme::text(match class {
+                        hex_engine::NativeDeviceClass::Instrument => "⌘",
+                        hex_engine::NativeDeviceClass::MidiProcessor => "♪",
+                        hex_engine::NativeDeviceClass::Effect => "◈",
+                    })),
             )
             .child(
                 result_label(active_theme, name, selected, theme::PaletteRole::Text)
                     .debug_selector(move || label_id.clone()),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .pl_1()
+                    .text_size(px(9.0))
+                    .line_height(px(ROW_HEIGHT))
+                    .text_color(rgb(selection_ink(
+                        active_theme,
+                        selected,
+                        theme::PaletteRole::Muted,
+                    )))
+                    .child(theme::text(match class {
+                        hex_engine::NativeDeviceClass::Instrument => "inst",
+                        hex_engine::NativeDeviceClass::MidiProcessor => "midi",
+                        hex_engine::NativeDeviceClass::Effect => "fx",
+                    })),
             );
         Self::with_browser_device_drag(row, payload, cx)
     }

@@ -372,7 +372,7 @@ impl EditorView {
         state.project.tracks().iter().any(|track| {
             self.is_track_armed(track.id())
                 && (track.instrument().is_some_and(|d| d.id() == device)
-                    || track.midi_processor().is_some_and(|d| d.id() == device)
+                    || track.midi_processors().iter().any(|d| d.id() == device)
                     || track.devices().iter().any(|d| d.id() == device))
         })
     }

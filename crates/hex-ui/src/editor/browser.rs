@@ -389,6 +389,7 @@ pub(super) struct BrowserState {
     preview_in_flight: Option<PreviewRequest>,
     preview_pending: Option<PreviewRequest>,
     pub(super) installing_packages: bool,
+    pub(super) device_class_filter: Option<hex_engine::NativeDeviceClass>,
     device_catalog: Option<
         Result<
             Vec<(
@@ -503,6 +504,7 @@ impl BrowserState {
             preview_in_flight: None,
             preview_pending: None,
             installing_packages: false,
+            device_class_filter: None,
             device_catalog: None,
             insertion_flight: None,
             pending_insertions: std::collections::VecDeque::new(),

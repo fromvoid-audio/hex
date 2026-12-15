@@ -244,41 +244,60 @@ impl EditorView {
         }
 
         if self.browser.section == BrowserSection::Instruments {
-            let Some(BrowserItemKey::Device(hex_engine::NativeDeviceClass::Instrument, type_id)) =
-                self.browser_selected_item(cx)
+            let Some(BrowserItemKey::Device(class, type_id)) = self.browser_selected_item(cx)
             else {
                 self.error =
-                    Some("select an available browser instrument before pressing enter".into());
+                    Some("select an available browser device before pressing enter".into());
                 cx.notify();
                 return;
             };
             // Selection is metadata only; native defaults are constructed by Service.
-            let registered = hex_engine::native_device_catalog_for_class(
-                hex_engine::NativeDeviceClass::Instrument,
-            )
-            .is_ok_and(|entries| entries.iter().any(|entry| entry.type_id == type_id));
+            let registered = hex_engine::native_device_catalog_for_class(class)
+                .is_ok_and(|entries| entries.iter().any(|entry| entry.type_id == type_id));
             let Some(state) = self.state.as_ref().filter(|_| registered) else {
-                self.error = Some("selected browser instrument is unavailable".into());
+                self.error = Some("selected browser device is unavailable".into());
                 cx.notify();
                 return;
             };
-            let gain = match self.settings.track_defaults.captured_gain() {
-                Ok(gain) => gain,
-                Err(error) => {
-                    self.error = Some(error.into());
-                    cx.notify();
-                    return;
+            match class {
+                hex_engine::NativeDeviceClass::Instrument => {
+                    let gain = match self.settings.track_defaults.captured_gain() {
+                        Ok(gain) => gain,
+                        Err(error) => {
+                            self.error = Some(error.into());
+                            cx.notify();
+                            return;
+                        }
+                    };
+                    if self.enqueue_catalog_device(Request::InsertBrowserInstrumentTrack {
+                        project_generation: self.project_generation,
+                        revision: state.revision,
+                        class: hex_engine::NativeDeviceClass::Instrument,
+                        type_id,
+                        new_track_gain: Some(gain),
+                        control: None,
+                    }) {
+                        self.reveal_session_track_proposal(None);
+                    }
                 }
-            };
-            if self.enqueue_catalog_device(Request::InsertBrowserInstrumentTrack {
-                project_generation: self.project_generation,
-                revision: state.revision,
-                class: hex_engine::NativeDeviceClass::Instrument,
-                type_id,
-                new_track_gain: Some(gain),
-                control: None,
-            }) {
-                self.reveal_session_track_proposal(None);
+                hex_engine::NativeDeviceClass::MidiProcessor
+                | hex_engine::NativeDeviceClass::Effect => {
+                    let request = self
+                        .selected_track
+                        .ok_or("select a track before adding a device")
+                        .and_then(|track| {
+                            self.browser_device_append_request(track, class, type_id, cx)
+                        });
+                    match request {
+                        Ok(request) => {
+                            if self.enqueue_catalog_device(request) {
+                                self.error = None;
+                                self.status = "adding device to track".into();
+                            }
+                        }
+                        Err(reason) => self.error = Some(reason.into()),
+                    }
+                }
             }
             cx.notify();
             return;
@@ -857,6 +876,14 @@ impl EditorView {
             .into_iter()
             .flatten()
             .filter(|(class, entry)| {
+                if self.browser.section == BrowserSection::Instruments
+                    && self
+                        .browser
+                        .device_class_filter
+                        .is_some_and(|wanted| *class != wanted)
+                {
+                    return false;
+                }
                 let collection_ok = collection_devices.is_none_or(|allowed| {
                     layout::collection_device_key(*class, entry.type_id)
                         .is_some_and(|key| allowed.contains(&key))
