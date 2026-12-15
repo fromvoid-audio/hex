@@ -2601,3 +2601,6 @@ mod modulation_and_routing_tests;
 mod parameter_and_preset_tests;
 #[path = "tests/selection_and_reorder_tests.rs"]
 mod selection_and_reorder_tests;
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod signed_effect_panels;

@@ -346,7 +346,7 @@ pub(in crate::editor) fn render_automation_trim(
     )
 }
 
-/// Track and pad hosts share all native layouts and display laws.
+/// Track, return, main and pad hosts share all native layouts and display laws.
 pub(in crate::editor::device_panel) fn effect_body(
     view: &mut EditorView,
     window: Option<&Window>,
@@ -356,7 +356,8 @@ pub(in crate::editor::device_panel) fn effect_body(
     owner: hex_engine::ProcessorChainOwner,
 ) -> Stateful<Div> {
     let device_id = device.id();
-    if device_view.type_id.as_str() == Ok("hex.utility") {
+    let panel = hex_devices::effect_panel_type(device_view.type_id);
+    if panel.as_str() == Ok("hex.utility") {
         utility_panel::render_body(view, cx, device_id, device_view)
     } else if device_view.type_id.as_str() == Ok("hex.limiter") {
         limiter_panel::render_body(view, cx, device, device_view)
@@ -368,11 +369,11 @@ pub(in crate::editor::device_panel) fn effect_body(
         reverb_panel::render_body(view, cx, device_id, device_view)
     } else if device_view.type_id.as_str() == Ok("hex.delay") {
         delay_panel::render_body(view, cx, device_id, device.state(), device_view)
-    } else if device_view.type_id.as_str() == Ok("hex.kiln") {
+    } else if panel.as_str() == Ok("hex.kiln") {
         kiln_panel::render_body(view, cx, device_id, device_view)
     } else if device_view.type_id.as_str() == Ok("hex.overdrive") {
         overdrive_panel::render_body(view, cx, device_id, device.state(), device_view)
-    } else if device_view.type_id.as_str() == Ok("hex.rattle") {
+    } else if panel.as_str() == Ok("hex.rattle") {
         rattle_panel::render_body(view, cx, device, device_view)
     } else if peak_panel::supports(device_view.type_id) {
         peak_panel::render_body(view, cx, device.id(), device_view)
@@ -382,7 +383,7 @@ pub(in crate::editor::device_panel) fn effect_body(
         gate_panel::render_body(view, cx, device, device_view)
     } else if device_view.type_id.as_str() == Ok("hex.auto-pan") {
         auto_pan_panel::render_body(view, cx, device_id, device_view)
-    } else if device_view.type_id.as_str() == Ok("hex.chorus") {
+    } else if panel.as_str() == Ok("hex.chorus") {
         chorus_panel::render_body(view, cx, device_id, device_view)
     } else if device_view.type_id.as_str() == Ok("hex.shifter") {
         shifter_panel::render_body(view, cx, device_id, device_view)

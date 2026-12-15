@@ -99,8 +99,8 @@ use hex_lattice_contract::{
 use std::sync::OnceLock;
 mod installed;
 pub use installed::{
-    InstalledPresentation, InstalledTemplate, TemplateClass, installed_modulators,
-    installed_presentation, installed_template, publish_effect_on_control,
+    InstalledPresentation, InstalledTemplate, TemplateClass, effect_panel_type,
+    installed_modulators, installed_presentation, installed_template, publish_effect_on_control,
     publish_instrument_on_control, publish_midi_processor_on_control, publish_template_on_control,
 };
 

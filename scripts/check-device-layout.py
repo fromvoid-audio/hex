@@ -327,7 +327,7 @@ ENTRY_POINTS = {
         "body": ("device_composition::windowed_body", "parameter_control"),
     },
     PANEL / "return_view.rs": {
-        "render_return_effect": ("device_frame", "theme::device_frame_style", "parameter_rows::body", "device_composition::unsupported_body"),
+        "render_return_effect": ("device_frame", "theme::device_frame_style", "chain_render::effect_body", "device_composition::unsupported_body"),
     },
 }
 
@@ -386,10 +386,9 @@ def analyze(root: Path, *, gallery: bool = True) -> list[str]:
             body = functions(read(owner)).get("render_instrument", [])
             errors.extend(require_calls(body, (f"{module}::render_body",), f"{owner}::render_instrument"))
         else:
-            for owner in [TRACK_EFFECT, PANEL / "return_view.rs"]:
-                fn = "effect_body" if owner == TRACK_EFFECT else "render_return_effect"
-                body = functions(read(owner)).get(fn, [])
-                errors.extend(require_calls(body, (f"{module}::render_body",), f"{owner}::{fn}"))
+            # Track, pad and return renderers must all call this dispatcher.
+            body = functions(read(TRACK_EFFECT)).get("effect_body", [])
+            errors.extend(require_calls(body, (f"{module}::render_body",), f"{TRACK_EFFECT}::effect_body"))
 
     composition = read(UI_KIT / "device_composition.rs")
     errors.extend(chrome_errors(composition, str(UI_KIT / "device_composition.rs")))

@@ -158,7 +158,52 @@ enum AudioChild {
     Instrument(Box<dyn NativeInstrumentDefinition + Send>),
 }
 
+/// Only presentation may use this ID. Bind controls, store parameters and
+/// prepare audio with the installed provider's original ID and signed state.
+pub fn effect_panel_type(id: DeviceTypeId) -> DeviceTypeId {
+    if !id.as_str().is_ok_and(|s| s.starts_with("hex.pkg.")) {
+        return id;
+    }
+    AUDIO.slots[..AUDIO.count.load(Ordering::Acquire)]
+        .iter()
+        .filter_map(|slot| slot.owner.get()?.panel)
+        .find_map(|(package, builtin)| (package == id).then_some(builtin))
+        .unwrap_or(id)
+}
+
+// These panels operate on the public typed controls. Validate the entire
+// bank once during publication, before readers can observe this generation.
+fn matching_panel(
+    id: DeviceTypeId,
+    definition: &dyn NativeDeviceDefinition,
+) -> Option<(DeviceTypeId, DeviceTypeId)> {
+    let builtin = DeviceTypeId::from_static(match id.as_str().ok()? {
+        "hex.pkg.utility.full" => "hex.utility",
+        "hex.pkg.chorus.full" => "hex.chorus",
+        "hex.pkg.kiln.full" => "hex.kiln",
+        "hex.pkg.rattle.full" => "hex.rattle",
+        "hex.pkg.clipper.full" => "hex.clipper",
+        "hex.pkg.transient-shaper.full" => "hex.transient-shaper",
+        "hex.pkg.declick.full" => "hex.declick",
+        "hex.pkg.channel_eq.full" => "hex.channel_eq",
+        "hex.pkg.eq_three.full" => "hex.eq_three",
+        "hex.pkg.redux.full" => "hex.redux",
+        "hex.pkg.erosion.full" => "hex.erosion",
+        "hex.pkg.phaser_flanger.full" => "hex.phaser_flanger",
+        _ => return None,
+    });
+    let stock = crate::builtin_effect_registry().ok()?.definition(builtin)?;
+    let expected = stock
+        .descriptors_for_state(&stock.default_state().ok()?)
+        .ok()?;
+    let actual = definition
+        .descriptors_for_state(&definition.default_state().ok()?)
+        .ok()?;
+    (actual == expected).then_some((id, builtin))
+}
+
 struct AudioGeneration {
+    panel: Option<(DeviceTypeId, DeviceTypeId)>,
     child: AudioChild,
     effect_list: OnceLock<Vec<&'static dyn NativeDeviceDefinition>>,
     effects: OnceLock<NativeDeviceRegistry<'static>>,
@@ -213,6 +258,12 @@ fn publish_audio(
     }
     AUDIO.publish(
         Box::new(AudioGeneration {
+            panel: match &child {
+                AudioChild::Effect(definition) if !matches!(presentation.1.panel, Some(Err(_))) => {
+                    matching_panel(presentation.0, definition.as_ref())
+                }
+                _ => None,
+            },
             child,
             effect_list: OnceLock::new(),
             effects: OnceLock::new(),
@@ -390,4 +441,25 @@ pub fn publish_template_on_control(template: InstalledTemplate) -> Result<(), De
         .map_err(|_| DeviceContractError::InvalidDescriptor)?;
     TEMPLATE_COUNT.store(index + 1, Ordering::Release);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn panel_requires_the_complete_expected_parameter_bank() {
+        let id = DeviceTypeId::from_static("hex.pkg.chorus.full");
+        let registry = crate::builtin_effect_registry().unwrap();
+        let chorus = DeviceTypeId::from_static("hex.chorus");
+        let definition = registry.definition(chorus).unwrap();
+        assert_eq!(matching_panel(id, definition), Some((id, chorus)));
+        assert_eq!(
+            matching_panel(id, &crate::utility::UTILITY_DEFINITION),
+            None
+        );
+        assert_eq!(
+            matching_panel(DeviceTypeId::from_static("example.chorus"), definition),
+            None
+        );
+    }
 }
