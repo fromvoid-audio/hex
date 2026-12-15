@@ -546,8 +546,13 @@ impl RawPackageInstance {
     }
 
     pub(crate) fn queue_history(&mut self, flag: u32) {
-        use hex_lattice_contract::package_abi::{CAP_PROCESS_HISTORY, PROCESS_RESET};
-        if self.lease.descriptor.capabilities & CAP_PROCESS_HISTORY != 0 {
+        use hex_lattice_contract::package_abi::{
+            CAP_INSTRUMENT_RESET, CAP_PROCESS_HISTORY, PROCESS_RESET,
+        };
+        let caps = self.lease.descriptor.capabilities;
+        if caps & CAP_PROCESS_HISTORY != 0
+            || (flag == PROCESS_RESET && caps & CAP_INSTRUMENT_RESET != 0)
+        {
             if flag == PROCESS_RESET {
                 self.pending_flags = 0;
             }

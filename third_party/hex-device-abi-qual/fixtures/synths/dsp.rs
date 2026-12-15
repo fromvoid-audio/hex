@@ -67,7 +67,13 @@ impl Controls {
         Some(())
     }
 }
-pub struct Synth {
+mod sine;
+
+pub enum Synth {
+    Analytic(sine::Bank),
+    Mutable(Voices),
+}
+pub struct Voices {
     runtime: Box<dyn MutableInstrumentRuntime>,
     controls: Controls,
     held: [Option<(u8, u64)>; 16],
@@ -76,6 +82,9 @@ pub struct Synth {
 #[unsafe(no_mangle)]
 pub extern "C" fn synth_new(name: &[u8; 128], sample_rate: u32) -> Option<Box<Synth>> {
     let d = definition(name)?;
+    if d.type_id() == hex_devices::SINE_INSTRUMENT_TYPE_ID {
+        return Some(Box::new(Synth::Analytic(sine::Bank::new(sample_rate)?)));
+    }
     let descriptors = metadata(name)?;
     let ctx = DevicePreparationContext {
         sample_rate,
@@ -87,7 +96,7 @@ pub extern "C" fn synth_new(name: &[u8; 128], sample_rate: u32) -> Option<Box<Sy
     if descriptors != factory.parameter_automation_descriptors() || descriptors.len() > 64 {
         return None;
     }
-    Some(Box::new(Synth {
+    Some(Box::new(Synth::Mutable(Voices {
         runtime: factory.create_runtime(),
         controls: Controls {
             ids: descriptors.iter().map(|d| d.id).collect(),
@@ -96,12 +105,12 @@ pub extern "C" fn synth_new(name: &[u8; 128], sample_rate: u32) -> Option<Box<Sy
         },
         held: [None; 16],
         serial: 0,
-    }))
+    })))
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn synth_free(_synth: Box<Synth>) {}
 
-impl Synth {
+impl Voices {
     // ABI v1 carries pitches. Resolve overlapping occurrences oldest first.
     fn event(&mut self, e: &AbiNoteEvent, frame_offset: usize) -> Option<Event> {
         let value = (e.velocity * 127.).round() as u8;
@@ -227,6 +236,7 @@ pub extern "C" fn synth_render(
     np: u32,
     notes: &[AbiNoteEvent; 64],
     nn: u32,
+    flags: u32,
 ) -> bool {
     let (Some(block), Some(params), Some(notes)) = (
         audio.get_mut(..frames as usize),
@@ -235,5 +245,8 @@ pub extern "C" fn synth_render(
     ) else {
         return false;
     };
-    s.render(block, params, notes).is_some()
+    match s {
+        Synth::Analytic(bank) => params.is_empty() && bank.render(block, notes, flags).is_some(),
+        Synth::Mutable(voices) => flags == 0 && voices.render(block, params, notes).is_some(),
+    }
 }

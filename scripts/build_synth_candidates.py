@@ -1,4 +1,4 @@
-"""Sign independent FM4 and subtractive voice comparisons for a local host."""
+"""Sign independent Sine, FM4 and subtractive voice comparisons for a local host."""
 import argparse
 import os
 from pathlib import Path
@@ -25,17 +25,19 @@ def main():
         compile_dsp(library, SOURCE / "dsp.rs")
         modules = []
         # A v1 descriptor needs a fixed tail bound across every admitted sample rate.
-        for name, release_seconds in (("fm4", 120), ("subtractive", 10)):
+        for name, release_ms in (("fm4", 120_000), ("subtractive", 10_000), ("sine", 50)):
+            analytic = name == "sine"
             package = f"hex.pkg.{name}.full"
             source = work / f"{name}.c"
             source.write_text(f'#define SOURCE_ID "hex.instrument.{name}"\n'
                               f'#define PACKAGE_ID "{package}"\n'
-                              f'#define TAIL_FRAMES {release_seconds * 384_000}u\n' + (SOURCE / "device.c").read_text())
+                              f'#define ANALYTIC {int(analytic)}\n'
+                              f'#define TAIL_FRAMES {release_ms * 384}u\n' + (SOURCE / "device.c").read_text())
             archive = args.out / f"{name}.hexdevice"
             builder.build_package(
                 c_source=source, static_library=library, type_id=package,
                 display_name=name + " candidate", publisher_id="hex.factory",
-                device_kind=2, capabilities=2 | 4 | 8 | 16 | 128 | 1024,
+                device_kind=2, capabilities=2 | 8 | 16 | ((1 << 16) if analytic else 4 | 128 | 1024),
                 version=(1, 0, 0), state_version=1, ui_version=1, ui_schema=None,
                 notice_text="hex synth comparison build", auth_token="", reviewer_note="",
                 out_archive=archive, out_receipt=args.out / f"{name}.json",
