@@ -300,3 +300,103 @@ fn every_native_modulator_resolves_to_a_menu_kind() {
         assert!(SourceKind::from_state(&state).is_some());
     }
 }
+
+#[test]
+fn subtractive_drum_rack_and_midi_pitch_admit_modulators_and_note_sources() {
+    use hex_devices::midi_pitch::{PITCH_DEFINITION, parameter as pitch_param};
+    use hex_devices::subtractive::{SUBTRACTIVE_DEFINITION, parameter as sub_param};
+    use hex_lattice_contract::NativeDeviceMetadata;
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "keys".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected track");
+    };
+    let Created::Device(sub_id) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: SUBTRACTIVE_DEFINITION.default_state().unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("expected subtractive");
+    };
+    let Created::Device(midi_id) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: PITCH_DEFINITION.default_state().unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("expected midi pitch");
+    };
+
+    // Both Subtractive and MIDI Pitch accept note-event modulators (ADSR) and parameter routes.
+    for (device, param) in [
+        (sub_id, sub_param::FILTER_CUTOFF),
+        (midi_id, pitch_param::PITCH),
+    ] {
+        let added = apply(
+            editor.project(),
+            device,
+            Edit::Add(SourceChoice::builtin(SourceKind::Adsr)),
+        )
+        .unwrap();
+        let source_id = added.sources()[0].id;
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation {
+                    device,
+                    modulation: added,
+                },
+            ))
+            .unwrap();
+        let mapped = apply(
+            editor.project(),
+            device,
+            Edit::Map(
+                MappingOutput::main(source_id),
+                MappingTarget::Device(param),
+                0.4,
+            ),
+        )
+        .unwrap();
+        assert_eq!(mapped.routes().len(), 1);
+    }
+
+    // Drum Rack also admits modulator banks on its gain parameter.
+    let drum_state = hex_devices::native_instrument_registry()
+        .unwrap()
+        .default_state(hex_lattice_contract::DRUM_RACK_TYPE_ID)
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::LoadInstrument {
+            track,
+            replacing: Some(sub_id),
+            state: drum_state,
+            device_name: "drum rack".into(),
+        }))
+        .unwrap();
+    let drum_id = editor
+        .project()
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let drum_added = apply(
+        editor.project(),
+        drum_id,
+        Edit::Add(SourceChoice::builtin(SourceKind::Lfo)),
+    )
+    .unwrap();
+    assert_eq!(drum_added.sources().len(), 2);
+}

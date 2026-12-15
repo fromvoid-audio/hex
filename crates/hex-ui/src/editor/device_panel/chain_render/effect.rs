@@ -64,7 +64,7 @@ pub(in crate::editor) fn render_midi_processor(
                 },
                 device_view,
             );
-            device_frame(
+            hex_widgets::device_frame_with_panels(
                 device_drag_title(
                     view,
                     cx,
@@ -76,6 +76,8 @@ pub(in crate::editor) fn render_midi_processor(
                 leading,
                 header_actions,
                 body,
+                modulators::macro_panel(view, cx, device, device_view, false),
+                modulators::panel(view, cx, device, device_view, false),
             )
         }
         Err(error) => {

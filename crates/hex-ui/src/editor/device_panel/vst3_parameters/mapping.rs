@@ -130,9 +130,9 @@ pub(in crate::editor) fn dense_target_owns_parameter(
         .as_ref()
         .and_then(|state| state.project.device(device))
         .and_then(|device| {
-            hex_engine::project_vst3_modulation_target(device)
+            hex_engine::project_vst3_modulation_targets(device)
                 .ok()
                 .flatten()
         })
-        .is_some_and(|(raw, _)| raw == id)
+        .is_some_and(|(ids, _)| ids.contains(&id))
 }

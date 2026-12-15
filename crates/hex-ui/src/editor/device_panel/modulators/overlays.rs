@@ -471,21 +471,47 @@ pub(in crate::editor) fn vst3_route_destination(
     let location = project.device_location(id).ok_or_else(unsupported)?;
     let device = location.device;
     let target = DeviceAutomationTarget::Vst3 { parameter };
-    if location.class != hex_project::DeviceUnitClass::Effect
-        || matches!(location.owner, hex_project::DeviceOwner::Source(_))
+    let is_vst3_effect = location.class == hex_project::DeviceUnitClass::Effect
+        && !matches!(location.owner, hex_project::DeviceOwner::Source(_));
+    let is_vst3_instrument = location.class == hex_project::DeviceUnitClass::Instrument
+        && matches!(location.owner, hex_project::DeviceOwner::Source(_));
+    if (!is_vst3_effect && !is_vst3_instrument)
         || device.state().type_id() != hex_lattice_contract::VST3_DEVICE_TYPE_ID
         || device.automation_target_class(target)? != Some(class)
         || device
             .reading_automation()
             .any(|lane| lane.target == target)
-        || (hex_engine::project_vst3_modulation_target(device)?
-            .is_some_and(|selected| selected != (parameter, class))
-            // Only another route into the plug-in can keep its current target reserved.
-            && device.modulation().routes().iter().any(|route| {
-                Some(route.id) != replacing && matches!(route.destination, ModulationDestination::Device { .. })
-            }))
     {
         return Err(unsupported());
+    }
+    if let Some((existing_ids, existing_class)) =
+        hex_engine::project_vst3_modulation_targets(device)?
+    {
+        if existing_class != class {
+            return Err(unsupported());
+        }
+        if !existing_ids.contains(&parameter) {
+            let mut remaining = existing_ids;
+            if let Some(replacing_id) = replacing {
+                remaining.clear();
+                for route in device.modulation().routes() {
+                    if route.id == replacing_id {
+                        continue;
+                    }
+                    if let ModulationDestination::Device {
+                        target: DeviceAutomationTarget::Vst3 { parameter: id },
+                        ..
+                    } = route.destination
+                        && !remaining.contains(&id)
+                    {
+                        remaining.push(id);
+                    }
+                }
+            }
+            if remaining.len() >= 16 {
+                return Err(unsupported());
+            }
+        }
     }
     Ok(ModulationDestination::Device {
         device_type: device.state().type_id(),

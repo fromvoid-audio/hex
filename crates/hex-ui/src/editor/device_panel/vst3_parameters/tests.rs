@@ -1591,7 +1591,8 @@ fn vst3_modulation_maps_only_fresh_continuous_rows_and_keeps_signed_pending_dept
             .is_ok()
         };
         assert!(can_replace(first.id));
-        assert!(!can_replace(other.id));
+        // Multi-target VST3 modulation admits up to 16 distinct parameters on one plugin.
+        assert!(can_replace(other.id));
     });
     editor.update(&mut visual, |view, _| view.audio = None);
     backend.close();
