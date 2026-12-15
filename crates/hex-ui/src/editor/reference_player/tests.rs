@@ -1,6 +1,6 @@
 use super::*;
 use crate::editor::clip_drag_ui_test::editor_window;
-use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use hex_audio::spectrum::{SPECTRUM_BANDS, SpectrumFrame};
 use hex_audio::spectrum_worker::{MAX_PROJECT_LAYERS, ProjectSelection, PublishedProjectSpectrum};
 use hex_project::Project;
@@ -86,43 +86,46 @@ fn top_pane_switches_between_spectrum_recorder_and_reference_modes(cx: &mut Test
 
     // Default mode is spectrum; both recorder and reference mode buttons exist.
     assert!(visual.debug_bounds("project-spectrum").is_some());
-    assert!(visual.debug_bounds("sample-recorder-mode").is_some());
+    let recorder = visual.debug_bounds("sample-recorder-mode").unwrap();
+    let plot = visual.debug_bounds("project-spectrum-plot").unwrap();
+    let waveform = visual.debug_bounds("project-insight-waveform").unwrap();
+    let stereo = visual.debug_bounds("project-insight-stereo").unwrap();
     let ref_btn = visual
         .debug_bounds("reference-player-mode")
         .expect("reference mode button in spectrum header");
 
     // Click reference mode -> renders reference player panel.
-    visual.simulate_mouse_down(ref_btn.center(), MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(ref_btn.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_click(ref_btn.center(), Modifiers::default());
     visual.run_until_parked();
-    assert!(visual.debug_bounds("reference-player").is_some());
+    assert_eq!(visual.debug_bounds("reference-player"), Some(plot));
+    assert!(visual.debug_bounds("project-spectrum-plot").is_none());
+    assert_eq!(
+        visual.debug_bounds("project-insight-waveform"),
+        Some(waveform)
+    );
+    assert_eq!(visual.debug_bounds("project-insight-stereo"), Some(stereo));
+    assert_eq!(visual.debug_bounds("sample-recorder-mode"), Some(recorder));
+    assert_eq!(visual.debug_bounds("reference-player-mode"), Some(ref_btn));
     assert!(visual.debug_bounds("reference-player-empty").is_some());
 
     // Switch to recorder via sample-recorder-mode button.
     let rec_btn = visual
         .debug_bounds("sample-recorder-mode")
         .expect("recorder button in reference header");
-    visual.simulate_mouse_down(rec_btn.center(), MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(rec_btn.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_click(rec_btn.center(), Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("sample-recorder").is_some());
 
     // Switch back to reference, then back to spectrum.
-    let ref_btn = visual
-        .debug_bounds("reference-player-mode")
-        .expect("reference button in recorder header");
-    visual.simulate_mouse_down(ref_btn.center(), MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(ref_btn.center(), MouseButton::Left, Modifiers::default());
+    assert_eq!(visual.debug_bounds("sample-recorder-mode"), Some(recorder));
+    assert_eq!(visual.debug_bounds("reference-player-mode"), Some(ref_btn));
+    visual.simulate_click(ref_btn.center(), Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("reference-player").is_some());
 
-    let spec_btn = visual
-        .debug_bounds("reference-to-spectrum")
-        .expect("spectrum button in reference header");
-    visual.simulate_mouse_down(spec_btn.center(), MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(spec_btn.center(), MouseButton::Left, Modifiers::default());
+    visual.simulate_click(ref_btn.center(), Modifiers::default());
     visual.run_until_parked();
-    assert!(visual.debug_bounds("project-spectrum").is_some());
+    assert_eq!(visual.debug_bounds("project-spectrum-plot"), Some(plot));
     editor.read_with(&visual, |view, _| {
         assert!(!view.device_panel.reference_player.visible);
         assert!(!view.device_panel.sample_recorder.visible);
@@ -141,6 +144,8 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
     let mut visual = VisualTestContext::from_window(window, cx);
     visual.run_until_parked();
 
+    let plot = visual.debug_bounds("project-spectrum-plot").unwrap();
+    let switch = visual.debug_bounds("reference-player-mode").unwrap();
     // Open reference player and import the WAV file.
     editor.update(&mut visual, |view, cx| {
         view.open_reference_player(cx);
@@ -162,6 +167,8 @@ fn reference_slots_gain_ab_hotkey_and_dual_color_spectrum_compare(cx: &mut TestA
     }
 
     visual.run_until_parked();
+    assert_eq!(visual.debug_bounds("reference-player"), Some(plot));
+    assert_eq!(visual.debug_bounds("reference-player-mode"), Some(switch));
     assert!(visual.debug_bounds("reference-waveform").is_some());
     assert!(visual.debug_bounds("transport-reference-ab").is_some());
     for slot_id in [

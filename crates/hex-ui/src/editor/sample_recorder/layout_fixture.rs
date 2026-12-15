@@ -79,8 +79,8 @@ pub(crate) fn exercise(cx: &mut TestAppContext, root: std::path::PathBuf) {
             visual.run_until_parked();
             let mode = check(&mut visual, "sample-recorder-mode", "spectrum");
             let record = check(&mut visual, "sample-record", label);
-            assert!(panel.left() <= mode.left() && mode.right() < record.left());
-            assert!(record.right() <= panel.right());
+            assert!(panel.left() <= record.left() && record.right() < mode.left());
+            assert!(mode.right() <= panel.right());
         }
         let record = visual.debug_bounds("sample-record").unwrap();
         visual.simulate_click(record.center(), Modifiers::default());

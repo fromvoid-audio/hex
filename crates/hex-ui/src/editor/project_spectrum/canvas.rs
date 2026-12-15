@@ -657,8 +657,6 @@ impl Render for ProjectSpectrumControlsCanvas {
         }
 
         let editor_toggle = self.editor.clone();
-        let editor_recorder = self.editor.clone();
-        let editor_reference = self.editor.clone();
         header = header
             .child(
                 div()
@@ -689,44 +687,11 @@ impl Render for ProjectSpectrumControlsCanvas {
                         });
                     }),
             )
-            .children([
-                super::super::waveform::button(
-                    &*cx,
-                    "recorder",
-                    "switch spectrum and recorder",
-                    ("sample-recorder-mode", 0),
-                )
-                .w_auto()
-                .px_1()
-                .whitespace_nowrap()
-                .debug_selector(|| "sample-recorder-mode".into())
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    let _ = editor_recorder.update(cx, |view, cx| {
-                        view.device_panel.reference_player.visible = false;
-                        view.device_panel.sample_recorder.visible =
-                            !view.device_panel.sample_recorder.visible;
-                        view.tick_project_spectrum(cx);
-                        cx.notify();
-                    });
-                }),
-                super::super::waveform::button(
-                    &*cx,
-                    "reference",
-                    "open reference track player",
-                    ("reference-player-mode", 0),
-                )
-                .w_auto()
-                .px_1()
-                .whitespace_nowrap()
-                .debug_selector(|| "reference-player-mode".into())
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    let _ = editor_reference.update(cx, |view, cx| {
-                        view.open_reference_player(cx);
-                    });
-                }),
-            ])
+            .child(super::render::mode_buttons(
+                self.editor.clone(),
+                super::render::Mode::Spectrum,
+                cx,
+            ))
             .absolute()
             .top_0()
             .right_0()

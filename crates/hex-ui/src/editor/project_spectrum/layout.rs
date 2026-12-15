@@ -55,6 +55,7 @@ impl EditorView {
 
     pub(super) fn project_spectrum_compact(&self, window: &Window, chrome: f32) -> bool {
         self.device_panel.project_spectrum.expanded
+            && !self.device_panel.reference_player.visible
             && self
                 .device_panel
                 .project_spectrum

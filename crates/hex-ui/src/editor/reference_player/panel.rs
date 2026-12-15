@@ -4,7 +4,7 @@ use super::*;
 impl EditorView {
     pub(in crate::editor) fn reference_player_panel(
         &self,
-        height: f32,
+        modes: Div,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let active_theme = theme::ActiveTheme::get(cx);
@@ -32,6 +32,7 @@ impl EditorView {
             div()
                 .id(id)
                 .debug_selector(move || id.into())
+                .flex_shrink_0()
                 .h(px(16.0))
                 .px(px(5.0))
                 .rounded(px(2.0))
@@ -56,65 +57,33 @@ impl EditorView {
                 })
         };
 
-        let mut header = div()
-            .h(px(22.0))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .gap(px(4.0))
+        let row = || {
+            div()
+                .h(px(22.0))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .px_1()
+                .bg(rgb(surface))
+        };
+        let mut header = row().child(
+            button(
+                active_theme,
+                "load…",
+                "choose a reference audio track (wav, aiff, flac)",
+                ("reference-load-button", 0),
+            )
+            .w_auto()
             .px_1()
-            .bg(rgb(surface))
-            .border_b_1()
-            .border_color(rgb(border))
-            .child(
-                button(
-                    active_theme,
-                    "spectrum",
-                    "switch back to spectrum analyzer",
-                    ("reference-to-spectrum", 0),
-                )
-                .w_auto()
-                .px_1()
-                .debug_selector(|| "reference-to-spectrum".into())
-                .on_click(cx.listener(|view, _, _, cx| {
-                    cx.stop_propagation();
-                    view.open_project_spectrum_mode(cx);
-                })),
-            )
-            .child(
-                button(
-                    active_theme,
-                    "recorder",
-                    "switch to sample recorder",
-                    ("sample-recorder-mode", 0),
-                )
-                .w_auto()
-                .px_1()
-                .debug_selector(|| "sample-recorder-mode".into())
-                .on_click(cx.listener(|view, _, _, cx| {
-                    cx.stop_propagation();
-                    view.device_panel.reference_player.visible = false;
-                    view.device_panel.sample_recorder.visible = true;
-                    view.tick_project_spectrum(cx);
-                    cx.notify();
-                })),
-            )
-            .child(
-                button(
-                    active_theme,
-                    "load…",
-                    "choose a reference audio track (wav, aiff, flac)",
-                    ("reference-load-button", 0),
-                )
-                .w_auto()
-                .px_1()
-                .debug_selector(|| "reference-load-button".into())
-                .on_click(cx.listener(|view, _, _, cx| {
-                    cx.stop_propagation();
-                    view.prompt_load_reference_track(cx);
-                })),
-            );
+            .debug_selector(|| "reference-load-button".into())
+            .on_click(cx.listener(|view, _, _, cx| {
+                cx.stop_propagation();
+                view.prompt_load_reference_track(cx);
+            })),
+        );
 
+        let mut details = None;
         if let Some(track) = ref_track {
             let gain_db = track.gain_millidb as f32 / 1_000.0;
             let gain_label = if gain_db.abs() < 0.05 {
@@ -245,6 +214,7 @@ impl EditorView {
                     div()
                         .id(slot_id)
                         .debug_selector(move || slot_id.into())
+                        .flex_shrink_0()
                         .h(px(16.0))
                         .min_w(px(18.0))
                         .px(px(4.0))
@@ -311,7 +281,7 @@ impl EditorView {
                     .whitespace_nowrap()
                     .child(theme::text(lufs_text))
             });
-            header = header
+            let controls = row().id("reference-details").overflow_x_scroll()
                 .child(slot_group)
                 .child(
                     div()
@@ -395,18 +365,6 @@ impl EditorView {
                 )
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .ml(px(4.0))
-                        .text_size(px(9.0))
-                        .text_color(rgb(text_color))
-                        .child(theme::text(hex_session::service::text::verbatim(
-                            &track.name,
-                        ))),
-                )
-                .child(
-                    div()
                         .flex()
                         .items_center()
                         .gap(px(2.0))
@@ -453,6 +411,19 @@ impl EditorView {
                             })),
                         ),
                 );
+            details = Some(controls);
+            header = header.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .ml(px(4.0))
+                    .text_size(px(9.0))
+                    .text_color(rgb(text_color))
+                    .child(theme::text(hex_session::service::text::verbatim(
+                        &track.name,
+                    ))),
+            );
         } else {
             header = header.child(
                 div()
@@ -493,7 +464,10 @@ impl EditorView {
                 )
         };
 
-        let content = div()
+        div()
+            .id("reference-player")
+            .debug_selector(|| "reference-player".into())
+            .overflow_hidden()
             .relative()
             .flex_1()
             .min_w_0()
@@ -501,18 +475,13 @@ impl EditorView {
             .flex()
             .flex_col()
             .text_xs()
-            .child(header)
+            .child(header.child(modes))
+            .children(details)
             .child(body)
             .on_drop(cx.listener(|view, paths: &ExternalPaths, _, cx| {
                 if let Some(path) = paths.paths().first() {
                     view.import_reference_track_path(path.clone(), cx);
                 }
-            }));
-
-        hex_widgets::panel_frame(theme::workspace_panel_style(active_theme), content)
-            .id("reference-player")
-            .debug_selector(|| "reference-player".into())
-            .h(px(height.max(90.0)))
-            .flex_shrink_0()
+            }))
     }
 }
