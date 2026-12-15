@@ -111,6 +111,11 @@ extern "C" {
  * uint32_t hex_device_abi_v1_can_copy_history(const void *dst, const void *src);
  * void hex_device_abi_v1_copy_history(void *dst, const void *src); */
 #define HEX_CAP_INSTRUMENT_HISTORY (1ull << 28)
+/* Requires parameter events. Copy synchronously, retain until replaced.
+ * In ascending live parameter ID order (excluding setup), slot i uses
+ * bit i%64 of word i/64. A set bit means direct sample-rate modulation.
+ * void hex_device_abi_v1_instrument_modulation(void *, const uint64_t (*)[10]); */
+#define HEX_CAP_INSTRUMENT_MODULATION (1ull << 29)
 typedef struct HexAbiInstrumentClock {
     uint32_t frames;
     uint32_t transport; /* 0 unknown, 1 stopped, 2 running */

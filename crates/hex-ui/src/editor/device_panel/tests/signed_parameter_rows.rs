@@ -120,7 +120,7 @@ fn exercise(cx: &mut TestAppContext, name: &str, class: NativeDeviceClass) {
         let registry = hex_devices::native_instrument_registry().unwrap();
         let pitch = |id| registry.definition(id).unwrap().supports_per_note_pitch();
         assert_eq!(pitch(package), pitch(stock));
-        if matches!(name, "subtractive" | "wavetable" | "multisample") {
+        if matches!(name, "fm4" | "subtractive" | "wavetable" | "multisample") {
             let installed = registry.definition(package).unwrap();
             let builtin = registry.definition(stock).unwrap();
             let base = installed.default_state().unwrap();
