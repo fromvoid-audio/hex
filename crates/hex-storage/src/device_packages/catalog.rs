@@ -148,6 +148,31 @@ impl DevicePackageCatalog {
         version: (u16, u16, u16),
         allow_downgrade: bool,
     ) -> Result<InstalledPackageRecord, PackageInstallError> {
+        self.select_generation(type_id, version, allow_downgrade, None)
+    }
+
+    /// Pin exactly the release the user verified, even for an explicit rollback.
+    /// Recheck the whole record under the write lock against replacement races.
+    pub fn select_verified_generation(
+        &self,
+        record: &InstalledPackageRecord,
+    ) -> Result<(), PackageInstallError> {
+        self.select_generation(
+            &record.type_id,
+            record.manifest.version_tuple(),
+            true,
+            Some(record),
+        )
+        .map(|_| ())
+    }
+
+    fn select_generation(
+        &self,
+        type_id: &str,
+        version: (u16, u16, u16),
+        allow_downgrade: bool,
+        expected: Option<&InstalledPackageRecord>,
+    ) -> Result<InstalledPackageRecord, PackageInstallError> {
         let _lock = self.lock_exclusive()?;
         let mut catalog = self.read_catalog_unlocked()?;
         let current_ver = catalog.default_index(type_id).map(|index| {
@@ -163,6 +188,7 @@ impl DevicePackageCatalog {
             .iter()
             .find(|r| {
                 r.type_id == type_id
+                    && expected.is_none_or(|record| *r == record)
                     && (r.package_major, r.package_minor, r.package_patch) == version
             })
             .cloned()

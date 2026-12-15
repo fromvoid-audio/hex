@@ -6,24 +6,97 @@ use hex_lattice_contract::{
 };
 
 pub fn activate_installed(root: &Path, record: &InstalledPackageRecord) -> Result<(), String> {
+    activate(root, record, false).map(|_| ())
+}
+
+pub enum Activation {
+    Active,
+    RestartRequired,
+}
+
+/// Called only after explicit consent to select this release, including a downgrade.
+pub fn select_installed(
+    root: &Path,
+    record: &InstalledPackageRecord,
+) -> Result<Activation, String> {
+    activate(root, record, true)
+}
+
+fn active_identity(id: DeviceTypeId) -> Option<PackageIdentityEnvelope> {
+    hex_devices::installed_presentation(id)?;
+    let state = hex_devices::native_registry()
+        .and_then(|r| r.default_state(id))
+        .or_else(|_| hex_devices::native_instrument_registry().and_then(|r| r.default_state(id)))
+        .ok()?;
+    PackageIdentityEnvelope::decode_with_raw_state(state.payload())
+        .ok()
+        .map(|(identity, _)| identity)
+}
+
+/// Explain the first missing pinned release on a failed open. Never resolve a
+/// library path or activate code from project state.
+pub(crate) fn missing_release(state: &NativeDeviceState) -> Option<String> {
+    use std::fmt::Write;
+    let (release, _) = PackageIdentityEnvelope::decode_with_raw_state(state.payload()).ok()?;
+    if state.type_id().as_str().ok()? != release.type_id
+        || release.state_version != state.state_version()
+        || active_identity(state.type_id()).as_ref() == Some(&release)
+    {
+        return None;
+    }
+    let mut digest = String::with_capacity(64);
+    for byte in release.package_sha256 {
+        write!(digest, "{byte:02x}").ok()?;
+    }
+    Some(format!(
+        "missing device {} {}.{}.{} from {} · drop the matching .hexdevice, verify the publisher key, install and restart hex · sha256 {digest}",
+        hex_storage::text::verbatim(release.type_id),
+        release.package_major,
+        release.package_minor,
+        release.package_patch,
+        hex_storage::text::verbatim(release.publisher_id)
+    ))
+}
+
+fn activate(
+    root: &Path,
+    record: &InstalledPackageRecord,
+    select: bool,
+) -> Result<Activation, String> {
     let catalog = DevicePackageCatalog::open_and_recover(root).map_err(|e| e.to_string())?;
-    let module = catalog.approved_module(record).map_err(|e| e.to_string())?;
+    let module = if select {
+        catalog.approved_candidate(record)
+    } else {
+        catalog.approved_module(record)
+    }
+    .map_err(|e| e.to_string())?;
     let expected = module.identity;
     let id = DeviceTypeId::new(&expected.type_id).map_err(|_| "invalid package type")?;
     let effect = record.manifest.device_kind == DEVICE_KIND_AUDIO_EFFECT;
-    let active = if effect {
-        hex_devices::native_registry().and_then(|r| r.default_state(id))
-    } else {
-        hex_devices::native_instrument_registry().and_then(|r| r.default_state(id))
+    let active = active_identity(id);
+    if active.is_none()
+        && (hex_devices::native_registry().is_ok_and(|registry| registry.definition(id).is_some())
+            || hex_devices::native_instrument_registry()
+                .is_ok_and(|registry| registry.definition(id).is_some())
+            || hex_devices::native_midi_processor_registry()
+                .is_ok_and(|registry| registry.definition(id).is_some()))
+    {
+        return Err("device id is already in use".into());
+    }
+    let select_release = || {
+        if select {
+            catalog
+                .select_verified_generation(record)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok::<(), String>(())
     };
-    if let Ok(state) = active {
-        return if PackageIdentityEnvelope::decode_with_raw_state(state.payload())
-            .is_ok_and(|(current, _)| current == expected)
-        {
-            Ok(())
-        } else {
-            Err("another device generation is active · restart to change versions".into())
-        };
+    if active.as_ref() == Some(&expected) {
+        select_release()?;
+        return Ok(Activation::Active);
+    }
+    if active.is_some() && !select {
+        return Err("another device generation is active · restart to change versions".into());
     }
     let presentation = |device: &dyn NativeDeviceMetadata| {
         let panel = module.panel.map(|result| {
@@ -45,7 +118,12 @@ pub fn activate_installed(root: &Path, record: &InstalledPackageRecord) -> Resul
             panel,
         }
     };
-    let mismatch = "installed device descriptor differs from the signed manifest";
+    let validate_and_select = |identity: &PackageIdentityEnvelope, capabilities| {
+        if identity != &expected || capabilities != record.manifest.capabilities {
+            return Err("installed device descriptor differs from the signed manifest".to_owned());
+        }
+        select_release()
+    };
     if effect {
         let device = InstalledPackageEffect::load_on_control(
             &module.path,
@@ -53,10 +131,9 @@ pub fn activate_installed(root: &Path, record: &InstalledPackageRecord) -> Resul
             expected.package_sha256,
         )
         .map_err(|e| format!("effect unavailable · {e:?}"))?;
-        if device.package_identity() != &expected
-            || device.capabilities() != record.manifest.capabilities
-        {
-            return Err(mismatch.into());
+        validate_and_select(device.package_identity(), device.capabilities())?;
+        if active.is_some() {
+            return Ok(Activation::RestartRequired);
         }
         let metadata = presentation(&device);
         hex_devices::publish_effect_on_control(device, metadata)
@@ -67,15 +144,15 @@ pub fn activate_installed(root: &Path, record: &InstalledPackageRecord) -> Resul
             expected.package_sha256,
         )
         .map_err(|e| format!("instrument unavailable · {e:?}"))?;
-        if device.package_identity() != &expected
-            || device.capabilities() != record.manifest.capabilities
-        {
-            return Err(mismatch.into());
+        validate_and_select(device.package_identity(), device.capabilities())?;
+        if active.is_some() {
+            return Ok(Activation::RestartRequired);
         }
         let metadata = presentation(&device);
         hex_devices::publish_instrument_on_control(device, metadata)
     }
-    .map_err(|e| format!("device registration failed · {e:?}"))
+    .map_err(|e| format!("device registration failed · {e:?}"))?;
+    Ok(Activation::Active)
 }
 
 pub fn restore_installed_devices() -> Result<(), String> {

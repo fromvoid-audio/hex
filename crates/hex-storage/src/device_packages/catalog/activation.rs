@@ -40,6 +40,20 @@ impl DevicePackageCatalog {
         &self,
         record: &InstalledPackageRecord,
     ) -> Result<ApprovedModule, PackageInstallError> {
+        if self.default_generation_for(&record.type_id)?.as_ref() != Some(record) {
+            return Err(PackageInstallError::UntrustedProvenance(
+                "device generation is not selected",
+            ));
+        }
+        self.approved_candidate(record)
+    }
+
+    /// Check a desktop-approved generation before changing the startup selection.
+    /// The caller must validate the native descriptor before selecting it.
+    pub fn approved_candidate(
+        &self,
+        record: &InstalledPackageRecord,
+    ) -> Result<ApprovedModule, PackageInstallError> {
         let hash = decode_sha256_hex(&record.package_sha256)?;
         let manifest = &record.manifest;
         let invalid =
@@ -74,7 +88,7 @@ impl DevicePackageCatalog {
                     record.package_minor,
                     record.package_patch,
                 )
-            || self.default_generation_for(&record.type_id)?.as_ref() != Some(record)
+            || !self.list()?.contains(record)
             || !manifest
                 .content_digests
                 .contains_key(&manifest.native_module_path)
