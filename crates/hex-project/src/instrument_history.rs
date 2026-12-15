@@ -167,7 +167,7 @@ impl Project {
                 automation_mode,
                 devices,
                 out_device_count,
-                midi_processor,
+                midi_processors,
                 instrument,
                 retained_source_path,
                 instrument_position,
@@ -200,7 +200,7 @@ impl Project {
                 || automation_mode != &next.automation_mode
                 || devices != &next.devices
                 || out_device_count != &next.out_device_count
-                || midi_processor != &next.midi_processor
+                || midi_processors != &next.midi_processors
                 || retained_source_path != &next.retained_source_path
                 || instrument_position != &next.instrument_position
                 || content != &next.content

@@ -224,7 +224,7 @@ pub(super) fn commit_planned(
                 owner.out_device_count = 0;
                 owner.instrument = None;
                 owner.instrument_position = None;
-                owner.midi_processor = None;
+                owner.midi_processors.clear();
             }
             (item.track, file.start)
         } else if matches!(target, BounceTarget::MergedRange { .. }) {
@@ -556,7 +556,7 @@ fn clear_baked_ordinary_track_devices(
         owner.out_device_count = 0;
         owner.instrument = None;
         owner.instrument_position = None;
-        owner.midi_processor = None;
+        owner.midi_processors.clear();
     }
     Ok(())
 }

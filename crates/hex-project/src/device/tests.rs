@@ -904,16 +904,6 @@ fn midi_processor_slot_edits_undo_redo_and_snapshot_round_trip() {
         Some(crate::TrackDeviceRef::MidiProcessor(d)) if d.id() == proc_id
     ));
 
-    // Duplicate insert on same track refuses atomically.
-    assert!(
-        editor
-            .execute(Command::from(crate::DeviceCommand::InsertMidiProcessor {
-                track,
-                state: pitch_7.clone(),
-            }))
-            .is_err()
-    );
-
     // State update, bypass, and snapshot round-trip.
     editor
         .execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
@@ -993,6 +983,149 @@ fn midi_processor_slot_edits_undo_redo_and_snapshot_round_trip() {
             .unwrap()
             .midi_processor()
             .is_none()
+    );
+}
+
+#[test]
+fn midi_processor_chain_insert_reorder_replace_limit_and_round_trip() {
+    let pitch_type = DeviceTypeId::from_static("hex.midi.pitch");
+    let pitch_0 = NativeDeviceState::new(pitch_type, 1, vec![0, 0, 127, 0]).unwrap();
+    let pitch_7 = NativeDeviceState::new(pitch_type, 1, vec![7, 0, 127, 0]).unwrap();
+    let pitch_12 = NativeDeviceState::new(pitch_type, 1, vec![12, 0, 127, 1]).unwrap();
+
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
+    let crate::Created::Track(track_a) = editor
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+            name: "a".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track a");
+    };
+    let crate::Created::Track(track_b) = editor
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+            name: "b".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track b");
+    };
+
+    let insert = |editor: &mut crate::Editor, track: TrackId, state: NativeDeviceState| {
+        let crate::Created::Device(id) = editor
+            .execute(Command::from(crate::DeviceCommand::InsertMidiProcessor {
+                track,
+                state,
+            }))
+            .unwrap()
+        else {
+            panic!("expected midi processor");
+        };
+        id
+    };
+
+    let p1 = insert(&mut editor, track_a, pitch_0.clone());
+    let p2 = insert(&mut editor, track_a, pitch_7.clone());
+    let p3 = insert(&mut editor, track_a, pitch_12.clone());
+
+    let chain_ids = |editor: &crate::Editor, track: TrackId| -> Vec<DeviceId> {
+        editor
+            .project()
+            .track(track)
+            .unwrap()
+            .midi_processors()
+            .iter()
+            .map(Device::id)
+            .collect()
+    };
+    assert_eq!(chain_ids(&editor, track_a), vec![p1, p2, p3]);
+    assert_eq!(
+        editor
+            .project()
+            .track(track_a)
+            .unwrap()
+            .ordered_device_chain()
+            .map(|entry| match entry {
+                crate::TrackDeviceRef::MidiProcessor(d) => d.id(),
+                _ => panic!("expected midi processor"),
+            })
+            .collect::<Vec<_>>(),
+        vec![p1, p2, p3]
+    );
+
+    // Reorder within track via MoveDevice: move p3 before p1 -> [p3, p1, p2].
+    editor
+        .execute(Command::from(crate::DeviceCommand::MoveDevice {
+            device: p3,
+            track: track_a,
+            before: Some(p1),
+        }))
+        .unwrap();
+    assert_eq!(chain_ids(&editor, track_a), vec![p3, p1, p2]);
+
+    // Reorder within track via ReorderDevices: move p3 to end -> [p1, p2, p3].
+    editor
+        .execute(Command::from(crate::DeviceCommand::ReorderDevices {
+            owner: crate::DeviceChainOwner::Track(track_a),
+            selected: crate::DeviceSelectionIds::new(&[p3]).unwrap(),
+            before: None,
+        }))
+        .unwrap();
+    assert_eq!(chain_ids(&editor, track_a), vec![p1, p2, p3]);
+
+    // Replace middle processor in place -> [p1, p2_new, p3].
+    let crate::Created::Device(p2_new) = editor
+        .execute(Command::from(
+            crate::DeviceCommand::ReplaceTrackMidiProcessor {
+                track: track_a,
+                replacing: p2,
+                state: pitch_12.clone(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("expected replaced device");
+    };
+    assert_eq!(chain_ids(&editor, track_a), vec![p1, p2_new, p3]);
+
+    // Snapshot round-trip preserves exact multi-stage chain order.
+    let snap = editor.project().snapshot();
+    assert_eq!(snap.track_midi_processors.len(), 3);
+    let restored = Project::from_snapshot(snap).unwrap();
+    assert_eq!(restored, *editor.project());
+
+    // Move middle processor across tracks -> track_a: [p1, p3], track_b: [p2_new].
+    editor
+        .execute(Command::from(crate::DeviceCommand::MoveDevice {
+            device: p2_new,
+            track: track_b,
+            before: None,
+        }))
+        .unwrap();
+    assert_eq!(chain_ids(&editor, track_a), vec![p1, p3]);
+    assert_eq!(chain_ids(&editor, track_b), vec![p2_new]);
+    assert!(editor.undo());
+    assert_eq!(chain_ids(&editor, track_a), vec![p1, p2_new, p3]);
+    assert!(chain_ids(&editor, track_b).is_empty());
+
+    // Fill track_a up to MAX_MIDI_PROCESSORS_PER_TRACK; one more refuses atomically.
+    while editor
+        .project()
+        .track(track_a)
+        .unwrap()
+        .midi_processors()
+        .len()
+        < crate::MAX_MIDI_PROCESSORS_PER_TRACK
+    {
+        insert(&mut editor, track_a, pitch_0.clone());
+    }
+    assert!(
+        editor
+            .execute(Command::from(crate::DeviceCommand::InsertMidiProcessor {
+                track: track_a,
+                state: pitch_7.clone(),
+            }))
+            .is_err()
     );
 }
 

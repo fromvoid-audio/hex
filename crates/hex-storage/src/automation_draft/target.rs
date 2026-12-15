@@ -92,7 +92,7 @@ pub(super) fn resolve_target(
         let device = source
             .tracks()
             .iter()
-            .flat_map(|t| t.midi_processor().into_iter().chain(t.devices()))
+            .flat_map(|t| t.midi_processors().iter().chain(t.devices()))
             .chain(source.return_tracks().iter().flat_map(|t| t.devices()))
             .chain(source.main_devices())
             .chain(source.native_sources().iter().flat_map(|s| s.devices()))

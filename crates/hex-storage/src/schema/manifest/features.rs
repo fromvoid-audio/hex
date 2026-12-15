@@ -6,9 +6,10 @@ use super::capabilities::{
     contains_device_bypass_automation, contains_device_chain_out_section,
     contains_device_output_routes, contains_fade_endpoint_floors, contains_group_track_limit,
     contains_linked_scene_placements, contains_main_mono, contains_midi_expression,
-    contains_midi_processor, contains_processing_bypass, contains_project_target_gain,
-    contains_reference_track, contains_session_follow_action, contains_solo_lock,
-    contains_track_focal_ranges, contains_track_io_routing, contains_track_mark_types,
+    contains_midi_processor, contains_midi_processor_chain, contains_processing_bypass,
+    contains_project_target_gain, contains_reference_track, contains_session_follow_action,
+    contains_solo_lock, contains_track_focal_ranges, contains_track_io_routing,
+    contains_track_mark_types,
 };
 use super::dto::ProjectDe;
 use crate::{CAPABILITY_MANIFEST_SCHEMA_VERSION, Project, StorageError};
@@ -548,6 +549,21 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         ManifestGate::Dto {
             refusal: "schemas before 132 cannot carry midi_processor",
             present: |project| !project.track_midi_processors.is_empty(),
+        },
+    ),
+    SchemaFeature::manifest(
+        "midi_processor_chain",
+        crate::MIDI_PROCESSOR_CHAIN_SCHEMA_VERSION,
+        "older schema cannot save multi-stage track midi processor chains",
+        contains_midi_processor_chain,
+        ManifestGate::Dto {
+            refusal: "schemas before 163 cannot carry midi_processor_chain",
+            present: |project| {
+                project
+                    .track_midi_processors
+                    .windows(2)
+                    .any(|pair| pair[0].track == pair[1].track)
+            },
         },
     ),
     SchemaFeature::legacy(

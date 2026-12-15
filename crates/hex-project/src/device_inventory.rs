@@ -68,14 +68,14 @@ pub(crate) fn serial_unit_span(
 }
 
 impl crate::Track {
-    /// The processor and serial effects belong to this track. Instrument
+    /// The MIDI processors and serial effects belong to this track. Instrument
     /// devices belong to their shared source and are visited separately.
     pub(crate) fn owned_devices(&self) -> impl Iterator<Item = &Device> {
-        self.midi_processor().into_iter().chain(self.devices())
+        self.midi_processors().iter().chain(self.devices())
     }
     pub(crate) fn owned_devices_mut(&mut self) -> impl Iterator<Item = &mut Device> {
         let data = &mut **self;
-        data.midi_processor.iter_mut().chain(&mut data.devices)
+        data.midi_processors.iter_mut().chain(&mut data.devices)
     }
 }
 
@@ -118,8 +118,9 @@ impl Project {
             .iter()
             .find_map(|track| {
                 track
-                    .midi_processor()
-                    .filter(|device| device.id() == id)
+                    .midi_processors()
+                    .iter()
+                    .find(|device| device.id() == id)
                     .map(|device| DeviceLocation {
                         device,
                         owner: DeviceOwner::Track(track.id()),
@@ -151,8 +152,9 @@ impl Project {
             DeviceChainOwner::Track(owner) => {
                 let track = self.track(owner)?;
                 track
-                    .midi_processor()
-                    .filter(|device| device.id() == id)
+                    .midi_processors()
+                    .iter()
+                    .find(|device| device.id() == id)
                     .map(|device| DeviceLocation {
                         device,
                         owner: DeviceOwner::Track(owner),
@@ -178,10 +180,13 @@ impl Project {
     pub(crate) fn validate_serial_units(&self) -> Result<(), Invalid> {
         validate_chain(self.main_devices().iter())?;
         for track in self.tracks() {
-            if let Some(midi_processor) = track.midi_processor() {
-                if track.is_group() {
-                    return Err(Invalid("group tracks cannot host a midi processor"));
-                }
+            if !track.midi_processors().is_empty() && track.is_group() {
+                return Err(Invalid("group tracks cannot host a midi processor"));
+            }
+            if track.midi_processors().len() > crate::MAX_MIDI_PROCESSORS_PER_TRACK {
+                return Err(Invalid("track midi processor limit reached"));
+            }
+            for midi_processor in track.midi_processors() {
                 if midi_processor.parent().is_some() {
                     return Err(Invalid("midi processor must be a serial root"));
                 }

@@ -433,8 +433,9 @@ pub(crate) fn contains_extended_device_modulation(project: &Project) -> bool {
     });
     let has_track_midi_mod = project.tracks().iter().any(|track| {
         track
-            .midi_processor()
-            .is_some_and(|device| !device.modulation().is_empty())
+            .midi_processors()
+            .iter()
+            .any(|device| !device.modulation().is_empty())
     });
     has_extended_source || has_track_midi_mod
 }

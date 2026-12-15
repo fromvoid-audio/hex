@@ -56,7 +56,16 @@ pub(crate) fn contains_midi_processor(project: &Project) -> bool {
     project
         .tracks()
         .iter()
-        .any(|track| track.midi_processor().is_some())
+        .any(|track| !track.midi_processors().is_empty())
+}
+
+/// True when any ordinary track chains more than one pre-instrument native MIDI
+/// processor, requiring schema 163 (`midi_processor_chain`).
+pub(crate) fn contains_midi_processor_chain(project: &Project) -> bool {
+    project
+        .tracks()
+        .iter()
+        .any(|track| track.midi_processors().len() > 1)
 }
 
 /// True when `project` carries any multi-output device bus routes, requiring

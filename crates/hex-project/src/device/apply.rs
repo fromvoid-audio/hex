@@ -70,10 +70,10 @@ pub(crate) fn apply(
             let target = project
                 .track(track)
                 .ok_or(Invalid("track no longer exists"))?;
-            if target.midi_processor.is_none() {
+            if target.midi_processors.is_empty() {
                 return Err(Invalid("midi processor slot is already empty"));
             }
-            project.track_mut(track)?.midi_processor = None;
+            project.track_mut(track)?.midi_processors.remove(0);
             Ok(crate::Created::None)
         }
         DeviceCommand::ReplaceTrackMidiProcessor {
@@ -87,11 +87,13 @@ pub(crate) fn apply(
                 .ok_or(Invalid(
                     "midi processor replacement requires an ordinary track",
                 ))?;
-            if target.midi_processor().map(Device::id) != Some(replacing) {
-                return Err(Invalid("midi processor replacement target changed"));
-            }
+            let index = target
+                .midi_processors
+                .iter()
+                .position(|device| device.id == replacing)
+                .ok_or(Invalid("midi processor replacement target changed"))?;
             let id = DeviceId(project.allocate_id()?);
-            project.track_mut(track)?.midi_processor = Some(Device::fresh_serial_leaf(id, state));
+            project.track_mut(track)?.midi_processors[index] = Device::fresh_serial_leaf(id, state);
             Ok(crate::Created::Device(id))
         }
         DeviceCommand::InsertInstrument { track, state } => {
@@ -136,12 +138,16 @@ pub(crate) fn apply(
                 project.remove_source_device(source, id)?;
                 return Ok(crate::Created::None);
             }
-            if let Some(track) = project
-                .tracks
-                .iter()
-                .position(|track| track.midi_processor().is_some_and(|d| d.id == id))
+            if let Some((track, index)) =
+                project.tracks.iter().enumerate().find_map(|(t, track)| {
+                    track
+                        .midi_processors
+                        .iter()
+                        .position(|d| d.id == id)
+                        .map(|idx| (t, idx))
+                })
             {
-                project.tracks[track].midi_processor = None;
+                project.tracks[track].midi_processors.remove(index);
                 return Ok(crate::Created::None);
             }
             if let Ok((track, index)) = locate_device(project, id) {
@@ -399,15 +405,18 @@ fn insert_midi_processor(
     if target.is_group() {
         return Err(Invalid("group tracks cannot host a midi processor"));
     }
-    if target.midi_processor.is_some() {
-        return Err(Invalid("midi processor slot is already occupied"));
+    if target.midi_processors.len() >= crate::MAX_MIDI_PROCESSORS_PER_TRACK {
+        return Err(Invalid("track midi processor limit reached"));
     }
     let total_devices = crate::returns::device_count(project)?;
     if total_devices >= MAX_DEVICES {
         return Err(Invalid("project device limit reached"));
     }
     let id = DeviceId(project.allocate_id()?);
-    project.track_mut(track)?.midi_processor = Some(Device::fresh_serial_leaf(id, state));
+    project
+        .track_mut(track)?
+        .midi_processors
+        .push(Device::fresh_serial_leaf(id, state));
     Ok(id)
 }
 

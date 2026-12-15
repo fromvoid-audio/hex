@@ -341,7 +341,7 @@ pub(crate) fn paste(
             device.id = id;
             device.parent = parent;
         }
-        if let Some(processor) = &mut track.midi_processor {
+        for processor in &mut track.midi_processors {
             processor.id = DeviceId(project.allocate_id()?);
         }
         if let Some(binding) = &track.instrument {
