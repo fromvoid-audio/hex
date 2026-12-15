@@ -3,6 +3,7 @@
 //! limit as Lattice. Readers never take the control-side writer lock.
 use crate::{native_instrument_registry, native_registry};
 use hex_lattice::midi_processor::{NativeMidiProcessorDefinition, NativeMidiProcessorRegistry};
+use hex_lattice::midi_rack::{MIDI_RACK_TYPE_ID, MidiRackDefinition};
 use hex_lattice::{
     NativeDeviceDefinition, NativeDeviceRegistry, NativeInstrumentDefinition,
     NativeInstrumentRegistry,
@@ -76,7 +77,7 @@ impl<T: ?Sized, D: ?Sized + 'static, R: Copy> Snapshots<T, D, R> {
         definition: Box<T>,
         presentation: (DeviceTypeId, InstalledPresentation),
         previous: &[&'static D],
-        borrow: impl FnOnce(&'static T) -> &'static D,
+        extend: impl FnOnce(&'static T, &mut Vec<&'static D>) -> Result<(), DeviceContractError>,
         build: impl FnOnce(&'static [&'static D]) -> Result<R, DeviceContractError>,
     ) -> Result<(), DeviceContractError> {
         if previous.len() >= MAX_NATIVE_DEVICE_TYPES {
@@ -91,11 +92,9 @@ impl<T: ?Sized, D: ?Sized + 'static, R: Copy> Snapshots<T, D, R> {
             .owner
             .get()
             .ok_or(DeviceContractError::InvalidDescriptor)?;
-        let definitions = slot.definitions.get_or_init(|| {
-            let mut next = previous.to_vec();
-            next.push(borrow(owner));
-            next
-        });
+        let mut next = previous.to_vec();
+        extend(owner, &mut next)?;
+        let definitions = slot.definitions.get_or_init(|| next);
         let registry = build(definitions)?;
         slot.registry
             .set(registry)
@@ -153,7 +152,10 @@ pub fn publish_effect_on_control(
         Box::new(definition),
         (id, presentation),
         native_registry()?.definitions(),
-        |owner| owner,
+        |owner, next| {
+            next.push(owner);
+            Ok(())
+        },
         NativeDeviceRegistry::new,
     )
 }
@@ -172,13 +174,47 @@ pub fn publish_instrument_on_control(
         Box::new(definition),
         (id, presentation),
         native_instrument_registry()?.definitions(),
-        |owner| owner,
+        |owner, next| {
+            next.push(owner);
+            Ok(())
+        },
         NativeInstrumentRegistry::new,
     )
 }
 
+// Retain the leaf catalog and its rack together with the generation that
+// introduced the child. Previously borrowed racks never see a newer child.
+struct MidiGeneration {
+    processor: Box<dyn NativeMidiProcessorDefinition>,
+    leaves: OnceLock<Vec<&'static dyn NativeMidiProcessorDefinition>>,
+    rack: OnceLock<MidiRackDefinition<'static>>,
+}
+
+impl MidiGeneration {
+    fn extend(
+        &'static self,
+        definitions: &mut Vec<&'static dyn NativeMidiProcessorDefinition>,
+    ) -> Result<(), DeviceContractError> {
+        let rack_index = definitions
+            .iter()
+            .position(|d| d.type_id() == MIDI_RACK_TYPE_ID)
+            .ok_or(DeviceContractError::WrongDeviceType)?;
+        definitions.push(self.processor.as_ref());
+        let leaves = self.leaves.get_or_init(|| {
+            definitions
+                .iter()
+                .copied()
+                .filter(|d| d.type_id() != MIDI_RACK_TYPE_ID)
+                .collect()
+        });
+        let rack = MidiRackDefinition::new(NativeMidiProcessorRegistry::new(leaves)?)?;
+        definitions[rack_index] = self.rack.get_or_init(|| rack);
+        Ok(())
+    }
+}
+
 static MIDI: Snapshots<
-    dyn NativeMidiProcessorDefinition,
+    MidiGeneration,
     dyn NativeMidiProcessorDefinition,
     NativeMidiProcessorRegistry<'static>,
 > = Snapshots::new();
@@ -188,7 +224,8 @@ pub(super) fn midi() -> Option<NativeMidiProcessorRegistry<'static>> {
 }
 
 /// Publish an approved MIDI generation into a new immutable snapshot. The
-/// built-in rack retains its original, independently bounded leaf catalog.
+/// rack resolves only approved leaves from that same snapshot. Nested rack
+/// depth, branch capacity and history remain enforced by Lattice.
 pub fn publish_midi_processor_on_control(
     definition: impl NativeMidiProcessorDefinition + 'static,
     presentation: InstalledPresentation,
@@ -200,10 +237,14 @@ pub fn publish_midi_processor_on_control(
     let id = definition.type_id();
     NativeMidiProcessorRegistry::new(&[&definition])?;
     MIDI.publish(
-        Box::new(definition),
+        Box::new(MidiGeneration {
+            processor: Box::new(definition),
+            leaves: OnceLock::new(),
+            rack: OnceLock::new(),
+        }),
         (id, presentation),
         crate::native_midi_processor_registry()?.definitions(),
-        |owner| owner,
+        MidiGeneration::extend,
         NativeMidiProcessorRegistry::new,
     )
 }

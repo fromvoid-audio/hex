@@ -30,8 +30,11 @@ fn pair(d: &dyn NativeMidiProcessorDefinition) -> Pair {
     let factory = d
         .prepare_midi_processor(&d.default_state().unwrap(), 48000)
         .unwrap();
+    runtime_pair(factory.as_ref())
+}
+fn runtime_pair(factory: &dyn hex_lattice::midi_processor::PreparedNativeMidiProcessor) -> Pair {
     Pair::new(
-        factory.as_ref(),
+        factory,
         NativeMidiProcessorLimits {
             max_pair_bytes: 256 * 1024,
             max_input_events_per_block: 259,
@@ -169,6 +172,111 @@ fn signed_processors_match_stock() {
         }
         candidate.reset();
         assert!(candidate.committed_is_quiescent());
+        hex_devices::publish_midi_processor_on_control(
+            package,
+            hex_devices::InstalledPresentation {
+                name: name.to_owned(),
+                panel: None,
+                presets: vec![],
+            },
+        )
+        .unwrap();
     }
     assert_eq!(seen.len(), 8);
+    check_rack(registry);
+}
+
+fn check_rack(before: hex_lattice::midi_processor::NativeMidiProcessorRegistry<'_>) {
+    use hex_lattice::midi_rack::MidiRackSpec;
+    use hex_project::{Command, Created, DeviceCommand, Editor, MidiCommand, Project};
+    let current = hex_devices::native_midi_processor_registry().unwrap();
+    let pitch = DeviceTypeId::new("hex.pkg.midi.pitch").unwrap();
+    let child = current
+        .patch_parameter(
+            &current.default_state(pitch).unwrap(),
+            ParameterId::new(1).unwrap(),
+            ParameterValue::Float(7.),
+        )
+        .unwrap();
+    let mut rack = MidiRackSpec::default();
+    rack.branches[0].state = Some(child);
+    rack.branches[1].state = Some(
+        current
+            .default_state(DeviceTypeId::new("hex.pkg.midi.arpeggiator").unwrap())
+            .unwrap(),
+    );
+    let state = rack.encode_state().unwrap();
+    assert_eq!(
+        before.migrate_state(&state).unwrap_err(),
+        hex_lattice_contract::DeviceContractError::WrongDeviceType
+    );
+    assert_eq!(current.migrate_state(&state).unwrap(), state);
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(MidiCommand::AddMidiTrack {
+            name: "lead".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("missing track")
+    };
+    editor
+        .execute(Command::from(DeviceCommand::InsertMidiProcessor {
+            track,
+            state,
+        }))
+        .unwrap();
+    assert!(editor.undo());
+    assert!(editor.redo());
+    let reopened = hex_storage::decode(&hex_storage::encode(editor.project()).unwrap()).unwrap();
+    let restored = reopened
+        .track(track)
+        .unwrap()
+        .midi_processor()
+        .unwrap()
+        .state();
+    assert_eq!(MidiRackSpec::decode_state(restored).unwrap(), rack);
+    let factory = current.prepare_midi_processor(restored, 48000).unwrap();
+    let mut pair = runtime_pair(factory.as_ref());
+    let input = [Event::NoteOn {
+        frame_offset: 2,
+        occurrence_id: 1,
+        pitch: 60,
+        velocity: 100,
+    }];
+    let mut out = [input[0]; 259];
+    let stats = allocation_counter::measure(|| {
+        for commit in [false, true] {
+            pair.begin_block();
+            let count = pair
+                .process_block(&input, 128, &mut out, Some(&Clock(0)))
+                .unwrap();
+            assert!(out[..count].iter().any(|e| matches!(
+                e,
+                Event::NoteOn {
+                    frame_offset: 2,
+                    pitch: 67,
+                    ..
+                }
+            )));
+            if commit {
+                pair.commit_block()
+            } else {
+                pair.rollback_block()
+            }
+        }
+        pair.begin_block();
+        assert!(pair.flush_active_note_offs(10, 128, &mut out).unwrap() > 0);
+        pair.commit_block();
+    });
+    assert!(pair.committed_is_quiescent());
+    assert_eq!(
+        (
+            stats.count_total,
+            stats.bytes_total,
+            stats.count_current,
+            stats.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
 }
