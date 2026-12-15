@@ -25,6 +25,10 @@ static void write_str(uint8_t* dst, size_t cap, const char* src, uint32_t* out_l
     *out_len = (uint32_t)len;
 }
 
+#ifndef HEX_CLIP_TYPE_ID
+#define HEX_CLIP_TYPE_ID "hex.pkg.soft_clip"
+#endif
+
 static int32_t soft_clip_describe(HexAbiDescriptor* out) {
     if (!out) {
         return HEX_ABI_INVALID_ARG;
@@ -41,6 +45,9 @@ static int32_t soft_clip_describe(HexAbiDescriptor* out) {
     out->package_patch = 0u;
     out->capabilities = HEX_CAP_AUDIO_EFFECT | HEX_CAP_PARAMETER_EVENTS |
                         HEX_CAP_ZERO_LATENCY | HEX_CAP_STATE_PERSISTENCE;
+#ifdef HEX_EXAMPLE_PAD
+    out->capabilities |= HEX_CAP_PROCESS_HISTORY;
+#endif
 #ifdef HEX_EXAMPLE_SIDECHAIN
     out->capabilities |= HEX_CAP_STEREO_SIDECHAIN;
 #endif
@@ -48,7 +55,7 @@ static int32_t soft_clip_describe(HexAbiDescriptor* out) {
     out->tail_frames = 0u;
     out->parameter_count = 3u;
     out->max_state_bytes = (uint32_t)sizeof(SoftClipState);
-    write_str(out->type_id, HEX_PACKAGE_ABI_MAX_TYPE_ID_BYTES, "hex.pkg.soft_clip", &out->type_id_len);
+    write_str(out->type_id, HEX_PACKAGE_ABI_MAX_TYPE_ID_BYTES, HEX_CLIP_TYPE_ID, &out->type_id_len);
     return HEX_ABI_OK;
 }
 
@@ -210,3 +217,15 @@ int32_t hex_device_abi_v1_entry(uint32_t requested_abi_version, HexAbiVtableV1* 
     out_vtable->process = soft_clip_process;
     return HEX_ABI_OK;
 }
+
+#ifdef HEX_EXAMPLE_PAD
+/* No delay or tail. Each independent rack twin retains its own controls. */
+void hex_device_abi_v1_copy_history(void *destination, const void *source) {
+    *(SoftClipState *)destination = *(const SoftClipState *)source;
+}
+
+uint32_t hex_device_abi_v1_is_quiet(const void *instance) {
+    (void)instance;
+    return 1;
+}
+#endif

@@ -71,6 +71,9 @@ def create(args):
     if args.sidechain:
         source = "#define HEX_EXAMPLE_SIDECHAIN\n" + source
         capabilities |= 1 << 9
+    elif args.effect:
+        source = "#define HEX_EXAMPLE_PAD\n" + source
+        capabilities |= 1 << 11
     config = dict(type_id=args.type_id, publisher_id=args.publisher, display_name=args.directory.name,
                   version="1.0.0", device_kind=device_kind,
                   capabilities=capabilities,

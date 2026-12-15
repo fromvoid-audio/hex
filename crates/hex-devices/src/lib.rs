@@ -189,7 +189,7 @@ pub fn native_registry()
     builtin_effect_registry()
 }
 
-// Drum Rack's legacy pad processor path cannot run owned package effects.
+// The original Drum Rack snapshot pairs only the original built-in catalogs.
 fn builtin_effect_registry()
 -> Result<hex_lattice::NativeDeviceRegistry<'static>, DeviceContractError> {
     if let Some(&existing) = BUILTIN_NATIVE_DEVICE_REGISTRY.get() {

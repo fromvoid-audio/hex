@@ -157,6 +157,15 @@ impl NativeDeviceMetadata for InstalledPackageEffect {
 }
 
 impl NativeDeviceDefinition for InstalledPackageEffect {
+    fn prepare_processor(
+        &self,
+        _state: &NativeDeviceState,
+        _context: &DevicePreparationContext<'_>,
+    ) -> Result<Option<Box<dyn hex_lattice::PreparedNativeProcessor>>, DeviceContractError> {
+        // The matrix alone cannot represent an installed processor.
+        Err(DeviceContractError::UnsupportedProcessingClass)
+    }
+
     fn supports_parameter_automation(
         &self,
         state: &NativeDeviceState,
@@ -249,6 +258,22 @@ struct PreparedInstalledEffect {
 }
 
 impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
+    fn pad_factory_heap_bytes(&self) -> Option<usize> {
+        let caps = self.descriptor.capabilities;
+        if caps & CAP_PROCESS_HISTORY == 0
+            || caps & (CAP_STEREO_SIDECHAIN | CAP_BORROWED_RESOURCES) != 0
+        {
+            return None;
+        }
+        let params = self
+            .parameters
+            .capacity()
+            .checked_mul(size_of::<ParameterDescriptor>())?;
+        params
+            .checked_add(self.initial_raw_state.capacity())?
+            .checked_add(size_of_val(self.base_values.as_ref()))
+    }
+
     fn reserved_bypass_latency_frames(&self) -> Option<u32> {
         (self.descriptor.capabilities & CAP_EFFECT_PREPARE != 0
             && self.descriptor.reported_latency_frames > 0)

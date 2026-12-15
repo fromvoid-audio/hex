@@ -3102,6 +3102,17 @@ fn installed_sidechain_tracks_key_and_automation_across_chunk_boundaries() {
         hex_lattice_contract::AuxiliaryInput::Stereo
     );
     let state = def.default_state().unwrap();
+    let definitions: [&dyn NativeDeviceDefinition; 1] = [&def];
+    let registry = NativeDeviceRegistry::new(&definitions).unwrap();
+    let pad_effect = hex_lattice::drum_rack::PadEffect {
+        id: std::num::NonZeroU8::MIN,
+        bypassed: false,
+        state: state.clone(),
+    };
+    assert_eq!(
+        hex_lattice::drum_rack::validate_pad_effect(registry, &pad_effect),
+        Err(hex_lattice_contract::DeviceContractError::UnsupportedProcessingClass)
+    );
     let ctx = DevicePreparationContext {
         sample_rate: 48000,
         tuning: &TuningTable::default(),
@@ -3425,4 +3436,144 @@ fn midi_package_processing_flush_and_rollback_allocate_nothing_on_host() {
         ),
         (0, 0, 0, 0)
     );
+}
+
+#[test]
+#[cfg(feature = "allocation-probe")]
+fn approved_pad_effect_renders_after_reopen_and_rollback() {
+    use hex_devices::drum_rack_drop::{
+        build_pad_instrument_state, default_drum_rack_with_empty_pads, insert_effect,
+    };
+    use hex_lattice_contract::package_abi::CAP_PROCESS_HISTORY;
+    use hex_project::{Command as Edit, Created, DeviceCommand, Editor, MidiCommand, Project};
+    use std::num::NonZeroU64;
+    let tmp = TempDir::new("pad-clip");
+    let token = "pad-clip-auth";
+    let mut policy = AdmissionPolicy::host_default();
+    policy.allow_reviewed_test("hex.factory", sha256_hex(token.as_bytes()));
+    let file = build_package(
+        &tmp,
+        "pad_clip_v1.c",
+        "hex.pkg.pad_clip",
+        "padclip",
+        DEVICE_KIND_AUDIO_EFFECT,
+        CAP_AUDIO_EFFECT
+            | CAP_PARAMETER_EVENTS
+            | CAP_ZERO_LATENCY
+            | CAP_STATE_PERSISTENCE
+            | CAP_PROCESS_HISTORY,
+        token,
+    );
+    let root = tmp.path().join("library");
+    let catalog = DevicePackageCatalog::open_and_recover(&root).unwrap();
+    let InstallOutcome::Installed(record) = catalog.install_file(&file, &policy, None).unwrap()
+    else {
+        panic!("missing package")
+    };
+    let effect = InstalledPackageEffect::load_on_control(
+        &root
+            .join(&record.generation_rel_dir)
+            .join(&record.native_module_rel_path),
+        record.publisher_id,
+        hex_to_bytes32(&record.package_sha256),
+    )
+    .unwrap();
+    let state = effect.default_state().unwrap();
+    let pad = NonZeroU64::MIN;
+    let rack = default_drum_rack_with_empty_pads(pad, 36, 1).unwrap();
+    let dry = build_pad_instrument_state(
+        &rack,
+        pad,
+        DeviceTypeId::new("hex.instrument.fm4").unwrap(),
+        None,
+    )
+    .unwrap();
+    let before = hex_devices::native_instrument_registry().unwrap();
+    hex_devices::publish_effect_on_control(
+        effect,
+        hex_devices::InstalledPresentation {
+            name: "pad clip".into(),
+            panel: None,
+            presets: vec![],
+        },
+    )
+    .unwrap();
+    let wet = insert_effect(&dry, pad, state, 0).unwrap();
+    assert!(before.migrate_state(&wet).is_err());
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Edit::from(MidiCommand::AddMidiTrack { name: "pad".into() }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    editor
+        .execute(Edit::from(DeviceCommand::InsertInstrument {
+            track,
+            state: wet.clone(),
+        }))
+        .unwrap();
+    let reopened = hex_storage::decode(&hex_storage::encode(editor.project()).unwrap()).unwrap();
+    let restored = reopened.track(track).unwrap().instrument().unwrap().state();
+    assert_eq!(&wet, restored);
+    let registry = hex_devices::native_instrument_registry().unwrap();
+    let prepare = |state: &hex_lattice_contract::NativeDeviceState| {
+        registry
+            .prepare_instrument(
+                state,
+                &DevicePreparationContext {
+                    sample_rate: 48000,
+                    tuning: &TuningTable::default(),
+                    resources: &EMPTY_DEVICE_RESOURCES,
+                },
+            )
+            .unwrap()
+            .prepare_mutable_runtime()
+            .unwrap()
+            .unwrap()
+    };
+    let events = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 36,
+        velocity: 100,
+    }];
+    let mut original = [[0.; 2]; 128];
+    prepare(&dry)
+        .create_runtime()
+        .process_block(&events, &mut original, &EMPTY_DEVICE_RESOURCES);
+    let factory = prepare(restored);
+    let mut source = factory
+        .create_runtime_with_resources(&EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    let mut scratch = factory
+        .create_runtime_with_resources(&EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    let mut frames = [[0.; 2]; 128];
+    let stats = allocation_counter::measure(|| {
+        for _ in 0..2 {
+            assert!(scratch.can_copy_history_from(source.as_ref()));
+            scratch.copy_history_from(source.as_ref());
+            scratch
+                .preflight_events(&events, 128, &EMPTY_DEVICE_RESOURCES)
+                .unwrap();
+            frames.fill([0.; 2]);
+            scratch.process_block(&events, &mut frames, &EMPTY_DEVICE_RESOURCES);
+        }
+        source.copy_history_from(scratch.as_ref());
+        source.reset();
+    });
+    assert_eq!(
+        (
+            stats.count_total,
+            stats.bytes_total,
+            stats.count_current,
+            stats.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+    assert_ne!(original, frames);
+    for (dry, wet) in original.iter().flatten().zip(frames.iter().flatten()) {
+        assert!(((dry * 2.0).tanh() - wet).abs() < 1e-6);
+    }
 }
