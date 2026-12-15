@@ -60,7 +60,8 @@ pub(in crate::editor::device_panel) fn native_frame_width(
     device: DeviceId,
     type_id: hex_lattice_contract::DeviceTypeId,
 ) -> f32 {
-    let frame_width = match (class, type_id.as_str().ok()) {
+    let panel = hex_devices::effect_panel_type(type_id);
+    let frame_width = match (class, panel.as_str().ok()) {
         (NativeDeviceClass::Instrument, Some("hex.instrument.operator")) => {
             operator_panel::frame_width(
                 view.device_panel

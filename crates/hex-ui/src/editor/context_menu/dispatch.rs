@@ -855,25 +855,10 @@ pub(super) fn clip_belongs_to_track(
 }
 
 fn utility_device_exists(project: &hex_project::Project, id: DeviceId) -> bool {
-    project
-        .main_devices()
-        .iter()
-        .any(|device| device.id() == id && device.state().type_id().as_str() == Ok("hex.utility"))
-        || project.tracks().iter().any(|track| {
-            track.ordered_device_chain().any(|node| {
-                let device = match node {
-                    hex_project::TrackDeviceRef::MidiProcessor(device)
-                    | hex_project::TrackDeviceRef::Instrument(device)
-                    | hex_project::TrackDeviceRef::Effect(device) => device,
-                };
-                device.id() == id && device.state().type_id().as_str() == Ok("hex.utility")
-            })
-        })
-        || project.return_tracks().iter().any(|track| {
-            track.devices().iter().any(|device| {
-                device.id() == id && device.state().type_id().as_str() == Ok("hex.utility")
-            })
-        })
+    project.device_location(id).is_some_and(|location| {
+        hex_devices::effect_panel_type(location.device.state().type_id())
+            == hex_devices::utility::UTILITY_TYPE_ID
+    })
 }
 
 pub(super) fn insertion_anchor(state: &ViewState, after_track: Option<TrackId>) -> Option<TrackId> {

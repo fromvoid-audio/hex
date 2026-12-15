@@ -112,18 +112,21 @@ class DeviceLayoutGuardTests(unittest.TestCase):
                 self.assertTrue(any("style" in error and "theme/device.rs" in error for error in errors), errors)
             state.write_text(state_original)
 
+    def test_return_and_new_panels_use_the_shared_effect_dispatcher(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.production_copy(root)
             owner = root / guard.PANEL / "return_view.rs"
-            original = owner.read_text()
-            owner.write_text(original.replace("crate::device_composition::unsupported_body", "custom_error_body"))
-            errors = guard.analyze(root, gallery=False)
-            self.assertTrue(any("return_view.rs::render_return_effect" in error and "unsupported_body" in error for error in errors), errors)
-            owner.write_text(original)
-
-            # A future dedicated panel is discovered automatically; both effect
-            # owners must opt into it instead of silently diverging.
+            owner.write_text(owner.read_text()
+                             .replace("crate::device_composition::unsupported_body", "custom_error_body")
+                             .replace("chain_render::effect_body", "custom_body"))
             (root / guard.PANEL / "future_panel.rs").write_text("fn render_body() { crate::device_composition::body() }")
             errors = guard.analyze(root, gallery=False)
-            self.assertEqual(sum("future_panel::render_body" in error for error in errors), 2, errors)
+            for call in ("unsupported_body", "chain_render::effect_body"):
+                self.assertTrue(any("return_view.rs::render_return_effect" in error and call in error
+                                    for error in errors), errors)
+            self.assertTrue(any("effect_body" in error and "future_panel::render_body" in error
+                                for error in errors), errors)
 
     def test_gallery_uses_product_styles_and_production_compositions(self):
         with tempfile.TemporaryDirectory() as directory:

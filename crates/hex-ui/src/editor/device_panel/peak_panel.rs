@@ -8,7 +8,7 @@ pub(super) const WIDTH: f32 = 344.;
 
 pub(super) fn supports(kind: DeviceTypeId) -> bool {
     matches!(
-        kind.as_str(),
+        hex_devices::effect_panel_type(kind).as_str(),
         Ok("hex.transient-shaper"
             | "hex.clipper"
             | "hex.declick"
@@ -44,10 +44,8 @@ pub(super) fn render_body(
         class: NativeDeviceClass::Effect,
         type_id: metadata.type_id,
     };
-    if !matches!(
-        metadata.type_id.as_str(),
-        Ok("hex.clipper" | "hex.transient-shaper")
-    ) {
+    let panel = hex_devices::effect_panel_type(metadata.type_id);
+    if !matches!(panel.as_str(), Ok("hex.clipper" | "hex.transient-shaper")) {
         let count = metadata.parameters.len();
         let columns = if count <= 5 {
             count.max(1)
@@ -140,7 +138,7 @@ pub(super) fn render_body(
         ));
     }
     let [a, b] = values;
-    let (label, detail, plot) = if metadata.type_id.as_str() == Ok("hex.clipper") {
+    let (label, detail, plot) = if panel.as_str() == Ok("hex.clipper") {
         (
             "clip transfer",
             format!("knee {:+.1} dbfs", b - a),

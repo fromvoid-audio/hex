@@ -313,97 +313,14 @@ pub(super) fn render_return_effect(
             )
         }
         Ok(device_view) => {
-            let body = if device_view.type_id.as_str() == Ok("hex.utility") {
-                super::utility_panel::render_body(view, cx, id, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.limiter") {
-                super::limiter_panel::render_body(view, cx, device, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.compressor") {
-                super::compressor_panel::render_body(view, cx, device, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.saturator") {
-                super::saturator_panel::render_body(view, cx, id, device.state(), device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.reverb") {
-                super::reverb_panel::render_body(view, cx, id, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.delay") {
-                super::delay_panel::render_body(view, cx, id, device.state(), device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.kiln") {
-                super::kiln_panel::render_body(view, cx, id, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.overdrive") {
-                super::overdrive_panel::render_body(view, cx, id, device.state(), device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.rattle") {
-                super::rattle_panel::render_body(view, cx, device, device_view)
-            } else if super::peak_panel::supports(device_view.type_id) {
-                super::peak_panel::render_body(view, cx, device.id(), device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.filter") {
-                super::filter_panel::render_body(view, cx, device, device_view, owner.processor())
-            } else if device_view.type_id.as_str() == Ok("hex.gate") {
-                super::gate_panel::render_body(view, cx, device, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.auto-pan") {
-                super::auto_pan_panel::render_body(view, cx, id, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.chorus") {
-                super::chorus_panel::render_body(view, cx, id, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.shifter") {
-                super::shifter_panel::render_body(view, cx, id, device_view)
-            } else if device_view.type_id.as_str() == Ok("hex.eq") {
-                let sample_rate = view
-                    .state
-                    .as_ref()
-                    .map_or(48000, |state| state.project.sample_rate());
-                super::eq_panel::render_body(
-                    view,
-                    cx,
-                    id,
-                    owner.processor(),
-                    device.state(),
-                    device_view,
-                    sample_rate,
-                )
-            } else if device_view.type_id.as_str() == Ok("hex.eq8") {
-                super::eq8_panel::render_body(
-                    view,
-                    cx,
-                    id,
-                    owner.processor(),
-                    device.state(),
-                    device_view,
-                    view.state
-                        .as_ref()
-                        .map_or(48_000, |state| state.project.sample_rate()),
-                )
-            } else {
-                let body = if let Some(schema) =
-                    super::package_panel::installed_schema(device_view.type_id)
-                {
-                    let snapshot = view.device_panel.package_snapshots.get(&id).cloned();
-                    super::package_panel::render_body(
-                        view,
-                        window,
-                        cx,
-                        super::package_panel::PackageRenderInput {
-                            device: id,
-                            identity: DeviceControlIdentity {
-                                class: NativeDeviceClass::Effect,
-                                type_id: device_view.type_id,
-                            },
-                            device_view,
-                            schema: schema.as_ref().map_err(String::as_str),
-                            snapshot: snapshot.as_ref(),
-                        },
-                    )
-                } else {
-                    parameter_rows::body(
-                        view,
-                        window,
-                        cx,
-                        id,
-                        DeviceControlIdentity {
-                            class: NativeDeviceClass::Effect,
-                            type_id: device_view.type_id,
-                        },
-                        device_view,
-                    )
-                };
-                super::package_panel::with_sidechain(view, cx, id, device_view, body)
-            };
+            let body = super::chain_render::effect_body(
+                view,
+                window,
+                cx,
+                device,
+                device_view,
+                owner.processor(),
+            );
             hex_widgets::device_frame_with_panels(
                 device_drag_title(
                     view,
