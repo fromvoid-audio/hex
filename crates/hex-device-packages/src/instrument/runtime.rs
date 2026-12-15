@@ -3,10 +3,11 @@
 
 use crate::shared::*;
 use crate::*;
-use hex_lattice_contract::package_abi::{AbiInstrumentClock, CAP_INSTRUMENT_CLOCK};
 use hex_lattice_contract::package_abi::{
-    AbiNoteIdentities, CAP_VOICE_IDENTITIES, MAX_VOICE_IDENTITIES,
+    AbiGainBatch, AbiNoteIdentities, CAP_OCCURRENCE_GAINS, CAP_VOICE_IDENTITIES,
+    MAX_OCCURRENCE_GAINS, MAX_VOICE_IDENTITIES,
 };
+use hex_lattice_contract::package_abi::{AbiInstrumentClock, CAP_INSTRUMENT_CLOCK};
 
 #[inline(never)]
 fn instrument_clock(
@@ -58,6 +59,7 @@ pub(super) struct InstalledInstrumentRuntime<const N: usize, const R: usize> {
     /// Parameter values last delivered to the live C instance via RT parameter events.
     pub(super) applied_values: [f32; N],
     pub(super) note_detune_cents: [f32; 128],
+    gain_batch: Option<Box<AbiGainBatch>>,
     reset_pending: bool,
     pub(super) active_occurrences: [Option<(u64, u8)>; MAX_VOICE_IDENTITIES],
     pub(super) pending_reset_notes: [Option<u8>; MAX_PACKAGE_VOICES],
@@ -85,6 +87,15 @@ pub(super) struct InstrumentRuntimeInit<const N: usize, const R: usize> {
 }
 
 impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
+    pub(super) fn storage_bytes(capabilities: u64) -> usize {
+        std::mem::size_of::<Self>()
+            + if capabilities & CAP_OCCURRENCE_GAINS != 0 {
+                std::mem::size_of::<AbiGainBatch>()
+            } else {
+                0
+            }
+    }
+
     pub(super) fn new(init: InstrumentRuntimeInit<N, R>) -> Self {
         Self {
             instance: init.instance,
@@ -104,6 +115,7 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
             applied_values: [f32::NAN; N],
             note_detune_cents: init.note_detune_cents,
             voice_limit: init.voice_limit,
+            gain_batch: (init.capabilities & CAP_OCCURRENCE_GAINS != 0).then(Box::default),
             reset_pending: false,
             active_occurrences: [None; MAX_VOICE_IDENTITIES],
             pending_reset_notes: [None; MAX_PACKAGE_VOICES],
@@ -170,6 +182,7 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
         events: &[NativeInstrumentEvent],
         frames: &mut [StereoFrame],
         values: Option<&dyn NativeParameterAutomation>,
+        gains: &[NativeInstrumentOccurrenceGain],
         clock: Option<&dyn NativeInstrumentClock>,
         resources: &dyn DeviceResources,
     ) {
@@ -179,6 +192,17 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
             || !self.bindings.matches(resources)
         {
             return;
+        }
+        if let Some(batch) = self.gain_batch.as_mut() {
+            if gains.len() > batch.gains.len() {
+                self.enter_faulted();
+                return;
+            }
+            batch.automated = u32::from(values.is_some());
+            batch.count = gains.len() as u32;
+            for (dst, &g) in batch.gains.iter_mut().zip(gains) {
+                *dst = g.into();
+            }
         }
         self.reset_pending = false;
         let max_chunk = PACKAGE_ABI_MAX_FRAMES as usize;
@@ -310,6 +334,9 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                 let Some(inst) = self.instance.as_mut() else {
                     return;
                 };
+                if let Some(batch) = self.gain_batch.as_ref() {
+                    inst.occurrence_gains(batch, seg_start as u64);
+                }
                 if note_count != 0 && self.capabilities & CAP_VOICE_IDENTITIES != 0 {
                     inst.note_identities(&identities);
                 }
@@ -395,6 +422,9 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
             let Some(inst) = self.instance.as_mut() else {
                 return;
             };
+            if let Some(batch) = self.gain_batch.as_ref() {
+                inst.occurrence_gains(batch, seg_start as u64);
+            }
             if note_count != 0 && self.capabilities & CAP_VOICE_IDENTITIES != 0 {
                 inst.note_identities(&identities);
             }
@@ -472,10 +502,8 @@ impl<const N: usize, const R: usize> InstrumentParameterRuntime
         if !self.supports_param_events() {
             return Err(NativeInstrumentRuntimeError::UnsupportedParameterAutomation);
         }
-        if !gains.is_empty() {
-            return Err(NativeInstrumentRuntimeError::UnsupportedOccurrenceGain);
-        }
         self.preflight_events(events, frame_count, resources)?;
+        self.preflight_occurrence_gains(events, gains)?;
         let mut active_slots = [0usize; N];
         let mut active_count = 0usize;
         let mut lane_present = [false; N];
@@ -507,11 +535,18 @@ impl<const N: usize, const R: usize> InstrumentParameterRuntime
         events: &[NativeInstrumentEvent],
         frames: &mut [StereoFrame],
         clock: Option<&dyn NativeInstrumentClock>,
-        _gains: &[NativeInstrumentOccurrenceGain],
+        gains: &[NativeInstrumentOccurrenceGain],
         values: &dyn NativeParameterAutomation,
         resources: &dyn DeviceResources,
     ) {
-        self.process_with_optional_automation(events, frames, Some(values), clock, resources);
+        self.process_with_optional_automation(
+            events,
+            frames,
+            Some(values),
+            gains,
+            clock,
+            resources,
+        );
     }
 }
 
@@ -526,6 +561,47 @@ impl<const N: usize, const R: usize> MutableInstrumentRuntime for InstalledInstr
             .then_some(self as &dyn InstrumentParameterRuntime)
     }
 
+    fn supports_occurrence_gain(&self) -> bool {
+        self.gain_batch.is_some()
+    }
+    fn preflight_occurrence_gains(
+        &self,
+        events: &[NativeInstrumentEvent],
+        gains: &[NativeInstrumentOccurrenceGain],
+    ) -> Result<(), NativeInstrumentRuntimeError> {
+        use NativeInstrumentRuntimeError as Error;
+        if gains.is_empty() {
+            return Ok(());
+        }
+        if !self.supports_occurrence_gain() {
+            return Err(Error::UnsupportedOccurrenceGain);
+        }
+        if gains.len() > MAX_OCCURRENCE_GAINS || events.len() > PACKAGE_ABI_MAX_NOTE_EVENTS as usize
+        {
+            return Err(Error::EventCapacityExceeded);
+        }
+        let mut active = [0; MAX_VOICE_IDENTITIES];
+        let count = self.active_occurrence_ids(&mut active)?;
+        let mut previous = 0;
+        for g in gains {
+            let id = g.occurrence_id();
+            if id<=previous || (active[..count].binary_search(&id).is_err() && !events.iter().any(|e|matches!(e,NativeInstrumentEvent::NoteOn{occurrence_id,..} if *occurrence_id==id))){
+                return Err(Error::InvalidOccurrenceGain);
+            }
+            previous = id;
+        }
+        Ok(())
+    }
+    fn process_block_with_clock_and_occurrence_gains(
+        &mut self,
+        events: &[NativeInstrumentEvent],
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        gains: &[NativeInstrumentOccurrenceGain],
+        resources: &dyn DeviceResources,
+    ) {
+        self.process_with_optional_automation(events, frames, None, gains, clock, resources);
+    }
     fn supports_active_occurrence_ids(&self) -> bool {
         self.capabilities & CAP_VOICE_IDENTITIES != 0
     }
@@ -579,7 +655,7 @@ impl<const N: usize, const R: usize> MutableInstrumentRuntime for InstalledInstr
         frames: &mut [StereoFrame],
         resources: &dyn DeviceResources,
     ) {
-        self.process_with_optional_automation(events, frames, None, None, resources);
+        self.process_with_optional_automation(events, frames, None, &[], None, resources);
     }
 
     fn preflight_clock(
@@ -611,7 +687,7 @@ impl<const N: usize, const R: usize> MutableInstrumentRuntime for InstalledInstr
         clock: Option<&dyn NativeInstrumentClock>,
         resources: &dyn DeviceResources,
     ) {
-        self.process_with_optional_automation(events, frames, None, clock, resources);
+        self.process_with_optional_automation(events, frames, None, &[], clock, resources);
     }
 
     fn reset(&mut self) {
@@ -783,7 +859,7 @@ impl<const N: usize, const R: usize> MutableInstrumentRuntime for InstalledInstr
     }
 
     fn fixed_storage_bytes(&self) -> usize {
-        std::mem::size_of::<Self>()
+        Self::storage_bytes(self.capabilities)
     }
 
     fn as_any(&self) -> &dyn Any {

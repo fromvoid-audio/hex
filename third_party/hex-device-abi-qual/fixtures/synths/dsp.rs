@@ -7,6 +7,7 @@ mod table;
 use hex_devices::operator_state::OPERATOR_TYPE_ID;
 use hex_devices::sampler::state::TYPE_ID as SAMPLER;
 use hex_devices::wavetable::instrument::{VOICE_LIMIT, WAVETABLE_TYPE_ID, WavetableState};
+use hex_lattice::NativeInstrumentOccurrenceGain as Gain;
 use hex_lattice::{BorrowedDeviceResources, DeviceResources};
 use hex_lattice::{
     DevicePreparationContext, EMPTY_DEVICE_RESOURCES, MutableInstrumentRuntime,
@@ -174,6 +175,7 @@ pub extern "C" fn synth_copy(next: &mut Synth, old: &Synth) {
 
 pub struct Voices {
     runtime: Box<dyn MutableInstrumentRuntime>,
+    gains: Vec<Gain>,
     controls: Controls,
     capacity: u32,
     steals_releasing: bool,
@@ -340,6 +342,7 @@ fn build_voices(
     *tail = u32::try_from(factory.max_release_tail_frames()).ok()?;
     Some(Synth::Mutable(Voices {
         runtime: factory.create_runtime_with_resources(resources).ok()?,
+        gains: Vec::with_capacity(MAX_OCCURRENCE_GAINS),
         controls: Controls {
             modulation: AbiInstrumentModulation::default(),
             ids: descriptors.iter().map(|d| d.id).collect(),
@@ -449,6 +452,8 @@ impl Voices {
         mut params: &[AbiParamEvent],
         mut notes: &[AbiNoteEvent],
         mut ids: &[u64],
+        gains: &[Gain],
+        automated: bool,
         clock: Option<&AbiInstrumentClock>,
         resources: &dyn DeviceResources,
     ) -> Option<()> {
@@ -496,15 +501,55 @@ impl Voices {
             let timing = segment
                 .as_ref()
                 .map(|c| c as &dyn hex_lattice::NativeInstrumentClock);
+            // A split can precede an onset or follow the end of a tail.
+            // Supply only gains known to this segment, on original ramp coordinates.
+            self.gains.clear();
+            if !gains.is_empty() {
+                let mut active = [0; MAX_VOICE_IDENTITIES];
+                let n = self.runtime.active_occurrence_ids(&mut active).ok()?;
+                for gain in gains {
+                    let id = gain.occurrence_id();
+                    if active[..n].binary_search(&id).is_ok()
+                        || batch.iter().any(
+                            |e| matches!(e,Event::NoteOn{occurrence_id,..} if *occurrence_id==id),
+                        )
+                    {
+                        self.gains.push(gain.advance_frames(start as u64).ok()?);
+                    }
+                }
+            }
+            // Plain playback uses the prepared coefficients. Re-applying the
+            // authored bank as automation changes Sampler rounding and smoothing.
+            if !automated {
+                self.runtime
+                    .preflight_occurrence_gains(batch, &self.gains)
+                    .ok()?;
+                self.runtime.process_block_with_clock_and_occurrence_gains(
+                    batch,
+                    &mut block[start..end],
+                    timing,
+                    &self.gains,
+                    resources,
+                );
+                start = end;
+                continue;
+            }
             let automation = self.runtime.parameter_automation()?;
             automation
-                .preflight(batch, end - start, timing, &[], &self.controls, resources)
+                .preflight(
+                    batch,
+                    end - start,
+                    timing,
+                    &self.gains,
+                    &self.controls,
+                    resources,
+                )
                 .ok()?;
             automation.process(
                 batch,
                 &mut block[start..end],
                 timing,
-                &[],
+                &self.gains,
                 &self.controls,
                 resources,
             );
@@ -553,6 +598,8 @@ pub extern "C" fn synth_render(
     hz: &[f64; 128],
     clock: Option<&AbiInstrumentClock>,
     ids: &AbiNoteIdentities,
+    raw: &AbiGainBatch,
+    gain_offset: u64,
 ) -> bool {
     let (Some(block), Some(params), Some(notes)) = (
         audio.get_mut(..frames as usize),
@@ -563,6 +610,26 @@ pub extern "C" fn synth_render(
     };
     let Some(sources) = sources.get(..count as usize) else {
         return false;
+    };
+    let automated = raw.automated != 0;
+    let Some(raw) = raw.gains.get(..raw.count as usize) else {
+        return false;
+    };
+    let mut decoded;
+    let gains = if let Some(&first) = raw.first() {
+        let Ok(seed) = Gain::try_from(first) else {
+            return false;
+        };
+        decoded = [seed; MAX_OCCURRENCE_GAINS];
+        for (dst, &g) in decoded.iter_mut().zip(raw) {
+            let Ok(value) = Gain::try_from(g).and_then(|v| v.advance_frames(gain_offset)) else {
+                return false;
+            };
+            *dst = value;
+        }
+        &decoded[..raw.len()]
+    } else {
+        &[][..]
     };
     let mut render = |resources: &dyn DeviceResources| {
         if flags == PROCESS_PREPARE_RESOURCES {
@@ -596,7 +663,7 @@ pub extern "C" fn synth_render(
             Synth::Analytic(bank) => {
                 params.is_empty()
                     && bank
-                        .render(block, notes, &ids[..notes.len()], flags)
+                        .render(block, notes, &ids[..notes.len()], gains, flags)
                         .is_some()
             }
             Synth::Mutable(voices) => {
@@ -607,7 +674,16 @@ pub extern "C" fn synth_render(
                 }
                 (flags == 0 || flags == PROCESS_RESET)
                     && voices
-                        .render(block, params, notes, &ids[..notes.len()], clock, resources)
+                        .render(
+                            block,
+                            params,
+                            notes,
+                            &ids[..notes.len()],
+                            gains,
+                            automated,
+                            clock,
+                            resources,
+                        )
                         .is_some()
             }
         }

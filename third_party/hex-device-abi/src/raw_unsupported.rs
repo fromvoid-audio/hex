@@ -85,6 +85,12 @@ impl RawPackageInstance {
         _: &hex_lattice_contract::package_abi::AbiInstrumentClock,
     ) {
     }
+    pub(crate) fn occurrence_gains(
+        &mut self,
+        _: &hex_lattice_contract::package_abi::AbiGainBatch,
+        _: u64,
+    ) {
+    }
     pub(crate) fn note_identities(
         &mut self,
         _ids: &hex_lattice_contract::package_abi::AbiNoteIdentities,

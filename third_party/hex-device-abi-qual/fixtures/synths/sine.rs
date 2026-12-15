@@ -85,6 +85,7 @@ impl Bank {
         block: &mut [[f32; 2]],
         mut events: &[AbiNoteEvent],
         mut ids: &[u64],
+        gains: &[super::Gain],
         flags: u32,
     ) -> Option<()> {
         if flags & PROCESS_RESET != 0 {
@@ -102,7 +103,11 @@ impl Bank {
             }
             let mut sample = 0.;
             self.voices.retain_mut(|v| {
-                sample += self.table.sample(v.note, v.age, v.gate);
+                let value = self.table.sample(v.note, v.age, v.gate);
+                sample += match gains.binary_search_by_key(&v.id, |g| g.occurrence_id()) {
+                    Ok(i) => (f64::from(value) * gains[i].value_at_offset(frame as u64)) as f32,
+                    Err(_) => value,
+                };
                 v.age = v.age.saturating_add(1);
                 v.age < v.gate.saturating_add(v.note.release_frames())
             });
