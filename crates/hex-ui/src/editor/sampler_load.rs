@@ -41,7 +41,20 @@ impl State {
     }
 }
 impl EditorView {
+    #[cfg(feature = "ui-test-support")]
     pub(super) fn first_sampler_current(&self) -> bool {
+        self.state.as_ref().is_some_and(|state| {
+            state.project.tracks().iter().any(|track| {
+                track.receives_source_audio()
+                    && track.instrument().is_some_and(|device| {
+                        hex_devices::device_previews::is_sampler(device.state().type_id())
+                            && self.sampler_audio_current(device)
+                    })
+            })
+        })
+    }
+
+    pub(super) fn sampler_audio_current(&self, device: &hex_project::Device) -> bool {
         let Some(state) = self.state.as_ref() else {
             return false;
         };
@@ -52,7 +65,7 @@ impl EditorView {
             return false;
         };
         self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
-            && hex_engine::native_device_resources::requires_private_sampler_sources(&state.project)
+            && self.sampler_source_target_current(device)
             && self.applied_project_revision() == Some(state.revision)
             && audible.project_generation == self.project_generation
             && audible.state.revision == state.revision

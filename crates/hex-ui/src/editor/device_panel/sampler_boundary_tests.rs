@@ -88,10 +88,63 @@ fn terminal(
 fn sampler_boundary_live_drag_release_and_exact_terminal_keep_one_display_value(
     cx: &mut TestAppContext,
 ) {
+    exercise_trim(cx, std::convert::identity);
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[gpui::test]
+#[ignore = "requires locally built signed sampler"]
+fn signed_sampler_panel(cx: &mut TestAppContext) {
+    use hex_session::package_ingress::{InstallOutcome, PendingDeviceInstall, activate_installed};
+    let kit = std::path::PathBuf::from(std::env::var_os("HEX_TEST_INSTRUMENTS").unwrap());
+    let root = std::path::PathBuf::from(std::env::var_os("HEX_TEST_LIBRARY").unwrap());
+    let InstallOutcome::Installed(record) =
+        PendingDeviceInstall::inspect(&kit.join("sampler.hexdevice"))
+            .unwrap()
+            .install_approved(&root)
+            .unwrap()
+    else {
+        panic!("fresh library")
+    };
+    activate_installed(&root, &record).unwrap();
+    let id = hex_lattice_contract::DeviceTypeId::new(&record.type_id).unwrap();
+    let registry = hex_devices::native_instrument_registry().unwrap();
+    let model = registry.definition(id).unwrap();
+    let empty = model.default_state().unwrap();
+    let (handle, _, _, _) =
+        super::super::tests::fixture_with_state(cx, 1024, true, |_| empty.clone());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("sampler-file-picker").is_some());
+    assert!(visual.debug_bounds("sampler-controls").is_some());
+    let convert = |state| {
+        let package = model.apply_editor_state(&empty, &state).unwrap();
+        let view = hex_engine::native_device_view_for_class(
+            hex_engine::NativeDeviceClass::Instrument,
+            &package,
+        )
+        .unwrap();
+        assert_eq!(view.editor_projection.as_ref(), Some(&state));
+        package
+    };
+    exercise_trim(&mut cx.new_app(), convert);
+    exercise_slice_markers(&mut cx.new_app(), convert);
+}
+
+fn exercise_trim(
+    cx: &mut TestAppContext,
+    convert: impl Fn(hex_lattice_contract::NativeDeviceState) -> hex_lattice_contract::NativeDeviceState,
+) {
     for success in [true, false] {
-        let (handle, editor, track, device) = fixture(cx, 1024, true);
+        let (handle, editor, track, device) =
+            super::super::tests::fixture_with_state(cx, 1024, true, &convert);
         let visual = &mut VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
+        editor.read_with(visual, |view, _| {
+            assert!(
+                SourceTarget::resolve(view, SamplerParameterOwner::Track(track), device).is_some()
+            );
+        });
         let bounds = visual.debug_bounds("sampler-source-waveform").unwrap();
         let down = point(bounds.left() + px(1.0), bounds.top() + px(12.0));
         let moved = point(down.x + bounds.size.width / 4.0, down.y);
@@ -799,8 +852,18 @@ fn submitted_slice_request(
 fn sampler_slice_mode_renders_markers_drags_with_delayed_ack_and_adds_removes(
     cx: &mut TestAppContext,
 ) {
+    exercise_slice_markers(cx, std::convert::identity);
+}
+
+fn exercise_slice_markers(
+    cx: &mut TestAppContext,
+    convert: impl FnOnce(
+        hex_lattice_contract::NativeDeviceState,
+    ) -> hex_lattice_contract::NativeDeviceState,
+) {
     cx.update(crate::editor::bind_editor_keys);
-    let (handle, editor, track, device) = fixture(cx, 1024, false);
+    let (handle, editor, track, device) =
+        super::super::tests::fixture_with_state(cx, 1024, false, convert);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(gpui::size(px(1600.), px(700.)));
 
