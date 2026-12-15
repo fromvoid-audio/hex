@@ -243,20 +243,27 @@ fn activate(
             if active.is_some() {
                 return Ok(Activation::RestartRequired);
             }
-            let device = if id.as_str() == Ok("hex.pkg.operator.full")
-                && !matches!(metadata.panel, Some(Err(_)))
-            {
+            let device = if matches!(metadata.panel, Some(Err(_))) {
                 device
-                    .with_control_model(&hex_devices::operator_state::OPERATOR_METADATA)
-                    .map_err(|_| "operator package control bank is incompatible".to_string())?
-            } else if id.as_str() == Ok("hex.pkg.sampler.modes")
-                && !matches!(metadata.panel, Some(Err(_)))
-            {
-                device
-                    .with_control_model(&hex_devices::sampler::catalog::DEFINITION)
-                    .map_err(|_| "sampler package control bank is incompatible".to_string())?
             } else {
-                device
+                match id.as_str() {
+                    Ok("hex.pkg.operator.full") => {
+                        device.with_control_model(&hex_devices::operator_state::OPERATOR_METADATA)
+                    }
+                    Ok("hex.pkg.sampler.modes") => {
+                        device.with_control_model(&hex_devices::sampler::catalog::DEFINITION)
+                    }
+                    Ok("hex.pkg.subtractive.full") => device
+                        .with_static_modulation(&hex_devices::subtractive::SUBTRACTIVE_DEFINITION),
+                    Ok("hex.pkg.wavetable.full") => {
+                        device.with_static_modulation(&hex_devices::wavetable::WAVETABLE_DEFINITION)
+                    }
+                    Ok("hex.pkg.multisample.full") => device.with_static_modulation(
+                        &hex_devices::multisample::instrument::MULTISAMPLE_DEFINITION,
+                    ),
+                    _ => Ok(device),
+                }
+                .map_err(|_| "instrument package control bank is incompatible".to_string())?
             };
             hex_devices::publish_instrument_on_control(device, metadata)
         }

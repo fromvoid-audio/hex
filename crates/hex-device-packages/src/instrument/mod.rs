@@ -8,6 +8,7 @@ use super::*;
 use hex_lattice_contract::package_abi::{
     CAP_INSTRUMENT_PREPARE, CAP_INSTRUMENT_TUNING, CAP_RESOURCE_PREPARE, CAP_RESOURCE_TAIL,
 };
+use hex_lattice_contract::{ParameterModulation, ParameterSemantics};
 use runtime::InstalledInstrumentRuntime;
 
 /// No metadata storage for existing packages. Opt-in instruments pin the
@@ -35,6 +36,7 @@ impl<const R: usize> Bindings<R> {
 /// instrument package (e.g. `hex.pkg.sine`).
 pub struct InstalledPackageInstrument {
     prepared_editor: bool,
+    static_grants: Vec<(ParameterId, ParameterSemantics)>,
     controls: Option<&'static dyn hex_lattice::InstrumentControlModel>,
     shared: SharedPackageDefinition,
 }
@@ -55,8 +57,46 @@ impl InstalledPackageInstrument {
         Ok(Self {
             shared,
             prepared_editor: false,
+            static_grants: Vec::new(),
             controls: None,
         })
+    }
+
+    /// Bind state-independent sample-rate targets only. The stock bank must
+    /// match in full and any extra package controls must be setup-only.
+    /// This does not project asset or zone state onto a different provider.
+    pub fn with_static_modulation(
+        mut self,
+        model: &dyn NativeInstrumentDefinition,
+    ) -> Result<Self, DeviceContractError> {
+        let bank = model.descriptors();
+        if self.controls.is_some()
+            || !self.static_grants.is_empty()
+            || self.capabilities() & CAP_PARAMETER_EVENTS == 0
+            || !self.shared.parameters.starts_with(bank)
+            || self.shared.parameters[bank.len()..]
+                .iter()
+                .any(|d| !self.shared.setup.contains(&d.id))
+        {
+            return Ok(self);
+        }
+        let base = model.default_state()?;
+        for d in bank {
+            if let Some(grant) = model.parameter_semantics_for_state(&base, d.id)?
+                && grant.modulation == ParameterModulation::SampleRate
+                && !self.shared.setup.contains(&d.id)
+            {
+                self.static_grants.push((d.id, grant));
+            }
+        }
+        Ok(self)
+    }
+
+    fn static_grant(&self, parameter: ParameterId) -> Option<ParameterSemantics> {
+        self.static_grants
+            .iter()
+            .find(|(id, _)| *id == parameter)
+            .map(|(_, grant)| *grant)
     }
 
     /// Bind only an exact fixed bank, including authored initial values.
@@ -65,6 +105,9 @@ impl InstalledPackageInstrument {
         mut self,
         model: &'static dyn hex_lattice::InstrumentControlModel,
     ) -> Result<Self, DeviceContractError> {
+        if !self.static_grants.is_empty() {
+            return Ok(self);
+        }
         if let Some(bank) = model.preparation_bank()? {
             let required = CAP_STATE_PERSISTENCE | CAP_INSTRUMENT_PREPARE | CAP_RESOURCE_PREPARE;
             if self.capabilities() & required == required
@@ -155,11 +198,15 @@ impl NativeDeviceMetadata for InstalledPackageInstrument {
         &self,
         state: &NativeDeviceState,
         parameter: ParameterId,
-    ) -> Result<Option<hex_lattice_contract::ParameterSemantics>, DeviceContractError> {
+    ) -> Result<Option<ParameterSemantics>, DeviceContractError> {
         if let Some(model) = self.controls {
             return model.parameter_semantics_for_state(&self.editor_state(state)?, parameter);
         }
-        Ok(None)
+        if self.static_grants.is_empty() {
+            return Ok(None);
+        }
+        self.shared.validate_and_decode(state)?;
+        Ok(self.static_grant(parameter))
     }
 
     fn parameter_enabled(
@@ -283,10 +330,12 @@ impl NativeInstrumentDefinition for InstalledPackageInstrument {
         let required =
             CAP_PARAMETER_EVENTS | hex_lattice_contract::package_abi::CAP_INSTRUMENT_HISTORY;
         self.capabilities() & required == required
-            && self.controls.is_some_and(|model| {
+            && if let Some(model) = self.controls {
                 self.editor_state(state)
                     .is_ok_and(|view| model.supports_modulation_bank(&view))
-            })
+            } else {
+                !self.static_grants.is_empty() && self.shared.validate_and_decode(state).is_ok()
+            }
     }
 
     fn supports_per_note_pitch(&self) -> bool {
@@ -519,13 +568,13 @@ impl InstalledPackageInstrument {
         let mut modulation = [None; N];
         let param_count = live.len();
         for (i, (desc, (_, value))) in live.into_iter().enumerate() {
-            if let Some((model, view)) = &controls {
-                modulation[i] = model
+            modulation[i] = if let Some((model, view)) = &controls {
+                model
                     .parameter_semantics_for_state(view, desc.id)?
-                    .filter(|s| {
-                        s.modulation == hex_lattice_contract::ParameterModulation::SampleRate
-                    });
-            }
+                    .filter(|s| s.modulation == ParameterModulation::SampleRate)
+            } else {
+                self.static_grant(desc.id)
+            };
             param_descriptors[i] = desc;
             base_values[i] = value;
         }
@@ -550,7 +599,7 @@ struct PreparedInstalledInstrument<const N: usize, const R: usize> {
     sample_rate: u32,
     initial: InitialState,
     parameters: [ParameterDescriptor; N],
-    modulation: [Option<hex_lattice_contract::ParameterSemantics>; N],
+    modulation: [Option<ParameterSemantics>; N],
     param_count: usize,
     base_values: [f32; N],
     tuning: hex_lattice::TuningTable,
@@ -599,7 +648,7 @@ struct PreparedInstalledInstrumentFactory<const N: usize, const R: usize> {
     sample_rate: u32,
     initial: InitialState,
     parameters: [ParameterDescriptor; N],
-    modulation: [Option<hex_lattice_contract::ParameterSemantics>; N],
+    modulation: [Option<ParameterSemantics>; N],
     param_count: usize,
     base_values: [f32; N],
     tuning: hex_lattice::TuningTable,
@@ -622,10 +671,7 @@ impl<const N: usize, const R: usize> PreparedMutableInstrumentRuntime
         }
     }
 
-    fn parameter_modulation_semantics(
-        &self,
-        parameter: ParameterId,
-    ) -> Option<hex_lattice_contract::ParameterSemantics> {
+    fn parameter_modulation_semantics(&self, parameter: ParameterId) -> Option<ParameterSemantics> {
         let index = self
             .parameter_automation_descriptors()
             .binary_search_by_key(&parameter, |desc| desc.id)
