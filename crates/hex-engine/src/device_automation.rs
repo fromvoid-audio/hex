@@ -17,9 +17,9 @@ pub(crate) use prepare::{
     quote_with_inputs_and_external,
 };
 pub(crate) use prepare::{
-    input_construction_growth_overlap, prepare_closed_effect_with_bypass, prepare_host_bypass_only,
-    prepare_midi_processor, prepare_with_registry_inputs_external_and_bypass, quote,
-    quote_with_input,
+    input_construction_growth_overlap, prepare_closed_effect_with_bypass, prepare_external_only,
+    prepare_host_bypass_only, prepare_midi_processor,
+    prepare_with_registry_inputs_external_and_bypass, quote, quote_with_input,
 };
 
 pub const DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED: &str = "device parameter automation playback is not prepared; use a compatible build or clear the envelope in a copy";
@@ -898,6 +898,7 @@ pub(crate) fn validate_project_with_registry(
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
 ) -> Result<(), Invalid> {
     crate::device_modulation::validate_source_owners(project)?;
+    crate::daw_modulation::PreparedDawModulation::validate(project)?;
     if project.native_sources().iter().any(|source| {
         source.devices().any(|device| {
             device.automation().iter().any(|lane| {

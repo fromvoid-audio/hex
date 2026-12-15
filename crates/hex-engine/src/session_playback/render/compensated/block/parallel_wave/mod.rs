@@ -58,7 +58,11 @@ impl SessionPlayback {
             inputs,
             stage,
         } = call;
-        let ForeignRenderStage { foreign, external } = stage;
+        let ForeignRenderStage {
+            foreign,
+            external,
+            daw,
+        } = stage;
         let observer = &*io.observer;
         let min_tasks = io
             .wave
@@ -271,7 +275,11 @@ impl SessionPlayback {
                 ctx,
                 pages,
                 inputs,
-                ForeignRenderStage { foreign, external },
+                ForeignRenderStage {
+                    foreign,
+                    external,
+                    daw,
+                },
                 io,
             );
         }

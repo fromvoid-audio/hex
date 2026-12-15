@@ -246,6 +246,7 @@ impl SessionPlayback {
             ForeignRenderStage {
                 foreign: &mut *foreign,
                 external: None,
+                daw: None,
             },
         )?;
 
@@ -271,6 +272,7 @@ impl SessionPlayback {
             ForeignRenderStage {
                 foreign,
                 external: None,
+                daw: None,
             },
         )
     }
@@ -298,7 +300,11 @@ impl SessionPlayback {
         let observer = &mut *sinks.observer;
         let capture = &mut *sinks.capture;
         let wave = &mut *sinks.wave;
-        let ForeignRenderStage { foreign, external } = stage;
+        let ForeignRenderStage {
+            foreign,
+            external,
+            daw,
+        } = stage;
         let count = output.len();
         if count == 0 || count > 256 {
             return Err(SessionPlaybackError::DeviceRuntime);
@@ -437,6 +443,7 @@ impl SessionPlayback {
             ForeignRenderStage {
                 foreign: &mut *foreign,
                 external,
+                daw,
             },
         )?;
 
@@ -471,7 +478,11 @@ impl SessionPlayback {
                 key_buf: &mut scratch.key,
             },
             observer,
-            ForeignRenderStage { foreign, external },
+            ForeignRenderStage {
+                foreign,
+                external,
+                daw,
+            },
         )
     }
 
@@ -488,7 +499,11 @@ impl SessionPlayback {
             wave_count,
             use_pm_waves,
         } = schedule;
-        let ForeignRenderStage { foreign, external } = stage;
+        let ForeignRenderStage {
+            foreign,
+            external,
+            daw,
+        } = stage;
         let stamps_uniform_for_wave = self.compensation.as_ref().is_some_and(|c| {
             let streak = if ctx.playing {
                 c.delays.running_stamp_streak()
@@ -497,7 +512,8 @@ impl SessionPlayback {
             };
             streak >= c.horizon()
         });
-        let parallel_wave_allowed = stamps_uniform_for_wave
+        let parallel_wave_allowed = daw.is_none()
+            && stamps_uniform_for_wave
             && !self.jump_crossfade_active(ctx.performance_frame)
             && wave_io
                 .wave
@@ -536,6 +552,7 @@ impl SessionPlayback {
                             stage: ForeignRenderStage {
                                 foreign: &mut *foreign,
                                 external,
+                                daw,
                             },
                         },
                         wave_io,
@@ -607,6 +624,7 @@ impl SessionPlayback {
                                 ForeignRenderStage {
                                     foreign: &mut *foreign,
                                     external,
+                                    daw,
                                 },
                             ),
                         crate::signal_graph::Owner::Return(index) => self
@@ -617,6 +635,7 @@ impl SessionPlayback {
                                 ForeignRenderStage {
                                     foreign: &mut *foreign,
                                     external,
+                                    daw,
                                 },
                             ),
                     };
@@ -662,7 +681,11 @@ impl SessionPlayback {
             stamp_summary,
             key_buf,
         } = window;
-        let ForeignRenderStage { foreign, external } = stage;
+        let ForeignRenderStage {
+            foreign,
+            external,
+            daw: _,
+        } = stage;
         let compensation = self
             .compensation
             .as_mut()

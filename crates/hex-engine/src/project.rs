@@ -33,6 +33,7 @@ pub struct Project {
     pub(crate) requires_scalar_automation: bool,
     pub(crate) shared_contexts:
         owned_shared::OwnedShared<shared_analytic::SharedAnalyticContextTable>,
+    pub(crate) daw_modulation: Option<Arc<crate::daw_modulation::PreparedDawModulation>>,
 }
 impl Project {
     pub(crate) fn midi_volume_timing(&self) -> Option<prepared_tempo::CanonicalMidiTiming<'_>> {
@@ -140,6 +141,7 @@ impl Project {
             shared_contexts: owned_shared::OwnedShared::new_owned(
                 shared_analytic::SharedAnalyticContextTable::default(),
             ),
+            daw_modulation: None,
         })
     }
 
@@ -195,6 +197,7 @@ impl Project {
             has_streamed_sources,
             requires_scalar_automation: false,
             shared_contexts: owned_shared::OwnedShared::untracked(shared_contexts),
+            daw_modulation: None,
         })
     }
 
@@ -449,6 +452,10 @@ impl Project {
 
     pub fn master_mix(&self) -> PreparedMasterGain {
         self.master_gain
+    }
+
+    pub fn daw_modulation(&self) -> Option<&crate::daw_modulation::PreparedDawModulation> {
+        self.daw_modulation.as_deref()
     }
 }
 

@@ -163,6 +163,9 @@ impl RuntimeStorage<'_> {
                 )?,
             )?;
         }
+        if let Some(daw) = self.revision.arrangement().daw_modulation.as_deref() {
+            checked_add(&mut total, daw.runtime_storage_bytes()?)?;
+        }
         if self.native_parameter_state {
             checked_add(
                 &mut total,
@@ -322,6 +325,9 @@ fn runtime_storage_preflight_bytes(
             &mut total,
             crate::scalar_automation::StateSet::requested_data_bytes(bindings)?,
         )?;
+    }
+    if let Some(daw) = arrangement.daw_modulation.as_deref() {
+        checked_add(&mut total, daw.runtime_storage_bytes()?)?;
     }
     if revision.native_parameter_input_target().is_some() || revision.scalar_automation.is_some() {
         checked_add(

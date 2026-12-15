@@ -73,6 +73,16 @@ impl PreparedRevision {
             || previous_revision.native_parameter_input.is_some()
             || previous_revision.scalar_automation.is_some()
             || !previous_revision.foreign_automation.is_empty()
+            || previous_revision.arrangement().daw_modulation.is_some()
+            || project.devices().any(|device| {
+                device.modulation().routes().iter().any(|route| {
+                    matches!(
+                        route.destination,
+                        hex_project::ModulationDestination::PeerDevice { .. }
+                            | hex_project::ModulationDestination::Mixer(_)
+                    )
+                })
+            })
         {
             return Ok(None);
         }

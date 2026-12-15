@@ -506,6 +506,15 @@ impl SessionPlayback {
             .transpose()
             .map_err(|_| SessionPlaybackError::Allocation)?
             .map(Box::new);
+        let daw_modulation = revision
+            .arrangement()
+            .daw_modulation
+            .as_ref()
+            .map(|prepared| {
+                crate::daw_modulation::DawModulationRuntime::new(Arc::clone(prepared)).map(Box::new)
+            })
+            .transpose()
+            .map_err(|_| SessionPlaybackError::Allocation)?;
         let analytic_import = analytic_import::ImportPlan::new()?;
         let current_sampler_keyboards = Vec::new();
         let current_route_cut_scratch = Vec::new();
@@ -654,6 +663,7 @@ impl SessionPlayback {
             return_chains,
             main_chain,
             render_scratch: Some(Box::new(RenderScratch::zeroed(grouped_tail_scratch))),
+            daw_modulation,
             return_effect_tails,
             mutable_instruments,
             foreign_arrangement,

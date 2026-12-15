@@ -13,6 +13,7 @@ pub(super) struct PlayingBlockCommit<'a, 'cap, 'p, P: MediaPages + ?Sized> {
     pub(super) route_changed: bool,
     pub(super) capture: &'a mut Option<&'cap mut dyn CaptureSink>,
     pub(super) pages: Option<&'p mut P>,
+    pub(super) daw_applied_main_gain: bool,
 }
 
 impl SessionPlayback {
@@ -99,6 +100,7 @@ impl SessionPlayback {
             route_changed,
             capture,
             pages,
+            daw_applied_main_gain,
         } = commit;
         if let Some((offset, start)) = timing_run
             && let Some(sink) = capture.as_mut()
@@ -114,7 +116,9 @@ impl SessionPlayback {
         if let Some(delay) = self.device_transitions.main_pass_delay.as_mut() {
             delay.process(output);
         }
-        self.revision.arrangement().master_mix().apply(output);
+        if !daw_applied_main_gain {
+            self.revision.arrangement().master_mix().apply(output);
+        }
         for chain in &mut self.device_chains {
             chain.commit_block();
         }
@@ -176,6 +180,7 @@ impl SessionPlayback {
             &mut Self,
             &mut RenderScratch,
             Option<&mut crate::scalar_automation::StateSet>,
+            Option<&mut crate::daw_modulation::DawModulationRuntime>,
         ) -> Result<T, SessionPlaybackError>,
     ) -> Result<T, SessionPlaybackError> {
         // Move only the existing scratch Boxes, then restore them on every result.
@@ -188,11 +193,18 @@ impl SessionPlayback {
             .native_parameter_state
             .as_deref_mut()
             .and_then(|state| state.scalar.take());
-        let result = f(self, &mut render_scratch, scalar.as_deref_mut());
+        let mut daw = self.daw_modulation.take();
+        let result = f(
+            self,
+            &mut render_scratch,
+            scalar.as_deref_mut(),
+            daw.as_deref_mut(),
+        );
         self.render_scratch = Some(render_scratch);
         if let Some(state) = self.native_input.native_parameter_state.as_deref_mut() {
             state.scalar = scalar;
         }
+        self.daw_modulation = daw;
         result
     }
 

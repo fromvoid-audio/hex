@@ -518,6 +518,10 @@ pub struct SessionPlayback {
     /// and restored on every return path (zero per-block stack zeroing or
     /// callback allocations).
     render_scratch: Option<Box<RenderScratch>>,
+    /// Control-allocated DAW-wide cross-device and mixer modulation runtime,
+    /// moved out alongside `render_scratch` during `render_playing` so chunks
+    /// can borrow it immutably without aliasing `&mut self`.
+    daw_modulation: Option<Box<crate::daw_modulation::DawModulationRuntime>>,
     return_effect_tails: ReturnEffectTailBank,
     mutable_instruments: Vec<Option<MutableInstrumentTrackRuntime>>,
     foreign_arrangement: foreign_arrangement::ForeignArrangement,

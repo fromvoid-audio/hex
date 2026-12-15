@@ -225,6 +225,51 @@ pub(crate) fn prepare_closed_effect_with_bypass(
     prepare_with_reading_routes(device, registry, input, &[], true, bypass_override)
 }
 
+/// Prepare only external parameter/host slots (e.g. DAW-wide peer modulation)
+/// without reading authored automation envelopes when the owning chain's
+/// console automation mode is `Off`.
+pub(crate) fn prepare_external_only(
+    device: &hex_project::Device,
+    registry: &hex_lattice::NativeDeviceRegistry<'_>,
+    external: &[NativeParameterInputTarget],
+) -> Result<hex_lattice::PreparedParameterAutomation, Invalid> {
+    if external.len() > MAX_EXTERNAL_PARAMETER_TARGETS {
+        return Err(Invalid("recorded parameter target limit exceeded"));
+    }
+    let mut program = hex_lattice::PreparedParameterAutomation::default();
+    for (index, target) in external
+        .iter()
+        .enumerate()
+        .filter(|(_, target)| target.device == device.id())
+    {
+        if external[..index]
+            .iter()
+            .any(|previous| previous.device == target.device && previous.target == target.target)
+        {
+            return Err(Invalid("duplicate recorded automation target"));
+        }
+        if target.device_type != device.state().type_id()
+            || !target_supported(registry, device.state(), target.target)
+        {
+            return Err(Invalid(
+                "recorded parameter target changed or is unsupported",
+            ));
+        }
+        match target.target {
+            DeviceAutomationTarget::Parameter(parameter) => {
+                let (descriptor, semantics) = provider_description(device, registry, parameter)?;
+                program
+                    .prepare_external_provider(descriptor, semantics)
+                    .map_err(|_| Invalid("recorded parameter preparation exceeds its budget"))?;
+            }
+            host => program
+                .prepare_external_host(host)
+                .map_err(|_| Invalid("recorded host parameter target is invalid"))?,
+        }
+    }
+    Ok(program)
+}
+
 fn prepare_with_reading_routes(
     device: &hex_project::Device,
     registry: &hex_lattice::NativeDeviceRegistry<'_>,

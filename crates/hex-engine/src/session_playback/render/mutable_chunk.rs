@@ -20,6 +20,7 @@ pub(super) struct MutableInstrumentChunkContext<'a, T: ?Sized> {
     pub(super) pending_shared_chase: Option<super::PendingSharedChase>,
     pub(super) loop_region: Option<hex_project::LoopRegion>,
     pub(super) timing: &'a T,
+    pub(super) daw: Option<&'a crate::daw_modulation::DawModulationRuntime>,
 }
 
 /// Gather canonical Console note onsets for an already selected MIDI route.
@@ -189,6 +190,7 @@ pub(super) fn render_mutable_instrument_inner<
         pending_shared_chase: _,
         loop_region,
         timing,
+        daw,
     } = context;
     let Some(runtime) = runtimes.get_mut(index).and_then(Option::as_mut) else {
         return Ok(());
@@ -331,7 +333,7 @@ pub(super) fn render_mutable_instrument_inner<
         ),
         output.len(),
     )?;
-    let parameter_block = parameter_context.block_with_input(transient)?;
+    let parameter_block = parameter_context.block_with_input_and_daw(transient, daw)?;
     let parameter_values = parameter_block
         .as_ref()
         .filter(|values| !hex_lattice::NativeParameterAutomation::parameter_ids(*values).is_empty())

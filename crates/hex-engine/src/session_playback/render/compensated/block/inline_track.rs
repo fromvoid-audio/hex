@@ -22,7 +22,11 @@ impl SessionPlayback {
         let observer = &mut *io.observer;
         let capture = &mut *io.capture;
         let return_written_mask = &mut *io.return_written_mask;
-        let ForeignRenderStage { foreign, external } = stage;
+        let ForeignRenderStage {
+            foreign,
+            external,
+            daw,
+        } = stage;
         let count = ctx.count;
         let work_start = self.telemetry.render_work.track(index);
         let inline_res: Result<(), SessionPlaybackError> = (|| {
@@ -410,6 +414,7 @@ impl SessionPlayback {
                             ctx.region.filter(|region| region.enabled())
                         },
                         timing: &ctx.timing,
+                        daw,
                     },
                     index,
                     generator,

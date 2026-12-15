@@ -19,6 +19,7 @@ pub(super) struct ParallelWaveContext<'a, T> {
     pub(super) effect_clock: &'a crate::effect_clock::ArrangementEffectClock<'a>,
     pub(super) table: &'a hex_devices::SineTable,
     pub(super) external: Option<&'a dyn hex_lattice::NativeExternalAutomationSet>,
+    pub(super) daw: Option<&'a crate::daw_modulation::DawModulationRuntime>,
 }
 
 pub(super) struct ParallelTrackFinish<'a, 'cap, 'wave> {
@@ -54,7 +55,8 @@ impl SessionPlayback {
             .map_or(crate::wave_executor::PARALLEL_WAVE_MIN_TASKS, |exec| {
                 exec.min_parallel_tasks().max(2)
             });
-        let can_parallel_tracks = ctx.frame_count <= crate::wave_executor::WAVE_MAX_FRAMES
+        let can_parallel_tracks = ctx.daw.is_none()
+            && ctx.frame_count <= crate::wave_executor::WAVE_MAX_FRAMES
             && (min_tasks..=crate::wave_executor::MAX_WAVE_TASKS).contains(&range_len)
             && !self.jump_crossfade_active(ctx.chunk_timing.performance_frame)
             && wave.as_deref().is_some_and(|exec| exec.worker_count() > 0);
@@ -380,6 +382,7 @@ impl SessionPlayback {
                         ctx.region.filter(|region| region.enabled())
                     },
                     timing: ctx.timing,
+                    daw: ctx.daw,
                 },
                 index,
                 render_output,
@@ -536,6 +539,7 @@ impl SessionPlayback {
                                 already_mixed: false,
                                 smoothing,
                             },
+                            daw: None,
                         },
                         render_output,
                         output,

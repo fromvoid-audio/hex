@@ -49,7 +49,11 @@ impl SessionPlayback {
         stage: ForeignRenderStage<'_>,
         io: &mut RouteBlockWaveIo<'_, '_, '_, '_, '_>,
     ) -> Result<parallel_wave::StagedWave, SessionPlaybackError> {
-        let ForeignRenderStage { foreign, external } = stage;
+        let ForeignRenderStage {
+            foreign,
+            external,
+            daw,
+        } = stage;
         let count = ctx.count;
         let mut staged = parallel_wave::StagedWave::none();
         let mut cursors = [0usize; MAX_WAVE_TASKS];
@@ -127,7 +131,11 @@ impl SessionPlayback {
                         ctx,
                         io.scratch,
                         io.observer,
-                        ForeignRenderStage { foreign, external },
+                        ForeignRenderStage {
+                            foreign,
+                            external,
+                            daw,
+                        },
                     )?;
                     cursors[local] = stage_idx;
                 }
@@ -285,7 +293,11 @@ impl SessionPlayback {
                         ctx,
                         io.scratch,
                         io.observer,
-                        ForeignRenderStage { foreign, external },
+                        ForeignRenderStage {
+                            foreign,
+                            external,
+                            daw,
+                        },
                     )?;
                     cursors[local] = stage_end;
                 }
@@ -369,7 +381,11 @@ impl SessionPlayback {
         observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
         stage_io: ForeignRenderStage<'_>,
     ) -> Result<(), SessionPlaybackError> {
-        let ForeignRenderStage { foreign, external } = stage_io;
+        let ForeignRenderStage {
+            foreign,
+            external,
+            daw: _,
+        } = stage_io;
         let count = ctx.count;
         let work_start = match owner {
             crate::signal_graph::Owner::Track(index) => self.telemetry.render_work.track(index),

@@ -206,6 +206,7 @@ pub(super) fn render_mutable_source_chunk<T: crate::prepared_tempo::MidiTempoBre
         pending_shared_chase,
         loop_region,
         timing,
+        daw,
     } = context;
     if !revision.arrangement().tracks()[receiver].receives_source_audio()
         || runtimes.get(receiver).and_then(Option::as_ref).is_none()
@@ -399,7 +400,7 @@ pub(super) fn render_mutable_source_chunk<T: crate::prepared_tempo::MidiTempoBre
         ),
         output.len(),
     )?;
-    let parameter_block = parameter_context.block_with_input(transient)?;
+    let parameter_block = parameter_context.block_with_input_and_daw(transient, daw)?;
     let parameter_values = parameter_block
         .as_ref()
         .filter(|values| !hex_lattice::NativeParameterAutomation::parameter_ids(*values).is_empty())

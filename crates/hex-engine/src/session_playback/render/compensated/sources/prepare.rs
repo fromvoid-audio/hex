@@ -335,6 +335,7 @@ impl SessionPlayback {
                     pending_shared_chase: None,
                     loop_region: prep.active_loop,
                     timing: prep.timing,
+                    daw: None,
                 },
                 index,
                 track,

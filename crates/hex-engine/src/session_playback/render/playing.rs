@@ -13,14 +13,14 @@ impl SessionPlayback {
         foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
         inputs: RenderBlockInputs<'_>,
     ) -> Result<(), SessionPlaybackError> {
-        self.with_render_scratch_and_scalar(|playback, render_scratch, scalar| {
+        self.with_render_scratch_and_scalar(|playback, render_scratch, scalar, daw_modulation| {
             playback.render_playing_with_scalar(
                 revision,
                 output,
                 pages,
                 sinks,
                 foreign,
-                (render_scratch, scalar),
+                (render_scratch, scalar, daw_modulation),
                 inputs,
             )
         })
@@ -34,9 +34,10 @@ impl SessionPlayback {
         mut pages: Option<&mut P>,
         sinks: &mut RenderSinks<'_, '_, '_, '_, '_>,
         foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
-        (render_scratch, mut scalar): (
+        (render_scratch, mut scalar, mut daw_modulation): (
             &mut RenderScratch,
             Option<&mut crate::scalar_automation::StateSet>,
+            Option<&mut crate::daw_modulation::DawModulationRuntime>,
         ),
         inputs: RenderBlockInputs<'_>,
     ) -> Result<(), SessionPlaybackError> {
@@ -65,6 +66,9 @@ impl SessionPlayback {
         }
         self.main_chain.begin_block();
         self.return_effect_tails.begin_block();
+        if let Some(daw) = daw_modulation.as_deref_mut() {
+            daw.begin_block();
+        }
         for runtime in self.mutable_instruments.iter_mut().flatten() {
             runtime.begin_block();
         }
@@ -220,6 +224,7 @@ impl SessionPlayback {
                     span_limit = keyboard.source_input_span(span_limit);
                 }
                 if scalar.is_none()
+                    && daw_modulation.is_none()
                     && self.aux_routers.multi_output_router.is_none()
                     && !self.jump_crossfade_active(performance_frame)
                     && span_limit >= 3 * 256
@@ -282,9 +287,22 @@ impl SessionPlayback {
                         block_count,
                         output_offset,
                     )?;
-                    let external = scalar
-                        .as_deref()
-                        .map(|state| state as &dyn hex_lattice::NativeExternalAutomationSet);
+                    if let Some(daw) = daw_modulation.as_deref_mut() {
+                        let daw_clock = crate::effect_clock::ArrangementEffectClock::session(
+                            self.revision.session().timing(),
+                            arrangement_frame,
+                            performance_frame,
+                            arrangement_loop_pass,
+                            true,
+                        );
+                        daw.render_chunk(block_count, output_offset, Some(&daw_clock))
+                            .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
+                    }
+                    let combined_external = crate::daw_modulation::CombinedExternalAutomation {
+                        scalar: scalar.as_deref(),
+                        daw: daw_modulation.as_deref(),
+                    };
+                    let external = combined_external.as_option();
                     let rendered = self.render_compensated_route_block(
                         &mut output[output_offset..chunk_end],
                         compensated::CompensatedBlockCall {
@@ -307,9 +325,18 @@ impl SessionPlayback {
                         ForeignRenderStage {
                             foreign: &mut *foreign,
                             external,
+                            daw: daw_modulation.as_deref(),
                         },
                     );
                     rendered?;
+                    if let Some(daw) = daw_modulation.as_deref().filter(|d| d.has_main_gain()) {
+                        let master = self.revision.arrangement().master_mix();
+                        daw.apply_main_gain(
+                            &mut output[output_offset..chunk_end],
+                            master.value(),
+                            master.mono(),
+                        );
+                    }
                     let chunk = u64::try_from(block_count)
                         .map_err(|_| SessionPlaybackError::ArithmeticOverflow)?;
                     performance_frame = performance_frame
@@ -526,9 +553,22 @@ impl SessionPlayback {
                 chunk_frames,
                 output_offset,
             )?;
-            let external = scalar
-                .as_deref()
-                .map(|state| state as &dyn hex_lattice::NativeExternalAutomationSet);
+            if let Some(daw) = daw_modulation.as_deref_mut() {
+                let daw_clock = crate::effect_clock::ArrangementEffectClock::session(
+                    self.revision.session().timing(),
+                    arrangement_frame,
+                    performance_frame,
+                    arrangement_loop_pass,
+                    true,
+                );
+                daw.render_chunk(chunk_frames, output_offset, Some(&daw_clock))
+                    .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
+            }
+            let combined_external = crate::daw_modulation::CombinedExternalAutomation {
+                scalar: scalar.as_deref(),
+                daw: daw_modulation.as_deref(),
+            };
+            let external = combined_external.as_option();
             if upstream_frame_routing {
                 self.render_compensated_route_frame(
                     &mut output[output_offset..chunk_end],
@@ -563,6 +603,7 @@ impl SessionPlayback {
                     ForeignRenderStage {
                         foreign: &mut *foreign,
                         external,
+                        daw: daw_modulation.as_deref(),
                     },
                 )?;
                 if use_resident_sources {
@@ -585,7 +626,11 @@ impl SessionPlayback {
                         capture,
                         wave,
                     },
-                    ForeignRenderStage { foreign, external },
+                    ForeignRenderStage {
+                        foreign,
+                        external,
+                        daw: daw_modulation.as_deref(),
+                    },
                 )?;
             }
             if current_first_frame {
@@ -621,6 +666,7 @@ impl SessionPlayback {
                     ForeignRenderStage {
                         foreign: &mut *foreign,
                         external,
+                        daw: daw_modulation.as_deref(),
                     },
                 )?;
             } else if self.compensation.is_some() && !upstream_frame_routing {
@@ -723,6 +769,14 @@ impl SessionPlayback {
                     foreign,
                 )?;
             }
+            if let Some(daw) = daw_modulation.as_deref().filter(|d| d.has_main_gain()) {
+                let master = self.revision.arrangement().master_mix();
+                daw.apply_main_gain(
+                    &mut output[output_offset..chunk_end],
+                    master.value(),
+                    master.mono(),
+                );
+            }
             let chunk = u64::try_from(chunk_frames)
                 .map_err(|_| SessionPlaybackError::ArithmeticOverflow)?;
             performance_frame = performance_frame
@@ -739,6 +793,12 @@ impl SessionPlayback {
             output_offset = chunk_end;
         }
 
+        let daw_applied_main_gain = daw_modulation
+            .as_deref()
+            .is_some_and(crate::daw_modulation::DawModulationRuntime::has_main_gain);
+        if let Some(daw) = daw_modulation {
+            daw.commit_block();
+        }
         self.finish_pad_capture(pad_capture, observer, output.len());
         self.commit_playing_block(routing::PlayingBlockCommit {
             output,
@@ -751,6 +811,7 @@ impl SessionPlayback {
             route_changed,
             capture,
             pages,
+            daw_applied_main_gain,
         });
         Ok(())
     }

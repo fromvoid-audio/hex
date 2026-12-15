@@ -27,7 +27,11 @@ impl SessionPlayback {
         let observer = &mut *sinks.observer;
         let capture = &mut *sinks.capture;
         let wave = &mut *sinks.wave;
-        let ForeignRenderStage { foreign, external } = stage;
+        let ForeignRenderStage {
+            foreign,
+            external,
+            daw,
+        } = stage;
         let arrangement = self.revision.arrangement();
         if !arrangement.return_feed_plan.is_empty() {
             for &index in arrangement.return_feed_plan.order() {
@@ -65,6 +69,12 @@ impl SessionPlayback {
                 apply_return_fade(&mut self.scratch.return_fade, bus.id, frames);
                 if bus.muted {
                     frames.fill([0.0; 2]);
+                } else if let Some(daw) = daw.filter(|d| d.affects_return(bus.id)) {
+                    for (sample_idx, frame) in frames.iter_mut().enumerate() {
+                        let gain = daw.return_gain_at(bus.id, sample_idx).unwrap_or(bus.gain);
+                        let pan = daw.return_pan_at(bus.id, sample_idx).unwrap_or(0.0);
+                        *frame = crate::daw_modulation::apply_gain_and_pan(*frame, gain, pan);
+                    }
                 } else {
                     for frame in frames.iter_mut() {
                         frame[0] *= bus.gain;
@@ -101,6 +111,7 @@ impl SessionPlayback {
         }
         let bus_count = self.revision.arrangement().return_buses().len();
         let can_parallel_returns = external.is_none()
+            && daw.is_none()
             && !native_parameter_input::has_active_processing(
                 &self.native_input.native_parameter_state,
                 &self.native_input.live_native_input,
@@ -312,18 +323,36 @@ impl SessionPlayback {
             }
             apply_return_fade(&mut self.scratch.return_fade, bus.id, frames);
             if !bus.muted {
-                for (destination, source) in output.iter_mut().zip(frames.iter()) {
-                    destination[0] += source[0] * bus.gain;
-                    destination[1] += source[1] * bus.gain;
+                if let Some(daw) = daw.filter(|d| d.affects_return(bus.id)) {
+                    for (sample_idx, (destination, source)) in
+                        output.iter_mut().zip(frames.iter()).enumerate()
+                    {
+                        let gain = daw.return_gain_at(bus.id, sample_idx).unwrap_or(bus.gain);
+                        let pan = daw.return_pan_at(bus.id, sample_idx).unwrap_or(0.0);
+                        let scaled = crate::daw_modulation::apply_gain_and_pan(*source, gain, pan);
+                        destination[0] += scaled[0];
+                        destination[1] += scaled[1];
+                    }
+                } else {
+                    for (destination, source) in output.iter_mut().zip(frames.iter()) {
+                        destination[0] += source[0] * bus.gain;
+                        destination[1] += source[1] * bus.gain;
+                    }
                 }
             }
             if capture.is_some() || self.telemetry.device_metering {
-                for frame in frames.iter_mut() {
-                    *frame = if bus.muted {
-                        [0.0; 2]
-                    } else {
-                        [frame[0] * bus.gain, frame[1] * bus.gain]
-                    };
+                if bus.muted {
+                    frames.fill([0.0; 2]);
+                } else if let Some(daw) = daw.filter(|d| d.affects_return(bus.id)) {
+                    for (sample_idx, frame) in frames.iter_mut().enumerate() {
+                        let gain = daw.return_gain_at(bus.id, sample_idx).unwrap_or(bus.gain);
+                        let pan = daw.return_pan_at(bus.id, sample_idx).unwrap_or(0.0);
+                        *frame = crate::daw_modulation::apply_gain_and_pan(*frame, gain, pan);
+                    }
+                } else {
+                    for frame in frames.iter_mut() {
+                        *frame = [frame[0] * bus.gain, frame[1] * bus.gain];
+                    }
                 }
             }
             if let Some(capture) = capture.as_mut() {

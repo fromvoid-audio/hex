@@ -16,6 +16,7 @@ pub(super) struct Origin {
 
 pub(super) struct SourceAutomation<'a> {
     program: Option<&'a hex_lattice::PreparedParameterAutomation>,
+    device: Option<hex_project::DeviceId>,
     clock: Option<ArrangementEffectClock<'a>>,
     frames: usize,
 }
@@ -38,12 +39,9 @@ impl<'a> SourceAutomation<'a> {
                 .instrument_id
                 .and_then(|device| revision.session().instrument_automation_at(index, device))
         };
-        Ok(Self::with_program(
-            program,
-            revision.session().timing(),
-            origin,
-            frames,
-        ))
+        let mut this = Self::with_program(program, revision.session().timing(), origin, frames);
+        this.device = track.instrument_id;
+        Ok(this)
     }
     fn with_program(
         program: Option<&'a hex_lattice::PreparedParameterAutomation>,
@@ -53,6 +51,7 @@ impl<'a> SourceAutomation<'a> {
     ) -> Self {
         Self {
             program,
+            device: None,
             clock: origin.arrangement.map(|arrangement| {
                 ArrangementEffectClock::session(
                     timing,
@@ -70,25 +69,54 @@ impl<'a> SourceAutomation<'a> {
             .as_ref()
             .map(|clock| clock as &dyn hex_lattice::NativeInstrumentClock)
     }
-    pub(super) fn block_with_input(
-        &self,
+    pub(super) fn block_with_input_and_daw(
+        &'a self,
         input: Option<hex_lattice::NativeTransientInput>,
-    ) -> Result<Option<hex_lattice::ParameterAutomationBlock<'_>>, SessionPlaybackError> {
-        let Some(input) = input else {
-            return Ok(self.block());
-        };
-        let program = self
-            .program
-            .filter(|program| program.supports_transient_input(input.operation.target()))
-            .ok_or(SessionPlaybackError::DeviceRuntime)?;
-        let clock = self
-            .clock
-            .as_ref()
-            .ok_or(SessionPlaybackError::DeviceRuntime)?;
-        program
-            .block_with_input(Some(clock), self.frames, input.operation.value())
-            .map(Some)
-            .map_err(|_| SessionPlaybackError::DeviceRuntime)
+        daw: Option<&'a crate::daw_modulation::DawModulationRuntime>,
+    ) -> Result<Option<hex_lattice::ParameterAutomationBlock<'a>>, SessionPlaybackError> {
+        let external = daw
+            .zip(self.device)
+            .and_then(|(daw, device)| daw.peer_window_for_device(device));
+        if let Some(input) = input {
+            let program = self
+                .program
+                .filter(|program| program.supports_transient_input(input.operation.target()))
+                .ok_or(SessionPlaybackError::DeviceRuntime)?;
+            let clock = self
+                .clock
+                .as_ref()
+                .ok_or(SessionPlaybackError::DeviceRuntime)?;
+            return if let Some(ext) = external {
+                program
+                    .block_with_external(
+                        Some(clock),
+                        self.frames,
+                        input.operation.value(),
+                        ext.values,
+                    )
+                    .map(Some)
+                    .map_err(|_| SessionPlaybackError::DeviceRuntime)
+            } else {
+                program
+                    .block_with_input(Some(clock), self.frames, input.operation.value())
+                    .map(Some)
+                    .map_err(|_| SessionPlaybackError::DeviceRuntime)
+            };
+        }
+        if let (Some(program), Some(ext)) = (self.program, external) {
+            return program
+                .block_with_external(
+                    self.clock
+                        .as_ref()
+                        .map(|clock| clock as &dyn hex_lattice::NativeInstrumentClock),
+                    self.frames,
+                    None,
+                    ext.values,
+                )
+                .map(Some)
+                .map_err(|_| SessionPlaybackError::DeviceRuntime);
+        }
+        Ok(self.block())
     }
 
     pub(super) fn block(&self) -> Option<hex_lattice::ParameterAutomationBlock<'_>> {
