@@ -164,6 +164,23 @@ impl Editor {
         Some(edge.action.describe())
     }
 
+    /// Bounded descriptions for every entry currently in the Undo stack
+    /// (oldest to newest) and Redo stack (next redo first).
+    pub fn history_descriptions(&self) -> (Vec<String>, Vec<String>) {
+        let undo = self
+            .undo
+            .iter()
+            .map(|edge| edge.action.describe())
+            .collect();
+        let redo = self
+            .redo
+            .iter()
+            .rev()
+            .map(|edge| edge.action.describe())
+            .collect();
+        (undo, redo)
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }
@@ -381,5 +398,57 @@ impl Editor {
             Action::Named("edit device"),
         );
         Ok(prepared)
+    }
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::*;
+    use crate::TrackCommand;
+
+    #[test]
+    fn history_descriptions_track_undo_redo_order_and_branch_truncation() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        assert_eq!(editor.history_descriptions(), (vec![], vec![]));
+
+        let first = editor
+            .stage_edit(Command::from(TrackCommand::AddTrack {
+                name: "drums".into(),
+            }))
+            .unwrap();
+        editor.commit_staged_edit(first).unwrap();
+        let second = editor
+            .stage_edit(Command::from(TrackCommand::AddTrack {
+                name: "synth".into(),
+            }))
+            .unwrap();
+        editor.commit_staged_edit(second).unwrap();
+        let (undo, redo) = editor.history_descriptions();
+        assert_eq!(undo.len(), 2);
+        assert!(redo.is_empty());
+        assert_eq!(undo.last().cloned(), editor.next_history_description(false));
+
+        assert!(editor.undo());
+        let (undo_after, redo_after) = editor.history_descriptions();
+        assert_eq!(undo_after, vec![undo[0].clone()]);
+        assert_eq!(redo_after, vec![undo[1].clone()]);
+        assert_eq!(
+            redo_after.first().cloned(),
+            editor.next_history_description(true)
+        );
+
+        // New edit clears redo stack.
+        let third = editor
+            .stage_edit(Command::from(TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 48_000,
+                enabled: true,
+            }))
+            .unwrap();
+        editor.commit_staged_edit(third).unwrap();
+        let (undo_branched, redo_branched) = editor.history_descriptions();
+        assert_eq!(undo_branched.len(), 2);
+        assert_eq!(undo_branched[0], undo[0]);
+        assert!(redo_branched.is_empty());
     }
 }

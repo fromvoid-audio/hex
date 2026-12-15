@@ -35,6 +35,7 @@ fn event(project: Arc<Project>, revision: u64, replaced: bool) -> Event {
         status: None,
         error: None,
         history_feedback: None,
+        history_summary: None,
         resident_edit_source_unavailable: None,
         recovery_failure: None,
         request_complete: true,

@@ -592,8 +592,11 @@ impl WorkerLoop {
             let direction = if redo { "redo" } else { "undo" };
             Some(format!("{direction} · {action}"))
         });
+        let (undo, redo) = session.history_descriptions();
+        let history_summary = Some(Arc::new(HistorySummary { undo, redo }));
         let mut event = Event {
             history_feedback,
+            history_summary,
             state: Arc::clone(state),
             playback,
             status,
@@ -654,6 +657,7 @@ impl WorkerLoop {
                     status: None,
                     error: None,
                     history_feedback: None,
+                    history_summary: None,
                     resident_edit_source_unavailable: None,
                     recovery_failure: recovery_failure.clone(),
                     request_complete: false,

@@ -1215,6 +1215,7 @@ fn stalled_event_channel_returns_within_bound_coalesces_and_flushes_on_drain() {
             status: None,
             error: None,
             history_feedback: None,
+            history_summary: None,
             resident_edit_source_unavailable: None,
             recovery_failure: None,
             audio_batch_failure: None,

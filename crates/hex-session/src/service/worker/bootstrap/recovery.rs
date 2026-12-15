@@ -41,6 +41,7 @@ impl WorkerLoop {
             status,
             error,
             history_feedback: None,
+            history_summary: None,
             resident_edit_source_unavailable: None,
             recovery_failure: core.doc.recovery_tracker.failure(),
             audio_batch_failure: None,
