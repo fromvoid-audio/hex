@@ -140,15 +140,20 @@ def build_package(
             "-Wextra",
             "-Werror",
             "-shared",
-            "-fPIC",
+            *([] if target_os == "windows" else ["-fPIC"]),
             "-I",
             str(PINNED_ABI_HEADER.parent),
             str(c_source),
             *objects,
             "-o",
             str(tmp_native),
-            "-lm",
+            *([] if target_os == "windows" else ["-lm"]),
         ]
+        if target_os == "windows":
+            # Clang targeting the MSVC ABI. Export only negotiated entry points.
+            cmd.extend(["-Wl,/Brepro", "-Wl,/export:hex_device_abi_v1_entry"])
+            if capabilities & (1 << 8):  # HEX_CAP_BORROWED_RESOURCES
+                cmd.append("-Wl,/export:hex_device_abi_v1_resources_entry")
         if target_os == "macos":
             # ld otherwise embeds the random temporary output path in LC_ID_DYLIB.
             module_id = sha256_bytes(type_id.encode("utf-8"))

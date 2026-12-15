@@ -4,7 +4,7 @@
 //! `hex-engine` registry, preparation, and callback publication paths (`#2992`).
 //!
 //! # Dependencies
-//! - `hex-device-abi`: excluded narrow FFI boundary owning native `dlopen`/`dlsym`/`dlclose`
+//! - `hex-device-abi`: excluded narrow FFI boundary owning native library loading and unloading
 //!   and C vtable invocation.
 //! - `hex-lattice` and `hex-lattice-contract`: neutral device metadata, parameter,
 //!   resource, and runtime traits/contracts.
@@ -15,7 +15,7 @@
 //! - Audio engine routing, scheduling, or callback orchestration (owned by `hex-engine` and `hex-audio`).
 //!
 //! # Ownership & Safety Contract
-//! - All native `dlopen`/`dlsym`/`dlclose` and C vtable calls stay inside the
+//! - All native library loading and unloading and C vtable calls stay inside the
 //!   excluded `third_party/hex-device-abi` crate; this module contains zero
 //!   `unsafe` code.
 //! - Loading, descriptor negotiation, and instance creation happen strictly on

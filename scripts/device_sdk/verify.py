@@ -15,7 +15,7 @@ def verify(sdk: Path) -> None:
                         "ED25519", "-out", key], check=True)
 
         def run(*args, expected_error=None):
-            result = subprocess.run([sdk / "hex-device", *args], cwd=root,
+            result = subprocess.run([sys.executable, sdk / "hex-device", *args], cwd=root,
                                     text=True, capture_output=True, timeout=30)
             if expected_error is None:
                 if result.returncode:

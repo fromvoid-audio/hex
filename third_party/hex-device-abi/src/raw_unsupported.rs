@@ -1,7 +1,4 @@
-//! Safe non-Unix stub for `hex-device-abi`: POSIX `dlopen`/`dlsym`/`dlclose`
-//! package loading is unavailable on non-Unix hosts and fails explicitly with
-//! `AbiStatus::UnsupportedAbi`.
-
+//! Targets without Unix or Windows library loading explicitly refuse native packages.
 use crate::BorrowedAbiResource;
 use hex_lattice_contract::package_abi::{
     AbiDescriptor, AbiNoteEvent, AbiParamEvent, AbiParameterDescriptor, AbiStatus,

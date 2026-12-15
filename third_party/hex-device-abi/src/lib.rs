@@ -2,16 +2,16 @@
 //! device packages (`#2990`, `#2992`).
 //!
 //! Excluded from the main Hex workspace so workspace `unsafe_code = "forbid"`
-//! remains intact. All `unsafe` `dlopen`/`dlsym`/`dlclose` and C vtable calls
+//! remains intact. All `unsafe` platform loader and C vtable calls
 //! are isolated in private `mod raw`; this public boundary exposes safe,
 //! immutable `Arc`-leased module handles and zero-allocation callback processing.
 #![deny(unsafe_code)]
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod raw;
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 mod raw_unsupported;
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 use raw_unsupported as raw;
 
 use hex_lattice_contract::package_abi::{
@@ -24,7 +24,7 @@ pub use hex_lattice_contract::realtime_guard::{
 };
 use std::path::Path;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[inline]
 pub(crate) fn record_realtime_drop_violation() {
     hex_lattice_contract::record_realtime_drop_violation();
@@ -47,7 +47,7 @@ pub struct BorrowedAbiResource<'a> {
 
 /// Immutable, `Arc`-leased native device package module handle.
 ///
-/// Cloning shares the exact loaded generation lease; `dlclose` runs on control
+/// Cloning shares the exact loaded generation lease; unloading runs on control
 /// only after every `PackageInstance` and `PackageModule` clone has dropped.
 #[derive(Clone)]
 pub struct PackageModule(raw::RawPackageModule);
