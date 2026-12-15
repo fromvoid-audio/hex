@@ -377,13 +377,11 @@ impl SamplerRuntime {
             return self.advance(active, fading, midi, 0);
         }
         match event {
-            NativeInstrumentEvent::NotePressure { .. } => {
-                return Err(Error::UnsupportedNotePressure);
-            }
             NativeInstrumentEvent::ControlChange { .. }
             | NativeInstrumentEvent::PitchBend { .. }
             | NativeInstrumentEvent::NotePitchBend { .. }
             | NativeInstrumentEvent::NoteTimbre { .. }
+            | NativeInstrumentEvent::NotePressure { .. }
             | NativeInstrumentEvent::Expression { .. } => {}
             NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
                 for voice in active
@@ -498,6 +496,7 @@ impl SamplerRuntime {
                     released_level: None,
                     pitch_offset_cents: 0,
                     timbre: 0,
+                    pressure: 0,
                     pedal_held: false,
                     loop_released: false,
                     dsp: v4::VoiceDspState {
@@ -640,7 +639,7 @@ impl SamplerRuntime {
                 .apply_effective_step(note, midi, cursor.pitch_offset_cents, extra_semi);
         let gate = cursor.gate.unwrap_or(u64::MAX);
         let filter_active = v4.filter_mode != v4::FilterMode::Off;
-        let midi_gain = midi.gain_multiplier(cursor.timbre, filter_active);
+        let midi_gain = midi.gain_multiplier(cursor.timbre, cursor.pressure, filter_active);
         let mut sample = note.sample_f64_at_position_with_release(
             pcm,
             cursor.age,
@@ -807,8 +806,8 @@ impl SamplerRuntime {
                             cursor.pitch_offset_cents,
                             0.0,
                         );
-                        let gain =
-                            gain_at(cursor.occurrence) * midi.gain_multiplier(cursor.timbre, false);
+                        let gain = gain_at(cursor.occurrence)
+                            * midi.gain_multiplier(cursor.timbre, cursor.pressure, false);
                         Self::mix_prepared(frame, view.pcm, &cursor, gain, &note);
                         step
                     };
@@ -859,7 +858,8 @@ impl SamplerRuntime {
                             item.voice.pitch_offset_cents,
                             0.0,
                         );
-                        let midi_gain = midi.gain_multiplier(item.voice.timbre, false);
+                        let midi_gain =
+                            midi.gain_multiplier(item.voice.timbre, item.voice.pressure, false);
                         Self::mix_prepared(
                             frame,
                             view.pcm,
@@ -929,7 +929,7 @@ impl SamplerRuntime {
                         voice.pitch_offset_cents,
                         0.0,
                     );
-                    let midi_gain = midi.gain_multiplier(voice.timbre, false);
+                    let midi_gain = midi.gain_multiplier(voice.timbre, voice.pressure, false);
                     let gain_index = gains
                         .binary_search_by_key(&voice.occurrence, |gain| gain.occurrence_id())
                         .ok();
@@ -984,7 +984,8 @@ impl SamplerRuntime {
                         item.voice.pitch_offset_cents,
                         0.0,
                     );
-                    let midi_gain = midi.gain_multiplier(item.voice.timbre, false);
+                    let midi_gain =
+                        midi.gain_multiplier(item.voice.timbre, item.voice.pressure, false);
                     let Ok(count) =
                         self.sounding_frames(&item.voice, &midi, span, Some(item.start))
                     else {

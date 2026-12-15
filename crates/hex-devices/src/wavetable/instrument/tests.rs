@@ -833,3 +833,97 @@ fn wavetable_mixes_additively_into_nonzero_buffer_across_quiescent_and_active_bl
         assert!((got[1] - (seed[1] + pure[1])).abs() < 1e-6);
     }
 }
+
+#[test]
+fn wavetable_per_note_mpe_timbre_and_pressure_modulate_targeted_voice_only() {
+    use std::num::NonZeroU64;
+
+    let rate = 48_000_u32;
+    let frame_size = 256_usize;
+    let pcm = two_table_harmonics(frame_size, 1, 5);
+    let s1 = DeviceAssetSlot::new(1).unwrap();
+    let views = [DeviceResourceView {
+        slot: s1,
+        identity: identity(88, 1),
+        sample_rate: rate,
+        pcm: DeviceResourcePcm::Mono(&pcm),
+    }];
+    let resources = BorrowedDeviceResources(&views);
+    let tuning = TuningTable::default();
+    let state = WavetableState {
+        slot: Some(s1),
+        frame_size: frame_size as u16,
+        table_position: 0.0,
+        gain: 0.8,
+        attack_seconds: 0.0,
+        release_seconds: 0.05,
+        interpolation: WavetableInterpolation::Linear,
+        voice_limit: 4,
+    }
+    .to_native_with_asset(ref_for(1, 88))
+    .unwrap();
+    let ctx = DevicePreparationContext {
+        sample_rate: rate,
+        tuning: &tuning,
+        resources: &resources,
+    };
+    let factory = WAVETABLE_DEFINITION
+        .prepare_instrument(&state, &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+    assert!(factory.supports_note_pressure());
+    assert!(factory.create_runtime().supports_note_pressure());
+
+    let render = |events: &[NativeInstrumentEvent]| {
+        let mut rt = factory.create_runtime();
+        let mut out = [[0.0_f32; 2]; 256];
+        rt.preflight_events(events, out.len(), &resources).unwrap();
+        rt.process_block(events, &mut out, &resources);
+        out
+    };
+    let note_on = NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 60,
+        velocity: 100,
+    };
+    let base = render(&[note_on]);
+    let with_timbre = render(&[
+        note_on,
+        NativeInstrumentEvent::NoteTimbre {
+            frame_offset: 0,
+            occurrence_id: NonZeroU64::new(1).unwrap(),
+            value: 127,
+        },
+    ]);
+    let with_pressure = render(&[
+        note_on,
+        NativeInstrumentEvent::NotePressure {
+            frame_offset: 0,
+            occurrence_id: NonZeroU64::new(1).unwrap(),
+            value: 127,
+        },
+    ]);
+    let other = render(&[
+        note_on,
+        NativeInstrumentEvent::NoteTimbre {
+            frame_offset: 0,
+            occurrence_id: NonZeroU64::new(7).unwrap(),
+            value: 127,
+        },
+        NativeInstrumentEvent::NotePressure {
+            frame_offset: 0,
+            occurrence_id: NonZeroU64::new(7).unwrap(),
+            value: 127,
+        },
+    ]);
+    assert_eq!(base, other);
+    assert_ne!(
+        base, with_timbre,
+        "NoteTimbre must shift wavetable morph position"
+    );
+    let peak = |buf: &[[f32; 2]]| buf.iter().map(|f| f[0].abs()).fold(0.0_f32, f32::max);
+    assert!(peak(&with_pressure) > peak(&base) * 1.45);
+}

@@ -123,7 +123,14 @@ impl EditorView {
             })
             .filter(|instrument| !instrument.bypassed())
             .is_some_and(|instrument| {
-                instrument.state().type_id().as_str() == Ok("hex.instrument.fm4")
+                matches!(
+                    instrument.state().type_id().as_str(),
+                    Ok("hex.instrument.fm4"
+                        | "hex.instrument.subtractive"
+                        | "hex.instrument.wavetable"
+                        | "hex.instrument.multisample"
+                        | "hex.instrument.sampler")
+                )
             })
     }
     /// Called for every rendered focus/clip context. Both leaving and entering

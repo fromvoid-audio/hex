@@ -502,23 +502,25 @@ impl MidiState {
     }
 
     #[inline]
-    pub(super) fn gain_multiplier(&self, voice_timbre: u8, filter_active: bool) -> f64 {
+    pub(super) fn gain_multiplier(
+        &self,
+        voice_timbre: u8,
+        voice_pressure: u8,
+        filter_active: bool,
+    ) -> f64 {
         let timbre = if filter_active {
             0
         } else {
             voice_timbre.max(self.cc_timbre)
         };
-        if self.cc_volume == 127
-            && self.cc_expression == 127
-            && timbre == 0
-            && self.channel_aftertouch == 0
-        {
+        let pressure = voice_pressure.max(self.channel_aftertouch);
+        if self.cc_volume == 127 && self.cc_expression == 127 && timbre == 0 && pressure == 0 {
             return 1.0;
         }
         let vol = f64::from(self.cc_volume) / 127.0;
         let expr = f64::from(self.cc_expression) / 127.0;
         let timbre_scale = 1.0 + 0.25 * (f64::from(timbre) / 127.0);
-        let at_scale = 1.0 + 0.25 * (f64::from(self.channel_aftertouch) / 127.0);
+        let at_scale = 1.0 + 0.25 * (f64::from(pressure) / 127.0);
         vol * expr * timbre_scale * at_scale
     }
 }
@@ -536,6 +538,7 @@ struct ActiveVoice {
     released_level: Option<f64>,
     pitch_offset_cents: i16,
     timbre: u8,
+    pressure: u8,
     pedal_held: bool,
     loop_released: bool,
     dsp: v4::VoiceDspState,
@@ -613,6 +616,9 @@ impl PreparedMutableInstrumentRuntime for PreparedSamplerRuntime {
         true
     }
     fn supports_occurrence_gain(&self) -> bool {
+        true
+    }
+    fn supports_note_pressure(&self) -> bool {
         true
     }
     fn resource_factory_inline_bytes(&self) -> Option<usize> {

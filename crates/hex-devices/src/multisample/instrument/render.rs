@@ -84,6 +84,7 @@ impl MultisampleInstrumentRuntime {
             master_gain,
             midi_gain,
         } = gains;
+        let midi_gain = midi_gain * voice.expression_gain();
         let vel = f64::from(voice.velocity) / 127.0;
         let zone_gain = voice.zone_gain;
         let step = voice.effective_step;
@@ -311,6 +312,7 @@ impl MultisampleInstrumentRuntime {
             master_gain,
             midi_gain,
         } = gains;
+        let midi_gain = midi_gain * fading.voice.expression_gain();
         let vel = f64::from(fading.voice.velocity) / 127.0;
         let zone_gain = fading.voice.zone_gain;
         let step = fading.voice.effective_step;

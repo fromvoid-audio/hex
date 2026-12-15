@@ -1008,3 +1008,132 @@ fn subtractive_automates_wave_cutoff_level_and_sustain_and_copies_targets() {
     assert_eq!(copied[0], Some(ParameterValue::Choice(0)));
     assert_eq!(copied[8], Some(ParameterValue::Float(120.0)));
 }
+
+#[test]
+fn subtractive_per_note_mpe_timbre_and_pressure_modulate_targeted_voice_only() {
+    use std::num::NonZeroU64;
+
+    let rate = 48_000_u32;
+    let tuning = TuningTable::default();
+    let mut state = SUBTRACTIVE_DEFINITION.default_state().unwrap();
+    state = patch(&state, parameter::OSC1_WAVE, ParameterValue::Choice(1));
+    state = patch(
+        &state,
+        parameter::FILTER_CUTOFF,
+        ParameterValue::Float(400.0),
+    );
+    state = patch(&state, parameter::ATTACK, ParameterValue::Float(0.0));
+    state = patch(&state, parameter::SUSTAIN, ParameterValue::Float(1.0));
+
+    let ctx = DevicePreparationContext {
+        sample_rate: rate,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let factory = SUBTRACTIVE_DEFINITION
+        .prepare_instrument(&state, &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+    assert!(factory.supports_note_pressure());
+    assert!(factory.create_runtime().supports_note_pressure());
+
+    let note_on = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 60,
+        velocity: 100,
+    }];
+    let mut base = [[0.0_f32; 2]; 256];
+    let mut with_timbre = [[0.0_f32; 2]; 256];
+    let mut with_pressure = [[0.0_f32; 2]; 256];
+    let mut other_occ = [[0.0_f32; 2]; 256];
+
+    let mut rt_base = prepare_pair(&state, rate, &tuning);
+    run_block(&mut rt_base, &note_on, &mut base).unwrap();
+
+    let mut rt_timbre = prepare_pair(&state, rate, &tuning);
+    run_block(
+        &mut rt_timbre,
+        &[
+            note_on[0],
+            NativeInstrumentEvent::NoteTimbre {
+                frame_offset: 0,
+                occurrence_id: NonZeroU64::new(1).unwrap(),
+                value: 127,
+            },
+        ],
+        &mut with_timbre,
+    )
+    .unwrap();
+
+    let mut rt_pressure = prepare_pair(&state, rate, &tuning);
+    run_block(
+        &mut rt_pressure,
+        &[
+            note_on[0],
+            NativeInstrumentEvent::NotePressure {
+                frame_offset: 0,
+                occurrence_id: NonZeroU64::new(1).unwrap(),
+                value: 127,
+            },
+        ],
+        &mut with_pressure,
+    )
+    .unwrap();
+
+    let mut rt_other = prepare_pair(&state, rate, &tuning);
+    run_block(
+        &mut rt_other,
+        &[
+            note_on[0],
+            NativeInstrumentEvent::NoteTimbre {
+                frame_offset: 0,
+                occurrence_id: NonZeroU64::new(99).unwrap(),
+                value: 127,
+            },
+            NativeInstrumentEvent::NotePressure {
+                frame_offset: 0,
+                occurrence_id: NonZeroU64::new(99).unwrap(),
+                value: 127,
+            },
+        ],
+        &mut other_occ,
+    )
+    .unwrap();
+
+    let rms = |buf: &[[f32; 2]]| -> f64 {
+        (buf.iter().map(|f| f64::from(f[0]).powi(2)).sum::<f64>() / buf.len() as f64).sqrt()
+    };
+    assert_eq!(
+        base, other_occ,
+        "expression for another occurrence must not alter voice 1"
+    );
+    assert_ne!(
+        base, with_timbre,
+        "NoteTimbre must audibly modulate filter cutoff"
+    );
+    assert!(
+        rms(&with_pressure) > rms(&base) * 1.45,
+        "NotePressure=127 should boost voice amplitude by ~1.5x (base={}, press={})",
+        rms(&base),
+        rms(&with_pressure)
+    );
+
+    // Out-of-range payload is rejected cleanly.
+    let mut rt_bad = prepare_pair(&state, rate, &tuning);
+    let mut scratch = [[0.0_f32; 2]; 16];
+    assert_eq!(
+        run_block(
+            &mut rt_bad,
+            &[NativeInstrumentEvent::NotePressure {
+                frame_offset: 0,
+                occurrence_id: NonZeroU64::new(1).unwrap(),
+                value: 128,
+            }],
+            &mut scratch,
+        ),
+        Err(hex_lattice::NativeInstrumentRuntimeError::InvalidEventBatch)
+    );
+}

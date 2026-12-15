@@ -264,11 +264,12 @@ impl Runtime {
                         voice.caps[1],
                     );
                     let dry = s0 * level0 + s1 * level1;
+                    let vfc = voice.filter_coeffs(self.config.sample_rate, cutoff, resonance, fc);
                     let stage1 = voice.filter[0]
-                        .process_outputs_precomputed(dry, fc.g, fc.k, fc.norm)
+                        .process_outputs_precomputed(dry, vfc.g, vfc.k, vfc.norm)
                         .low;
                     let filtered = voice.filter[1]
-                        .process_outputs_precomputed(stage1, fc.g, fc.k, fc.norm)
+                        .process_outputs_precomputed(stage1, vfc.g, vfc.k, vfc.norm)
                         .low;
                     let occ_gain = if gains.is_empty() {
                         1.0
@@ -278,7 +279,7 @@ impl Runtime {
                             .ok()
                             .map_or(1.0, |gi| gains[gi].value_at_offset(frame_index))
                     };
-                    sum += 0.5 * filtered * amp * voice.vel_norm * occ_gain;
+                    sum += 0.5 * filtered * amp * voice.vel_norm * voice.pressure_gain() * occ_gain;
                 }
                 voice.phases[0] = voice.phases[0].wrapping_add(voice.steps[0]);
                 voice.phases[1] = voice.phases[1].wrapping_add(voice.steps[1]);
@@ -329,6 +330,8 @@ impl Runtime {
                     steps,
                     caps,
                     pitch_offset_cents: 0,
+                    timbre: 0,
+                    pressure: 0,
                     filter: [SvfSection::new(), SvfSection::new()],
                 };
             }
@@ -341,8 +344,20 @@ impl Runtime {
                     voice.advance_metadata(0);
                 }
             }
-            NativeInstrumentEvent::NotePressure { .. } => {
-                return Err(RuntimeError::UnsupportedNotePressure);
+            NativeInstrumentEvent::NotePressure {
+                occurrence_id,
+                value,
+                ..
+            } => {
+                if value > 127 {
+                    return Err(RuntimeError::InvalidEventBatch);
+                }
+                if let Some(voice) = voices
+                    .iter_mut()
+                    .find(|voice| voice.id == occurrence_id.get())
+                {
+                    voice.pressure = value;
+                }
             }
             NativeInstrumentEvent::NotePitchBend {
                 occurrence_id,
@@ -363,9 +378,19 @@ impl Runtime {
                     }
                 }
             }
-            NativeInstrumentEvent::NoteTimbre { value, .. } => {
+            NativeInstrumentEvent::NoteTimbre {
+                occurrence_id,
+                value,
+                ..
+            } => {
                 if value > 127 {
                     return Err(RuntimeError::InvalidEventBatch);
+                }
+                if let Some(voice) = voices
+                    .iter_mut()
+                    .find(|voice| voice.id == occurrence_id.get())
+                {
+                    voice.timbre = value;
                 }
             }
             NativeInstrumentEvent::ControlChange { cc, value, .. } => {
@@ -535,16 +560,22 @@ impl Runtime {
                         t1: resolve_osc_table(config, 1, voice.steps[1], voice.caps[1]),
                     };
                 }
+                let base_cutoff = self.cutoff_hz.current;
+                let base_resonance = self.resonance_pct.current;
+                let any_expression = active_indices[..active_len]
+                    .iter()
+                    .any(|&idx| self.voices[idx].has_expression());
                 if !has_gains {
                     let sustain_start = env.attack.saturating_add(env.decay);
                     let span_frames = &mut frames[span_start..span_end];
                     let span_u64 = span_frames.len() as u64;
                     let active_slice = &active_indices[..active_len];
                     let tables_slice = &voice_tables[..active_len];
-                    let all_sustain = active_slice.iter().all(|&idx| {
-                        let v = &self.voices[idx];
-                        v.id != 0 && v.gate.is_none() && v.age >= sustain_start
-                    });
+                    let all_sustain = !any_expression
+                        && active_slice.iter().all(|&idx| {
+                            let v = &self.voices[idx];
+                            v.id != 0 && v.gate.is_none() && v.age >= sustain_start
+                        });
                     let mix = SpanMixParams { level0, level1, fc };
                     if all_sustain {
                         Self::render_sustain_span(
@@ -555,15 +586,17 @@ impl Runtime {
                             env.sustain,
                             span_frames,
                         );
-                    } else if active_slice.iter().all(|&idx| {
-                        let v = &self.voices[idx];
-                        v.id != 0
-                            && v.release_start_amp > 0.0
-                            && v.gate.is_some_and(|gate| {
-                                let rel = v.age.saturating_sub(gate);
-                                rel.saturating_add(span_u64) <= v.release_ceiling
-                            })
-                    }) {
+                    } else if !any_expression
+                        && active_slice.iter().all(|&idx| {
+                            let v = &self.voices[idx];
+                            v.id != 0
+                                && v.release_start_amp > 0.0
+                                && v.gate.is_some_and(|gate| {
+                                    let rel = v.age.saturating_sub(gate);
+                                    rel.saturating_add(span_u64) <= v.release_ceiling
+                                })
+                        })
+                    {
                         Self::render_release_span(
                             &mut self.voices,
                             active_slice,
@@ -591,13 +624,23 @@ impl Runtime {
                                     let s0 = sample_table(tbl.t0, voice.phases[0]);
                                     let s1 = sample_table(tbl.t1, voice.phases[1]);
                                     let dry = s0 * level0 + s1 * level1;
+                                    let vfc = voice.filter_coeffs(
+                                        self.config.sample_rate,
+                                        base_cutoff,
+                                        base_resonance,
+                                        fc,
+                                    );
                                     let stage1 = voice.filter[0]
-                                        .process_outputs_precomputed(dry, fc.g, fc.k, fc.norm)
+                                        .process_outputs_precomputed(dry, vfc.g, vfc.k, vfc.norm)
                                         .low;
                                     let filtered = voice.filter[1]
-                                        .process_outputs_precomputed(stage1, fc.g, fc.k, fc.norm)
+                                        .process_outputs_precomputed(stage1, vfc.g, vfc.k, vfc.norm)
                                         .low;
-                                    sum += 0.5 * filtered * amp * voice.vel_norm;
+                                    sum += 0.5
+                                        * filtered
+                                        * amp
+                                        * voice.vel_norm
+                                        * voice.pressure_gain();
                                 }
                                 voice.phases[0] = voice.phases[0].wrapping_add(voice.steps[0]);
                                 voice.phases[1] = voice.phases[1].wrapping_add(voice.steps[1]);
@@ -629,15 +672,26 @@ impl Runtime {
                                 let s0 = sample_table(tbl.t0, voice.phases[0]);
                                 let s1 = sample_table(tbl.t1, voice.phases[1]);
                                 let dry = s0 * level0 + s1 * level1;
+                                let vfc = voice.filter_coeffs(
+                                    self.config.sample_rate,
+                                    base_cutoff,
+                                    base_resonance,
+                                    fc,
+                                );
                                 let stage1 = voice.filter[0]
-                                    .process_outputs_precomputed(dry, fc.g, fc.k, fc.norm)
+                                    .process_outputs_precomputed(dry, vfc.g, vfc.k, vfc.norm)
                                     .low;
                                 let filtered = voice.filter[1]
-                                    .process_outputs_precomputed(stage1, fc.g, fc.k, fc.norm)
+                                    .process_outputs_precomputed(stage1, vfc.g, vfc.k, vfc.norm)
                                     .low;
                                 let occ_gain = gain_indices[k]
                                     .map_or(1.0, |gi| gains[gi].value_at_offset(frame_index));
-                                sum += 0.5 * filtered * amp * voice.vel_norm * occ_gain;
+                                sum += 0.5
+                                    * filtered
+                                    * amp
+                                    * voice.vel_norm
+                                    * voice.pressure_gain()
+                                    * occ_gain;
                             }
                             voice.phases[0] = voice.phases[0].wrapping_add(voice.steps[0]);
                             voice.phases[1] = voice.phases[1].wrapping_add(voice.steps[1]);
@@ -692,15 +746,22 @@ impl Runtime {
                                 voice.caps[1],
                             );
                             let dry = s0 * level0 + s1 * level1;
+                            let vfc =
+                                voice.filter_coeffs(self.config.sample_rate, cutoff, resonance, fc);
                             let stage1 = voice.filter[0]
-                                .process_outputs_precomputed(dry, fc.g, fc.k, fc.norm)
+                                .process_outputs_precomputed(dry, vfc.g, vfc.k, vfc.norm)
                                 .low;
                             let filtered = voice.filter[1]
-                                .process_outputs_precomputed(stage1, fc.g, fc.k, fc.norm)
+                                .process_outputs_precomputed(stage1, vfc.g, vfc.k, vfc.norm)
                                 .low;
                             let occ_gain = gain_indices[k]
                                 .map_or(1.0, |gi| gains[gi].value_at_offset(frame_index));
-                            sum += 0.5 * filtered * amp * voice.vel_norm * occ_gain;
+                            sum += 0.5
+                                * filtered
+                                * amp
+                                * voice.vel_norm
+                                * voice.pressure_gain()
+                                * occ_gain;
                         }
                         voice.phases[0] = voice.phases[0].wrapping_add(voice.steps[0]);
                         voice.phases[1] = voice.phases[1].wrapping_add(voice.steps[1]);
@@ -771,6 +832,10 @@ impl PreparedMutableInstrumentRuntime for Factory {
         true
     }
 
+    fn supports_note_pressure(&self) -> bool {
+        true
+    }
+
     fn resource_factory_inline_bytes(&self) -> Option<usize> {
         Some(std::mem::size_of::<Self>())
     }
@@ -836,6 +901,10 @@ impl MutableInstrumentRuntime for Runtime {
     }
 
     fn supports_occurrence_gain(&self) -> bool {
+        true
+    }
+
+    fn supports_note_pressure(&self) -> bool {
         true
     }
 

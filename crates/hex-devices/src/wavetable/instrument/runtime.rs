@@ -95,7 +95,20 @@ struct ActiveVoice {
     gate_age: Option<u64>,
     release_start_env: f64,
     pitch_offset_cents: i16,
+    timbre: u8,
+    pressure: u8,
     pedal_held: bool,
+}
+
+impl ActiveVoice {
+    #[inline]
+    fn pressure_gain(&self) -> f64 {
+        if self.pressure == 0 {
+            1.0
+        } else {
+            1.0 + 0.5 * (f64::from(self.pressure) / 127.0)
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -280,8 +293,21 @@ impl WavetableInstrumentRuntime {
         gain_at: &dyn Fn(u64) -> f64,
     ) -> Result<(), NativeInstrumentRuntimeError> {
         match event {
-            NativeInstrumentEvent::NotePressure { .. } => {
-                return Err(NativeInstrumentRuntimeError::UnsupportedNotePressure);
+            NativeInstrumentEvent::NotePressure {
+                occurrence_id,
+                value,
+                ..
+            } => {
+                if value > 127 {
+                    return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                }
+                for voice in active[..prepared.voice_limit]
+                    .iter_mut()
+                    .flatten()
+                    .filter(|v| v.occurrence_id == occurrence_id.get())
+                {
+                    voice.pressure = value;
+                }
             }
             NativeInstrumentEvent::ControlChange { cc, value, .. } => {
                 if cc > 127 || value > 127 {
@@ -349,9 +375,20 @@ impl WavetableInstrumentRuntime {
                     }
                 }
             }
-            NativeInstrumentEvent::NoteTimbre { value, .. } => {
+            NativeInstrumentEvent::NoteTimbre {
+                occurrence_id,
+                value,
+                ..
+            } => {
                 if value > 127 {
                     return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                }
+                for voice in active[..prepared.voice_limit]
+                    .iter_mut()
+                    .flatten()
+                    .filter(|v| v.occurrence_id == occurrence_id.get())
+                {
+                    voice.timbre = value;
                 }
             }
             NativeInstrumentEvent::Expression { expression, .. } => {
@@ -429,6 +466,8 @@ impl WavetableInstrumentRuntime {
                         gate_age: None,
                         release_start_env: 1.0,
                         pitch_offset_cents: 0,
+                        timbre: 0,
+                        pressure: 0,
                         pedal_held: false,
                     });
                 }

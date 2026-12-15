@@ -342,6 +342,10 @@ impl PreparedMutableInstrumentRuntime for PreparedWavetableInstrumentRuntime {
         true
     }
 
+    fn supports_note_pressure(&self) -> bool {
+        true
+    }
+
     fn resource_factory_inline_bytes(&self) -> Option<usize> {
         Some(std::mem::size_of::<Self>())
     }

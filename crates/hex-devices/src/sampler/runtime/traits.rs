@@ -291,6 +291,23 @@ impl SamplerRuntime {
                 }
                 Ok(true)
             }
+            NativeInstrumentEvent::NotePressure {
+                occurrence_id,
+                value,
+                ..
+            } => {
+                if value > 127 {
+                    return Err(Error::InvalidEventBatch);
+                }
+                for voice in active
+                    .iter_mut()
+                    .flatten()
+                    .filter(|v| v.occurrence == occurrence_id.get())
+                {
+                    voice.pressure = value;
+                }
+                Ok(true)
+            }
             NativeInstrumentEvent::Expression { expression, .. } => {
                 if !expression.is_valid() {
                     return Err(Error::InvalidEventBatch);
@@ -377,6 +394,10 @@ impl MutableInstrumentRuntime for SamplerRuntime {
 
     fn parameter_automation(&mut self) -> Option<&mut dyn InstrumentParameterRuntime> {
         self.prepared.gain_modulation.then_some(self)
+    }
+
+    fn supports_note_pressure(&self) -> bool {
+        true
     }
     fn parameter_automation_readonly(&self) -> Option<&dyn InstrumentParameterRuntime> {
         self.prepared.gain_modulation.then_some(self)
