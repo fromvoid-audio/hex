@@ -76,6 +76,29 @@ impl SourceKind {
         Self::Steps,
     ];
 
+    fn from_state(state: &NativeDeviceState) -> Option<Self> {
+        match state.type_id() {
+            lfo::TYPE_ID => Some(SourceKind::Lfo),
+            follower::TYPE_ID => Some(SourceKind::Follower),
+            manual::TYPE_ID => Some(SourceKind::Macro),
+            macro_four::TYPE_ID => Some(SourceKind::MacroFour),
+            random::TYPE_ID => Some(SourceKind::Random),
+            audio_rate::TYPE_ID => Some(SourceKind::AudioRate),
+            pressure::TYPE_ID => Some(SourceKind::NotePressure),
+            manual_button::TYPE_ID => Some(SourceKind::Button),
+            math::TYPE_ID => Some(SourceKind::Math),
+            buttons::TYPE_ID => Some(SourceKind::Buttons),
+            mix::TYPE_ID => Some(SourceKind::Mix),
+            note_counter::TYPE_ID => Some(SourceKind::NoteCounter),
+            note_snapshots::TYPE_ID => Some(SourceKind::NoteSnapshots),
+            ramp::TYPE_ID => Some(SourceKind::Ramp),
+            ahd_release::TYPE_ID => Some(SourceKind::AhdRelease),
+            adsr::TYPE_ID => Some(SourceKind::Adsr),
+            steps::TYPE_ID => Some(SourceKind::Steps),
+            _ => None,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Lfo => "lfo",
@@ -312,9 +335,29 @@ fn curve_control(curve: ramp::Curve) -> (&'static str, ramp::Curve) {
     }
 }
 
+/// Only immutable, approved templates may outlive the menu. The state is
+/// copied into the project on insertion and edited independently thereafter.
+#[derive(Clone, Copy)]
+struct SourceChoice {
+    kind: SourceKind,
+    preset: Option<&'static NativeDeviceState>,
+}
+
+impl SourceChoice {
+    fn builtin(kind: SourceKind) -> Self {
+        Self { kind, preset: None }
+    }
+    fn installed(state: &'static NativeDeviceState) -> Option<Self> {
+        Some(Self {
+            kind: SourceKind::from_state(state)?,
+            preset: Some(state),
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Edit {
-    Add(SourceKind),
+    Add(SourceChoice),
     ToggleSource(ModulationSourceId),
     ToggleButton(ModulationSourceId),
     ToggleButtons(MappingOutput),
@@ -371,7 +414,7 @@ impl AddModulatorTarget {
 #[derive(Clone, Copy)]
 pub(in crate::editor) struct AddModulatorAction {
     target: AddModulatorTarget,
-    kind: SourceKind,
+    choice: SourceChoice,
 }
 
 impl AddModulatorAction {
@@ -387,7 +430,7 @@ impl AddModulatorAction {
                 device,
                 ..
             } = self.target;
-            submit(view, generation, revision, device, Edit::Add(self.kind));
+            submit(view, generation, revision, device, Edit::Add(self.choice));
         }
     }
 }
@@ -422,10 +465,19 @@ fn open_add_menu(
         .as_ref()
         .and_then(|state| state.project.device(target.device))
         .map_or(0, hex_engine::device_available_modulation_outputs);
-    let items = SourceKind::ALL
+    let builtins = SourceKind::ALL
         .into_iter()
-        .filter(|kind| kind.required_outputs() <= outputs_available)
-        .filter(|kind| match kind {
+        .map(|kind| (kind.label(), SourceChoice::builtin(kind)));
+    let installed = hex_devices::installed_modulators().filter_map(|template| {
+        Some((
+            template.name.as_str(),
+            SourceChoice::installed(&template.state)?,
+        ))
+    });
+    let items = builtins
+        .chain(installed)
+        .filter(|(_, choice)| choice.kind.required_outputs() <= outputs_available)
+        .filter(|(_, choice)| match choice.kind {
             SourceKind::Follower | SourceKind::AudioRate => allow_audio_input,
             SourceKind::NotePressure => allow_note_pressure,
             SourceKind::NoteCounter
@@ -435,11 +487,11 @@ fn open_add_menu(
             | SourceKind::Adsr => allow_note_events,
             _ => true,
         })
-        .map(|kind| MenuItem {
-            label: kind.label(),
+        .map(|(label, choice)| MenuItem {
+            label,
             swatch: None,
             checked: false,
-            action: EditorContextAction::AddModulator(AddModulatorAction { target, kind }),
+            action: EditorContextAction::AddModulator(AddModulatorAction { target, choice }),
         })
         .collect();
     view.interaction.context_menu = Some(PopupMenu {

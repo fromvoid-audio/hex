@@ -104,26 +104,7 @@ pub(super) fn slot_preview_and_value(
 }
 
 pub(super) fn slot_source_kind(source: &hex_project::Modulator) -> Option<SourceKind> {
-    match source.state.type_id() {
-        lfo::TYPE_ID => Some(SourceKind::Lfo),
-        follower::TYPE_ID => Some(SourceKind::Follower),
-        manual::TYPE_ID => Some(SourceKind::Macro),
-        macro_four::TYPE_ID => Some(SourceKind::MacroFour),
-        random::TYPE_ID => Some(SourceKind::Random),
-        audio_rate::TYPE_ID => Some(SourceKind::AudioRate),
-        pressure::TYPE_ID => Some(SourceKind::NotePressure),
-        manual_button::TYPE_ID => Some(SourceKind::Button),
-        math::TYPE_ID => Some(SourceKind::Math),
-        buttons::TYPE_ID => Some(SourceKind::Buttons),
-        mix::TYPE_ID => Some(SourceKind::Mix),
-        note_counter::TYPE_ID => Some(SourceKind::NoteCounter),
-        note_snapshots::TYPE_ID => Some(SourceKind::NoteSnapshots),
-        ramp::TYPE_ID => Some(SourceKind::Ramp),
-        ahd_release::TYPE_ID => Some(SourceKind::AhdRelease),
-        adsr::TYPE_ID => Some(SourceKind::Adsr),
-        steps::TYPE_ID => Some(SourceKind::Steps),
-        _ => None,
-    }
+    SourceKind::from_state(&source.state)
 }
 
 pub(super) fn source_ring(

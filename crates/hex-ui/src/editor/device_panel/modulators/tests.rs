@@ -2,8 +2,7 @@
 use super::*;
 use hex_project::{Command, Created, Editor, Project};
 
-#[test]
-fn enabling_a_route_that_closes_a_cycle_preserves_the_existing_bank() {
+fn utility_fixture() -> (Editor, DeviceId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Device(device) = editor
         .execute(Command::from(
@@ -19,8 +18,19 @@ fn enabling_a_route_that_closes_a_cycle_preserves_the_existing_bank() {
     else {
         panic!("utility fixture");
     };
+    (editor, device)
+}
+
+#[test]
+fn enabling_a_route_that_closes_a_cycle_preserves_the_existing_bank() {
+    let (mut editor, device) = utility_fixture();
     for _ in 0..2 {
-        let modulation = apply(editor.project(), device, Edit::Add(SourceKind::Macro)).unwrap();
+        let modulation = apply(
+            editor.project(),
+            device,
+            Edit::Add(SourceChoice::builtin(SourceKind::Macro)),
+        )
+        .unwrap();
         editor
             .execute(Command::from(
                 hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
@@ -71,24 +81,15 @@ fn enabling_a_route_that_closes_a_cycle_preserves_the_existing_bank() {
 #[test]
 fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matches_range_law() {
     use hex_devices::utility::parameter::GAIN;
-    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
-    let Created::Device(device) = editor
-        .execute(Command::from(
-            hex_project::DeviceCommand::InsertMainDevice {
-                before: None,
-                state: hex_engine::default_native_device_state(
-                    hex_devices::utility::UTILITY_TYPE_ID,
-                )
-                .unwrap(),
-            },
-        ))
-        .unwrap()
-    else {
-        panic!("utility fixture");
-    };
+    let (mut editor, device) = utility_fixture();
 
     for kind in [SourceKind::Macro, SourceKind::Lfo, SourceKind::Button] {
-        let modulation = apply(editor.project(), device, Edit::Add(kind)).unwrap();
+        let modulation = apply(
+            editor.project(),
+            device,
+            Edit::Add(SourceChoice::builtin(kind)),
+        )
+        .unwrap();
         editor
             .execute(Command::from(
                 hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
@@ -243,4 +244,59 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
         )
         .is_none()
     );
+}
+
+#[test]
+fn installed_sources_copy_settings_with_fresh_identities_and_keep_note_guards() {
+    static PRESET: std::sync::OnceLock<NativeDeviceState> = std::sync::OnceLock::new();
+    static NOTES: std::sync::OnceLock<NativeDeviceState> = std::sync::OnceLock::new();
+    let preset = PRESET.get_or_init(|| manual::Settings { value: 0.75 }.encode().unwrap());
+    let notes = NOTES.get_or_init(|| adsr::Settings::default().encode().unwrap());
+    let (mut editor, device) = utility_fixture();
+    let add = |project: &Project, state| {
+        apply(
+            project,
+            device,
+            Edit::Add(SourceChoice::installed(state).unwrap()),
+        )
+    };
+    assert!(add(editor.project(), notes).is_err());
+    for _ in 0..2 {
+        let modulation = add(editor.project(), preset).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+            ))
+            .unwrap();
+    }
+    assert!(editor.undo());
+    assert_eq!(
+        editor
+            .project()
+            .device(device)
+            .unwrap()
+            .modulation()
+            .sources()
+            .len(),
+        1
+    );
+    assert!(editor.redo());
+    let reopened = hex_storage::decode(&hex_storage::encode(editor.project()).unwrap()).unwrap();
+    let sources = reopened.device(device).unwrap().modulation().sources();
+    assert_eq!(sources.len(), 2);
+    assert_ne!(sources[0].id, sources[1].id);
+    assert!(sources.iter().all(|source| source.state == *preset));
+}
+
+#[test]
+fn every_native_modulator_resolves_to_a_menu_kind() {
+    let registry = hex_devices::native_modulator_registry().unwrap();
+    assert_eq!(
+        SourceKind::ALL.len(),
+        hex_lattice_contract::modulator::BUILTIN_MODULATOR_TYPES.len()
+    );
+    for id in hex_lattice_contract::modulator::BUILTIN_MODULATOR_TYPES {
+        let state = registry.default_state(id).unwrap();
+        assert!(SourceKind::from_state(&state).is_some());
+    }
 }
