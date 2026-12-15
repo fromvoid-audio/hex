@@ -67,6 +67,11 @@ fn header_x_removes_selected_tracks_and_cmd_z_restores_them(cx: &mut TestAppCont
     header_backspace_removes_tracks(cx, true, "x");
 }
 
+#[gpui::test]
+fn option_x_also_uses_explicit_header_membership(cx: &mut TestAppContext) {
+    header_backspace_removes_tracks(cx, true, "alt-x");
+}
+
 fn header_backspace_removes_tracks(cx: &mut TestAppContext, multiple: bool, key: &str) {
     cx.update(crate::editor::bind_editor_keys);
     let files = crate::editor::external_audio_drop_ui_test::BatchFiles::new();
@@ -146,7 +151,7 @@ fn header_backspace_removes_tracks(cx: &mut TestAppContext, multiple: bool, key:
             },
         );
     }
-    if key == "x" {
+    if matches!(key, "x" | "alt-x") {
         editor.update(&mut visual, |view, _| {
             view.persistence.close_prompt_open = true
         });
@@ -242,6 +247,7 @@ fn header_backspace_respects_clip_rename_browser_and_empty_selection(cx: &mut Te
         editor.read_with(cx, |view, cx| view.browser.search.read(cx).focus(window))
     });
     visual.simulate_input("abc");
+    visual.simulate_keystrokes("alt-x");
     visual.simulate_keystrokes("backspace");
     editor.read_with(&visual, |view, cx| {
         assert_eq!(view.browser.search.read(cx).text(), "ab");
@@ -462,5 +468,118 @@ fn header_forward_delete_removes_track_and_keeps_previously_selected_clip(cx: &m
     pump(&editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), after)
+    });
+}
+
+#[gpui::test]
+fn option_x_removes_only_active_lanes_and_undo_restores_the_span(cx: &mut TestAppContext) {
+    use crate::editor::{edit_cursor::EditCursor, time_selection::TimeSelection};
+    cx.update(crate::editor::bind_editor_keys);
+    let service = Service::new(48_000, 32, 8_000_000).unwrap();
+    let mut event = next(&service);
+    for name in ["outside", "bass", "kick"] {
+        service
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack { name: name.into() },
+            )))
+            .unwrap();
+        event = next(&service);
+    }
+    let ids: Vec<_> = event.state.project.tracks().iter().map(Track::id).collect();
+    let before = event.state.project.snapshot();
+    let handle = *cx.add_window(|_, _| gpui::Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let editor = window.replace_root(cx, |window, cx| {
+                EditorView::new(window, cx, service, Err("offline shortcut test".into()))
+            });
+            editor.update(cx, |view, cx| {
+                view.state = Some(event.state);
+                view.focus.focus(window);
+                cx.notify();
+            });
+            editor
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    for end in [Some(100), Some(200), None] {
+        editor.update(&mut visual, |view, cx| {
+            // Keep a different previous selection to catch fallback to the wrong row.
+            view.select_lane_track(ids[0]);
+            view.interaction.edit_cursor =
+                Some(EditCursor::new(Some(ids[2]), 200, view.project_generation));
+            view.interaction.time_selection = end.map(|end_frame| TimeSelection {
+                anchor_track: Some(ids[2]),
+                end_track: Some(ids[1]),
+                anchor_frame: 200,
+                end_frame,
+            });
+            view.interaction.time_selection_project_scope = true;
+            cx.notify();
+        });
+        visual.simulate_keystrokes("alt-x");
+        editor.update(&mut visual, |view, _| {
+            assert!(!view.edit_pending());
+            view.interaction.time_selection_project_scope = false;
+        });
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse("alt-x").unwrap(),
+            is_held: true,
+        });
+        editor.read_with(&visual, |view, _| assert!(!view.edit_pending()));
+        visual.simulate_keystrokes("alt-x");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            let p = &view.state.as_ref().unwrap().project;
+            assert!(p.track(ids[0]).is_some());
+            assert!(p.track(ids[2]).is_none());
+            assert_eq!(p.track(ids[1]).is_none(), end.is_some());
+        });
+        visual.simulate_keystrokes("cmd-z");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before)
+        });
+    }
+}
+
+#[gpui::test]
+fn option_x_prefers_a_selected_clip_owner_over_an_old_cursor_and_protects_main(
+    cx: &mut TestAppContext,
+) {
+    use crate::editor::{
+        edit_cursor::EditCursor,
+        rendered_test_fixture::{audio_project, editor_window},
+    };
+    cx.update(crate::editor::bind_editor_keys);
+    let (project, track, other, clip) = audio_project();
+    let (handle, editor) = editor_window(cx, project, Default::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.interaction.edit_cursor =
+                Some(EditCursor::new(Some(other), 100, view.project_generation));
+            view.selected_track = None;
+            view.selected_clip = None;
+            view.device_panel.main_selected = Some(view.project_generation);
+            view.focus.focus(window);
+            cx.notify();
+        })
+    });
+    visual.simulate_keystrokes("alt-x");
+    editor.read_with(&visual, |view, _| {
+        assert!(view.test_probes.last_enqueued_edit.is_none())
+    });
+    let name = Box::leak(format!("clip-name-{}", clip.value()).into_boxed_str());
+    let pos = visual.debug_bounds(name).unwrap().center();
+    visual.simulate_click(pos, Modifiers::default());
+    visual.simulate_keystrokes("alt-x");
+    editor.read_with(&visual, |view, _| {
+        assert!(matches!(
+            view.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_track()),
+            Some(hex_project::TrackCommand::RemoveTracks(ids)) if ids == &[track]
+        ));
     });
 }

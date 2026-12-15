@@ -107,6 +107,41 @@ pub(in crate::editor) fn classify_solo_keystroke(
 }
 
 impl EditorView {
+    // Capture the physical press so held Option+X cannot remove the next
+    // track once the worker acknowledges the original deletion.
+    fn handle_remove_tracks_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !event.keystroke.key.eq_ignore_ascii_case("x")
+            || event.keystroke.modifiers != gpui::Modifiers::alt()
+            || !(self.focus.is_focused(window) || self.focused_header_target(window).is_some())
+        {
+            return false;
+        }
+        let contexts = window.context_stack();
+        if !contexts
+            .iter()
+            .any(|context| context.contains("hex_editor"))
+            || primary_track_hotkey_blocked_by_context(&contexts, false)
+            || self.is_free_text_naming()
+        {
+            return false;
+        }
+        if !event.is_held
+            && !cx.has_active_drag()
+            && self.interaction.time_selection_gesture.is_none()
+            && self.interaction.clip_paint_gesture.is_none()
+        {
+            let _scope = crate::diagnostics::action_scope(cx, "hex_editor::RemoveActiveTracks");
+            self.remove_active_tracks(window, cx);
+            cx.notify();
+        }
+        true
+    }
+
     /// Handle unmodified Spacebar transport toggles from `EditorView` or a
     /// sibling device overlay without altering keyboard focus.
     pub(in crate::editor) fn handle_space_key_down(
@@ -595,6 +630,10 @@ impl EditorView {
                 return;
             }
             if view.handle_arrangement_play_start_key(event, window, cx) {
+                cx.stop_propagation();
+                return;
+            }
+            if view.handle_remove_tracks_key_down(event, window, cx) {
                 cx.stop_propagation();
                 return;
             }

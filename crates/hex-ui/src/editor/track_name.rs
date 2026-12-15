@@ -196,8 +196,65 @@ impl EditorView {
         if tracks.is_empty() || !tracks.contains(&focused) {
             return true;
         }
+        self.remove_ordinary_tracks(tracks, cx);
+        true
+    }
+
+    /// The lane span includes vertical selections at a single frame. A ruler
+    /// or Main cursor has no ordinary lane and must never imply delete all.
+    pub(super) fn remove_active_tracks(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.remove_header_tracks(window, cx) {
+            return;
+        }
+        if self.mode != super::EditorMode::Arrangement
+            || !self.focus.is_focused(window)
+            || self.session_grid.focused_return.is_some()
+            || (self.selected_track.is_none()
+                && self.device_panel.main_selected == Some(self.project_generation))
+            || self.interaction.time_selection_project_scope
+        {
+            return;
+        }
+        let Some(state) = &self.state else { return };
+        let mut tracks = if self.interaction.time_selection.is_some() {
+            let Some((first, last)) = self.time_selection_track_indices() else {
+                return;
+            };
+            state.project.tracks()[first..=last]
+                .iter()
+                .map(Track::id)
+                .collect()
+        } else if self.selected_clip.is_some() {
+            // Whole-clip selection clears the lane span but can leave a
+            // previous edit cursor behind on a different track.
+            state
+                .project
+                .tracks()
+                .iter()
+                .filter(|track| self.track_has_selected_clip(track))
+                .map(Track::id)
+                .collect()
+        } else if let Some(cursor) = self.interaction.edit_cursor {
+            if cursor.generation != self.project_generation {
+                return;
+            }
+            cursor
+                .track
+                .filter(|id| state.project.track(*id).is_some())
+                .into_iter()
+                .collect()
+        } else {
+            self.selected_track_ids()
+        };
+        tracks.retain(|id| self.arrangement_track_visible(*id));
+        if !tracks.is_empty() {
+            self.remove_ordinary_tracks(tracks, cx);
+        }
+    }
+
+    fn remove_ordinary_tracks(&mut self, tracks: Vec<TrackId>, cx: &mut Context<Self>) {
         if self.selection_delete_blocked() {
-            return true;
+            return;
         }
         if self.edit_pending()
             || self.tracks.name.is_editing()
@@ -210,7 +267,7 @@ impl EditorView {
             || self.interaction.active_fade_drag.is_some()
         {
             self.error = Some("finish the current edit before removing tracks".into());
-            return true;
+            return;
         }
         if super::device_panel::finalize_controls(self, cx)
             && self.enqueue_device_barrier(Request::Edit(Command::from(
@@ -219,7 +276,6 @@ impl EditorView {
         {
             self.interaction.duplicate_intent.cancel_chain();
         }
-        true
     }
 
     /// Select all visible track headers when a track header is focused and selected.
