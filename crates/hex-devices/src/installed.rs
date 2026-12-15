@@ -17,6 +17,7 @@ use hex_lattice_contract::{DeviceTypeId, package_ui::PackageUiSchema};
 /// Metadata is retained by the same immutable slot as the approved generation.
 pub struct InstalledPresentation {
     pub name: String,
+    pub presets: Vec<(String, hex_lattice_contract::NativeDeviceState)>,
     pub panel: Option<Result<PackageUiSchema, String>>,
 }
 

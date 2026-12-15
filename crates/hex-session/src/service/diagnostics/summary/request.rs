@@ -288,6 +288,9 @@ pub(in super::super) fn request(value: &Request) -> Description {
         Request::SaveDeviceUnitDefault { root, .. } => {
             describe!("save_device_unit_default"; ["root_redacted_bytes" => root.as_os_str().len()]; omitted="owner")
         }
+        Request::LoadPackagePreset { index, .. } => {
+            describe!("load_package_preset"; ["index" => index]; omitted="owner")
+        }
         Request::LoadDevicePreset { path, .. } => {
             describe!("load_device_preset"; ["path_redacted_bytes" => path.as_os_str().len()]; omitted="owner")
         }

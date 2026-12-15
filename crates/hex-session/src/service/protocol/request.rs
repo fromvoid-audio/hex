@@ -277,6 +277,10 @@ pub enum Request {
         owner: preset::Owner,
         path: PathBuf,
     },
+    LoadPackagePreset {
+        owner: preset::Owner,
+        index: usize,
+    },
     LoadDevicePreset {
         owner: preset::Owner,
         path: PathBuf,

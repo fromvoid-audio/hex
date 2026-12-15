@@ -96,6 +96,7 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::GroupTimeRange { .. }
         | Request::GroupAudioEvents { .. }
         | Request::AppendChainPreset { .. }
+        | Request::LoadPackagePreset { .. }
         | Request::LoadDevicePreset { .. }
         | Request::InsertBrowserInstrumentTrack { .. }
         | Request::InsertPluginEffect(_)

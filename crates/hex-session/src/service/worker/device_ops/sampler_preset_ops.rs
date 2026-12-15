@@ -707,6 +707,21 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 install_preset(ctx, candidate);
             }
         }
+        Request::LoadPackagePreset { mut owner, index } => {
+            owner.revision = super::reconcile_barrier_revision(
+                owner.revision,
+                ctx.meta.revision_before_request,
+                ctx.worker.doc.revision,
+            );
+            let candidate = preset::package_command(
+                &ctx.worker.doc.session,
+                ctx.worker.doc.project_generation,
+                ctx.worker.doc.revision,
+                owner,
+                index,
+            );
+            install_preset(ctx, candidate);
+        }
         Request::LoadDevicePreset { mut owner, path } => {
             owner.revision = super::reconcile_barrier_revision(
                 owner.revision,

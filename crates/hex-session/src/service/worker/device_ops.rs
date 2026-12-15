@@ -170,6 +170,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         | Request::SaveDeviceUnitPreset { .. }
         | Request::SaveDeviceUnitDefault { .. }
         | Request::AppendChainPreset { .. }
+        | Request::LoadPackagePreset { .. }
         | Request::LoadDevicePreset { .. } => sampler_preset_ops::handle(ctx, request),
 
         Request::MoveTrackDevices { .. }

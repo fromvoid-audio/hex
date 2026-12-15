@@ -46,6 +46,11 @@ def create(args):
                   sdk_sha256=builder.sha256_file(builder.PINNED_ABI_HEADER), rust=args.rust)
     args.directory.mkdir()
     (args.directory / "device.json").write_text(json.dumps(config, indent=2) + "\n")
+    presets = args.directory / "presets"
+    presets.mkdir()
+    example = (dict(name="quiet", values=[[1, 0.25]]) if args.instrument else
+               dict(name="warm", values=[[1, 4.0], [2, 0.65], [3, 0.8]]))
+    (presets / "example.hexpreset.json").write_text(json.dumps(example, indent=2) + "\n")
     labels = ["gain"] if args.instrument else ["drive", "mix", "trim"]
     controls = [dict(kind="control", parameter_id=index, widget="dial", label=label)
                 for index, label in enumerate(labels, 1)]

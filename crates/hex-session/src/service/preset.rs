@@ -457,6 +457,44 @@ pub(super) fn load_command(
             );
         }
     };
+    state_command(session, owner, *preset)
+}
+
+pub(super) fn package_command(
+    session: &Session,
+    generation: u64,
+    revision: u64,
+    owner: Owner,
+    index: usize,
+) -> Result<PreparedCommand, String> {
+    validate_owner(session, generation, revision, owner)?;
+    let (_, state) = hex_devices::installed_presentation(owner.type_id)
+        .and_then(|device| device.presets.get(index))
+        .ok_or("device preset is unavailable")?;
+    let target = session
+        .project()
+        .device(owner.device)
+        .ok_or("device is missing")?
+        .state();
+    if !target.asset_references().is_empty() {
+        return Err("cannot replace a sample binding with a parameter preset".into());
+    }
+    state_command(
+        session,
+        owner,
+        Preset {
+            class: storage_class(owner.class),
+            state: state.clone(),
+            comparison: None,
+        },
+    )
+}
+
+fn state_command(
+    session: &Session,
+    owner: Owner,
+    preset: Preset,
+) -> Result<PreparedCommand, String> {
     // Both opaque variants must be valid for this actual device class before
     // any prepared candidate or publication; retain original authored bytes.
     crate::device_comparison::validate_states(

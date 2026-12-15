@@ -346,6 +346,7 @@ impl WorkerLoop {
                 | Request::InsertPluginEffect(..)
                 | Request::InspectSealedAutomationRecovery { .. }
                 | Request::AppendChainPreset { .. }
+                | Request::LoadPackagePreset { .. }
                 | Request::LoadDevicePreset { .. }
                 | Request::LoadFirstSampler { .. }
                 | Request::LoadTrackCatalogDevice { .. }

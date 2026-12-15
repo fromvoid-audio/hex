@@ -10,7 +10,68 @@ pub struct ApprovedModule {
     _snapshot: tempfile::TempDir,
     pub path: PathBuf,
     pub identity: PackageIdentityEnvelope,
+    pub presets: Vec<PackagePreset>,
     pub panel: Option<Result<hex_lattice_contract::package_ui::PackageUiSchema, String>>,
+}
+
+/// Signed parameter overrides, relative to this generation's default state.
+/// Embedding a complete host state would require the hash of its own archive.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackagePreset {
+    pub name: String,
+    pub values: Vec<(u32, f32)>,
+}
+
+fn read_presets(
+    source: &Path,
+    record: &InstalledPackageRecord,
+) -> Result<Vec<PackagePreset>, PackageInstallError> {
+    let mut presets = Vec::new();
+    let mut names = std::collections::BTreeSet::new();
+    let manifest = &record.manifest;
+    for relative in manifest
+        .presets
+        .iter()
+        .filter(|path| path.ends_with(".hexpreset.json"))
+    {
+        if presets.len() >= 32 {
+            return Err(PackageInstallError::InvalidManifest(
+                "too many device presets",
+            ));
+        }
+        archive::validate_relative_path(relative)?;
+        let bytes = read_regular_file_bounded(
+            &source.join(relative),
+            8192,
+            "device preset",
+            "device preset exceeds 8 kib",
+        )?;
+        if manifest.content_digests.get(relative) != Some(&sha256_hex(&bytes)) {
+            return Err(PackageInstallError::DigestMismatch(relative.clone()));
+        }
+        let invalid = || PackageInstallError::InvalidManifest("invalid device preset");
+        let mut preset: PackagePreset = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        preset.name = preset.name.to_lowercase();
+        let mut ids = std::collections::BTreeSet::new();
+        if preset.name.trim().is_empty()
+            || preset.name.len() > 48
+            || preset.name.chars().any(char::is_control)
+            || !names.insert(preset.name.clone())
+            || preset.values.is_empty()
+            || preset.values.len()
+                > hex_lattice_contract::package_abi::PACKAGE_ABI_MAX_PARAMS as usize
+            || preset.values.iter().any(|&(id, v)| {
+                !ids.insert(id)
+                    || !v.is_finite()
+                    || hex_lattice_contract::ParameterId::new(id).is_err()
+            })
+        {
+            return Err(invalid());
+        }
+        presets.push(preset);
+    }
+    Ok(presets)
 }
 
 fn approval(record: &InstalledPackageRecord) -> Result<String, PackageInstallError> {
@@ -162,6 +223,7 @@ impl DevicePackageCatalog {
             package_sha256: hash,
         };
         Ok(ApprovedModule {
+            presets: read_presets(&source, record)?,
             path: snapshot.path().join(&manifest.native_module_path),
             _snapshot: snapshot,
             panel,

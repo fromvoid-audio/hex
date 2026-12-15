@@ -29,7 +29,13 @@ def verify(sdk: Path) -> None:
             "--effect", "--sidechain", "--rust")
         run("build", "duck", "--key", key)
         run("validate", root / "duck/dist/duck.hexdevice")
-        print("sidechain passed")
+        preset = root / "duck/presets/example.hexpreset.json"
+        for values, error in [([[1, 0.5]], "invalid device preset"),
+                              ([[99, 1]], "invalid device preset"),
+                              ([[1, 2], [1, 4]], "invalid device preset")]:
+            preset.write_text(json.dumps(dict(name="bad", values=values)))
+            run("build", "duck", "--key", key, expected_error=error)
+        print("sidechain and presets passed")
         for kind in ("effect", "instrument"):
             for rust in (True, False):
                 name = kind + ("_rust" if rust else "_c")

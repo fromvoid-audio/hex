@@ -45,7 +45,7 @@ impl CatalogFile {
 }
 
 mod activation;
-pub use activation::ApprovedModule;
+pub use activation::{ApprovedModule, PackagePreset};
 mod persistence;
 
 pub use persistence::PendingDeviceInstall;
