@@ -7,6 +7,7 @@
 //! note-offs, Stop, Seek, loop wraps, route transitions, and revision handoffs
 //! leave no stuck notes.
 
+mod abi;
 mod future_queue;
 mod pair;
 #[cfg(test)]
@@ -554,24 +555,27 @@ pub(crate) fn validate_midi_event_batch(
             return Err(invalid_error);
         }
         previous_offset = offset;
-        let payload_valid = match *event {
-            NativeInstrumentEvent::NoteOn {
-                occurrence_id,
-                pitch,
-                velocity,
-                ..
-            } => occurrence_id != 0 && pitch <= 127 && (1..=127).contains(&velocity),
-            NativeInstrumentEvent::NoteOff { occurrence_id, .. } => occurrence_id != 0,
-            NativeInstrumentEvent::NotePressure { value, .. }
-            | NativeInstrumentEvent::NoteTimbre { value, .. } => value <= 127,
-            NativeInstrumentEvent::NotePitchBend { cents, .. } => (-9_600..=9_600).contains(&cents),
-            NativeInstrumentEvent::ControlChange { cc, value, .. } => cc <= 127 && value <= 127,
-            NativeInstrumentEvent::PitchBend { value, .. } => (-8_192..=8_191).contains(&value),
-            NativeInstrumentEvent::Expression { expression, .. } => expression.is_valid(),
-        };
-        if !payload_valid {
+        if !valid_payload(*event) {
             return Err(invalid_error);
         }
     }
     Ok(())
+}
+
+fn valid_payload(event: NativeInstrumentEvent) -> bool {
+    match event {
+        NativeInstrumentEvent::NoteOn {
+            occurrence_id,
+            pitch,
+            velocity,
+            ..
+        } => occurrence_id != 0 && pitch <= 127 && (1..=127).contains(&velocity),
+        NativeInstrumentEvent::NoteOff { occurrence_id, .. } => occurrence_id != 0,
+        NativeInstrumentEvent::NotePressure { value, .. }
+        | NativeInstrumentEvent::NoteTimbre { value, .. } => value <= 127,
+        NativeInstrumentEvent::NotePitchBend { cents, .. } => (-9_600..=9_600).contains(&cents),
+        NativeInstrumentEvent::ControlChange { cc, value, .. } => cc <= 127 && value <= 127,
+        NativeInstrumentEvent::PitchBend { value, .. } => (-8_192..=8_191).contains(&value),
+        NativeInstrumentEvent::Expression { expression, .. } => expression.is_valid(),
+    }
 }

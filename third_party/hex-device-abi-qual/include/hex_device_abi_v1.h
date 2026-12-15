@@ -163,6 +163,29 @@ typedef struct HexAbiParamEvent {
     uint32_t reserved;
 } HexAbiParamEvent;
 
+/* Processor records use a nonzero occurrence for ON/OFF and per-note
+ * pressure, timbre and bend. ON carries pitch and velocity, CC carries
+ * controller and value. Note bend uses cents (+/-9600). Both channel bend
+ * tags use -8192..8191 and retain their distinct host semantics. All unused
+ * fields are zero. Offsets are relative to the current block. */
+typedef struct HexAbiMidiEvent {
+    uint64_t occurrence_id;
+    uint32_t frame_offset;
+    uint32_t kind;
+    uint32_t key;
+    int32_t value;
+} HexAbiMidiEvent;
+#define HEX_MIDI_ON 1u
+#define HEX_MIDI_OFF 2u
+#define HEX_MIDI_PRESSURE 3u
+#define HEX_MIDI_TIMBRE 4u
+#define HEX_MIDI_NOTE_BEND 5u
+#define HEX_MIDI_CC 6u
+#define HEX_MIDI_BEND 7u
+#define HEX_MIDI_CHANNEL_PRESSURE 8u
+#define HEX_MIDI_WHEEL 9u
+#define HEX_MIDI_EXPRESSION_BEND 10u
+
 typedef struct HexAbiNoteEvent {
     uint32_t sample_offset;
     uint32_t kind;
