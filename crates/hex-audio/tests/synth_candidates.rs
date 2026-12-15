@@ -1332,12 +1332,30 @@ fn compare_sampled(
                 }
                 native
             } else {
+                let frame_size = match sample_rate {
+                    44100 => 128,
+                    96000 => 512,
+                    _ => 256,
+                };
                 let mut native = WavetableState {
+                    frame_size,
                     slot: Some(binding.slot),
                     ..WavetableState::empty()
                 }
                 .to_native_with_asset(binding)
                 .unwrap();
+                if frame_size != 256 {
+                    let mut setup = native.state_version().to_le_bytes().to_vec();
+                    setup.extend_from_slice(native.payload());
+                    installed = package.with_preparation_state(&installed, &setup).unwrap();
+                    for bad in [&setup[1..], &setup[..setup.len() - 1]] {
+                        let invalid = package.with_preparation_state(&installed, bad).unwrap();
+                        assert!(package.prepare_instrument(&invalid, &ctx).is_err());
+                    }
+                    setup[0] += 1;
+                    let newer = package.with_preparation_state(&installed, &setup).unwrap();
+                    assert!(package.prepare_instrument(&newer, &ctx).is_err());
+                }
                 let malformed = [DeviceResourceView {
                     pcm: DeviceResourcePcm::Mono(&mono[..511]),
                     ..view

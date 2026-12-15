@@ -74,26 +74,13 @@ pub(super) fn prepare(
 
 // Full editor setup supersedes the older normalized setup controls. Live
 // parameter events still use the same IDs for automation during playback.
-#[unsafe(no_mangle)]
-pub extern "C" fn sampler_restore(
-    synth: &mut Synth,
-    bytes: &[u8; PACKAGE_ABI_MAX_STATE_BYTES as usize],
-    len: u32,
-) -> bool {
+pub(super) fn restore(synth: &mut Synth, version: u32, payload: &[u8]) -> bool {
     let Synth::Sampler(settings) = synth else {
         return false;
     };
-    let Some((version, payload)) = bytes
-        .get(..len as usize)
-        .and_then(|b| b.split_first_chunk::<4>())
+    let Ok(state) =
+        hex_lattice_contract::NativeDeviceState::new(SAMPLER, version, payload.to_vec())
     else {
-        return false;
-    };
-    let Ok(state) = hex_lattice_contract::NativeDeviceState::new(
-        SAMPLER,
-        u32::from_le_bytes(*version),
-        payload.to_vec(),
-    ) else {
         return false;
     };
     if SamplerState::from_native(&state).is_err() {

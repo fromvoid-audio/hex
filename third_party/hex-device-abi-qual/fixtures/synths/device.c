@@ -26,7 +26,7 @@ typedef struct {
 #if CLOCKED
     HexAbiInstrumentClock clock;
 #endif
-#if RESOURCE_TAIL
+#if STATEFUL
     uint8_t setup[HEX_PACKAGE_ABI_MAX_STATE_BYTES];
     uint32_t setup_len;
 #endif
@@ -61,7 +61,7 @@ uint32_t hex_device_abi_v1_can_copy_history(const void *destination, const void 
         && !memcmp(a->hz, b->hz, sizeof(a->hz))
         && !memcmp(&a->pressure, &b->pressure, sizeof(a->pressure))
         && !memcmp(a->initial, b->initial, sizeof(a->initial))
-#if RESOURCE_TAIL
+#if STATEFUL
         && a->setup_len == b->setup_len && !memcmp(a->setup, b->setup, a->setup_len)
 #endif
         && synth_compatible(a->synth, b->synth);
@@ -86,14 +86,15 @@ static int32_t describe(HexAbiDescriptor *d) {
             (EXPRESSIVE ? HEX_CAP_NOTE_EXPRESSION : 0) |
             (PREPARE ? HEX_CAP_INSTRUMENT_PREPARE | HEX_CAP_PREPARED_TAIL : 0) |
             (BORROWED ? HEX_CAP_BORROWED_RESOURCES | HEX_CAP_RESOURCE_PREPARE : 0) |
-            (RESOURCE_TAIL ? HEX_CAP_RESOURCE_TAIL | HEX_CAP_STATE_PERSISTENCE : 0) |
+            (RESOURCE_TAIL ? HEX_CAP_RESOURCE_TAIL : 0) |
+            (STATEFUL ? HEX_CAP_STATE_PERSISTENCE : 0) |
             (WIDE ? HEX_CAP_WIDE_PARAMETERS : 0) |
             HEX_CAP_DENSE_NOTES | HEX_CAP_OCCURRENCE_GAINS | HEX_CAP_VOICE_IDENTITIES | HEX_CAP_INSTRUMENT_RESET |
             (ANALYTIC ? 0 :
              HEX_CAP_PARAMETER_EVENTS | HEX_CAP_TYPED_PARAMETERS | HEX_CAP_CHANNEL_EXPRESSION),
         .parameter_count = synth_count(&source_id), .type_id_len = sizeof(type_id)-1,
         .tail_frames = TAIL_FRAMES,
-        .max_state_bytes = RESOURCE_TAIL ? HEX_PACKAGE_ABI_MAX_STATE_BYTES : 0,
+        .max_state_bytes = STATEFUL ? HEX_PACKAGE_ABI_MAX_STATE_BYTES : 0,
     };
     memcpy(d->type_id, type_id, sizeof(type_id));
     return HEX_ABI_OK;
@@ -163,13 +164,13 @@ static void destroy(void *instance) {
     if (s) { synth_free(s->synth); free(s); }
 }
 
-/* Sampler setup is a little-endian state version and bounded authored
+/* Sampler and Wavetable setup is a little-endian state version and bounded authored
  * payload. PCM is supplied only through the separate resource call. */
-#if RESOURCE_TAIL
-extern bool sampler_restore(Synth *, const uint8_t (*)[HEX_PACKAGE_ABI_MAX_STATE_BYTES], uint32_t);
+#if STATEFUL
+extern bool synth_restore(Synth *, const uint8_t (*)[HEX_PACKAGE_ABI_MAX_STATE_BYTES], uint32_t);
 #endif
 static int32_t set_state(void *s, const uint8_t *bytes, uint32_t len) {
-#if RESOURCE_TAIL
+#if STATEFUL
     Instance *inst = s;
     if (!inst || len > sizeof(inst->setup) || (len && !bytes)) return HEX_ABI_INVALID_ARG;
     if (len) memcpy(inst->setup, bytes, len);
@@ -183,7 +184,7 @@ static int32_t set_state(void *s, const uint8_t *bytes, uint32_t len) {
 static int32_t get_state(const void *s, uint8_t *bytes, uint32_t capacity, uint32_t *len) {
     (void)bytes; (void)capacity;
     if (!s || !len) return HEX_ABI_INVALID_ARG;
-#if RESOURCE_TAIL
+#if STATEFUL
     const Instance *inst = s;
     if (capacity < inst->setup_len || (inst->setup_len && !bytes)) return HEX_ABI_INVALID_ARG;
     if (inst->setup_len) memcpy(bytes, inst->setup, inst->setup_len);
@@ -270,8 +271,8 @@ int32_t hex_device_abi_v1_prepare(void *instance, const float *values, uint32_t 
     memcpy(bank, values, count * sizeof(*values));
     Synth *next = synth_prepare(&source_id, s->rate, &bank, count, &timing[1], &s->hz, &s->pressure);
     if (!next) return HEX_ABI_INVALID_ARG;
-#if RESOURCE_TAIL
-    if (s->setup_len && !sampler_restore(next, &s->setup, s->setup_len)) {
+#if STATEFUL
+    if (s->setup_len && !synth_restore(next, &s->setup, s->setup_len)) {
         synth_free(next);
         return HEX_ABI_INVALID_ARG;
     }
