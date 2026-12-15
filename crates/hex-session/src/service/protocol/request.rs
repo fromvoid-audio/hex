@@ -797,5 +797,6 @@ pub enum Request {
         control: hex_export::ExportControl,
         format: hex_export::ExportFormat,
         publication: ExportPublication,
+        options: hex_export::ExportOptions,
     },
 }

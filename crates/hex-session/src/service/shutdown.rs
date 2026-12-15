@@ -120,6 +120,7 @@ mod tests {
                 control: control.clone(),
                 format: hex_export::ExportFormat::Pcm16,
                 publication: ExportPublication::CreateNew,
+                options: hex_export::ExportOptions::default(),
             })
             .unwrap();
         let until = Instant::now() + Duration::from_secs(5);
@@ -172,6 +173,7 @@ mod tests {
                 control: control.clone(),
                 format: hex_export::ExportFormat::Pcm16,
                 publication: ExportPublication::CreateNew,
+                options: hex_export::ExportOptions::default(),
             })
             .unwrap();
         let until = Instant::now() + Duration::from_secs(5);
@@ -260,6 +262,7 @@ mod tests {
                     control: control.clone(),
                     format: hex_export::ExportFormat::Pcm16,
                     publication: ExportPublication::confirmed_save(&output).unwrap(),
+                    options: hex_export::ExportOptions::default(),
                 })
                 .unwrap();
             let until = Instant::now() + Duration::from_secs(5);
@@ -330,6 +333,7 @@ mod tests {
                     control: control.clone(),
                     format: hex_export::ExportFormat::Pcm16,
                     publication: ExportPublication::CreateNew,
+                    options: hex_export::ExportOptions::default(),
                 }),
                 streamed: None,
                 foreign: None,

@@ -375,6 +375,7 @@ impl EditorView {
                         control: control.clone(),
                         format,
                         publication,
+                        options: hex_session::service::ExportOptions::default(),
                     }) {
                         view.persistence.export_pending = true;
                         view.persistence.export_control = Some(control);

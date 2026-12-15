@@ -29,6 +29,7 @@ fn a_busy_queued_range_export_reenables_export_and_close(cx: &mut TestAppContext
                 control: control.clone(),
                 format: hex_session::service::ExportFormat::Pcm16,
                 publication: hex_session::service::ExportPublication::CreateNew,
+                options: hex_session::service::ExportOptions::default(),
             });
             view.persistence.export_pending = true;
             view.persistence.export_control = Some(control.clone());

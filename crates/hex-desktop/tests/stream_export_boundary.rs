@@ -171,6 +171,7 @@ fn verified_stem_page_miss_removes_the_entire_unpublished_batch() {
             control: ExportControl::default(),
             format: hex_export::ExportFormat::Pcm16,
             publication: hex_session::service::ExportPublication::CreateNew,
+            options: hex_session::service::ExportOptions::default(),
         },
     );
     let error = exported(&service).result.unwrap_err();
@@ -419,6 +420,7 @@ fn assert_verified_export_matches_resident(rate: u32, grouped: bool, signal_inde
                     control: control.clone(),
                     format: hex_export::ExportFormat::Pcm16,
                     publication: hex_session::service::ExportPublication::CreateNew,
+                    options: hex_session::service::ExportOptions::default(),
                 },
             );
             assert_eq!(queued.state.project, scenes[i].2.state.project);
@@ -559,6 +561,7 @@ fn verified_pages_feed_offline_processor_and_failures_preserve_existing_output()
         control: ExportControl::default(),
         format: hex_export::ExportFormat::Pcm16,
         publication: hex_session::service::ExportPublication::confirmed_save(&existing).unwrap(),
+        options: hex_session::service::ExportOptions::default(),
     };
     run(&failing, request());
     assert!(exported(&failing).result.is_err());
@@ -585,6 +588,7 @@ fn verified_pages_feed_offline_processor_and_failures_preserve_existing_output()
             format: hex_export::ExportFormat::Pcm16,
             publication: hex_session::service::ExportPublication::confirmed_save(&existing)
                 .unwrap(),
+            options: hex_session::service::ExportOptions::default(),
         },
     );
     let error = exported(&foreign).result.unwrap_err();
@@ -682,6 +686,7 @@ fn granular_export(mode: hex_project::WarpMode) {
                 signal: hex_export::ExportSignal::Main,
                 format: hex_export::ExportFormat::Pcm16,
                 control: hex_export::ExportControl::default(),
+                options: hex_session::service::ExportOptions::default(),
             },
         );
         let finished = exported(service);
@@ -724,6 +729,7 @@ fn granular_export(mode: hex_project::WarpMode) {
             signal: hex_export::ExportSignal::Main,
             format: hex_export::ExportFormat::Pcm16,
             control: hex_export::ExportControl::default(),
+            options: hex_session::service::ExportOptions::default(),
         },
     );
     assert!(exported(&streamed).result.is_err());

@@ -12,6 +12,7 @@ pub(in crate::service) struct ControlledExport {
     pub(in crate::service) control: hex_export::ExportControl,
     pub(in crate::service) format: hex_export::ExportFormat,
     pub(in crate::service) publication: ExportPublication,
+    pub(in crate::service) options: hex_export::ExportOptions,
 }
 
 impl ControlledExport {
@@ -23,6 +24,7 @@ impl ControlledExport {
             control: hex_export::ExportControl::default(),
             format: hex_export::ExportFormat::default(),
             publication: ExportPublication::CreateNew,
+            options: hex_export::ExportOptions::default(),
         }
     }
 }
@@ -84,6 +86,7 @@ impl Request {
                 control,
                 format,
                 publication,
+                options,
             } => Some((
                 path,
                 frames,
@@ -93,6 +96,7 @@ impl Request {
                     control,
                     format,
                     publication,
+                    options,
                 },
             )),
             _ => None,

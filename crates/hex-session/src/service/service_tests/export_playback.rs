@@ -659,6 +659,7 @@ fn explicit_export_range_uses_canonical_track_capture_and_releases_cancelled_res
             control: cancelled,
             format: hex_export::ExportFormat::Pcm16,
             publication: ExportPublication::CreateNew,
+            options: hex_export::ExportOptions::default(),
         })
         .unwrap();
     next_event(&service);
@@ -675,6 +676,7 @@ fn explicit_export_range_uses_canonical_track_capture_and_releases_cancelled_res
             control: control.clone(),
             format: hex_export::ExportFormat::Pcm16,
             publication: ExportPublication::confirmed_save(&output).unwrap(),
+            options: hex_export::ExportOptions::default(),
         })
         .unwrap();
     next_event(&service);
@@ -730,6 +732,7 @@ fn queued_export_keeps_the_confirmed_destination_policy() {
                 control: ExportControl::default(),
                 format: ExportFormat::Pcm16,
                 publication,
+                options: hex_export::ExportOptions::default(),
             })
             .unwrap();
         assert_eq!(next_event(&service).state.revision, imported.state.revision);
@@ -791,6 +794,7 @@ fn queued_export_publishes_a_confirmed_unchanged_replacement() {
             control: ExportControl::default(),
             format: ExportFormat::Pcm16,
             publication: ExportPublication::confirmed_save(&path).unwrap(),
+            options: hex_export::ExportOptions::default(),
         })
         .unwrap();
     next_event(&service);
@@ -822,6 +826,7 @@ fn export_range_writes_the_requested_format_from_one_render() {
                 control: ExportControl::default(),
                 format,
                 publication: ExportPublication::CreateNew,
+                options: hex_export::ExportOptions::default(),
             })
             .unwrap();
         next_event(&service);
@@ -1334,6 +1339,7 @@ fn desktop_export_refuses_open_project_and_source_media_including_aliases_withou
                 control: ExportControl::default(),
                 format: ExportFormat::Pcm16,
                 publication: ExportPublication::confirmed_save(&destination).unwrap(),
+                options: hex_export::ExportOptions::default(),
             })
             .unwrap();
         let _ = next_event(&service);
@@ -1375,6 +1381,7 @@ fn desktop_export_refuses_open_project_and_source_media_including_aliases_withou
                 control: ExportControl::default(),
                 format: ExportFormat::Pcm16,
                 publication: ExportPublication::CreateNew,
+                options: hex_export::ExportOptions::default(),
             })
             .unwrap();
         let _ = next_event(&service);
@@ -1403,6 +1410,7 @@ fn desktop_export_refuses_open_project_and_source_media_including_aliases_withou
             control: ExportControl::default(),
             format: ExportFormat::Pcm16,
             publication: ExportPublication::confirmed_save(&unrelated).unwrap(),
+            options: hex_export::ExportOptions::default(),
         })
         .unwrap();
     let _ = next_event(&service);
@@ -1415,4 +1423,106 @@ fn desktop_export_refuses_open_project_and_source_media_including_aliases_withou
         .recovery_path
         .expect("unrelated confirmed replacement must preserve recovery copy");
     assert_eq!(fs::read(recovery).unwrap(), unrelated_before);
+}
+
+#[test]
+fn export_range_applies_target_sample_rate_and_normalization_options() {
+    let directory = TestDir::new();
+    let service = Service::new(48_000, 16, 48_000 * 4).expect("service");
+    let _ready = next_event(&service);
+
+    // Import a quiet 48 kHz sine tone so SRC and Peak/LUFS normalization produce
+    // measurable output rate and non-unity gain.
+    let source = directory.0.join("tone.wav");
+    let frames = 24_000usize;
+    let samples: Vec<i16> = (0..frames)
+        .map(|i| {
+            let phase = 2.0 * std::f32::consts::PI * 440.0 * (i as f32) / 48_000.0;
+            (0.1 * phase.sin() * f32::from(i16::MAX)) as i16
+        })
+        .collect();
+    fs::write(&source, wav_mono(&samples)).unwrap();
+    service.submit(Request::Import(source)).unwrap();
+    let imported = next_event(&service);
+    assert!(imported.error.is_none());
+
+    // 1. Target SRC (48 kHz -> 44.1 kHz) + Peak normalization (-1.0 dBFS).
+    let peak_path = directory.0.join("peak-44k.wav");
+    service
+        .submit(Request::ExportRange {
+            path: peak_path.clone(),
+            start: 0,
+            frames: Some(frames as u64),
+            signal: ExportSignal::Main,
+            control: ExportControl::default(),
+            format: ExportFormat::Pcm24,
+            publication: ExportPublication::CreateNew,
+            options: ExportOptions {
+                target_sample_rate: Some(44_100),
+                normalization: ExportNormalization::Peak { target_dbfs: -1.0 },
+            },
+        })
+        .unwrap();
+    let _ = next_event(&service);
+    let peak_report = next_export_event(&service)
+        .result
+        .expect("SRC + peak-normalized export must succeed");
+    assert_eq!(peak_report.sample_rate, 44_100);
+    assert!(peak_report.frames > 21_000 && peak_report.frames < 23_000);
+    assert!(
+        peak_report.applied_gain_db > 10.0,
+        "quiet -20 dBFS tone normalized to -1 dBFS must report positive gain, got {} dB",
+        peak_report.applied_gain_db
+    );
+
+    // 2. Integrated LUFS normalization (-14 LUFS, -1.0 dBFS true-peak ceiling).
+    let lufs_path = directory.0.join("lufs-48k.wav");
+    service
+        .submit(Request::ExportRange {
+            path: lufs_path.clone(),
+            start: 0,
+            frames: Some(frames as u64),
+            signal: ExportSignal::Main,
+            control: ExportControl::default(),
+            format: ExportFormat::Float32,
+            publication: ExportPublication::CreateNew,
+            options: ExportOptions {
+                target_sample_rate: None,
+                normalization: ExportNormalization::Loudness {
+                    target_lufs: -14.0,
+                    true_peak_ceiling_dbfs: Some(-1.0),
+                },
+            },
+        })
+        .unwrap();
+    let _ = next_event(&service);
+    let lufs_report = next_export_event(&service)
+        .result
+        .expect("LUFS-normalized export must succeed");
+    assert_eq!(lufs_report.sample_rate, 48_000);
+    assert!(lufs_report.applied_gain_linear > 1.0);
+
+    // 3. Invalid sample rate is refused cleanly without creating output.
+    let bad_path = directory.0.join("invalid-rate.wav");
+    service
+        .submit(Request::ExportRange {
+            path: bad_path.clone(),
+            start: 0,
+            frames: Some(1_024),
+            signal: ExportSignal::Main,
+            control: ExportControl::default(),
+            format: ExportFormat::Pcm16,
+            publication: ExportPublication::CreateNew,
+            options: ExportOptions {
+                target_sample_rate: Some(100),
+                normalization: ExportNormalization::Off,
+            },
+        })
+        .unwrap();
+    let _ = next_event(&service);
+    let err = next_export_event(&service)
+        .result
+        .expect_err("out-of-range sample rate must be rejected");
+    assert!(err.message().contains("sample rate"));
+    assert!(!bad_path.exists());
 }
