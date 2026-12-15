@@ -59,32 +59,25 @@ pub(super) fn tail_frames(authored: &WavetableState, rate: u32) -> u32 {
         .max(((rate + 500) / 1000).max(1))
 }
 
-pub(super) fn bind(s: &mut Synth, resources: &dyn DeviceResources) -> bool {
-    let Synth::Unbound(authored, rate, live) = s else {
-        return false;
-    };
-    let Some(view) = resources.get(0) else {
-        return resources.is_empty();
-    };
+pub(super) fn bind(
+    authored: &WavetableState,
+    rate: u32,
+    live: &[ParameterId],
+    resources: &dyn DeviceResources,
+) -> Option<Synth> {
+    let view = resources.get(0)?;
     let binding = DeviceAssetReference {
         slot: view.slot,
         asset: view.identity.asset,
     };
-    let Ok(state) = (WavetableState {
+    let state = WavetableState {
         slot: Some(view.slot),
         ..*authored
-    })
-    .to_native_with_asset(binding) else {
-        return false;
-    };
+    }
+    .to_native_with_asset(binding)
+    .ok()?;
     let d = &hex_devices::wavetable::WAVETABLE_DEFINITION;
     let mut tail = 0;
-    let Some(next) = voices(d, &state, *rate, resources, live, &mut tail) else {
-        return false;
-    };
-    if tail != tail_frames(authored, *rate) {
-        return false;
-    }
-    *s = next;
-    true
+    let next = voices(d, &state, rate, resources, live, &mut tail)?;
+    (tail == tail_frames(authored, rate)).then_some(next)
 }

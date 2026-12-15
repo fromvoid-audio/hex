@@ -151,6 +151,15 @@ round to whole numbers. Use the built-in Sampler for the waveform editor,
 One-Shot and Slice modes. The comparison starts empty and uses its own
 project identity.
 
+Multisample starts with one zone spanning the keyboard. Loading a WAV
+from the browser binds slot 1. Set another zone's slot to 1 to reuse
+that sample with a different key range, velocity range, root, tuning,
+gain or release. Slot 0 disables a zone. Keep at least one zone assigned
+to each loaded source. The module accepts up to 64 zones and 64 distinct
+slots. Additional sources currently require host API bindings. The
+generic panel has no multi-file picker or graphical zone editor. Only
+master gain is live.
+
 Operator starts from the actual default patch, including the three
 nonzero FM routes. It exposes 518 values, with 33 live controls. Its
 comparison module applies differences from the default in descriptor

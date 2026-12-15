@@ -25,7 +25,7 @@ impl hex_lattice::NativeParameterAutomation for Step {
 #[ignore = "requires locally built synth modules via scripts/build_synth_candidates.py --verify"]
 fn signed_synths_match_native_voices() {
     let modules = std::env::var("HEX_SYNTH_MODULES").unwrap();
-    assert_eq!(modules.lines().count(), 6);
+    assert_eq!(modules.lines().count(), 7);
     for line in modules.lines() {
         let (name, path) = line.split_once('=').unwrap();
         let package = InstalledPackageInstrument::load_on_control(
@@ -94,6 +94,10 @@ fn signed_synths_match_native_voices() {
                 "{name} admission at {sample_rate} Hz: {:?}",
                 result.err()
             );
+        }
+        if name == "multisample" {
+            compare_multisample(stock, &package);
+            continue;
         }
         let mut descriptors = stock.descriptors_for_state(&native).unwrap();
         if name == "operator" {
@@ -568,6 +572,203 @@ fn compare_sampled(
                 } else {
                     assert!(output.iter().any(|f| f[0] != 0.));
                 }
+            }
+        }
+    }
+}
+
+fn compare_multisample(
+    stock: &dyn NativeInstrumentDefinition,
+    package: &InstalledPackageInstrument,
+) {
+    use hex_devices::multisample::{KeyZoneSpec, ZoneOverlapPolicy, instrument::MultisampleState};
+    use hex_lattice::{
+        BorrowedDeviceResources, DeviceResourceIdentity, DeviceResourcePcm, DeviceResourceView,
+    };
+    use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot};
+    let mono = vec![0.25; 4096];
+    let stereo = vec![[-0.1, 0.2]; 4096];
+    let views = [
+        DeviceResourcePcm::Mono(&mono),
+        DeviceResourcePcm::Stereo(&stereo),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, pcm)| DeviceResourceView {
+        slot: DeviceAssetSlot::new(1 + i as u32).unwrap(),
+        identity: DeviceResourceIdentity {
+            asset: DeviceAssetKey::new(7 + i as u64).unwrap(),
+            content: [3 + i as u8; 32],
+            derivation_version: 1,
+            derivation: [4; 32],
+        },
+        sample_rate: if i == 0 { 32000 } else { 44100 },
+        pcm,
+    })
+    .collect::<Vec<_>>();
+    let bindings = views
+        .iter()
+        .map(|v| DeviceAssetReference {
+            slot: v.slot,
+            asset: v.identity.asset,
+        })
+        .collect::<Vec<_>>();
+    let base = package.default_state().unwrap();
+    let bank = package.descriptors_for_state(&base).unwrap();
+    assert_eq!(bank.len(), 579);
+    assert_eq!(&bank[..3], stock.descriptors());
+    let first = KeyZoneSpec {
+        slot: bindings[0].slot,
+        low_key: 0,
+        high_key: 127,
+        low_velocity: 1,
+        high_velocity: 127,
+        root_key: 60,
+        detune_cents: 0.,
+        gain: 1.,
+        release_seconds: 0.05,
+    };
+    for count in 1..=2 {
+        let resources = BorrowedDeviceResources(&views[..count]);
+        let mut installed = base
+            .clone()
+            .with_asset_references(bindings[..count].to_vec())
+            .unwrap();
+        let mut map = MultisampleState::empty();
+        map.zones.push(first);
+        if count == 2 {
+            map.overlap_policy = ZoneOverlapPolicy::LayerAll;
+            map.zones[0].high_key = 63;
+            map.zones[0].release_seconds = 0.004;
+            map.zones.push(KeyZoneSpec {
+                slot: bindings[1].slot,
+                low_key: 60,
+                low_velocity: 70,
+                root_key: 66,
+                gain: 0.75,
+                release_seconds: 0.006,
+                ..first
+            });
+            // The final zone shares slot one and layers with both earlier zones.
+            map.zones.push(KeyZoneSpec {
+                low_key: 61,
+                high_key: 61,
+                gain: 0.4,
+                release_seconds: 0.003,
+                ..first
+            });
+            installed = package
+                .patch_parameter(
+                    &installed,
+                    ParameterId::new(2).unwrap(),
+                    ParameterValue::Choice(2),
+                )
+                .unwrap();
+            for (id, v) in [
+                (6, 63.),
+                (12, 0.004),
+                (13, 2.),
+                (14, 60.),
+                (16, 70.),
+                (18, 66.),
+                (20, 0.75),
+                (21, 0.006),
+                (571, 1.),
+                (572, 61.),
+                (573, 61.),
+                (578, 0.4),
+                (579, 0.003),
+            ] {
+                installed = package
+                    .patch_parameter(
+                        &installed,
+                        ParameterId::new(id).unwrap(),
+                        ParameterValue::Float(v),
+                    )
+                    .unwrap();
+            }
+        }
+        let native = map
+            .to_native_with_assets(bindings[..count].to_vec())
+            .unwrap();
+        for sample_rate in [44100, 48000, 96000] {
+            let ctx = DevicePreparationContext {
+                sample_rate,
+                tuning: &TuningTable::default(),
+                resources: &resources,
+            };
+            if count == 2 {
+                let missing = installed
+                    .clone()
+                    .with_asset_references(bindings[..1].to_vec())
+                    .unwrap();
+                assert!(
+                    package
+                        .prepare_instrument(
+                            &missing,
+                            &DevicePreparationContext {
+                                resources: &BorrowedDeviceResources(&views[..1]),
+                                ..ctx
+                            }
+                        )
+                        .is_err()
+                );
+            }
+            let prepare =
+                |def: &dyn NativeInstrumentDefinition,
+                 state: &hex_lattice_contract::NativeDeviceState| {
+                    def.prepare_instrument(state, &ctx)
+                        .unwrap()
+                        .prepare_mutable_runtime()
+                        .unwrap()
+                        .unwrap()
+                };
+            let a = prepare(stock, &native);
+            let b = prepare(package, &installed);
+            assert_eq!(a.max_release_tail_frames(), b.max_release_tail_frames());
+            let mut reference = a.create_runtime_with_resources(&resources).unwrap();
+            let mut rt = b.create_runtime_with_resources(&resources).unwrap();
+            for (pitch, velocity) in [(60, 50), (61, 90), (67, 99)] {
+                let on = [
+                    Event::NoteOn {
+                        frame_offset: 13,
+                        occurrence_id: 1,
+                        pitch,
+                        velocity,
+                    },
+                    Event::PitchBend {
+                        frame_offset: 333,
+                        value: 1024,
+                    },
+                ];
+                let out = compare_block(
+                    "multisample",
+                    (&mut *reference, &mut *rt),
+                    &on,
+                    577,
+                    true,
+                    Some(&Step(hex_devices::multisample::instrument::GAIN)),
+                    &resources,
+                );
+                assert!(out.iter().any(|frame| frame[0] != 0.));
+                assert_eq!(
+                    out.iter().any(|frame| frame[0] != frame[1]),
+                    count == 2 && velocity >= 70
+                );
+                let off = [Event::NoteOff {
+                    frame_offset: 5,
+                    occurrence_id: 1,
+                }];
+                let out = compare_block(
+                    "multisample",
+                    (&mut *reference, &mut *rt),
+                    &off,
+                    a.max_release_tail_frames() as usize + 12,
+                    false,
+                    None,
+                    &resources,
+                );
+                assert_eq!(out.last(), Some(&[0.; 2]));
             }
         }
     }

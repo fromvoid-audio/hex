@@ -10,7 +10,7 @@ extern uint32_t synth_count(const uint8_t (*)[128]);
 extern bool synth_param(const uint8_t (*)[128], uint32_t, HexAbiParameterDescriptor *);
 extern Synth *synth_new(const uint8_t (*)[128], uint32_t);
 extern void synth_free(Synth *);
-extern bool synth_render(Synth *, float (*)[512][2], uint32_t, const HexAbiParamEvent (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, const HexAbiNoteEvent (*)[64], uint32_t, uint32_t, const HexAbiResourceView *);
+extern bool synth_render(Synth *, float (*)[512][2], uint32_t, const HexAbiParamEvent (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, const HexAbiNoteEvent (*)[64], uint32_t, uint32_t, const HexAbiResourceView *(*)[64], uint32_t);
 
 typedef struct {
     Synth *synth;
@@ -76,7 +76,7 @@ static int32_t get_state(const void *s, uint8_t *bytes, uint32_t capacity, uint3
 static int32_t process_resources(void *instance, const HexAbiProcessContext *ctx, const float *input, float *output,
                        const HexAbiParamEvent *params, const HexAbiNoteEvent *notes,
                        const HexAbiResourceView *views, uint32_t count) {
-    if (count > 1 || (count && !views)) return HEX_ABI_INVALID_ARG;
+    if (count > (MULTI ? 64 : 1) || (count && !views)) return HEX_ABI_INVALID_ARG;
     (void)input;
     Instance *s = instance;
     if (!s || !ctx || !output || !ctx->frames || ctx->frames > 512 ||
@@ -84,8 +84,11 @@ static int32_t process_resources(void *instance, const HexAbiProcessContext *ctx
         (ctx->param_event_count && !params) || (ctx->note_event_count && !notes)) return HEX_ABI_INVALID_ARG;
     if (ctx->param_event_count) memcpy(s->params, params, ctx->param_event_count * sizeof(*params));
     if (ctx->note_event_count) memcpy(s->notes, notes, ctx->note_event_count * sizeof(*notes));
+    // Pass a fixed, initialized pointer array across the fixture boundary.
+    const HexAbiResourceView *sources[64] = {0};
+    for (uint32_t i = 0; i < count; ++i) sources[i] = &views[i];
     if (!synth_render(s->synth, &s->audio, ctx->frames, &s->params, ctx->param_event_count,
-                      &s->notes, ctx->note_event_count, ctx->flags, count ? views : NULL)) return HEX_ABI_INVALID_ARG;
+                      &s->notes, ctx->note_event_count, ctx->flags, &sources, count)) return HEX_ABI_INVALID_ARG;
     memcpy(output, s->audio, ctx->frames * sizeof(s->audio[0]));
     return HEX_ABI_OK;
 }
