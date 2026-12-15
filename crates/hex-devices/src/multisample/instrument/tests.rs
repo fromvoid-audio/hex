@@ -1551,3 +1551,95 @@ fn multisample_fast_path_and_slow_path_share_exact_multiplicative_position_law()
     assert!(fast.is_quiescent());
     assert!(slow.is_quiescent());
 }
+
+#[test]
+fn multisample_per_note_mpe_timbre_and_pressure_modulate_targeted_voice_only() {
+    use std::num::NonZeroU64;
+
+    let pcm = [0.4_f32; 128];
+    let s1 = DeviceAssetSlot::new(1).unwrap();
+    let views = [DeviceResourceView {
+        slot: s1,
+        identity: identity(91, 1),
+        sample_rate: 48_000,
+        pcm: DeviceResourcePcm::Mono(&pcm),
+    }];
+    let resources = BorrowedDeviceResources(&views);
+    let tuning = TuningTable::default();
+    let state = MultisampleState {
+        gain: 1.0,
+        overlap_policy: ZoneOverlapPolicy::FirstMatch,
+        voice_limit: 4,
+        zones: vec![KeyZoneSpec {
+            slot: s1,
+            low_key: 0,
+            high_key: 127,
+            low_velocity: 1,
+            high_velocity: 127,
+            root_key: 60,
+            detune_cents: 0.0,
+            gain: 1.0,
+            release_seconds: 0.0,
+        }],
+    }
+    .to_native_with_assets(vec![ref_for(1, 91)])
+    .unwrap();
+    let factory = MULTISAMPLE_DEFINITION
+        .prepare_instrument(
+            &state,
+            &DevicePreparationContext {
+                sample_rate: 48_000,
+                tuning: &tuning,
+                resources: &resources,
+            },
+        )
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+    assert!(factory.supports_note_pressure());
+    assert!(factory.create_runtime().supports_note_pressure());
+
+    let render = |events: &[NativeInstrumentEvent]| {
+        let mut rt = factory.create_runtime();
+        let mut out = [[0.0_f32; 2]; 32];
+        rt.preflight_events(events, out.len(), &resources).unwrap();
+        rt.process_block(events, &mut out, &resources);
+        out
+    };
+    let note_on = NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 60,
+        velocity: 127,
+    };
+    let base = render(&[note_on]);
+    let with_timbre = render(&[
+        note_on,
+        NativeInstrumentEvent::NoteTimbre {
+            frame_offset: 0,
+            occurrence_id: NonZeroU64::new(1).unwrap(),
+            value: 127,
+        },
+    ]);
+    let with_pressure = render(&[
+        note_on,
+        NativeInstrumentEvent::NotePressure {
+            frame_offset: 0,
+            occurrence_id: NonZeroU64::new(1).unwrap(),
+            value: 127,
+        },
+    ]);
+    let other = render(&[
+        note_on,
+        NativeInstrumentEvent::NotePressure {
+            frame_offset: 0,
+            occurrence_id: NonZeroU64::new(9).unwrap(),
+            value: 127,
+        },
+    ]);
+    assert_eq!(base, other);
+    assert!((base[0][0] - 0.4).abs() < 1e-6);
+    assert!((with_timbre[0][0] - 0.5).abs() < 1e-6);
+    assert!((with_pressure[0][0] - 0.6).abs() < 1e-6);
+}

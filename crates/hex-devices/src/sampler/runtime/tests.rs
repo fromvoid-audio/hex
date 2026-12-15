@@ -1603,6 +1603,7 @@ fn looping_release_deadline_overflow_refuses_before_changing_cursor_or_gate() {
         released_level: None,
         pitch_offset_cents: 0,
         timbre: 0,
+        pressure: 0,
         pedal_held: false,
         loop_released: false,
         dsp: v4::VoiceDspState::default(),
@@ -1669,7 +1670,8 @@ fn frame_major_oracle(
                 frame,
                 view.pcm,
                 voice,
-                gain_at(voice.occurrence) * midi.gain_multiplier(voice.timbre, false),
+                gain_at(voice.occurrence)
+                    * midi.gain_multiplier(voice.timbre, voice.pressure, false),
             );
         }
         for item in fading.iter().flatten() {
@@ -1678,7 +1680,9 @@ fn frame_major_oracle(
                 frame,
                 view.pcm,
                 &item.voice,
-                item.gain * declick * midi.gain_multiplier(item.voice.timbre, false),
+                item.gain
+                    * declick
+                    * midi.gain_multiplier(item.voice.timbre, item.voice.pressure, false),
             );
         }
         runtime.advance(&mut active, &mut fading, &midi, 1).unwrap();
@@ -2830,4 +2834,51 @@ fn loop_crossfade_unlocks_when_loop_start_is_modulated_positive() {
         "expected crossfaded 0.0 at seam midpoint, got {:?}",
         out[22]
     );
+}
+
+#[test]
+fn sampler_per_note_mpe_pressure_modulates_targeted_voice_only() {
+    use std::num::NonZeroU64;
+
+    let pcm = [0.4_f32; 32];
+    let views = [view(&pcm)];
+    let resources = BorrowedDeviceResources(&views);
+    let prepared = prepare_retarget_settings(
+        views[0],
+        Settings::new(Region { start: 0, end: 32 }),
+        4,
+        259,
+        &hex_lattice::TuningTable::default(),
+    );
+    assert!(prepared.supports_note_pressure());
+    assert!(prepared.create_runtime().supports_note_pressure());
+
+    let render = |events: &[NativeInstrumentEvent]| {
+        let mut rt = pair(&prepared);
+        let mut out = [[0.0_f32; 2]; 16];
+        rt.begin_block();
+        rt.process_block(events, &mut out, &resources).unwrap();
+        rt.commit_block();
+        out
+    };
+    let base = render(&[on(0, 1, 60)]);
+    let with_pressure = render(&[
+        on(0, 1, 60),
+        NativeInstrumentEvent::NotePressure {
+            frame_offset: 0,
+            occurrence_id: NonZeroU64::new(1).unwrap(),
+            value: 127,
+        },
+    ]);
+    let other = render(&[
+        on(0, 1, 60),
+        NativeInstrumentEvent::NotePressure {
+            frame_offset: 0,
+            occurrence_id: NonZeroU64::new(7).unwrap(),
+            value: 127,
+        },
+    ]);
+    assert_eq!(base, other);
+    assert!((base[4][0] - 0.4).abs() < 1e-6);
+    assert!((with_pressure[4][0] - 0.5).abs() < 1e-6);
 }

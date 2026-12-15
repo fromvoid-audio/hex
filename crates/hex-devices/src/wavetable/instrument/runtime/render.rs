@@ -348,20 +348,64 @@ impl WavetableInstrumentRuntime {
                             let slot_idx = active_indices[k];
                             if let Some(mut voice) = active[slot_idx] {
                                 let gain_entry = gain_indices[k].map(|gi| &gains[gi]);
-                                let alive = Self::render_active_voice_chunk(
-                                    &ctx,
-                                    &mut voice,
-                                    gain_entry,
-                                    chunk_start,
-                                    chunk_acc,
-                                );
+                                let voice_midi_gain = midi_gain * voice.pressure_gain();
+                                let alive = if voice.timbre == 0 {
+                                    let voice_ctx = VoiceChunkContext {
+                                        midi_gain: voice_midi_gain,
+                                        ..ctx
+                                    };
+                                    Self::render_active_voice_chunk(
+                                        &voice_ctx,
+                                        &mut voice,
+                                        gain_entry,
+                                        chunk_start,
+                                        chunk_acc,
+                                    )
+                                } else {
+                                    let voice_pos = (eff_prepared.table_position
+                                        + 0.5 * (f64::from(voice.timbre) / 127.0))
+                                        .clamp(0.0, 1.0);
+                                    let (va, vb, vm) =
+                                        table_indices(layout.table_count(), voice_pos);
+                                    let vslice = TableSampleSlice {
+                                        base_a: va * frame_size,
+                                        base_b: vb * frame_size,
+                                        morph: vm,
+                                        frame_size,
+                                        mask: frame_size - 1,
+                                        phase_scale: (frame_size as f64) / TWO_POW_64,
+                                    };
+                                    let vmorphing =
+                                        vslice.base_a != vslice.base_b && vslice.morph != 0.0;
+                                    let vtables = DirectTables::from_pcm(view.pcm, vslice);
+                                    let vctx = VoiceChunkContext {
+                                        prepared: &eff_prepared,
+                                        tables: &vtables,
+                                        slice: vslice,
+                                        morphing: vmorphing,
+                                        precomputed: PrecomputedCubic::None,
+                                        midi_gain: voice_midi_gain,
+                                    };
+                                    Self::render_active_voice_chunk(
+                                        &vctx,
+                                        &mut voice,
+                                        gain_entry,
+                                        chunk_start,
+                                        chunk_acc,
+                                    )
+                                };
                                 active[slot_idx] = if alive { Some(voice) } else { None };
                             }
                         }
                         for &slot_idx in &fading_indices[..fading_len] {
                             if let Some(mut fv) = fading[slot_idx] {
+                                let voice_midi_gain = midi_gain * fv.voice.pressure_gain();
+                                let voice_ctx = VoiceChunkContext {
+                                    midi_gain: voice_midi_gain,
+                                    ..ctx
+                                };
                                 let alive =
-                                    Self::render_fading_voice_chunk(&ctx, &mut fv, chunk_acc);
+                                    Self::render_fading_voice_chunk(&voice_ctx, &mut fv, chunk_acc);
                                 fading[slot_idx] = if alive { Some(fv) } else { None };
                             }
                         }
@@ -417,6 +461,10 @@ impl MutableInstrumentRuntime for WavetableInstrumentRuntime {
     }
 
     fn supports_occurrence_gain(&self) -> bool {
+        true
+    }
+
+    fn supports_note_pressure(&self) -> bool {
         true
     }
 

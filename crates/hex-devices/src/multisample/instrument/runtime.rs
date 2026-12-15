@@ -72,7 +72,21 @@ pub(super) struct ActiveVoice {
     pub(super) release_frames: u64,
     pub(super) source_frames: usize,
     pub(super) pitch_offset_cents: i16,
+    pub(super) timbre: u8,
+    pub(super) pressure: u8,
     pub(super) pedal_held: bool,
+}
+
+impl ActiveVoice {
+    #[inline]
+    pub(super) fn expression_gain(&self) -> f64 {
+        if self.timbre == 0 && self.pressure == 0 {
+            return 1.0;
+        }
+        let timbre_scale = 1.0 + 0.25 * (f64::from(self.timbre) / 127.0);
+        let pressure_scale = 1.0 + 0.5 * (f64::from(self.pressure) / 127.0);
+        timbre_scale * pressure_scale
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -216,8 +230,21 @@ impl MultisampleInstrumentRuntime {
         gain_at: &dyn Fn(u64) -> f64,
     ) -> Result<(), NativeInstrumentRuntimeError> {
         match event {
-            NativeInstrumentEvent::NotePressure { .. } => {
-                return Err(NativeInstrumentRuntimeError::UnsupportedNotePressure);
+            NativeInstrumentEvent::NotePressure {
+                occurrence_id,
+                value,
+                ..
+            } => {
+                if value > 127 {
+                    return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                }
+                for voice in active[..prepared.voice_limit]
+                    .iter_mut()
+                    .flatten()
+                    .filter(|v| v.occurrence_id == occurrence_id.get())
+                {
+                    voice.pressure = value;
+                }
             }
             NativeInstrumentEvent::ControlChange { cc, value, .. } => {
                 if cc > 127 || value > 127 {
@@ -289,9 +316,20 @@ impl MultisampleInstrumentRuntime {
                     }
                 }
             }
-            NativeInstrumentEvent::NoteTimbre { value, .. } => {
+            NativeInstrumentEvent::NoteTimbre {
+                occurrence_id,
+                value,
+                ..
+            } => {
                 if value > 127 {
                     return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                }
+                for voice in active[..prepared.voice_limit]
+                    .iter_mut()
+                    .flatten()
+                    .filter(|v| v.occurrence_id == occurrence_id.get())
+                {
+                    voice.timbre = value;
                 }
             }
             NativeInstrumentEvent::Expression { expression, .. } => {
@@ -386,6 +424,8 @@ impl MultisampleInstrumentRuntime {
                             release_frames: zone.release_frames,
                             source_frames: zone.source.frames(),
                             pitch_offset_cents: 0,
+                            timbre: 0,
+                            pressure: 0,
                             pedal_held: false,
                         });
                     }
@@ -416,6 +456,10 @@ impl MutableInstrumentRuntime for MultisampleInstrumentRuntime {
     }
 
     fn supports_active_occurrence_ids(&self) -> bool {
+        true
+    }
+
+    fn supports_note_pressure(&self) -> bool {
         true
     }
 

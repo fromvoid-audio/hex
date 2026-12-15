@@ -1632,3 +1632,81 @@ fn live_expression_defers_while_computer_keyboard_or_audio_publication_is_in_fli
     drop(output);
     drop(backend);
 }
+
+#[gpui::test]
+fn mpe_pitch_support_allows_subtractive_wavetable_multisample_sampler_and_fm4(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::editor::midi_canvas::creation_tests::{fixture, pump};
+    use hex_lattice_contract::NativeDeviceMetadata;
+
+    let (mut visual, editor, _environment, _) = fixture(cx);
+    let track = editor.read_with(&visual, |view, _| view.selected_track.unwrap());
+
+    let cases = [
+        (
+            "sine",
+            hex_project::default_instrument_state().unwrap(),
+            false,
+        ),
+        (
+            "fm4",
+            hex_devices::fm4::device::FM4_DEFINITION
+                .default_state()
+                .unwrap(),
+            true,
+        ),
+        (
+            "subtractive",
+            hex_devices::subtractive::SUBTRACTIVE_DEFINITION
+                .default_state()
+                .unwrap(),
+            true,
+        ),
+        (
+            "wavetable",
+            hex_devices::wavetable::WAVETABLE_DEFINITION
+                .default_state()
+                .unwrap(),
+            true,
+        ),
+        (
+            "multisample",
+            hex_devices::multisample::MULTISAMPLE_DEFINITION
+                .default_state()
+                .unwrap(),
+            true,
+        ),
+        (
+            "sampler",
+            hex_devices::sampler::state::empty_state().unwrap(),
+            true,
+        ),
+    ];
+
+    for (label, state, expected) in cases {
+        editor.update(&mut visual, |view, _| {
+            let replacing = view
+                .state
+                .as_ref()
+                .and_then(|s| s.project.track(track)?.instrument())
+                .map(|instrument| instrument.id());
+            assert!(view.enqueue(hex_session::service::Request::Edit(
+                hex_project::Command::from(hex_project::DeviceCommand::LoadInstrument {
+                    track,
+                    replacing,
+                    state,
+                    device_name: label.into(),
+                })
+            )));
+        });
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.controller_target_supports_mpe_pitch(),
+                expected,
+                "unexpected MPE pitch support for {label}"
+            );
+        });
+    }
+}

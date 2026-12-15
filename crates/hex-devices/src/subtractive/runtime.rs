@@ -17,10 +17,41 @@ pub(super) struct Voice {
     pub(super) steps: [u64; 2],
     pub(super) caps: [u8; 2],
     pub(super) pitch_offset_cents: i16,
+    pub(super) timbre: u8,
+    pub(super) pressure: u8,
     pub(super) filter: [SvfSection; 2],
 }
 
 impl Voice {
+    #[inline]
+    pub(super) fn has_expression(&self) -> bool {
+        self.timbre != 0 || self.pressure != 0
+    }
+
+    #[inline]
+    pub(super) fn filter_coeffs(
+        &self,
+        sample_rate: u32,
+        base_cutoff_hz: f64,
+        resonance_pct: f64,
+        base_fc: FilterCoeffs,
+    ) -> FilterCoeffs {
+        if self.timbre == 0 {
+            return base_fc;
+        }
+        let semitones = 36.0 * (f64::from(self.timbre) / 127.0);
+        let cutoff = (base_cutoff_hz * 2.0_f64.powf(semitones / 12.0)).clamp(20.0, 20_000.0);
+        FilterCoeffs::compute(sample_rate, cutoff, resonance_pct)
+    }
+
+    #[inline]
+    pub(super) fn pressure_gain(&self) -> f64 {
+        if self.pressure == 0 {
+            1.0
+        } else {
+            1.0 + 0.5 * (f64::from(self.pressure) / 127.0)
+        }
+    }
     pub(super) fn advance_metadata(&mut self, frames: u64) {
         if self.id == 0 {
             return;
