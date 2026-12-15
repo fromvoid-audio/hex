@@ -438,6 +438,145 @@ fn destinations(
                 _ => {}
             }
         }
+        let allows_daw = bank
+            .sources()
+            .iter()
+            .find(|slot| slot.id == choice.source.source)
+            .is_some_and(source_supports_daw_wide_targets);
+        if allows_daw {
+            add(
+                "main · volume".into(),
+                MappingTarget::Mixer(MixerModulationTarget::MainGain),
+                ModulationDestination::Mixer(MixerModulationTarget::MainGain),
+            );
+            for track in state.project.tracks() {
+                let track_name = track.name().to_lowercase();
+                let gain = MixerModulationTarget::TrackGain(track.id());
+                add(
+                    format!("{track_name} · volume"),
+                    MappingTarget::Mixer(gain),
+                    ModulationDestination::Mixer(gain),
+                );
+                let pan = MixerModulationTarget::TrackPan(track.id());
+                add(
+                    format!("{track_name} · pan"),
+                    MappingTarget::Mixer(pan),
+                    ModulationDestination::Mixer(pan),
+                );
+                for ret in state.project.return_tracks() {
+                    let send = MixerModulationTarget::TrackSend {
+                        track: track.id(),
+                        return_track: ret.id(),
+                    };
+                    add(
+                        format!("{track_name} · send {}", ret.name().to_lowercase()),
+                        MappingTarget::Mixer(send),
+                        ModulationDestination::Mixer(send),
+                    );
+                }
+            }
+            for ret in state.project.return_tracks() {
+                let ret_name = ret.name().to_lowercase();
+                let gain = MixerModulationTarget::ReturnGain(ret.id());
+                add(
+                    format!("{ret_name} · volume"),
+                    MappingTarget::Mixer(gain),
+                    ModulationDestination::Mixer(gain),
+                );
+                let pan = MixerModulationTarget::ReturnPan(ret.id());
+                add(
+                    format!("{ret_name} · pan"),
+                    MappingTarget::Mixer(pan),
+                    ModulationDestination::Mixer(pan),
+                );
+            }
+            for peer in state.project.devices() {
+                let peer_id = peer.id();
+                if peer_id == device.id()
+                    || matches!(
+                        peer.state().type_id(),
+                        hex_lattice_contract::VST3_DEVICE_TYPE_ID
+                            | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
+                    )
+                    || peer_route_would_cycle(&state.project, device.id(), peer_id)
+                {
+                    continue;
+                }
+                let Some(peer_loc) = state.project.device_location(peer_id) else {
+                    continue;
+                };
+                let peer_class = match peer_loc.class {
+                    hex_project::DeviceUnitClass::Instrument => NativeDeviceClass::Instrument,
+                    hex_project::DeviceUnitClass::Effect => NativeDeviceClass::Effect,
+                    hex_project::DeviceUnitClass::MidiProcessor => NativeDeviceClass::MidiProcessor,
+                };
+                let Ok(peer_view) =
+                    hex_engine::native_device_view_for_class(peer_class, peer.state())
+                else {
+                    continue;
+                };
+                let owner_prefix = match peer_loc.owner {
+                    hex_project::DeviceOwner::Track(tid) => state
+                        .project
+                        .track(tid)
+                        .map_or_else(|| "track".to_string(), |t| t.name().to_lowercase()),
+                    hex_project::DeviceOwner::Return(rid) => state
+                        .project
+                        .return_tracks()
+                        .iter()
+                        .find(|r| r.id() == rid)
+                        .map_or_else(|| "return".to_string(), |r| r.name().to_lowercase()),
+                    hex_project::DeviceOwner::Main => "main".to_string(),
+                    hex_project::DeviceOwner::Source(sid) => state
+                        .project
+                        .native_source(sid)
+                        .and_then(|s| s.receiver())
+                        .and_then(|tid| state.project.track(tid))
+                        .map_or_else(|| "source".to_string(), |t| t.name().to_lowercase()),
+                };
+                let peer_name = peer_view.name.to_lowercase();
+                for row in &peer_view.parameters {
+                    let param_id = row.descriptor.id;
+                    if row.enabled
+                        && row
+                            .semantics
+                            .is_some_and(|s| s.modulation == ParameterModulation::SampleRate)
+                    {
+                        add(
+                            format!(
+                                "{owner_prefix} · {peer_name} · {}",
+                                row.descriptor.label.to_lowercase()
+                            ),
+                            MappingTarget::PeerDevice(peer_id, param_id),
+                            ModulationDestination::PeerDevice {
+                                device: peer_id,
+                                device_type: peer.state().type_id(),
+                                target: DeviceAutomationTarget::Parameter(param_id),
+                                vst3_class: None,
+                            },
+                        );
+                    }
+                }
+                if hex_engine::project_device_host_gain_modulation_supported(
+                    &state.project,
+                    peer_id,
+                ) {
+                    for stage in [HostGainTarget::Input, HostGainTarget::Output] {
+                        let (target, _, label) = stage.mapping();
+                        add(
+                            format!("{owner_prefix} · {peer_name} · {label}"),
+                            MappingTarget::PeerHostGain(peer_id, stage),
+                            ModulationDestination::PeerDevice {
+                                device: peer_id,
+                                device_type: peer.state().type_id(),
+                                target,
+                                vst3_class: None,
+                            },
+                        );
+                    }
+                }
+            }
+        }
     }
     targets
 }

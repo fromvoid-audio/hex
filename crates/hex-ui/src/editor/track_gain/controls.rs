@@ -250,20 +250,29 @@ impl EditorView {
             let _ = control.set_external_style(theme::control_style(&*cx), cx);
             let _ = control.set_external_value(f64::from(active.unwrap_or(track.gain())), cx);
         });
+        let mod_overlay = crate::editor::device_panel::mixer_target_overlay(
+            self,
+            cx,
+            hex_project::MixerModulationTarget::TrackGain(id),
+        );
         if presentation == NumericControlPresentation::MixerFader {
             div()
+                .relative()
                 .flex()
                 .w(px(fader_width.unwrap_or(hex_widgets::MIXER_FADER_WIDTH)))
                 .h_full()
                 .flex_shrink_0()
                 .child(binding.entity.clone())
+                .children(mod_overlay)
         } else {
             div()
+                .relative()
                 .flex()
                 .flex_1()
                 .min_w(px(60.0))
                 .h(px(18.0))
                 .child(binding.entity.clone())
+                .children(mod_overlay)
         }
     }
 }
@@ -676,22 +685,35 @@ impl EditorView {
                 let _ = control.set_external_value(f64::from(active.unwrap_or(canonical)), cx);
             }
         });
+        let mod_target = match key {
+            MixerKey::Balance(track) => hex_project::MixerModulationTarget::TrackPan(track),
+            MixerKey::MainGain => hex_project::MixerModulationTarget::MainGain,
+            MixerKey::ReturnGain(ret) => hex_project::MixerModulationTarget::ReturnGain(ret),
+        };
+        let mod_overlay = crate::editor::device_panel::mixer_target_overlay(self, cx, mod_target);
         match presentation {
             NumericControlPresentation::MixerFader => div()
+                .relative()
                 .flex()
                 .w(px(fader_width.unwrap_or(hex_widgets::MIXER_FADER_WIDTH)))
                 .h_full()
                 .flex_shrink_0()
-                .child(binding.entity.clone()),
-            NumericControlPresentation::MixerDial => {
-                div().flex().flex_shrink_0().child(binding.entity.clone())
-            }
+                .child(binding.entity.clone())
+                .children(mod_overlay),
+            NumericControlPresentation::MixerDial => div()
+                .relative()
+                .flex()
+                .flex_shrink_0()
+                .child(binding.entity.clone())
+                .children(mod_overlay),
             _ => div()
+                .relative()
                 .flex()
                 .flex_1()
                 .min_w(px(60.0))
                 .h(px(18.0))
-                .child(binding.entity.clone()),
+                .child(binding.entity.clone())
+                .children(mod_overlay),
         }
     }
 }
