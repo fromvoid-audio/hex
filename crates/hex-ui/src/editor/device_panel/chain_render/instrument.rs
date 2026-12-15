@@ -164,6 +164,7 @@ pub(in crate::editor) fn render_instrument(
                             device_view,
                         )
                     };
+                    let body = package_panel::with_sample(view, cx, track, device, body);
                     let fm4_source = device_view.type_id.as_str() == Ok("hex.instrument.fm4")
                         && view
                             .state

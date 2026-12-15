@@ -77,6 +77,11 @@ impl Project {
         Ok(())
     }
 
+    /// Look up a device binding without walking every project asset on repaint.
+    pub fn device_asset(&self, key: hex_lattice_contract::DeviceAssetKey) -> Option<&crate::Asset> {
+        self.asset(AssetId(key.value()))
+    }
+
     pub(crate) fn device_asset_ids(&self) -> impl Iterator<Item = AssetId> + '_ {
         self.devices()
             .flat_map(|device| device.authored_states())
@@ -294,23 +299,23 @@ mod tests {
         else {
             panic!("asset")
         };
+        let binding = editor
+            .project()
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .state()
+            .asset_references()[0];
         assert_eq!(
-            editor
-                .project()
-                .track(track)
-                .unwrap()
-                .instrument()
-                .unwrap()
-                .state()
-                .asset_references()[0]
-                .asset
-                .value(),
-            asset.value()
+            editor.project().device_asset(binding.asset).unwrap().id(),
+            asset
         );
         let loaded = editor.project().snapshot();
         assert!(editor.execute(command()).is_err());
         assert_eq!(editor.project().snapshot(), loaded);
         assert!(editor.undo());
+        assert!(editor.project().device_asset(binding.asset).is_none());
         assert_eq!(editor.project().assets().count(), 0);
         assert!(
             editor

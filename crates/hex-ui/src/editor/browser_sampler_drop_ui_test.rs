@@ -161,22 +161,50 @@ fn browser_sample_drop_loads_the_target_sampler_not_the_selected_track(cx: &mut 
 fn browser_sample_real_drop_targets_load_one_sampler_and_preserve_other_tracks(
     cx: &mut TestAppContext,
 ) {
+    exercise_sample_drops(
+        cx,
+        &[
+            "panel",
+            "arrangement-header",
+            "console-header",
+            "sampler-card",
+        ],
+    );
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[gpui::test]
+#[ignore = "requires signed sampler from build_synth_candidates.py in HEX_TEST_SAMPLER"]
+fn installed_sample_card_receives_drop_and_shows_bound_waveform(cx: &mut TestAppContext) {
+    use hex_session::package_ingress::{InstallOutcome, PendingDeviceInstall, activate_installed};
+    let path = std::path::PathBuf::from(std::env::var_os("HEX_TEST_SAMPLER").unwrap());
+    let directory = PreferencesTestDirectory::new();
+    let root = directory.0.join("library");
+    let InstallOutcome::Installed(record) = PendingDeviceInstall::inspect(&path)
+        .unwrap()
+        .install_approved(&root)
+        .unwrap()
+    else {
+        panic!("fresh library")
+    };
+    activate_installed(&root, &record).unwrap();
+    exercise_sample_drops(cx, &["package-card"]);
+}
+
+fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
     use crate::editor::{EditorMode, device_panel::DevicePanelOwner, worker_ui_fixture};
     use gpui::size;
     use hex_session::service::Request;
     use std::time::{Duration, Instant};
 
-    for route in [
-        "panel",
-        "arrangement-header",
-        "console-header",
-        "sampler-card",
-    ] {
+    for &route in routes {
         let directory = PreferencesTestDirectory::new();
         let path = directory.0.join("loop.WAV");
         std::fs::write(&path, mono_pcm_wav(480)).unwrap();
-        let existing = route == "sampler-card";
-        let type_id = if existing {
+        let existing = route.ends_with("-card");
+        let type_id = if route == "package-card" {
+            "hex.pkg.sampler.modes"
+        } else if existing {
             "hex.instrument.sampler"
         } else {
             "hex.utility"
@@ -255,6 +283,9 @@ fn browser_sample_real_drop_targets_load_one_sampler_and_preserve_other_tracks(
             cx.notify();
         });
         visual.run_until_parked();
+        if route == "package-card" {
+            assert!(visual.debug_bounds("package-sample-empty").is_some());
+        }
         let source = visual.debug_bounds("browser-entry-0").unwrap().center();
         visual.simulate_mouse_down(source, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(
@@ -320,7 +351,11 @@ fn browser_sample_real_drop_targets_load_one_sampler_and_preserve_other_tracks(
             let sampler = target.instrument().unwrap();
             assert_eq!(
                 sampler.state().type_id().as_str(),
-                Ok("hex.instrument.sampler")
+                Ok(if existing {
+                    type_id
+                } else {
+                    "hex.instrument.sampler"
+                })
             );
             assert_eq!(sampler.state().asset_references().len(), 1);
             assert_eq!(state.project.assets().count(), 1);
@@ -329,7 +364,16 @@ fn browser_sample_real_drop_targets_load_one_sampler_and_preserve_other_tracks(
             }
             assert!(view.browser.active_audio_drag.is_none());
         });
-        if route == "panel" {
+        if route == "package-card" {
+            editor.update(&mut visual, |view, cx| {
+                view.selected_track = Some(track);
+                view.device_panel.owner = Some(DevicePanelOwner::Track(track));
+                cx.notify();
+            });
+            visual.run_until_parked();
+            assert!(visual.debug_bounds("package-sample-waveform").is_some());
+        }
+        if matches!(route, "panel" | "package-card") {
             let loaded = editor.read_with(&visual, |view, _| {
                 Arc::clone(&view.state.as_ref().unwrap().project)
             });
@@ -347,6 +391,37 @@ fn browser_sample_real_drop_targets_load_one_sampler_and_preserve_other_tracks(
             editor.read_with(&visual, |view, _| {
                 assert_eq!(view.state.as_ref().unwrap().project, loaded)
             });
+        }
+        if route == "package-card" {
+            let replacement = directory.0.join("next.wav");
+            std::fs::write(&replacement, mono_pcm_wav(960)).unwrap();
+            let id = old_sampler.unwrap();
+            editor.update(&mut visual, |view, cx| {
+                view.drop_external_paths_on_sampler(
+                    std::slice::from_ref(&replacement),
+                    hex_session::service::SamplerParameterOwner::Track(track),
+                    id,
+                    cx,
+                )
+            });
+            wait_for_revision(&mut fixture, &mut visual, before.revision + 4);
+            let check_binding = |visual: &VisualTestContext, expected: &std::path::Path| {
+                editor.read_with(visual, |view, _| {
+                    let project = &view.state.as_ref().unwrap().project;
+                    let current = project.track(track).unwrap().instrument().unwrap();
+                    assert_eq!(current.id(), id);
+                    assert_eq!(current.state().type_id().as_str(), Ok(type_id));
+                    let reference = current.state().asset_references()[0];
+                    assert_eq!(
+                        project.device_asset(reference.asset).unwrap().path(),
+                        expected
+                    );
+                });
+            };
+            check_binding(&visual, &replacement);
+            editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+            wait_for_revision(&mut fixture, &mut visual, before.revision + 5);
+            check_binding(&visual, &path);
         }
         fixture.finish(cx);
     }
