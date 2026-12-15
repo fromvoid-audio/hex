@@ -1157,14 +1157,15 @@ static int32_t d(HexAbiDescriptor* o) {
     o->abi_version = HEX_PACKAGE_ABI_VERSION_V1; o->device_kind = HEX_DEVICE_KIND_INSTRUMENT;
     o->state_version = 1u; o->ui_version = 1u; o->package_major = 1u;
     o->capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_PARAMETER_EVENTS | HEX_CAP_ZERO_LATENCY;
-    o->parameter_count = 1u;
+    if (PARAM_COUNT > HEX_PACKAGE_ABI_MAX_PARAMS) o->capabilities |= HEX_CAP_WIDE_PARAMETERS;
+    o->parameter_count = PARAM_COUNT;
     write_str(o->type_id, HEX_PACKAGE_ABI_MAX_TYPE_ID_BYTES, "hex.pkg.nopersist", &o->type_id_len);
     return HEX_ABI_OK;
 }
 static int32_t pd(uint32_t idx, HexAbiParameterDescriptor* o) {
-    if (idx != 0u) return HEX_ABI_INVALID_ARG;
+    if (idx >= PARAM_COUNT) return HEX_ABI_INVALID_ARG;
     memset(o, 0, sizeof(*o));
-    o->struct_size = (uint32_t)sizeof(*o); o->id = 1u; o->min = 0.0f; o->max = 2.0f; o->default_value = 0.25f;
+    o->struct_size = (uint32_t)sizeof(*o); o->id = PARAM_COUNT - idx; o->min = 0.0f; o->max = 2.0f; o->default_value = 0.25f;
     write_str(o->name, HEX_PACKAGE_ABI_MAX_PARAM_NAME_BYTES, "level", &o->name_len);
     return HEX_ABI_OK;
 }
@@ -1180,7 +1181,7 @@ static int32_t p(void* i, const HexAbiProcessContext* ctx, const float* in_s, fl
     (void)in_s; NoPersist* st = (NoPersist*)i; uint32_t pi = 0u, ni = 0u;
     for (uint32_t f = 0u; f < ctx->frames; ++f) {
         while (pe && pi < ctx->param_event_count && pe[pi].sample_offset <= f) {
-            if (pe[pi].parameter_id == 1u) st->level = pe[pi].value;
+            if (pe[pi].parameter_id == PARAM_COUNT && ctx->param_event_count == PARAM_COUNT) st->level = pe[pi].value;
             ++pi;
         }
         while (ne && ni < ctx->note_event_count && ne[ni].sample_offset <= f) {
@@ -1198,39 +1199,45 @@ int32_t hex_device_abi_v1_entry(uint32_t v, HexAbiVtableV1* vt) {
     vt->abi_version = v; vt->describe = d; vt->parameter_descriptor = pd; vt->create = c; vt->destroy = x; vt->set_state = ss_noop; vt->get_state = gs_noop; vt->process = p; return HEX_ABI_OK;
 }
 "#;
-    let np_dylib = compile_inline_fixture(&tmp, "nopersist", c_no_persist);
-    let np_def =
-        InstalledPackageInstrument::load_on_control(&np_dylib, "hex.factory", [0x77; 32]).unwrap();
-    let np_id = DeviceTypeId::new("hex.pkg.nopersist").unwrap();
-    let defs: [&dyn NativeInstrumentDefinition; 1] = [&np_def];
-    let reg = NativeInstrumentRegistry::new(&defs).unwrap();
-    let default_state = reg.default_state(np_id).unwrap();
-    let authored_state = reg
-        .patch_parameter(
-            &default_state,
-            ParameterId::from_static(1),
-            ParameterValue::Float(1.75),
-        )
-        .unwrap();
-    let prepared = reg.prepare_instrument(&authored_state, &ctx).unwrap();
-    let factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
-    let mut rt = factory.create_runtime();
-    let mut buf = [[0.0f32; 2]; 8];
-    rt.process_block(
-        &[NativeInstrumentEvent::NoteOn {
-            frame_offset: 0,
-            occurrence_id: 1,
-            pitch: 60,
-            velocity: 100,
-        }],
-        &mut buf,
-        &EMPTY_DEVICE_RESOURCES,
-    );
-    assert!(
-        (buf[0][0] - 1.75).abs() < 1e-6,
-        "non-persistent instrument must receive initial authored base_values (1.75), got {}",
-        buf[0][0]
-    );
+    for count in [1, 518] {
+        // Descriptors arrive in reverse order. Only the last runtime slot
+        // controls the output, and only if the whole bank arrived together.
+        let source = format!("#define PARAM_COUNT {count}u\n{c_no_persist}");
+        let np_dylib = compile_inline_fixture(&tmp, &format!("nopersist{count}"), &source);
+        let np_def =
+            InstalledPackageInstrument::load_on_control(&np_dylib, "hex.factory", [0x77; 32])
+                .unwrap();
+        let np_id = DeviceTypeId::new("hex.pkg.nopersist").unwrap();
+        let defs: [&dyn NativeInstrumentDefinition; 1] = [&np_def];
+        let reg = NativeInstrumentRegistry::new(&defs).unwrap();
+        let default_state = reg.default_state(np_id).unwrap();
+        let authored_state = reg
+            .patch_parameter(
+                &default_state,
+                ParameterId::new(count).unwrap(),
+                ParameterValue::Float(1.75),
+            )
+            .unwrap();
+        let prepared = reg.prepare_instrument(&authored_state, &ctx).unwrap();
+        let factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
+        let mut rt = factory.create_runtime();
+        let mut buf = [[0.0f32; 2]; 8];
+        rt.process_block(
+            &[NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 1,
+                pitch: 60,
+                velocity: 100,
+            }],
+            &mut buf,
+            &EMPTY_DEVICE_RESOURCES,
+        );
+        assert!(
+            (buf[0][0] - 1.75).abs() < 1e-6,
+            "non-persistent instrument must receive initial authored base_values (1.75), got {}",
+            buf[0][0]
+        );
+    }
 }
 
 #[test]

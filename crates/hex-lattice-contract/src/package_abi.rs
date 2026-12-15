@@ -99,12 +99,12 @@ pub const PACKAGE_ABI_MAGIC: u32 = 0x4845_5844;
 pub const PACKAGE_ABI_VERSION_V1: u32 = 1;
 /// Hard per-block frame bound matching Hex's bounded audio processing blocks.
 pub const PACKAGE_ABI_MAX_FRAMES: u32 = 512;
-/// Maximum parameters declared by a v1 native device package.
+/// Default limit for parameters declared by a v1 native device package.
 pub const PACKAGE_ABI_MAX_PARAMS: u32 = 64;
-/// Explicitly negotiated effect capacity. Same-sample changes are indivisible.
+/// Explicitly negotiated effect or instrument capacity. Same-sample changes are indivisible.
 pub const PACKAGE_ABI_WIDE_PARAMS: u32 = 640;
 pub const CAP_WIDE_PARAMETERS: u64 = 1 << 15;
-/// Maximum sample-offset parameter events per process call.
+/// Default limit for sample-offset parameter events per process call.
 pub const PACKAGE_ABI_MAX_PARAM_EVENTS: u32 = 64;
 /// Maximum sample-offset MIDI/note events per process call.
 pub const PACKAGE_ABI_MAX_NOTE_EVENTS: u32 = 64;
@@ -345,9 +345,7 @@ impl AbiDescriptor {
             return Err(AbiStatus::InvalidArg);
         }
         let limit = if self.capabilities & CAP_WIDE_PARAMETERS != 0 {
-            if self.device_kind != DEVICE_KIND_AUDIO_EFFECT
-                || self.capabilities & CAP_PARAMETER_EVENTS == 0
-            {
+            if self.capabilities & CAP_PARAMETER_EVENTS == 0 {
                 return Err(AbiStatus::InvalidArg);
             }
             PACKAGE_ABI_WIDE_PARAMS
