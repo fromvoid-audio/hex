@@ -83,43 +83,11 @@ def sign_bytes(message: bytes, key: Path, openssl: str) -> bytes:
     return signature
 
 
-def build_package(
-    *,
-    c_source: Path,
-    type_id: str,
-    display_name: str,
-    publisher_id: str,
-    device_kind: int,
-    capabilities: int,
-    version: tuple[int, int, int],
-    state_version: int,
-    ui_version: int,
-    ui_schema: dict[str, Any] | None,
-    notice_text: str,
-    auth_token: str,
-    reviewer_note: str,
-    out_archive: Path,
-    out_receipt: Path,
-    expected_sdk_header_sha256: str | None = None,
-    rust_dsp: Path | None = None,
-    static_library: Path | None = None,
-    resources: Path | None = None,
-    signing_key: Path | None = None,
-    openssl: str = "openssl",
-    cc: str = "clang",
-    min_os_version: str = "14.0",
-) -> dict[str, Any]:
-    if not PINNED_ABI_HEADER.is_file():
-        raise RuntimeError(f"pinned ABI header missing: {PINNED_ABI_HEADER}")
-    actual_sdk_sha = sha256_file(PINNED_ABI_HEADER)
-    if expected_sdk_header_sha256 and actual_sdk_sha != expected_sdk_header_sha256:
-        raise ValueError(
-            f"SDK ABI header mismatch: expected {expected_sdk_header_sha256}, got {actual_sdk_sha}"
-        )
-    if not c_source.is_file():
-        raise FileNotFoundError(f"device source missing: {c_source}")
+HARDWARE_KINDS = (4, 5)
 
-    target_os, target_arch = host_target()
+
+def compile_module(c_source: Path, rust_dsp: Path | None, static_library: Path | None,
+                   cc: str, target_os: str, type_id: str, capabilities: int) -> tuple[str, bytes]:
     ext = "dylib" if target_os == "macos" else ("dll" if target_os == "windows" else "so")
     native_rel = f"bin/device.{ext}"
 
@@ -172,7 +140,59 @@ def build_package(
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
             raise RuntimeError(f"native build failed:\n{res.stderr}")
-        native_bytes = tmp_native.read_bytes()
+        return native_rel, tmp_native.read_bytes()
+
+
+def build_package(
+    *,
+    c_source: Path,
+    type_id: str,
+    display_name: str,
+    publisher_id: str,
+    device_kind: int,
+    capabilities: int,
+    version: tuple[int, int, int],
+    state_version: int,
+    ui_version: int,
+    ui_schema: dict[str, Any] | None,
+    notice_text: str,
+    auth_token: str,
+    reviewer_note: str,
+    out_archive: Path,
+    out_receipt: Path,
+    expected_sdk_header_sha256: str | None = None,
+    rust_dsp: Path | None = None,
+    static_library: Path | None = None,
+    resources: Path | None = None,
+    signing_key: Path | None = None,
+    openssl: str = "openssl",
+    cc: str = "clang",
+    min_os_version: str = "14.0",
+) -> dict[str, Any]:
+    if not PINNED_ABI_HEADER.is_file():
+        raise RuntimeError(f"pinned ABI header missing: {PINNED_ABI_HEADER}")
+    actual_sdk_sha = sha256_file(PINNED_ABI_HEADER)
+    if expected_sdk_header_sha256 and actual_sdk_sha != expected_sdk_header_sha256:
+        raise ValueError(
+            f"SDK ABI header mismatch: expected {expected_sdk_header_sha256}, got {actual_sdk_sha}"
+        )
+    if not c_source.is_file():
+        raise FileNotFoundError(f"device source missing: {c_source}")
+
+    target_os, target_arch = host_target()
+    profile = device_kind in HARDWARE_KINDS
+    if profile:
+        if capabilities or rust_dsp or static_library or ui_schema is not None or resources:
+            raise ValueError("hardware profiles accept settings only")
+        native_rel = "host/device.json"
+        with c_source.open("rb") as source:
+            native_bytes = source.read(4097)
+        if len(native_bytes) > 4096:
+            raise ValueError("hardware profile exceeds 4096 bytes")
+    else:
+        native_rel, native_bytes = compile_module(
+            c_source, rust_dsp, static_library, cc, target_os, type_id, capabilities
+        )
 
     files: list[tuple[str, bytes]] = [(native_rel, native_bytes)]
     assets: list[str] = []
@@ -183,9 +203,10 @@ def build_package(
         ui_bytes = (json.dumps(ui_schema, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
         files.append((ui_rel, ui_bytes))
 
-    notice_rel = "notices/NOTICE.txt"
-    files.append((notice_rel, notice_text.encode("utf-8")))
-    assets.append(notice_rel)
+    if not profile:
+        notice_rel = "notices/NOTICE.txt"
+        files.append((notice_rel, notice_text.encode("utf-8")))
+        assets.append(notice_rel)
 
     presets: list[str] = []
     if resources is not None:
@@ -279,9 +300,9 @@ def build_package(
         "ui_version": ui_version,
         "target_os": target_os,
         "target_arch": target_arch,
-        "compiler": compiler_identity(cc),
+        "compiler": None if profile else compiler_identity(cc),
         "source_path": str(c_source),
-        "source_sha256": sha256_file(c_source),
+        "source_sha256": content_digests[native_rel] if profile else sha256_file(c_source),
         "sdk_abi_header": str(PINNED_ABI_HEADER.relative_to(REPO_ROOT)),
         "sdk_abi_header_sha256": actual_sdk_sha,
         "archive_path": str(out_archive),

@@ -24,6 +24,34 @@ def verify(sdk: Path) -> None:
                 raise RuntimeError(f"expected {expected_error}, got {result.stderr}")
 
         run("new", "invalid", "--publisher", "example.audio", "--type-id", "example.invalid",
+            "--external-audio", "--rust", expected_error="no DSP module")
+        for name, field in [("external_audio", "send_pair"), ("external_instrument", "midi_channel")]:
+            run("new", name, "--publisher", "example.audio", "--type-id", f"example.{name}",
+                "--" + name.replace("_", "-"))
+            folder = root / name
+            run("build", name, "--key", key)
+            archive = folder / "dist" / f"{name}.hexdevice"
+            run("validate", archive)
+            data = archive.read_bytes()
+            offset = 12 + int.from_bytes(data[8:12], "little")
+            header = json.loads(data[12:offset])
+            profile = folder / "hardware.json"
+            if ([entry["path"] for entry in header["entries"]] != ["host/device.json"]
+                    or data[offset:] != profile.read_bytes()):
+                raise RuntimeError("expected only the hardware settings")
+            settings = json.loads(profile.read_text())
+            settings[field] = 32
+            profile.write_text(json.dumps(settings))
+            run("build", name, "--key", key, expected_error="invalid hardware profile")
+            profile.write_bytes(data[offset:] + b" " * 4097)
+            run("build", name, "--key", key, expected_error="exceeds 4096 bytes")
+            profile.write_bytes(data[offset:])
+            (folder / "device.c").touch()
+            run("build", name, "--key", key, expected_error="settings only")
+            if archive.read_bytes() != data:
+                raise RuntimeError("failed build replaced a good hardware profile")
+            print(f"{name} passed")
+        run("new", "invalid", "--publisher", "example.audio", "--type-id", "example.invalid",
             "--instrument", "--sidechain", expected_error="sidechain requires an effect")
         run("new", "invalid", "--publisher", "example.audio", "--type-id", "example.invalid",
             "--midi", "--sidechain", expected_error="sidechain requires an effect")
