@@ -574,7 +574,10 @@ fn packaged_utility_and_sine_schemas_validate_refuse_unknown_widgets_and_enforce
     // Type-ID independence check: `package_panel` production modules never branch on device type IDs.
     for (name, src) in [
         ("package_panel.rs", include_str!("../package_panel.rs")),
-        ("parse.rs", include_str!("parse.rs")),
+        (
+            "panel.rs",
+            include_str!("../../../../../hex-storage/src/device_packages/panel.rs"),
+        ),
         ("render.rs", include_str!("render.rs")),
     ] {
         assert!(
