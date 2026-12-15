@@ -23,7 +23,12 @@ pub(in crate::editor) fn interactions_active(view: &EditorView, cx: &Context<Edi
 }
 
 pub(in crate::editor) fn record_refresh_failure(panel: &mut Panel, error: String) {
-    if is_refresh_yield(&error) {
+    if error == "vst3 parameter page differs" && panel.retry_count == 0 {
+        // The controller can change descriptors mid-read. Rebuild once
+        // before reporting repeated inconsistencies with normal backoff.
+        panel.reload_inventory();
+        panel.retry_count = 1;
+    } else if is_refresh_yield(&error) {
         panel.cache_error = None;
         panel.retry_count = 0;
         panel.next_query_at = Instant::now();

@@ -2245,3 +2245,79 @@ fn vst3_refresh_keeps_the_new_gain_preview_and_preserves_the_authored_mix_lane(
         assert_eq!(*view.state.as_ref().unwrap().project, *model.project());
     });
 }
+
+#[gpui::test]
+fn parameter_page_mismatch_reloads_inventory_once_before_reporting_failure(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (project, track, device) = parameter_project();
+    let (_, editor) = crate::editor::clip_drag_ui_test::editor_window(cx, project, Arc::default());
+    editor.update(cx, |view, cx| {
+        let owner = DevicePanelOwner::Track(track);
+        view.device_panel.owner = Some(owner);
+        ensure_panel(view, device, cx);
+        let panels = &mut view.device_panel.vst3_parameters.panels;
+        let panel = panels.get_mut(&device).unwrap();
+        panel.cache_loading = false;
+        let binding = hex_lattice_contract::ForeignProcessorBinding {
+            root: 1,
+            instance: device.value(),
+            graph: 3,
+            epoch: 4,
+        };
+        panel.source = Some(binding);
+        panel.result = Some(Arc::new(vec![layout_row(0.25, true, 1)]));
+        panel.total = Some(1);
+        panel.descriptor_signature = Some([7; 32]);
+        panel.priority_page = Some(0);
+        let mismatch = "vst3 parameter page differs";
+        record_refresh_failure(panel, mismatch.into());
+        assert!(panel.rows().is_none());
+        assert!(panel.source.is_none());
+        assert!(panel.cache_error.is_none());
+        assert_eq!(
+            lifecycle::next_refresh_target(
+                vec![device],
+                owner,
+                panels,
+                Some(device),
+                Instant::now(),
+                |_| true
+            ),
+            Some((device, None))
+        );
+        let panel = panels.get_mut(&device).unwrap();
+        record_refresh_failure(panel, mismatch.into());
+        assert_eq!(panel.cache_error.as_deref(), Some(mismatch));
+        assert!(panel.next_query_at > Instant::now());
+
+        let query = PluginParameterQuery {
+            page_first: None,
+            ..panel.query
+        };
+        let source = AppliedAudioSource {
+            context: query.context,
+            output_identity: query.output_identity,
+            audio_revision: 1,
+        };
+        view.device_panel.vst3_parameters.in_flight = Some((query, source));
+        let fresh = layout_row(0.75, true, 2);
+        assert!(apply_result(
+            view,
+            PluginParameterResult {
+                query,
+                source: Some(binding),
+                descriptor_signature: Some([8; 32]),
+                total: 1,
+                rows: Ok(vec![fresh.clone()]),
+            },
+            query.context.editor_revision,
+            Some(source),
+            cx
+        ));
+        let panel = &view.device_panel.vst3_parameters.panels[&device];
+        assert_eq!(panel.rows().unwrap(), [fresh]);
+        assert_eq!(panel.retry_count, 0);
+        assert!(panel.cache_error.is_none());
+    });
+}

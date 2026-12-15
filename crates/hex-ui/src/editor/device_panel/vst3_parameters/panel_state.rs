@@ -2,6 +2,28 @@
 use super::*;
 
 impl Panel {
+    /// Discard page coordinates and edit authority together. Keep the touched
+    /// parameter ID so the fresh inventory can resolve it on the new page.
+    pub(super) fn reload_inventory(&mut self) {
+        self.cache_error = None;
+        self.result = None;
+        self.source = None;
+        self.descriptor_signature = None;
+        self.total = None;
+        self.knobs.clear();
+        self.follow_knob = None;
+        self.priority_page = None;
+        self.pending_touch_request = None;
+        self.unchanged_page_polls = 0;
+        self.next_query_at = Instant::now();
+        self.clear_format_caches();
+        self.live_values.clear();
+        self.matched = Arc::default();
+        self.visible_pages.clear();
+        self.next_page = 0;
+        self.row_placeholders.clear();
+    }
+
     pub(super) fn rows(&self) -> Option<&[PluginParameterRow]> {
         self.result.as_ref().map(|rows| rows.as_slice())
     }

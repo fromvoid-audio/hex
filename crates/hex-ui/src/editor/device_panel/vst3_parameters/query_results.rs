@@ -280,17 +280,7 @@ pub(in crate::editor) fn apply_result(
         descriptor_signature,
         &rows,
     ) else {
-        panel.cache_error = None;
-        panel.result = None;
-        panel.source = None;
-        panel.descriptor_signature = None;
-        panel.total = None;
-        panel.knobs.clear();
-        panel.follow_knob = None;
-        panel.priority_page = None;
-        panel.pending_touch_request = None;
-        panel.unchanged_page_polls = 0;
-        panel.next_query_at = Instant::now();
+        panel.reload_inventory();
         return true;
     };
     let had_error = panel.cache_error.is_some();
