@@ -550,13 +550,15 @@ impl PreparedDrumRack {
         &self,
         resources: &dyn DeviceResources,
     ) -> Result<DrumRackRuntime, NativeInstrumentRuntimeError> {
-        self.build_runtime(|pad| {
+        let runtime = self.build_runtime(|pad| {
             pad.factory
                 .create_runtime_with_resources(&PadDeviceResources {
                     parent: resources,
                     mappings: &pad.asset_slot_map,
                 })
-        })
+        })?;
+        runtime.validate_effects()?;
+        Ok(runtime)
     }
 
     fn build_runtime<E>(
@@ -621,6 +623,10 @@ impl PreparedDrumRack {
         ];
 
         Ok(DrumRackRuntime {
+            effects_available: pads
+                .iter()
+                .flat_map(|p| p.effects.iter())
+                .all(|fx| fx.available()),
             signals: PadSignals::new(signal_capacity(&self.pads)),
             rack_id: self.rack_id,
             gain: self.gain,

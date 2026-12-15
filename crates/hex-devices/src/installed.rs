@@ -25,10 +25,7 @@ pub struct InstalledPresentation {
 }
 
 pub fn installed_presentation(id: DeviceTypeId) -> Option<&'static InstalledPresentation> {
-    EFFECTS
-        .presentation(id)
-        .or_else(|| INSTRUMENTS.presentation(id))
-        .or_else(|| MIDI.presentation(id))
+    AUDIO.presentation(id).or_else(|| MIDI.presentation(id))
 }
 
 static WRITER: Mutex<()> = Mutex::new(());
@@ -40,12 +37,12 @@ struct Slot<T: ?Sized, D: ?Sized + 'static, R> {
     registry: OnceLock<R>,
 }
 
-struct Snapshots<T: ?Sized, D: ?Sized + 'static, R> {
+struct Snapshots<T: ?Sized, D: ?Sized + 'static, R, const N: usize> {
     count: AtomicUsize,
-    slots: [Slot<T, D, R>; MAX_NATIVE_DEVICE_TYPES],
+    slots: [Slot<T, D, R>; N],
 }
 
-impl<T: ?Sized, D: ?Sized + 'static, R: Copy> Snapshots<T, D, R> {
+impl<T: ?Sized, D: ?Sized + 'static, R: Copy, const N: usize> Snapshots<T, D, R, N> {
     const fn new() -> Self {
         Self {
             count: AtomicUsize::new(0),
@@ -56,7 +53,7 @@ impl<T: ?Sized, D: ?Sized + 'static, R: Copy> Snapshots<T, D, R> {
                     definitions: OnceLock::new(),
                     registry: OnceLock::new(),
                 }
-            }; MAX_NATIVE_DEVICE_TYPES],
+            }; N],
         }
     }
 
@@ -85,11 +82,11 @@ impl<T: ?Sized, D: ?Sized + 'static, R: Copy> Snapshots<T, D, R> {
         extend: impl FnOnce(&'static T, &mut Vec<&'static D>) -> Result<(), DeviceContractError>,
         build: impl FnOnce(&'static [&'static D]) -> Result<R, DeviceContractError>,
     ) -> Result<(), DeviceContractError> {
-        if previous.len() >= MAX_NATIVE_DEVICE_TYPES {
-            return Err(DeviceContractError::InvalidDescriptor);
-        }
         let index = self.count.load(Ordering::Relaxed);
-        let slot = &self.slots[index];
+        let slot = self
+            .slots
+            .get(index)
+            .ok_or(DeviceContractError::InvalidDescriptor)?;
         slot.owner
             .set(definition)
             .map_err(|_| DeviceContractError::InvalidDescriptor)?;
@@ -112,22 +109,20 @@ impl<T: ?Sized, D: ?Sized + 'static, R: Copy> Snapshots<T, D, R> {
     }
 }
 
-static EFFECTS: Snapshots<
-    dyn NativeDeviceDefinition + Send,
-    dyn NativeDeviceDefinition,
-    NativeDeviceRegistry<'static>,
-> = Snapshots::new();
-static INSTRUMENTS: Snapshots<
-    InstrumentGeneration,
+// A single release store publishes the leaf instruments, effects and their
+// matching Drum Rack. Neither install order can leave a stale pad catalog.
+static AUDIO: Snapshots<
+    AudioGeneration,
     dyn NativeInstrumentDefinition,
     NativeInstrumentRegistry<'static>,
+    { 2 * MAX_NATIVE_DEVICE_TYPES },
 > = Snapshots::new();
 
 pub(super) fn effects() -> Option<NativeDeviceRegistry<'static>> {
-    EFFECTS.current()
+    AUDIO.latest()?.owner.get()?.effects.get().copied()
 }
 pub(super) fn instruments() -> Option<NativeInstrumentRegistry<'static>> {
-    INSTRUMENTS.current()
+    AUDIO.current()
 }
 
 fn check_type(definition: &dyn NativeDeviceMetadata) -> Result<(), DeviceContractError> {
@@ -153,28 +148,24 @@ pub fn publish_effect_on_control(
     check_type(&definition)?;
     let id = definition.type_id();
     NativeDeviceRegistry::new(&[&definition])?;
-    EFFECTS.publish(
-        Box::new(definition),
-        (id, presentation),
-        native_registry()?.definitions(),
-        |owner, next| {
-            next.push(owner);
-            Ok(())
-        },
-        NativeDeviceRegistry::new,
-    )
+    publish_audio(AudioChild::Effect(Box::new(definition)), (id, presentation))
 }
 
-// A pad and its containing rack must resolve the same approved leaves.
-// Keep both views alive with their shared immutable generation.
-struct InstrumentGeneration {
-    instrument: Box<dyn NativeInstrumentDefinition + Send>,
+enum AudioChild {
+    Effect(Box<dyn NativeDeviceDefinition + Send>),
+    Instrument(Box<dyn NativeInstrumentDefinition + Send>),
+}
+
+struct AudioGeneration {
+    child: AudioChild,
+    effect_list: OnceLock<Vec<&'static dyn NativeDeviceDefinition>>,
+    effects: OnceLock<NativeDeviceRegistry<'static>>,
     leaves: OnceLock<Vec<&'static dyn NativeInstrumentDefinition>>,
-    registry: OnceLock<NativeInstrumentRegistry<'static>>,
+    leaf_registry: OnceLock<NativeInstrumentRegistry<'static>>,
     rack: OnceLock<DrumRackDefinition<'static>>,
 }
 
-impl InstrumentGeneration {
+impl AudioGeneration {
     fn extend(
         &'static self,
         definitions: &mut Vec<&'static dyn NativeInstrumentDefinition>,
@@ -183,24 +174,59 @@ impl InstrumentGeneration {
             .iter()
             .position(|d| d.type_id() == DRUM_RACK_TYPE_ID)
             .ok_or(DeviceContractError::WrongDeviceType)?;
-        definitions.push(self.instrument.as_ref());
-        let leaves = self.leaves.get_or_init(|| {
-            definitions
-                .iter()
-                .copied()
-                .filter(|d| d.type_id() != DRUM_RACK_TYPE_ID)
-                .collect()
-        });
-        let registry = NativeInstrumentRegistry::new(leaves)?;
-        let rack = DrumRackDefinition::new(self.registry.get_or_init(|| registry))?
-            .with_effects(crate::builtin_effect_registry()?);
+        let mut effects = native_registry()?;
+        let mut leaves = *crate::native_leaf_instrument_registry()?;
+        match &self.child {
+            AudioChild::Effect(effect) => {
+                let mut next = effects.definitions().to_vec();
+                next.push(effect.as_ref());
+                effects = NativeDeviceRegistry::new(self.effect_list.get_or_init(|| next))?;
+            }
+            AudioChild::Instrument(instrument) => {
+                definitions.push(instrument.as_ref());
+                let mut next = leaves.definitions().to_vec();
+                next.push(instrument.as_ref());
+                leaves = NativeInstrumentRegistry::new(self.leaves.get_or_init(|| next))?;
+            }
+        }
+        self.effects.get_or_init(|| effects);
+        let leaves = self.leaf_registry.get_or_init(|| leaves);
+        let rack = DrumRackDefinition::new(leaves)?.with_effects(effects);
         definitions[rack_index] = self.rack.get_or_init(|| rack);
         Ok(())
     }
 }
 
+fn publish_audio(
+    child: AudioChild,
+    presentation: (DeviceTypeId, InstalledPresentation),
+) -> Result<(), DeviceContractError> {
+    let previous = native_instrument_registry()?.definitions();
+    let count = match &child {
+        AudioChild::Effect(_) => native_registry()?.definitions().len(),
+        AudioChild::Instrument(_) => previous.len(),
+    };
+    if count >= MAX_NATIVE_DEVICE_TYPES {
+        return Err(DeviceContractError::InvalidDescriptor);
+    }
+    AUDIO.publish(
+        Box::new(AudioGeneration {
+            child,
+            effect_list: OnceLock::new(),
+            effects: OnceLock::new(),
+            leaves: OnceLock::new(),
+            leaf_registry: OnceLock::new(),
+            rack: OnceLock::new(),
+        }),
+        presentation,
+        previous,
+        AudioGeneration::extend,
+        NativeInstrumentRegistry::new,
+    )
+}
+
 pub(super) fn instrument_leaves() -> Option<&'static NativeInstrumentRegistry<'static>> {
-    INSTRUMENTS.latest()?.owner.get()?.registry.get()
+    AUDIO.latest()?.owner.get()?.leaf_registry.get()
 }
 
 pub fn publish_instrument_on_control(
@@ -213,17 +239,9 @@ pub fn publish_instrument_on_control(
     check_type(&definition)?;
     let id = definition.type_id();
     NativeInstrumentRegistry::new(&[&definition])?;
-    INSTRUMENTS.publish(
-        Box::new(InstrumentGeneration {
-            instrument: Box::new(definition),
-            leaves: OnceLock::new(),
-            registry: OnceLock::new(),
-            rack: OnceLock::new(),
-        }),
+    publish_audio(
+        AudioChild::Instrument(Box::new(definition)),
         (id, presentation),
-        native_instrument_registry()?.definitions(),
-        InstrumentGeneration::extend,
-        NativeInstrumentRegistry::new,
     )
 }
 
@@ -262,6 +280,7 @@ static MIDI: Snapshots<
     MidiGeneration,
     dyn NativeMidiProcessorDefinition,
     NativeMidiProcessorRegistry<'static>,
+    MAX_NATIVE_DEVICE_TYPES,
 > = Snapshots::new();
 
 pub(super) fn midi() -> Option<NativeMidiProcessorRegistry<'static>> {
@@ -281,6 +300,10 @@ pub fn publish_midi_processor_on_control(
     check_type(&definition)?;
     let id = definition.type_id();
     NativeMidiProcessorRegistry::new(&[&definition])?;
+    let previous = crate::native_midi_processor_registry()?.definitions();
+    if previous.len() >= MAX_NATIVE_DEVICE_TYPES {
+        return Err(DeviceContractError::InvalidDescriptor);
+    }
     MIDI.publish(
         Box::new(MidiGeneration {
             processor: Box::new(definition),
@@ -288,7 +311,7 @@ pub fn publish_midi_processor_on_control(
             rack: OnceLock::new(),
         }),
         (id, presentation),
-        crate::native_midi_processor_registry()?.definitions(),
+        previous,
         MidiGeneration::extend,
         NativeMidiProcessorRegistry::new,
     )

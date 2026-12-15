@@ -14,6 +14,13 @@ pub const MAX_RESERVED_BYPASS_FRAMES: u32 = 4096;
 /// Control-prepared owned transaction factory, independent of the legacy twin
 /// factory. Construction is fallible and finishes before audio publication.
 pub trait PreparedOwnedProcessorRuntime: Send + Sync {
+    /// Opt in to independent Drum Rack twins with exact history transfer.
+    /// Report factory allocations outside the Arc payload, excluding the
+    /// process-wide module lease. No external ports or resource dependencies.
+    fn pad_factory_heap_bytes(&self) -> Option<usize> {
+        None
+    }
+
     /// Opt into latency-aligned host bypass with an independently reserved
     /// dry history pair. The exact configured delay must equal algorithmic
     /// latency and lie in 1..=MAX_RESERVED_BYPASS_FRAMES. Processing/automation,

@@ -130,6 +130,16 @@ Effects with their own transaction buffers may combine
 notes) and micro-BPM values for the next chunk only. A zero count means
 the host has no clock for that chunk.
 
+## Use an effect on a Drum Rack pad
+
+The standard effect starter supports pad inserts. Hex requires zero latency,
+a finite tail and `HEX_CAP_PROCESS_HISTORY`. Implement both history copy and
+quiet reporting. The two rack instances must be able to copy their entire
+processing history without allocating. The host can discard the scratch
+instance's progress after rendering a block. Sidechains and borrowed sample
+resources are unavailable to pad effects. Use the track chain for those
+effects or for effects with unbounded tails.
+
 ## Package MIDI processors
 
 Run `python3 scripts/build_midi_candidates.py OUT --key KEY --verify`

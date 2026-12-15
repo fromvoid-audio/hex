@@ -61,6 +61,7 @@ impl PadRuntime {
 /// (single stereo sum) and `MultiOutputInstrumentRuntime` (distinct `MAIN_STEREO`
 /// and optional `AUX_STEREO` pad outputs without silent duplication).
 pub struct DrumRackRuntime {
+    pub(super) effects_available: bool,
     pub(super) signals: PadSignals,
     pub(super) rack_id: NonZeroU64,
     pub(super) gain: f32,
@@ -484,5 +485,14 @@ pub(super) fn shift_event_offset(
             frame_offset: local_offset,
             occurrence_id,
         },
+    }
+}
+
+impl DrumRackRuntime {
+    pub(super) fn validate_effects(&self) -> Result<(), NativeInstrumentRuntimeError> {
+        if !self.effects_available {
+            return Err(NativeInstrumentRuntimeError::ResourceUnavailable);
+        }
+        Ok(())
     }
 }

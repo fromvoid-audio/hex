@@ -308,6 +308,7 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
         frame_count: usize,
         resources: &dyn DeviceResources,
     ) -> Result<(), NativeInstrumentRuntimeError> {
+        self.validate_effects()?;
         if events.len() > self.max_events_per_block {
             return Err(NativeInstrumentRuntimeError::EventCapacityExceeded);
         }
