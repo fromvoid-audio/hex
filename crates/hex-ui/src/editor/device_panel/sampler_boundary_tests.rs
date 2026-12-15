@@ -92,9 +92,7 @@ fn sampler_boundary_live_drag_release_and_exact_terminal_keep_one_display_value(
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-#[gpui::test]
-#[ignore = "requires locally built signed sampler"]
-fn signed_sampler_panel(cx: &mut TestAppContext) {
+fn install_signed_sampler() -> hex_lattice_contract::DeviceTypeId {
     use hex_session::package_ingress::{InstallOutcome, PendingDeviceInstall, activate_installed};
     let kit = std::path::PathBuf::from(std::env::var_os("HEX_TEST_INSTRUMENTS").unwrap());
     let root = std::path::PathBuf::from(std::env::var_os("HEX_TEST_LIBRARY").unwrap());
@@ -107,7 +105,25 @@ fn signed_sampler_panel(cx: &mut TestAppContext) {
         panic!("fresh library")
     };
     activate_installed(&root, &record).unwrap();
-    let id = hex_lattice_contract::DeviceTypeId::new(&record.type_id).unwrap();
+    hex_lattice_contract::DeviceTypeId::new(&record.type_id).unwrap()
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[gpui::test]
+#[ignore = "requires locally built signed sampler"]
+fn signed_sampler_modulation(cx: &mut TestAppContext) {
+    crate::editor::device_panel::tests::exercise_sampler_modulation_mapper(
+        cx,
+        false,
+        install_signed_sampler(),
+    );
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[gpui::test]
+#[ignore = "requires locally built signed sampler"]
+fn signed_sampler_panel(cx: &mut TestAppContext) {
+    let id = install_signed_sampler();
     let registry = hex_devices::native_instrument_registry().unwrap();
     let model = registry.definition(id).unwrap();
     let empty = model.default_state().unwrap();

@@ -499,6 +499,12 @@ fn clamp_loop_to_region(state: &mut super::state::SamplerState) {
     }
 }
 impl NativeInstrumentDefinition for SamplerDefinition {
+    fn supports_modulation_bank(&self, state: &NativeDeviceState) -> bool {
+        state.type_id() == NativeDeviceMetadata::type_id(self)
+            && state.asset_references().len() == 1
+            && !super::state::is_empty_state(state)
+    }
+
     fn supports_per_note_pitch(&self) -> bool {
         true
     }

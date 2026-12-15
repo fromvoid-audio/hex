@@ -316,7 +316,7 @@ pub trait PreparedNativeInstrument: Send + Sync {
 
 /// A fixed bank shared with a portable instrument. Decode once per edit,
 /// returning validated values in descriptor order. This is control-only.
-pub trait InstrumentControlModel: NativeDeviceMetadata {
+pub trait InstrumentControlModel: NativeInstrumentDefinition {
     /// Models with structural data outside the parameter table supply the
     /// exact bank for admission. Their versioned payload precedes bank setup.
     fn preparation_bank(
@@ -335,6 +335,12 @@ pub trait InstrumentControlModel: NativeDeviceMetadata {
 /// registry from effects because they prepare authored notes rather than a
 /// stereo effect matrix.
 pub trait NativeInstrumentDefinition: NativeDeviceMetadata {
+    /// Control-side eligibility for a modulation bank. Receiver binding and
+    /// individual destination grants are checked separately by the host.
+    fn supports_modulation_bank(&self, _state: &NativeDeviceState) -> bool {
+        false
+    }
+
     /// Whether live controllers can send independent pitch bends for held
     /// notes. This does not require the separate note pressure capability.
     fn supports_per_note_pitch(&self) -> bool {

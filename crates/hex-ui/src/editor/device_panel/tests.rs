@@ -650,7 +650,11 @@ fn open_operator_options(visual: &mut VisualTestContext, device: DeviceId) {
     assert!(visual.debug_bounds(panel).is_some());
 }
 
-fn exercise_sampler_modulation_mapper(cx: &mut TestAppContext, host_output: bool) {
+pub(super) fn exercise_sampler_modulation_mapper(
+    cx: &mut TestAppContext,
+    host_output: bool,
+    type_id: hex_lattice_contract::DeviceTypeId,
+) {
     use super::super::{
         device_automation::host_tests::TestWave,
         worker_ui_fixture::{self, WorkerUiFixture},
@@ -659,7 +663,6 @@ fn exercise_sampler_modulation_mapper(cx: &mut TestAppContext, host_output: bool
     use std::time::Instant;
 
     let file = TestWave::new();
-    let type_id = hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sampler");
     let state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
         type_id,

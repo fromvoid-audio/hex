@@ -237,12 +237,12 @@ fn hovering_a_device_meter_updates_its_tooltip_live_and_ticks_while_decaying(
 
 #[gpui::test]
 fn modulation_panel_maps_loaded_sampler_gain_through_its_authored_control(cx: &mut TestAppContext) {
-    exercise_sampler_modulation_mapper(cx, false);
+    exercise_sampler_modulation_mapper(cx, false, hex_devices::sampler::state::TYPE_ID);
 }
 
 #[gpui::test]
 fn modulation_panel_maps_loaded_sampler_host_output(cx: &mut TestAppContext) {
-    exercise_sampler_modulation_mapper(cx, true);
+    exercise_sampler_modulation_mapper(cx, true, hex_devices::sampler::state::TYPE_ID);
 }
 
 #[gpui::test]

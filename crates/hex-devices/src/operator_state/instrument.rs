@@ -21,6 +21,11 @@ pub(in crate::operator_state) struct FilterVoiceSeed {
 }
 
 impl NativeInstrumentDefinition for OperatorMetadata {
+    fn supports_modulation_bank(&self, state: &NativeDeviceState) -> bool {
+        OperatorSettings::from_state(state)
+            .is_ok_and(|settings| settings.has_global_voice_runtime())
+    }
+
     fn supports_per_note_pitch(&self) -> bool {
         true
     }

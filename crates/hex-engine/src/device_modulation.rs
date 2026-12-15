@@ -48,12 +48,6 @@ fn fm4_modulation_supported(source: &hex_project::NativeSource) -> bool {
         && source.instrument().state().type_id() == hex_devices::fm4::device::FM4_TYPE_ID
 }
 
-fn loaded_sampler_modulation_supported(state: &NativeDeviceState) -> bool {
-    state.type_id() == hex_devices::sampler::state::TYPE_ID
-        && state.asset_references().len() == 1
-        && !hex_devices::sampler::state::is_empty_state(state)
-}
-
 fn instrument_note_events_supported(source: &hex_project::NativeSource) -> bool {
     source.receiver().is_some() && instrument_modulation_supported(source.instrument().state())
 }
@@ -241,12 +235,6 @@ pub fn project_device_modulation_target_supported(
             .unwrap_or(false)
 }
 
-fn operator_modulation_supported(state: &NativeDeviceState) -> bool {
-    state.type_id() == hex_devices::operator_state::OPERATOR_TYPE_ID
-        && hex_devices::operator_state::OperatorSettings::from_state(state)
-            .is_ok_and(|settings| settings.has_global_voice_runtime())
-}
-
 /// Vector quality migrations already represented in the saved document.
 /// A current-format device elsewhere in the project cannot authorize another.
 #[derive(Default)]
@@ -326,14 +314,13 @@ pub fn project_has_operator_quality_upgrade(project: &Project) -> bool {
 /// a modulation bank. A bound receiver and the destination's own eligibility
 /// are checked separately when routing a source.
 pub fn instrument_modulation_supported(state: &NativeDeviceState) -> bool {
-    state.type_id() == hex_devices::fm4::device::FM4_TYPE_ID
-        || state.type_id() == hex_devices::subtractive::SUBTRACTIVE_TYPE_ID
-        || state.type_id() == hex_devices::wavetable::WAVETABLE_TYPE_ID
-        || state.type_id() == hex_devices::multisample::MULTISAMPLE_TYPE_ID
-        || state.type_id() == hex_lattice::drum_rack::DRUM_RACK_TYPE_ID
+    state.type_id() == hex_lattice::drum_rack::DRUM_RACK_TYPE_ID
         || state.type_id() == VST3_DEVICE_TYPE_ID
-        || loaded_sampler_modulation_supported(state)
-        || operator_modulation_supported(state)
+        || hex_devices::native_instrument_registry().is_ok_and(|registry| {
+            registry
+                .definition(state.type_id())
+                .is_some_and(|definition| definition.supports_modulation_bank(state))
+        })
 }
 
 /// A receiving FM4, loaded resident Sampler or Operator using global voice
