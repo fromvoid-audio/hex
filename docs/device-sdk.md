@@ -125,17 +125,24 @@ Effects with their own transaction buffers may combine
 notes) and micro-BPM values for the next chunk only. A zero count means
 the host has no clock for that chunk.
 
-## Package Sine, FM4 and subtractive
+## Package Sine, FM4, Operator and subtractive
 
 Run `scripts/build_synth_candidates.py` with the same output, signing key
-and `--verify` arguments as the effects builder. All three modules use the
+and `--verify` arguments as the effects builder. All four modules use the
 shipping synth engines and standard tuning. Sine uses its original fixed
-voice. FM4 and subtractive expose generic controls. Use the
+voice. The other synths expose generic controls. Use the
 separate candidate entries in a scratch project. The installed v1 path
 supports 16 held notes and 64 note events per call. Overlapping notes of
 the same pitch release oldest first. Compare channel expression and
 automation here. Custom tuning, per-note expression and voice transfer
 across graph replacements still require the built-in instruments.
+
+Operator starts from the actual default patch, including the three
+nonzero FM routes. It exposes 518 values, with 33 live controls. Its
+comparison module applies differences from the default in descriptor
+order when preparing a voice bank. Use this for new patches. It does
+not import legacy Operator state, reproduce conditional editing rules,
+or provide transport synchronization for the LFO.
 
 Sine handles `HEX_CAP_INSTRUMENT_RESET`. With this capability, check
 `HEX_PROCESS_RESET` before applying events on the next process call.
@@ -148,7 +155,8 @@ full, it retires the oldest released note before admitting a new one.
 
 For structural settings, declare `HEX_CAP_INSTRUMENT_PREPARE` together
 with `HEX_CAP_TYPED_PARAMETERS`. Use `HEX_PARAM_SETUP` on each control
-that requires new voices. Export `hex_device_abi_v1_prepare` with the
+that requires new voices. A setup choice can have a single fixed label.
+Export `hex_device_abi_v1_prepare` with the
 `HexPrepareFn` signature. Hex passes all values in descriptor order on
 the control thread, including settings that accept automation. Return
 the declared latency in frames and reject unsupported combinations.

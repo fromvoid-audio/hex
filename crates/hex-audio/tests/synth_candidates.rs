@@ -7,8 +7,8 @@ use hex_lattice::{
 };
 use hex_lattice_contract::{DeviceTypeId, NativeDeviceMetadata, ParameterId, ParameterValue};
 
-struct Attack(ParameterId);
-impl hex_lattice::NativeParameterAutomation for Attack {
+struct Step(ParameterId);
+impl hex_lattice::NativeParameterAutomation for Step {
     fn parameter_ids(&self) -> &[ParameterId] {
         std::slice::from_ref(&self.0)
     }
@@ -25,7 +25,7 @@ impl hex_lattice::NativeParameterAutomation for Attack {
 #[ignore = "requires locally built synth modules via scripts/build_synth_candidates.py --verify"]
 fn signed_synths_match_native_voices() {
     let modules = std::env::var("HEX_SYNTH_MODULES").unwrap();
-    assert_eq!(modules.lines().count(), 3);
+    assert_eq!(modules.lines().count(), 4);
     for line in modules.lines() {
         let (name, path) = line.split_once('=').unwrap();
         let package = InstalledPackageInstrument::load_on_control(
@@ -44,7 +44,17 @@ fn signed_synths_match_native_voices() {
             .unwrap();
         let base = package.default_state().unwrap();
         let native = stock.default_state().unwrap();
-        let descriptors = stock.descriptors_for_state(&native).unwrap();
+        let mut descriptors = stock.descriptors_for_state(&native).unwrap();
+        if name == "operator" {
+            assert_eq!(descriptors.len(), 518);
+            for d in &mut descriptors {
+                d.default = stock.read_parameter(&native, d.id).unwrap();
+                assert_eq!(package.read_parameter(&base, d.id).unwrap(), d.default);
+            }
+            assert_eq!(package.descriptors_for_state(&base).unwrap(), descriptors);
+            compare_operator(stock, &package);
+            continue;
+        }
         assert_eq!(package.descriptors_for_state(&base).unwrap(), descriptors);
         if name == "sine" {
             compare_analytic_sine(&package);
@@ -103,7 +113,7 @@ fn signed_synths_match_native_voices() {
                 value: 0,
             },
         ];
-        let attack = Attack(
+        let attack = Step(
             descriptors
                 .iter()
                 .find(|d| d.label.as_str() == "attack")
@@ -118,39 +128,14 @@ fn signed_synths_match_native_voices() {
             (&[][..], 127, true, false),
             (&on[..], 1031, false, true),
         ] {
-            let mut expected = vec![[0.; 2]; len];
-            let mut actual = expected.clone();
-            if reset {
-                reference.reset();
-            }
-            let render = |voice: &mut dyn hex_lattice::MutableInstrumentRuntime,
-                          frames: &mut [[f32; 2]]| {
-                voice.preflight_events(events, len, ctx.resources).unwrap();
-                if automated {
-                    let controls = voice.parameter_automation().unwrap();
-                    controls
-                        .preflight(events, len, None, &[], &attack, ctx.resources)
-                        .unwrap();
-                    controls.process(events, frames, None, &[], &attack, ctx.resources);
-                } else {
-                    voice.process_block(events, frames, ctx.resources);
-                }
-            };
-            render(&mut *reference, &mut expected);
-            let stats = allocation_counter::measure(|| {
-                if reset {
-                    rt.reset();
-                }
-                render(&mut *rt, &mut actual);
-            });
-            assert_eq!(
-                (
-                    stats.count_total,
-                    stats.bytes_total,
-                    stats.count_current,
-                    stats.bytes_current
-                ),
-                (0, 0, 0, 0)
+            let expected = compare_block(
+                name,
+                &mut *reference,
+                &mut *rt,
+                events,
+                len,
+                reset,
+                automated.then_some(&attack),
             );
             if len == 1031 {
                 if automated {
@@ -159,9 +144,6 @@ fn signed_synths_match_native_voices() {
                     default_audio.clone_from(&expected);
                 }
                 assert!(expected.iter().any(|f| f[0] != 0.));
-            }
-            for (i, (a, b)) in actual.iter().zip(expected).enumerate() {
-                assert_eq!(*a, b, "{name} frame {i} of {len}");
             }
         }
     }
@@ -239,4 +221,126 @@ fn compare_analytic_sine(package: &InstalledPackageInstrument) {
         rt.process_block(&[], &mut silent, ctx.resources);
         assert_eq!(silent, [[0.; 2]; 79]);
     }
+}
+
+fn compare_operator(stock: &dyn NativeInstrumentDefinition, package: &InstalledPackageInstrument) {
+    let ctx = DevicePreparationContext {
+        sample_rate: 48000,
+        tuning: &TuningTable::default(),
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let mut defaults = Vec::new();
+    for edit in [false, true] {
+        let prepare = |d: &dyn NativeInstrumentDefinition| {
+            let mut state = d.default_state().unwrap();
+            if edit {
+                state = d
+                    .patch_parameter(
+                        &state,
+                        ParameterId::new(3).unwrap(),
+                        ParameterValue::Float(0.73),
+                    )
+                    .unwrap();
+            }
+            d.prepare_instrument(&state, &ctx).unwrap()
+        };
+        let native = prepare(stock)
+            .prepare_mutable_continuation_runtime()
+            .unwrap()
+            .unwrap();
+        let installed = prepare(package).prepare_mutable_runtime().unwrap().unwrap();
+        let live = native.parameter_automation_descriptors();
+        assert_eq!(live.len(), 33);
+        assert_eq!(installed.parameter_automation_descriptors(), live);
+        let mut reference = native.create_runtime();
+        let mut rt = installed.create_runtime();
+        let on = [Event::NoteOn {
+            frame_offset: 13,
+            occurrence_id: 1,
+            pitch: 56,
+            velocity: 115,
+        }];
+        let off = [Event::NoteOff {
+            frame_offset: 17,
+            occurrence_id: 1,
+        }];
+        for (events, len, reset) in [
+            (&on[..], 1031, false),
+            (&off[..], 257, false),
+            (&[][..], 511, false),
+            (&[][..], 129, true),
+            (&on[..], 809, false),
+        ] {
+            let step = Step(ParameterId::new(2).unwrap());
+            let expected = compare_block(
+                "operator",
+                &mut *reference,
+                &mut *rt,
+                events,
+                len,
+                reset,
+                (len == 809).then_some(&step),
+            );
+            if len == 1031 {
+                assert!(expected.iter().any(|f| f[0] != 0.));
+                if edit {
+                    assert_ne!(expected, defaults);
+                } else {
+                    defaults.clone_from(&expected);
+                }
+            }
+        }
+    }
+}
+
+fn compare_block(
+    name: &str,
+    reference: &mut dyn hex_lattice::MutableInstrumentRuntime,
+    rt: &mut dyn hex_lattice::MutableInstrumentRuntime,
+    events: &[Event],
+    len: usize,
+    reset: bool,
+    step: Option<&Step>,
+) -> Vec<[f32; 2]> {
+    let mut expected = vec![[0.; 2]; len];
+    let mut actual = expected.clone();
+    if reset {
+        reference.reset();
+    }
+    let render = |voice: &mut dyn hex_lattice::MutableInstrumentRuntime,
+                  frames: &mut [[f32; 2]]| {
+        voice
+            .preflight_events(events, len, &EMPTY_DEVICE_RESOURCES)
+            .unwrap();
+        if let Some(step) = step {
+            let controls = voice.parameter_automation().unwrap();
+            controls
+                .preflight(events, len, None, &[], step, &EMPTY_DEVICE_RESOURCES)
+                .unwrap();
+            controls.process(events, frames, None, &[], step, &EMPTY_DEVICE_RESOURCES);
+        } else {
+            voice.process_block(events, frames, &EMPTY_DEVICE_RESOURCES);
+        }
+    };
+    render(reference, &mut expected);
+    let stats = allocation_counter::measure(|| {
+        if reset {
+            rt.reset();
+        }
+        render(rt, &mut actual);
+    });
+    assert_eq!(
+        (
+            stats.count_total,
+            stats.bytes_total,
+            stats.count_current,
+            stats.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+
+    for (i, (a, b)) in actual.iter().zip(&expected).enumerate() {
+        assert_eq!(a, b, "{name} frame {i} of {len}");
+    }
+    expected
 }
