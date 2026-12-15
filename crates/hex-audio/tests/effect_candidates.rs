@@ -69,8 +69,31 @@ fn signed_effects_match_their_registered_processors() {
         let stock = registry
             .definition(DeviceTypeId::new(&format!("hex.{name}")).unwrap())
             .unwrap();
-        let state = stock.default_state().unwrap();
-        let base = package.default_state().unwrap();
+        let mut state = stock.default_state().unwrap();
+        let mut base = package.default_state().unwrap();
+        let package = if name == "eq" {
+            use hex_devices::eq::{EqState, Node, NodeId};
+            let package = package.with_state_model(stock);
+            assert_eq!(package.editor_type(), stock.type_id());
+            let mut eq = EqState::default();
+            eq.add(Node::new(NodeId::new(4).unwrap(), 750., 6., 0).unwrap())
+                .unwrap();
+            eq.add(Node::new(NodeId::new(19).unwrap(), 3100., -3., 0).unwrap())
+                .unwrap();
+            state = eq.encode().unwrap();
+            base = package.apply_editor_state(&base, &state).unwrap();
+            assert_eq!(package.editor_state(&base).unwrap(), state);
+            let malformed = hex_lattice_contract::NativeDeviceState::new(
+                stock.type_id(),
+                stock.state_version(),
+                vec![0; 5],
+            )
+            .unwrap();
+            assert!(package.apply_editor_state(&base, &malformed).is_err());
+            package
+        } else {
+            package
+        };
         let descriptors = stock.descriptors_for_state(&state).unwrap();
         assert_eq!(package.descriptors_for_state(&base).unwrap(), descriptors);
         let mut setup = None;
@@ -113,7 +136,10 @@ fn signed_effects_match_their_registered_processors() {
             }
             let mut controls = Controls {
                 ids: dynamic.iter().map(|d| d.id).collect(),
-                values: dynamic.iter().map(|d| d.default).collect(),
+                values: dynamic
+                    .iter()
+                    .map(|d| stock.read_parameter(&state, d.id).unwrap())
+                    .collect(),
             };
             let ctx = DevicePreparationContext {
                 sample_rate,
@@ -140,7 +166,33 @@ fn signed_effects_match_their_registered_processors() {
             );
             let mut reference = original.create_runtime().unwrap();
             let mut rt = factory.create_runtime().unwrap();
-            let blocks: &[usize] = if name == "eq8" {
+            if name == "eq" {
+                let Some(PreparedProcessorFactory::Owned(empty)) = package
+                    .prepare_runtime_factory(&package.default_state().unwrap(), &ctx)
+                    .unwrap()
+                else {
+                    panic!()
+                };
+                let mut empty = empty.create_runtime().unwrap();
+                assert!(rt.can_inherit_from(&*empty));
+                assert!(empty.can_inherit_from(&*rt));
+                let stats = allocation_counter::measure(|| {
+                    empty.inherit_from(&*rt);
+                    rt.inherit_from(&*empty);
+                });
+                assert_eq!(
+                    (
+                        stats.count_total,
+                        stats.bytes_total,
+                        stats.count_current,
+                        stats.bytes_current
+                    ),
+                    (0, 0, 0, 0)
+                );
+            }
+            let blocks: &[usize] = if name == "eq" {
+                &[1031, 320, 322, 257, 511]
+            } else if name == "eq8" {
                 &[1031, 257, 320, 321, 322, 323, 324, 325, 511]
             } else {
                 &[1031, 257, 511]
@@ -163,7 +215,10 @@ fn signed_effects_match_their_registered_processors() {
                         lane: 0
                     }));
                     assert!(!a.can_select(Selection { index: 0, lane: 2 }));
-                    let first = Selection { index: 0, lane: 0 };
+                    let first = Selection {
+                        index: if name == "eq" { 4 } else { 0 },
+                        lane: 0,
+                    };
                     match len {
                         320 | 321 | 323 | 325 => {
                             let target = if len == 321 {
@@ -177,14 +232,14 @@ fn signed_effects_match_their_registered_processors() {
                         }
                         322 => a.select(None),
                         324 => a.cancel_immediately(),
-                        511 => {
+                        511 if name == "eq8" => {
                             assert!(!a.can_select(first));
                             assert_eq!(a.requested_selection(), None);
                         }
                         _ => {}
                     }
                 };
-                if name == "eq8" {
+                if matches!(name, "eq8" | "eq") {
                     audition(&mut *reference);
                 }
                 let clock =
@@ -233,7 +288,7 @@ fn signed_effects_match_their_registered_processors() {
                 let cleared = reference.take_dynamics_meter();
                 let mut readings = [None; 3];
                 let stats = allocation_counter::measure(|| {
-                    if name == "eq8" {
+                    if matches!(name, "eq8" | "eq") {
                         audition(&mut *rt);
                     }
                     for commit in [false, true] {

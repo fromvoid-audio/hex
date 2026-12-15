@@ -97,6 +97,70 @@ pub extern "C" fn effect_new(
                 .ok()?;
         }
     }
+    prepare_processor(d, state, rate, descriptors, ids, latency)
+}
+
+// Restore structural state on control. The caller publishes the matching
+// ID/value arrays only after every node and lane has passed validation.
+#[unsafe(no_mangle)]
+pub extern "C" fn effect_restore_eq(
+    rate: u32,
+    bytes: &[u8; PACKAGE_ABI_MAX_STATE_BYTES as usize],
+    len: u32,
+    ids: &mut [u32; PACKAGE_ABI_WIDE_PARAMS as usize],
+    values: &mut [f32; PACKAGE_ABI_WIDE_PARAMS as usize],
+    count: &mut u32,
+) -> Option<Box<Processor>> {
+    use hex_lattice_contract::{NativeDeviceMetadata, NativeDeviceState};
+    let d = &hex_devices::eq::EQ_DEFINITION;
+    let state = if len == 0 {
+        d.default_state().ok()?
+    } else {
+        NativeDeviceState::new(
+            d.type_id(),
+            d.state_version(),
+            bytes.get(..len as usize)?.to_vec(),
+        )
+        .ok()?
+    };
+    let mut descriptors = Vec::new();
+    let mut bank = Vec::new();
+    for desc in d.descriptors_for_state(&state).ok()? {
+        if d.supports_parameter_automation(&state, desc.id).ok()? {
+            bank.push(match d.read_parameter(&state, desc.id).ok()? {
+                ParameterValue::Float(v) => v,
+                ParameterValue::Bool(v) => u8::from(v) as f32,
+                ParameterValue::Choice(v) => v as f32,
+            });
+            descriptors.push(desc);
+        }
+    }
+    if bank.len() > ids.len() {
+        return None;
+    }
+    let mut active: Vec<_> = descriptors.iter().map(|d| d.id).collect();
+    active.sort_unstable();
+    let mut latency = 0;
+    let processor = prepare_processor(d, state, rate, descriptors, active, &mut latency)?;
+    if latency != 0 {
+        return None;
+    }
+    for (slot, d) in ids.iter_mut().zip(&processor.controls.descriptors) {
+        *slot = d.id.value();
+    }
+    values[..bank.len()].copy_from_slice(&bank);
+    *count = bank.len() as u32;
+    Some(processor)
+}
+
+fn prepare_processor(
+    d: &dyn NativeDeviceDefinition,
+    state: hex_lattice_contract::NativeDeviceState,
+    rate: u32,
+    descriptors: Vec<ParameterDescriptor>,
+    ids: Vec<ParameterId>,
+    latency: &mut u32,
+) -> Option<Box<Processor>> {
     let values = descriptors.iter().map(|d| d.default).collect();
     let ctx = DevicePreparationContext {
         sample_rate: rate,

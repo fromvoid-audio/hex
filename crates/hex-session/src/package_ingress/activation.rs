@@ -223,6 +223,10 @@ fn activate(
                     hex_devices::delay::LINK,
                     &hex_devices::delay::LINKED_PAIRS,
                 )
+            } else if id.as_str() == Ok("hex.pkg.eq.full")
+                && !matches!(metadata.panel, Some(Err(_)))
+            {
+                device.with_state_model(&hex_devices::eq::EQ_DEFINITION)
             } else {
                 device
             };
