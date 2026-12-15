@@ -1,5 +1,9 @@
 //! Shared `.hexdevice` C ABI v1 parameter wrapping, borrowed-resource dispatch, and definition core.
 use super::*;
+use hex_lattice_contract::package_abi::{
+    CAP_TYPED_PARAMETERS, PARAM_AMPLITUDE, PARAM_BOOLEAN, PARAM_CHANNEL_MODE, PARAM_HZ,
+    PARAM_STEREO_ONLY,
+};
 
 /// Dispatch one C ABI process call using caller-borrowed immutable PCM
 /// resources on the stack with zero heap allocations (`#3002`).
@@ -102,30 +106,43 @@ pub(super) fn abi_param_to_descriptor(
         .map_err(|_| DeviceContractError::InvalidDescriptor)?;
     let id = ParameterId::new(raw.id)?;
     let label = ParameterLabel::from_dynamic(name)?;
-    let (kind, default) = if raw
-        .is_boolean(capabilities)
-        .map_err(|_| DeviceContractError::InvalidDescriptor)?
-    {
-        (
+    let flags = raw
+        .parameter_flags(capabilities)
+        .map_err(|_| DeviceContractError::InvalidDescriptor)?;
+    let (kind, default) = match flags & !PARAM_STEREO_ONLY {
+        PARAM_BOOLEAN => (
             ParameterKind::Bool,
-            ParameterValue::Bool(raw.default_value == 1.0),
-        )
-    } else {
-        (
+            ParameterValue::Bool(raw.default_value == 1.),
+        ),
+        PARAM_CHANNEL_MODE => (
+            ParameterKind::Choice {
+                labels: &["stereo", "left", "right", "swap"],
+            },
+            ParameterValue::Choice(raw.default_value as u32),
+        ),
+        _ => (
             ParameterKind::Float {
                 min: raw.min,
                 max: raw.max,
-                unit: None,
+                unit: if flags & PARAM_AMPLITUDE != 0 {
+                    Some("linear")
+                } else {
+                    (flags & PARAM_HZ != 0).then_some("hz")
+                },
             },
             ParameterValue::Float(raw.default_value),
-        )
+        ),
     };
     let descriptor = ParameterDescriptor {
         id,
         label,
         kind,
         default,
-        presentation: ParameterPresentation::Linear,
+        presentation: if flags & PARAM_AMPLITUDE != 0 {
+            ParameterPresentation::LinearAmplitudeDecibels
+        } else {
+            ParameterPresentation::Linear
+        },
     };
     descriptor.validate_descriptor()?;
     Ok((descriptor, name.to_owned()))
@@ -246,6 +263,8 @@ pub(super) struct SharedPackageDefinition {
     pub(super) type_id: DeviceTypeId,
     pub(super) identity: PackageIdentityEnvelope,
     pub(super) parameters: Vec<ParameterDescriptor>,
+    pub(super) stereo_only: Vec<ParameterId>,
+    pub(super) channel_mode: Option<ParameterId>,
     pub(super) parameter_names: Vec<String>,
     pub(super) default_raw_state: Vec<u8>,
 }
@@ -267,14 +286,29 @@ impl SharedPackageDefinition {
             return Err(DeviceContractError::WrongDeviceType);
         }
         let mut parameters = Vec::with_capacity(descriptor.parameter_count as usize);
+        let mut stereo_only = Vec::new();
+        let mut channel_mode = None;
         let mut parameter_names = Vec::with_capacity(descriptor.parameter_count as usize);
         for i in 0..descriptor.parameter_count {
             let raw = module
                 .parameter_descriptor(i)
                 .map_err(|_| DeviceContractError::InvalidDescriptor)?;
             let (desc, name) = abi_param_to_descriptor(&raw, descriptor.capabilities)?;
+            if matches!(desc.kind, ParameterKind::Choice { .. })
+                && channel_mode.replace(desc.id).is_some()
+            {
+                return Err(DeviceContractError::InvalidDescriptor);
+            }
+            if descriptor.capabilities & CAP_TYPED_PARAMETERS != 0
+                && raw.flags & PARAM_STEREO_ONLY != 0
+            {
+                stereo_only.push(desc.id);
+            }
             parameters.push(desc);
             parameter_names.push(name);
+        }
+        if !stereo_only.is_empty() && channel_mode.is_none() {
+            return Err(DeviceContractError::InvalidDescriptor);
         }
         hex_lattice_contract::validate_parameter_descriptors(&parameters)?;
 
@@ -315,6 +349,8 @@ impl SharedPackageDefinition {
             type_id,
             identity,
             parameters,
+            stereo_only,
+            channel_mode,
             parameter_names,
             default_raw_state,
         })
@@ -377,6 +413,23 @@ impl SharedPackageDefinition {
             }
         }
         Ok((params, raw))
+    }
+
+    pub(super) fn parameter_enabled(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<bool, DeviceContractError> {
+        self.read_parameter(state, parameter)?;
+        if let Some(mode) = self.channel_mode
+            && self.stereo_only.contains(&parameter)
+        {
+            return Ok(!matches!(
+                self.read_parameter(state, mode)?,
+                ParameterValue::Choice(1 | 2)
+            ));
+        }
+        Ok(true)
     }
 
     pub(super) fn read_parameter(

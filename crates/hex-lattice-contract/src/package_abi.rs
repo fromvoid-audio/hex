@@ -141,6 +141,23 @@ pub const CAP_STEREO_SIDECHAIN: u64 = 1 << 9;
 pub const CAP_TYPED_PARAMETERS: u64 = 1 << 10;
 /// An exact 0/1 toggle in the parameter table, presets and event stream.
 pub const PARAM_BOOLEAN: u32 = 1;
+/// Four positions in order: stereo, left, right, swap.
+pub const PARAM_CHANNEL_MODE: u32 = 2;
+/// Linear amplitude with a dB display.
+pub const PARAM_AMPLITUDE: u32 = 4;
+/// Frequency in Hz.
+pub const PARAM_HZ: u32 = 8;
+/// Disable when the single channel mode selects left or right.
+pub const PARAM_STEREO_ONLY: u32 = 16;
+/// Stateful effects must support bounded reset, rollback, snapshots, quiet
+/// query and transfer between equal-rate instances of the same loaded module.
+pub const CAP_PROCESS_HISTORY: u64 = 1 << 11;
+pub const PROCESS_RESET: u32 = 1;
+/// Restore the previous snapshot, then snapshot before the new transaction.
+/// Flags apply once, before events; a commit needs no signal. The parameter
+/// table remains live across rollback, the host resends changed values.
+pub const PROCESS_RESTORE: u32 = 2;
+pub const PROCESS_SNAPSHOT: u32 = 4;
 
 /// Bitmask of all capability bits defined in ABI v1.
 pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
@@ -153,7 +170,8 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_CHANNEL_EXPRESSION
     | CAP_BORROWED_RESOURCES
     | CAP_STEREO_SIDECHAIN
-    | CAP_TYPED_PARAMETERS;
+    | CAP_TYPED_PARAMETERS
+    | CAP_PROCESS_HISTORY;
 
 /// Note & expressive event kinds in [`AbiNoteEvent::kind`].
 pub const NOTE_EVENT_ON: u32 = 1;
@@ -269,7 +287,7 @@ impl AbiDescriptor {
         if (self.capabilities & !CAP_KNOWN_MASK_V1) != 0 {
             return Err(AbiStatus::UnsupportedAbi);
         }
-        if self.capabilities & CAP_STEREO_SIDECHAIN != 0
+        if self.capabilities & (CAP_STEREO_SIDECHAIN | CAP_PROCESS_HISTORY) != 0
             && self.device_kind != DEVICE_KIND_AUDIO_EFFECT
         {
             return Err(AbiStatus::InvalidArg);
@@ -327,18 +345,25 @@ pub struct AbiParameterDescriptor {
 
 impl AbiParameterDescriptor {
     /// Interpret flags only when negotiated, preserving v1 float-only devices.
-    pub fn is_boolean(&self, capabilities: u64) -> Result<bool, AbiStatus> {
-        if capabilities & CAP_TYPED_PARAMETERS == 0 || self.flags == 0 {
-            return Ok(false);
+    pub fn parameter_flags(&self, capabilities: u64) -> Result<u32, AbiStatus> {
+        if capabilities & CAP_TYPED_PARAMETERS == 0 {
+            return Ok(0);
         }
-        if self.flags == PARAM_BOOLEAN
-            && self.min == 0.
-            && self.max == 1.
-            && matches!(self.default_value, 0.0 | 1.0)
-        {
-            return Ok(true);
-        }
-        Err(AbiStatus::InvalidArg)
+        let valid = match self.flags & !PARAM_STEREO_ONLY {
+            0 => true,
+            PARAM_BOOLEAN => {
+                self.min == 0. && self.max == 1. && matches!(self.default_value, 0. | 1.)
+            }
+            PARAM_CHANNEL_MODE => {
+                self.flags == PARAM_CHANNEL_MODE
+                    && self.min == 0.
+                    && self.max == 3.
+                    && self.default_value.fract() == 0.
+            }
+            PARAM_AMPLITUDE | PARAM_HZ => self.min >= 0.,
+            _ => false,
+        };
+        valid.then_some(self.flags).ok_or(AbiStatus::InvalidArg)
     }
 
     pub fn validate(&self) -> Result<&str, AbiStatus> {
@@ -483,7 +508,7 @@ impl AbiProcessContext {
         }
         if self.param_event_count > PACKAGE_ABI_MAX_PARAM_EVENTS
             || self.note_event_count > PACKAGE_ABI_MAX_NOTE_EVENTS
-            || self.flags != 0
+            || self.flags & !(PROCESS_RESET | PROCESS_RESTORE | PROCESS_SNAPSHOT) != 0
             || self.reserved != 0
         {
             return Err(AbiStatus::InvalidArg);
@@ -881,7 +906,7 @@ mod tests {
     }
 
     #[test]
-    fn typed_switch_flags_require_explicit_capability_and_binary_range() {
+    fn typed_flags_require_valid_binary_or_channel_domains() {
         let mut param = AbiParameterDescriptor {
             struct_size: std::mem::size_of::<AbiParameterDescriptor>() as u32,
             id: 1,
@@ -894,16 +919,28 @@ mod tests {
             name: [0; PACKAGE_ABI_MAX_PARAM_NAME_BYTES],
         };
         param.name[0] = b'x';
-        assert_eq!(param.is_boolean(0), Ok(false));
-        assert_eq!(param.is_boolean(CAP_TYPED_PARAMETERS), Ok(true));
+        assert_eq!(param.parameter_flags(0), Ok(0));
+        assert_eq!(
+            param.parameter_flags(CAP_TYPED_PARAMETERS),
+            Ok(PARAM_BOOLEAN)
+        );
         param.default_value = 0.5;
-        assert!(param.is_boolean(CAP_TYPED_PARAMETERS).is_err());
+        assert!(param.parameter_flags(CAP_TYPED_PARAMETERS).is_err());
         param.default_value = 0.;
         param.max = 2.;
-        assert!(param.is_boolean(CAP_TYPED_PARAMETERS).is_err());
+        assert!(param.parameter_flags(CAP_TYPED_PARAMETERS).is_err());
         param.max = 1.;
-        param.flags = 2;
-        assert!(param.is_boolean(CAP_TYPED_PARAMETERS).is_err());
+        param.flags = PARAM_CHANNEL_MODE;
+        param.max = 3.;
+        assert_eq!(
+            param.parameter_flags(CAP_TYPED_PARAMETERS),
+            Ok(PARAM_CHANNEL_MODE)
+        );
+        param.default_value = 1.5;
+        assert!(param.parameter_flags(CAP_TYPED_PARAMETERS).is_err());
+        param.default_value = 0.;
+        param.flags |= PARAM_STEREO_ONLY;
+        assert!(param.parameter_flags(CAP_TYPED_PARAMETERS).is_err());
     }
 
     #[test]

@@ -102,6 +102,7 @@ def build_package(
     out_receipt: Path,
     expected_sdk_header_sha256: str | None = None,
     rust_dsp: Path | None = None,
+    static_library: Path | None = None,
     resources: Path | None = None,
     signing_key: Path | None = None,
     openssl: str = "openssl",
@@ -124,7 +125,7 @@ def build_package(
 
     with tempfile.TemporaryDirectory(prefix="hex-pkg-build-") as td:
         tmp_native = Path(td) / f"device.{ext}"
-        objects = []
+        objects = [str(static_library)] if static_library else []
         if rust_dsp is not None:
             obj = Path(td) / "dsp.o"
             subprocess.run([
@@ -152,6 +153,8 @@ def build_package(
         if target_os == "windows":
             # Clang targeting the MSVC ABI. Export only negotiated entry points.
             cmd.extend(["-Wl,/Brepro", "-Wl,/export:hex_device_abi_v1_entry"])
+            if capabilities & (1 << 11):  # HEX_CAP_PROCESS_HISTORY
+                cmd.extend(["-Wl,/export:hex_device_abi_v1_copy_history", "-Wl,/export:hex_device_abi_v1_is_quiet"])
             if capabilities & (1 << 8):  # HEX_CAP_BORROWED_RESOURCES
                 cmd.append("-Wl,/export:hex_device_abi_v1_resources_entry")
         if target_os == "macos":
@@ -281,6 +284,8 @@ def build_package(
     }
     if rust_dsp is not None:
         receipt["rust_dsp_sha256"] = sha256_file(rust_dsp)
+    if static_library:
+        receipt["static_library_sha256"] = sha256_file(static_library)
     out_receipt.parent.mkdir(parents=True, exist_ok=True)
     out_receipt.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return receipt

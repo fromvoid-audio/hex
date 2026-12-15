@@ -63,6 +63,14 @@ impl NativeDeviceMetadata for InstalledPackageInstrument {
         hex_lattice_contract::STEREO_INSTRUMENT_PORTS
     }
 
+    fn parameter_enabled(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<bool, DeviceContractError> {
+        self.shared.parameter_enabled(state, parameter)
+    }
+
     fn descriptors_for_state(
         &self,
         state: &NativeDeviceState,
