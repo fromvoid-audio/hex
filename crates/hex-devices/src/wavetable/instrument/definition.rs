@@ -164,6 +164,10 @@ impl NativeDeviceMetadata for WavetableDefinition {
 }
 
 impl NativeInstrumentDefinition for WavetableDefinition {
+    fn supports_per_note_pitch(&self) -> bool {
+        true
+    }
+
     fn resource_factory_inline_bound(&self) -> Option<usize> {
         Some(std::mem::size_of::<PreparedWavetableInstrumentRuntime>())
     }

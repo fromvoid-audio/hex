@@ -459,6 +459,10 @@ impl NativeDeviceMetadata for Fm4Definition {
 }
 
 impl NativeInstrumentDefinition for Fm4Definition {
+    fn supports_per_note_pitch(&self) -> bool {
+        true
+    }
+
     fn resource_factory_inline_bound(&self) -> Option<usize> {
         Some(std::mem::size_of::<runtime::Factory>())
     }

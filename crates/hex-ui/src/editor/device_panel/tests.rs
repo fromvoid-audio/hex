@@ -2606,3 +2606,6 @@ mod selection_and_reorder_tests;
 mod signed_effect_panels;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod signed_midi_panels;
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod signed_parameter_rows;

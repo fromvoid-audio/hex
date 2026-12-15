@@ -279,6 +279,12 @@ impl InitialState {
 }
 
 impl NativeInstrumentDefinition for InstalledPackageInstrument {
+    fn supports_per_note_pitch(&self) -> bool {
+        self.capabilities()
+            & (CAP_NOTE_EXPRESSION | hex_lattice_contract::package_abi::CAP_NOTE_PITCH_TIMBRE)
+            != 0
+    }
+
     fn editor_type(&self) -> DeviceTypeId {
         self.controls
             .map_or(self.shared.type_id, |model| model.type_id())

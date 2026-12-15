@@ -155,6 +155,10 @@ impl NativeDeviceMetadata for MultisampleDefinition {
 }
 
 impl NativeInstrumentDefinition for MultisampleDefinition {
+    fn supports_per_note_pitch(&self) -> bool {
+        true
+    }
+
     fn resource_factory_inline_bound(&self) -> Option<usize> {
         Some(std::mem::size_of::<PreparedMultisampleInstrumentRuntime>())
     }
