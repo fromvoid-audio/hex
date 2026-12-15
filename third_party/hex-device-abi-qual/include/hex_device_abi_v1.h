@@ -49,7 +49,7 @@ extern "C" {
 #define HEX_PARAM_CHOICE 32u
 #define HEX_CHOICE_QUERY (1u << 31)
 #define HEX_PARAM_LOG 64u
-/* Unit index shifted by 8: none, linear, db, hz, ms, %, dbfs, oct, °, deg, s, bit, ct, st. */
+/* Unit index shifted by 8: none, linear, db, hz, ms, %, dbfs, oct, °, deg, s, bit, ct, st, turns, x. */
 #define HEX_PARAM_UNIT(i) ((i) << 8)
 /* Requires history. PROCESS_SNAPSHOT begins a transaction. The matching
    void hex_device_abi_v1_finish_block(void*, uint32_t commit) ends it

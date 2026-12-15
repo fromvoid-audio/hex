@@ -125,6 +125,17 @@ Effects with their own transaction buffers may combine
 notes) and micro-BPM values for the next chunk only. A zero count means
 the host has no clock for that chunk.
 
+## Package FM4 and subtractive
+
+Run `scripts/build_synth_candidates.py` with the same output, signing key
+and `--verify` arguments as the effects builder. Both modules use the
+shipping synth engines, standard tuning and generic controls. Use the
+separate candidate entries in a scratch project. The installed v1 path
+supports 16 held notes and 64 note events per call. Overlapping notes of
+the same pitch release oldest first. Compare channel expression and
+automation here. Custom tuning, per-note expression and voice transfer
+across graph replacements still require the built-in instruments.
+
 ## Prepare latency and lookahead
 
 For an effect whose latency depends on the sample rate or a selector,
