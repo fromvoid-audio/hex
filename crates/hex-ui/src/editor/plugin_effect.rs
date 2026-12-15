@@ -39,7 +39,16 @@ pub(super) fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// One unsubmitted request owned by its cancellable loading slot. The worker
+/// still validates the original generation, revision, track and placement.
+struct WaitingEffect {
+    project: audio_admission::ProjectRevision,
+    output: u64,
+    request: Box<Request>,
+}
+
 pub(super) struct PendingPluginEffect {
+    waiting: Option<WaitingEffect>,
     pub(super) status: String,
     pub(super) proposal: PluginProposal,
     control: Arc<PluginEffectControl>,

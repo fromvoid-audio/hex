@@ -257,6 +257,7 @@ impl EditorView {
         visible_change |= self.tick_cpu_profiler(now);
         visible_change |= self.tick_latency_rebuild();
         visible_change |= self.tick_paused_republish();
+        visible_change |= self.tick_waiting_effect();
         visible_change |= self.tick_paused_vst3_buffer_reset(frame.as_ref());
         visible_change |= self.tick_sampler_edit_resume();
         visible_change |= self.tick_desired_metronome();

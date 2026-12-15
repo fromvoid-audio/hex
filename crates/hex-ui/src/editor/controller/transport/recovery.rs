@@ -248,7 +248,7 @@ impl EditorView {
         true
     }
 
-    fn paused_republish_matches_current(
+    pub(in crate::editor) fn paused_republish_matches_current(
         &self,
         project: crate::editor::audio_admission::ProjectRevision,
         output: u64,
