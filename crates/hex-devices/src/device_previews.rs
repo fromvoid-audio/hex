@@ -60,7 +60,14 @@ pub fn effect_preview_state(
         let link = crate::delay::LINK;
         preview = builtin.patch_parameter(&preview, link, package.read_parameter(state, link)?)?;
     }
-    for parameter in builtin.descriptors_for_state(&preview)? {
+    // The published panel already validated the complete parameter bank.
+    // Older signed compressors leave the new hold and range at neutral values.
+    let parameters = if panel == crate::compressor::COMPRESSOR_TYPE_ID {
+        package.descriptors_for_state(state)?
+    } else {
+        builtin.descriptors_for_state(&preview)?
+    };
+    for parameter in parameters {
         let value = package.read_parameter(state, parameter.id)?;
         if value != builtin.read_parameter(&preview, parameter.id)? {
             preview = builtin.patch_parameter(&preview, parameter.id, value)?;

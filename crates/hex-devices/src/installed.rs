@@ -211,7 +211,20 @@ fn matching_panel(
     let actual = definition
         .descriptors_for_state(&definition.default_state().ok()?)
         .ok()?;
-    (actual == expected).then_some((id, builtin))
+    panel_parameters_match(builtin, &actual, &expected).then_some((id, builtin))
+}
+
+fn panel_parameters_match(
+    builtin: DeviceTypeId,
+    actual: &[hex_lattice_contract::ParameterDescriptor],
+    expected: &[hex_lattice_contract::ParameterDescriptor],
+) -> bool {
+    // v5 signed compressors have a complete, fixed bank ending at release
+    // curve. Never expose hold or range on those older processors.
+    actual == expected
+        || (builtin == crate::compressor::COMPRESSOR_TYPE_ID
+            && actual.len() == 20
+            && expected.get(..20) == Some(actual))
 }
 
 struct AudioGeneration {
@@ -502,6 +515,21 @@ pub fn publish_template_on_control(template: InstalledTemplate) -> Result<(), De
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_compressor_panel_requires_the_complete_v5_bank() {
+        let id = crate::compressor::COMPRESSOR_TYPE_ID;
+        let stock = crate::builtin_effect_registry()
+            .unwrap()
+            .definition(id)
+            .unwrap()
+            .descriptors();
+        assert!(panel_parameters_match(id, &stock[..20], stock));
+        assert!(!panel_parameters_match(id, &stock[..19], stock));
+        assert!(!panel_parameters_match(id, &stock[..21], stock));
+        let mut reordered = stock[..20].to_vec();
+        reordered.swap(0, 1);
+        assert!(!panel_parameters_match(id, &reordered, stock));
+    }
     #[test]
     fn panel_requires_the_complete_expected_parameter_bank() {
         let id = DeviceTypeId::from_static("hex.pkg.chorus.full");

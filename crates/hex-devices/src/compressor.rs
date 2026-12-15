@@ -5,7 +5,7 @@
 //! (with declared algorithmic latency), and stereo Sidechain Gain, Mix, and EQ
 //! filtering (HP/BP/LP/Notch/Bell).
 //!
-//! Seventeen controls consume the shared borrowed final-value stream; Lookahead is
+//! Twenty-one controls consume the shared borrowed final-value stream; Lookahead is
 //! structural because it changes declared algorithmic latency.
 mod automation;
 pub mod ballistics;
@@ -65,9 +65,11 @@ pub const COMPRESSOR_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.comp
 ///   ballistics shapes (`Exponential`, `Linear`, `FastStart`, `SlowStart`,
 ///   `SCurve`, `Adaptive`); v1–v4 migrate to `(Exponential, Exponential)` and
 ///   preserve bit-exact legacy processing.
-pub const COMPRESSOR_STATE_VERSION: u32 = 5;
-const STATE_BYTES: usize = 80;
-const PARAM_COUNT: usize = 20;
+/// - v6 appends linked detector hold (ms) and reduction range (dB).
+///   Older projects skip hold and retain unlimited reduction.
+pub const COMPRESSOR_STATE_VERSION: u32 = 6;
+const STATE_BYTES: usize = 88;
+const PARAM_COUNT: usize = 22;
 use hex_lattice_contract::{
     MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
 };
@@ -100,6 +102,8 @@ pub mod parameter {
     pub const SIDECHAIN_EQ_Q: ParameterId = ParameterId::from_static(18);
     pub const ATTACK_CURVE: ParameterId = ParameterId::from_static(19);
     pub const RELEASE_CURVE: ParameterId = ParameterId::from_static(20);
+    pub const HOLD: ParameterId = ParameterId::from_static(21);
+    pub const RANGE: ParameterId = ParameterId::from_static(22);
 }
 
 #[cfg(test)]

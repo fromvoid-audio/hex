@@ -33,6 +33,7 @@ pub struct CompressorRuntime {
     /// Smoothed attenuation of the wet path, excluding automated makeup gain.
     pub(super) reduction_db: f64,
     pub(super) ballistics: GainBallistics,
+    pub(super) hold: DetectorHold,
     pub(super) meter: DynamicsMeter,
     pub(super) mix_ramp: hex_dsp::LinearRamp,
     pub(super) sidechain_eq: SidechainEq,
@@ -99,6 +100,7 @@ impl crate::inline_owned::InlineRuntimeState for CompressorRuntime {
             makeup_db_smoothed,
             reduction_db,
             ballistics,
+            hold,
             meter,
             mix_ramp,
             sidechain_eq,
@@ -127,6 +129,7 @@ impl crate::inline_owned::InlineRuntimeState for CompressorRuntime {
         self.makeup_db_smoothed = *makeup_db_smoothed;
         self.reduction_db = *reduction_db;
         self.ballistics = *ballistics;
+        self.hold = *hold;
         self.meter = *meter;
         self.mix_ramp = *mix_ramp;
         self.sidechain_eq = *sidechain_eq;
@@ -160,6 +163,7 @@ impl crate::inline_owned::InlineRuntimeState for CompressorRuntime {
             makeup_db_smoothed,
             reduction_db,
             ballistics,
+            hold,
             meter,
             mix_ramp,
             sidechain_eq,
@@ -177,6 +181,7 @@ impl crate::inline_owned::InlineRuntimeState for CompressorRuntime {
         self.makeup_db_smoothed = *makeup_db_smoothed;
         self.reduction_db = *reduction_db;
         self.ballistics = *ballistics;
+        self.hold = *hold;
         self.meter = *meter;
         if !self.mix_ramp.is_settled() || !mix_ramp.is_settled() {
             self.mix_ramp = *mix_ramp;
@@ -229,7 +234,36 @@ impl CompressorBlockMeter {
     }
 }
 
+/// A linked peak hold before both envelope paths. Recompute the duration
+/// from the current control so shortening it takes effect during a hit.
+#[derive(Clone, Copy, Default)]
+pub(super) struct DetectorHold {
+    peak: f64,
+    age: u32,
+}
+
+impl DetectorHold {
+    fn advance(&mut self, level: f64, ms: f32, rate: u32) -> f64 {
+        if ms == 0.0 {
+            *self = Self::default();
+            return level;
+        }
+        let frames = (f64::from(ms) * f64::from(rate) / 1000.0).round() as u32;
+        if level >= self.peak || self.age >= frames {
+            self.peak = level;
+            self.age = 0;
+        } else {
+            self.age += 1;
+        }
+        self.peak
+    }
+}
+
 impl CompressorRuntime {
+    pub(super) fn can_use_legacy_detector(&self) -> bool {
+        self.settings.hold_ms == 0.0 && self.hold.peak == 0.0 && self.settings.range_db == 60.0
+    }
+
     #[inline]
     pub(super) fn uses_custom_ballistics(&self) -> bool {
         self.settings.attack_curve != BallisticsCurve::Exponential
@@ -248,6 +282,7 @@ impl CompressorRuntime {
         self.makeup_db_smoothed = initial_makeup;
         self.reduction_db = 0.0;
         self.ballistics.reset();
+        self.hold = DetectorHold::default();
         self.meter = DynamicsMeter::default();
         self.mix_ramp.reset(f64::from(self.settings.dry_wet));
         self.sidechain_eq.reset();
@@ -320,6 +355,9 @@ impl CompressorRuntime {
                 (1.0 - detector_mix) * peak + detector_mix * rms
             }
         };
+        let detector = self
+            .hold
+            .advance(detector, self.settings.hold_ms, self.sample_rate);
         if self.uses_custom_ballistics() {
             // Separated dB-domain ballistics stage:
             // Detector -> Threshold/Ratio/Knee -> Target GR (dB) -> GainBallistics -> Applied Gain.
@@ -342,7 +380,7 @@ impl CompressorRuntime {
                         self.settings.mode,
                     )
                 };
-            let target_gr_db = (-raw_reduction_db).max(0.0);
+            let target_gr_db = (-self.settings.limit_reduction(raw_reduction_db)).max(0.0);
             let applied_gr_db = self.ballistics.process_sample(
                 target_gr_db,
                 self.settings.attack_curve,
@@ -415,6 +453,7 @@ impl CompressorRuntime {
                     self.settings.mode,
                 )
             };
+            let reduction_db = self.settings.limit_reduction(reduction_db);
             self.auto_release_env_db = hex_dsp::flush_quiet(
                 self.auto_release_alpha * self.auto_release_env_db
                     + (1.0 - self.auto_release_alpha) * reduction_db.abs(),
@@ -500,6 +539,7 @@ impl CompressorRuntime {
             || self.envelope != 0.0
             || self.auto_release_env_db != 0.0
             || self.reduction_db != 0.0
+            || self.hold.peak != 0.0
             || !self.ballistics.is_quiescent()
             || !self.detector_ramp.is_settled()
             || !self.mix_ramp.is_settled()

@@ -1,4 +1,4 @@
-//! Compressor parameter descriptors, settings/enums, v1-v4 state codec, and static transfer curve.
+//! Compressor parameter descriptors, settings/enums, v1-v6 state codec, and static transfer curve.
 use super::*;
 
 pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
@@ -200,6 +200,28 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
         default: ParameterValue::Choice(BallisticsCurve::Exponential.to_choice()),
         presentation: ParameterPresentation::Linear,
     },
+    ParameterDescriptor {
+        id: parameter::HOLD,
+        label: hex_lattice_contract::ParameterLabel::from_static("hold"),
+        kind: ParameterKind::Float {
+            min: 0.0,
+            max: 250.0,
+            unit: Some("ms"),
+        },
+        default: ParameterValue::Float(0.0),
+        presentation: ParameterPresentation::Linear,
+    },
+    ParameterDescriptor {
+        id: parameter::RANGE,
+        label: hex_lattice_contract::ParameterLabel::from_static("range"),
+        kind: ParameterKind::Float {
+            min: 0.0,
+            max: 60.0,
+            unit: Some("db"),
+        },
+        default: ParameterValue::Float(60.0),
+        presentation: ParameterPresentation::Linear,
+    },
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -299,6 +321,8 @@ pub(super) struct CompressorSettings {
     pub(super) sidechain_eq_q: f32,
     pub(super) attack_curve: BallisticsCurve,
     pub(super) release_curve: BallisticsCurve,
+    pub(super) hold_ms: f32,
+    pub(super) range_db: f32,
 }
 
 pub(super) const BINDINGS: [crate::parameter_binding::Binding<CompressorSettings>; PARAM_COUNT] = [
@@ -530,6 +554,26 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<CompressorSettings
             Ok(())
         },
     ),
+    crate::parameter_binding::Binding::float(
+        DESCRIPTORS[20],
+        hex_lattice_contract::ParameterSemantics {
+            modulation: hex_lattice_contract::ParameterModulation::SampleRate,
+            smoothing: hex_lattice_contract::ParameterSmoothing::DeviceManaged,
+            ..crate::parameter_binding::SCALAR_ENVELOPE
+        },
+        |c| c.hold_ms,
+        |c, v| c.hold_ms = v,
+    ),
+    crate::parameter_binding::Binding::float(
+        DESCRIPTORS[21],
+        hex_lattice_contract::ParameterSemantics {
+            modulation: hex_lattice_contract::ParameterModulation::SampleRate,
+            smoothing: hex_lattice_contract::ParameterSmoothing::DeviceManaged,
+            ..crate::parameter_binding::SCALAR_ENVELOPE
+        },
+        |c| c.range_db,
+        |c, v| c.range_db = v,
+    ),
 ];
 
 impl Default for CompressorSettings {
@@ -555,6 +599,8 @@ impl Default for CompressorSettings {
             sidechain_eq_q: 0.707,
             attack_curve: BallisticsCurve::Exponential,
             release_curve: BallisticsCurve::Exponential,
+            hold_ms: 0.0,
+            range_db: 60.0,
         }
     }
 }
@@ -576,6 +622,7 @@ pub(super) fn decode(state: &NativeDeviceState) -> Result<CompressorSettings, De
         2 => 28,
         3 => 32,
         4 => 72,
+        5 => 80,
         COMPRESSOR_STATE_VERSION => STATE_BYTES,
         _ => return Err(DeviceContractError::UnsupportedStateVersion),
     };
@@ -663,15 +710,25 @@ pub(super) fn decode(state: &NativeDeviceState) -> Result<CompressorSettings, De
         } else {
             defaults.sidechain_eq_q
         },
-        attack_curve: if expected >= STATE_BYTES {
+        attack_curve: if expected >= 80 {
             BallisticsCurve::from_stable_id(read_u32(72))?
         } else {
             defaults.attack_curve
         },
-        release_curve: if expected >= STATE_BYTES {
+        release_curve: if expected >= 80 {
             BallisticsCurve::from_stable_id(read_u32(76))?
         } else {
             defaults.release_curve
+        },
+        hold_ms: if expected == STATE_BYTES {
+            read_f32(80)
+        } else {
+            defaults.hold_ms
+        },
+        range_db: if expected == STATE_BYTES {
+            read_f32(84)
+        } else {
+            defaults.range_db
         },
     };
     validate(settings)?;
@@ -680,6 +737,8 @@ pub(super) fn decode(state: &NativeDeviceState) -> Result<CompressorSettings, De
 
 pub(super) fn validate(settings: CompressorSettings) -> Result<(), DeviceContractError> {
     for (id, value) in [
+        (parameter::HOLD, settings.hold_ms),
+        (parameter::RANGE, settings.range_db),
         (parameter::THRESHOLD, settings.threshold_db),
         (parameter::RATIO, settings.ratio),
         (parameter::ATTACK, settings.attack_ms),
@@ -734,7 +793,21 @@ pub(super) fn encode(
     payload.extend_from_slice(&settings.sidechain_eq_q.to_le_bytes());
     payload.extend_from_slice(&settings.attack_curve.to_stable_id().to_le_bytes());
     payload.extend_from_slice(&settings.release_curve.to_stable_id().to_le_bytes());
+    payload.extend_from_slice(&settings.hold_ms.to_le_bytes());
+    payload.extend_from_slice(&settings.range_db.to_le_bytes());
     NativeDeviceState::new(COMPRESSOR_TYPE_ID, COMPRESSOR_STATE_VERSION, payload)
+}
+
+impl CompressorSettings {
+    // At full travel retain the previous unrestricted law, including
+    // above-unity input and expansion below the nominal display floor.
+    pub(super) fn limit_reduction(self, reduction_db: f64) -> f64 {
+        if self.range_db < 60.0 {
+            reduction_db.max(-f64::from(self.range_db))
+        } else {
+            reduction_db
+        }
+    }
 }
 
 pub(super) fn auto_makeup_db(settings: CompressorSettings) -> f64 {
@@ -743,6 +816,7 @@ pub(super) fn auto_makeup_db(settings: CompressorSettings) -> f64 {
     }
     (-0.5 * f64::from(settings.threshold_db) * (1.0 - 1.0 / f64::from(settings.ratio)))
         .clamp(0.0, 24.0)
+        .min(f64::from(settings.range_db) * 0.5)
 }
 
 /// Bounded control-side static knee curve, independent of detector timing.
@@ -761,13 +835,13 @@ pub fn transfer_curve(
     let points = std::array::from_fn(|index| {
         let x = index as f64 / 128.0;
         let input_db = -60.0 + x * 60.0;
-        let wet_gain_db = gain_reduction_db_for_mode(
+        let wet_gain_db = settings.limit_reduction(gain_reduction_db_for_mode(
             input_db,
             f64::from(settings.threshold_db),
             f64::from(settings.ratio),
             f64::from(settings.knee_db),
             settings.mode,
-        ) + makeup;
+        )) + makeup;
         let mix = f64::from(settings.dry_wet);
         let output_db = if mix == 1.0 {
             input_db + wet_gain_db
