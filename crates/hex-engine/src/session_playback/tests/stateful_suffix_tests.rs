@@ -802,6 +802,10 @@ fn detached_arrangement_effect_suffix_renders_after_its_source_ends() {
     bypassed_snapshot.tracks[0].devices[0].bypassed = true;
     let bypassed_project = legacy_project_from_snapshot(bypassed_snapshot).unwrap();
     let changed_configuration = with_utility_filter_state(&old_project, false, true);
+    let mut replacement = changed_configuration.snapshot();
+    replacement.tracks[0].devices[0].id = replacement.next_id;
+    replacement.next_id += 1;
+    let replacement = legacy_project_from_snapshot(replacement).unwrap();
     let mut unchanged_snapshot = old_project.snapshot();
     unchanged_snapshot.tracks[0].name = "renamed".into();
     let unchanged_project = legacy_project_from_snapshot(unchanged_snapshot).unwrap();
@@ -884,14 +888,17 @@ fn detached_arrangement_effect_suffix_renders_after_its_source_ends() {
             assert!((actual[channel] - reference[channel] * wet).abs() < 1e-6);
         }
     }
-    // A compatible runtime inherits filter history for outgoing residual audio
-    // without also copying that old-configuration history into the new chain.
+    // A compatible toggle retargets the existing instance without detaching it.
+    let retargeted = transition_output(
+        Arc::clone(&old_revision),
+        prepare(&changed_configuration),
+        false,
+    );
+    assert_ne!(retargeted, expected);
+    // A new identity must leave the complete outgoing residual with the old
+    // filter, without copying it into the replacement as well.
     assert_eq!(
-        transition_output(
-            Arc::clone(&old_revision),
-            prepare(&changed_configuration),
-            true
-        ),
+        transition_output(Arc::clone(&old_revision), prepare(&replacement), true),
         expected
     );
     // Mix-only edits keep the same filter history under the new gain. They
