@@ -125,16 +125,24 @@ Effects with their own transaction buffers may combine
 notes) and micro-BPM values for the next chunk only. A zero count means
 the host has no clock for that chunk.
 
-## Package FM4 and subtractive
+## Package Sine, FM4 and subtractive
 
 Run `scripts/build_synth_candidates.py` with the same output, signing key
-and `--verify` arguments as the effects builder. Both modules use the
-shipping synth engines, standard tuning and generic controls. Use the
+and `--verify` arguments as the effects builder. All three modules use the
+shipping synth engines and standard tuning. Sine uses its original fixed
+voice. FM4 and subtractive expose generic controls. Use the
 separate candidate entries in a scratch project. The installed v1 path
 supports 16 held notes and 64 note events per call. Overlapping notes of
 the same pitch release oldest first. Compare channel expression and
 automation here. Custom tuning, per-note expression and voice transfer
 across graph replacements still require the built-in instruments.
+
+Sine handles `HEX_CAP_INSTRUMENT_RESET`. With this capability, check
+`HEX_PROCESS_RESET` before applying events on the next process call.
+Clear held notes and tails, even if the new block starts with a note.
+Hex sends current control values again. There is no synthetic reset frame.
+The comparison Sine bank reserves 64 voices including releases. When
+full, it retires the oldest released note before admitting a new one.
 
 ## Prepare latency and lookahead
 

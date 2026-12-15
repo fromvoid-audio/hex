@@ -104,6 +104,9 @@ pub const PACKAGE_ABI_MAX_PARAMS: u32 = 64;
 /// Explicitly negotiated effect or instrument capacity. Same-sample changes are indivisible.
 pub const PACKAGE_ABI_WIDE_PARAMS: u32 = 640;
 pub const CAP_WIDE_PARAMETERS: u64 = 1 << 15;
+/// Clear instrument voices before events in the next process call. The host
+/// resends current targets and never renders a synthetic frame for this reset.
+pub const CAP_INSTRUMENT_RESET: u64 = 1 << 16;
 /// Default limit for sample-offset parameter events per process call.
 pub const PACKAGE_ABI_MAX_PARAM_EVENTS: u32 = 64;
 /// Maximum sample-offset MIDI/note events per process call.
@@ -203,7 +206,8 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_FINISH_BLOCK
     | CAP_EFFECT_CLOCK
     | CAP_EFFECT_PREPARE
-    | CAP_WIDE_PARAMETERS;
+    | CAP_WIDE_PARAMETERS
+    | CAP_INSTRUMENT_RESET;
 
 /// Note & expressive event kinds in [`AbiNoteEvent::kind`].
 pub const NOTE_EVENT_ON: u32 = 1;
@@ -318,6 +322,11 @@ impl AbiDescriptor {
         }
         if (self.capabilities & !CAP_KNOWN_MASK_V1) != 0 {
             return Err(AbiStatus::UnsupportedAbi);
+        }
+        if self.capabilities & CAP_INSTRUMENT_RESET != 0
+            && self.device_kind != DEVICE_KIND_INSTRUMENT
+        {
+            return Err(AbiStatus::InvalidArg);
         }
         if self.capabilities & CAP_EFFECT_PREPARE != 0
             && (self.device_kind != DEVICE_KIND_AUDIO_EFFECT
@@ -1070,6 +1079,9 @@ mod tests {
         future_abi.abi_version = PACKAGE_ABI_VERSION_V1 + 1;
         assert_eq!(future_abi.validate(), Err(AbiStatus::UnsupportedAbi));
 
+        let mut instrument_reset = desc;
+        instrument_reset.capabilities |= CAP_INSTRUMENT_RESET;
+        assert_eq!(instrument_reset.validate(), Err(AbiStatus::InvalidArg));
         let mut wide = desc;
         wide.parameter_count = PACKAGE_ABI_WIDE_PARAMS;
         assert!(wide.validate().is_err());

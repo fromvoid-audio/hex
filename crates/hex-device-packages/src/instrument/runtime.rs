@@ -470,6 +470,15 @@ impl<const N: usize> MutableInstrumentRuntime for InstalledInstrumentRuntime<N> 
         self.tail_frames_remaining = 0;
         self.current_values = self.base_values;
 
+        if self.capabilities & hex_lattice_contract::package_abi::CAP_INSTRUMENT_RESET != 0 {
+            self.active_occurrences.fill(None);
+            self.applied_values.fill(f32::NAN);
+            if let Some(instance) = self.instance.as_mut() {
+                instance.request_reset();
+            }
+            return;
+        }
+
         // Instruments requiring borrowed PCM resources cannot be invoked during
         // resource-less `reset()`: leave `applied_values` untouched so drifted
         // parameters resync at sample 0 of the next block, and defer note-offs
