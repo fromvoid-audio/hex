@@ -83,7 +83,9 @@ def sign_bytes(message: bytes, key: Path, openssl: str) -> bytes:
     return signature
 
 
-PROFILE_FILES = {4: "hardware.json", 5: "hardware.json", 6: "rack.json", 7: "rack.json"}
+PROFILE_FILES = {
+    4: "hardware.json", 5: "hardware.json", 6: "rack.json", 7: "rack.json", 8: "modulator.json",
+}
 
 
 def compile_module(c_source: Path, rust_dsp: Path | None, static_library: Path | None,

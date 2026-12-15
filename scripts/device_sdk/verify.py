@@ -25,6 +25,23 @@ def verify(sdk: Path) -> None:
 
         run("new", "invalid", "--publisher", "example.audio", "--type-id", "example.invalid",
             "--external-audio", "--rust", expected_error="no DSP module")
+        run("new", "motion", "--publisher", "example.audio", "--type-id", "example.motion",
+            "--modulator", "lfo")
+        profile = root / "motion/modulator.json"
+        settings = json.loads(profile.read_text())
+        source = settings["source"]
+        source.update(rate={"beats_per_cycle": 2}, waveform="triangle", phase=0.25)
+        profile.write_text(json.dumps(settings))
+        run("build", "motion", "--key", key)
+        output = root / "motion/dist/motion.hexdevice"
+        run("validate", output)
+        original = output.read_bytes()
+        source["rate"] = {"beats_per_cycle": 0}
+        profile.write_text(json.dumps(settings))
+        run("build", "motion", "--key", key, expected_error="invalid host device settings")
+        if output.read_bytes() != original:
+            raise RuntimeError("invalid source replaced the installed preset candidate")
+        print("custom synced modulator passed")
         for name, field, invalid in [
             ("external_audio", "send_pair", 32), ("external_instrument", "midi_channel", 0),
             ("drum_rack", "base_note", 127), ("midi_rack", "branches", []),
