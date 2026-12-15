@@ -634,13 +634,13 @@ fn refusal_on_real_admitted_track_return_and_mutable_owners_preserves_next_pcm()
         let previous = inventory::revision(&shape, true, 100_000);
         (previous, candidate.join().unwrap())
     });
+    // Keep both large playback owners out of the scoped thread return slots.
+    let prepare = || {
+        Box::new(inventory::handoff_prepared(&shape, previous.clone(), candidate.clone()).unwrap())
+    };
     let (mut actual, mut twin) = std::thread::scope(|scope| {
-        let twin = scope.spawn(|| {
-            inventory::handoff_prepared(&shape, previous.clone(), candidate.clone()).unwrap()
-        });
-        let actual =
-            inventory::handoff_prepared(&shape, previous.clone(), candidate.clone()).unwrap();
-        (actual, twin.join().unwrap())
+        let twin = scope.spawn(prepare);
+        (prepare(), twin.join().unwrap())
     });
     let projected = inventory::ownership(&actual, true);
     let mut input = projected.input(&[], payload::PoolCapacity::allocated());
