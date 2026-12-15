@@ -2455,6 +2455,7 @@ mod tests {
                 status: None,
                 error: Some("simulated bounce failure".into()),
                 history_feedback: None,
+                history_summary: None,
                 resident_edit_source_unavailable: None,
                 recovery_failure: None,
                 request_complete: true,

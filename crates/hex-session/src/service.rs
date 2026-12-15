@@ -226,7 +226,7 @@ pub use protocol::{
     AudioEventSourceWaveform, AudioEventSourceWaveforms, AudioMusicalWaveform,
     AudioPreviewWaveform, BusyReason, DeviceClipboardAction, DeviceInsertCompletion,
     DeviceInsertOutcome, DevicePreview, DevicePreviewIdentity, EffectBusDestination, Event,
-    ExportEvent, GainLaneEdit, MidiTakeCompletion, NativeDeviceDropSource, Request,
+    ExportEvent, GainLaneEdit, HistorySummary, MidiTakeCompletion, NativeDeviceDropSource, Request,
     SamplerClearEdit, SamplerHistoryEdit, SamplerLoadCompletion, SamplerLoadSlot,
     SamplerLoadTarget, SamplerLoopRegionEdit, SamplerMidiEdit, SamplerParameterEdit,
     SamplerParameterOwner, SamplerReplacementEdit, SamplerSliceEditRequest, SaveCorrelation,

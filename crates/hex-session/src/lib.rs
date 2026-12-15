@@ -556,6 +556,12 @@ impl Session {
         self.editor.can_redo()
     }
 
+    /// Bounded descriptions for every Undo (oldest to newest) and Redo
+    /// (next redo first) step currently on the control history stacks.
+    pub fn history_descriptions(&self) -> (Vec<String>, Vec<String>) {
+        self.editor.history_descriptions()
+    }
+
     pub fn audio(&self, asset: AssetId) -> Option<&Audio> {
         self.media.get(&asset).map(|resident| &resident.audio)
     }

@@ -27,6 +27,25 @@ pub struct SaveCorrelation {
     pub revision: u64,
 }
 
+/// Bounded read-only snapshot of committed Undo and Redo stack descriptions.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HistorySummary {
+    /// Oldest to newest undo entries (the last entry is the next Undo target).
+    pub undo: Vec<String>,
+    /// Next Redo target first, farthest Redo entry last.
+    pub redo: Vec<String>,
+}
+
+impl HistorySummary {
+    pub fn next_undo(&self) -> Option<&str> {
+        self.undo.last().map(String::as_str)
+    }
+
+    pub fn next_redo(&self) -> Option<&str> {
+        self.redo.first().map(String::as_str)
+    }
+}
+
 /// A worker response. `playback` is present only when a new graph was compiled.
 pub struct Event {
     pub state: Arc<ViewState>,
@@ -34,6 +53,8 @@ pub struct Event {
     /// Brief action description only after the history transition commits.
     /// Pending installs, empty stacks and refusals do not produce feedback.
     pub history_feedback: Option<String>,
+    /// Current Undo/Redo stack descriptions emitted alongside canonical events.
+    pub history_summary: Option<Arc<HistorySummary>>,
     pub status: Option<String>,
     pub error: Option<String>,
     /// This range copy or audio clip view resize was refused before canonical commit because
@@ -211,4 +232,23 @@ pub struct ExportEvent {
     /// Delivery remains bounded and is not durable across a full/disconnected
     /// channel or application exit.
     pub result: Result<ExportReport, ExportFailure>,
+}
+
+#[cfg(test)]
+mod history_summary_tests {
+    use super::*;
+
+    #[test]
+    fn history_summary_accessors_return_adjacent_undo_and_redo_labels() {
+        let empty = HistorySummary::default();
+        assert_eq!(empty.next_undo(), None);
+        assert_eq!(empty.next_redo(), None);
+
+        let summary = HistorySummary {
+            undo: vec!["add track".into(), "set tempo".into()],
+            redo: vec!["split clip".into(), "delete clip".into()],
+        };
+        assert_eq!(summary.next_undo(), Some("set tempo"));
+        assert_eq!(summary.next_redo(), Some("split clip"));
+    }
 }

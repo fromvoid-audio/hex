@@ -22,8 +22,9 @@ pub use edits::{
 pub use errors::{BusyReason, ServiceError, SubmitError};
 pub use events::{
     ArrangementEditViewKind, ArrangementEditViewObservation, AudioBatchMemberFailure,
-    DevicePreview, DevicePreviewIdentity, Event, ExportEvent, MidiTakeCompletion, SaveCorrelation,
-    TrackSwitchState, TrackSwitchViewObservation, TuningPreview, TuningPreviewIdentity,
+    DevicePreview, DevicePreviewIdentity, Event, ExportEvent, HistorySummary, MidiTakeCompletion,
+    SaveCorrelation, TrackSwitchState, TrackSwitchViewObservation, TuningPreview,
+    TuningPreviewIdentity,
 };
 pub use request::Request;
 pub(super) use request_methods::ControlledExport;

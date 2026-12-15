@@ -2027,6 +2027,7 @@ fn pending_time_move_preview_survives_until_worker_failure_then_restores_source(
         status: None,
         error: Some("test rejection".to_owned()),
         history_feedback: None,
+        history_summary: None,
         resident_edit_source_unavailable: None,
         recovery_failure: None,
         request_complete: true,
