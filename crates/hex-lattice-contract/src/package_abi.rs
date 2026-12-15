@@ -212,6 +212,17 @@ pub const CAP_NOTE_PITCH_TIMBRE: u64 = 1 << 25;
 /// Prepare the exact 128 MIDI frequencies before state, parameters or PCM.
 /// Note-on detune is then zero so the project tuning is applied exactly once.
 pub const CAP_INSTRUMENT_TUNING: u64 = 1 << 26;
+/// Read-only timing preflight and delivery before each instrument segment.
+pub const CAP_INSTRUMENT_CLOCK: u64 = 1 << 27;
+
+/// Q32.32 performance beats, including the end boundary. Missing beats use
+/// u64::MAX. Transport 0 is unknown, 1 is stopped, 2 is running.
+#[repr(C)]
+pub struct AbiInstrumentClock {
+    pub frames: u32,
+    pub transport: u32,
+    pub beats: [u64; PACKAGE_ABI_MAX_FRAMES as usize + 1],
+}
 
 /// Operations for the synchronous hex_device_abi_v1_audition export.
 #[repr(u32)]
@@ -286,6 +297,7 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_NOTE_SLOTS
     | CAP_NOTE_PITCH_TIMBRE
     | CAP_INSTRUMENT_TUNING
+    | CAP_INSTRUMENT_CLOCK
     | CAP_EFFECT_PREPARE
     | CAP_WIDE_PARAMETERS
     | CAP_INSTRUMENT_RESET
@@ -409,7 +421,9 @@ impl AbiDescriptor {
         if (self.capabilities & !CAP_KNOWN_MASK_V1) != 0 {
             return Err(AbiStatus::UnsupportedAbi);
         }
-        if self.capabilities & (CAP_NOTE_PITCH_TIMBRE | CAP_INSTRUMENT_TUNING) != 0
+        if self.capabilities
+            & (CAP_NOTE_PITCH_TIMBRE | CAP_INSTRUMENT_TUNING | CAP_INSTRUMENT_CLOCK)
+            != 0
             && (self.device_kind != DEVICE_KIND_INSTRUMENT
                 || self.capabilities & CAP_NOTE_EVENTS == 0)
         {
@@ -1190,6 +1204,19 @@ mod tests {
             reserved1: 0,
             type_id,
         }
+    }
+
+    #[test]
+    fn instrument_clock_has_one_extra_beat_and_requires_a_note_instrument() {
+        assert_eq!(std::mem::size_of::<AbiInstrumentClock>(), 4112);
+        let mut d = valid_descriptor();
+        d.capabilities |= CAP_INSTRUMENT_CLOCK | CAP_NOTE_EVENTS;
+        assert!(d.validate().is_err());
+        d.device_kind = DEVICE_KIND_INSTRUMENT;
+        d.capabilities = CAP_INSTRUMENT | CAP_INSTRUMENT_CLOCK;
+        assert!(d.validate().is_err());
+        d.capabilities |= CAP_NOTE_EVENTS;
+        assert!(d.validate().is_ok());
     }
 
     #[test]

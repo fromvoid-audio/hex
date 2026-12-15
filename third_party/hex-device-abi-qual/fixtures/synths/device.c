@@ -11,12 +11,15 @@ extern uint32_t synth_count(const uint8_t (*)[128]);
 extern bool synth_param(const uint8_t (*)[128], uint32_t, HexAbiParameterDescriptor *);
 extern Synth *synth_new(const uint8_t (*)[128], uint32_t, double (*)[128]);
 extern void synth_free(Synth *);
-extern bool synth_render(Synth *, float (*)[512][2], uint32_t, const HexAbiParamEvent (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, const HexAbiNoteEvent (*)[64], uint32_t, uint32_t, const HexAbiResourceView *(*)[64], uint32_t, uint32_t *, const double (*)[128]);
+extern bool synth_render(Synth *, float (*)[512][2], uint32_t, const HexAbiParamEvent (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, const HexAbiNoteEvent (*)[64], uint32_t, uint32_t, const HexAbiResourceView *(*)[64], uint32_t, uint32_t *, const double (*)[128], const HexAbiInstrumentClock *);
 
 typedef struct {
     Synth *synth;
     uint32_t rate, tail;
     double hz[128];
+#if CLOCKED
+    HexAbiInstrumentClock clock;
+#endif
 #if RESOURCE_TAIL
     uint8_t setup[HEX_PACKAGE_ABI_MAX_STATE_BYTES];
     uint32_t setup_len;
@@ -31,8 +34,9 @@ static int32_t describe(HexAbiDescriptor *d) {
     *d = (HexAbiDescriptor){
         .struct_size = sizeof(*d), .magic = HEX_PACKAGE_ABI_MAGIC,
         .abi_version = 1, .device_kind = HEX_DEVICE_KIND_INSTRUMENT,
-        .state_version = 1, .ui_version = 1, .package_major = 1, .package_patch = 2 + PREPARE + 2 * RESOURCE_TAIL,
+        .state_version = 1, .ui_version = 1, .package_major = 1, .package_patch = 2 + PREPARE + 2 * RESOURCE_TAIL + CLOCKED,
         .capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_ZERO_LATENCY |
+            (CLOCKED ? HEX_CAP_INSTRUMENT_CLOCK : 0) |
             HEX_CAP_INSTRUMENT_TUNING | HEX_CAP_NOTE_SLOTS | (PITCH_TIMBRE ? HEX_CAP_NOTE_PITCH_TIMBRE : 0) |
             (EXPRESSIVE ? HEX_CAP_NOTE_EXPRESSION : 0) |
             (PREPARE ? HEX_CAP_INSTRUMENT_PREPARE | HEX_CAP_PREPARED_TAIL : 0) |
@@ -114,6 +118,19 @@ static int32_t get_state(const void *s, uint8_t *bytes, uint32_t capacity, uint3
     return HEX_ABI_OK;
 }
 
+#if CLOCKED
+extern bool synth_check_clock(const Synth *, const HexAbiInstrumentClock *);
+int32_t hex_device_abi_v1_check_clock(const void *instance, const HexAbiInstrumentClock *clock) {
+    const Instance *s = instance;
+    if (!s || !clock || clock->frames > HEX_PACKAGE_ABI_MAX_FRAMES || clock->transport > 2)
+        return HEX_ABI_INVALID_ARG;
+    return synth_check_clock(s->synth, clock) ? HEX_ABI_OK : HEX_ABI_INVALID_ARG;
+}
+void hex_device_abi_v1_instrument_clock(void *instance, const HexAbiInstrumentClock *clock) {
+    if (instance && clock) ((Instance *)instance)->clock = *clock;
+}
+#endif
+
 static int32_t process_resources(void *instance, const HexAbiProcessContext *ctx, const float *input, float *output,
                        const HexAbiParamEvent *params, const HexAbiNoteEvent *notes,
                        const HexAbiResourceView *views, uint32_t count) {
@@ -128,8 +145,16 @@ static int32_t process_resources(void *instance, const HexAbiProcessContext *ctx
     // Pass a fixed, initialized pointer array across the fixture boundary.
     const HexAbiResourceView *sources[64] = {0};
     for (uint32_t i = 0; i < count; ++i) sources[i] = &views[i];
-    if (!synth_render(s->synth, &s->audio, ctx->frames, &s->params, ctx->param_event_count,
-                      &s->notes, ctx->note_event_count, ctx->flags, &sources, count, &s->tail, &s->hz)) return HEX_ABI_INVALID_ARG;
+    const HexAbiInstrumentClock *clock = NULL;
+#if CLOCKED
+    if (s->clock.frames == ctx->frames) clock = &s->clock;
+#endif
+    bool ok = synth_render(s->synth, &s->audio, ctx->frames, &s->params, ctx->param_event_count,
+                      &s->notes, ctx->note_event_count, ctx->flags, &sources, count, &s->tail, &s->hz, clock);
+#if CLOCKED
+    s->clock.frames = 0;
+#endif
+    if (!ok) return HEX_ABI_INVALID_ARG;
     memcpy(output, s->audio, ctx->frames * sizeof(s->audio[0]));
     return HEX_ABI_OK;
 }

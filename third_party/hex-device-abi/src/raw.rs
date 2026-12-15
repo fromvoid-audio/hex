@@ -164,6 +164,9 @@ struct AbiVtableV1 {
 }
 
 type PrepareFn = unsafe extern "C" fn(*mut c_void, *const f32, u32, *mut u32) -> i32;
+use hex_lattice_contract::package_abi::AbiInstrumentClock;
+type CheckClockFn = unsafe extern "C" fn(*const c_void, *const AbiInstrumentClock) -> i32;
+type InstrumentClockFn = unsafe extern "C" fn(*mut c_void, *const AbiInstrumentClock);
 type TuningFn = unsafe extern "C" fn(*mut c_void, *const f64) -> i32;
 type AuditionFn = unsafe extern "C" fn(*mut c_void, u32, u32, u8) -> u64;
 type MeterFn = unsafe extern "C" fn(
@@ -180,6 +183,7 @@ struct LibraryLease {
     history: Option<(CopyHistoryFn, QuietFn)>,
     prepare: Option<PrepareFn>,
     clock: Option<ClockFn>,
+    instrument_clock: Option<(CheckClockFn, InstrumentClockFn)>,
     tuning: Option<TuningFn>,
     audition: Option<AuditionFn>,
     meter: Option<MeterFn>,
@@ -445,6 +449,24 @@ impl RawPackageModule {
             } else {
                 None
             };
+        let instrument_clock = if descriptor.capabilities
+            & hex_lattice_contract::package_abi::CAP_INSTRUMENT_CLOCK
+            != 0
+        {
+            // SAFETY: v1 instrument clocks require both signatures. The lease retains the library.
+            Some(unsafe {
+                (
+                    *handle
+                        .get::<CheckClockFn>(b"hex_device_abi_v1_check_clock\0")
+                        .map_err(|_| AbiStatus::UnsupportedAbi)?,
+                    *handle
+                        .get::<InstrumentClockFn>(b"hex_device_abi_v1_instrument_clock\0")
+                        .map_err(|_| AbiStatus::UnsupportedAbi)?,
+                )
+            })
+        } else {
+            None
+        };
         let tuning = if descriptor.capabilities
             & hex_lattice_contract::package_abi::CAP_INSTRUMENT_TUNING
             != 0
@@ -540,6 +562,7 @@ impl RawPackageModule {
                 history,
                 finish,
                 clock,
+                instrument_clock,
                 tuning,
                 audition,
                 meter,
@@ -634,6 +657,29 @@ impl RawPackageModule {
 }
 
 impl RawPackageInstance {
+    pub(crate) fn check_clock(&self, clock: &AbiInstrumentClock) -> bool {
+        let Some((check, _)) = self.lease.instrument_clock else {
+            return false;
+        };
+        if clock.frames as usize >= clock.beats.len() || clock.transport > 2 {
+            return false;
+        }
+        // SAFETY: the module borrows the live instance and initialized timing
+        // read-only for a synchronous preflight. Neither pointer escapes.
+        AbiStatus::from_i32(unsafe { check(self.ptr, clock) }) == AbiStatus::Ok
+    }
+
+    pub(crate) fn instrument_clock(&mut self, clock: &AbiInstrumentClock) {
+        if let Some((_, send)) = self.lease.instrument_clock
+            && (clock.frames as usize) < clock.beats.len()
+            && clock.transport <= 2
+        {
+            // SAFETY: unique live instance and bounded initialized timing
+            // borrowed for this call only. The module must copy it.
+            unsafe { send(self.ptr, clock) };
+        }
+    }
+
     pub(crate) fn prepare_tuning(&mut self, hz: &[f64; 128]) -> Result<(), AbiStatus> {
         if crate::is_in_realtime_callback() {
             return Err(AbiStatus::InvalidState);
@@ -1238,6 +1284,7 @@ mod tests {
             history: None,
             finish: None,
             clock: None,
+            instrument_clock: None,
             tuning: None,
             audition: None,
             meter: None,
@@ -1332,6 +1379,7 @@ mod tests {
                 history: None,
                 finish: None,
                 clock: None,
+                instrument_clock: None,
                 tuning: None,
                 audition: None,
                 meter: None,
@@ -1437,6 +1485,7 @@ mod tests {
             history: None,
             finish: None,
             clock: None,
+            instrument_clock: None,
             tuning: Some(test_tuning),
             audition: None,
             meter: None,

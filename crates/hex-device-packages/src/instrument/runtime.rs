@@ -3,6 +3,40 @@
 
 use crate::shared::*;
 use crate::*;
+use hex_lattice_contract::package_abi::{AbiInstrumentClock, CAP_INSTRUMENT_CLOCK};
+
+#[inline(never)]
+fn instrument_clock(
+    clock: Option<&dyn NativeInstrumentClock>,
+    start: usize,
+    frames: usize,
+) -> AbiInstrumentClock {
+    let mut timing = AbiInstrumentClock {
+        frames: frames as u32,
+        transport: 0,
+        beats: [u64::MAX; PACKAGE_ABI_MAX_FRAMES as usize + 1],
+    };
+    if let Some(clock) = clock {
+        timing.transport = clock
+            .transport_is_running()
+            .map_or(0, |running| 1 + u32::from(running));
+        for (i, beat) in timing.beats.iter_mut().take(frames + 1).enumerate() {
+            *beat = clock.beat_at_offset(start + i).unwrap_or(u64::MAX);
+        }
+    }
+    timing
+}
+
+// Keep the clock buffer off the ordinary package processing stack.
+#[inline(never)]
+fn send_instrument_clock(
+    instance: &mut PackageInstance,
+    clock: Option<&dyn NativeInstrumentClock>,
+    start: usize,
+    frames: usize,
+) {
+    instance.instrument_clock(&instrument_clock(clock, start, frames));
+}
 
 pub(super) struct InstalledInstrumentRuntime<const N: usize, const R: usize> {
     pub(super) instance: Option<PackageInstance>,
@@ -122,6 +156,7 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
         events: &[NativeInstrumentEvent],
         frames: &mut [StereoFrame],
         values: Option<&dyn NativeParameterAutomation>,
+        clock: Option<&dyn NativeInstrumentClock>,
         resources: &dyn DeviceResources,
     ) {
         if self.faulted
@@ -250,6 +285,9 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                 let Some(inst) = self.instance.as_mut() else {
                     return;
                 };
+                if self.capabilities & CAP_INSTRUMENT_CLOCK != 0 {
+                    send_instrument_clock(inst, clock, seg_start, chunk_len);
+                }
                 if call_process_with_borrowed_resources(
                     inst,
                     None,
@@ -328,6 +366,9 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
             let Some(inst) = self.instance.as_mut() else {
                 return;
             };
+            if self.capabilities & CAP_INSTRUMENT_CLOCK != 0 {
+                send_instrument_clock(inst, clock, seg_start, chunk_len);
+            }
             if call_process_with_borrowed_resources(
                 inst,
                 None,
@@ -426,12 +467,12 @@ impl<const N: usize, const R: usize> InstrumentParameterRuntime
         &mut self,
         events: &[NativeInstrumentEvent],
         frames: &mut [StereoFrame],
-        _clock: Option<&dyn NativeInstrumentClock>,
+        clock: Option<&dyn NativeInstrumentClock>,
         _gains: &[NativeInstrumentOccurrenceGain],
         values: &dyn NativeParameterAutomation,
         resources: &dyn DeviceResources,
     ) {
-        self.process_with_optional_automation(events, frames, Some(values), resources);
+        self.process_with_optional_automation(events, frames, Some(values), clock, resources);
     }
 }
 
@@ -465,7 +506,39 @@ impl<const N: usize, const R: usize> MutableInstrumentRuntime for InstalledInstr
         frames: &mut [StereoFrame],
         resources: &dyn DeviceResources,
     ) {
-        self.process_with_optional_automation(events, frames, None, resources);
+        self.process_with_optional_automation(events, frames, None, None, resources);
+    }
+
+    fn preflight_clock(
+        &self,
+        clock: Option<&dyn NativeInstrumentClock>,
+        frames: usize,
+        _: &dyn DeviceResources,
+    ) -> Result<(), NativeInstrumentRuntimeError> {
+        if self.capabilities & CAP_INSTRUMENT_CLOCK == 0 {
+            return Ok(());
+        }
+        let instance = self
+            .instance
+            .as_ref()
+            .ok_or(NativeInstrumentRuntimeError::InvalidEventBatch)?;
+        let limit = PACKAGE_ABI_MAX_FRAMES as usize;
+        for start in (0..frames).step_by(limit) {
+            if !instance.check_clock(&instrument_clock(clock, start, (frames - start).min(limit))) {
+                return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+            }
+        }
+        Ok(())
+    }
+
+    fn process_block_with_clock(
+        &mut self,
+        events: &[NativeInstrumentEvent],
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        resources: &dyn DeviceResources,
+    ) {
+        self.process_with_optional_automation(events, frames, None, clock, resources);
     }
 
     fn reset(&mut self) {

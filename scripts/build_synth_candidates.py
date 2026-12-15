@@ -35,6 +35,9 @@ def main():
             wide = name in ("operator", "multisample")
             expressive = name not in ("sine", "operator", "fm4")
             capabilities = 2 | 8 | 16 | (1 << 24) | (1 << 26) | ((1 << 16) if analytic else 4 | 128 | 1024)
+            clocked = name == "operator"
+            if clocked:
+                capabilities |= 1 << 27
             if name == "fm4":
                 capabilities |= 1 << 25
             elif expressive:
@@ -58,6 +61,7 @@ def main():
                               f'#define RESOURCE_TAIL {int(resource_tail)}\n'
                               f'#define WIDE {int(wide)}\n'
                               f'#define PREPARE {int(prepare)}\n'
+                              f'#define CLOCKED {int(clocked)}\n'
                               f'#define PITCH_TIMBRE {int(name == "fm4")}\n'
                               f'#define EXPRESSIVE {int(expressive)}\n'
                               f'#define ANALYTIC {int(analytic)}\n'
@@ -67,7 +71,7 @@ def main():
                 c_source=source, static_library=library, type_id=package,
                 display_name=name + (" modes candidate" if resource_tail else " candidate"), publisher_id="hex.factory",
                 device_kind=2, capabilities=capabilities,
-                version=(1, 0, 2 + int(prepare) + 2 * int(resource_tail)), state_version=1, ui_version=1, ui_schema=None,
+                version=(1, 0, 2 + int(prepare) + 2 * int(resource_tail) + int(clocked)), state_version=1, ui_version=1, ui_schema=None,
                 notice_text="hex synth comparison build", auth_token="", reviewer_note="",
                 out_archive=archive, out_receipt=args.out / f"{name}.json",
                 signing_key=args.key, openssl=args.openssl,

@@ -97,6 +97,16 @@ extern "C" {
    Borrow 128 positive finite frequencies in MIDI key order for this call.
    Note-on detune is zero when the host supplies this table. */
 #define HEX_CAP_INSTRUMENT_TUNING (1ull << 26)
+/* Read-only check followed by delivery immediately before each process call.
+   Both functions must be realtime-safe. Copy the clock, never retain it.
+   int32_t hex_device_abi_v1_check_clock(const void *, const HexAbiInstrumentClock *);
+   void hex_device_abi_v1_instrument_clock(void *, const HexAbiInstrumentClock *); */
+#define HEX_CAP_INSTRUMENT_CLOCK (1ull << 27)
+typedef struct HexAbiInstrumentClock {
+    uint32_t frames;
+    uint32_t transport; /* 0 unknown, 1 stopped, 2 running */
+    uint64_t beats[513]; /* Q32.32 performance beats 0..frames inclusive, UINT64_MAX unknown */
+} HexAbiInstrumentClock;
 #define HEX_AUDITION_CAN_SELECT 0u
 #define HEX_AUDITION_REQUESTED 1u
 #define HEX_AUDITION_SELECT 2u
