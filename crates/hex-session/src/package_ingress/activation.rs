@@ -112,12 +112,21 @@ fn activate(
             for (id, value) in preset.values {
                 let parameter =
                     hex_lattice_contract::ParameterId::new(id).map_err(|_| "invalid preset id")?;
+                use hex_lattice_contract::ParameterValue;
+                let typed = match device.read_parameter(&state, parameter) {
+                    Ok(ParameterValue::Bool(_)) if matches!(value, 0.0 | 1.0) => {
+                        ParameterValue::Bool(value == 1.0)
+                    }
+                    Ok(ParameterValue::Float(_)) => ParameterValue::Float(value),
+                    _ => {
+                        return Err(format!(
+                            "invalid device preset · {} · parameter {id}",
+                            preset.name
+                        ));
+                    }
+                };
                 state = device
-                    .patch_parameter(
-                        &state,
-                        parameter,
-                        hex_lattice_contract::ParameterValue::Float(value),
-                    )
+                    .patch_parameter(&state, parameter, typed)
                     .map_err(|_| {
                         format!("invalid device preset · {} · parameter {id}", preset.name)
                     })?;

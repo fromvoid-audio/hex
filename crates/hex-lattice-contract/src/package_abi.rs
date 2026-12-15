@@ -137,6 +137,11 @@ pub const CAP_BORROWED_RESOURCES: u64 = 1 << 8;
 /// Effect accepts the extended process context with one borrowed stereo key.
 pub const CAP_STEREO_SIDECHAIN: u64 = 1 << 9;
 
+/// Opt in to typed parameter flags. Older modules' flags remain opaque.
+pub const CAP_TYPED_PARAMETERS: u64 = 1 << 10;
+/// An exact 0/1 toggle in the parameter table, presets and event stream.
+pub const PARAM_BOOLEAN: u32 = 1;
+
 /// Bitmask of all capability bits defined in ABI v1.
 pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_INSTRUMENT
@@ -147,7 +152,8 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_NOTE_EXPRESSION
     | CAP_CHANNEL_EXPRESSION
     | CAP_BORROWED_RESOURCES
-    | CAP_STEREO_SIDECHAIN;
+    | CAP_STEREO_SIDECHAIN
+    | CAP_TYPED_PARAMETERS;
 
 /// Note & expressive event kinds in [`AbiNoteEvent::kind`].
 pub const NOTE_EVENT_ON: u32 = 1;
@@ -320,6 +326,21 @@ pub struct AbiParameterDescriptor {
 }
 
 impl AbiParameterDescriptor {
+    /// Interpret flags only when negotiated, preserving v1 float-only devices.
+    pub fn is_boolean(&self, capabilities: u64) -> Result<bool, AbiStatus> {
+        if capabilities & CAP_TYPED_PARAMETERS == 0 || self.flags == 0 {
+            return Ok(false);
+        }
+        if self.flags == PARAM_BOOLEAN
+            && self.min == 0.
+            && self.max == 1.
+            && matches!(self.default_value, 0.0 | 1.0)
+        {
+            return Ok(true);
+        }
+        Err(AbiStatus::InvalidArg)
+    }
+
     pub fn validate(&self) -> Result<&str, AbiStatus> {
         if self.struct_size as usize != std::mem::size_of::<Self>() {
             return Err(AbiStatus::SizeMismatch);
@@ -857,6 +878,32 @@ mod tests {
             std::mem::size_of::<AbiWireReplyHeader>(),
             AbiWireReplyHeader::BYTE_LEN
         );
+    }
+
+    #[test]
+    fn typed_switch_flags_require_explicit_capability_and_binary_range() {
+        let mut param = AbiParameterDescriptor {
+            struct_size: std::mem::size_of::<AbiParameterDescriptor>() as u32,
+            id: 1,
+            min: 0.,
+            max: 1.,
+            default_value: 1.,
+            flags: PARAM_BOOLEAN,
+            name_len: 1,
+            reserved: 0,
+            name: [0; PACKAGE_ABI_MAX_PARAM_NAME_BYTES],
+        };
+        param.name[0] = b'x';
+        assert_eq!(param.is_boolean(0), Ok(false));
+        assert_eq!(param.is_boolean(CAP_TYPED_PARAMETERS), Ok(true));
+        param.default_value = 0.5;
+        assert!(param.is_boolean(CAP_TYPED_PARAMETERS).is_err());
+        param.default_value = 0.;
+        param.max = 2.;
+        assert!(param.is_boolean(CAP_TYPED_PARAMETERS).is_err());
+        param.max = 1.;
+        param.flags = 2;
+        assert!(param.is_boolean(CAP_TYPED_PARAMETERS).is_err());
     }
 
     #[test]

@@ -60,6 +60,16 @@ host's post-device output. Set `stereo` to false for the louder channel.
 Only meter 1 has a live host binding in this version. Omit the file for generic parameter rows.
 Hex falls back to those rows with a warning for incompatible layouts.
 
+## Add a switch
+
+Include `HEX_CAP_TYPED_PARAMETERS` (bit 10) in the module capabilities and
+add 1024 to the starter's `device.json` capabilities. For each switch, set
+the parameter descriptor's `flags` to `HEX_PARAM_BOOLEAN`, minimum to 0
+and maximum to 1. Use exactly 0 or 1 for the default, events and preset values.
+Other controls keep flags zero. Add `"toggle"` to the panel capabilities
+and use `"toggle_switch"` or `"toggle_button"` for the widget. Earlier
+hosts reject packages requesting this capability.
+
 ## Ship presets
 
 Add up to 32 files named `presets/*.hexpreset.json` (8 KiB each).
