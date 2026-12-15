@@ -144,6 +144,17 @@ typedef struct {
     uint32_t count, automated; /* 1 for parameter automation, 0 for prepared playback */
     HexAbiOccurrenceGain gains[128];
 } HexAbiGainBatch;
+/* Requires occurrence gains. Report the prepared event limit (1..259).
+ * Append these extra IDs after 64 and extra gains after 128 before each
+ * process call. Zero counts clear both extensions. Copy synchronously.
+ * uint32_t hex_device_abi_v1_event_limit(const void *);
+ * void hex_device_abi_v1_dense_notes(void *, const HexAbiDenseNotes *); */
+#define HEX_CAP_DENSE_NOTES (1ull << 33)
+typedef struct {
+    uint32_t id_count, gain_count;
+    uint64_t ids[195];
+    HexAbiOccurrenceGain gains[195];
+} HexAbiDenseNotes;
 typedef struct {
     uint32_t capacity, steals_releasing, count, reserved;
     uint64_t ids[64];

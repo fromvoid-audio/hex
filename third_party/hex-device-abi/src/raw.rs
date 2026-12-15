@@ -171,6 +171,9 @@ type InstrumentModulationFn = unsafe extern "C" fn(
     *const hex_lattice_contract::package_abi::AbiInstrumentModulation,
 );
 type InstrumentClockFn = unsafe extern "C" fn(*mut c_void, *const AbiInstrumentClock);
+type EventLimitFn = unsafe extern "C" fn(*const c_void) -> u32;
+type DenseFn =
+    unsafe extern "C" fn(*mut c_void, *const hex_lattice_contract::package_abi::AbiDenseNotes);
 type GainsFn =
     unsafe extern "C" fn(*mut c_void, *const hex_lattice_contract::package_abi::AbiGainBatch, u64);
 type IdsFn =
@@ -203,6 +206,7 @@ struct LibraryLease {
     prepare: Option<PrepareFn>,
     clock: Option<ClockFn>,
     instrument_clock: Option<(CheckClockFn, InstrumentClockFn)>,
+    dense: Option<(EventLimitFn, DenseFn)>,
     gains: Option<GainsFn>,
     identities: Option<(IdsFn, VoiceStatusFn)>,
     pressure: Option<PressureFn>,
@@ -522,6 +526,22 @@ impl RawPackageModule {
         } else {
             None
         };
+        let dense =
+            if descriptor.capabilities & hex_lattice_contract::package_abi::CAP_DENSE_NOTES != 0 {
+                // SAFETY: Negotiation requires both signatures. The lease retains the module.
+                Some(unsafe {
+                    (
+                        *handle
+                            .get::<EventLimitFn>(b"hex_device_abi_v1_event_limit\0")
+                            .map_err(|_| AbiStatus::UnsupportedAbi)?,
+                        *handle
+                            .get::<DenseFn>(b"hex_device_abi_v1_dense_notes\0")
+                            .map_err(|_| AbiStatus::UnsupportedAbi)?,
+                    )
+                })
+            } else {
+                None
+            };
         let gains = if descriptor.capabilities
             & hex_lattice_contract::package_abi::CAP_OCCURRENCE_GAINS
             != 0
@@ -666,6 +686,7 @@ impl RawPackageModule {
                 finish,
                 clock,
                 instrument_clock,
+                dense,
                 gains,
                 identities,
                 pressure,
@@ -797,6 +818,20 @@ impl RawPackageInstance {
         }
     }
 
+    pub(crate) fn event_limit(&self) -> usize {
+        let Some((limit, _)) = self.lease.dense else {
+            return hex_lattice_contract::package_abi::PACKAGE_ABI_MAX_NOTE_EVENTS as usize;
+        };
+        // SAFETY: Negotiated read-only query on the live prepared instance.
+        unsafe { limit(self.ptr) as usize }
+    }
+    pub(crate) fn dense_notes(&mut self, notes: &hex_lattice_contract::package_abi::AbiDenseNotes) {
+        if let Some((_, send)) = self.lease.dense {
+            // SAFETY: Exclusive live instance. The fixed initialized extension
+            // is borrowed synchronously, with no transfer of host ownership.
+            unsafe { send(self.ptr, notes) };
+        }
+    }
     pub(crate) fn occurrence_gains(
         &mut self,
         batch: &hex_lattice_contract::package_abi::AbiGainBatch,
@@ -1473,6 +1508,7 @@ mod tests {
             finish: None,
             clock: None,
             instrument_clock: None,
+            dense: None,
             gains: None,
             identities: None,
             pressure: None,
@@ -1573,6 +1609,7 @@ mod tests {
                 finish: None,
                 clock: None,
                 instrument_clock: None,
+                dense: None,
                 gains: None,
                 identities: None,
                 pressure: None,
@@ -1684,6 +1721,7 @@ mod tests {
             finish: None,
             clock: None,
             instrument_clock: None,
+            dense: None,
             gains: None,
             identities: None,
             pressure: None,

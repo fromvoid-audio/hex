@@ -195,7 +195,7 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
         if resources.len() < self.bindings.len {
             return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
         }
-        if events.len() > PACKAGE_ABI_MAX_NOTE_EVENTS as usize {
+        if events.len() > self.note_scratch.len() {
             return Err(NativeInstrumentRuntimeError::EventCapacityExceeded);
         }
         let deferred_reset = self.deferred_reset_event_count();
@@ -204,9 +204,7 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                 .iter()
                 .take_while(|ev| ev.frame_offset() == 0)
                 .count();
-            if sample_zero_events.saturating_add(deferred_reset)
-                > PACKAGE_ABI_MAX_NOTE_EVENTS as usize
-            {
+            if sample_zero_events.saturating_add(deferred_reset) > self.note_scratch.len() {
                 return Err(NativeInstrumentRuntimeError::EventCapacityExceeded);
             }
         }

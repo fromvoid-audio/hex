@@ -174,6 +174,7 @@ pub extern "C" fn synth_copy(next: &mut Synth, old: &Synth) {
 }
 
 pub struct Voices {
+    event_limit: u32,
     runtime: Box<dyn MutableInstrumentRuntime>,
     gains: Vec<Gain>,
     controls: Controls,
@@ -341,8 +342,9 @@ fn build_voices(
     }
     *tail = u32::try_from(factory.max_release_tail_frames()).ok()?;
     Some(Synth::Mutable(Voices {
+        event_limit: factory.max_events_per_block().min(DENSE_NOTE_LIMIT) as u32,
         runtime: factory.create_runtime_with_resources(resources).ok()?,
-        gains: Vec::with_capacity(MAX_OCCURRENCE_GAINS),
+        gains: Vec::with_capacity(MAX_OCCURRENCE_GAINS + EXTRA_NOTES),
         controls: Controls {
             modulation: AbiInstrumentModulation::default(),
             ids: descriptors.iter().map(|d| d.id).collect(),
@@ -462,7 +464,7 @@ impl Voices {
         let mut events = [Event::NoteOff {
             frame_offset: 0,
             occurrence_id: 1,
-        }; 64];
+        }; DENSE_NOTE_LIMIT];
         while start < block.len() {
             while let Some((e, rest)) = params
                 .split_first()
@@ -559,6 +561,13 @@ impl Voices {
     }
 }
 #[unsafe(no_mangle)]
+pub extern "C" fn synth_event_limit(s: &Synth) -> u32 {
+    match s {
+        Synth::Mutable(v) => v.event_limit,
+        _ => DENSE_NOTE_LIMIT as u32,
+    }
+}
+#[unsafe(no_mangle)]
 pub extern "C" fn synth_status(s: &Synth, out: &mut AbiVoiceStatus) -> bool {
     let count = match s {
         Synth::Mutable(v) => {
@@ -589,7 +598,7 @@ pub extern "C" fn synth_render(
     frames: u32,
     params: &[AbiParamEvent; PACKAGE_ABI_WIDE_PARAMS as usize],
     np: u32,
-    notes: &[AbiNoteEvent; 64],
+    notes: &[AbiNoteEvent; DENSE_NOTE_LIMIT],
     nn: u32,
     flags: u32,
     sources: &[Option<&table::Source>; 64],
@@ -597,9 +606,10 @@ pub extern "C" fn synth_render(
     tail: &mut u32,
     hz: &[f64; 128],
     clock: Option<&AbiInstrumentClock>,
-    ids: &AbiNoteIdentities,
+    ids: &[u64; DENSE_NOTE_LIMIT],
     raw: &AbiGainBatch,
     gain_offset: u64,
+    extra: &AbiDenseNotes,
 ) -> bool {
     let (Some(block), Some(params), Some(notes)) = (
         audio.get_mut(..frames as usize),
@@ -615,19 +625,25 @@ pub extern "C" fn synth_render(
     let Some(raw) = raw.gains.get(..raw.count as usize) else {
         return false;
     };
+    let Some(extra) = extra.gains.get(..extra.gain_count as usize) else {
+        return false;
+    };
+    if !extra.is_empty() && raw.len() != MAX_OCCURRENCE_GAINS {
+        return false;
+    }
     let mut decoded;
     let gains = if let Some(&first) = raw.first() {
         let Ok(seed) = Gain::try_from(first) else {
             return false;
         };
-        decoded = [seed; MAX_OCCURRENCE_GAINS];
-        for (dst, &g) in decoded.iter_mut().zip(raw) {
+        decoded = [seed; MAX_OCCURRENCE_GAINS + EXTRA_NOTES];
+        for (dst, &g) in decoded.iter_mut().zip(raw.iter().chain(extra)) {
             let Ok(value) = Gain::try_from(g).and_then(|v| v.advance_frames(gain_offset)) else {
                 return false;
             };
             *dst = value;
         }
-        &decoded[..raw.len()]
+        &decoded[..raw.len() + extra.len()]
     } else {
         &[][..]
     };

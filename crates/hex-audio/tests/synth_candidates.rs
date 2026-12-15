@@ -115,6 +115,11 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
             .unwrap();
             if let Some(voice) = voice {
                 assert_eq!(
+                    factory.max_events_per_block(),
+                    voice.max_events_per_block().min(259),
+                    "{name}"
+                );
+                assert_eq!(
                     factory.supports_occurrence_gain(),
                     voice.supports_occurrence_gain(),
                     "{name}"
@@ -325,6 +330,34 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
             rt.reset();
         }
         if name == "fm4" {
+            let mut dense = vec![Event::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 1,
+                pitch: 72,
+                velocity: 121,
+            }];
+            dense.extend((0..258).map(|i| Event::NotePitchBend {
+                frame_offset: 0,
+                occurrence_id: 1_u64.try_into().unwrap(),
+                cents: i - 125,
+            }));
+            compare_block(
+                name,
+                (&mut *reference, &mut *rt),
+                &dense,
+                731,
+                true,
+                None,
+                &EMPTY_DEVICE_RESOURCES,
+            );
+            dense.push(Event::NoteOff {
+                frame_offset: 1,
+                occurrence_id: 1,
+            });
+            assert!(
+                rt.preflight_events(&dense, 731, &EMPTY_DEVICE_RESOURCES)
+                    .is_err()
+            );
             let chord: Vec<_> = (0..32_u64)
                 .map(|id| Event::NoteOn {
                     frame_offset: id as usize,
@@ -767,6 +800,43 @@ fn compare_analytic_sine(
         let mut silent = [[0.; 2]; 79];
         rt.process_block(&[], &mut silent, ctx.resources);
         assert_eq!(silent, [[0.; 2]; 79]);
+
+        // Identity 129 and its zero gain both cross the legacy prefixes.
+        let mut dense = Vec::new();
+        let mut gains = Vec::new();
+        for occurrence_id in 1..=129 {
+            dense.push(Event::NoteOn {
+                frame_offset: 0,
+                occurrence_id,
+                pitch: 57,
+                velocity: 127,
+            });
+            if occurrence_id != 129 {
+                dense.push(Event::NoteOff {
+                    frame_offset: 0,
+                    occurrence_id,
+                });
+            }
+            gains.push(
+                hex_lattice::NativeInstrumentOccurrenceGain::new(occurrence_id, 0., 0., 79, 0)
+                    .unwrap(),
+            );
+        }
+        rt.preflight_events(&dense, 79, ctx.resources).unwrap();
+        rt.preflight_occurrence_gains(&dense, &gains).unwrap();
+        rt.process_block_with_clock_and_occurrence_gains(
+            &dense,
+            &mut silent,
+            None,
+            &gains,
+            ctx.resources,
+        );
+        assert_eq!(silent, [[0.; 2]; 79]);
+        let mut ids = [0; 64];
+        let count = rt.active_occurrence_ids(&mut ids).unwrap();
+        assert_eq!(ids[..count].last(), Some(&129));
+        rt.process_block(&[], &mut silent, ctx.resources);
+        assert!(silent.iter().any(|frame| frame[0] != 0.));
     }
 }
 

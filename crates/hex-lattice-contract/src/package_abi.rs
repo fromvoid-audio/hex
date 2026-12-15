@@ -262,6 +262,29 @@ impl Default for AbiGainBatch {
     }
 }
 
+/// Append to the v1 identity and gain prefixes without changing either layout.
+/// The host sends this extension after both prefixes, before every dense process.
+pub const CAP_DENSE_NOTES: u64 = 1 << 33;
+pub const DENSE_NOTE_LIMIT: usize = 259;
+pub const EXTRA_NOTES: usize = DENSE_NOTE_LIMIT - PACKAGE_ABI_MAX_NOTE_EVENTS as usize;
+#[repr(C)]
+pub struct AbiDenseNotes {
+    pub id_count: u32,
+    pub gain_count: u32,
+    pub ids: [u64; EXTRA_NOTES],
+    pub gains: [AbiOccurrenceGain; EXTRA_NOTES],
+}
+impl Default for AbiDenseNotes {
+    fn default() -> Self {
+        Self {
+            id_count: 0,
+            gain_count: 0,
+            ids: [0; EXTRA_NOTES],
+            gains: [AbiOccurrenceGain::default(); EXTRA_NOTES],
+        }
+    }
+}
+
 pub type AbiNoteIdentities = [u64; PACKAGE_ABI_MAX_NOTE_EVENTS as usize];
 pub const MAX_VOICE_IDENTITIES: usize = 64;
 
@@ -405,6 +428,7 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_INSTRUMENT_PRESSURE
     | CAP_VOICE_IDENTITIES
     | CAP_OCCURRENCE_GAINS
+    | CAP_DENSE_NOTES
     | CAP_EFFECT_PREPARE
     | CAP_WIDE_PARAMETERS
     | CAP_INSTRUMENT_RESET
@@ -536,6 +560,10 @@ impl AbiDescriptor {
             != 0
             && (self.device_kind != DEVICE_KIND_INSTRUMENT
                 || self.capabilities & CAP_NOTE_EVENTS == 0)
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
+        if self.capabilities & CAP_DENSE_NOTES != 0 && self.capabilities & CAP_OCCURRENCE_GAINS == 0
         {
             return Err(AbiStatus::InvalidArg);
         }
@@ -979,8 +1007,13 @@ impl AbiProcessContext {
                 Err(AbiStatus::InvalidArg)
             };
         }
+        let note_limit = if capabilities & CAP_DENSE_NOTES != 0 {
+            DENSE_NOTE_LIMIT as u32
+        } else {
+            PACKAGE_ABI_MAX_NOTE_EVENTS
+        };
         if self.param_event_count > event_limit
-            || self.note_event_count > PACKAGE_ABI_MAX_NOTE_EVENTS
+            || self.note_event_count > note_limit
             || self.flags & !(PROCESS_RESET | PROCESS_RESTORE | PROCESS_SNAPSHOT) != 0
             || self.reserved != 0
         {
@@ -1359,6 +1392,15 @@ mod tests {
         assert!(status.active().is_err());
     }
 
+    #[test]
+    fn dense_note_limit_is_opt_in_and_bounded() {
+        let mut ctx = AbiProcessContext::new(48000, 512, 0, 259);
+        assert!(ctx.validate().is_err());
+        assert!(ctx.validate_for_capabilities(CAP_DENSE_NOTES).is_ok());
+        ctx.note_event_count += 1;
+        assert!(ctx.validate_for_capabilities(CAP_DENSE_NOTES).is_err());
+        assert_eq!(std::mem::size_of::<AbiDenseNotes>(), 15608);
+    }
     #[test]
     fn gains_require_full_note_identity() {
         assert_eq!(std::mem::size_of::<AbiOccurrenceGain>(), 72);

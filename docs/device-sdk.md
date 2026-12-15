@@ -51,8 +51,8 @@ code with your permissions.** Only build projects you trust. Validation of an
 existing package checks structure, host, digests and signature without executing
 code. Compare the printed public key to an independently trusted publisher key.
 
-The host passes interleaved stereo blocks of at most 512 frames and at most
-64 note and 64 parameter events per block. Apply events at their sample
+The host passes interleaved stereo blocks of at most 512 frames. The default
+limits are 64 note and 64 parameter events per block. Apply events at their sample
 offsets. Effects with `HEX_CAP_PARAMETER_EVENTS` accept arrangement automation
 and sample-rate modulation on linear float controls. The host can split a
 block to deliver dense changes. Keep DSP history across those calls.
@@ -99,6 +99,15 @@ including released voices, expression, parameter targets and DSP history.
 Keep the source independent for rollback. Both calls must be bounded and
 allocation-free on audio. Legacy instruments continue to process in place and
 cannot preserve active voices across a graph replacement.
+
+For dense instrument blocks, add `HEX_CAP_DENSE_NOTES` (bit 33) with
+`HEX_CAP_OCCURRENCE_GAINS`. Report a fixed limit of 1–259 events from
+`hex_device_abi_v1_event_limit` after preparation. Hex sends up to 64 IDs
+and 128 ramps through the original calls, then calls
+`hex_device_abi_v1_dense_notes` before each process call. Append the two
+counted prefixes to their respective arrays. Zero counts clear the extra
+entries. The event array still arrives in one ordered process call, even
+when all events target the same frame.
 
 For MIDI clip volume, add `HEX_CAP_OCCURRENCE_GAINS` (bit 32) to a device
 with full note identity. Before each process call, copy the ordered prefix
@@ -341,20 +350,17 @@ and flush held notes when requested. Use the query callback only within the call
 ## Package Sine, FM4, Operator, Subtractive and Wavetable
 
 Run `scripts/build_synth_candidates.py` with the same output, signing key
-and `--verify` arguments as the effects builder. These modules use the
-shipping synth engines and standard tuning. Sine uses its original fixed
-voice. The other synths expose generic controls. Use the
-separate candidate entries in a scratch project. The installed v1 path
-supports 16 held notes and 64 note events per call. Overlapping notes of
-the same pitch release oldest first. Compare channel expression and
-automation here. Custom tuning, per-note expression and voice transfer
-across graph replacements still require the built-in instruments.
+and `--verify` arguments as the effects builder. These comparison packages keep separate
+identities. Use a scratch project with the corresponding host build. They
+use project tuning, full note identities and clip volume. Each prepared
+instrument reports its own voice limit and up to 259 events per block.
+Check overlapping notes, release tails and per-note expression against the
+matching built-in. Compatible graph replacements can copy voice history.
 
 Wavetable starts silent. Load a mono or stereo WAV through the browser as
 described under “Play a project sample”. Use 1 to 256 consecutive cycles of
 256 frames each. Other cycle sizes require the built-in instrument. Adjust
 table position to morph between cycles. Voice limit is a setup control.
-The package uses the same 16 held-note limit as the other comparisons.
 
 Sampler modes candidate starts empty in Classic mode. Load a project sample
 the same way as for Wavetable. The 18 live controls include normalized
@@ -363,8 +369,8 @@ enable, filter mode and playback mode. For One-Shot and Slice, turn trigger
 off to release on note-off. Slice divides the trimmed region equally, one
 note per slice starting at slice base note. The count must fit both the
 region in frames and the remaining notes through 127. Note numbers, slice
-count, voice count and pitch bend range round to whole numbers. Use the
-built-in Sampler for the waveform editor and free placement of markers.
+count, voice count and pitch bend range round to whole numbers. The signed
+Sampler also supports the waveform editor and custom slice markers.
 
 This comparison has its own identity, separate from the earlier Classic-only
 build. Keep that build installed for projects using it. The new build needs
@@ -383,9 +389,9 @@ master gain is live.
 Operator starts from the actual default patch, including the three
 nonzero FM routes. It exposes 518 values, with 33 live controls. Its
 comparison module applies differences from the default in descriptor
-order when preparing a voice bank. Use this for new patches. It does
-not import legacy Operator state, reproduce conditional editing rules,
-or provide transport synchronization for the LFO.
+order when preparing a voice bank. Use this for new patches. The shared editor uses the Operator control
+model and the LFO receives transport timing. Existing built-in patches keep
+their original provider.
 
 Sine handles `HEX_CAP_INSTRUMENT_RESET`. With this capability, check
 `HEX_PROCESS_RESET` before applying events on the next process call.
