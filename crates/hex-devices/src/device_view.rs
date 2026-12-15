@@ -518,7 +518,30 @@ pub fn native_device_view_for_class(
             let migrated = registry
                 .migrate_state(state)
                 .map_err(|_| DeviceViewError("native device state is unsupported or malformed"))?;
-            build_view(state, definition, &migrated)
+            let mut view = build_view(state, definition, &migrated)?;
+            // These panels gate controls on other switches in the same bank.
+            // Retain provider restrictions and all installed values and IDs.
+            let panel = crate::effect_panel_type(state.type_id());
+            if panel != state.type_id()
+                && matches!(
+                    panel,
+                    crate::limiter::TYPE_ID | crate::reverb::REVERB_TYPE_ID
+                )
+            {
+                let stock = registry
+                    .definition(panel)
+                    .ok_or(DeviceViewError("native panel is unavailable"))?;
+                let preview = crate::device_previews::effect_preview_state(&migrated)
+                    .map_err(|_| DeviceViewError("native panel state is invalid"))?;
+                for parameter in &mut view.parameters {
+                    parameter.enabled &= stock
+                        .parameter_enabled(&preview, parameter.descriptor.id)
+                        .map_err(|_| {
+                            DeviceViewError("native device parameter availability is invalid")
+                        })?;
+                }
+            }
+            Ok(view)
         }
         NativeDeviceClass::Instrument => {
             let registry = crate::native_instrument_registry()

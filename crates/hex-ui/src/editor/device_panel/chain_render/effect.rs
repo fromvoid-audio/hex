@@ -361,9 +361,9 @@ pub(in crate::editor::device_panel) fn effect_body(
     let panel = hex_devices::effect_panel_type(device_view.type_id);
     if panel.as_str() == Ok("hex.utility") {
         utility_panel::render_body(view, cx, device_id, device_view)
-    } else if device_view.type_id.as_str() == Ok("hex.limiter") {
+    } else if panel.as_str() == Ok("hex.limiter") {
         limiter_panel::render_body(view, cx, device, device_view)
-    } else if device_view.type_id.as_str() == Ok("hex.compressor") {
+    } else if panel.as_str() == Ok("hex.compressor") {
         compressor_panel::render_body(view, cx, device, device_view)
     } else if panel.as_str() == Ok("hex.saturator") {
         saturator_panel::render_body(view, cx, device_id, device.state(), device_view)
@@ -381,7 +381,7 @@ pub(in crate::editor::device_panel) fn effect_body(
         peak_panel::render_body(view, cx, device.id(), device_view)
     } else if device_view.type_id.as_str() == Ok("hex.filter") {
         filter_panel::render_body(view, cx, device, device_view, owner)
-    } else if device_view.type_id.as_str() == Ok("hex.gate") {
+    } else if panel.as_str() == Ok("hex.gate") {
         gate_panel::render_body(view, cx, device, device_view)
     } else if panel.as_str() == Ok("hex.auto-pan") {
         auto_pan_panel::render_body(view, cx, device_id, device_view)

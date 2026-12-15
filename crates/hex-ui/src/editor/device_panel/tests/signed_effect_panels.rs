@@ -12,6 +12,9 @@ macro_rules! panel {
     };
 }
 
+panel!(gate, "gate");
+panel!(compressor, "compressor");
+panel!(limiter, "limiter");
 panel!(utility, "utility");
 panel!(chorus, "chorus");
 panel!(kiln, "kiln");
@@ -99,6 +102,72 @@ fn exercise(cx: &mut TestAppContext, name: &str) {
             hex_engine::patch_native_device_parameter(&stock, id, value).unwrap()
         );
     });
+    if matches!(name, "limiter" | "reverb") {
+        let stock = hex_engine::default_native_device_state(builtin).unwrap();
+        let enabled = |state: &hex_lattice_contract::NativeDeviceState| {
+            hex_engine::native_device_view(state)
+                .unwrap()
+                .parameters
+                .iter()
+                .map(|p| (p.descriptor.id, p.enabled))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(enabled(&original), enabled(&stock));
+        let switch = if name == "limiter" {
+            hex_devices::limiter::parameter::MAXIMIZE
+        } else {
+            hex_devices::reverb::parameter::LO_CUT
+        };
+        let ParameterValue::Bool(on) =
+            hex_engine::native_device_parameter(&original, switch).unwrap()
+        else {
+            panic!("switch")
+        };
+        let toggle = |state: &hex_lattice_contract::NativeDeviceState| {
+            hex_engine::patch_native_device_parameter(state, switch, ParameterValue::Bool(!on))
+                .unwrap()
+        };
+        assert_ne!(enabled(&stock), enabled(&toggle(&stock)));
+        assert_eq!(enabled(&toggle(&original)), enabled(&toggle(&stock)));
+    }
+    if matches!(name, "compressor" | "gate") {
+        let selector = |prefix: &str| -> &'static str {
+            Box::leak(format!("{prefix}-{}", device.value()).into_boxed_str())
+        };
+        let graph = if name == "compressor" {
+            "compressor-transfer"
+        } else {
+            "gate-activity"
+        };
+        assert!(visual.debug_bounds(selector(graph)).is_some());
+        assert!(
+            visual
+                .debug_bounds(selector(&format!("{name}-sidechain")))
+                .is_some()
+        );
+    }
+    if name == "limiter" {
+        let ceiling = hex_lattice_contract::ParameterId::from_static(2);
+        enter_typed_value(&mut visual, device, ceiling, "-6");
+        visual.simulate_keystrokes("enter");
+        pump_until(&editor, cx, |view| {
+            let state = view.state.as_ref().unwrap();
+            let edited = state.project.device(device).unwrap().state();
+            assert_eq!(edited.type_id(), package);
+            matches!(parameter_value(state, track, device, ceiling), ParameterValue::Float(v) if (v + 6.0).abs() < 0.0001)
+        });
+        editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+        pump_until(&editor, cx, |view| {
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .state()
+                == &original
+        });
+    }
     if name == "delay" {
         use hex_devices::delay::{LINK, RIGHT_TIME, TIME};
         let mut installed = original.clone();

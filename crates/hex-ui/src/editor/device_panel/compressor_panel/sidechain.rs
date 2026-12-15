@@ -62,7 +62,7 @@ pub(in crate::editor::device_panel) fn control(
     }
     if let std::collections::hash_map::Entry::Vacant(entry) = controls.entries.entry(device) {
         let project = &view.state.as_ref()?.project;
-        let device_type = project.device(device)?.state().type_id();
+        let device_type = hex_devices::effect_panel_type(project.device(device)?.state().type_id());
         let id_prefix = if device_type == hex_lattice_contract::VST3_DEVICE_TYPE_ID {
             "vst3-sidechain"
         } else if device_type == hex_lattice_contract::DeviceTypeId::from_static("hex.gate") {
@@ -230,7 +230,7 @@ pub(in crate::editor) fn drop_track_key(
             .state
             .as_ref()
             .and_then(|state| state.project.device(device))
-            .map(|entry| entry.state().type_id())
+            .map(|entry| hex_devices::effect_panel_type(entry.state().type_id()))
         {
             Some(id) if id == hex_lattice_contract::DeviceTypeId::from_static("hex.gate") => {
                 "track cannot feed this gate sidechain"
