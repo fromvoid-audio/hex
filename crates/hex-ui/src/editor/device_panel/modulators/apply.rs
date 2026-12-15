@@ -42,7 +42,7 @@ pub(in crate::editor) fn apply(
     let unsupported = |_| Invalid("modulator settings are unsupported");
     let maximum_hz = f64::from(project.sample_rate()) * 0.5;
     match edit {
-        Edit::Add(kind) => {
+        Edit::Add(SourceChoice { kind, preset }) => {
             if kind.required_outputs() > hex_engine::device_available_modulation_outputs(device) {
                 return Err(Invalid("device modulator output capacity reached"));
             }
@@ -70,9 +70,12 @@ pub(in crate::editor) fn apply(
                 color,
                 id: ModulationSourceId::new(project.next_identity()).map_err(unsupported)?,
                 enabled: true,
-                state: kind
-                    .default_state(project.next_identity())
-                    .map_err(unsupported)?,
+                state: match preset {
+                    Some(state) => state.clone(),
+                    None => kind
+                        .default_state(project.next_identity())
+                        .map_err(unsupported)?,
+                },
             });
         }
         Edit::ToggleSource(id) => {

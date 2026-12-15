@@ -115,7 +115,13 @@ pub(super) fn macro_panel_with_targets(
             super::add_slot(active_theme, format!("add-macro-{}", id.value()), index)
                 .on_click(cx.listener(move |view, _, _, cx| {
                     cx.stop_propagation();
-                    submit(view, generation, revision, id, Edit::Add(SourceKind::Macro));
+                    submit(
+                        view,
+                        generation,
+                        revision,
+                        id,
+                        Edit::Add(SourceChoice::builtin(SourceKind::Macro)),
+                    );
                     cx.notify();
                 }))
                 .into_any_element()

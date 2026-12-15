@@ -380,7 +380,7 @@ fn modulation_panel_live_lfo_moves_gain_without_edits(cx: &mut gpui::TestAppCont
             assert!(std::time::Instant::now() < deadline);
         }
     };
-    edit(cx, Edit::Add(SourceKind::Lfo));
+    edit(cx, Edit::Add(SourceChoice::builtin(SourceKind::Lfo)));
     let source = editor.read_with(cx, |view, _| {
         view.state
             .as_ref()
