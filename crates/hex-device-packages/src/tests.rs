@@ -1648,3 +1648,32 @@ int32_t hex_device_abi_v1_resources_entry(uint32_t v, HexAbiResourceVtableV1* vt
         Err(NativeInstrumentRuntimeError::EventCapacityExceeded)
     );
 }
+
+#[test]
+fn sidechain_negotiation_refuses_unmatched_keys_before_invoking_native_code() {
+    let tmp = TempDir::new("key-validation");
+    for (file, keyed) in [("soft_clip_v1.c", false), ("sidechain_v1.c", true)] {
+        let path = compile_fixture(&tmp, file, file);
+        let module = PackageModule::load(&path).unwrap();
+        let mut instance = module.create_instance(48000).unwrap();
+        let main = [[0.5; 2]; 2];
+        let mut out = [[0.; 2]; 2];
+        instance.process(&main, &mut out, &[], &[]).unwrap();
+        assert!((out[0][0] - 1f32.tanh()).abs() < 1e-6);
+        for (key, error) in [
+            (&main[..1], AbiStatus::InvalidFrames),
+            (&[[f32::NAN; 2]; 2][..], AbiStatus::InvalidArg),
+        ] {
+            out.fill([1.; 2]);
+            assert_eq!(
+                instance.process_with_sidechain(&main, key, &mut out, &[], None),
+                Err(if keyed {
+                    error
+                } else {
+                    AbiStatus::UnsupportedAbi
+                })
+            );
+            assert_eq!(out, [[0.; 2]; 2]);
+        }
+    }
+}

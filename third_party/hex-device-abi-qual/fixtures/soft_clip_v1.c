@@ -41,6 +41,9 @@ static int32_t soft_clip_describe(HexAbiDescriptor* out) {
     out->package_patch = 0u;
     out->capabilities = HEX_CAP_AUDIO_EFFECT | HEX_CAP_PARAMETER_EVENTS |
                         HEX_CAP_ZERO_LATENCY | HEX_CAP_STATE_PERSISTENCE;
+#ifdef HEX_EXAMPLE_SIDECHAIN
+    out->capabilities |= HEX_CAP_STEREO_SIDECHAIN;
+#endif
     out->reported_latency_frames = 0u;
     out->tail_frames = 0u;
     out->parameter_count = 3u;
@@ -141,9 +144,16 @@ static int32_t soft_clip_process(
     if (!instance || !ctx || !in_stereo || !out_stereo) {
         return HEX_ABI_INVALID_ARG;
     }
+#ifdef HEX_EXAMPLE_SIDECHAIN
+    if (ctx->struct_size != sizeof(HexAbiSidechainContext)) {
+        return HEX_ABI_SIZE_MISMATCH;
+    }
+    const float* key = ((const HexAbiSidechainContext*)ctx)->key_stereo;
+#else
     if (ctx->struct_size != sizeof(HexAbiProcessContext)) {
         return HEX_ABI_SIZE_MISMATCH;
     }
+#endif
     if (ctx->abi_version != HEX_PACKAGE_ABI_VERSION_V1) {
         return HEX_ABI_UNSUPPORTED_ABI;
     }
@@ -167,6 +177,12 @@ static int32_t soft_clip_process(
         float dry_r = in_stereo[2u * i + 1u];
         float wet_l = tanhf(dry_l * st->drive);
         float wet_r = tanhf(dry_r * st->drive);
+#ifdef HEX_EXAMPLE_SIDECHAIN
+        if (key) {
+            wet_l /= 1.0f + fabsf(key[2u * i]);
+            wet_r /= 1.0f + fabsf(key[2u * i + 1u]);
+        }
+#endif
         float m = st->mix;
         out_stereo[2u * i] = (dry_l * (1.0f - m) + wet_l * m) * st->trim;
         out_stereo[2u * i + 1u] = (dry_r * (1.0f - m) + wet_r * m) * st->trim;

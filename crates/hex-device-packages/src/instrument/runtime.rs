@@ -248,12 +248,12 @@ impl InstalledInstrumentRuntime {
                 };
                 if call_process_with_borrowed_resources(
                     inst,
-                    self.supports_borrowed_resources,
+                    None,
                     &self.silence_in[..chunk_len],
                     &mut self.audio_scratch[..chunk_len],
                     &self.param_scratch[..param_count],
                     &self.note_scratch[..note_count],
-                    resources,
+                    self.supports_borrowed_resources.then_some(resources),
                 )
                 .is_err()
                 {
@@ -326,12 +326,12 @@ impl InstalledInstrumentRuntime {
             };
             if call_process_with_borrowed_resources(
                 inst,
-                self.supports_borrowed_resources,
+                None,
                 &self.silence_in[..chunk_len],
                 &mut self.audio_scratch[..chunk_len],
                 &self.param_scratch[..param_count],
                 &self.note_scratch[..note_count],
-                resources,
+                self.supports_borrowed_resources.then_some(resources),
             )
             .is_err()
             {

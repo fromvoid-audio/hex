@@ -5,16 +5,19 @@ use super::*;
 /// resources on the stack with zero heap allocations (`#3002`).
 pub(super) fn call_process_with_borrowed_resources(
     inst: &mut PackageInstance,
-    supports_borrowed_resources: bool,
+    key: Option<&[StereoFrame]>,
     input: &[[f32; 2]],
     output: &mut [[f32; 2]],
     param_events: &[AbiParamEvent],
     note_events: &[AbiNoteEvent],
-    resources: &dyn DeviceResources,
+    resources: Option<&dyn DeviceResources>,
 ) -> Result<(), AbiStatus> {
-    if !supports_borrowed_resources {
-        return inst.process(input, output, param_events, note_events);
-    }
+    let Some(resources) = resources else {
+        return match key {
+            Some(key) => inst.process_with_sidechain(input, key, output, param_events, None),
+            None => inst.process(input, output, param_events, note_events),
+        };
+    };
     let count = resources.len();
     if count > MAX_DEVICE_ASSET_REFERENCES {
         return Err(AbiStatus::InvalidArg);
@@ -49,7 +52,11 @@ pub(super) fn call_process_with_borrowed_resources(
             pcm,
         };
     }
-    inst.process_with_resources(input, output, param_events, note_events, &borrowed[..count])
+    let views = &borrowed[..count];
+    match key {
+        Some(key) => inst.process_with_sidechain(input, key, output, param_events, Some(views)),
+        None => inst.process_with_resources(input, output, param_events, note_events, views),
+    }
 }
 
 pub(super) fn param_value_to_f32(

@@ -3059,3 +3059,125 @@ fn realtime_callback_guard_protects_render_and_detects_rt_package_drop() {
     assert!(!hex_lattice_contract::is_in_realtime_callback());
     assert_eq!(hex_lattice_contract::realtime_drop_violations(), before + 1);
 }
+
+#[test]
+fn installed_sidechain_tracks_key_and_automation_across_chunk_boundaries() {
+    use hex_lattice_contract::package_abi::CAP_STEREO_SIDECHAIN;
+    let tmp = TempDir::new("keyed");
+    let token = "keyed-test-auth";
+    let mut policy = AdmissionPolicy::host_default();
+    policy.allow_reviewed_test("hex.factory", sha256_hex(token.as_bytes()));
+    let file = build_package(
+        &tmp,
+        "sidechain_v1.c",
+        "hex.pkg.soft_clip",
+        "keyed",
+        DEVICE_KIND_AUDIO_EFFECT,
+        CAP_AUDIO_EFFECT
+            | CAP_PARAMETER_EVENTS
+            | CAP_ZERO_LATENCY
+            | CAP_STATE_PERSISTENCE
+            | CAP_STEREO_SIDECHAIN,
+        token,
+    );
+    let root = tmp.path().join("library");
+    let catalog = DevicePackageCatalog::open_and_recover(&root).unwrap();
+    let InstallOutcome::Installed(record) = catalog.install_file(&file, &policy, None).unwrap()
+    else {
+        panic!("fresh installation")
+    };
+    let def = InstalledPackageEffect::load_on_control(
+        &root
+            .join(&record.generation_rel_dir)
+            .join(&record.native_module_rel_path),
+        record.publisher_id,
+        hex_to_bytes32(&record.package_sha256),
+    )
+    .unwrap();
+    assert_eq!(
+        def.auxiliary_input(),
+        hex_lattice_contract::AuxiliaryInput::Stereo
+    );
+    let state = def.default_state().unwrap();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48000,
+        tuning: &TuningTable::default(),
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let Some(PreparedProcessorFactory::Owned(factory)) =
+        def.prepare_runtime_factory(&state, &ctx).unwrap()
+    else {
+        panic!("expected owned factory")
+    };
+    let mut rt = factory.create_runtime().unwrap();
+    const N: usize = 1031;
+    let key: [[f32; 2]; N] = std::array::from_fn(|i| [i as f32 * 0.001, (i % 7) as f32]);
+    let ramp = RampAutomation {
+        ids: [ParameterId::from_static(3)],
+        start: 0.1,
+        step: 0.001,
+        active: true,
+    };
+    for (connected, automated, bypassed) in [
+        (true, true, false),
+        (true, false, true),
+        (true, false, false),
+        (false, false, false),
+    ] {
+        let mut main = [[0.5; 2]; N];
+        let mut silence = [[1.; 2]; N];
+        let mut process = || {
+            let block = hex_lattice::StereoAuxiliaryBlock::new(
+                &mut main,
+                connected.then_some(&key[..]),
+                &mut silence,
+                N,
+            )
+            .unwrap();
+            rt.begin_block();
+            rt.process_block_with_auxiliary(
+                block,
+                None,
+                automated.then_some(&ramp as &dyn hex_lattice::NativeParameterAutomation),
+                bypassed,
+                &EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+            rt.commit_block();
+        };
+        #[cfg(feature = "allocation-probe")]
+        {
+            let measured = allocation_counter::measure(&mut process);
+            assert_eq!(
+                (
+                    measured.count_total,
+                    measured.bytes_total,
+                    measured.count_current,
+                    measured.bytes_current
+                ),
+                (0, 0, 0, 0)
+            );
+        }
+        #[cfg(not(feature = "allocation-probe"))]
+        process();
+        for (i, frame) in main.iter().enumerate() {
+            let trim = if automated {
+                ramp.start + ramp.step * i as f32
+            } else {
+                1.
+            };
+            for (lane, &actual) in frame.iter().enumerate() {
+                let peak = if connected { key[i][lane] } else { 0. };
+                let expected = if bypassed {
+                    0.5
+                } else {
+                    1f32.tanh() * trim / (1. + peak)
+                };
+                assert!(
+                    (actual - expected).abs() < 1e-6,
+                    "{i} {lane} {actual} vs {expected}"
+                );
+            }
+        }
+    }
+}

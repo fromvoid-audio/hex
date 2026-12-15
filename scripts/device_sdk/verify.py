@@ -23,6 +23,13 @@ def verify(sdk: Path) -> None:
             elif result.returncode == 0 or expected_error not in result.stderr:
                 raise RuntimeError(f"expected {expected_error}, got {result.stderr}")
 
+        run("new", "invalid", "--publisher", "example.audio", "--type-id", "example.invalid",
+            "--instrument", "--sidechain", expected_error="sidechain requires an effect")
+        run("new", "duck", "--publisher", "example.audio", "--type-id", "example.duck",
+            "--effect", "--sidechain", "--rust")
+        run("build", "duck", "--key", key)
+        run("validate", root / "duck/dist/duck.hexdevice")
+        print("sidechain passed")
         for kind in ("effect", "instrument"):
             for rust in (True, False):
                 name = kind + ("_rust" if rust else "_c")
