@@ -85,6 +85,16 @@ impl RawPackageInstance {
         _: &hex_lattice_contract::package_abi::AbiInstrumentClock,
     ) {
     }
+    pub(crate) fn note_identities(
+        &mut self,
+        _ids: &hex_lattice_contract::package_abi::AbiNoteIdentities,
+    ) {
+    }
+    pub(crate) fn voice_status(
+        &self,
+    ) -> Result<hex_lattice_contract::package_abi::AbiVoiceStatus, AbiStatus> {
+        Err(AbiStatus::UnsupportedAbi)
+    }
     pub(crate) fn prepare_pressure(
         &mut self,
         _route: &hex_lattice_contract::package_abi::AbiPressureRoute,

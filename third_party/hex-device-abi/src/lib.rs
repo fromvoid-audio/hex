@@ -114,6 +114,18 @@ impl PackageInstance {
         self.0.prepare_tuning(hz)
     }
 
+    /// Deliver full occurrence identities for the next process call.
+    pub fn note_identities(&mut self, ids: &hex_lattice_contract::package_abi::AbiNoteIdentities) {
+        self.0.note_identities(ids)
+    }
+
+    /// Bounded active voice readback, including releases.
+    pub fn voice_status(
+        &self,
+    ) -> Result<hex_lattice_contract::package_abi::AbiVoiceStatus, AbiStatus> {
+        self.0.voice_status()
+    }
+
     /// Control only. Select an occurrence pressure source before bank preparation.
     pub fn prepare_pressure(
         &mut self,

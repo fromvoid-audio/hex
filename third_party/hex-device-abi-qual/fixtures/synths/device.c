@@ -11,12 +11,14 @@ extern uint32_t synth_count(const uint8_t (*)[128]);
 extern bool synth_param(const uint8_t (*)[128], uint32_t, HexAbiParameterDescriptor *);
 extern Synth *synth_new(const uint8_t (*)[128], uint32_t, double (*)[128]);
 extern void synth_free(Synth *);
-extern bool synth_render(Synth *, float (*)[512][2], uint32_t, const HexAbiParamEvent (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, const HexAbiNoteEvent (*)[64], uint32_t, uint32_t, const HexAbiResourceView *(*)[64], uint32_t, uint32_t *, const double (*)[128], const HexAbiInstrumentClock *);
+extern bool synth_render(Synth *, float (*)[512][2], uint32_t, const HexAbiParamEvent (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, const HexAbiNoteEvent (*)[64], uint32_t, uint32_t, const HexAbiResourceView *(*)[64], uint32_t, uint32_t *, const double (*)[128], const HexAbiInstrumentClock *, const uint64_t (*)[64]);
+extern bool synth_status(const Synth *, HexAbiVoiceStatus *);
 
 typedef struct {
     Synth *synth;
     uint32_t rate, tail;
     double hz[128];
+    uint64_t ids[64];
 #if CLOCKED
     HexAbiInstrumentClock clock;
 #endif
@@ -74,7 +76,7 @@ static int32_t describe(HexAbiDescriptor *d) {
         .abi_version = 1, .device_kind = HEX_DEVICE_KIND_INSTRUMENT,
         .state_version = 1, .ui_version = 1, .package_major = 1, .package_patch = PACKAGE_PATCH,
         .capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_ZERO_LATENCY |
-            (MODULATION ? HEX_CAP_INSTRUMENT_PRESSURE | HEX_CAP_INSTRUMENT_MODULATION | HEX_CAP_INSTRUMENT_RESET : 0) |
+            (MODULATION ? HEX_CAP_INSTRUMENT_PRESSURE | HEX_CAP_INSTRUMENT_MODULATION : 0) |
             (CLOCKED ? HEX_CAP_INSTRUMENT_CLOCK : 0) |
             HEX_CAP_INSTRUMENT_HISTORY | HEX_CAP_INSTRUMENT_TUNING | HEX_CAP_NOTE_SLOTS | (PITCH_TIMBRE ? HEX_CAP_NOTE_PITCH_TIMBRE : 0) |
             (EXPRESSIVE ? HEX_CAP_NOTE_EXPRESSION : 0) |
@@ -82,7 +84,8 @@ static int32_t describe(HexAbiDescriptor *d) {
             (BORROWED ? HEX_CAP_BORROWED_RESOURCES | HEX_CAP_RESOURCE_PREPARE : 0) |
             (RESOURCE_TAIL ? HEX_CAP_RESOURCE_TAIL | HEX_CAP_STATE_PERSISTENCE : 0) |
             (WIDE ? HEX_CAP_WIDE_PARAMETERS : 0) |
-            (ANALYTIC ? HEX_CAP_INSTRUMENT_RESET :
+            HEX_CAP_VOICE_IDENTITIES | HEX_CAP_INSTRUMENT_RESET |
+            (ANALYTIC ? 0 :
              HEX_CAP_PARAMETER_EVENTS | HEX_CAP_TYPED_PARAMETERS | HEX_CAP_CHANNEL_EXPRESSION),
         .parameter_count = synth_count(&source_id), .type_id_len = sizeof(type_id)-1,
         .tail_frames = TAIL_FRAMES,
@@ -110,6 +113,14 @@ static int32_t create(uint32_t rate, void **out) {
 }
 
 extern bool synth_tune_sine(Synth *, uint32_t, const double (*)[128]);
+void hex_device_abi_v1_note_identities(void *instance, const uint64_t (*ids)[64]) {
+    if (instance && ids) memcpy(((Instance *)instance)->ids, ids, sizeof(*ids));
+}
+int32_t hex_device_abi_v1_voice_status(const void *instance, HexAbiVoiceStatus *out) {
+    if (!instance || !out) return HEX_ABI_INVALID_ARG;
+    *out = (HexAbiVoiceStatus){0};
+    return synth_status(((const Instance *)instance)->synth, out) ? HEX_ABI_OK : HEX_ABI_INVALID_ARG;
+}
 int32_t hex_device_abi_v1_tuning(void *instance, const double *hz) {
     Instance *s = instance;
     if (!s || !hz) return HEX_ABI_INVALID_ARG;
@@ -189,7 +200,7 @@ static int32_t process_resources(void *instance, const HexAbiProcessContext *ctx
     if (s->clock.frames == ctx->frames) clock = &s->clock;
 #endif
     bool ok = synth_render(s->synth, &s->audio, ctx->frames, &s->params, ctx->param_event_count,
-                      &s->notes, ctx->note_event_count, ctx->flags, &sources, count, &s->tail, &s->hz, clock);
+                      &s->notes, ctx->note_event_count, ctx->flags, &sources, count, &s->tail, &s->hz, clock, &s->ids);
 #if CLOCKED
     s->clock.frames = 0;
 #endif

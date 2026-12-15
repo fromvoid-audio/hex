@@ -4,6 +4,9 @@
 use crate::shared::*;
 use crate::*;
 use hex_lattice_contract::package_abi::{AbiInstrumentClock, CAP_INSTRUMENT_CLOCK};
+use hex_lattice_contract::package_abi::{
+    AbiNoteIdentities, CAP_VOICE_IDENTITIES, MAX_VOICE_IDENTITIES,
+};
 
 #[inline(never)]
 fn instrument_clock(
@@ -42,6 +45,7 @@ pub(super) struct InstalledInstrumentRuntime<const N: usize, const R: usize> {
     pub(super) instance: Option<PackageInstance>,
     pub(super) capabilities: u64,
     pub(super) pressure_enabled: bool,
+    pub(super) voice_limit: usize,
     pub(super) supports_borrowed_resources: bool,
     pub(super) bindings: super::Bindings<R>,
     pub(super) max_release_tail_frames: u64,
@@ -54,7 +58,8 @@ pub(super) struct InstalledInstrumentRuntime<const N: usize, const R: usize> {
     /// Parameter values last delivered to the live C instance via RT parameter events.
     pub(super) applied_values: [f32; N],
     pub(super) note_detune_cents: [f32; 128],
-    pub(super) active_occurrences: [Option<(u64, u8)>; MAX_PACKAGE_VOICES],
+    reset_pending: bool,
+    pub(super) active_occurrences: [Option<(u64, u8)>; MAX_VOICE_IDENTITIES],
     pub(super) pending_reset_notes: [Option<u8>; MAX_PACKAGE_VOICES],
     pub(super) pending_reset_all_notes_off: bool,
     pub(super) param_scratch: [AbiParamEvent; N],
@@ -69,6 +74,7 @@ pub(super) struct InstrumentRuntimeInit<const N: usize, const R: usize> {
     pub(super) faulted: bool,
     pub(super) capabilities: u64,
     pub(super) pressure_enabled: bool,
+    pub(super) voice_limit: usize,
     pub(super) max_release_tail_frames: u64,
     pub(super) bindings: super::Bindings<R>,
     pub(super) param_count: usize,
@@ -97,7 +103,9 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
             // first rendered block (covering packages without CAP_STATE_PERSISTENCE too).
             applied_values: [f32::NAN; N],
             note_detune_cents: init.note_detune_cents,
-            active_occurrences: [None; MAX_PACKAGE_VOICES],
+            voice_limit: init.voice_limit,
+            reset_pending: false,
+            active_occurrences: [None; MAX_VOICE_IDENTITIES],
             pending_reset_notes: [None; MAX_PACKAGE_VOICES],
             pending_reset_all_notes_off: false,
             param_scratch: [AbiParamEvent {
@@ -172,11 +180,13 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
         {
             return;
         }
+        self.reset_pending = false;
         let max_chunk = PACKAGE_ABI_MAX_FRAMES as usize;
         let mut seg_start = 0usize;
         let mut ev_cursor = 0usize;
         let mut param_count = 0usize;
         let mut note_count = 0usize;
+        let mut identities: AbiNoteIdentities = [0; PACKAGE_ABI_MAX_NOTE_EVENTS as usize];
         let mut tail_start_offset_in_seg = 0usize;
 
         // Flush any deferred reset note-offs/all-notes-off for borrowed-resource
@@ -300,6 +310,9 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                 let Some(inst) = self.instance.as_mut() else {
                     return;
                 };
+                if note_count != 0 && self.capabilities & CAP_VOICE_IDENTITIES != 0 {
+                    inst.note_identities(&identities);
+                }
                 if self.capabilities & CAP_INSTRUMENT_CLOCK != 0 {
                     send_instrument_clock(inst, clock, seg_start, chunk_len);
                 }
@@ -370,6 +383,7 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                     if is_note_off {
                         tail_start_offset_in_seg = local_offset as usize;
                     }
+                    identities[note_count] = ev.occurrence_id().unwrap_or(0);
                     self.note_scratch[note_count] = abi_ev;
                     note_count += 1;
                 }
@@ -381,6 +395,9 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
             let Some(inst) = self.instance.as_mut() else {
                 return;
             };
+            if note_count != 0 && self.capabilities & CAP_VOICE_IDENTITIES != 0 {
+                inst.note_identities(&identities);
+            }
             if self.capabilities & CAP_INSTRUMENT_CLOCK != 0 {
                 send_instrument_clock(inst, clock, seg_start, chunk_len);
             }
@@ -509,6 +526,40 @@ impl<const N: usize, const R: usize> MutableInstrumentRuntime for InstalledInstr
             .then_some(self as &dyn InstrumentParameterRuntime)
     }
 
+    fn supports_active_occurrence_ids(&self) -> bool {
+        self.capabilities & CAP_VOICE_IDENTITIES != 0
+    }
+
+    fn active_occurrence_ids(
+        &self,
+        output: &mut [u64],
+    ) -> Result<usize, NativeInstrumentRuntimeError> {
+        use NativeInstrumentRuntimeError as Error;
+        if !self.supports_active_occurrence_ids() {
+            return Err(Error::UnsupportedActiveOccurrenceIds);
+        }
+        if self.reset_pending || self.faulted {
+            return Ok(0);
+        }
+        let status = self
+            .instance
+            .as_ref()
+            .ok_or(Error::InvalidActiveOccurrenceIds)?
+            .voice_status()
+            .map_err(|_| Error::InvalidActiveOccurrenceIds)?;
+        if status.capacity as usize != self.voice_limit {
+            return Err(Error::InvalidActiveOccurrenceIds);
+        }
+        let ids = status
+            .active()
+            .map_err(|_| Error::InvalidActiveOccurrenceIds)?;
+        output
+            .get_mut(..ids.len())
+            .ok_or(Error::ActiveOccurrenceCapacityExceeded)?
+            .copy_from_slice(ids);
+        Ok(ids.len())
+    }
+
     fn supports_note_pressure(&self) -> bool {
         self.supports_note_expression()
     }
@@ -573,6 +624,7 @@ impl<const N: usize, const R: usize> MutableInstrumentRuntime for InstalledInstr
 
         if self.capabilities & hex_lattice_contract::package_abi::CAP_INSTRUMENT_RESET != 0 {
             self.active_occurrences.fill(None);
+            self.reset_pending = true;
             self.applied_values.fill(f32::NAN);
             if let Some(instance) = self.instance.as_mut() {
                 instance.request_reset();
@@ -694,6 +746,7 @@ impl<const N: usize, const R: usize> MutableInstrumentRuntime for InstalledInstr
             return false;
         };
         self.supports_speculative_clone()
+            && self.voice_limit == old.voice_limit
             && self.bindings.len == old.bindings.len
             && self.bindings.entries[..self.bindings.len]
                 == old.bindings.entries[..old.bindings.len]
@@ -720,6 +773,7 @@ impl<const N: usize, const R: usize> MutableInstrumentRuntime for InstalledInstr
             next.copy_history(prior);
             self.current_values = old.current_values;
             self.applied_values = old.applied_values;
+            self.reset_pending = old.reset_pending;
             self.active_occurrences = old.active_occurrences;
             self.pending_reset_notes = old.pending_reset_notes;
             self.pending_reset_all_notes_off = old.pending_reset_all_notes_off;
@@ -796,6 +850,7 @@ mod tests {
             },
             param_count: 3,
             pressure_enabled: false,
+            voice_limit: MAX_PACKAGE_VOICES,
             param_descriptors: descriptors,
             modulation: [None; PACKAGE_ABI_MAX_PARAMS as usize],
             base_values,

@@ -166,8 +166,6 @@ pub extern "C" fn synth_copy(next: &mut Synth, old: &Synth) {
             a.runtime.copy_history_from(b.runtime.as_ref());
             a.controls.modulation = b.controls.modulation;
             a.controls.values.copy_from_slice(&b.controls.values);
-            a.held = b.held;
-            a.serial = b.serial;
         }
         (Synth::Analytic(a), Synth::Analytic(b)) => a.copy_history(b),
         _ => {}
@@ -177,8 +175,8 @@ pub extern "C" fn synth_copy(next: &mut Synth, old: &Synth) {
 pub struct Voices {
     runtime: Box<dyn MutableInstrumentRuntime>,
     controls: Controls,
-    held: [Option<(u8, u64)>; NOTE_SLOT_COUNT as usize],
-    serial: u64,
+    capacity: u32,
+    steals_releasing: bool,
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn synth_new(
@@ -348,8 +346,8 @@ fn build_voices(
             values: descriptors.iter().map(|d| d.default).collect(),
             descriptors,
         },
-        held: [None; NOTE_SLOT_COUNT as usize],
-        serial: 0,
+        capacity: u32::try_from(factory.max_active_occurrences()).ok()?,
+        steals_releasing: factory.steals_releasing_voices(),
     }))
 }
 #[unsafe(no_mangle)]
@@ -395,41 +393,23 @@ pub extern "C" fn synth_check_clock(s: &Synth, clock: &AbiInstrumentClock) -> bo
 }
 
 impl Voices {
-    fn occurrence(&self, slot: u8) -> Option<std::num::NonZeroU64> {
-        let (_, id) = (*self.held.get(usize::from(slot))?)?;
-        std::num::NonZeroU64::new(id)
-    }
-
-    fn event(&mut self, e: &AbiNoteEvent, frame_offset: usize) -> Option<Event> {
+    fn event(e: &AbiNoteEvent, frame_offset: usize, occurrence_id: u64) -> Option<Event> {
         let value = (e.velocity * 127.).round() as u8;
         Some(match e.kind {
-            NOTE_EVENT_ON => {
-                let occurrence_id = self.serial.checked_add(1)?;
-                self.serial = occurrence_id;
-                let entry = self.held.get_mut(usize::from(e.channel))?;
-                if entry.is_some() {
-                    return None;
-                }
-                *entry = Some((e.note, occurrence_id));
-                Event::NoteOn {
-                    frame_offset,
-                    occurrence_id,
-                    pitch: e.note,
-                    velocity: value,
-                }
-            }
-            NOTE_EVENT_OFF => {
-                let slot = self.held.get_mut(usize::from(e.channel))?;
-                let (_, occurrence_id) = slot.take().filter(|(pitch, _)| *pitch == e.note)?;
-                Event::NoteOff {
-                    frame_offset,
-                    occurrence_id,
-                }
-            }
+            NOTE_EVENT_ON => Event::NoteOn {
+                frame_offset,
+                occurrence_id,
+                pitch: e.note,
+                velocity: value,
+            },
+            NOTE_EVENT_OFF => Event::NoteOff {
+                frame_offset,
+                occurrence_id,
+            },
             NOTE_EVENT_CC if e.note == NOTE_EVENT_CC_TIMBRE && e.channel >= NOTE_SLOT_COUNT => {
                 Event::NoteTimbre {
                     frame_offset,
-                    occurrence_id: self.occurrence(e.channel - NOTE_SLOT_COUNT)?,
+                    occurrence_id: std::num::NonZeroU64::new(occurrence_id)?,
                     value,
                 }
             }
@@ -451,12 +431,12 @@ impl Voices {
             },
             NOTE_EVENT_PRESSURE => Event::NotePressure {
                 frame_offset,
-                occurrence_id: self.occurrence(e.channel)?,
+                occurrence_id: std::num::NonZeroU64::new(occurrence_id)?,
                 value,
             },
             NOTE_EVENT_PITCH_BEND => Event::NotePitchBend {
                 frame_offset,
-                occurrence_id: self.occurrence(e.channel)?,
+                occurrence_id: std::num::NonZeroU64::new(occurrence_id)?,
                 cents: e.detune_cents as i16,
             },
             _ => return None,
@@ -468,6 +448,7 @@ impl Voices {
         block: &mut [[f32; 2]],
         mut params: &[AbiParamEvent],
         mut notes: &[AbiNoteEvent],
+        mut ids: &[u64],
         clock: Option<&AbiInstrumentClock>,
         resources: &dyn DeviceResources,
     ) -> Option<()> {
@@ -496,12 +477,13 @@ impl Voices {
                 .split_first()
                 .filter(|(e, _)| (e.sample_offset as usize) < end)
             {
+                let (&id, tail) = ids.split_first()?;
+                ids = tail;
                 let offset = (e.sample_offset as usize).checked_sub(start)?;
                 if e.kind == NOTE_EVENT_ALL_NOTES_OFF && start == 0 && offset == 0 && count == 0 {
                     self.runtime.reset();
-                    self.held.fill(None);
                 } else {
-                    *events.get_mut(count)? = self.event(e, offset)?;
+                    *events.get_mut(count)? = Self::event(e, offset, id)?;
                     count += 1;
                 }
                 notes = rest;
@@ -532,6 +514,30 @@ impl Voices {
     }
 }
 #[unsafe(no_mangle)]
+pub extern "C" fn synth_status(s: &Synth, out: &mut AbiVoiceStatus) -> bool {
+    let count = match s {
+        Synth::Mutable(v) => {
+            out.capacity = v.capacity;
+            out.steals_releasing = u32::from(v.steals_releasing);
+            let Ok(n) = v.runtime.active_occurrence_ids(&mut out.ids) else {
+                return false;
+            };
+            n
+        }
+        Synth::Analytic(bank) => {
+            out.capacity = 64;
+            out.steals_releasing = 1;
+            bank.active_ids(&mut out.ids)
+        }
+        _ => {
+            out.capacity = 64;
+            0
+        }
+    };
+    out.count = count as u32;
+    true
+}
+#[unsafe(no_mangle)]
 pub extern "C" fn synth_render(
     s: &mut Synth,
     audio: &mut [[f32; 2]; 512],
@@ -546,6 +552,7 @@ pub extern "C" fn synth_render(
     tail: &mut u32,
     hz: &[f64; 128],
     clock: Option<&AbiInstrumentClock>,
+    ids: &AbiNoteIdentities,
 ) -> bool {
     let (Some(block), Some(params), Some(notes)) = (
         audio.get_mut(..frames as usize),
@@ -584,22 +591,23 @@ pub extern "C" fn synth_render(
         match s {
             Synth::Unbound(..) | Synth::Sampler(_) | Synth::Multisample(_) => {
                 block.fill([0.; 2]);
-                flags == 0 && resources.is_empty()
+                (flags == 0 || flags == PROCESS_RESET) && resources.is_empty()
             }
             Synth::Analytic(bank) => {
-                params.is_empty() && bank.render(block, notes, flags).is_some()
+                params.is_empty()
+                    && bank
+                        .render(block, notes, &ids[..notes.len()], flags)
+                        .is_some()
             }
             Synth::Mutable(voices) => {
                 if flags == PROCESS_RESET {
                     // Start cold at the first real frame. A dummy reset frame
                     // would start the carrier smoother at its authored value.
                     voices.runtime.reset();
-                    voices.held.fill(None);
-                    voices.serial = 0;
                 }
                 (flags == 0 || flags == PROCESS_RESET)
                     && voices
-                        .render(block, params, notes, clock, resources)
+                        .render(block, params, notes, &ids[..notes.len()], clock, resources)
                         .is_some()
             }
         }

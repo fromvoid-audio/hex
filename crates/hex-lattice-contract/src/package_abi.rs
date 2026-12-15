@@ -223,6 +223,49 @@ pub const CAP_INSTRUMENT_HISTORY: u64 = 1 << 28;
 pub const CAP_INSTRUMENT_MODULATION: u64 = 1 << 29;
 /// Optional control-time preparation of a per-occurrence pressure source.
 pub const CAP_INSTRUMENT_PRESSURE: u64 = 1 << 30;
+/// Full note identity lane. IDs pair with events in the next process call,
+/// overriding the channel slot. A zero ID denotes a channel-wide event.
+pub const CAP_VOICE_IDENTITIES: u64 = 1 << 31;
+pub type AbiNoteIdentities = [u64; PACKAGE_ABI_MAX_NOTE_EVENTS as usize];
+pub const MAX_VOICE_IDENTITIES: usize = 64;
+
+/// Immutable prepared capacity and release policy plus a strictly ascending
+/// prefix of active IDs, including still-contributing released notes.
+#[repr(C)]
+pub struct AbiVoiceStatus {
+    pub capacity: u32,
+    pub steals_releasing: u32,
+    pub count: u32,
+    pub reserved: u32,
+    pub ids: [u64; MAX_VOICE_IDENTITIES],
+}
+
+impl AbiVoiceStatus {
+    pub const fn empty() -> Self {
+        Self {
+            capacity: 0,
+            steals_releasing: 0,
+            count: 0,
+            reserved: 0,
+            ids: [0; MAX_VOICE_IDENTITIES],
+        }
+    }
+
+    pub fn active(&self) -> Result<&[u64], AbiStatus> {
+        if !(1..=MAX_VOICE_IDENTITIES as u32).contains(&self.capacity)
+            || self.count > self.capacity
+            || self.steals_releasing > 1
+            || self.reserved != 0
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
+        let ids = &self.ids[..self.count as usize];
+        if ids.first() == Some(&0) || ids.windows(2).any(|p| p[0] >= p[1]) {
+            return Err(AbiStatus::InvalidArg);
+        }
+        Ok(ids)
+    }
+}
 
 /// A zero parameter leaves the source active but unmapped. Other targets
 /// must be live. The source is nonzero and the three values are in -1..=1.
@@ -324,6 +367,7 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_INSTRUMENT_HISTORY
     | CAP_INSTRUMENT_MODULATION
     | CAP_INSTRUMENT_PRESSURE
+    | CAP_VOICE_IDENTITIES
     | CAP_EFFECT_PREPARE
     | CAP_WIDE_PARAMETERS
     | CAP_INSTRUMENT_RESET
@@ -455,6 +499,12 @@ impl AbiDescriptor {
             != 0
             && (self.device_kind != DEVICE_KIND_INSTRUMENT
                 || self.capabilities & CAP_NOTE_EVENTS == 0)
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
+        let identity_required = CAP_NOTE_SLOTS | CAP_INSTRUMENT_RESET;
+        if self.capabilities & CAP_VOICE_IDENTITIES != 0
+            && self.capabilities & identity_required != identity_required
         {
             return Err(AbiStatus::InvalidArg);
         }
@@ -1247,6 +1297,37 @@ mod tests {
             reserved1: 0,
             type_id,
         }
+    }
+
+    #[test]
+    fn voice_identity_readback_checks_order_and_capacity() {
+        let mut status = AbiVoiceStatus::empty();
+        assert!(status.active().is_err());
+        status.capacity = 2;
+        status.count = 2;
+        for pair in [[0, 1], [1, 1], [3, 1]] {
+            status.ids[..2].copy_from_slice(&pair);
+            assert!(status.active().is_err());
+        }
+        status.ids[..2].copy_from_slice(&[1, u64::MAX]);
+        assert_eq!(status.active().unwrap(), &[1, u64::MAX]);
+        status.count = 3;
+        assert!(status.active().is_err());
+        status.capacity = u32::MAX;
+        assert!(status.active().is_err());
+    }
+
+    #[test]
+    fn voice_identities_require_slots_and_reset() {
+        let mut d = valid_descriptor();
+        d.device_kind = DEVICE_KIND_INSTRUMENT;
+        d.capabilities =
+            CAP_INSTRUMENT | CAP_NOTE_EVENTS | CAP_VOICE_IDENTITIES | CAP_INSTRUMENT_RESET;
+        assert!(d.validate().is_err());
+        d.capabilities |= CAP_NOTE_SLOTS;
+        assert!(d.validate().is_ok());
+        d.capabilities &= !CAP_INSTRUMENT_RESET;
+        assert!(d.validate().is_err());
     }
 
     #[test]

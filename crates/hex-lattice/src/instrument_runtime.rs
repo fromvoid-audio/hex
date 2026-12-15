@@ -179,7 +179,8 @@ impl NativeInstrumentEvent {
         }
     }
 
-    const fn occurrence_id(self) -> Option<u64> {
+    /// The full occurrence targeted by this event, absent for channel-wide input.
+    pub const fn occurrence_id(self) -> Option<u64> {
         match self {
             Self::NoteOn { occurrence_id, .. } | Self::NoteOff { occurrence_id, .. } => {
                 Some(occurrence_id)

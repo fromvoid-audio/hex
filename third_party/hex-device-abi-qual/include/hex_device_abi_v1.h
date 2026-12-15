@@ -120,6 +120,18 @@ extern "C" {
  * may have no mapped target (parameter zero). Amount and endpoints in [-1,1].
  * int32_t hex_device_abi_v1_prepare_pressure(void *, const HexAbiPressureRoute *); */
 #define HEX_CAP_INSTRUMENT_PRESSURE (1ull << 30)
+/* Requires slots and first-frame reset. Before each nonempty event chunk,
+ * copy the event-aligned IDs (zero for channel-wide events), replacing slots.
+ * Only the prefix corresponding to note_event_count applies. Readback is
+ * synchronous, bounded and allocation-free, with immutable capacity 1..64
+ * and a sorted unique nonzero prefix including active release tails.
+ * void hex_device_abi_v1_note_identities(void *, const uint64_t (*)[64]);
+ * int32_t hex_device_abi_v1_voice_status(const void *, HexAbiVoiceStatus *); */
+#define HEX_CAP_VOICE_IDENTITIES (1ull << 31)
+typedef struct {
+    uint32_t capacity, steals_releasing, count, reserved;
+    uint64_t ids[64];
+} HexAbiVoiceStatus;
 typedef struct {
     uint64_t source;
     uint32_t parameter;
