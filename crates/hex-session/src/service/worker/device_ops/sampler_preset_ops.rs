@@ -31,6 +31,18 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         "slicing requires resident sampler playback and history",
                     ));
                 }
+                let package_slot = match &target {
+                    SamplerLoadTarget::Track {
+                        slot: SamplerLoadSlot::Existing { expected_state, .. },
+                        ..
+                    } => SamplerLoadSlot::package_sample_slot(expected_state),
+                    _ => None,
+                };
+                if package_slot.is_some() && !ctx.worker.io.events.resident_publication_enabled() {
+                    return Err(SessionError::Invalid(
+                        "device samples require resident playback",
+                    ));
+                }
                 // The legacy export-only sidecar can bind a top-level sampler only.
                 // Rack assets require the ordinary staged device-resource graph.
                 if matches!(
@@ -124,11 +136,14 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                     expected_state,
                                 },
                         } => {
-                            let (state, source_slot) =
+                            let (state, source_slot) = if let Some(slot) = package_slot {
+                                (expected_state.clone(), slot)
+                            } else {
                                 hex_engine::sampler_replacement_template_on_control(
                                     &expected_state,
                                     frames,
-                                )?;
+                                )?
+                            };
                             crate::native_assets::NativeAssetDestination::ExistingInstrument {
                                 owner: hex_project::InstrumentAssetOwner::Track(track),
                                 device,

@@ -89,8 +89,10 @@ impl EditorView {
             .track(track)
             .ok_or("select a midi track before loading a sampler")?;
         let slot = if let Some(device) = track.instrument() {
-            hex_engine::validate_sampler_replacement_on_control(device.state())
-                .map_err(|error| error.0)?;
+            if SamplerLoadSlot::package_sample_slot(device.state()).is_none() {
+                hex_engine::validate_sampler_replacement_on_control(device.state())
+                    .map_err(|error| error.0)?;
+            }
             SamplerLoadSlot::Existing {
                 device: device.id(),
                 expected_state: device.state().clone(),
@@ -225,6 +227,10 @@ impl EditorView {
             };
             (
                 if matches!(&target.slot, SamplerLoadSlot::Existing { expected_state, .. }
+                        if SamplerLoadSlot::package_sample_slot(expected_state).is_some())
+                {
+                    "load sample into device"
+                } else if matches!(&target.slot, SamplerLoadSlot::Existing { expected_state, .. }
                         if !hex_engine::is_empty_sampler_state_on_control(expected_state))
                 {
                     "replace sampler sample"
@@ -621,7 +627,7 @@ impl EditorView {
         }
         if matches!(target.owner, hex_project::InstrumentAssetOwner::Source(_))
             || matches!(&target.slot, SamplerLoadSlot::Existing { expected_state, .. }
-                if !hex_engine::is_empty_sampler_state_on_control(expected_state))
+                if !hex_engine::is_empty_sampler_state_on_control(expected_state) && SamplerLoadSlot::package_sample_slot(expected_state).is_none())
         {
             self.submit_sampler_replacement(target);
             cx.notify();
@@ -837,7 +843,16 @@ impl EditorView {
                     .map(|n| n.to_string_lossy().into_owned())
             })
             .unwrap_or_else(|| "sample".into());
-        self.status = format!("loaded {name} into sampler");
+        let destination = self
+            .state
+            .as_ref()
+            .and_then(|state| {
+                let device = state.project.track(done.track?)?.instrument()?;
+                hex_devices::installed_presentation(device.state().type_id())
+                    .map(|device| device.name.as_str())
+            })
+            .unwrap_or("sampler");
+        self.status = format!("loaded {name} into {destination}");
     }
 }
 

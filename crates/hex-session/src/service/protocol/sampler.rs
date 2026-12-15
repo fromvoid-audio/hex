@@ -43,12 +43,34 @@ pub enum SamplerLoadSlot {
         expected_state: Box<hex_lattice_contract::NativeDeviceState>,
         pad: std::num::NonZeroU64,
     },
-    /// Preserve the identity and settings of an exact empty sampler.
+    /// Preserve the exact empty sampler or single-slot installed instrument.
     Existing {
         device: hex_project::DeviceId,
         expected_state: hex_lattice_contract::NativeDeviceState,
     },
 }
+impl SamplerLoadSlot {
+    /// Public v1 instruments with borrowed PCM accept a browser sample in
+    /// slot one. Refuse unregistered generations and multi-slot states rather
+    /// than discarding other bindings on replacement.
+    pub fn package_sample_slot(
+        state: &hex_lattice_contract::NativeDeviceState,
+    ) -> Option<hex_lattice_contract::DeviceAssetSlot> {
+        hex_devices::installed_presentation(state.type_id())?;
+        let registry = hex_devices::native_instrument_registry().ok()?;
+        let definition = registry.definition(state.type_id())?;
+        if !definition.supports_asset_resources() || definition.migrate_state(state).is_err() {
+            return None;
+        }
+        let slot = hex_lattice_contract::DeviceAssetSlot::new(1).ok()?;
+        match state.asset_references() {
+            [] => Some(slot),
+            [reference] if reference.slot == slot => Some(slot),
+            _ => None,
+        }
+    }
+}
+
 pub(in crate::service) fn validate_sampler_load_target(
     project: &hex_project::Project,
     target: &SamplerLoadTarget,
@@ -123,7 +145,8 @@ pub(in crate::service) fn validate_sampler_load_target(
             instrument.id() == *device
                 && instrument.state() == expected_state
                 && !instrument.bypassed()
-                && hex_engine::is_empty_sampler_state_on_control(expected_state)
+                && (hex_engine::is_empty_sampler_state_on_control(expected_state)
+                    || SamplerLoadSlot::package_sample_slot(expected_state).is_some())
         }),
     };
     if !slot_current

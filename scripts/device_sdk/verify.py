@@ -36,6 +36,11 @@ def verify(sdk: Path) -> None:
             preset.write_text(json.dumps(dict(name="bad", values=values)))
             run("build", "duck", "--key", key, expected_error=error)
         print("sidechain and presets passed")
+        run("new", "player", "--publisher", "example.audio", "--type-id", "example.player",
+            "--instrument", "--sample-player", "--rust")
+        run("build", "player", "--key", key)
+        run("validate", root / "player/dist/player.hexdevice")
+        print("sample player passed")
         for kind in ("effect", "instrument"):
             for rust in (True, False):
                 name = kind + ("_rust" if rust else "_c")
