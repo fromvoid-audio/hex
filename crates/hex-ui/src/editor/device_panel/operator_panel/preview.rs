@@ -69,6 +69,12 @@ fn routing_row(
     let section = super::Section::Preview("global");
     let (focus, focused) = super::context::section_focus(view, cx, device, section);
     let control = super::routing_picker::render(view, cx, device, routing);
+    let summary = match routing {
+        Some(ParameterValue::Choice(choice)) if (1..=11).contains(&choice) => {
+            format!("alg {choice} · routing")
+        }
+        _ => "custom · routing".to_owned(),
+    };
     hex_widgets::device_grouped_row(super::super::device_layout_style(active_theme), focused)
         .on_children_prepainted(super::context::section_listener(view, cx, device, section))
         .id(ElementId::Name(
@@ -80,6 +86,7 @@ fn routing_row(
         .h(px(ROW_HEIGHT))
         .flex()
         .items_center()
+        .gap(px(8.0))
         .child(
             div()
                 .w(px(44.0))
@@ -88,6 +95,17 @@ fn routing_row(
                 .flex()
                 .items_center()
                 .child(control),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(gpui::rgb(
+                    active_theme.color(crate::theme::PaletteRole::Muted),
+                ))
+                .child(crate::theme::text(summary)),
         )
         .on_mouse_down(
             gpui::MouseButton::Left,

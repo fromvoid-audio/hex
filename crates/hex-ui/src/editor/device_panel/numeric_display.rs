@@ -48,6 +48,9 @@ impl NumericDisplayCodec {
                 Self::Pan => format_side(value / 100.0, "l", "r"),
                 Self::MidSide if value == 0.0 => "0".to_owned(),
                 Self::MidSide => format_side(value, "m", "s"),
+                Self::Hertz if value.abs() >= 1_000.0 => {
+                    format!("{} khz", format_number(value / 1_000.0, 2))
+                }
                 Self::Hertz | Self::HertzOffset => format!("{} hz", format_number(value, 2)),
                 Self::Number => format_number(value, 2),
                 Self::AmplitudeDb if value == 0.0 => "-inf db".to_owned(),
@@ -385,6 +388,8 @@ mod tests {
             )
             .unwrap(),
         );
+        assert_eq!(wide_hertz.format(1_000.0).unwrap(), "1 khz");
+        assert_eq!(wide_hertz.format(12_500.0).unwrap(), "12.5 khz");
         assert_eq!(wide_hertz.parse("1k").unwrap(), 1_000.0);
         assert_eq!(wide_hertz.parse("1 khz").unwrap(), 1_000.0);
         assert!(wide_hertz.parse("nan khz").is_err());

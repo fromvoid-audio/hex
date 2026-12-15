@@ -145,7 +145,7 @@ impl EditorView {
             ) {
                 NumericControlPresentation::InlineValue
             } else {
-                NumericControlPresentation::HorizontalSlider
+                NumericControlPresentation::FilledSlider
             };
             let entity =
                 cx.new(|cx| NumericControl::from_config(cx, config.with_presentation(appearance)));

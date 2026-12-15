@@ -220,7 +220,10 @@ fn output_picker_label(project: &Project, track: &Track) -> String {
     match track.output_destination() {
         TrackOutputDestination::Default => {
             if let Some(parent) = track.parent_group() {
-                format!("grp:{}", track_short_label(project, parent))
+                project.track(parent).map_or_else(
+                    || "missing".to_owned(),
+                    |group| hex_session::service::text::verbatim(group.name()),
+                )
             } else {
                 "main".to_owned()
             }
