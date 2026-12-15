@@ -9,16 +9,16 @@ static const char type_id[] = PACKAGE_ID;
 typedef struct Processor Processor;
 extern uint32_t effect_count(const uint8_t (*)[128]);
 extern bool effect_param(const uint8_t (*)[128], uint32_t, HexAbiParameterDescriptor *);
-extern Processor *effect_new(const uint8_t (*)[128], uint32_t, const float (*)[64], uint32_t *);
+extern Processor *effect_new(const uint8_t (*)[128], uint32_t, const float (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t *);
 extern void effect_free(Processor *processor);
-extern bool effect_render(Processor *, const float (*)[64], float (*)[512][2], const float (*)[512][2], uint32_t, uint32_t, const HexAbiClockFrame (*)[512], uint32_t);
+extern bool effect_render(Processor *, const float (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], float (*)[512][2], const float (*)[512][2], uint32_t, uint32_t, const HexAbiClockFrame (*)[512], uint32_t);
 extern void effect_finish(Processor *, uint32_t);
 typedef struct {
     Processor *processor;
     uint32_t count;
-    uint32_t ids[64];
+    uint32_t ids[HEX_PACKAGE_ABI_WIDE_PARAMS];
     uint32_t setup_id;
-    float values[64];
+    float values[HEX_PACKAGE_ABI_WIDE_PARAMS];
     float audio[512][2];
     float key[512][2];
     uint32_t rate;
@@ -32,7 +32,7 @@ static int32_t describe(HexAbiDescriptor *d) {
         .struct_size = sizeof(*d), .magic = HEX_PACKAGE_ABI_MAGIC,
         .abi_version = 1, .device_kind = HEX_DEVICE_KIND_AUDIO_EFFECT,
         .state_version = 1, .ui_version = 1, .package_major = 1,
-        .capabilities = HEX_CAP_AUDIO_EFFECT | HEX_CAP_PARAMETER_EVENTS |
+        .capabilities = (WIDE ? HEX_CAP_WIDE_PARAMETERS : 0) | HEX_CAP_AUDIO_EFFECT | HEX_CAP_PARAMETER_EVENTS |
             (PREPARE ? HEX_CAP_EFFECT_PREPARE : (LATENCY ? 0 : HEX_CAP_ZERO_LATENCY)) |
             (KEYED ? HEX_CAP_STEREO_SIDECHAIN : 0) | HEX_CAP_TYPED_PARAMETERS |
             HEX_CAP_PROCESS_HISTORY | HEX_CAP_FINISH_BLOCK | (USE_CLOCK ? HEX_CAP_EFFECT_CLOCK : 0),
@@ -55,7 +55,7 @@ static int32_t create(uint32_t rate, void **out) {
     if (!s) return HEX_ABI_INVALID_ARG;
     s->rate = rate;
     s->count = effect_count(&source_id);
-    if (s->count > 64) { free(s); return HEX_ABI_INVALID_ARG; }
+    if (s->count > HEX_PACKAGE_ABI_WIDE_PARAMS) { free(s); return HEX_ABI_INVALID_ARG; }
     for (unsigned i = 0; i < s->count; ++i) {
         HexAbiParameterDescriptor param;
         if (parameter(i, &param) != HEX_ABI_OK) {
@@ -97,7 +97,7 @@ static int32_t process(void *instance, const HexAbiProcessContext *ctx, const fl
     (void)notes;
     Instance *s = instance;
     if (!s || !ctx || !in || !out || ctx->frames > 512 || ctx->note_event_count ||
-        ctx->param_event_count > HEX_PACKAGE_ABI_MAX_PARAM_EVENTS ||
+        ctx->param_event_count > (WIDE ? HEX_PACKAGE_ABI_WIDE_PARAMS : HEX_PACKAGE_ABI_MAX_PARAM_EVENTS) ||
         (ctx->param_event_count && !events)) return HEX_ABI_INVALID_ARG;
     const float *key = NULL;
     if (KEYED) {
@@ -162,7 +162,7 @@ int32_t hex_device_abi_v1_prepare(void *instance, const float *values, uint32_t 
                                   uint32_t *latency) {
     Instance *s = instance;
     if (!PREPARE || !s || !values || count != s->count || !latency) return HEX_ABI_INVALID_ARG;
-    float base[64] = {0};
+    float base[HEX_PACKAGE_ABI_WIDE_PARAMS] = {0};
     memcpy(base, values, count * sizeof(*values));
     Processor *prepared = effect_new(&source_id, s->rate, &base, latency);
     if (!prepared) return HEX_ABI_INVALID_ARG;

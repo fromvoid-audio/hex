@@ -654,7 +654,7 @@ impl RawPackageInstance {
                 }
             },
         );
-        if let Err(err) = ctx.validate() {
+        if let Err(err) = ctx.validate_for_capabilities(self.lease.descriptor.capabilities) {
             output.fill([0.0; 2]);
             return Err(err);
         }
@@ -745,7 +745,7 @@ impl RawPackageInstance {
                 }
             },
         );
-        if let Err(err) = ctx.validate() {
+        if let Err(err) = ctx.validate_for_capabilities(self.lease.descriptor.capabilities) {
             output.fill([0.0; 2]);
             return Err(err);
         }

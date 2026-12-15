@@ -1,9 +1,9 @@
 //! Shared `.hexdevice` C ABI v1 parameter wrapping, borrowed-resource dispatch, and definition core.
 use super::*;
 use hex_lattice_contract::package_abi::{
-    CAP_TYPED_PARAMETERS, CHOICE_QUERY, PARAM_AMPLITUDE, PARAM_BOOLEAN, PARAM_CHANNEL_MODE,
-    PARAM_CHOICE, PARAM_HZ, PARAM_LOG, PARAM_SETUP, PARAM_STEREO_ONLY, PARAM_UNIT_MASK,
-    PARAM_UNITS,
+    CAP_TYPED_PARAMETERS, CHOICE_QUERY, PACKAGE_ABI_WIDE_PARAMS, PARAM_AMPLITUDE, PARAM_BOOLEAN,
+    PARAM_CHANNEL_MODE, PARAM_CHOICE, PARAM_HZ, PARAM_LOG, PARAM_SETUP, PARAM_STEREO_ONLY,
+    PARAM_UNIT_MASK, PARAM_UNITS,
 };
 
 /// Dispatch one C ABI process call using caller-borrowed immutable PCM
@@ -203,6 +203,11 @@ fn abi_param_to_descriptor(
     Ok((descriptor, name.to_owned()))
 }
 
+// Only new, wide packages use HXI1. The release identity pins the exact
+// binary and therefore descriptor order. Store just the values in that order,
+// recovering IDs from the admitted module. Existing HXPM bytes are unchanged.
+const INDEXED_MAGIC: [u8; 4] = *b"HXI1";
+
 /// Exact maximum raw module state bytes that fit inside one `NativeDeviceState`
 /// (`MAX_NATIVE_DEVICE_STATE_BYTES`) after accounting for the `PackageIdentityEnvelope`
 /// header and `HXPM` parameter-table wrapper overhead.
@@ -224,7 +229,12 @@ pub(super) fn max_wrapped_raw_state_bytes(
         + 1
         + identity.type_id.len()
         + 4;
-    let param_table = 8usize.saturating_add(param_count.saturating_mul(8));
+    let stride = if param_count > PACKAGE_ABI_MAX_PARAMS as usize {
+        4
+    } else {
+        8
+    };
+    let param_table = 8usize.saturating_add(param_count.saturating_mul(stride));
     let overhead = envelope_header.saturating_add(param_table);
     hex_lattice_contract::MAX_NATIVE_DEVICE_STATE_BYTES
         .saturating_sub(overhead)
@@ -236,7 +246,9 @@ pub(super) fn encode_param_wrapped_state(
     params: &[(u32, f32)],
     raw_state: &[u8],
 ) -> Result<Vec<u8>, DeviceContractError> {
-    if raw_state.len() > PACKAGE_ABI_MAX_STATE_BYTES as usize {
+    if params.len() > PACKAGE_ABI_WIDE_PARAMS as usize
+        || raw_state.len() > PACKAGE_ABI_MAX_STATE_BYTES as usize
+    {
         return Err(DeviceContractError::MalformedState);
     }
     if raw_state.len() > max_wrapped_raw_state_bytes(identity, params.len()) {
@@ -247,11 +259,18 @@ pub(super) fn encode_param_wrapped_state(
     let raw_len =
         u16::try_from(raw_state.len()).map_err(|_| DeviceContractError::MalformedState)?;
     let mut inner = Vec::with_capacity(8 + params.len() * 8 + raw_state.len());
-    inner.extend_from_slice(&PARAM_TABLE_MAGIC);
+    let indexed = params.len() > PACKAGE_ABI_MAX_PARAMS as usize;
+    inner.extend_from_slice(if indexed {
+        &INDEXED_MAGIC
+    } else {
+        &PARAM_TABLE_MAGIC
+    });
     inner.extend_from_slice(&param_count.to_le_bytes());
     inner.extend_from_slice(&raw_len.to_le_bytes());
     for &(id, val) in params {
-        inner.extend_from_slice(&id.to_le_bytes());
+        if !indexed {
+            inner.extend_from_slice(&id.to_le_bytes());
+        }
         inner.extend_from_slice(&val.to_le_bytes());
     }
     inner.extend_from_slice(raw_state);
@@ -261,22 +280,32 @@ pub(super) fn encode_param_wrapped_state(
 type DecodedParamState<'a> = (PackageIdentityEnvelope, Vec<(u32, f32)>, &'a [u8]);
 type ValidatedParamState<'a> = (Vec<(u32, f32)>, &'a [u8]);
 
-pub(super) fn decode_param_wrapped_state(
-    bytes: &[u8],
-) -> Result<DecodedParamState<'_>, DeviceContractError> {
+pub(super) fn decode_param_wrapped_state<'a>(
+    bytes: &'a [u8],
+    descriptors: &[ParameterDescriptor],
+) -> Result<DecodedParamState<'a>, DeviceContractError> {
     let (identity, inner) = PackageIdentityEnvelope::decode_with_raw_state(bytes)?;
-    if inner.len() < 8 || inner[0..4] != PARAM_TABLE_MAGIC {
+    let indexed = descriptors.len() > PACKAGE_ABI_MAX_PARAMS as usize;
+    let (magic, stride) = if indexed {
+        (INDEXED_MAGIC, 4)
+    } else {
+        (PARAM_TABLE_MAGIC, 8)
+    };
+    if inner.len() < 8 || inner[..4] != magic {
         return Err(DeviceContractError::MalformedState);
     }
     let count = usize::from(u16::from_le_bytes([inner[4], inner[5]]));
     let raw_len = usize::from(u16::from_le_bytes([inner[6], inner[7]]));
+    if count > PACKAGE_ABI_WIDE_PARAMS as usize || (indexed && count != descriptors.len()) {
+        return Err(DeviceContractError::MalformedState);
+    }
     if raw_len > PACKAGE_ABI_MAX_STATE_BYTES as usize {
         return Err(DeviceContractError::MalformedState);
     }
     let table_end = 8usize
         .checked_add(
             count
-                .checked_mul(8)
+                .checked_mul(stride)
                 .ok_or(DeviceContractError::MalformedState)?,
         )
         .ok_or(DeviceContractError::MalformedState)?;
@@ -288,25 +317,29 @@ pub(super) fn decode_param_wrapped_state(
         return Err(DeviceContractError::MalformedState);
     }
     let mut params = Vec::with_capacity(count);
-    let mut cursor = 8usize;
-    for _ in 0..count {
-        let id = u32::from_le_bytes([
-            inner[cursor],
-            inner[cursor + 1],
-            inner[cursor + 2],
-            inner[cursor + 3],
-        ]);
-        let val = f32::from_le_bytes([
-            inner[cursor + 4],
-            inner[cursor + 5],
-            inner[cursor + 6],
-            inner[cursor + 7],
-        ]);
+    for (i, entry) in inner[8..table_end].chunks_exact(stride).enumerate() {
+        let id = if indexed {
+            descriptors
+                .get(i)
+                .ok_or(DeviceContractError::MalformedState)?
+                .id
+                .value()
+        } else {
+            u32::from_le_bytes(
+                entry[..4]
+                    .try_into()
+                    .map_err(|_| DeviceContractError::MalformedState)?,
+            )
+        };
+        let val = f32::from_le_bytes(
+            entry[stride - 4..]
+                .try_into()
+                .map_err(|_| DeviceContractError::MalformedState)?,
+        );
         if !val.is_finite() {
             return Err(DeviceContractError::MalformedState);
         }
         params.push((id, val));
-        cursor += 8;
     }
     Ok((identity, params, &inner[table_end..]))
 }
@@ -460,7 +493,8 @@ impl SharedPackageDefinition {
         if state.state_version() != self.descriptor.state_version {
             return Err(DeviceContractError::UnsupportedStateVersion);
         }
-        let (identity, params, raw) = decode_param_wrapped_state(state.payload())?;
+        let (identity, params, raw) =
+            decode_param_wrapped_state(state.payload(), &self.parameters)?;
         // Refuse mismatched package generation nondestructively.
         if identity != self.identity {
             return Err(DeviceContractError::UnsupportedStateVersion);

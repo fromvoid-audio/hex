@@ -2,6 +2,7 @@
 use super::shared::*;
 use super::*;
 use hex_lattice_contract::package_abi::CAP_EFFECT_PREPARE;
+use hex_lattice_contract::package_abi::PACKAGE_ABI_WIDE_PARAMS;
 use hex_lattice_contract::package_abi::{AbiClockFrame, CAP_EFFECT_CLOCK};
 use hex_lattice_contract::{
     ParameterAccess, ParameterAutomation, ParameterChangeImpact, ParameterModulation,
@@ -208,25 +209,8 @@ impl NativeDeviceDefinition for InstalledPackageEffect {
             return Err(DeviceContractError::AssetResourcesUnavailable);
         }
         context.validate_for(state)?;
-        let mut base_values = [0.0f32; PACKAGE_ABI_MAX_PARAMS as usize];
-        for (idx, desc) in self.shared.parameters.iter().enumerate() {
-            let val = params
-                .iter()
-                .find(|&&(id, _)| id == desc.id.value())
-                .map(|&(_, v)| v)
-                .unwrap_or(match desc.default {
-                    ParameterValue::Float(v) => v,
-                    ParameterValue::Bool(b) => {
-                        if b {
-                            1.0
-                        } else {
-                            0.0
-                        }
-                    }
-                    ParameterValue::Choice(c) => c as f32,
-                });
-            base_values[idx] = val;
-        }
+        // validate_and_decode checked every ID and value in descriptor order.
+        let base_values: Box<[f32]> = params.iter().map(|&(_, v)| v).collect();
         let mut descriptor = self.shared.descriptor;
         if descriptor.capabilities & CAP_EFFECT_PREPARE != 0 {
             let mut probe = self
@@ -261,7 +245,7 @@ struct PreparedInstalledEffect {
     sample_rate: u32,
     initial_raw_state: Vec<u8>,
     parameters: Vec<ParameterDescriptor>,
-    base_values: [f32; PACKAGE_ABI_MAX_PARAMS as usize],
+    base_values: Box<[f32]>,
 }
 
 impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
@@ -308,7 +292,7 @@ impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
     }
 
     fn declared_pair_bytes(&self) -> usize {
-        std::mem::size_of::<InstalledEffectRuntime>()
+        runtime_bytes(self.parameters.len())
     }
 
     fn create_runtime(&self) -> Result<Box<dyn OwnedProcessorRuntime>, DeviceContractError> {
@@ -329,19 +313,8 @@ impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
         {
             return Err(DeviceContractError::InvalidDescriptor);
         }
-        let mut param_descriptors = [ParameterDescriptor {
-            id: ParameterId::from_static(1),
-            label: ParameterLabel::from_static("param"),
-            kind: ParameterKind::Float {
-                min: 0.0,
-                max: 1.0,
-                unit: None,
-            },
-            default: ParameterValue::Float(0.0),
-            presentation: ParameterPresentation::Linear,
-        }; PACKAGE_ABI_MAX_PARAMS as usize];
-        let param_count = self.parameters.len().min(param_descriptors.len());
-        param_descriptors[..param_count].copy_from_slice(&self.parameters[..param_count]);
+        let param_count = self.parameters.len();
+        let param_descriptors = self.parameters.clone().into_boxed_slice();
         let setup = if let Some(id) = self.setup {
             let i = self
                 .parameters
@@ -362,18 +335,22 @@ impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
                 != 0,
             param_count,
             param_descriptors,
-            base_values: self.base_values,
-            committed_values: self.base_values,
-            speculative_values: self.base_values,
+            base_values: self.base_values.clone(),
+            committed_values: self.base_values.clone(),
+            speculative_values: self.base_values.clone(),
             // Sentinel NaN forces initial base_values synchronization via AbiParamEvent on the
             // first rendered block (covering packages without CAP_STATE_PERSISTENCE too).
-            applied_values: [f32::NAN; PACKAGE_ABI_MAX_PARAMS as usize],
-            param_scratch: [AbiParamEvent {
-                sample_offset: 0,
-                parameter_id: 0,
-                value: 0.0,
-                reserved: 0,
-            }; PACKAGE_ABI_MAX_PARAM_EVENTS as usize],
+            applied_values: vec![f32::NAN; param_count].into_boxed_slice(),
+            param_scratch: vec![
+                AbiParamEvent {
+                    sample_offset: 0,
+                    parameter_id: 0,
+                    value: 0.0,
+                    reserved: 0,
+                };
+                param_count.max(PACKAGE_ABI_MAX_PARAM_EVENTS as usize)
+            ]
+            .into_boxed_slice(),
             audio_scratch: [[0.0; 2]; PACKAGE_ABI_MAX_FRAMES as usize],
             tail_frames: u64::from(self.descriptor.tail_frames),
             committed_tail_remaining: 0,
@@ -410,12 +387,12 @@ struct InstalledEffectRuntime {
     supports_param_events: bool,
     supports_borrowed_resources: bool,
     param_count: usize,
-    param_descriptors: [ParameterDescriptor; PACKAGE_ABI_MAX_PARAMS as usize],
-    base_values: [f32; PACKAGE_ABI_MAX_PARAMS as usize],
-    committed_values: [f32; PACKAGE_ABI_MAX_PARAMS as usize],
-    speculative_values: [f32; PACKAGE_ABI_MAX_PARAMS as usize],
-    applied_values: [f32; PACKAGE_ABI_MAX_PARAMS as usize],
-    param_scratch: [AbiParamEvent; PACKAGE_ABI_MAX_PARAM_EVENTS as usize],
+    param_descriptors: Box<[ParameterDescriptor]>,
+    base_values: Box<[f32]>,
+    committed_values: Box<[f32]>,
+    speculative_values: Box<[f32]>,
+    applied_values: Box<[f32]>,
+    param_scratch: Box<[AbiParamEvent]>,
     audio_scratch: [StereoFrame; PACKAGE_ABI_MAX_FRAMES as usize],
     tail_frames: u64,
     committed_tail_remaining: u64,
@@ -424,6 +401,13 @@ struct InstalledEffectRuntime {
     faulted: bool,
 }
 
+// Exact host allocations, constructed and reclaimed on control only. Keep the
+// ordinary event buffer at 64 entries and reserve a full frame for wide banks.
+fn runtime_bytes(count: usize) -> usize {
+    std::mem::size_of::<InstalledEffectRuntime>()
+        + count * (std::mem::size_of::<ParameterDescriptor>() + 4 * std::mem::size_of::<f32>())
+        + count.max(PACKAGE_ABI_MAX_PARAM_EVENTS as usize) * std::mem::size_of::<AbiParamEvent>()
+}
 impl InstalledEffectRuntime {
     #[inline(never)]
     fn send_clock(&mut self, clock: Option<(&dyn NativeInstrumentClock, usize)>, len: usize) {
@@ -498,14 +482,35 @@ impl InstalledEffectRuntime {
         automation: &dyn NativeParameterAutomation,
         resources: &dyn DeviceResources,
     ) -> Result<(), DeviceContractError> {
+        if self.param_count > PACKAGE_ABI_MAX_PARAMS as usize {
+            self.render_lanes::<{ PACKAGE_ABI_WIDE_PARAMS as usize }>(
+                frames, key, bypassed, clock, automation, resources,
+            )
+        } else {
+            self.render_lanes::<{ PACKAGE_ABI_MAX_PARAMS as usize }>(
+                frames, key, bypassed, clock, automation, resources,
+            )
+        }
+    }
+
+    #[inline(never)]
+    fn render_lanes<const N: usize>(
+        &mut self,
+        frames: &mut [StereoFrame],
+        key: Option<&[StereoFrame]>,
+        bypassed: bool,
+        clock: Option<&dyn NativeInstrumentClock>,
+        automation: &dyn NativeParameterAutomation,
+        resources: &dyn DeviceResources,
+    ) -> Result<(), DeviceContractError> {
         if !self.supports_param_events {
             return Err(DeviceContractError::UnsupportedProcessingClass);
         }
         // Validate all declared lane IDs and build a fixed stack slot table once.
         let lane_ids = automation.parameter_ids();
-        let mut active_slots = [0usize; PACKAGE_ABI_MAX_PARAMS as usize];
+        let mut active_slots = [0usize; N];
         let mut active_count = 0usize;
-        let mut lane_present = [false; PACKAGE_ABI_MAX_PARAMS as usize];
+        let mut lane_present = [false; N];
         for &id in lane_ids {
             let slot = self
                 .param_index(id)
@@ -560,7 +565,7 @@ impl InstalledEffectRuntime {
         }
 
         // Single pass per sample over only the active automated slots (no double inner loop).
-        let mut sample_changes = [(0usize, 0.0f32); PACKAGE_ABI_MAX_PARAMS as usize];
+        let mut sample_changes = [(0usize, 0.0f32); N];
         for sample_offset in 0..frames.len() {
             let mut changes_at_sample = 0usize;
             for &slot in &active_slots[..active_count] {
@@ -749,7 +754,7 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
     }
 
     fn fixed_storage_pair_bytes(&self) -> Option<usize> {
-        Some(std::mem::size_of::<Self>())
+        Some(runtime_bytes(self.param_count))
     }
 
     fn begin_block(&mut self) {
@@ -773,7 +778,8 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
             self.instance.finish_block(true);
         }
         self.rendered = false;
-        self.committed_values = self.speculative_values;
+        self.committed_values
+            .copy_from_slice(&self.speculative_values);
         self.committed_tail_remaining = self.speculative_tail_remaining;
     }
 
@@ -784,7 +790,8 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
             }
             self.rendered = false;
         }
-        self.speculative_values = self.committed_values;
+        self.speculative_values
+            .copy_from_slice(&self.committed_values);
         self.speculative_tail_remaining = self.committed_tail_remaining;
     }
 
@@ -796,8 +803,8 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
         // control-side recreation may replace a faulted native module instance.
         self.committed_tail_remaining = 0;
         self.speculative_tail_remaining = 0;
-        self.committed_values = self.base_values;
-        self.speculative_values = self.base_values;
+        self.committed_values.copy_from_slice(&self.base_values);
+        self.speculative_values.copy_from_slice(&self.base_values);
     }
 
     fn can_inherit_from(&self, previous: &dyn OwnedProcessorRuntime) -> bool {
@@ -815,7 +822,7 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
             && let Some(old) = previous.as_any().downcast_ref::<Self>()
         {
             self.instance.copy_history(&old.instance);
-            self.applied_values = old.applied_values;
+            self.applied_values.copy_from_slice(&old.applied_values);
             self.committed_tail_remaining = old.committed_tail_remaining;
             self.speculative_tail_remaining = old.committed_tail_remaining;
             self.rendered = false;

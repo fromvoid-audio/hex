@@ -122,13 +122,13 @@ impl NativeParameterAutomation for Controls {
 pub extern "C" fn effect_new(
     name: &[u8; 128],
     rate: u32,
-    base: &[f32; 64],
+    base: &[f32; PACKAGE_ABI_WIDE_PARAMS as usize],
     latency: &mut u32,
 ) -> Option<Box<Processor>> {
     let d = definition(name)?;
     let mut state = d.default_state().ok()?;
     let descriptors = metadata(name)?;
-    if descriptors.len() > 64 {
+    if descriptors.len() > PACKAGE_ABI_WIDE_PARAMS as usize {
         return None;
     }
     let mut ids = Vec::new();
@@ -202,7 +202,7 @@ pub extern "C" fn effect_finish(p: &mut Processor, commit: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn effect_render(
     p: &mut Processor,
-    values: &[f32; 64],
+    values: &[f32; PACKAGE_ABI_WIDE_PARAMS as usize],
     audio: &mut [[f32; 2]; 512],
     key: Option<&[[f32; 2]; 512]>,
     len: u32,

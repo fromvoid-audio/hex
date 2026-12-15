@@ -12,6 +12,10 @@ extern "C" {
 #define HEX_PACKAGE_ABI_VERSION_V1 1u
 #define HEX_PACKAGE_ABI_MAX_FRAMES 512u
 #define HEX_PACKAGE_ABI_MAX_PARAMS 64u
+/* Opt-in stereo effects may expose and receive up to 640 parameter changes
+   at one sample. Existing modules retain the original 64-entry limits. */
+#define HEX_CAP_WIDE_PARAMETERS (1ull << 15)
+#define HEX_PACKAGE_ABI_WIDE_PARAMS 640u
 #define HEX_PACKAGE_ABI_MAX_PARAM_EVENTS 64u
 #define HEX_PACKAGE_ABI_MAX_NOTE_EVENTS 64u
 #define HEX_PACKAGE_ABI_MAX_RESOURCES 8u

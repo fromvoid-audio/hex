@@ -214,5 +214,40 @@ fn signed_effects_match_their_registered_processors() {
                 }
             }
         }
+        if name == "eq8" {
+            use hex_project::{Command, Created, DeviceCommand, Editor, Project};
+            let last = descriptors.last().unwrap();
+            let edited = package
+                .patch_parameter(&base, last.id, alternate(last))
+                .unwrap();
+            hex_devices::publish_effect_on_control(
+                package,
+                hex_devices::InstalledPresentation {
+                    name: "eq8 candidate".into(),
+                    panel: None,
+                    presets: vec![],
+                },
+            )
+            .unwrap();
+            let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+            for state in [base, edited] {
+                let Created::Device(device) = editor
+                    .execute(Command::from(DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: state.clone(),
+                    }))
+                    .unwrap()
+                else {
+                    panic!()
+                };
+                assert!(editor.undo());
+                assert!(editor.project().device(device).is_none());
+                assert!(editor.redo());
+                assert_eq!(editor.project().device(device).unwrap().state(), &state);
+            }
+            let save = std::path::Path::new(path).with_extension("hex");
+            hex_storage::save_new(&save, editor.project()).unwrap();
+            assert_eq!(&hex_storage::load(&save).unwrap(), editor.project());
+        }
     }
 }
