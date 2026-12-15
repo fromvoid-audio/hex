@@ -17,8 +17,15 @@ pub(super) fn macro_panel_with_targets(
     let id = device.id();
     let revision = state.revision;
     let generation = view.project_generation;
+    let is_midi_processor = state
+        .project
+        .device_location(id)
+        .is_some_and(|location| location.class == hex_project::DeviceUnitClass::MidiProcessor);
     let bank = device.modulation();
-    if !is_effect && bank.is_empty() && !hex_engine::instrument_modulation_supported(device.state())
+    if !is_effect
+        && !is_midi_processor
+        && bank.is_empty()
+        && !hex_engine::instrument_modulation_supported(device.state())
     {
         return None;
     }

@@ -34,6 +34,14 @@ pub(in crate::editor) fn vst3_macro_panel(
     macro_strip::macro_panel_with_targets(view, cx, device, None, true)
 }
 
+pub(in crate::editor) fn vst3_instrument_macro_panel(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    device: &Device,
+) -> Option<AnyElement> {
+    macro_strip::macro_panel_with_targets(view, cx, device, None, false)
+}
+
 pub(in crate::editor) fn panel(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
@@ -52,6 +60,14 @@ pub(in crate::editor) fn vst3_panel(
     panel_with_targets(view, cx, device, None, true)
 }
 
+pub(in crate::editor) fn vst3_instrument_panel(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    device: &Device,
+) -> Option<AnyElement> {
+    panel_with_targets(view, cx, device, None, false)
+}
+
 pub(in crate::editor) fn panel_with_targets(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
@@ -67,8 +83,15 @@ pub(in crate::editor) fn panel_with_targets(
     let generation = view.project_generation;
     let can_add_note_pressure =
         hex_engine::project_device_can_add_note_pressure(&state.project, id);
+    let is_midi_processor = state
+        .project
+        .device_location(id)
+        .is_some_and(|location| location.class == hex_project::DeviceUnitClass::MidiProcessor);
     let bank = device.modulation();
-    if !is_effect && bank.is_empty() && !hex_engine::instrument_modulation_supported(device.state())
+    if !is_effect
+        && !is_midi_processor
+        && bank.is_empty()
+        && !hex_engine::instrument_modulation_supported(device.state())
     {
         return None;
     }

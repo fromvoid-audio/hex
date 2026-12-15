@@ -539,7 +539,10 @@ mod source_card;
 use apply::*;
 use overlays::*;
 pub(super) use overlays::{target_overlay, vst3_route_destination, vst3_target_overlay};
-pub(super) use panel::{macro_panel, panel, vst3_macro_panel, vst3_panel};
+pub(super) use panel::{
+    macro_panel, panel, vst3_instrument_macro_panel, vst3_instrument_panel, vst3_macro_panel,
+    vst3_panel,
+};
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(super) use source_card::source_utility_gain_available;
 pub(super) use source_card::{SOURCE_EFFECT_CARD_WIDTH, source_effect_card};

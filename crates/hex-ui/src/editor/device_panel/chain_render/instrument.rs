@@ -47,7 +47,8 @@ pub(in crate::editor) fn render_instrument(
             header_actions,
         )
     } else if device.state().type_id().as_str() == Ok("hex.vst3") {
-        device_frame(
+        let body = vst3_status_body(view, device, cx);
+        hex_widgets::device_frame_with_panels(
             device_drag_title(
                 view,
                 cx,
@@ -58,7 +59,9 @@ pub(in crate::editor) fn render_instrument(
             theme::device_frame_style(active_theme, selected),
             leading,
             header_actions,
-            vst3_status_body(view, device, cx),
+            body,
+            modulators::vst3_instrument_macro_panel(view, cx, device),
+            modulators::vst3_instrument_panel(view, cx, device),
         )
     } else if is_sampler {
         let readiness = if view.sampler_parameter_pending() {
@@ -165,16 +168,17 @@ pub(in crate::editor) fn render_instrument(
                         )
                     };
                     let body = package_panel::with_sample(view, cx, track, device, body);
-                    let fm4_source = device_view.type_id.as_str() == Ok("hex.instrument.fm4")
-                        && view
-                            .state
-                            .as_ref()
-                            .and_then(|state| state.project.track(track))
-                            .is_some_and(hex_project::Track::receives_source_audio);
-                    let macros = fm4_source
+                    let modulated_instrument =
+                        hex_engine::instrument_modulation_supported(device.state())
+                            && view
+                                .state
+                                .as_ref()
+                                .and_then(|state| state.project.track(track))
+                                .is_some_and(hex_project::Track::receives_source_audio);
+                    let macros = modulated_instrument
                         .then(|| modulators::macro_panel(view, cx, device, device_view, false))
                         .flatten();
-                    let modulation = fm4_source
+                    let modulation = modulated_instrument
                         .then(|| modulators::panel(view, cx, device, device_view, false))
                         .flatten();
                     hex_widgets::device_frame_with_panels(
