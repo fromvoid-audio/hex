@@ -305,6 +305,24 @@ impl EditorView {
             }
             _ => return self.enqueue_device_barrier(request),
         };
+        // A browser append never implies replacement. The picker supplies
+        // an explicit ReplaceMidiProcessor placement above for that action.
+        if class == NativeDeviceClass::MidiProcessor {
+            let Destination::Track(track) = destination else {
+                self.error = Some("choose an existing track for the midi processor".into());
+                return false;
+            };
+            let Some(target) = state.project.track(track).filter(|track| !track.is_group()) else {
+                self.error = Some("choose an ordinary track for the midi processor".into());
+                return false;
+            };
+            if target.midi_processor().is_some() {
+                self.error = Some(
+                    "midi processor slot occupied · use the device picker to replace it".into(),
+                );
+                return false;
+            }
+        }
         let control = Arc::new(PluginEffectControl::default());
         *slot_control = Some(Arc::clone(&control));
         self.enqueue_builtin_proposal(request, control, class, type_id, destination, before)
