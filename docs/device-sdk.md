@@ -73,6 +73,16 @@ frequencies in MIDI key order. The pointer expires on return. Return
 `HEX_ABI_OK` on success. Note-on detune is zero with this capability.
 Other instruments continue to receive per-note detune in cents.
 
+For seamless graph changes, opt into `HEX_CAP_INSTRUMENT_HISTORY` (bit 28).
+Export `hex_device_abi_v1_can_copy_history` and `hex_device_abi_v1_copy_history`
+with the signatures in the header. Hex checks module identity, rate and resource
+bindings first. Compare immutable configuration in the read-only predicate.
+On success copy the complete future sound into the preallocated destination,
+including released voices, expression, parameter targets and DSP history.
+Keep the source independent for rollback. Both calls must be bounded and
+allocation-free on audio. Legacy instruments continue to process in place and
+cannot preserve active voices across a graph replacement.
+
 For overlapping pitches, declare `HEX_CAP_NOTE_SLOTS` with note events and
 either instrument reset or channel expression. Note-on and note-off share a
 `channel` slot from 0 to 15. With `HEX_CAP_NOTE_EXPRESSION`, per-note bend

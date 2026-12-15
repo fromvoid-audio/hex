@@ -214,6 +214,10 @@ pub const CAP_NOTE_PITCH_TIMBRE: u64 = 1 << 25;
 pub const CAP_INSTRUMENT_TUNING: u64 = 1 << 26;
 /// Read-only timing preflight and delivery before each instrument segment.
 pub const CAP_INSTRUMENT_CLOCK: u64 = 1 << 27;
+/// Optional instrument twins. The read-only compatibility predicate depends
+/// only on immutable configuration. A successful check guarantees bounded,
+/// infallible, allocation-free history transfer without consuming the source.
+pub const CAP_INSTRUMENT_HISTORY: u64 = 1 << 28;
 
 /// Q32.32 performance beats, including the end boundary. Missing beats use
 /// u64::MAX. Transport 0 is unknown, 1 is stopped, 2 is running.
@@ -298,6 +302,7 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_NOTE_PITCH_TIMBRE
     | CAP_INSTRUMENT_TUNING
     | CAP_INSTRUMENT_CLOCK
+    | CAP_INSTRUMENT_HISTORY
     | CAP_EFFECT_PREPARE
     | CAP_WIDE_PARAMETERS
     | CAP_INSTRUMENT_RESET
@@ -422,7 +427,10 @@ impl AbiDescriptor {
             return Err(AbiStatus::UnsupportedAbi);
         }
         if self.capabilities
-            & (CAP_NOTE_PITCH_TIMBRE | CAP_INSTRUMENT_TUNING | CAP_INSTRUMENT_CLOCK)
+            & (CAP_NOTE_PITCH_TIMBRE
+                | CAP_INSTRUMENT_TUNING
+                | CAP_INSTRUMENT_CLOCK
+                | CAP_INSTRUMENT_HISTORY)
             != 0
             && (self.device_kind != DEVICE_KIND_INSTRUMENT
                 || self.capabilities & CAP_NOTE_EVENTS == 0)
@@ -1204,6 +1212,18 @@ mod tests {
             reserved1: 0,
             type_id,
         }
+    }
+
+    #[test]
+    fn instrument_history_requires_a_note_instrument() {
+        let mut d = valid_descriptor();
+        d.capabilities |= CAP_INSTRUMENT_HISTORY | CAP_NOTE_EVENTS;
+        assert!(d.validate().is_err());
+        d.device_kind = DEVICE_KIND_INSTRUMENT;
+        d.capabilities = CAP_INSTRUMENT | CAP_INSTRUMENT_HISTORY;
+        assert!(d.validate().is_err());
+        d.capabilities |= CAP_NOTE_EVENTS;
+        assert!(d.validate().is_ok());
     }
 
     #[test]

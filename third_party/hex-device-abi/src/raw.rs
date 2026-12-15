@@ -176,11 +176,13 @@ type MeterFn = unsafe extern "C" fn(
 type ClockFn =
     unsafe extern "C" fn(*mut c_void, *const hex_lattice_contract::package_abi::AbiClockFrame, u32);
 type FinishFn = unsafe extern "C" fn(*mut c_void, u32);
+type CanCopyHistoryFn = unsafe extern "C" fn(*const c_void, *const c_void) -> u32;
 type CopyHistoryFn = unsafe extern "C" fn(*mut c_void, *const c_void);
 type QuietFn = unsafe extern "C" fn(*const c_void) -> u32;
 struct LibraryLease {
     midi: Option<MidiFn>,
     history: Option<(CopyHistoryFn, QuietFn)>,
+    instrument_history: Option<(CanCopyHistoryFn, CopyHistoryFn)>,
     prepare: Option<PrepareFn>,
     clock: Option<ClockFn>,
     instrument_clock: Option<(CheckClockFn, InstrumentClockFn)>,
@@ -419,6 +421,25 @@ impl RawPackageModule {
         } else {
             None
         };
+        let instrument_history = if descriptor.capabilities
+            & hex_lattice_contract::package_abi::CAP_INSTRUMENT_HISTORY
+            != 0
+        {
+            // SAFETY: Both signatures are required by the negotiated v1 bit.
+            // The module lease outlives every instance and function pointer.
+            Some(unsafe {
+                (
+                    *handle
+                        .get::<CanCopyHistoryFn>(b"hex_device_abi_v1_can_copy_history\0")
+                        .map_err(|_| AbiStatus::UnsupportedAbi)?,
+                    *handle
+                        .get::<CopyHistoryFn>(b"hex_device_abi_v1_copy_history\0")
+                        .map_err(|_| AbiStatus::UnsupportedAbi)?,
+                )
+            })
+        } else {
+            None
+        };
         let history = if descriptor.capabilities
             & hex_lattice_contract::package_abi::CAP_PROCESS_HISTORY
             != 0
@@ -560,6 +581,7 @@ impl RawPackageModule {
                 library: Some(handle),
                 midi,
                 history,
+                instrument_history,
                 finish,
                 clock,
                 instrument_clock,
@@ -782,14 +804,24 @@ impl RawPackageInstance {
     }
 
     pub(crate) fn can_copy_history(&self, source: &Self) -> bool {
+        if self.sample_rate != source.sample_rate || !Arc::ptr_eq(&self.lease, &source.lease) {
+            return false;
+        }
+        if let Some((check, _)) = self.lease.instrument_history {
+            // SAFETY: Both live instances belong to this module. The check is
+            // read-only and neither pointer escapes the synchronous call.
+            return unsafe { check(self.ptr, source.ptr) == 1 };
+        }
         self.lease.history.is_some()
-            && self.sample_rate == source.sample_rate
-            && Arc::ptr_eq(&self.lease, &source.lease)
     }
 
     pub(crate) fn copy_history(&mut self, source: &Self) {
         if self.can_copy_history(source)
-            && let Some((copy, _)) = self.lease.history
+            && let Some(copy) = self
+                .lease
+                .history
+                .map(|pair| pair.0)
+                .or_else(|| self.lease.instrument_history.map(|pair| pair.1))
         {
             // SAFETY: Same loaded module and rate, exclusive destination and
             // live, distinct source. No pointers escape the synchronous call.
@@ -1282,6 +1314,7 @@ mod tests {
             resource_vtable: None,
             midi: None,
             history: None,
+            instrument_history: None,
             finish: None,
             clock: None,
             instrument_clock: None,
@@ -1377,6 +1410,7 @@ mod tests {
                 resource_vtable: None,
                 midi: None,
                 history: None,
+                instrument_history: None,
                 finish: None,
                 clock: None,
                 instrument_clock: None,
@@ -1483,6 +1517,7 @@ mod tests {
             resource_vtable: None,
             midi: None,
             history: None,
+            instrument_history: None,
             finish: None,
             clock: None,
             instrument_clock: None,

@@ -24,10 +24,31 @@ typedef struct {
     uint8_t setup[HEX_PACKAGE_ABI_MAX_STATE_BYTES];
     uint32_t setup_len;
 #endif
+    float initial[HEX_PACKAGE_ABI_WIDE_PARAMS];
     HexAbiParamEvent params[HEX_PACKAGE_ABI_WIDE_PARAMS];
     HexAbiNoteEvent notes[64];
     float audio[512][2];
 } Instance;
+
+extern bool synth_compatible(const Synth *, const Synth *);
+extern void synth_copy(Synth *, const Synth *);
+
+uint32_t hex_device_abi_v1_can_copy_history(const void *destination, const void *source) {
+    const Instance *a = destination, *b = source;
+    return a && b && a->rate == b->rate && a->tail == b->tail
+        && !memcmp(a->hz, b->hz, sizeof(a->hz))
+        && !memcmp(a->initial, b->initial, sizeof(a->initial))
+#if RESOURCE_TAIL
+        && a->setup_len == b->setup_len && !memcmp(a->setup, b->setup, a->setup_len)
+#endif
+        && synth_compatible(a->synth, b->synth);
+}
+
+void hex_device_abi_v1_copy_history(void *destination, const void *source) {
+    Instance *a = destination;
+    const Instance *b = source;
+    synth_copy(a->synth, b->synth);
+}
 
 static int32_t describe(HexAbiDescriptor *d) {
     if (!d) return HEX_ABI_INVALID_ARG;
@@ -37,7 +58,7 @@ static int32_t describe(HexAbiDescriptor *d) {
         .state_version = 1, .ui_version = 1, .package_major = 1, .package_patch = PACKAGE_PATCH,
         .capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_ZERO_LATENCY |
             (CLOCKED ? HEX_CAP_INSTRUMENT_CLOCK : 0) |
-            HEX_CAP_INSTRUMENT_TUNING | HEX_CAP_NOTE_SLOTS | (PITCH_TIMBRE ? HEX_CAP_NOTE_PITCH_TIMBRE : 0) |
+            HEX_CAP_INSTRUMENT_HISTORY | HEX_CAP_INSTRUMENT_TUNING | HEX_CAP_NOTE_SLOTS | (PITCH_TIMBRE ? HEX_CAP_NOTE_PITCH_TIMBRE : 0) |
             (EXPRESSIVE ? HEX_CAP_NOTE_EXPRESSION : 0) |
             (PREPARE ? HEX_CAP_INSTRUMENT_PREPARE | HEX_CAP_PREPARED_TAIL : 0) |
             (BORROWED ? HEX_CAP_BORROWED_RESOURCES | HEX_CAP_RESOURCE_PREPARE : 0) |
@@ -201,6 +222,7 @@ int32_t hex_device_abi_v1_prepare(void *instance, const float *values, uint32_t 
 #endif
     synth_free(s->synth);
     s->synth = next;
+    memcpy(s->initial, bank, sizeof(bank));
     s->tail = timing[1];
     timing[0] = 0;
     return HEX_ABI_OK;

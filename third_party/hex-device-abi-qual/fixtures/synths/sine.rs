@@ -3,6 +3,7 @@
 use hex_devices::{PreparedVoice, SineTable};
 use hex_lattice_contract::package_abi::*;
 
+#[derive(Clone, Copy)]
 struct Voice {
     note: PreparedVoice,
     slot: u8,
@@ -17,6 +18,12 @@ pub struct Bank {
 }
 
 impl Bank {
+    pub fn copy_history(&mut self, old: &Self) {
+        // Both banks reserve the 64-voice limit at construction.
+        self.voices.clear();
+        self.voices.extend_from_slice(&old.voices);
+    }
+
     pub fn new(rate: u32, hz: &[f64; 128]) -> Option<Self> {
         let table = SineTable::new();
         table.prepare_voice(rate, 0, 1).ok()?;

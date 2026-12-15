@@ -132,6 +132,34 @@ pub enum Synth {
     Multisample(multisample::Settings),
     Mutable(Voices),
 }
+#[unsafe(no_mangle)]
+pub extern "C" fn synth_compatible(next: &Synth, old: &Synth) -> bool {
+    match (next, old) {
+        (Synth::Mutable(a), Synth::Mutable(b)) => {
+            a.controls.ids == b.controls.ids && a.runtime.can_copy_history_from(b.runtime.as_ref())
+        }
+        (Synth::Analytic(_), Synth::Analytic(_))
+        | (Synth::Unbound(..), Synth::Unbound(..))
+        | (Synth::Sampler(_), Synth::Sampler(_))
+        | (Synth::Multisample(_), Synth::Multisample(_)) => true,
+        _ => false,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn synth_copy(next: &mut Synth, old: &Synth) {
+    match (next, old) {
+        (Synth::Mutable(a), Synth::Mutable(b)) => {
+            a.runtime.copy_history_from(b.runtime.as_ref());
+            a.controls.values.copy_from_slice(&b.controls.values);
+            a.held = b.held;
+            a.serial = b.serial;
+        }
+        (Synth::Analytic(a), Synth::Analytic(b)) => a.copy_history(b),
+        _ => {}
+    }
+}
+
 pub struct Voices {
     runtime: Box<dyn MutableInstrumentRuntime>,
     controls: Controls,
