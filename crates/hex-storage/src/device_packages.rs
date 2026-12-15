@@ -33,8 +33,8 @@ mod catalog;
 mod tests;
 
 pub use archive::{encode_hexdevice_archive, sha256_hex};
-pub use catalog::DevicePackageCatalog;
 pub(crate) use catalog::read_regular_file_bounded;
+pub use catalog::{DevicePackageCatalog, PendingDeviceInstall};
 
 /// Validate archive structure, digests, and provenance policy without writing
 /// to disk, returning the validated `(type_id, device_kind)` pair.

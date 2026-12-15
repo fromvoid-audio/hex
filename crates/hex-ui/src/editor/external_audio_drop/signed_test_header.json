@@ -1,0 +1,41 @@
+{
+  "manifest": {
+    "abi_version": 1,
+    "assets": [],
+    "capabilities": 53,
+    "content_digests": {
+      "bin/device.dylib": "6b94dc75b412b04b36397ac4f7f270dd402b44a6a41ade96ddd7aaa6fb47b86b"
+    },
+    "device_kind": 1,
+    "display_name": "test",
+    "min_os_version": "14.0",
+    "native_dependencies": [],
+    "native_module_path": "bin/device.dylib",
+    "package_major": 1,
+    "package_minor": 0,
+    "package_patch": 0,
+    "presets": [],
+    "provenance": {
+      "tier": "signed_distribution",
+      "publisher_key_id": "3aff997edb7483da5855674703c5ddb921e8a40c07b645ab741d1e0c65858cf6",
+      "signature_hex": "3cca7a3025f0df771475d116edcef6996de49359c9b919a64fab852dacf670c9861d1a9708d1ce39105d87d4a231787ebc5dacd5cfba75931dca8527da5af103"
+    },
+    "publisher_id": "example.audio",
+    "schema_version": 1,
+    "state_version": 1,
+    "target_arch": "aarch64",
+    "target_os": "macos",
+    "type_id": "example.test",
+    "ui_schema_path": null,
+    "ui_version": 1
+  },
+  "entries": [
+    {
+      "path": "bin/device.dylib",
+      "kind": "regular_file",
+      "compression": "stored",
+      "expanded_bytes": 64,
+      "compressed_bytes": 64
+    }
+  ]
+}
