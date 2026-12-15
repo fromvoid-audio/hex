@@ -153,6 +153,8 @@ def build_package(
         if target_os == "windows":
             # Clang targeting the MSVC ABI. Export only negotiated entry points.
             cmd.extend(["-Wl,/Brepro", "-Wl,/export:hex_device_abi_v1_entry"])
+            if capabilities & (1 << 20):
+                cmd.append("-Wl,/export:hex_device_abi_v1_midi")
             if capabilities & ((1 << 14) | (1 << 17)):
                 cmd.append("-Wl,/export:hex_device_abi_v1_prepare")
             if capabilities & (1 << 13):
@@ -312,7 +314,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--type-id", required=True)
     parser.add_argument("--display-name", required=True)
     parser.add_argument("--publisher-id", default="hex.factory")
-    parser.add_argument("--device-kind", type=int, required=True, choices=[1, 2])
+    parser.add_argument("--device-kind", type=int, required=True, choices=[1, 2, 3])
     parser.add_argument("--capabilities", type=int, required=True)
     parser.add_argument("--version", type=parse_version, default=(1, 0, 0))
     parser.add_argument("--state-version", type=int, default=1)

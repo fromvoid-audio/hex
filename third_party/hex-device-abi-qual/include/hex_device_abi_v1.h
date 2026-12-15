@@ -28,6 +28,9 @@ extern "C" {
 
 #define HEX_DEVICE_KIND_AUDIO_EFFECT 1u
 #define HEX_DEVICE_KIND_INSTRUMENT 2u
+#define HEX_DEVICE_KIND_MIDI_PROCESSOR 3u
+#define HEX_CAP_MIDI_PROCESSOR (1ull << 20)
+#define HEX_MIDI_CAPABILITIES (HEX_CAP_MIDI_PROCESSOR | HEX_CAP_ZERO_LATENCY | HEX_CAP_PARAMETER_EVENTS | HEX_CAP_TYPED_PARAMETERS | HEX_CAP_NOTE_EVENTS)
 
 #define HEX_CAP_AUDIO_EFFECT (1ull << 0)
 /* Reset voices before the next block's events, with fresh parameter targets. */
@@ -185,6 +188,48 @@ typedef struct HexAbiMidiEvent {
 #define HEX_MIDI_CHANNEL_PRESSURE 8u
 #define HEX_MIDI_WHEEL 9u
 #define HEX_MIDI_EXPRESSION_BEND 10u
+
+/* MIDI packages export hex_device_abi_v1_midi in addition to the base
+ * entry. Use exactly HEX_MIDI_CAPABILITIES. No raw state, tail or audio.
+ * PREPARE receives the complete parameter bank and returns runtime_version,
+ * twin_bytes (including all module storage), max_input/output/active/work.
+ * PREFLIGHT and PREFLIGHT_FLUSH must be read only and predict count.
+ * PROCESS and FLUSH must then succeed and return count, work and events.
+ * FLUSH uses offset. STATUS reports active, quiet and pending empty work.
+ * CAN_COPY reports compatible for a read-only source. COPY must reproduce
+ * all history from that compatible source. RESET clears history. NARROW
+ * uses offset as an active ceiling and reports compatible if enforced.
+ * All pointers expire on return. No allocations or blocking after PREPARE.
+ * Only PROCESS/FLUSH receive output. Input exists for nonzero input_count.
+ * Query id zero for beat Q32.32 at offsets 0..frames (UINT64_MAX absent).
+ * Positive parameter IDs return float bits plus one, or zero if absent.
+ * The query must be synchronous, on the calling thread, within this call.
+ */
+#define HEX_MIDI_MAX_EVENTS 259u
+#define HEX_MIDI_PREPARE 1u
+#define HEX_MIDI_PREFLIGHT 2u
+#define HEX_MIDI_PROCESS 3u
+#define HEX_MIDI_PREFLIGHT_FLUSH 4u
+#define HEX_MIDI_FLUSH 5u
+#define HEX_MIDI_STATUS 6u
+#define HEX_MIDI_RESET 7u
+#define HEX_MIDI_CAN_COPY 8u
+#define HEX_MIDI_COPY 9u
+#define HEX_MIDI_NARROW 10u
+
+typedef struct HexAbiMidiRequest {
+    uint32_t op, frames, input_count, output_capacity, offset, parameter_count;
+    float parameters[HEX_PACKAGE_ABI_MAX_PARAMS];
+} HexAbiMidiRequest;
+typedef struct HexAbiMidiReply {
+    uint32_t runtime_version, twin_bytes, max_input, max_output, max_active, max_work;
+    uint32_t count, work, active, quiet, pending, compatible;
+} HexAbiMidiReply;
+typedef uint64_t (*HexMidiQueryFn)(const void *context, uint32_t id, uint32_t offset);
+typedef int32_t (*HexMidiFn)(void *instance, const void *source,
+    const HexAbiMidiRequest *request, HexAbiMidiReply *reply,
+    const HexAbiMidiEvent *input, HexAbiMidiEvent *output,
+    const void *context, HexMidiQueryFn query);
 
 typedef struct HexAbiNoteEvent {
     uint32_t sample_offset;

@@ -7,6 +7,9 @@
 //! immutable `Arc`-leased module handles and zero-allocation callback processing.
 #![deny(unsafe_code)]
 
+mod midi;
+pub use midi::{MidiCall, MidiEvents, MidiQuery};
+
 #[cfg(any(unix, windows))]
 mod raw;
 #[cfg(not(any(unix, windows)))]

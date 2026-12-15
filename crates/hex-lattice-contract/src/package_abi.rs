@@ -138,6 +138,15 @@ pub const RESOURCE_LAYOUT_STEREO_INTERLEAVED: u32 = 2;
 /// Device category carried across the C ABI.
 pub const DEVICE_KIND_AUDIO_EFFECT: u32 = 1;
 pub const DEVICE_KIND_INSTRUMENT: u32 = 2;
+pub const DEVICE_KIND_MIDI_PROCESSOR: u32 = 3;
+pub const CAP_MIDI_PROCESSOR: u64 = 1 << 20;
+/// MIDI modules exclusively use the transactional processor entry. Their
+/// entire authored state is the ordered typed parameter table.
+pub const MIDI_CAPABILITIES: u64 = CAP_MIDI_PROCESSOR
+    | CAP_ZERO_LATENCY
+    | CAP_PARAMETER_EVENTS
+    | CAP_TYPED_PARAMETERS
+    | CAP_NOTE_EVENTS;
 
 /// Capability flags negotiated in [`AbiDescriptor::capabilities`].
 pub const CAP_AUDIO_EFFECT: u64 = 1 << 0;
@@ -221,7 +230,8 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_INSTRUMENT_RESET
     | CAP_INSTRUMENT_PREPARE
     | CAP_PREPARED_TAIL
-    | CAP_RESOURCE_PREPARE;
+    | CAP_RESOURCE_PREPARE
+    | CAP_MIDI_PROCESSOR;
 
 /// Note & expressive event kinds in [`AbiNoteEvent::kind`].
 pub const NOTE_EVENT_ON: u32 = 1;
@@ -378,7 +388,16 @@ impl AbiDescriptor {
         {
             return Err(AbiStatus::InvalidArg);
         }
+        if self.device_kind != DEVICE_KIND_MIDI_PROCESSOR
+            && self.capabilities & CAP_MIDI_PROCESSOR != 0
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
         match self.device_kind {
+            DEVICE_KIND_MIDI_PROCESSOR
+                if self.capabilities == MIDI_CAPABILITIES
+                    && self.tail_frames == 0
+                    && self.max_state_bytes == 0 => {}
             DEVICE_KIND_AUDIO_EFFECT if (self.capabilities & CAP_AUDIO_EFFECT) != 0 => {}
             DEVICE_KIND_INSTRUMENT if (self.capabilities & CAP_INSTRUMENT) != 0 => {}
             _ => return Err(AbiStatus::InvalidArg),
@@ -516,6 +535,63 @@ pub struct AbiParamEvent {
     pub parameter_id: u32,
     pub value: f32,
     pub reserved: u32,
+}
+
+/// Bounded processor dispatch. See the SDK header for the per-operation
+/// fields. Control prepares the complete typed parameter table once.
+pub const MIDI_MAX_EVENTS: usize = 259;
+pub const MIDI_PREPARE: u32 = 1;
+pub const MIDI_PREFLIGHT: u32 = 2;
+pub const MIDI_PROCESS: u32 = 3;
+pub const MIDI_PREFLIGHT_FLUSH: u32 = 4;
+pub const MIDI_FLUSH: u32 = 5;
+pub const MIDI_STATUS: u32 = 6;
+pub const MIDI_RESET: u32 = 7;
+pub const MIDI_CAN_COPY: u32 = 8;
+pub const MIDI_COPY: u32 = 9;
+pub const MIDI_NARROW: u32 = 10;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct AbiMidiRequest {
+    pub op: u32,
+    pub frames: u32,
+    pub input_count: u32,
+    pub output_capacity: u32,
+    pub offset: u32,
+    pub parameter_count: u32,
+    pub parameters: [f32; PACKAGE_ABI_MAX_PARAMS as usize],
+}
+
+impl AbiMidiRequest {
+    pub const fn new(op: u32) -> Self {
+        Self {
+            op,
+            frames: 0,
+            input_count: 0,
+            output_capacity: 0,
+            offset: 0,
+            parameter_count: 0,
+            parameters: [0.; PACKAGE_ABI_MAX_PARAMS as usize],
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AbiMidiReply {
+    pub runtime_version: u32,
+    pub twin_bytes: u32,
+    pub max_input: u32,
+    pub max_output: u32,
+    pub max_active: u32,
+    pub max_work: u32,
+    pub count: u32,
+    pub work: u32,
+    pub active: u32,
+    pub quiet: u32,
+    pub pending: u32,
+    pub compatible: u32,
 }
 
 /// MIDI processor events retain exact occurrence identity. Onsets use key
@@ -1031,7 +1107,47 @@ mod tests {
     }
 
     #[test]
+    fn midi_requires_a_dedicated_zero_latency_parameter_only_descriptor() {
+        let mut d = valid_descriptor();
+        d.device_kind = DEVICE_KIND_MIDI_PROCESSOR;
+        d.capabilities = MIDI_CAPABILITIES;
+        d.max_state_bytes = 0;
+        assert!(d.validate().is_ok());
+        for malformed in [
+            AbiDescriptor {
+                capabilities: d.capabilities ^ CAP_TYPED_PARAMETERS,
+                ..d
+            },
+            AbiDescriptor {
+                capabilities: d.capabilities | CAP_AUDIO_EFFECT,
+                ..d
+            },
+            AbiDescriptor {
+                device_kind: DEVICE_KIND_INSTRUMENT,
+                capabilities: d.capabilities | CAP_INSTRUMENT,
+                ..d
+            },
+            AbiDescriptor {
+                max_state_bytes: 1,
+                ..d
+            },
+            AbiDescriptor {
+                tail_frames: 1,
+                ..d
+            },
+            AbiDescriptor {
+                reported_latency_frames: 1,
+                ..d
+            },
+        ] {
+            assert_eq!(malformed.validate(), Err(AbiStatus::InvalidArg));
+        }
+    }
+
+    #[test]
     fn fixed_width_c_abi_struct_sizes_are_explicit_and_stable() {
+        assert_eq!(std::mem::size_of::<AbiMidiRequest>(), 280);
+        assert_eq!(std::mem::size_of::<AbiMidiReply>(), 48);
         assert_eq!(std::mem::size_of::<AbiDescriptor>(), 192);
         assert_eq!(std::mem::size_of::<AbiParameterDescriptor>(), 96);
         assert_eq!(std::mem::size_of::<AbiParamEvent>(), 16);
