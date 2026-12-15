@@ -566,12 +566,28 @@ fn compare_synced_operator(
         .unwrap()
         .unwrap();
     let signed = prepare(package).prepare_mutable_runtime().unwrap().unwrap();
-    let events = [Event::NoteOn {
-        frame_offset: 17,
-        occurrence_id: 1,
-        pitch: 56,
-        velocity: 113,
-    }];
+    let events = [
+        Event::NoteOn {
+            frame_offset: 17,
+            occurrence_id: 1,
+            pitch: 56,
+            velocity: 113,
+        },
+        Event::NotePitchBend {
+            frame_offset: 317,
+            occurrence_id: 1_u64.try_into().unwrap(),
+            cents: 320,
+        },
+        Event::NoteTimbre {
+            frame_offset: 533,
+            occurrence_id: 1_u64.try_into().unwrap(),
+            value: 97,
+        },
+        Event::NoteOff {
+            frame_offset: 1003,
+            occurrence_id: 1,
+        },
+    ];
     let render = |factory: &dyn hex_lattice::PreparedMutableInstrumentRuntime,
                   clock: &Clock,
                   automated: bool| {

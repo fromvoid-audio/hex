@@ -34,7 +34,7 @@ static int32_t describe(HexAbiDescriptor *d) {
     *d = (HexAbiDescriptor){
         .struct_size = sizeof(*d), .magic = HEX_PACKAGE_ABI_MAGIC,
         .abi_version = 1, .device_kind = HEX_DEVICE_KIND_INSTRUMENT,
-        .state_version = 1, .ui_version = 1, .package_major = 1, .package_patch = 2 + PREPARE + 2 * RESOURCE_TAIL + CLOCKED,
+        .state_version = 1, .ui_version = 1, .package_major = 1, .package_patch = PACKAGE_PATCH,
         .capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_ZERO_LATENCY |
             (CLOCKED ? HEX_CAP_INSTRUMENT_CLOCK : 0) |
             HEX_CAP_INSTRUMENT_TUNING | HEX_CAP_NOTE_SLOTS | (PITCH_TIMBRE ? HEX_CAP_NOTE_PITCH_TIMBRE : 0) |
