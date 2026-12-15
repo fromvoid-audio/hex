@@ -138,7 +138,7 @@ fn signed_synths_match_native_voices() {
         };
         let mut reference = prepare(stock);
         let mut rt = prepare(&package);
-        let on = [
+        let mut on = vec![
             Event::NoteOn {
                 frame_offset: 17,
                 occurrence_id: 1,
@@ -151,11 +151,44 @@ fn signed_synths_match_native_voices() {
                 pitch: 65,
                 velocity: 78,
             },
+            Event::NoteOn {
+                frame_offset: 191,
+                occurrence_id: 3,
+                pitch: 61,
+                velocity: 37,
+            },
+            Event::NotePressure {
+                frame_offset: 211,
+                occurrence_id: 3_u64.try_into().unwrap(),
+                value: 83,
+            },
+            Event::NotePitchBend {
+                frame_offset: 271,
+                occurrence_id: 3_u64.try_into().unwrap(),
+                cents: -421,
+            },
+            Event::NoteTimbre {
+                frame_offset: 318,
+                occurrence_id: 1_u64.try_into().unwrap(),
+                value: 74,
+            },
+            Event::NoteOff {
+                frame_offset: 431,
+                occurrence_id: 3,
+            },
             Event::PitchBend {
                 frame_offset: 513,
                 value: -1280,
             },
         ];
+        assert_eq!(
+            rt.supports_note_pressure(),
+            reference.supports_note_pressure(),
+            "{name}"
+        );
+        if !reference.supports_note_pressure() {
+            on.retain(|event| !matches!(event, Event::NotePressure { .. }));
+        }
         let off = [
             Event::ControlChange {
                 frame_offset: 0,
@@ -401,6 +434,7 @@ fn compare_analytic_sine(package: &InstalledPackageInstrument) {
         let native = hex_devices::prepare_legacy_sine_instrument(sample_rate).unwrap();
         let a = native.prepare_note(57, 127).unwrap();
         let b = native.prepare_note(72, 59).unwrap();
+        let overlap = native.prepare_note(57, 48).unwrap();
         let mut rt = package
             .prepare_instrument(&package.default_state().unwrap(), &ctx)
             .unwrap()
@@ -420,6 +454,16 @@ fn compare_analytic_sine(package: &InstalledPackageInstrument) {
                 occurrence_id: 2,
                 pitch: 72,
                 velocity: 59,
+            },
+            Event::NoteOn {
+                frame_offset: 160,
+                occurrence_id: 3,
+                pitch: 57,
+                velocity: 48,
+            },
+            Event::NoteOff {
+                frame_offset: 211,
+                occurrence_id: 3,
             },
             Event::NoteOff {
                 frame_offset: 357,
@@ -450,6 +494,9 @@ fn compare_analytic_sine(package: &InstalledPackageInstrument) {
                 let mut expected = a.sample(offset, 357, ctx.resources)[0];
                 if offset >= 123 {
                     expected += b.sample(offset - 123, 453, ctx.resources)[0];
+                }
+                if offset >= 160 {
+                    expected += overlap.sample(offset - 160, 51, ctx.resources)[0];
                 }
                 assert_eq!(frame, [expected; 2], "{sample_rate} at {offset}");
                 offset += 1;
@@ -562,6 +609,11 @@ fn compare_sampled(
             occurrence_id: 1,
             pitch: 61,
             velocity: 99,
+        },
+        Event::NotePitchBend {
+            frame_offset: 81,
+            occurrence_id: 1_u64.try_into().unwrap(),
+            cents: 115,
         },
         Event::PitchBend {
             frame_offset: 513,
@@ -1029,6 +1081,11 @@ fn compare_multisample(
                         occurrence_id: 1,
                         pitch,
                         velocity,
+                    },
+                    Event::NotePitchBend {
+                        frame_offset: 81,
+                        occurrence_id: 1_u64.try_into().unwrap(),
+                        cents: 115,
                     },
                     Event::PitchBend {
                         frame_offset: 333,

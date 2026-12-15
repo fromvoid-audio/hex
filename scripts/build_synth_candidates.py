@@ -33,7 +33,12 @@ def main():
             analytic = name == "sine"
             prepare = not analytic
             wide = name in ("operator", "multisample")
-            capabilities = 2 | 8 | 16 | ((1 << 16) if analytic else 4 | 128 | 1024)
+            expressive = name not in ("sine", "operator", "fm4")
+            capabilities = 2 | 8 | 16 | (1 << 24) | ((1 << 16) if analytic else 4 | 128 | 1024)
+            if name == "fm4":
+                capabilities |= 1 << 25
+            elif expressive:
+                capabilities |= 1 << 6
             if prepare:
                 capabilities |= (1 << 17) | (1 << 18)
             borrowed = name in ("wavetable", "sampler", "multisample")
@@ -53,6 +58,8 @@ def main():
                               f'#define RESOURCE_TAIL {int(resource_tail)}\n'
                               f'#define WIDE {int(wide)}\n'
                               f'#define PREPARE {int(prepare)}\n'
+                              f'#define PITCH_TIMBRE {int(name == "fm4")}\n'
+                              f'#define EXPRESSIVE {int(expressive)}\n'
                               f'#define ANALYTIC {int(analytic)}\n'
                               f'#define TAIL_FRAMES {release_ms * 384}u\n' + (SOURCE / "device.c").read_text())
             archive = args.out / f"{name}.hexdevice"
@@ -60,7 +67,7 @@ def main():
                 c_source=source, static_library=library, type_id=package,
                 display_name=name + (" modes candidate" if resource_tail else " candidate"), publisher_id="hex.factory",
                 device_kind=2, capabilities=capabilities,
-                version=(1, 0, int(prepare) + 2 * int(resource_tail)), state_version=1, ui_version=1, ui_schema=None,
+                version=(1, 0, 1 + int(prepare) + 2 * int(resource_tail)), state_version=1, ui_version=1, ui_schema=None,
                 notice_text="hex synth comparison build", auth_token="", reviewer_note="",
                 out_archive=archive, out_receipt=args.out / f"{name}.json",
                 signing_key=args.key, openssl=args.openssl,

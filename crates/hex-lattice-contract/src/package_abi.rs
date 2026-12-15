@@ -200,6 +200,15 @@ pub const CAP_EFFECT_PREPARE: u64 = 1 << 14;
 /// Optional transient audition. Selectors are independent of saved parameters.
 /// Requires transactional history so a rollback preserves the accepted request.
 pub const CAP_AUDITION: u64 = 1 << 23;
+/// Instruments can use the channel field as a stable held-note slot (0..15)
+/// for on, off, per-note pressure and pitch. CC74 uses 16 + slot for
+/// per-note timbre, leaving MIDI channels 0..15 for ordinary channel CCs.
+/// A slot can be reused immediately after off, even during a release tail.
+pub const CAP_NOTE_SLOTS: u64 = 1 << 24;
+pub const NOTE_SLOT_COUNT: u8 = 16;
+/// Per-note bend and timbre without per-note pressure, for instruments
+/// whose default preparation has no pressure route.
+pub const CAP_NOTE_PITCH_TIMBRE: u64 = 1 << 25;
 
 /// Operations for the synchronous hex_device_abi_v1_audition export.
 #[repr(u32)]
@@ -271,6 +280,8 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_EFFECT_CLOCK
     | CAP_DYNAMICS_METER
     | CAP_AUDITION
+    | CAP_NOTE_SLOTS
+    | CAP_NOTE_PITCH_TIMBRE
     | CAP_EFFECT_PREPARE
     | CAP_WIDE_PARAMETERS
     | CAP_INSTRUMENT_RESET
@@ -393,6 +404,20 @@ impl AbiDescriptor {
         }
         if (self.capabilities & !CAP_KNOWN_MASK_V1) != 0 {
             return Err(AbiStatus::UnsupportedAbi);
+        }
+        if self.capabilities & CAP_NOTE_PITCH_TIMBRE != 0
+            && (self.device_kind != DEVICE_KIND_INSTRUMENT
+                || self.capabilities & CAP_NOTE_EVENTS == 0)
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
+        // Reset must be able to clear every slot, including without borrowed PCM.
+        if self.capabilities & CAP_NOTE_SLOTS != 0
+            && (self.device_kind != DEVICE_KIND_INSTRUMENT
+                || self.capabilities & CAP_NOTE_EVENTS == 0
+                || self.capabilities & (CAP_CHANNEL_EXPRESSION | CAP_INSTRUMENT_RESET) == 0)
+        {
+            return Err(AbiStatus::InvalidArg);
         }
         if self.capabilities & CAP_RESOURCE_PREPARE != 0
             && (self.device_kind != DEVICE_KIND_INSTRUMENT
@@ -684,7 +709,8 @@ pub const MIDI_EXPRESSION_BEND: u32 = 10;
 ///   `channel <= 15`.
 /// - [`NOTE_EVENT_CC`]: `note <= 127` (MIDI CC number); when
 ///   `note == NOTE_EVENT_CC_TIMBRE` (CC74), `channel <= 127` (carries target
-///   MIDI note pitch `0..=127` for per-note timbre or MIDI channel `0..=15`);
+///   MIDI note pitch `0..=127` for legacy per-note timbre, a slot encoded
+///   according to [`CAP_NOTE_SLOTS`], or MIDI channel `0..=15`);
 ///   for all other CCs, `channel <= 15`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1160,6 +1186,25 @@ mod tests {
             reserved1: 0,
             type_id,
         }
+    }
+
+    #[test]
+    fn note_slots_require_an_instrument_with_note_events_and_reset() {
+        let mut d = valid_descriptor();
+        d.capabilities |= CAP_NOTE_PITCH_TIMBRE | CAP_NOTE_EVENTS;
+        assert!(d.validate().is_err());
+        d.capabilities =
+            CAP_AUDIO_EFFECT | CAP_NOTE_SLOTS | CAP_NOTE_EVENTS | CAP_CHANNEL_EXPRESSION;
+        assert!(d.validate().is_err());
+        d.device_kind = DEVICE_KIND_INSTRUMENT;
+        d.capabilities = CAP_INSTRUMENT | CAP_NOTE_SLOTS | CAP_NOTE_EVENTS;
+        assert!(d.validate().is_err());
+        d.capabilities |= CAP_CHANNEL_EXPRESSION;
+        assert!(d.validate().is_ok());
+        d.capabilities &= !CAP_NOTE_EVENTS;
+        assert!(d.validate().is_err());
+        d.capabilities = CAP_INSTRUMENT | CAP_NOTE_SLOTS | CAP_NOTE_EVENTS | CAP_INSTRUMENT_RESET;
+        assert!(d.validate().is_ok());
     }
 
     #[test]

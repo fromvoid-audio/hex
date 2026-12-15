@@ -56,6 +56,15 @@ The host passes interleaved stereo blocks of at most 512 frames and at most
 offsets. Effects with `HEX_CAP_PARAMETER_EVENTS` accept arrangement automation
 and sample-rate modulation on linear float controls. The host can split a
 block to deliver dense changes. Keep DSP history across those calls.
+For overlapping pitches, declare `HEX_CAP_NOTE_SLOTS` with note events and
+either instrument reset or channel expression. Note-on and note-off share a
+`channel` slot from 0 to 15. With `HEX_CAP_NOTE_EXPRESSION`, per-note bend
+and pressure use that slot too. Use `HEX_CAP_NOTE_PITCH_TIMBRE` for bend
+and timbre without pressure. For per-note timbre, subtract 16 from CC74
+channels 16 to 31. Ordinary CC74 uses channels 0 to 15. Give each new note
+its own voice identity since a slot can be reused during a release tail.
+Clear all slots on reset or all-notes-off.
+
 Never allocate, lock, open files or panic in process. Keep state
 within the host envelope budget. Assets and presets in the corresponding
 lowercase project directories are packaged with relative paths. Edit the generated `panel.json` to lay out native controls. Each control
