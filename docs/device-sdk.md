@@ -355,8 +355,10 @@ The sample player handles one slot and Multisample handles up to 64.
 
 Run `./hex-device new player --publisher example.audio --type-id example.player --instrument --sample-player --rust`.
 Build and install it, insert it on a track in a resident project, then
-select that track. Right-click a WAV in the browser and choose **load sample
-into device**. Play a note to loop the sample at its original speed. Repeat
+drag a WAV from the browser or Finder onto the device card. You can also
+click the sample display to choose a file, or select the track and choose
+**load sample into device** from a WAV’s browser menu. Hex shows the
+bound file name and cached original waveform. Play a note to loop the sample at its original speed. Repeat
 with another WAV to replace it. Release is in frames.
 
 The instrument declares `HEX_CAP_BORROWED_RESOURCES`. The browser binds
