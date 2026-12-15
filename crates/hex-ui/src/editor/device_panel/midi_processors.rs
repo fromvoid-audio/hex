@@ -33,7 +33,7 @@ const ARPEGGIATOR_FRAME_WIDTH: f32 = 284.0;
 const MIDI_RACK_FRAME_WIDTH: f32 = 208.0;
 
 pub(in crate::editor::device_panel) fn frame_width(type_id: DeviceTypeId) -> Option<f32> {
-    match type_id.as_str().ok()? {
+    match hex_devices::midi_panel_type(type_id).as_str().ok()? {
         PITCH_TYPE => Some(PITCH_FRAME_WIDTH),
         CHORD_TYPE => Some(CHORD_FRAME_WIDTH),
         VELOCITY_TYPE => Some(VELOCITY_FRAME_WIDTH),
@@ -53,7 +53,10 @@ pub(in crate::editor::device_panel) fn render_body(
     device: DeviceId,
     device_view: &NativeDeviceView,
 ) -> Option<Stateful<Div>> {
-    let body = match device_view.type_id.as_str().ok()? {
+    let body = match hex_devices::midi_panel_type(device_view.type_id)
+        .as_str()
+        .ok()?
+    {
         PITCH_TYPE => render_pitch(view, cx, device, device_view),
         CHORD_TYPE => render_chord(view, cx, device, device_view),
         VELOCITY_TYPE => render_velocity(view, cx, device, device_view),

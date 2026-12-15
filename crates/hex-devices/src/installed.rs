@@ -312,6 +312,7 @@ pub fn publish_instrument_on_control(
 // Retain the leaf catalog and its rack together with the generation that
 // introduced the child. Previously borrowed racks never see a newer child.
 struct MidiGeneration {
+    panel: Option<(DeviceTypeId, DeviceTypeId)>,
     processor: Box<dyn NativeMidiProcessorDefinition>,
     leaves: OnceLock<Vec<&'static dyn NativeMidiProcessorDefinition>>,
     rack: OnceLock<MidiRackDefinition<'static>>,
@@ -347,6 +348,44 @@ static MIDI: Snapshots<
     MAX_NATIVE_DEVICE_TYPES,
 > = Snapshots::new();
 
+/// Only use the matching stock ID for layout. Events, gestures and saved
+/// values always address the approved package.
+pub fn midi_panel_type(id: DeviceTypeId) -> DeviceTypeId {
+    if !id.as_str().is_ok_and(|s| s.starts_with("hex.pkg.midi.")) {
+        return id;
+    }
+    MIDI.slots[..MIDI.count.load(Ordering::Acquire)]
+        .iter()
+        .filter_map(|slot| slot.owner.get()?.panel)
+        .find_map(|(package, builtin)| (package == id).then_some(builtin))
+        .unwrap_or(id)
+}
+
+fn matching_midi_panel(
+    definition: &dyn NativeMidiProcessorDefinition,
+) -> Option<(DeviceTypeId, DeviceTypeId)> {
+    let id = definition.type_id();
+    let name = id.as_str().ok()?.strip_prefix("hex.pkg.midi.")?;
+    let stock = crate::BUILTIN_LEAF_MIDI_PROCESSORS.iter().find(|stock| {
+        stock
+            .type_id()
+            .as_str()
+            .ok()
+            .and_then(|s| s.strip_prefix("hex.midi."))
+            == Some(name)
+    })?;
+    let base = stock.default_state().ok()?;
+    let actual = definition
+        .descriptors_for_state(&definition.default_state().ok()?)
+        .ok()?;
+    let mut expected = stock.descriptors_for_state(&base).ok()?;
+    // The package builder uses authored initial values for the control bank.
+    for descriptor in &mut expected {
+        descriptor.default = stock.read_parameter(&base, descriptor.id).ok()?;
+    }
+    (actual == expected).then_some((id, stock.type_id()))
+}
+
 pub(super) fn midi() -> Option<NativeMidiProcessorRegistry<'static>> {
     MIDI.current()
 }
@@ -370,6 +409,11 @@ pub fn publish_midi_processor_on_control(
     }
     MIDI.publish(
         Box::new(MidiGeneration {
+            panel: if matches!(presentation.panel, Some(Err(_))) {
+                None
+            } else {
+                matching_midi_panel(&definition)
+            },
             processor: Box::new(definition),
             leaves: OnceLock::new(),
             rack: OnceLock::new(),
