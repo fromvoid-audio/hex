@@ -624,6 +624,7 @@ impl Project {
         let mut right = source.clone();
         right.id = SectionId(0);
         right.start = at;
+        right.name = next_split_section_name(source, &sections);
         right.color = color::split_color(self, section, at, source.color);
         sections[index].end = at;
         sections.insert(index + 1, right);
@@ -671,5 +672,122 @@ impl Project {
             sections,
             tempo_map: self.shared_tempo_map(),
         })
+    }
+}
+
+/// When splitting an unlinked default `scene N` section, assign the next unused
+/// `scene K` label so repeated splits do not all read `scene 1`. Authored names
+/// and linked scene placements keep their existing label.
+fn next_split_section_name(source: &ArrangementSection, existing: &[ArrangementSection]) -> String {
+    if source.linked_scene.is_some() || parse_default_scene_number(&source.name).is_none() {
+        return source.name.clone();
+    }
+    let mut next = 2u32;
+    while existing
+        .iter()
+        .filter_map(|section| parse_default_scene_number(&section.name))
+        .any(|number| number == next)
+    {
+        next = next.saturating_add(1);
+    }
+    format!("scene {next}")
+}
+
+fn parse_default_scene_number(name: &str) -> Option<u32> {
+    let suffix = name.strip_prefix("scene ")?;
+    if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    suffix.parse::<u32>().ok().filter(|&n| n >= 1)
+}
+
+#[cfg(test)]
+mod split_name_tests {
+    use super::*;
+    use crate::{BeatTime, Command, Created, Editor};
+
+    #[test]
+    fn splitting_default_scene_numbers_right_half_sequentially() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::ArrangementSection(first) = editor
+            .execute(Command::from(
+                crate::SectionCommand::AddArrangementSection {
+                    name: "scene 1".into(),
+                    start: BeatTime::ZERO,
+                    end: BeatTime::from_quarters(16).unwrap(),
+                    color: ElementColor::Blue,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("first section");
+        };
+        let Created::ArrangementSection(second) = editor
+            .execute(Command::from(
+                crate::SectionCommand::SplitArrangementSection {
+                    section: first,
+                    at: BeatTime::from_quarters(8).unwrap(),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("second section");
+        };
+        let Created::ArrangementSection(third) = editor
+            .execute(Command::from(
+                crate::SectionCommand::SplitArrangementSection {
+                    section: second,
+                    at: BeatTime::from_quarters(12).unwrap(),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("third section");
+        };
+        assert_eq!(
+            editor.project().arrangement_section(first).unwrap().name(),
+            "scene 1"
+        );
+        assert_eq!(
+            editor.project().arrangement_section(second).unwrap().name(),
+            "scene 2"
+        );
+        assert_eq!(
+            editor.project().arrangement_section(third).unwrap().name(),
+            "scene 3"
+        );
+    }
+
+    #[test]
+    fn splitting_authored_section_preserves_its_name() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::ArrangementSection(verse) = editor
+            .execute(Command::from(
+                crate::SectionCommand::AddArrangementSection {
+                    name: "verse".into(),
+                    start: BeatTime::ZERO,
+                    end: BeatTime::from_quarters(16).unwrap(),
+                    color: ElementColor::Blue,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("verse section");
+        };
+        let Created::ArrangementSection(right) = editor
+            .execute(Command::from(
+                crate::SectionCommand::SplitArrangementSection {
+                    section: verse,
+                    at: BeatTime::from_quarters(8).unwrap(),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("split right");
+        };
+        assert_eq!(
+            editor.project().arrangement_section(right).unwrap().name(),
+            "verse"
+        );
     }
 }
