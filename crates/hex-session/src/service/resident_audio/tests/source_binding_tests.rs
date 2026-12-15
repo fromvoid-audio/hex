@@ -1354,11 +1354,10 @@ fn seek_publication_never_attributes_a_different_prepared_graph_to_current() {
     assert_eq!(current.submission.unwrap().audio_revision, 13);
 }
 
-#[test]
-fn resident_worker_opens_missing_sampler_offline_and_relinks_with_undo_redo() {
+fn sample_service() -> Service {
     let observed = Arc::new(Observed::default());
     let bytes = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES;
-    let service = Service::with_audio_sink_and_native_reservation(
+    Service::with_audio_sink_and_native_reservation(
         16,
         1 << 20,
         None,
@@ -1377,7 +1376,175 @@ fn resident_worker_opens_missing_sampler_offline_and_relinks_with_undo_redo() {
             max_scan_frames: 4096,
         },
     )
+    .unwrap()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn resident_package_instrument_binds_and_replaces_a_sample() {
+    use crate::service::{SamplerLoadSlot, SamplerLoadTarget};
+    use hex_lattice_contract::{DeviceTypeId, NativeDeviceMetadata};
+    let files = sampler_export::tests::Files::new(true);
+    let other = sampler_export::tests::Files::new(false);
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../third_party/hex-device-abi-qual");
+    let lib = files.source().with_file_name("resource.dylib");
+    assert!(
+        std::process::Command::new("clang")
+            .arg("-dynamiclib")
+            .arg("-I")
+            .arg(source.join("include"))
+            .arg(source.join("fixtures/resource_player_v1.c"))
+            .arg("-o")
+            .arg(&lib)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let definition = hex_device_packages::InstalledPackageInstrument::load_on_control(
+        &lib,
+        "hex.factory",
+        [0x43; 32],
+    )
     .unwrap();
+    let id = definition.type_id();
+    assert_eq!(id, DeviceTypeId::from_static("hex.pkg.resource_player"));
+    let quiet = definition
+        .patch_parameter(
+            &definition.default_state().unwrap(),
+            hex_lattice_contract::ParameterId::from_static(1),
+            hex_lattice_contract::ParameterValue::Float(0.25),
+        )
+        .unwrap();
+    hex_devices::publish_instrument_on_control(
+        definition,
+        hex_devices::InstalledPresentation {
+            name: "player".into(),
+            panel: None,
+            presets: vec![("quiet".into(), quiet.clone())],
+        },
+    )
+    .unwrap();
+    let service = sample_service();
+    let run = |request| {
+        service.submit(request).unwrap();
+        let event = sampler_export::tests::event(&service);
+        assert!(event.error.is_none(), "{:?}", event.error);
+        event
+    };
+    let initial = sampler_export::tests::event(&service);
+    let generation = initial
+        .state
+        .canonical_audio_source
+        .as_ref()
+        .unwrap()
+        .context()
+        .project_generation;
+    let added = run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "player".into(),
+        },
+    )));
+    let track = added.state.project.tracks()[0].id();
+    let inserted = run(Request::AddNativeDevice {
+        track,
+        class: hex_engine::NativeDeviceClass::Instrument,
+        type_id: Box::new(id),
+        before: None,
+    });
+    let load = |before: &crate::service::Event, request_id, path| {
+        let instrument = before
+            .state
+            .project
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap();
+        run(Request::LoadFirstSampler {
+            request_id,
+            project_generation: generation,
+            revision: before.state.revision,
+            target: SamplerLoadTarget::Track {
+                track,
+                slot: SamplerLoadSlot::Existing {
+                    device: instrument.id(),
+                    expected_state: instrument.state().clone(),
+                },
+            },
+            path,
+            cancel: Arc::new(AtomicBool::new(false)),
+        })
+    };
+    let first = load(&inserted, 1, files.source().to_owned());
+    let second = load(&first, 2, other.source().to_owned());
+    let binding = |event: &crate::service::Event| {
+        let project = &event.state.project;
+        let instrument = project.track(track).unwrap().instrument().unwrap();
+        let [reference] = instrument.state().asset_references() else {
+            panic!("one sample")
+        };
+        assert_eq!(reference.slot.value(), 1);
+        project
+            .assets()
+            .find(|asset| asset.id().value() == reference.asset.value())
+            .unwrap()
+            .path()
+            .to_owned()
+    };
+    let instrument = first
+        .state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap();
+    let mut additional = instrument.state().asset_references()[0];
+    additional.slot = hex_lattice_contract::DeviceAssetSlot::new(2).unwrap();
+    let multi = instrument
+        .state()
+        .clone()
+        .with_asset_references(vec![instrument.state().asset_references()[0], additional])
+        .unwrap();
+    assert!(SamplerLoadSlot::package_sample_slot(&multi).is_none());
+    assert_eq!(binding(&first), files.source());
+    assert_eq!(binding(&second), other.source());
+    assert_eq!(binding(&run(Request::Undo)), files.source());
+    let redone = run(Request::Redo);
+    assert_eq!(binding(&redone), other.source());
+    let owner = crate::service::preset::Owner {
+        project_generation: generation,
+        revision: redone.state.revision,
+        device: redone
+            .state
+            .project
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id(),
+        class: hex_engine::NativeDeviceClass::Instrument,
+        type_id: id,
+    };
+    let recalled = run(Request::LoadPackagePreset { owner, index: 0 });
+    assert_eq!(binding(&recalled), other.source());
+    assert_eq!(
+        recalled
+            .state
+            .project
+            .device(owner.device)
+            .unwrap()
+            .state()
+            .payload(),
+        quiet.payload()
+    );
+    let path = files.source().with_file_name("player.hex");
+    run(Request::SaveNew(path.clone()));
+    assert_eq!(binding(&run(Request::Open(path))), other.source());
+}
+
+#[test]
+fn resident_worker_opens_missing_sampler_offline_and_relinks_with_undo_redo() {
+    let service = sample_service();
     let receive = || {
         service
             .events

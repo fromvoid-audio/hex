@@ -74,8 +74,22 @@ contains a parameter ID and its plain value within the declared range.
 List each ID once. Unspecified parameters use the release defaults.
 The build rejects unknown controls and invalid values. To recall a preset,
 open the device's preset menu in Hex. Host trims stay in place. Undo
-restores the previous state. These parameter presets cannot replace a
-device with sample bindings.
+restores the previous state. Sample bindings stay with the device.
+
+## Play a project sample
+
+Run `./hex-device new player --publisher example.audio --type-id example.player --instrument --sample-player --rust`.
+Build and install it, insert it on a track in a resident project, then
+select that track. Right-click a WAV in the browser and choose **load sample
+into device**. Play a note to loop the sample at its original speed. Repeat
+with another WAV to replace it. Release is in frames.
+
+The instrument declares `HEX_CAP_BORROWED_RESOURCES`. The browser binds
+one project original to slot 1. Read the supplied mono or stereo view only
+during the current process call. Handle an empty slot with silence. Never
+retain a pointer to audio or reopen a file on the audio thread. The user
+sample belongs to the project and must travel with its media. Files in the
+package's assets folder are not automatically bound as project samples.
 
 ## Add a stereo sidechain
 

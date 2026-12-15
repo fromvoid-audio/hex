@@ -476,15 +476,17 @@ pub(super) fn package_command(
         .device(owner.device)
         .ok_or("device is missing")?
         .state();
-    if !target.asset_references().is_empty() {
-        return Err("cannot replace a sample binding with a parameter preset".into());
-    }
+    // Parameter-only package presets keep the current host-owned media.
+    let state = state
+        .clone()
+        .with_host_metadata_from(target)
+        .map_err(|error| format!("device preset refused · {error}"))?;
     state_command(
         session,
         owner,
         Preset {
             class: storage_class(owner.class),
-            state: state.clone(),
+            state,
             comparison: None,
         },
     )
