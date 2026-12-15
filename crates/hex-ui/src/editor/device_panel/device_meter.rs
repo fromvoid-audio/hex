@@ -531,6 +531,10 @@ fn sample_levels(
     });
     state.record_input(peaks.input, playing, elapsed);
     state.record(peaks.output, playing, healthy, elapsed);
+    // Mirror the same drain. A second take_peaks would starve one of the views.
+    if let Some(output) = view.device_panel.package_meters.get(&id) {
+        output.update(cx, |meter, cx| meter.sync(type_id, state.levels, cx));
+    }
     (state.levels, state.held, state.tooltip_peaks)
 }
 

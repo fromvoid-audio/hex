@@ -100,6 +100,9 @@ pub(super) fn render(
     view.device_panel
         .meter_states
         .retain(|id, _| alive.contains(id));
+    view.device_panel
+        .package_meters
+        .retain(|id, _| alive.contains(id));
     if hovered_meter.is_some_and(|id| !alive.contains(&id)) {
         *hovered_meter = None;
     }

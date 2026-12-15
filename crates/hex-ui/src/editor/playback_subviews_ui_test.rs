@@ -1941,6 +1941,19 @@ fn unhovered_device_meters_tick_isolated_and_survive_transient_handoff_without_r
     }));
 
     let baseline_renders = editor.read_with(&visual, |view, _| view.render_count);
+    let output_meter = editor.update(&mut visual, |view, cx| {
+        crate::editor::device_panel::package_panel::output_meter(
+            view,
+            device_id,
+            hex_devices::eq8::EQ8_TYPE_ID,
+            &hex_lattice_contract::package_ui::PackageUiMeter {
+                meter_id: 1,
+                label: "out".into(),
+                stereo: true,
+            },
+            cx,
+        )
+    });
     meter.observe_output(&[[0.5, 0.25]]);
     let needs_root = editor.update(&mut visual, |view, cx| {
         crate::editor::device_panel::tick_hovered_meter_isolated(view, cx)
@@ -1967,6 +1980,10 @@ fn unhovered_device_meters_tick_isolated_and_survive_transient_handoff_without_r
         "unhovered device meter should reflect live peaks: {levels_after_peak:?}"
     );
     assert_eq!(held_after_peak, [0.5, 0.25]);
+    assert_eq!(
+        output_meter.read_with(&visual, |meter, _| meter.levels),
+        levels_after_peak
+    );
 
     // Simulate a 1-frame same-generation fallback (`observation: None`,
     // `prepared_revision: None`) while audio is healthy: live levels and held
@@ -1981,6 +1998,10 @@ fn unhovered_device_meters_tick_isolated_and_survive_transient_handoff_without_r
         crate::editor::device_panel::meter_levels_for_test(view, device_id)
             .expect("meter state present")
     });
+    assert_eq!(
+        output_meter.read_with(&visual, |meter, _| meter.levels),
+        levels_after_handoff
+    );
     assert!(
         levels_after_handoff[0] > 0.3 && levels_after_handoff[1] > 0.15,
         "transient same-generation handoff must not flash meter levels to zero: {levels_after_handoff:?}"

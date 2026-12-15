@@ -93,6 +93,7 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) deleted_selections: std::collections::VecDeque<keyboard::DeletedDeviceSelection>,
     pub(super) controls: HashMap<ParameterKey, ParameterControl>,
     pub(super) playback_values: automation_playback::Values,
+    pub(super) package_meters: HashMap<DeviceId, Entity<package_panel::OutputMeter>>,
     pub(super) meter_states: HashMap<DeviceId, device_meter::MeterState>,
     pub(super) meter_views: HashMap<DeviceId, Entity<device_meter::DeviceMeterView>>,
     pub(super) meter_tick_scratch: Vec<(DeviceId, Entity<device_meter::DeviceMeterView>)>,

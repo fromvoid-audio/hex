@@ -199,6 +199,9 @@ pub(in crate::editor) fn render_body(
                     };
                     grid = grid.child(rendered);
                 }
+                PackageUiItem::Meter(meter) if meter.meter_id == 1 => {
+                    grid = grid.child(output_meter(view, device, device_view.type_id, meter, cx));
+                }
                 PackageUiItem::Meter(meter) => {
                     grid = grid.child(render_readonly_meter(active_theme, meter, snapshot));
                 }
@@ -311,6 +314,83 @@ fn render_readonly_meter(
             )
         })
         .unwrap_or((0.0, 0.0));
+    meter_bars(active_theme, meter, [peaks.0, peaks.1])
+}
+
+/// Meter 1 is the audible host output. This entity repaints independently
+/// from the editor, including when the external strip ticks in isolation.
+pub(in crate::editor) struct OutputMeter {
+    kind: hex_lattice_contract::DeviceTypeId,
+    spec: PackageUiMeter,
+    pub(in crate::editor) levels: [f32; 2],
+}
+
+impl OutputMeter {
+    pub(in crate::editor::device_panel) fn sync(
+        &mut self,
+        kind: hex_lattice_contract::DeviceTypeId,
+        levels: [f32; 2],
+        cx: &mut Context<Self>,
+    ) {
+        let next = if self.kind == kind { levels } else { [0.; 2] };
+        if self.levels != next {
+            self.levels = next;
+            cx.notify();
+        }
+    }
+}
+
+impl gpui::Render for OutputMeter {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        meter_bars(theme::ActiveTheme::get(cx), &self.spec, self.levels)
+    }
+}
+
+pub(in crate::editor) fn output_meter(
+    view: &mut EditorView,
+    device: DeviceId,
+    kind: hex_lattice_contract::DeviceTypeId,
+    spec: &PackageUiMeter,
+    cx: &mut Context<EditorView>,
+) -> gpui::Entity<OutputMeter> {
+    let panel = &mut view.device_panel;
+    if let Some(entity) = panel.package_meters.get(&device)
+        && entity.read(cx).kind == kind
+        && &entity.read(cx).spec == spec
+    {
+        return entity.clone();
+    }
+    let levels = panel
+        .meter_states
+        .get(&device)
+        .filter(|state| state.device_type == Some(kind))
+        .map_or([0.; 2], |state| state.levels);
+    let entity = cx.new(|_| OutputMeter {
+        kind,
+        spec: spec.clone(),
+        levels,
+    });
+    panel.package_meters.insert(device, entity.clone());
+    entity
+}
+
+fn output_lanes(stereo: bool, [left, right]: [f32; 2]) -> [f32; 2] {
+    if stereo {
+        [left, right]
+    } else {
+        [left.max(right), 0.]
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn mono_meter_includes_right_only_signals_and_stereo_preserves_both_lanes() {
+    assert_eq!(output_lanes(false, [0., 0.8]), [0.8, 0.]);
+    assert_eq!(output_lanes(true, [0.2, 0.8]), [0.2, 0.8]);
+}
+
+fn meter_bars(theme: impl theme::ThemeSource, meter: &PackageUiMeter, peaks: [f32; 2]) -> Div {
+    let active_theme = theme.active_theme();
     let colors = theme::meter_colors(active_theme);
     let meter_style = hex_widgets::LevelMeterStyle {
         background: theme::color_in(active_theme, theme::PaletteRole::Surface),
@@ -325,9 +405,10 @@ fn render_readonly_meter(
         );
         div().w(px(8.0)).h(px(28.0)).child(bar_meter)
     };
-    let mut lanes = div().flex().gap(px(2.0)).child(bar("l", peaks.0));
+    let peaks = output_lanes(meter.stereo, peaks);
+    let mut lanes = div().flex().gap(px(2.0)).child(bar("l", peaks[0]));
     if meter.stereo {
-        lanes = lanes.child(bar("r", peaks.1));
+        lanes = lanes.child(bar("r", peaks[1]));
     }
     hex_widgets::device_display(theme::device_style(
         active_theme,

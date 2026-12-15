@@ -431,6 +431,7 @@ pub(in crate::editor) fn clear_owner_state(
     view.device_panel.overdrive_graphs.clear();
     view.device_panel.rattle_previews.clear();
     view.device_panel.meter_states.clear();
+    view.device_panel.package_meters.clear();
     view.device_panel.meter_views.clear();
     *hovered_meter = None;
     view.device_panel.eq8_graph_gestures.clear();

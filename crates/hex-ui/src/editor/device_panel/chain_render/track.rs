@@ -134,6 +134,9 @@ pub(in crate::editor) fn render_track(
         view.device_panel
             .meter_states
             .retain(|id, _| identities.contains_key(id));
+        view.device_panel
+            .package_meters
+            .retain(|id, _| identities.contains_key(id));
         if hovered_meter.is_some_and(|id| !identities.contains_key(&id)) {
             *hovered_meter = None;
         }

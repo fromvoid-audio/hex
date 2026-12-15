@@ -15,9 +15,9 @@ const TOOLTIP_FLOOR_AMPLITUDE: f32 = 0.000_316_227_76;
 const LIVE_FLOOR_AMPLITUDE: f32 = 1.0e-5;
 
 pub(crate) struct MeterState {
-    device_type: Option<hex_lattice_contract::DeviceTypeId>,
+    pub(in crate::editor::device_panel) device_type: Option<hex_lattice_contract::DeviceTypeId>,
     pub(super) input_level: f32,
-    pub(super) levels: [f32; 2],
+    pub(in crate::editor::device_panel) levels: [f32; 2],
     pub(super) held: [f32; 2],
     pub(super) tooltip_peaks: [f32; 2],
     tooltip_hold_remaining: [f32; 2],
