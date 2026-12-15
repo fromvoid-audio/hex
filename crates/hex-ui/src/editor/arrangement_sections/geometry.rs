@@ -28,16 +28,7 @@ impl EditorView {
         } else {
             std::slice::from_ref(&primary)
         };
-        let mut start = BeatTime::from_raw(u64::MAX);
-        let mut end = BeatTime::ZERO;
-        for id in ids {
-            let section = state
-                .project
-                .arrangement_section(*id)
-                .ok_or("selected scene no longer belongs to the arrangement")?;
-            start = start.min(section.start());
-            end = end.max(section.end());
-        }
+        let (start, end) = Self::section_beat_span(&state.project, ids)?;
         let map = state.project.tempo_map();
         let start = map
             .beat_to_frame(start)
@@ -49,6 +40,26 @@ impl EditorView {
             return Err("selected scenes have an empty scope");
         }
         Ok(Some((start, end)))
+    }
+
+    /// Keep gaps inside a pattern and avoid a frame round trip at tempo changes.
+    pub(super) fn section_beat_span(
+        project: &hex_project::Project,
+        ids: &[SectionId],
+    ) -> Result<(BeatTime, BeatTime), &'static str> {
+        let mut start = BeatTime::from_raw(u64::MAX);
+        let mut end = BeatTime::ZERO;
+        for id in ids {
+            let section = project
+                .arrangement_section(*id)
+                .ok_or("selected scene no longer belongs to the arrangement")?;
+            start = start.min(section.start());
+            end = end.max(section.end());
+        }
+        if start >= end {
+            return Err("selected scenes have an empty scope");
+        }
+        Ok((start, end))
     }
 
     pub(super) fn section_layout(&self) -> Option<[f32; 4]> {

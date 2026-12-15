@@ -140,8 +140,16 @@ impl EditorView {
             return false;
         };
         if self.timeline_nav.sections.selection.len() > 1 {
-            self.error =
-                Some("select one scene to duplicate, or press g to merge the selected span".into());
+            // Beat ranges cannot be queued across an unrelated structural edit.
+            if !self.sections_available() || self.timeline_nav.sections.held() {
+                self.error = Some("finish the current edit before duplicating scenes".into());
+            } else if let Some(state) = &self.state {
+                match Self::section_beat_span(&state.project, &self.timeline_nav.sections.selection)
+                {
+                    Ok((start, end)) => self.duplicate_time_span(start, end),
+                    Err(error) => self.error = Some(error.into()),
+                }
+            }
         } else {
             self.section_metadata(Command::from(
                 hex_project::SectionCommand::DuplicateArrangementSection(id),
@@ -503,7 +511,11 @@ impl EditorView {
         };
         let mut items = vec![
             MenuItem {
-                label: "duplicate scene · cmd-d",
+                label: if self.timeline_nav.sections.selection.len() > 1 {
+                    "duplicate as one scene · cmd-d"
+                } else {
+                    "duplicate scene · cmd-d"
+                },
                 swatch: None,
                 checked: false,
                 action: make(MenuKind::Duplicate),
