@@ -198,6 +198,18 @@ fn validate_executable_header(target_os: &str, bytes: &[u8]) -> Result<(), Packa
     }
 }
 
+/// Sign the complete typed manifest, including all content digests. Keep this
+/// encoding in lockstep with the standalone builder, regardless of map features.
+pub(super) fn signing_message(manifest: &PackageManifest) -> Result<Vec<u8>, PackageInstallError> {
+    let invalid = |_| PackageInstallError::InvalidManifest("cannot encode signing message");
+    let mut value = serde_json::to_value(manifest).map_err(invalid)?;
+    value["provenance"]["signature_hex"] = serde_json::Value::String(String::new());
+    value.sort_all_objects();
+    let mut message = b"HEXDEV01/Ed25519/v1\0".to_vec();
+    serde_json::to_writer(&mut message, &value).map_err(invalid)?;
+    Ok(message)
+}
+
 fn validate_provenance(
     manifest: &PackageManifest,
     policy: &AdmissionPolicy,
@@ -226,13 +238,10 @@ fn validate_provenance(
             publisher_key_id,
             signature_hex,
         } => {
-            if publisher_key_id.is_empty()
-                || signature_hex.len() < 64
-                || !signature_hex.bytes().all(|b| b.is_ascii_hexdigit())
-            {
-                return Err(PackageInstallError::UntrustedProvenance(
-                    "malformed distribution signature metadata",
-                ));
+            let malformed =
+                PackageInstallError::UntrustedProvenance("invalid Ed25519 key or signature");
+            if signature_hex.len() != 128 || !signature_hex.is_ascii() {
+                return Err(malformed);
             }
             if !policy
                 .allowed_distribution_keys
@@ -242,12 +251,18 @@ fn validate_provenance(
                     "publisher signing key not admitted",
                 ));
             }
-            // Cryptographic asymmetric signature verification for SignedDistribution
-            // is not implemented yet; fail closed rather than admitting unverified
-            // hex strings as trusted signed packages.
-            Err(PackageInstallError::UntrustedProvenance(
-                "signed distribution cryptographic verification is not implemented",
-            ))
+            let decode = |hex: &str| {
+                decode_sha256_hex(hex).map_err(|_| {
+                    PackageInstallError::UntrustedProvenance("invalid Ed25519 hex encoding")
+                })
+            };
+            let key = decode(publisher_key_id)?;
+            let mut signature = [0; 64];
+            signature[..32].copy_from_slice(&decode(&signature_hex[..64])?);
+            signature[32..].copy_from_slice(&decode(&signature_hex[64..])?);
+            ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+                .verify(&signing_message(manifest)?, &signature)
+                .map_err(|_| PackageInstallError::UntrustedProvenance("invalid Ed25519 signature"))
         }
     }
 }

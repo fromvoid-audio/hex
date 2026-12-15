@@ -209,7 +209,7 @@ impl AdmissionPolicy {
             .insert((publisher_id.into(), auth_sha256.into()));
     }
 
-    /// Explicitly admit a signed distribution publisher key identifier.
+    /// Pin a publisher to its hex-encoded 32-byte Ed25519 public key.
     pub fn allow_distribution_key(
         &mut self,
         publisher_id: impl Into<String>,
