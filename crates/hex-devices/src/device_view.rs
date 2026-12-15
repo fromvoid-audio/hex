@@ -359,7 +359,9 @@ pub fn native_device_catalog_for_class(
             catalog_entries(registry.definitions())
         }
     }?;
-    for template in crate::installed::templates().filter(|t| t.class == class) {
+    for template in
+        crate::installed::templates().filter(|t| t.class == crate::TemplateClass::Device(class))
+    {
         let canonical = entries
             .iter()
             .find(|entry| entry.type_id == template.state.type_id())
@@ -381,7 +383,7 @@ pub fn native_device_ports_for_class(
     type_id: DeviceTypeId,
 ) -> Result<&'static [hex_lattice_contract::DevicePortDescriptor], DeviceViewError> {
     let type_id = crate::installed_template(type_id)
-        .filter(|t| t.class == class)
+        .filter(|t| t.class == crate::TemplateClass::Device(class))
         .map_or(type_id, |t| t.state.type_id());
     let ports = match class {
         NativeDeviceClass::MidiProcessor => {

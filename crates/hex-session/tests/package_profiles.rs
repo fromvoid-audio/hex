@@ -80,7 +80,7 @@ fn installed_profile_keeps_canonical_routing_after_reopen() {
                 id,
                 identity: template.identity.clone(),
                 name: entry.display_name.clone(),
-                class,
+                class: hex_devices::TemplateClass::Device(class),
                 state: state.clone()
             })
             .is_err()
