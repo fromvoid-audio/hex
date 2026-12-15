@@ -148,6 +148,8 @@ impl Render for EditorView {
             "hex_project_search hex_text_editing"
         } else if self.command_palette.is_some() {
             "hex_command_palette hex_text_editing"
+        } else if self.export_modal.is_some() {
+            "hex_export_dialog"
         } else if self.undo_history.is_some() {
             "hex_undo_history"
         } else if self.settings.silence_removal.preview.is_some() {
@@ -327,6 +329,7 @@ impl Render for EditorView {
                         || device_confirmation_active
                         || self.project_search.is_some()
                         || self.command_palette.is_some()
+                        || self.export_modal.is_some()
                         || self.settings.silence_removal.preview.is_some(),
                 );
                 picker
@@ -334,6 +337,7 @@ impl Render for EditorView {
             .children(super::device_panel::source_name_overlay(self, cx))
             .children(self.project_search_overlay(cx))
             .children(self.command_palette_overlay(cx))
+            .children(self.export_dialog_overlay(cx))
             .children(self.undo_history_overlay(cx))
             .children(self.silence_preview_overlay(window, cx))
             .children(self.variation_overlay(window, cx))

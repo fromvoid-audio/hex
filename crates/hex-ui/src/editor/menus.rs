@@ -127,7 +127,7 @@ fn application_menus_with_history(
                 MenuItem::action(theme::text("reset default template"), ResetDefaultTemplate),
                 MenuItem::separator(),
                 MenuItem::action(theme::text("import audio…"), ImportAudio),
-                MenuItem::action(theme::text("export wav…"), ExportProject),
+                MenuItem::action(theme::text("export audio…"), ExportProject),
                 MenuItem::separator(),
                 MenuItem::action(theme::text("close window"), CloseWindow),
             ],

@@ -8,6 +8,7 @@ pub(in crate::editor) enum ActiveOverlayKind {
     ContextMenu,
     ProjectSearch,
     CommandPalette,
+    ExportDialog,
     UndoHistory,
     SilencePreview,
     TrackIoMenu,
@@ -35,6 +36,8 @@ impl EditorView {
             Some(ActiveOverlayKind::ProjectSearch)
         } else if self.command_palette.is_some() {
             Some(ActiveOverlayKind::CommandPalette)
+        } else if self.export_modal.is_some() {
+            Some(ActiveOverlayKind::ExportDialog)
         } else if self.undo_history.is_some() {
             Some(ActiveOverlayKind::UndoHistory)
         } else if self.settings.silence_removal.preview.is_some() {
@@ -97,6 +100,7 @@ impl EditorView {
     pub(in crate::editor) fn has_strict_blocking_modal(&self) -> bool {
         self.project_search.is_some()
             || self.command_palette.is_some()
+            || self.export_modal.is_some()
             || self.settings.silence_removal.preview.is_some()
             || self.device_panel.insert_confirmation.is_some()
             || self.settings.missing_media.is_some()

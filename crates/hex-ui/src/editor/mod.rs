@@ -691,6 +691,7 @@ pub(super) struct EditorView {
     variation: Option<midi::variation::Panel>,
     project_search: Option<project_search::Search>,
     command_palette: Option<command_palette::Palette>,
+    export_modal: Option<export::ExportModal>,
     viewport: Option<Viewport>,
     status: String,
     history_feedback: Option<(String, std::time::Instant)>,

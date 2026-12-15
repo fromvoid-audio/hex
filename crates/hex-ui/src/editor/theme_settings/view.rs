@@ -264,10 +264,10 @@ impl EditorView {
                     cx.stop_propagation();
                 }),
             )
-            .w(px(560.0))
-            .max_w(gpui::relative(1.0))
-            .h(px(430.0))
-            .max_h(gpui::relative(1.0))
+            .w(px(620.0))
+            .max_w(gpui::relative(0.92))
+            .h(px(520.0))
+            .max_h(gpui::relative(0.86))
             .p(px(10.0))
             .gap(px(6.0))
             .flex()
@@ -301,16 +301,21 @@ impl EditorView {
                     .child(theme::text(error)),
             );
         }
-        let mut footer = div().flex().flex_shrink_0().justify_end().gap(px(4.0));
+        let footer_hint = if editing_theme {
+            "theme colors preview live · save theme to keep"
+        } else {
+            "changes save automatically"
+        };
+        let mut actions = div().flex().flex_shrink_0().items_center().gap(px(4.0));
         if tab == SettingsTab::Appearance {
-            footer = footer.child(self.theme_button(
+            actions = actions.child(self.theme_button(
                 "reset theme",
                 "reset theme colors",
                 |view, _, cx| view.reset_theme_settings(cx),
                 cx,
             ));
         }
-        footer = footer.child(self.theme_button(
+        actions = actions.child(self.theme_button(
             if editing_theme {
                 "cancel theme"
             } else {
@@ -321,7 +326,7 @@ impl EditorView {
             cx,
         ));
         if editing_theme {
-            footer = footer.child(
+            actions = actions.child(
                 self.theme_button(
                     if saving { "saving…" } else { "save theme" },
                     "save theme settings",
@@ -331,6 +336,23 @@ impl EditorView {
                 .opacity(if writable && !saving { 1.0 } else { 0.45 }),
             );
         }
+        let footer = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .pt_1()
+            .border_t_1()
+            .border_color(rgb(style.border))
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(10.5))
+                    .text_color(rgb(active_theme.color(PaletteRole::Muted)))
+                    .child(theme::text(footer_hint)),
+            )
+            .child(actions);
         card = card.child(footer);
         Some(
             div()
