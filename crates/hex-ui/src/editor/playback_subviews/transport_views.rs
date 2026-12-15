@@ -345,7 +345,7 @@ pub(in crate::editor) struct CpuMeterView {
     description: SharedString,
     fraction: f32,
     warning: bool,
-    primary_color: u32,
+    warning_color: u32,
     secondary_color: u32,
     muted_color: u32,
     slots: Rc<RefCell<PlaybackOverlaySlots>>,
@@ -369,7 +369,7 @@ impl CpuMeterView {
             description: theme::text("audio cpu meter"),
             fraction: 0.0,
             warning: false,
-            primary_color: active_theme.color(theme::PaletteRole::Primary),
+            warning_color: active_theme.color(theme::PaletteRole::Warning),
             secondary_color: active_theme.color(theme::PaletteRole::Secondary),
             muted_color: active_theme.color(theme::PaletteRole::Muted),
             slots,
@@ -390,7 +390,7 @@ impl CpuMeterView {
         let same_key = self.last_key == Some(key);
         let same_visual = self.fraction.to_bits() == fraction.to_bits()
             && self.warning == warning
-            && (self.primary_color, self.secondary_color, self.muted_color) == colors;
+            && (self.warning_color, self.secondary_color, self.muted_color) == colors;
         if same_key && same_visual {
             return false;
         }
@@ -407,7 +407,7 @@ impl CpuMeterView {
         }
         self.fraction = fraction;
         self.warning = warning;
-        (self.primary_color, self.secondary_color, self.muted_color) = colors;
+        (self.warning_color, self.secondary_color, self.muted_color) = colors;
         changed
     }
 
@@ -426,7 +426,7 @@ impl CpuMeterView {
             && self.description == description
             && self.fraction.to_bits() == fraction.to_bits()
             && self.warning == warning
-            && (self.primary_color, self.secondary_color, self.muted_color) == colors
+            && (self.warning_color, self.secondary_color, self.muted_color) == colors
         {
             return false;
         }
@@ -435,7 +435,7 @@ impl CpuMeterView {
         self.description = description;
         self.fraction = fraction;
         self.warning = warning;
-        (self.primary_color, self.secondary_color, self.muted_color) = colors;
+        (self.warning_color, self.secondary_color, self.muted_color) = colors;
         true
     }
 }
@@ -449,12 +449,12 @@ impl Render for CpuMeterView {
         let active_theme = theme::ActiveTheme::get(cx);
         let style = theme::action_style(active_theme);
         let border_color = if self.warning {
-            self.primary_color
+            self.warning_color
         } else {
             active_theme.color(theme::PaletteRole::Border)
         };
         let fill_color = if self.warning {
-            self.primary_color
+            self.warning_color
         } else {
             self.secondary_color
         };
@@ -465,7 +465,7 @@ impl Render for CpuMeterView {
             0.0
         };
         let hover_text = if self.warning {
-            self.primary_color
+            self.warning_color
         } else {
             style.hover_text.unwrap_or(style.text)
         };
@@ -490,7 +490,7 @@ impl Render for CpuMeterView {
             .text_xs()
             .cursor_pointer()
             .text_color(rgb(if self.warning {
-                self.primary_color
+                self.warning_color
             } else {
                 self.muted_color
             }))

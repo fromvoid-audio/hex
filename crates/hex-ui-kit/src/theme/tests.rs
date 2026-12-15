@@ -258,8 +258,30 @@ fn graphite_defaults_are_neutral_and_recording_errors_ignore_custom_highlights()
     assert_eq!(theme.color(PaletteRole::Secondary), 0x75baff);
     let recording = theme.color(PaletteRole::Recording);
     let error = theme.color(PaletteRole::Error);
+    let warning = theme.color(PaletteRole::Warning);
+    let success = theme.color(PaletteRole::Success);
     assert!(contrast_ratio(recording, theme.color(PaletteRole::Background)) >= 3.0);
-    assert!(contrast_ratio(error, theme.color(PaletteRole::Raised)) >= 4.5);
+    for role in [
+        PaletteRole::Error,
+        PaletteRole::Warning,
+        PaletteRole::Success,
+    ] {
+        for surface in [
+            PaletteRole::Background,
+            PaletteRole::Surface,
+            PaletteRole::Raised,
+        ] {
+            assert!(
+                contrast_ratio(theme.color(role), theme.color(surface)) >= 4.5,
+                "{role:?} must remain WCAG AA legible on {surface:?}"
+            );
+        }
+    }
+    assert_ne!(error, warning);
+    assert_ne!(error, success);
+    assert_ne!(warning, success);
+    assert_ne!(warning, theme.color(PaletteRole::Primary));
+    assert_ne!(success, theme.color(PaletteRole::Primary));
     let custom = hex_preferences::ThemePreferences {
         primary: hex_preferences::RgbColor::new(0x90, 0xdd, 0x60),
         ..defaults
@@ -268,8 +290,32 @@ fn graphite_defaults_are_neutral_and_recording_errors_ignore_custom_highlights()
     assert_eq!(preferences_in(custom_theme), custom);
     assert_eq!(custom_theme.color(PaletteRole::Recording), recording);
     assert_eq!(custom_theme.color(PaletteRole::Error), error);
+    assert_eq!(custom_theme.color(PaletteRole::Warning), warning);
+    assert_eq!(custom_theme.color(PaletteRole::Success), success);
     assert_ne!(custom_theme.color(PaletteRole::Primary), recording);
     assert_eq!(control_style(custom_theme).invalid, error);
+
+    let light_theme = ActiveTheme::from_preferences(hex_preferences::ThemePreferences {
+        background: hex_preferences::RgbColor::new(0xf2, 0xf2, 0xf2),
+        text: hex_preferences::RgbColor::new(0x1a, 0x1a, 0x1a),
+        ..defaults
+    });
+    for role in [
+        PaletteRole::Error,
+        PaletteRole::Warning,
+        PaletteRole::Success,
+    ] {
+        for surface in [
+            PaletteRole::Background,
+            PaletteRole::Surface,
+            PaletteRole::Raised,
+        ] {
+            assert!(
+                contrast_ratio(light_theme.color(role), light_theme.color(surface)) >= 4.5,
+                "{role:?} must remain WCAG AA legible on light {surface:?}"
+            );
+        }
+    }
 }
 
 #[test]

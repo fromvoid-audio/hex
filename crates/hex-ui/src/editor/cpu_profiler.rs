@@ -13,8 +13,8 @@ use gpui::{
 use hex_engine::{OutputCaptureId, PreparedDeviceProcessing};
 use hex_project::{ReturnId, TrackId};
 use hex_ui_model::cpu_profiler::{
-    HISTORY_CAPACITY, ImpactSample, ImpactTracker, TrackOwnerKey, format_ms, format_ms_from_ns,
-    format_pct, performance_verdict,
+    HISTORY_CAPACITY, ImpactSample, ImpactTracker, PerformanceSeverity, TrackOwnerKey, format_ms,
+    format_ms_from_ns, format_pct, performance_severity, performance_verdict,
 };
 use std::sync::atomic::Ordering::{Acquire, Relaxed};
 use std::time::{Duration, Instant};

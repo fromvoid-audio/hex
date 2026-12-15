@@ -16,8 +16,10 @@ impl EditorView {
         let border = active_theme.color(PaletteRole::Border);
         let text = active_theme.color(PaletteRole::Text);
         let muted = active_theme.color(PaletteRole::Muted);
-        let primary = active_theme.color(PaletteRole::Primary);
         let secondary = active_theme.color(PaletteRole::Secondary);
+        let error = active_theme.color(PaletteRole::Error);
+        let warning = active_theme.color(PaletteRole::Warning);
+        let success = active_theme.color(PaletteRole::Success);
 
         let avg_pct = self.diagnostics.cpu_meter.average_percent();
         let peak_pct = self.diagnostics.cpu_meter.peak_percent();
@@ -41,8 +43,19 @@ impl EditorView {
             disk_underruns,
             degraded_count,
         );
-        let verdict_alert =
-            degraded_count > 0 || disk_underruns > 0 || over_budget > 0 || peak_pct >= 100.0;
+        let severity = performance_severity(
+            avg_pct,
+            peak_pct,
+            over_budget,
+            disk_underruns,
+            degraded_count,
+        );
+        let (verdict_border, verdict_text) = match severity {
+            PerformanceSeverity::Critical => (error, error),
+            PerformanceSeverity::Warning => (warning, warning),
+            PerformanceSeverity::Healthy => (border, success),
+            PerformanceSeverity::Offline => (border, muted),
+        };
 
         let header = div()
             .flex_shrink_0()
@@ -66,9 +79,9 @@ impl EditorView {
                             .px(px(6.0))
                             .py(px(2.0))
                             .border_1()
-                            .border_color(rgb(if verdict_alert { primary } else { border }))
+                            .border_color(rgb(verdict_border))
                             .text_xs()
-                            .text_color(rgb(if verdict_alert { primary } else { secondary }))
+                            .text_color(rgb(verdict_text))
                             .child(theme::text(verdict)),
                     ),
             )
@@ -132,68 +145,87 @@ impl EditorView {
             format!("{over_budget} over budget")
         };
 
-        let stat_tile =
-            |id: &'static str, title: &'static str, value: String, sub: String, alert: bool| {
-                div()
-                    .id(id)
-                    .debug_selector(move || id.into())
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .p(px(6.0))
-                    .border_1()
-                    .border_color(rgb(if alert { primary } else { border }))
-                    .bg(rgb(bg))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(muted))
-                            .child(theme::text(title)),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(if alert { primary } else { text }))
-                            .child(theme::text(value)),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(if alert { primary } else { muted }))
-                            .child(theme::text(sub)),
-                    )
-            };
+        let stat_tile = |id: &'static str,
+                         title: &'static str,
+                         value: String,
+                         sub: String,
+                         accent: Option<u32>| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .flex_1()
+                .min_w(px(0.0))
+                .p(px(6.0))
+                .border_1()
+                .border_color(rgb(accent.unwrap_or(border)))
+                .bg(rgb(bg))
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(muted))
+                        .child(theme::text(title)),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(accent.unwrap_or(text)))
+                        .child(theme::text(value)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(accent.unwrap_or(muted)))
+                        .child(theme::text(sub)),
+                )
+        };
 
+        let avg_accent = avg_pct.and_then(|v| {
+            if v >= 100.0 {
+                Some(error)
+            } else if v >= 70.0 {
+                Some(warning)
+            } else {
+                None
+            }
+        });
+        let peak_accent = if peak_pct >= 100.0 {
+            Some(error)
+        } else if peak_pct >= 75.0 {
+            Some(warning)
+        } else {
+            None
+        };
         let row = div().flex().gap(px(6.0)).children([
             stat_tile(
                 "cpu-profiler-avg",
                 "avg load",
                 avg_label,
                 "100 ms window".to_owned(),
-                avg_pct.is_some_and(|v| v >= 100.0),
+                avg_accent,
             ),
             stat_tile(
                 "cpu-profiler-peak",
                 "peak load",
                 peak_label,
                 "since reset".to_owned(),
-                peak_pct >= 100.0,
+                peak_accent,
             ),
             stat_tile(
                 "cpu-profiler-budget",
                 "buffer budget",
                 budget_label,
                 budget_sub,
-                false,
+                None,
             ),
             stat_tile(
                 "cpu-profiler-worst",
                 "worst callback",
                 worst_label,
                 over_sub,
-                over_budget > 0,
+                (over_budget > 0).then_some(error),
             ),
         ]);
 
@@ -212,10 +244,10 @@ impl EditorView {
                     .px(px(7.0))
                     .py(px(4.0))
                     .border_1()
-                    .border_color(rgb(primary))
+                    .border_color(rgb(error))
                     .bg(rgb(bg))
                     .text_xs()
-                    .text_color(rgb(primary))
+                    .text_color(rgb(error))
                     .child(theme::text(format!(
                         "disk streaming underrun · {disk_underruns} {unit} starved for audio pages"
                     ))),
@@ -231,10 +263,10 @@ impl EditorView {
                     .px(px(7.0))
                     .py(px(4.0))
                     .border_1()
-                    .border_color(rgb(primary))
+                    .border_color(rgb(error))
                     .bg(rgb(bg))
                     .text_xs()
-                    .text_color(rgb(primary))
+                    .text_color(rgb(error))
                     .child(theme::text(format!("degraded vst3 · {name} · {reason}"))),
             );
         }
@@ -275,7 +307,20 @@ impl EditorView {
                 let avg_h =
                     ((point.average_pct / ceiling).clamp(0.0, 1.0) * (chart_height - 4.0)).max(1.0);
                 let spiked = point.spike_pct >= 100.0 || point.missed_callbacks > 0;
-                let avg_over = point.average_pct >= 100.0;
+                let spike_color = if spiked {
+                    error
+                } else if point.spike_pct >= 75.0 {
+                    warning
+                } else {
+                    success
+                };
+                let avg_color = if point.average_pct >= 100.0 {
+                    error
+                } else if point.average_pct >= 70.0 {
+                    warning
+                } else {
+                    success
+                };
                 bars = bars.child(
                     div()
                         .flex_1()
@@ -287,7 +332,7 @@ impl EditorView {
                             div()
                                 .w_full()
                                 .h(px(spike_h))
-                                .bg(rgb(if spiked { primary } else { secondary }))
+                                .bg(rgb(spike_color))
                                 .opacity(if spiked { 0.85 } else { 0.32 }),
                         )
                         .child(
@@ -297,7 +342,7 @@ impl EditorView {
                                 .left_0()
                                 .right_0()
                                 .h(px(avg_h))
-                                .bg(rgb(if avg_over { primary } else { secondary })),
+                                .bg(rgb(avg_color)),
                         ),
                 );
             }
@@ -308,8 +353,8 @@ impl EditorView {
                     .right_0()
                     .bottom(px(budget_line_bottom.min(chart_height - 1.0)))
                     .h(px(1.0))
-                    .bg(rgb(primary))
-                    .opacity(0.45),
+                    .bg(rgb(warning))
+                    .opacity(0.55),
             );
         }
 
@@ -432,14 +477,14 @@ impl EditorView {
                                 div()
                                     .h_full()
                                     .w(px((bar_frac * 150.0).max(2.0)))
-                                    .bg(rgb(if high { primary } else { secondary })),
+                                    .bg(rgb(if high { warning } else { secondary })),
                             ),
                         )
                         .child(
                             div()
                                 .w(px(44.0))
                                 .text_right()
-                                .text_color(rgb(if high { primary } else { text }))
+                                .text_color(rgb(if high { warning } else { text }))
                                 .child(theme::text(format_pct(f64::from(row_item.current_pct)))),
                         )
                         .child(
@@ -538,7 +583,14 @@ impl EditorView {
                     "native".to_owned()
                 };
                 let bar_frac = (row_item.current_pct / max_device).clamp(0.0, 1.0);
-                let high = degraded || row_item.current_pct >= 15.0 || row_item.peak_pct >= 30.0;
+                let high = row_item.current_pct >= 15.0 || row_item.peak_pct >= 30.0;
+                let emphasis = if degraded {
+                    Some(error)
+                } else if high {
+                    Some(warning)
+                } else {
+                    None
+                };
                 let mut row = div()
                     .id(("cpu-profiler-device-row", idx))
                     .debug_selector(move || format!("cpu-profiler-device-row-{idx}"))
@@ -546,7 +598,7 @@ impl EditorView {
                     .py(px(3.0))
                     .bg(rgb(bg))
                     .border_1()
-                    .border_color(rgb(if degraded { primary } else { border }))
+                    .border_color(rgb(if degraded { error } else { border }))
                     .flex()
                     .items_center()
                     .gap(px(8.0))
@@ -566,7 +618,7 @@ impl EditorView {
                                 .w(px(148.0))
                                 .overflow_hidden()
                                 .whitespace_nowrap()
-                                .text_color(rgb(if degraded { primary } else { text }))
+                                .text_color(rgb(if degraded { error } else { text }))
                                 .child(theme::text(name)),
                         )
                         .child(
@@ -582,7 +634,7 @@ impl EditorView {
                                 .w(px(74.0))
                                 .overflow_hidden()
                                 .whitespace_nowrap()
-                                .text_color(rgb(if degraded { primary } else { muted }))
+                                .text_color(rgb(if degraded { error } else { muted }))
                                 .child(theme::text(tag)),
                         )
                         .child(
@@ -590,14 +642,14 @@ impl EditorView {
                                 div()
                                     .h_full()
                                     .w(px((bar_frac * 96.0).max(2.0)))
-                                    .bg(rgb(if high { primary } else { secondary })),
+                                    .bg(rgb(emphasis.unwrap_or(secondary))),
                             ),
                         )
                         .child(
                             div()
                                 .w(px(40.0))
                                 .text_right()
-                                .text_color(rgb(if high { primary } else { text }))
+                                .text_color(rgb(emphasis.unwrap_or(text)))
                                 .child(theme::text(format_pct(f64::from(row_item.current_pct)))),
                         )
                         .child(

@@ -148,7 +148,7 @@ impl EditorView {
     ) -> bool {
         let active_theme = theme::ActiveTheme::get(cx);
         let colors = (
-            active_theme.color(theme::PaletteRole::Primary),
+            active_theme.color(theme::PaletteRole::Warning),
             active_theme.color(theme::PaletteRole::Secondary),
             active_theme.color(theme::PaletteRole::Muted),
         );

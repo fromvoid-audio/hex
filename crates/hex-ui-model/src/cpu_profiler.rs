@@ -223,6 +223,35 @@ pub fn format_pct(pct: f64) -> String {
     }
 }
 
+/// Semantic severity tier corresponding to [`performance_verdict`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PerformanceSeverity {
+    Offline,
+    Healthy,
+    Warning,
+    Critical,
+}
+
+/// Classify the current performance telemetry into a semantic severity tier.
+pub fn performance_severity(
+    avg_pct: Option<f64>,
+    peak_pct: f64,
+    over_budget: u64,
+    disk_underruns: u64,
+    degraded_plugins: usize,
+) -> PerformanceSeverity {
+    if avg_pct.is_none() {
+        return PerformanceSeverity::Offline;
+    }
+    if degraded_plugins > 0 || disk_underruns > 0 || over_budget > 0 || peak_pct >= 100.0 {
+        return PerformanceSeverity::Critical;
+    }
+    if peak_pct >= 75.0 || avg_pct.is_some_and(|avg| avg >= 70.0) {
+        return PerformanceSeverity::Warning;
+    }
+    PerformanceSeverity::Healthy
+}
+
 /// Concise lowercase status verdict explaining the current performance state.
 pub fn performance_verdict(
     avg_pct: Option<f64>,
@@ -390,24 +419,48 @@ mod tests {
             "audio output unavailable"
         );
         assert_eq!(
+            performance_severity(None, 0.0, 0, 0, 0),
+            PerformanceSeverity::Offline
+        );
+        assert_eq!(
             performance_verdict(Some(10.0), 15.0, 0, 0, 1),
             "vst3 plugin degraded"
+        );
+        assert_eq!(
+            performance_severity(Some(10.0), 15.0, 0, 0, 1),
+            PerformanceSeverity::Critical
         );
         assert_eq!(
             performance_verdict(Some(10.0), 15.0, 0, 2, 0),
             "disk streaming underruns"
         );
         assert_eq!(
+            performance_severity(Some(10.0), 15.0, 0, 2, 0),
+            PerformanceSeverity::Critical
+        );
+        assert_eq!(
             performance_verdict(Some(20.0), 115.0, 1, 0, 0),
             "spiking over budget"
+        );
+        assert_eq!(
+            performance_severity(Some(20.0), 115.0, 1, 0, 0),
+            PerformanceSeverity::Critical
         );
         assert_eq!(
             performance_verdict(Some(45.0), 82.0, 0, 0, 0),
             "near budget ceiling"
         );
         assert_eq!(
+            performance_severity(Some(45.0), 82.0, 0, 0, 0),
+            PerformanceSeverity::Warning
+        );
+        assert_eq!(
             performance_verdict(Some(18.0), 32.0, 0, 0, 0),
             "within budget"
+        );
+        assert_eq!(
+            performance_severity(Some(18.0), 32.0, 0, 0, 0),
+            PerformanceSeverity::Healthy
         );
     }
 }
