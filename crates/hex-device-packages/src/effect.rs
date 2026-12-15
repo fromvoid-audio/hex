@@ -1,6 +1,7 @@
 //! Generic installed `.hexdevice` audio effect adapter and zero-allocation callback runtime.
 use super::shared::*;
 use super::*;
+use hex_lattice_contract::package_abi::CAP_EFFECT_PREPARE;
 use hex_lattice_contract::package_abi::{AbiClockFrame, CAP_EFFECT_CLOCK};
 use hex_lattice_contract::{
     ParameterAccess, ParameterAutomation, ParameterChangeImpact, ParameterModulation,
@@ -119,7 +120,9 @@ impl NativeDeviceMetadata for InstalledPackageEffect {
         parameter: ParameterId,
     ) -> Result<Option<ParameterSemantics>, DeviceContractError> {
         let value = self.shared.read_parameter(state, parameter)?;
-        Ok((self.capabilities() & CAP_PARAMETER_EVENTS != 0).then_some(event_semantics(value)))
+        Ok((self.capabilities() & CAP_PARAMETER_EVENTS != 0
+            && self.shared.setup != Some(parameter))
+        .then_some(event_semantics(value)))
     }
 
     fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
@@ -224,9 +227,24 @@ impl NativeDeviceDefinition for InstalledPackageEffect {
                 });
             base_values[idx] = val;
         }
+        let mut descriptor = self.shared.descriptor;
+        if descriptor.capabilities & CAP_EFFECT_PREPARE != 0 {
+            let mut probe = self
+                .shared
+                .module
+                .create_instance(context.sample_rate)
+                .map_err(|_| DeviceContractError::RuntimeAllocation)?;
+            descriptor.reported_latency_frames = probe
+                .prepare_effect(&base_values[..params.len()])
+                .map_err(|_| DeviceContractError::InvalidParameterValue)?;
+            if descriptor.reported_latency_frames > hex_lattice::MAX_RESERVED_BYPASS_FRAMES {
+                return Err(DeviceContractError::UnsupportedProcessingClass);
+            }
+        }
         let factory = PreparedInstalledEffect {
             module: self.shared.module.clone(),
-            descriptor: self.shared.descriptor,
+            descriptor,
+            setup: self.shared.setup,
             sample_rate: context.sample_rate,
             initial_raw_state: raw_state.to_vec(),
             parameters: self.shared.parameters.clone(),
@@ -237,6 +255,7 @@ impl NativeDeviceDefinition for InstalledPackageEffect {
 }
 
 struct PreparedInstalledEffect {
+    setup: Option<ParameterId>,
     module: PackageModule,
     descriptor: AbiDescriptor,
     sample_rate: u32,
@@ -246,8 +265,14 @@ struct PreparedInstalledEffect {
 }
 
 impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
+    fn reserved_bypass_latency_frames(&self) -> Option<u32> {
+        (self.descriptor.capabilities & CAP_EFFECT_PREPARE != 0
+            && self.descriptor.reported_latency_frames > 0)
+            .then_some(self.descriptor.reported_latency_frames)
+    }
     fn supports_power_off(&self) -> bool {
-        self.supports_smoothed_bypass() && self.descriptor.capabilities & CAP_PROCESS_HISTORY != 0
+        (self.supports_smoothed_bypass() || self.reserved_bypass_latency_frames().is_some())
+            && self.descriptor.capabilities & CAP_PROCESS_HISTORY != 0
     }
 
     fn supports_smoothed_bypass(&self) -> bool {
@@ -258,7 +283,9 @@ impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
         &self,
         parameter: ParameterId,
     ) -> Option<ParameterDescriptor> {
-        if (self.descriptor.capabilities & CAP_PARAMETER_EVENTS) == 0 {
+        if self.setup == Some(parameter)
+            || (self.descriptor.capabilities & CAP_PARAMETER_EVENTS) == 0
+        {
             return None;
         }
         self.parameters
@@ -296,6 +323,12 @@ impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
                 .set_state(&self.initial_raw_state)
                 .map_err(|_| DeviceContractError::MalformedState)?;
         }
+        if self.descriptor.capabilities & CAP_EFFECT_PREPARE != 0
+            && instance.prepare_effect(&self.base_values[..self.parameters.len()])
+                != Ok(self.descriptor.reported_latency_frames)
+        {
+            return Err(DeviceContractError::InvalidDescriptor);
+        }
         let mut param_descriptors = [ParameterDescriptor {
             id: ParameterId::from_static(1),
             label: ParameterLabel::from_static("param"),
@@ -309,8 +342,19 @@ impl PreparedOwnedProcessorRuntime for PreparedInstalledEffect {
         }; PACKAGE_ABI_MAX_PARAMS as usize];
         let param_count = self.parameters.len().min(param_descriptors.len());
         param_descriptors[..param_count].copy_from_slice(&self.parameters[..param_count]);
+        let setup = if let Some(id) = self.setup {
+            let i = self
+                .parameters
+                .iter()
+                .position(|d| d.id == id)
+                .ok_or(DeviceContractError::InvalidDescriptor)?;
+            Some((id, self.base_values[i].to_bits()))
+        } else {
+            None
+        };
         Ok(Box::new(InstalledEffectRuntime {
             instance,
+            setup,
             supports_clock: self.descriptor.capabilities & CAP_EFFECT_CLOCK != 0,
             supports_sidechain: self.descriptor.capabilities & CAP_STEREO_SIDECHAIN != 0,
             supports_param_events: (self.descriptor.capabilities & CAP_PARAMETER_EVENTS) != 0,
@@ -360,6 +404,7 @@ struct InstalledEffectRuntime {
     /// `AbiParamEvent` updates; control-only `get_state`/`set_state` are NEVER
     /// called on the audio callback thread.
     instance: PackageInstance,
+    setup: Option<(ParameterId, u32)>,
     supports_clock: bool,
     supports_sidechain: bool,
     supports_param_events: bool,
@@ -496,7 +541,7 @@ impl InstalledEffectRuntime {
 
         // Restore any unautomated parameter whose applied value drifted from base_values once at sample 0.
         for (slot, &is_automated) in lane_present.iter().enumerate().take(self.param_count) {
-            if !is_automated {
+            if !is_automated && !self.is_setup(slot) {
                 let target = self.base_values[slot];
                 self.speculative_values[slot] = target;
                 if target.to_bits() != self.applied_values[slot].to_bits()
@@ -605,6 +650,7 @@ impl InstalledEffectRuntime {
             let target = self.base_values[slot];
             self.speculative_values[slot] = target;
             if self.supports_param_events
+                && !self.is_setup(slot)
                 && self.applied_values[slot].to_bits() != target.to_bits()
                 && pending_count < self.param_scratch.len()
             {
@@ -652,7 +698,15 @@ impl InstalledEffectRuntime {
         }
     }
 
+    fn is_setup(&self, slot: usize) -> bool {
+        self.setup
+            .is_some_and(|(id, _)| self.param_descriptors[slot].id == id)
+    }
+
     fn param_index(&self, id: ParameterId) -> Option<usize> {
+        if self.setup.is_some_and(|(parameter, _)| parameter == id) {
+            return None;
+        }
         self.param_descriptors[..self.param_count]
             .iter()
             .position(|desc| desc.id == id)
@@ -749,7 +803,10 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
     fn can_inherit_from(&self, previous: &dyn OwnedProcessorRuntime) -> bool {
         !self.faulted
             && previous.as_any().downcast_ref::<Self>().is_some_and(|old| {
-                !old.faulted && !old.rendered && self.instance.can_copy_history(&old.instance)
+                self.setup == old.setup
+                    && !old.faulted
+                    && !old.rendered
+                    && self.instance.can_copy_history(&old.instance)
             })
     }
 

@@ -54,6 +54,12 @@ extern "C" {
 /* Before each effect chunk, copy the borrowed frames for the following
    process call. Count zero means no clock. Zero tempo means unavailable. */
 #define HEX_CAP_EFFECT_CLOCK (1ull << 13)
+/* On control, hex_device_abi_v1_prepare receives descriptor-order values
+   and reports latency in frames (0..4096). No opaque state or zero-latency
+   flag. One choice can be setup-only and cannot receive automation. */
+#define HEX_CAP_EFFECT_PREPARE (1ull << 14)
+#define HEX_PARAM_SETUP (1u << 16)
+typedef int32_t (*HexPrepareFn)(void *, const float *, uint32_t, uint32_t *);
 typedef struct HexAbiClockFrame {
     uint64_t beat_q32;
     uint32_t tempo_micro_bpm;

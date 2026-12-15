@@ -9,16 +9,19 @@ static const char type_id[] = PACKAGE_ID;
 typedef struct Processor Processor;
 extern uint32_t effect_count(const uint8_t (*)[128]);
 extern bool effect_param(const uint8_t (*)[128], uint32_t, HexAbiParameterDescriptor *);
-extern Processor *effect_new(const uint8_t (*)[128], uint32_t, uint32_t);
+extern Processor *effect_new(const uint8_t (*)[128], uint32_t, const float (*)[64], uint32_t *);
 extern void effect_free(Processor *processor);
-extern bool effect_render(Processor *, const float (*)[64], float (*)[512][2], uint32_t, uint32_t, const HexAbiClockFrame (*)[512], uint32_t);
+extern bool effect_render(Processor *, const float (*)[64], float (*)[512][2], const float (*)[512][2], uint32_t, uint32_t, const HexAbiClockFrame (*)[512], uint32_t);
 extern void effect_finish(Processor *, uint32_t);
 typedef struct {
     Processor *processor;
     uint32_t count;
     uint32_t ids[64];
+    uint32_t setup_id;
     float values[64];
     float audio[512][2];
+    float key[512][2];
+    uint32_t rate;
     HexAbiClockFrame clock[512];
     uint32_t clock_count;
 } Instance;
@@ -30,7 +33,8 @@ static int32_t describe(HexAbiDescriptor *d) {
         .abi_version = 1, .device_kind = HEX_DEVICE_KIND_AUDIO_EFFECT,
         .state_version = 1, .ui_version = 1, .package_major = 1,
         .capabilities = HEX_CAP_AUDIO_EFFECT | HEX_CAP_PARAMETER_EVENTS |
-            (LATENCY ? 0 : HEX_CAP_ZERO_LATENCY) | HEX_CAP_TYPED_PARAMETERS |
+            (PREPARE ? HEX_CAP_EFFECT_PREPARE : (LATENCY ? 0 : HEX_CAP_ZERO_LATENCY)) |
+            (KEYED ? HEX_CAP_STEREO_SIDECHAIN : 0) | HEX_CAP_TYPED_PARAMETERS |
             HEX_CAP_PROCESS_HISTORY | HEX_CAP_FINISH_BLOCK | (USE_CLOCK ? HEX_CAP_EFFECT_CLOCK : 0),
         .reported_latency_frames = LATENCY,
         .parameter_count = effect_count(&source_id), .type_id_len = sizeof(type_id)-1, .tail_frames = UINT32_MAX,
@@ -49,17 +53,23 @@ static int32_t create(uint32_t rate, void **out) {
     if (!out) return HEX_ABI_INVALID_ARG;
     Instance *s = calloc(1, sizeof(*s));
     if (!s) return HEX_ABI_INVALID_ARG;
-    s->processor = effect_new(&source_id, rate, LATENCY);
-    if (!s->processor) { free(s); return HEX_ABI_INVALID_ARG; }
+    s->rate = rate;
     s->count = effect_count(&source_id);
-    if (s->count > 64) { effect_free(s->processor); free(s); return HEX_ABI_INVALID_ARG; }
+    if (s->count > 64) { free(s); return HEX_ABI_INVALID_ARG; }
     for (unsigned i = 0; i < s->count; ++i) {
         HexAbiParameterDescriptor param;
         if (parameter(i, &param) != HEX_ABI_OK) {
-            effect_free(s->processor); free(s); return HEX_ABI_INVALID_ARG;
+            free(s); return HEX_ABI_INVALID_ARG;
         }
+        if (param.flags & HEX_PARAM_SETUP) s->setup_id = param.id;
         s->ids[i] = param.id;
         s->values[i] = param.default_value;
+    }
+    uint32_t latency = 0;
+    s->processor = effect_new(&source_id, rate, &s->values, &latency);
+    if (!s->processor) { free(s); return HEX_ABI_INVALID_ARG; }
+    if (!PREPARE && latency != LATENCY) {
+        effect_free(s->processor); free(s); return HEX_ABI_INVALID_ARG;
     }
     *out = s;
     return HEX_ABI_OK;
@@ -89,10 +99,16 @@ static int32_t process(void *instance, const HexAbiProcessContext *ctx, const fl
     if (!s || !ctx || !in || !out || ctx->frames > 512 || ctx->note_event_count ||
         ctx->param_event_count > HEX_PACKAGE_ABI_MAX_PARAM_EVENTS ||
         (ctx->param_event_count && !events)) return HEX_ABI_INVALID_ARG;
+    const float *key = NULL;
+    if (KEYED) {
+        if (ctx->struct_size != sizeof(HexAbiSidechainContext)) return HEX_ABI_SIZE_MISMATCH;
+        key = ((const HexAbiSidechainContext *)ctx)->key_stereo;
+    }
     uint32_t event = 0;
     for (uint32_t start = 0; start < ctx->frames;) {
         while (event < ctx->param_event_count && events[event].sample_offset == start) {
             uint32_t id = events[event].parameter_id;
+            if (id == s->setup_id) return HEX_ABI_INVALID_ARG;
             unsigned i = 0;
             while (i < s->count && s->ids[i] != id) ++i;
             if (i == s->count) return HEX_ABI_INVALID_ARG;
@@ -102,7 +118,8 @@ static int32_t process(void *instance, const HexAbiProcessContext *ctx, const fl
         if (end <= start || end > ctx->frames) return HEX_ABI_INVALID_ARG;
         size_t bytes = (end-start) * sizeof(s->audio[0]);
         memcpy(s->audio, in + 2*start, bytes);
-        if (!effect_render(s->processor, &s->values, &s->audio, end-start,
+        if (key) memcpy(s->key, key + 2*start, bytes);
+        if (!effect_render(s->processor, &s->values, &s->audio, key ? &s->key : NULL, end-start,
                             start ? 0 : ctx->flags, &s->clock, s->clock_count == ctx->frames ? start : 512)) return HEX_ABI_INVALID_ARG;
         memcpy(out + 2*start, s->audio, bytes);
         start = end;
@@ -139,4 +156,18 @@ void hex_device_abi_v1_clock(void *instance, const HexAbiClockFrame *clock, uint
     Instance *s = instance;
     s->clock_count = count <= 512 ? count : 0;
     if (s->clock_count) memcpy(s->clock, clock, count * sizeof(*clock));
+}
+
+int32_t hex_device_abi_v1_prepare(void *instance, const float *values, uint32_t count,
+                                  uint32_t *latency) {
+    Instance *s = instance;
+    if (!PREPARE || !s || !values || count != s->count || !latency) return HEX_ABI_INVALID_ARG;
+    float base[64] = {0};
+    memcpy(base, values, count * sizeof(*values));
+    Processor *prepared = effect_new(&source_id, s->rate, &base, latency);
+    if (!prepared) return HEX_ABI_INVALID_ARG;
+    effect_free(s->processor);
+    s->processor = prepared;
+    memcpy(s->values, base, sizeof(base));
+    return HEX_ABI_OK;
 }

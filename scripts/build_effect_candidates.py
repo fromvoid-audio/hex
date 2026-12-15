@@ -9,8 +9,9 @@ import build_device_package as builder
 from build_utility_candidate import ROOT, compile_dsp
 
 SOURCE = ROOT / "third_party/hex-device-abi-qual/fixtures/effects"
-# Only fixed-latency, non-keyed effects with <=64 event-addressable controls.
+# None means the module reports latency during control-side preparation.
 EFFECTS = {
+    "compressor": None, "gate": None, "limiter": None, "declick": None,
     "eq": 0, "eq_three": 0, "channel_eq": 0, "saturator": 11, "filter": 0,
     "clipper": 11, "transient-shaper": 0, "auto-pan": 0, "chorus": 0,
     "phaser_flanger": 0, "reverb": 0, "overdrive": 11, "delay": 0,
@@ -21,16 +22,27 @@ EFFECTS = {
 
 def build(name, library, work, args):
     latency = EFFECTS[name]
+    keyed = name in {"compressor", "gate"}
+    prepare = latency is None
     clock = name in {"auto-pan", "delay", "eq", "filter", "shifter"}
     package = f"hex.pkg.{name}.full"
     source = work / f"{name}.c"
     source.write_text(f'#define SOURCE_ID "hex.{name}"\n#define PACKAGE_ID "{package}"\n'
-                      f'#define USE_CLOCK {int(clock)}\n#define LATENCY {latency}\n' + (SOURCE / "device.c").read_text())
+                      f'#define USE_CLOCK {int(clock)}\n#define PREPARE {int(prepare)}\n#define KEYED {int(keyed)}\n#define LATENCY {latency or 0}\n' + (SOURCE / "device.c").read_text())
     archive = args.out / f"{name}.hexdevice"
+    capabilities = 1 | 4 | 1024 | 2048 | 4096
+    if prepare:
+        capabilities |= 1 << 14
+    elif latency == 0:
+        capabilities |= 1 << 4
+    if keyed:
+        capabilities |= 1 << 9
+    if clock:
+        capabilities |= 1 << 13
     builder.build_package(
         c_source=source, static_library=library, type_id=package,
         display_name=name.replace("_", " ") + " candidate", publisher_id="hex.factory",
-        device_kind=1, capabilities=1 | 4 | (0 if latency else 16) | 1024 | 2048 | 4096 | (8192 if clock else 0),
+        device_kind=1, capabilities=capabilities,
         version=(1, 0, 0), state_version=1, ui_version=1, ui_schema=None,
         notice_text="hex effect comparison build", auth_token="", reviewer_note="",
         out_archive=archive, out_receipt=args.out / f"{name}.json",

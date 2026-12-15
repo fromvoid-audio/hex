@@ -73,84 +73,145 @@ fn signed_effects_match_their_registered_processors() {
         let base = package.default_state().unwrap();
         let descriptors = stock.descriptors_for_state(&state).unwrap();
         assert_eq!(package.descriptors_for_state(&base).unwrap(), descriptors);
-        let mut controls = Controls {
-            ids: descriptors.iter().map(|d| d.id).collect(),
-            values: descriptors.iter().map(|d| d.default).collect(),
-        };
+        let mut setup = None;
+        let mut dynamic = Vec::new();
         for d in &descriptors {
+            let supports = stock.supports_parameter_automation(&state, d.id).unwrap();
+            assert_eq!(
+                package.supports_parameter_automation(&base, d.id).unwrap(),
+                supports
+            );
+            if supports {
+                dynamic.push(*d);
+            } else {
+                assert!(setup.replace(*d).is_none());
+            }
             let value = alternate(d);
             let patched = package.patch_parameter(&base, d.id, value).unwrap();
             assert_eq!(package.read_parameter(&patched, d.id).unwrap(), value);
         }
-        let ctx = DevicePreparationContext {
-            sample_rate: 48000,
-            tuning: &TuningTable::default(),
-            resources: &EMPTY_DEVICE_RESOURCES,
+        assert_eq!(stock.auxiliary_input(), package.auxiliary_input());
+        let keyed = stock.auxiliary_input() == hex_lattice_contract::AuxiliaryInput::Stereo;
+        let rates: &[u32] = if keyed || matches!(name, "limiter" | "declick") {
+            &[44100, 48000, 96000]
+        } else {
+            &[48000]
         };
-        let identity = ProcessorInstanceIdentity::new(ProcessorChainOwner::Track(1), 1).unwrap();
-        let Some(PreparedProcessorFactory::Owned(original)) = stock
-            .prepare_automated_runtime_instance(identity, &state, &ctx, &controls.ids)
-            .unwrap()
-            .processor
-        else {
-            panic!()
-        };
-        let Some(PreparedProcessorFactory::Owned(factory)) =
-            package.prepare_runtime_factory(&base, &ctx).unwrap()
-        else {
-            panic!()
-        };
-        assert_eq!(
-            factory.algorithmic_latency_frames(),
-            original.algorithmic_latency_frames()
-        );
-        let mut reference = original.create_runtime().unwrap();
-        let mut rt = factory.create_runtime().unwrap();
-        for len in [1031, 257, 511] {
-            if len == 257 {
-                for (value, d) in controls.values.iter_mut().zip(&descriptors) {
-                    *value = alternate(d);
-                }
+        for &sample_rate in rates {
+            let mut state = state.clone();
+            let mut base = base.clone();
+            if let Some(d) = setup
+                && sample_rate != 44100
+            {
+                let value = ParameterValue::Choice(if sample_rate == 48000 { 1 } else { 2 });
+                state = stock.patch_parameter(&state, d.id, value).unwrap();
+                base = package.patch_parameter(&base, d.id, value).unwrap();
             }
-            if len == 511 {
-                reference.reset();
-                rt.reset();
-            }
-            let clock = (len != 511).then_some(&Clock as &dyn hex_lattice::NativeInstrumentClock);
-            let signal: Vec<_> = (0..len)
-                .map(|i| [(i as f32 * 0.1).sin() * 0.32, -0.125])
-                .collect();
-            let mut expected = signal.clone();
-            let mut actual = signal.clone();
-            reference.begin_block();
-            reference
-                .process_block_with_automation(&mut expected, clock, &controls, ctx.resources)
-                .unwrap();
-            reference.commit_block();
-            let stats = allocation_counter::measure(|| {
-                for commit in [false, true] {
-                    actual.copy_from_slice(&signal);
-                    rt.begin_block();
-                    rt.process_block_with_automation(&mut actual, clock, &controls, ctx.resources)
-                        .unwrap();
-                    if commit {
-                        rt.commit_block();
-                    } else {
-                        rt.rollback_block();
+            let mut controls = Controls {
+                ids: dynamic.iter().map(|d| d.id).collect(),
+                values: dynamic.iter().map(|d| d.default).collect(),
+            };
+            let ctx = DevicePreparationContext {
+                sample_rate,
+                tuning: &TuningTable::default(),
+                resources: &EMPTY_DEVICE_RESOURCES,
+            };
+            let identity =
+                ProcessorInstanceIdentity::new(ProcessorChainOwner::Track(1), 1).unwrap();
+            let Some(PreparedProcessorFactory::Owned(original)) = stock
+                .prepare_automated_runtime_instance(identity, &state, &ctx, &controls.ids)
+                .unwrap()
+                .processor
+            else {
+                panic!()
+            };
+            let Some(PreparedProcessorFactory::Owned(factory)) =
+                package.prepare_runtime_factory(&base, &ctx).unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(
+                factory.algorithmic_latency_frames(),
+                original.algorithmic_latency_frames()
+            );
+            let mut reference = original.create_runtime().unwrap();
+            let mut rt = factory.create_runtime().unwrap();
+            for len in [1031, 257, 511] {
+                if len == 257 {
+                    for (value, d) in controls.values.iter_mut().zip(&dynamic) {
+                        *value = alternate(d);
                     }
                 }
-            });
-            assert_eq!(
-                (
-                    stats.count_total,
-                    stats.bytes_total,
-                    stats.count_current,
-                    stats.bytes_current
-                ),
-                (0, 0, 0, 0)
-            );
-            for (i, (a, b)) in actual.iter().zip(expected).enumerate() {
-                assert_eq!(*a, b, "{name} frame {i} of {len}");
+                if len == 511 {
+                    reference.reset();
+                    rt.reset();
+                }
+                let clock =
+                    (len != 511).then_some(&Clock as &dyn hex_lattice::NativeInstrumentClock);
+                let signal: Vec<_> = (0..len)
+                    .map(|i| [(i as f32 * 0.1).sin() * 0.32, -0.125])
+                    .collect();
+                let key: Vec<_> = (0..len)
+                    .map(|i| {
+                        if i < 511 {
+                            [0.01, -0.01]
+                        } else {
+                            [0.85, -0.45]
+                        }
+                    })
+                    .collect();
+                let process = |rt: &mut dyn hex_lattice::OwnedProcessorRuntime,
+                               frames: &mut [[f32; 2]]| {
+                    if keyed {
+                        let block = hex_lattice::StereoAuxiliaryBlock::new(
+                            frames,
+                            Some(&key),
+                            &mut [],
+                            len,
+                        )
+                        .unwrap();
+                        rt.process_block_with_auxiliary(
+                            block,
+                            clock,
+                            Some(&controls),
+                            false,
+                            ctx.resources,
+                        )
+                        .unwrap();
+                    } else {
+                        rt.process_block_with_automation(frames, clock, &controls, ctx.resources)
+                            .unwrap();
+                    }
+                };
+                let mut expected = signal.clone();
+                let mut actual = signal.clone();
+                reference.begin_block();
+                process(&mut *reference, &mut expected);
+                reference.commit_block();
+                let stats = allocation_counter::measure(|| {
+                    for commit in [false, true] {
+                        actual.copy_from_slice(&signal);
+                        rt.begin_block();
+                        process(&mut *rt, &mut actual);
+                        if commit {
+                            rt.commit_block();
+                        } else {
+                            rt.rollback_block();
+                        }
+                    }
+                });
+                assert_eq!(
+                    (
+                        stats.count_total,
+                        stats.bytes_total,
+                        stats.count_current,
+                        stats.bytes_current
+                    ),
+                    (0, 0, 0, 0)
+                );
+                for (i, (a, b)) in actual.iter().zip(expected).enumerate() {
+                    assert_eq!(*a, b, "{name} frame {i} of {len}");
+                }
             }
         }
     }

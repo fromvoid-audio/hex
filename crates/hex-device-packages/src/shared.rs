@@ -2,7 +2,8 @@
 use super::*;
 use hex_lattice_contract::package_abi::{
     CAP_TYPED_PARAMETERS, CHOICE_QUERY, PARAM_AMPLITUDE, PARAM_BOOLEAN, PARAM_CHANNEL_MODE,
-    PARAM_CHOICE, PARAM_HZ, PARAM_LOG, PARAM_STEREO_ONLY, PARAM_UNIT_MASK, PARAM_UNITS,
+    PARAM_CHOICE, PARAM_HZ, PARAM_LOG, PARAM_SETUP, PARAM_STEREO_ONLY, PARAM_UNIT_MASK,
+    PARAM_UNITS,
 };
 
 /// Dispatch one C ABI process call using caller-borrowed immutable PCM
@@ -135,7 +136,7 @@ fn abi_param_to_descriptor(
     let flags = raw
         .parameter_flags(capabilities)
         .map_err(|_| DeviceContractError::InvalidDescriptor)?;
-    let (kind, default) = match flags & !(PARAM_STEREO_ONLY | PARAM_UNIT_MASK) {
+    let (kind, default) = match flags & !(PARAM_STEREO_ONLY | PARAM_UNIT_MASK | PARAM_SETUP) {
         PARAM_CHOICE => {
             let mut labels = Vec::new();
             for choice in 0..=raw.max as u32 {
@@ -318,6 +319,7 @@ pub(super) struct SharedPackageDefinition {
     pub(super) identity: PackageIdentityEnvelope,
     pub(super) parameters: Vec<ParameterDescriptor>,
     pub(super) stereo_only: Vec<ParameterId>,
+    pub(super) setup: Option<ParameterId>,
     pub(super) channel_mode: Option<ParameterId>,
     pub(super) parameter_names: Vec<String>,
     pub(super) default_raw_state: Vec<u8>,
@@ -342,6 +344,7 @@ impl SharedPackageDefinition {
         let mut parameters = Vec::with_capacity(descriptor.parameter_count as usize);
         let mut stereo_only = Vec::new();
         let mut channel_mode = None;
+        let mut setup = None;
         let mut parameter_names = Vec::with_capacity(descriptor.parameter_count as usize);
         for i in 0..descriptor.parameter_count {
             let raw = module
@@ -358,6 +361,12 @@ impl SharedPackageDefinition {
                 && raw.flags & PARAM_STEREO_ONLY != 0
             {
                 stereo_only.push(desc.id);
+            }
+            if descriptor.capabilities & CAP_TYPED_PARAMETERS != 0
+                && raw.flags & PARAM_SETUP != 0
+                && setup.replace(desc.id).is_some()
+            {
+                return Err(DeviceContractError::InvalidDescriptor);
             }
             parameters.push(desc);
             parameter_names.push(name);
@@ -406,6 +415,7 @@ impl SharedPackageDefinition {
             parameters,
             stereo_only,
             channel_mode,
+            setup,
             parameter_names,
             default_raw_state,
         })

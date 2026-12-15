@@ -52,6 +52,18 @@ pub extern "C" fn effect_param(
         }
         ParameterKind::Choice { labels } => {
             out.flags = PARAM_CHOICE;
+            let Some(provider) = definition(name) else {
+                return false;
+            };
+            let Ok(state) = provider.default_state() else {
+                return false;
+            };
+            if !provider
+                .supports_parameter_automation(&state, d.id)
+                .unwrap_or(false)
+            {
+                out.flags |= PARAM_SETUP;
+            }
             out.max = (labels.len() - 1) as f32;
             if label_query {
                 let Some(text) = labels.get((index & 255) as usize) else {
@@ -102,19 +114,39 @@ impl NativeParameterAutomation for Controls {
     }
     fn value_at(&self, id: ParameterId, _: usize) -> Option<ParameterValue> {
         self.values
-            .get(self.ids.iter().position(|x| *x == id)?)
+            .get(self.descriptors.iter().position(|x| x.id == id)?)
             .copied()
     }
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn effect_new(name: &[u8; 128], rate: u32, latency: u32) -> Option<Box<Processor>> {
+pub extern "C" fn effect_new(
+    name: &[u8; 128],
+    rate: u32,
+    base: &[f32; 64],
+    latency: &mut u32,
+) -> Option<Box<Processor>> {
     let d = definition(name)?;
-    let state = d.default_state().ok()?;
+    let mut state = d.default_state().ok()?;
     let descriptors = metadata(name)?;
     if descriptors.len() > 64 {
         return None;
     }
-    let ids: Vec<_> = descriptors.iter().map(|d| d.id).collect();
+    let mut ids = Vec::new();
+    for (desc, &value) in descriptors.iter().zip(base) {
+        if d.supports_parameter_automation(&state, desc.id).ok()? {
+            ids.push(desc.id);
+        } else {
+            if !matches!(desc.kind, ParameterKind::Choice { .. })
+                || value < 0.
+                || value.fract() != 0.
+            {
+                return None;
+            }
+            state = d
+                .patch_parameter(&state, desc.id, ParameterValue::Choice(value as u32))
+                .ok()?;
+        }
+    }
     let values = descriptors.iter().map(|d| d.default).collect();
     let ctx = DevicePreparationContext {
         sample_rate: rate,
@@ -135,9 +167,7 @@ pub extern "C" fn effect_new(name: &[u8; 128], rate: u32, latency: u32) -> Optio
     let PreparedProcessorFactory::Owned(factory) = prepared.processor? else {
         return None;
     };
-    if factory.algorithmic_latency_frames() != Some(latency) {
-        return None;
-    }
+    *latency = factory.algorithmic_latency_frames()?;
     let runtime = factory.create_runtime().ok()?;
     if !runtime.can_inherit_from(&*runtime) {
         return None;
@@ -174,6 +204,7 @@ pub extern "C" fn effect_render(
     p: &mut Processor,
     values: &[f32; 64],
     audio: &mut [[f32; 2]; 512],
+    key: Option<&[[f32; 2]; 512]>,
     len: u32,
     flags: u32,
     clock: &[AbiClockFrame; 512],
@@ -209,9 +240,26 @@ pub extern "C" fn effect_render(
     }
     let view = Clock(clock.get(start as usize..).unwrap_or_default());
     let clock = (start < 512).then_some(&view as &dyn hex_lattice::NativeInstrumentClock);
-    p.runtime
-        .process_block_with_automation(block, clock, &p.controls, &EMPTY_DEVICE_RESOURCES)
-        .is_ok()
+    if let Some(key) = key {
+        let Ok(aux) =
+            hex_lattice::StereoAuxiliaryBlock::new(block, Some(&key[..len as usize]), &mut [], 512)
+        else {
+            return false;
+        };
+        p.runtime
+            .process_block_with_auxiliary(
+                aux,
+                clock,
+                Some(&p.controls),
+                false,
+                &EMPTY_DEVICE_RESOURCES,
+            )
+            .is_ok()
+    } else {
+        p.runtime
+            .process_block_with_automation(block, clock, &p.controls, &EMPTY_DEVICE_RESOURCES)
+            .is_ok()
+    }
 }
 
 struct Clock<'a>(&'a [AbiClockFrame]);

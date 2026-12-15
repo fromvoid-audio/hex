@@ -71,6 +71,7 @@ struct AbiVtableV1 {
     process: Option<ProcessFn>,
 }
 
+type PrepareFn = unsafe extern "C" fn(*mut c_void, *const f32, u32, *mut u32) -> i32;
 type ClockFn =
     unsafe extern "C" fn(*mut c_void, *const hex_lattice_contract::package_abi::AbiClockFrame, u32);
 type FinishFn = unsafe extern "C" fn(*mut c_void, u32);
@@ -78,6 +79,7 @@ type CopyHistoryFn = unsafe extern "C" fn(*mut c_void, *const c_void);
 type QuietFn = unsafe extern "C" fn(*const c_void) -> u32;
 struct LibraryLease {
     history: Option<(CopyHistoryFn, QuietFn)>,
+    prepare: Option<PrepareFn>,
     clock: Option<ClockFn>,
     finish: Option<FinishFn>,
     library: Option<Library>,
@@ -339,6 +341,18 @@ impl RawPackageModule {
             } else {
                 None
             };
+        let prepare =
+            if descriptor.capabilities & hex_lattice_contract::package_abi::CAP_EFFECT_PREPARE != 0
+            {
+                // SAFETY: Negotiation requires this exact v1 symbol and signature.
+                Some(unsafe {
+                    *handle
+                        .get::<PrepareFn>(b"hex_device_abi_v1_prepare\0")
+                        .map_err(|_| AbiStatus::UnsupportedAbi)?
+                })
+            } else {
+                None
+            };
         let resource_vtable = if (descriptor.capabilities & CAP_BORROWED_RESOURCES) != 0 {
             // SAFETY: The optional symbol has the v1 resource entry signature.
             let res_entry =
@@ -372,6 +386,7 @@ impl RawPackageModule {
                 history,
                 finish,
                 clock,
+                prepare,
                 vtable,
                 resource_vtable,
                 descriptor,
@@ -462,6 +477,28 @@ impl RawPackageModule {
 }
 
 impl RawPackageInstance {
+    pub(crate) fn prepare_effect(&mut self, values: &[f32]) -> Result<u32, AbiStatus> {
+        if crate::is_in_realtime_callback() {
+            return Err(AbiStatus::InvalidState);
+        }
+        let prepare = self.lease.prepare.ok_or(AbiStatus::UnsupportedAbi)?;
+        if values.len() != self.lease.descriptor.parameter_count as usize
+            || values.iter().any(|v| !v.is_finite())
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
+        let mut latency = 0;
+        // SAFETY: Control owns the live instance and lends the exact declared
+        // number of initialized values and a writable u32 only for this call.
+        let status = AbiStatus::from_i32(unsafe {
+            prepare(self.ptr, values.as_ptr(), values.len() as u32, &mut latency)
+        });
+        if status != AbiStatus::Ok {
+            return Err(status);
+        }
+        Ok(latency)
+    }
+
     pub(crate) fn send_clock(
         &mut self,
         frames: &[hex_lattice_contract::package_abi::AbiClockFrame],
@@ -963,6 +1000,7 @@ mod tests {
             history: None,
             finish: None,
             clock: None,
+            prepare: None,
             descriptor: AbiDescriptor {
                 struct_size: std::mem::size_of::<AbiDescriptor>() as u32,
                 magic: 0,
@@ -1052,6 +1090,7 @@ mod tests {
                 history: None,
                 finish: None,
                 clock: None,
+                prepare: None,
                 descriptor: AbiDescriptor {
                     struct_size: std::mem::size_of::<AbiDescriptor>() as u32,
                     magic: 0,
@@ -1149,6 +1188,7 @@ mod tests {
             history: None,
             finish: None,
             clock: None,
+            prepare: None,
             descriptor: AbiDescriptor {
                 struct_size: std::mem::size_of::<AbiDescriptor>() as u32,
                 magic: 0,

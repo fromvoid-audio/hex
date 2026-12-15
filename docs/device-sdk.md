@@ -119,6 +119,17 @@ Effects with their own transaction buffers may combine
 notes) and micro-BPM values for the next chunk only. A zero count means
 the host has no clock for that chunk.
 
+## Prepare latency and lookahead
+
+For an effect whose latency depends on the sample rate or a selector,
+set `HEX_CAP_EFFECT_PREPARE`, clear the fixed and zero latency declarations,
+and export `hex_device_abi_v1_prepare` with the `HexPrepareFn` signature.
+Return the same latency (up to 4,096 frames) every time the host prepares
+that rate and configuration. This call runs on control and may allocate.
+Use the host parameter table for persistence. Mark one setup-only choice
+with `HEX_PARAM_CHOICE | HEX_PARAM_SETUP`. The host sends this value
+during preparation and excludes it from live events and automation.
+
 ## Ship presets
 
 Add up to 32 files named `presets/*.hexpreset.json` (8 KiB each).
