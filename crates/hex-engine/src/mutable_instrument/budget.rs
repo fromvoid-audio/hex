@@ -162,32 +162,10 @@ pub(crate) fn validate_prepared_graph_budget(
         let Some(track_id) = track.canonical_track_id() else {
             return Err(MutableInstrumentRuntimeError::Budget);
         };
-        if let Some((_, _, _, modulation, prepared)) = session.mutable_midi_processor(track_id) {
-            midi_count = midi_count
-                .checked_add(1)
-                .ok_or(MutableInstrumentRuntimeError::Budget)?;
-            midi_bytes = midi_bytes
-                .checked_add(
-                    prepared
-                        .declared_twin_bytes()
-                        .checked_mul(2)
-                        .ok_or(MutableInstrumentRuntimeError::Budget)?,
-                )
-                .ok_or(MutableInstrumentRuntimeError::Budget)?;
-            if let Some(modulation) = modulation {
-                midi_bytes = midi_bytes
-                    .checked_add(
-                        modulation
-                            .quoted_runtime_heap_bytes()
-                            .ok_or(MutableInstrumentRuntimeError::Budget)?,
-                    )
-                    .and_then(|bytes| {
-                        bytes.checked_add(std::mem::size_of::<hex_lattice::ModulationRuntime>())
-                    })
-                    .ok_or(MutableInstrumentRuntimeError::Budget)?;
-            }
-        }
-        for (_, _, _, modulation, prepared) in session.mutable_source_midi_processors(track_id) {
+        for (_, _, _, modulation, prepared) in session
+            .mutable_midi_processors(track_id)
+            .chain(session.mutable_source_midi_processors(track_id))
+        {
             midi_count = midi_count
                 .checked_add(1)
                 .ok_or(MutableInstrumentRuntimeError::Budget)?;

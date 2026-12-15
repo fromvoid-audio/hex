@@ -35,8 +35,9 @@ pub(crate) fn validate_project(project: &Project) -> Result<(), Invalid> {
                 device.comparison(),
             )?;
         }
-        if let Some(device) = track
-            .midi_processor()
+        for device in track
+            .midi_processors()
+            .iter()
             .filter(|device| device.comparison().is_some())
         {
             validate_states(
@@ -174,10 +175,10 @@ pub(crate) fn validate_project_target_delta(
                 device,
             )?;
         }
-        if let Some(device) = new_track.midi_processor() {
+        for (index, device) in new_track.midi_processors().iter().enumerate() {
             validate_if_changed(
                 NativeDeviceClass::MidiProcessor,
-                old_track.midi_processor(),
+                old_track.midi_processors().get(index),
                 device,
             )?;
         }

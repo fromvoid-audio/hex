@@ -207,8 +207,9 @@ pub fn native_parameter_input_target(
     }
     if let Some((track, midi_device)) = project.tracks().iter().find_map(|track| {
         track
-            .midi_processor()
-            .filter(|candidate| candidate.id() == device)
+            .midi_processors()
+            .iter()
+            .find(|candidate| candidate.id() == device)
             .map(|candidate| (track, candidate))
     }) {
         if (midi_device.bypassed() && target != DeviceAutomationTarget::HostBypass)
@@ -537,7 +538,7 @@ pub fn armed_track_native_parameter_targets(
         if !tracks.contains(&track_id) && !track.automation_mode().is_writing() {
             continue;
         }
-        if let Some(midi_device) = track.midi_processor() {
+        for midi_device in track.midi_processors() {
             push_device_params(midi_device, NativeDeviceClass::MidiProcessor)?;
         }
         if let Some(source_id) = track.source_id()
@@ -685,10 +686,12 @@ pub fn project_device_automation_target_supported(
             })
         }
         hex_project::DeviceOwner::Track(track_id)
-            if project
-                .track(track_id)
-                .and_then(|track| track.midi_processor())
-                .is_some_and(|midi_device| midi_device.id() == device) =>
+            if project.track(track_id).is_some_and(|track| {
+                track
+                    .midi_processors()
+                    .iter()
+                    .any(|midi_device| midi_device.id() == device)
+            }) =>
         {
             midi_processor_target_supported(location.device.state(), target)
         }
@@ -925,7 +928,7 @@ pub(crate) fn validate_project_with_registry(
         return Err(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED));
     }
     for track in project.tracks() {
-        if let Some(device) = track.midi_processor() {
+        for device in track.midi_processors() {
             crate::device_modulation::EffectModulation::validate_midi_processor(device, project)?;
             if device
                 .automation()

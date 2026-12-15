@@ -294,8 +294,9 @@ impl SessionPlayback {
                 .transpose()?;
             let mut runtime = runtime;
             if let Some(runtime) = runtime.as_mut() {
-                if let Some((identity, bypassed, bypass_automation, modulation, prepared)) =
-                    revision.session().mutable_midi_processor(id)
+                let mut track_stages = Vec::new();
+                for (identity, bypassed, bypass_automation, modulation, prepared) in
+                    revision.session().mutable_midi_processors(id)
                 {
                     let stage = runtime
                         .prepare_midi_processor_with_bypass_automation_and_modulation(
@@ -305,7 +306,10 @@ impl SessionPlayback {
                             bypass_automation.cloned(),
                             modulation,
                         )?;
-                    runtime.install_prepared_midi_processor(stage);
+                    track_stages.push(stage);
+                }
+                if !track_stages.is_empty() {
+                    runtime.install_prepared_midi_processors(track_stages);
                 }
                 let mut source_stages = Vec::new();
                 for (identity, bypassed, bypass_automation, modulation, prepared) in

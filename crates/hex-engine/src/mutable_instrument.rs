@@ -270,7 +270,7 @@ pub(crate) struct MutableInstrumentTrackRuntime {
     sample_rate: u32,
     frozen_parameters: frozen_parameters::FrozenParameters,
     modulation: Option<Box<hex_lattice::ModulationRuntime>>,
-    midi_processor: Option<Box<midi_processor::MidiProcessorStage>>,
+    midi_processors: Vec<midi_processor::MidiProcessorStage>,
     source_midi_processors: Vec<midi_processor::MidiProcessorStage>,
     output_trim: Option<output_trim::OutputTrim>,
     bypass_state: InstrumentBypassState,

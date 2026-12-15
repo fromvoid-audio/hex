@@ -51,10 +51,21 @@ impl SessionPlayback {
             .iter()
             .enumerate()
             .filter(|(slot, _)| *slot != index)
-            .filter_map(|(_, runtime)| runtime.as_ref()?.midi_processor_declared_bytes())
+            .filter_map(|(_, runtime)| {
+                let runtime = runtime.as_ref()?;
+                if !runtime.has_midi_processor() {
+                    return None;
+                }
+                Some((
+                    runtime.midi_processor_count(),
+                    runtime.midi_processor_declared_bytes()?,
+                ))
+            })
             .try_fold(
                 (1_usize, stage.declared_pair_bytes()),
-                |(count, bytes), pair| Some((count.checked_add(1)?, bytes.checked_add(pair)?)),
+                |(count, bytes), (other_count, pair)| {
+                    Some((count.checked_add(other_count)?, bytes.checked_add(pair)?))
+                },
             )
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
         crate::mutable_instrument::validate_prepared_graph_with_midi_processors(

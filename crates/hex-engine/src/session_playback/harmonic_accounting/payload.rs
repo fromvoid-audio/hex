@@ -185,8 +185,8 @@ pub(super) struct HostOwner {
     sample_rate: u32,
     frozen_parameters: crate::mutable_instrument::frozen_parameters::FrozenParameters,
     modulation: Option<Box<hex_lattice::ModulationRuntime>>,
-    // Harmonic fixtures have no MIDI processor, but each host reserves its box pointer.
-    midi_processor: Option<Box<()>>,
+    // Harmonic fixtures have no track MIDI processors, but each host reserves its vector header.
+    midi_processors: Vec<()>,
     // The source stages are empty here, but their vector header is inline.
     source_midi_processors: Vec<()>,
     output_trim: Option<crate::mutable_instrument::output_trim::OutputTrim>,

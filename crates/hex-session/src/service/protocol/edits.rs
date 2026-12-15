@@ -189,8 +189,9 @@ impl TrackCatalogPlacement {
         match (self, class) {
             (Self::Insert { before }, Effect) => before.is_none_or(|anchor| {
                 track
-                    .midi_processor()
-                    .is_some_and(|device| device.id() == anchor)
+                    .midi_processors()
+                    .iter()
+                    .any(|device| device.id() == anchor)
                     || track
                         .instrument()
                         .is_some_and(|device| device.id() == anchor)
@@ -207,13 +208,15 @@ impl TrackCatalogPlacement {
                 track.instrument().is_some_and(|device| device.id() == id)
             }
             (Self::Insert { before: None }, MidiProcessor) => {
-                !track.is_group() && track.midi_processor().is_none()
+                !track.is_group()
+                    && track.midi_processors().len() < hex_project::MAX_MIDI_PROCESSORS_PER_TRACK
             }
             (Self::ReplaceMidiProcessor(id), MidiProcessor) => {
                 !track.is_group()
                     && track
-                        .midi_processor()
-                        .is_some_and(|device| device.id() == id)
+                        .midi_processors()
+                        .iter()
+                        .any(|device| device.id() == id)
             }
             _ => false,
         }

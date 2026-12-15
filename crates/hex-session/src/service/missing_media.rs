@@ -280,7 +280,7 @@ fn with_usages(project: &Project, mut missing: Vec<MissingMedia>) -> Vec<Missing
                 }
             }
         }
-        for device in track.midi_processor().into_iter().chain(track.devices()) {
+        for device in track.midi_processors().iter().chain(track.devices()) {
             record_device_usages(&mut by_asset, track.name(), device);
         }
     }

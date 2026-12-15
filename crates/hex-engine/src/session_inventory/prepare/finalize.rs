@@ -385,7 +385,7 @@ impl PreparedSessionInventory {
                     automation: config.automation.take(),
                     track: config.track,
                     factory,
-                    midi_processor: config.midi_processor.take(),
+                    midi_processors: std::mem::take(&mut config.midi_processors),
                     source_midi_processors: std::mem::take(&mut config.source_midi_processors),
                     resource_factory_inline_bound: config.resource_factory_inline_bound,
                     history_retarget_target: proof,

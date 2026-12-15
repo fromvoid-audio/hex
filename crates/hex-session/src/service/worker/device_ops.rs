@@ -86,18 +86,7 @@ pub(crate) fn arrangement_device_command(
             }
             Ok(match class {
                 NativeDeviceClass::MidiProcessor => {
-                    if let Some(existing) = target.midi_processor() {
-                        Command::from(hex_project::DeviceCommand::ReplaceTrackMidiProcessor {
-                            track,
-                            replacing: existing.id(),
-                            state,
-                        })
-                    } else {
-                        Command::from(hex_project::DeviceCommand::InsertMidiProcessor {
-                            track,
-                            state,
-                        })
-                    }
+                    Command::from(hex_project::DeviceCommand::InsertMidiProcessor { track, state })
                 }
                 NativeDeviceClass::Effect => {
                     Command::from(hex_project::DeviceCommand::InsertDevice {

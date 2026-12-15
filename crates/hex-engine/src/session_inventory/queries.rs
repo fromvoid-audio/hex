@@ -188,7 +188,7 @@ impl PreparedSessionInventory {
             .iter()
             .flat_map(|entry| {
                 entry
-                    .midi_processor
+                    .midi_processors
                     .iter()
                     .chain(entry.source_midi_processors.iter())
             })
@@ -554,14 +554,15 @@ impl PreparedSessionInventory {
             .map(|instrument| instrument.factory.as_ref())
     }
 
-    pub(crate) fn mutable_midi_processor(
+    pub(crate) fn mutable_midi_processors(
         &self,
         track: TrackId,
-    ) -> Option<PreparedMidiProcessorRef<'_>> {
+    ) -> impl Iterator<Item = PreparedMidiProcessorRef<'_>> + '_ {
         self.mutable_instruments
             .iter()
             .find(|instrument| instrument.track == track)
-            .and_then(|instrument| instrument.midi_processor.as_ref())
+            .into_iter()
+            .flat_map(|instrument| instrument.midi_processors.iter())
             .map(|proc| {
                 (
                     proc.identity,

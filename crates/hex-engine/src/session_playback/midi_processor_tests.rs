@@ -2615,3 +2615,85 @@ fn canonical_nested_two_level_midi_rack_matches_pcm_oracle_across_overlaps_inner
             .committed_is_quiescent()
     );
 }
+
+#[test]
+fn multi_stage_track_midi_processor_chain_renders_in_exact_order_and_respects_per_stage_bypass() {
+    use hex_devices::midi_pitch::PitchSettings;
+
+    let render_reference = |note: u8| -> Vec<[f32; 2]> {
+        let (ed, _) = build_subtractive_project(&[(BeatTime::ZERO, beat_frac(1, 32), note, 100)]);
+        let rev = prepare_revision(ed.project());
+        let mut pb = SessionPlayback::new(rev).unwrap();
+        pb.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut out = vec![[0.0_f32; 2]; 512];
+        pb.render(&mut out).unwrap();
+        out
+    };
+
+    let expected_c5 = render_reference(72);
+    let expected_g4 = render_reference(67);
+    assert_ne!(expected_c5, expected_g4);
+
+    let (mut editor, track) =
+        build_subtractive_project(&[(BeatTime::ZERO, beat_frac(1, 32), 60, 100)]);
+
+    let pitch_state = |semitones: i8| {
+        PitchSettings {
+            semitones,
+            ..Default::default()
+        }
+        .encode()
+        .unwrap()
+    };
+    let Created::Device(_stage1) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: pitch_state(7),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("stage 1");
+    };
+    let Created::Device(stage2) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: pitch_state(5),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("stage 2");
+    };
+
+    // Both stages active: 60 + 7 + 5 = 72 (C5).
+    let rev_both = prepare_revision(editor.project());
+    let mut pb_both = SessionPlayback::new(rev_both).unwrap();
+    pb_both.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut actual_both = vec![[0.0_f32; 2]; 512];
+    pb_both.render(&mut actual_both).unwrap();
+    assert_eq!(actual_both, expected_c5);
+    pb_both.apply(SessionPlaybackCommand::Stop).unwrap();
+    assert!(
+        pb_both.mutable_instruments[0]
+            .as_ref()
+            .unwrap()
+            .committed_is_quiescent()
+    );
+
+    // Bypass stage 2: 60 + 7 = 67 (G4).
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+            device: stage2,
+            bypassed: true,
+        }))
+        .unwrap();
+    let rev_stage1_only = prepare_revision(editor.project());
+    let mut pb_stage1 = SessionPlayback::new(rev_stage1_only).unwrap();
+    pb_stage1.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut actual_stage1 = vec![[0.0_f32; 2]; 512];
+    pb_stage1.render(&mut actual_stage1).unwrap();
+    assert_eq!(actual_stage1, expected_g4);
+}
