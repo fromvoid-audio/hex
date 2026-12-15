@@ -683,8 +683,9 @@ fn classify_device(project: &Project, device_id: DeviceId) -> Result<NativeDevic
     }
     if project.tracks().iter().any(|track| {
         track
-            .midi_processor()
-            .is_some_and(|device| device.id() == device_id)
+            .midi_processors()
+            .iter()
+            .any(|device| device.id() == device_id)
     }) {
         return Ok(NativeDeviceClass::MidiProcessor);
     }

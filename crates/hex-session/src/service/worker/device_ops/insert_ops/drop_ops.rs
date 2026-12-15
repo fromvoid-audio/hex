@@ -145,7 +145,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                             .project()
                             .track(track)
                             .ok_or_else(|| "track no longer exists".to_owned())
-                            .and_then(|target| {
+                            .and_then(|_target| {
                                 let state = hex_engine::default_native_device_state_for_class(
                                     class, type_id,
                                 )
@@ -154,22 +154,12 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                                         &reason.to_string(),
                                     )
                                 })?;
-                                if let Some(existing) = target.midi_processor() {
-                                    Ok(Command::from(
-                                        hex_project::DeviceCommand::ReplaceTrackMidiProcessor {
-                                            track,
-                                            replacing: existing.id(),
-                                            state,
-                                        },
-                                    ))
-                                } else {
-                                    Ok(Command::from(
-                                        hex_project::DeviceCommand::InsertMidiProcessor {
-                                            track,
-                                            state,
-                                        },
-                                    ))
-                                }
+                                Ok(Command::from(
+                                    hex_project::DeviceCommand::InsertMidiProcessor {
+                                        track,
+                                        state,
+                                    },
+                                ))
                             }),
                         hex_engine::NativeDeviceClass::Effect => {
                             hex_engine::default_native_device_state_for_class(class, type_id)

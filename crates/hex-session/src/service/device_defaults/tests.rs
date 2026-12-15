@@ -898,6 +898,31 @@ fn midi_processor_catalog_insert_parameter_patch_bypass_replace_and_undo_redo() 
             .map(hex_project::Device::id),
         Some(new_id)
     );
+
+    // Appending a second MIDI processor via TrackCatalogPlacement::Insert builds a 2-stage chain.
+    let chord_type = DeviceTypeId::from_static("hex.midi.chord");
+    service
+        .submit(Request::LoadTrackCatalogDevice {
+            project_generation: 0,
+            revision: restored.state.revision,
+            track,
+            class: NativeDeviceClass::MidiProcessor,
+            type_id: chord_type,
+            placement: crate::service::TrackCatalogPlacement::Insert { before: None },
+            control: std::sync::Arc::default(),
+        })
+        .unwrap();
+    let chained = next_event(&service);
+    assert!(chained.error.is_none(), "{:?}", chained.error);
+    let chain = chained
+        .state
+        .project
+        .track(track)
+        .unwrap()
+        .midi_processors();
+    assert_eq!(chain.len(), 2);
+    assert_eq!(chain[0].id(), new_id);
+    assert_eq!(chain[1].state().type_id(), chord_type);
 }
 
 #[test]

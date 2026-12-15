@@ -229,7 +229,7 @@ pub(crate) fn is_reference_only_asset(project: &Project, asset: AssetId) -> bool
                 return false;
             }
         }
-        for device in track.midi_processor().into_iter().chain(track.devices()) {
+        for device in track.midi_processors().iter().chain(track.devices()) {
             if device_uses_asset(device, asset) {
                 return false;
             }

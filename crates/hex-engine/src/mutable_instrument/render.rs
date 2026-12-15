@@ -82,7 +82,7 @@ impl MutableInstrumentTrackRuntime {
             && self.resources.is_none()
             && self.expression.is_none()
             && self.modulation.is_none()
-            && self.midi_processor.is_none()
+            && self.midi_processors.is_empty()
             && self.source_midi_processors.is_empty()
             && self.output_trim.is_none()
             && !self.bypass_state.is_active()
@@ -120,7 +120,7 @@ impl MutableInstrumentTrackRuntime {
             signals.begin(None);
         }
         self.pair.begin_block();
-        if let Some(stage) = &mut self.midi_processor {
+        for stage in &mut self.midi_processors {
             stage.begin_block();
         }
         for stage in &mut self.source_midi_processors {
@@ -363,7 +363,7 @@ impl MutableInstrumentTrackRuntime {
         )?;
 
         stable_sort_native_events(events);
-        if let Some(stage) = &mut self.midi_processor {
+        for stage in &mut self.midi_processors {
             stage.process_block(events, frames.len(), clock, arrangement_clock)?;
         }
         for stage in &mut self.source_midi_processors {
@@ -543,7 +543,7 @@ impl MutableInstrumentTrackRuntime {
 
     pub(crate) fn commit_metered(&mut self, meter: Option<&hex_lattice::DeviceMeter>) {
         self.pair.commit_block();
-        if let Some(stage) = &mut self.midi_processor {
+        for stage in &mut self.midi_processors {
             stage.commit_block();
         }
         for stage in &mut self.source_midi_processors {
@@ -565,9 +565,9 @@ impl MutableInstrumentTrackRuntime {
         }
         if self.pair.committed_is_quiescent()
             && self
-                .midi_processor
-                .as_ref()
-                .is_none_or(|stage| stage.committed_is_quiescent())
+                .midi_processors
+                .iter()
+                .all(|stage| stage.committed_is_quiescent())
             && self
                 .source_midi_processors
                 .iter()
@@ -582,7 +582,7 @@ impl MutableInstrumentTrackRuntime {
 
     pub(crate) fn rollback_block(&mut self) {
         self.pair.rollback_block();
-        if let Some(stage) = &mut self.midi_processor {
+        for stage in &mut self.midi_processors {
             stage.rollback_block();
         }
         for stage in &mut self.source_midi_processors {
@@ -596,7 +596,7 @@ impl MutableInstrumentTrackRuntime {
 
     pub(crate) fn reset(&mut self) {
         self.pair.reset();
-        if let Some(stage) = &mut self.midi_processor {
+        for stage in &mut self.midi_processors {
             stage.reset();
         }
         for stage in &mut self.source_midi_processors {

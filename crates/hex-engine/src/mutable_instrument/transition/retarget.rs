@@ -117,10 +117,10 @@ impl MutableInstrumentTrackRuntime {
         self.pair
             .retarget_from(&previous.pair, proof)
             .map_err(map_runtime_error)?;
-        if let Some((next, old)) = self
-            .midi_processor
-            .as_mut()
-            .zip(previous.midi_processor.as_ref())
+        for (next, old) in self
+            .midi_processors
+            .iter_mut()
+            .zip(previous.midi_processors.iter())
         {
             next.inherit_from(old)?;
         }
@@ -207,9 +207,9 @@ impl MutableInstrumentTrackRuntime {
             ledger.pending_len == 0 && ledger.scratch.iter().all(Option::is_none)
         }) && self.pair.speculative_is_quiescent()
             && self
-                .midi_processor
-                .as_ref()
-                .is_none_or(|stage| stage.speculative_is_quiescent())
+                .midi_processors
+                .iter()
+                .all(|stage| stage.speculative_is_quiescent())
             && self
                 .source_midi_processors
                 .iter()

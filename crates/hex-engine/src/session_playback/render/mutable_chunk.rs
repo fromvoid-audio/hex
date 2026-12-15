@@ -108,20 +108,29 @@ pub(super) fn render_mutable_instrument_chunk<
         }
         processing.for_source(track.source_id(), track.instrument_id)
     });
-    let midi_proc_applied = if !output.is_empty()
+    let mut midi_proc_applied = None;
+    if !output.is_empty()
         && let Some(track) = context.revision.arrangement().tracks().get(index)
         && let Some(track_id) = track.canonical_track_id()
         && let Some(runtime) = context.runtimes.get_mut(index).and_then(Option::as_mut)
-        && let Some(midi_id) = runtime.midi_processor_identity()
-        && let Some(input) = processing
-            .as_ref()
-            .and_then(|processing| processing.for_track_device(track_id, midi_id))
+        && let Some(processing) = processing.as_ref()
     {
-        runtime.set_midi_processor_transient(input.operation.value());
-        Some((track_id, midi_id))
-    } else {
-        None
-    };
+        let mut matched: Option<(
+            std::num::NonZeroU64,
+            Option<hex_lattice::NativeTransientValue>,
+        )> = None;
+        for midi_id in runtime.midi_processor_identities() {
+            if let Some(input) = processing.for_track_device(track_id, midi_id) {
+                matched = Some((midi_id, input.operation.value()));
+                break;
+            }
+        }
+        if let Some((midi_id, value)) = matched
+            && runtime.set_midi_processor_transient(midi_id, value)
+        {
+            midi_proc_applied = Some((track_id, midi_id));
+        }
+    }
     let mut source_midi_applied = false;
     if !output.is_empty()
         && let Some(track) = context.revision.arrangement().tracks().get(index)

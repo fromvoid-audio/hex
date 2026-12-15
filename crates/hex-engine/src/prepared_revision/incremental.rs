@@ -195,7 +195,7 @@ fn classify_delta(
             || old_track.instrument_position() != new_track.instrument_position()
             || old_track.group_output_mutes() != new_track.group_output_mutes()
             || old_track.mute_marks().ne(new_track.mute_marks())
-            || old_track.midi_processor() != new_track.midi_processor()
+            || old_track.midi_processors() != new_track.midi_processors()
             || old_track.instrument() != new_track.instrument()
             || old_track.clips() != new_track.clips()
             || old_track.automation_mode().reads_automation()
@@ -240,7 +240,7 @@ fn classify_delta(
                     && !source.post_instrument_effects().is_empty()
             });
             if new_track.is_frozen()
-                || new_track.midi_processor().is_some()
+                || !new_track.midi_processors().is_empty()
                 || has_source_post_effects
                 || !chain_supports_incremental_bypass_toggle(new_track.devices())
             {
