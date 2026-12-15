@@ -44,6 +44,45 @@ fn signed_synths_match_native_voices() {
             .unwrap();
         let base = package.default_state().unwrap();
         let native = stock.default_state().unwrap();
+        for sample_rate in [44_100, 48_000, 96_000] {
+            let ctx = DevicePreparationContext {
+                sample_rate,
+                tuning: &TuningTable::default(),
+                resources: &EMPTY_DEVICE_RESOURCES,
+            };
+            let factory = package
+                .prepare_instrument(&base, &ctx)
+                .unwrap()
+                .prepare_mutable_runtime()
+                .unwrap()
+                .unwrap();
+            let reference = stock.prepare_instrument(&native, &ctx).unwrap();
+            let voice = if name == "operator" {
+                reference.prepare_mutable_continuation_runtime()
+            } else {
+                reference.prepare_mutable_runtime()
+            }
+            .unwrap();
+            if let Some(voice) = voice {
+                assert_eq!(
+                    factory.max_release_tail_frames(),
+                    voice.max_release_tail_frames(),
+                    "{name} at {sample_rate} Hz"
+                );
+            }
+            let limits = hex_lattice::NativeInstrumentRuntimeLimits {
+                max_pair_bytes: 2 * 1024 * 1024,
+                max_events_per_block: 259,
+                max_active_occurrences: 64,
+                max_tail_frames: u64::from(sample_rate) * 600,
+            };
+            let result = hex_lattice::NativeInstrumentRuntimePair::new(factory.as_ref(), limits);
+            assert!(
+                result.is_ok(),
+                "{name} admission at {sample_rate} Hz: {:?}",
+                result.err()
+            );
+        }
         let mut descriptors = stock.descriptors_for_state(&native).unwrap();
         if name == "operator" {
             assert_eq!(descriptors.len(), 518);

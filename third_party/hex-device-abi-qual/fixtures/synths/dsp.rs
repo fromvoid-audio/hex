@@ -122,7 +122,7 @@ pub extern "C" fn synth_new(name: &[u8; 128], sample_rate: u32) -> Option<Box<Sy
     if d.type_id() == hex_devices::SINE_INSTRUMENT_TYPE_ID {
         return Some(Box::new(Synth::Analytic(sine::Bank::new(sample_rate)?)));
     }
-    prepare(name, sample_rate, None)
+    prepare(name, sample_rate, None, &mut 0)
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn synth_prepare(
@@ -130,10 +130,16 @@ pub extern "C" fn synth_prepare(
     sample_rate: u32,
     values: &[f32; PACKAGE_ABI_WIDE_PARAMS as usize],
     count: u32,
+    tail: &mut u32,
 ) -> Option<Box<Synth>> {
-    prepare(name, sample_rate, Some(values.get(..count as usize)?))
+    prepare(name, sample_rate, Some(values.get(..count as usize)?), tail)
 }
-fn prepare(name: &[u8; 128], sample_rate: u32, values: Option<&[f32]>) -> Option<Box<Synth>> {
+fn prepare(
+    name: &[u8; 128],
+    sample_rate: u32,
+    values: Option<&[f32]>,
+    tail: &mut u32,
+) -> Option<Box<Synth>> {
     let d = definition(name)?;
     let meta = metadata(name)?;
     let mut state = d.default_state().ok()?;
@@ -167,6 +173,7 @@ fn prepare(name: &[u8; 128], sample_rate: u32, values: Option<&[f32]>) -> Option
     {
         return None;
     }
+    *tail = u32::try_from(factory.max_release_tail_frames()).ok()?;
     Some(Box::new(Synth::Mutable(Voices {
         runtime: factory.create_runtime(),
         controls: Controls {

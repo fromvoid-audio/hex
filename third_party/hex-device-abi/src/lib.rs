@@ -84,7 +84,22 @@ impl PackageModule {
 impl PackageInstance {
     /// Control only. Configure the full parameter table before rendering.
     pub fn prepare_parameters(&mut self, values: &[f32]) -> Result<u32, AbiStatus> {
-        self.0.prepare_parameters(values)
+        self.0
+            .prepare_parameters(values)
+            .map(|[latency, _]| latency)
+    }
+    /// Control only. Report the release bound of the prepared instrument and
+    /// check that its latency agrees with the published fixed latency.
+    pub fn prepare_instrument(
+        &mut self,
+        values: &[f32],
+        expected_latency: u32,
+    ) -> Result<u32, AbiStatus> {
+        let [latency, tail] = self.0.prepare_parameters(values)?;
+        if latency != expected_latency {
+            return Err(AbiStatus::InvalidArg);
+        }
+        Ok(tail)
     }
     /// Set the clock for the following bounded chunk. Empty means unavailable.
     pub fn send_clock(&mut self, frames: &[hex_lattice_contract::package_abi::AbiClockFrame]) {

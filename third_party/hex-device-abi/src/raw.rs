@@ -479,7 +479,7 @@ impl RawPackageModule {
 }
 
 impl RawPackageInstance {
-    pub(crate) fn prepare_parameters(&mut self, values: &[f32]) -> Result<u32, AbiStatus> {
+    pub(crate) fn prepare_parameters(&mut self, values: &[f32]) -> Result<[u32; 2], AbiStatus> {
         if crate::is_in_realtime_callback() {
             return Err(AbiStatus::InvalidState);
         }
@@ -489,16 +489,29 @@ impl RawPackageInstance {
         {
             return Err(AbiStatus::InvalidArg);
         }
-        let mut latency = 0;
-        // SAFETY: Control owns the live instance and lends the exact declared
-        // number of initialized values and a writable u32 only for this call.
+        let descriptor = &self.lease.descriptor;
+        let reports_tail =
+            descriptor.capabilities & hex_lattice_contract::package_abi::CAP_PREPARED_TAIL != 0;
+        let mut timing = [0, u32::MAX];
+        // SAFETY: Control owns the live instance and lends the declared values
+        // and two writable u32s for this call. Legacy modules write only the first.
         let status = AbiStatus::from_i32(unsafe {
-            prepare(self.ptr, values.as_ptr(), values.len() as u32, &mut latency)
+            prepare(
+                self.ptr,
+                values.as_ptr(),
+                values.len() as u32,
+                timing.as_mut_ptr(),
+            )
         });
         if status != AbiStatus::Ok {
             return Err(status);
         }
-        Ok(latency)
+        if !reports_tail {
+            timing[1] = descriptor.tail_frames;
+        } else if timing[1] == u32::MAX || timing[1] > descriptor.tail_frames {
+            return Err(AbiStatus::InvalidArg);
+        }
+        Ok(timing)
     }
 
     pub(crate) fn send_clock(

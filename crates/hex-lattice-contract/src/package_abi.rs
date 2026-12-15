@@ -110,6 +110,9 @@ pub const CAP_INSTRUMENT_RESET: u64 = 1 << 16;
 /// Prepare the full typed instrument parameter bank on control. Setup-only
 /// descriptors remain editable, but do not participate in runtime events.
 pub const CAP_INSTRUMENT_PREPARE: u64 = 1 << 17;
+/// Prepare returns latency followed by the configured release bound, in
+/// frames at this instance's rate. The descriptor still bounds every rate.
+pub const CAP_PREPARED_TAIL: u64 = 1 << 18;
 /// Default limit for sample-offset parameter events per process call.
 pub const PACKAGE_ABI_MAX_PARAM_EVENTS: u32 = 64;
 /// Maximum sample-offset MIDI/note events per process call.
@@ -211,7 +214,8 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_EFFECT_PREPARE
     | CAP_WIDE_PARAMETERS
     | CAP_INSTRUMENT_RESET
-    | CAP_INSTRUMENT_PREPARE;
+    | CAP_INSTRUMENT_PREPARE
+    | CAP_PREPARED_TAIL;
 
 /// Note & expressive event kinds in [`AbiNoteEvent::kind`].
 pub const NOTE_EVENT_ON: u32 = 1;
@@ -326,6 +330,11 @@ impl AbiDescriptor {
         }
         if (self.capabilities & !CAP_KNOWN_MASK_V1) != 0 {
             return Err(AbiStatus::UnsupportedAbi);
+        }
+        if self.capabilities & CAP_PREPARED_TAIL != 0
+            && self.capabilities & CAP_INSTRUMENT_PREPARE == 0
+        {
+            return Err(AbiStatus::InvalidArg);
         }
         if self.capabilities & CAP_INSTRUMENT_PREPARE != 0
             && (self.capabilities & CAP_STATE_PERSISTENCE != 0

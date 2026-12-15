@@ -1159,6 +1159,8 @@ static int32_t d(HexAbiDescriptor* o) {
     o->capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_PARAMETER_EVENTS | HEX_CAP_ZERO_LATENCY;
     if (PARAM_COUNT > HEX_PACKAGE_ABI_MAX_PARAMS) o->capabilities |= HEX_CAP_WIDE_PARAMETERS;
     if (PREPARE) o->capabilities |= HEX_CAP_TYPED_PARAMETERS | HEX_CAP_INSTRUMENT_PREPARE;
+    if (TIMED) o->capabilities |= HEX_CAP_PREPARED_TAIL;
+    o->tail_frames = 99u;
     o->parameter_count = PARAM_COUNT;
     write_str(o->type_id, HEX_PACKAGE_ABI_MAX_TYPE_ID_BYTES, "hex.pkg.nopersist", &o->type_id_len);
     return HEX_ABI_OK;
@@ -1179,6 +1181,7 @@ static int32_t c(uint32_t sr, void** out) {
 int32_t hex_device_abi_v1_prepare(void *i, const float *values, uint32_t n, uint32_t *latency) {
     if (n != 3 || values[0] > 1.75f || values[1] != 0.25f) return HEX_ABI_INVALID_ARG;
     *latency = values[0] == 1.5f ? 1u : 0u;
+    if (TIMED && values[0] != 1.0f) latency[1] = values[0] == 0.5f ? 100u : 23u;
     ((NoPersist*)i)->level = values[0] - values[1];
     return HEX_ABI_OK;
 }
@@ -1210,13 +1213,14 @@ int32_t hex_device_abi_v1_entry(uint32_t v, HexAbiVtableV1* vt) {
     vt->abi_version = v; vt->describe = d; vt->parameter_descriptor = pd; vt->create = c; vt->destroy = x; vt->set_state = ss_noop; vt->get_state = gs_noop; vt->process = p; return HEX_ABI_OK;
 }
 "#;
-    for count in [1, 518, 3] {
+    for (count, timed) in [(1, 0), (518, 0), (3, 0), (3, 1)] {
         // Descriptors arrive in reverse order. Only the last runtime slot
         // controls the output, and only if the whole bank arrived together.
         let setup = u8::from(count == 3);
-        let source =
-            format!("#define PARAM_COUNT {count}u\n#define PREPARE {setup}\n{c_no_persist}");
-        let np_dylib = compile_inline_fixture(&tmp, &format!("nopersist{count}"), &source);
+        let source = format!(
+            "#define PARAM_COUNT {count}u\n#define PREPARE {setup}\n#define TIMED {timed}\n{c_no_persist}"
+        );
+        let np_dylib = compile_inline_fixture(&tmp, &format!("nopersist{count}_{timed}"), &source);
         let np_def =
             InstalledPackageInstrument::load_on_control(&np_dylib, "hex.factory", [0x77; 32])
                 .unwrap();
@@ -1233,11 +1237,19 @@ int32_t hex_device_abi_v1_entry(uint32_t v, HexAbiVtableV1* vt) {
             .unwrap();
         let prepared = reg.prepare_instrument(&authored_state, &ctx).unwrap();
         let factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
+        assert_eq!(
+            factory.max_release_tail_frames(),
+            if timed == 1 { 23 } else { 99 }
+        );
         if count == 3 {
             let lanes = factory.parameter_automation_descriptors();
             assert_eq!(lanes.len(), 1);
             assert_eq!(lanes[0].id.value(), 1);
-            for invalid in [2., 1.5] {
+            for &invalid in if timed == 1 {
+                &[2., 1.5, 1., 0.5][..]
+            } else {
+                &[2., 1.5][..]
+            } {
                 let rejected = reg
                     .patch_parameter(
                         &default_state,

@@ -35,6 +35,10 @@ extern "C" {
 /* Export hex_device_abi_v1_prepare. Input is the complete descriptor-order
    table. Return descriptor latency. Setup controls receive no process events. */
 #define HEX_CAP_INSTRUMENT_PREPARE (1ull << 17)
+/* Requires HEX_CAP_INSTRUMENT_PREPARE. The last prepare argument then
+   points to two writable uint32_t values: latency and maximum release in
+   frames at the current rate. Release must not exceed descriptor.tail_frames. */
+#define HEX_CAP_PREPARED_TAIL (1ull << 18)
 #define HEX_CAP_INSTRUMENT (1ull << 1)
 #define HEX_CAP_PARAMETER_EVENTS (1ull << 2)
 #define HEX_CAP_NOTE_EVENTS (1ull << 3)
