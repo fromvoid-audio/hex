@@ -58,7 +58,7 @@ pub(super) fn db_scale_ruler(theme: impl theme::ThemeSource, meter_height: f32, 
                     .h(px(9.0))
                     .flex()
                     .items_center()
-                    .text_size(px(7.5))
+                    .text_size(px(9.0))
                     .line_height(px(8.0))
                     .text_color(rgb(if is_unity { text } else { muted }))
                     .child(theme::text(tick.label)),

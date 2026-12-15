@@ -337,6 +337,7 @@ mod transport;
 mod transport_selection;
 mod trim;
 mod tuning;
+mod ui_scale_settings;
 mod update_flow;
 mod viewport;
 mod waveform;

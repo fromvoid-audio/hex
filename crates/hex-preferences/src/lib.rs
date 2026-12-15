@@ -22,6 +22,7 @@ mod silence_removal;
 mod storage;
 mod theme;
 mod track_defaults;
+mod ui_scale;
 mod vst3_editor;
 pub mod vst3_parameter_cache;
 mod waveform_threshold;
@@ -76,6 +77,10 @@ pub use theme::{
 };
 pub use track_defaults::{
     TrackDefaults, load_track_defaults, save_track_defaults, track_defaults_path,
+};
+pub use ui_scale::{
+    BASE_REM_SIZE_PX, DEFAULT_UI_SCALE_PERCENT, SUPPORTED_UI_SCALES, UiScalePreferences,
+    load_ui_scale_preferences, save_ui_scale_preferences, ui_scale_preferences_path,
 };
 pub use vst3_editor::{
     Vst3EditorPreferences, load_vst3_editor_preferences, save_vst3_editor_preferences,

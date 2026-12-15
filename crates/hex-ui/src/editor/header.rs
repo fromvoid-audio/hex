@@ -5,16 +5,16 @@ use gpui::{App, ClickEvent, Window};
 use gpui::{Div, Stateful, div, prelude::*, px, rgb};
 use std::path::Path;
 
-pub(super) const TOOLBAR_HEIGHT: f32 = 22.0;
+pub(super) const TOOLBAR_HEIGHT: f32 = 23.0;
 /// Overlays leave the first toolbar row clear for native window controls.
 pub(super) const WINDOW_CONTROL_HEIGHT: f32 = TOOLBAR_HEIGHT;
 // Keep every transport action, full view name and useful output status at the
 // minimum window width. Reserve the wide single-row bar for the three-zone
 // layout with the longest input policy, position readout and status indicators.
 pub(super) const WIDE_TOOLBAR_MIN_WIDTH: f32 = if cfg!(target_os = "windows") {
-    1_420.0
+    1_460.0
 } else {
-    1_380.0
+    1_420.0
 };
 pub(super) fn toolbar_height(width: f32) -> f32 {
     if width < WIDE_TOOLBAR_MIN_WIDTH {
@@ -24,7 +24,8 @@ pub(super) fn toolbar_height(width: f32) -> f32 {
         TOOLBAR_HEIGHT
     }
 }
-pub(super) const CONTROL_SIZE: f32 = 18.0;
+pub(super) const CONTROL_SIZE: f32 = 20.0;
+const WINDOW_CONTROL_HIT_SIZE: f32 = 18.0;
 
 pub(super) fn project_title(document_path: Option<&Path>) -> String {
     document_path
@@ -79,7 +80,7 @@ pub(super) fn window_controls(
                     TitlebarControl::Minimize => "window-control-minimize".into(),
                     TitlebarControl::Fullscreen => "window-control-fullscreen".into(),
                 })
-                .size(px(16.0))
+                .size(px(WINDOW_CONTROL_HIT_SIZE))
                 .group("window-control")
                 .flex_shrink_0()
                 .flex()
@@ -96,7 +97,7 @@ pub(super) fn window_controls(
                 })
                 .child(
                     div()
-                        .size(px(10.0))
+                        .size(px(11.0))
                         .rounded_full()
                         .bg(rgb(muted))
                         .group_hover("window-control", move |style| style.bg(rgb(hover_color))),
@@ -519,7 +520,13 @@ mod ui_tests {
                     "window-control-fullscreen",
                 ] {
                     let control = visual.debug_bounds(selector).unwrap();
-                    assert_eq!(control.size, gpui::size(px(16.0), px(16.0)));
+                    assert_eq!(
+                        control.size,
+                        gpui::size(
+                            px(super::WINDOW_CONTROL_HIT_SIZE),
+                            px(super::WINDOW_CONTROL_HIT_SIZE)
+                        )
+                    );
                     assert!(control.left() >= right && control.right() <= tempo.left());
                     assert!(control.bottom() <= toolbar.top() + px(super::WINDOW_CONTROL_HEIGHT));
                     right = control.right();

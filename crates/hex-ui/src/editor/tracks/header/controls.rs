@@ -33,7 +33,7 @@ impl EditorView {
         )
         .debug_selector(move || format!("track-audio-arm-{}", track.value()))
         .w(px(16.0))
-        .h(px(14.0))
+        .h(px(16.0))
         .text_size(px(10.0))
         .border_1()
         .border_color(rgb(theme::control_style(active_theme).border))
@@ -324,7 +324,7 @@ impl EditorView {
         }))
         .debug_selector(move || format!("track-solo-{}", track_id.value()))
         .w(px(16.0))
-        .h(px(14.0))
+        .h(px(16.0))
         .text_size(px(10.0))
         .border_1()
         .border_color(rgb(solo_border))
@@ -343,8 +343,8 @@ impl EditorView {
             "show track gain automation",
             ("gain-lane", track_id.value()),
         )
-        .w(px(14.0))
-        .h(px(14.0))
+        .w(px(16.0))
+        .h(px(16.0))
         .px_0()
         .debug_selector(move || format!("gain-lane-show-{}", track_id.value()))
         .on_click(cx.listener(move |view, _, window, cx| {
@@ -357,8 +357,8 @@ impl EditorView {
             "edit return sends",
             ("track-return-sends", track_id.value()),
         )
-        .w(px(14.0))
-        .h(px(14.0))
+        .w(px(16.0))
+        .h(px(16.0))
         .px_0()
         .debug_selector(move || format!("track-return-sends-{}", track_id.value()))
         .on_click(cx.listener(move |view, _, _, cx| {
