@@ -78,6 +78,16 @@ extern "C" {
    void hex_device_abi_v1_finish_block(void*, uint32_t commit) ends it
    synchronously instead of deferring restore to the next process call. */
 #define HEX_CAP_FINISH_BLOCK (1ull << 12)
+/* Effect only. Requires HEX_CAP_FINISH_BLOCK. Drain after commit, never
+   retain the output or allocate. Report 1 for a reading, 0 for none. */
+#define HEX_CAP_DYNAMICS_METER (1ull << 22)
+typedef struct {
+    float reduction_db[2]; /* positive attenuation, left then right */
+    float post_input_peak; /* linear detector peak */
+    uint32_t clipped;      /* 0 or 1 */
+} HexAbiDynamicsMeter;
+typedef uint32_t (*HexTakeDynamicsMeterFn)(void *, HexAbiDynamicsMeter *);
+
 /* Before each effect chunk, copy the borrowed frames for the following
    process call. Count zero means no clock. Zero tempo means unavailable. */
 #define HEX_CAP_EFFECT_CLOCK (1ull << 13)

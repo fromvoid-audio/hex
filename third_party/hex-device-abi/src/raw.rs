@@ -164,6 +164,10 @@ struct AbiVtableV1 {
 }
 
 type PrepareFn = unsafe extern "C" fn(*mut c_void, *const f32, u32, *mut u32) -> i32;
+type MeterFn = unsafe extern "C" fn(
+    *mut c_void,
+    *mut hex_lattice_contract::package_abi::AbiDynamicsMeter,
+) -> u32;
 type ClockFn =
     unsafe extern "C" fn(*mut c_void, *const hex_lattice_contract::package_abi::AbiClockFrame, u32);
 type FinishFn = unsafe extern "C" fn(*mut c_void, u32);
@@ -174,6 +178,7 @@ struct LibraryLease {
     history: Option<(CopyHistoryFn, QuietFn)>,
     prepare: Option<PrepareFn>,
     clock: Option<ClockFn>,
+    meter: Option<MeterFn>,
     finish: Option<FinishFn>,
     library: Option<Library>,
     vtable: AbiVtableV1,
@@ -436,6 +441,18 @@ impl RawPackageModule {
             } else {
                 None
             };
+        let meter =
+            if descriptor.capabilities & hex_lattice_contract::package_abi::CAP_DYNAMICS_METER != 0
+            {
+                // SAFETY: v1 metering requires this exact symbol and C signature.
+                Some(unsafe {
+                    *handle
+                        .get::<MeterFn>(b"hex_device_abi_v1_take_dynamics_meter\0")
+                        .map_err(|_| AbiStatus::UnsupportedAbi)?
+                })
+            } else {
+                None
+            };
         let clock =
             if descriptor.capabilities & hex_lattice_contract::package_abi::CAP_EFFECT_CLOCK != 0 {
                 // SAFETY: Negotiation requires this exact symbol and signature.
@@ -495,6 +512,7 @@ impl RawPackageModule {
                 history,
                 finish,
                 clock,
+                meter,
                 prepare,
                 vtable,
                 resource_vtable,
@@ -623,6 +641,17 @@ impl RawPackageInstance {
             return Err(AbiStatus::InvalidArg);
         }
         Ok(timing)
+    }
+
+    pub(crate) fn take_dynamics_meter(
+        &mut self,
+    ) -> Option<hex_lattice_contract::package_abi::AbiDynamicsMeter> {
+        let take = self.lease.meter?;
+        let mut reading = hex_lattice_contract::package_abi::AbiDynamicsMeter::default();
+        // SAFETY: the live lease owns the symbol and instance. The exclusive
+        // output borrow lasts only for this synchronous, non-retaining call.
+        let present = unsafe { take(self.ptr, &mut reading) };
+        (present == 1 && reading.is_valid()).then_some(reading)
     }
 
     pub(crate) fn send_clock(
@@ -1150,6 +1179,7 @@ mod tests {
             history: None,
             finish: None,
             clock: None,
+            meter: None,
             prepare: None,
             descriptor: AbiDescriptor {
                 struct_size: std::mem::size_of::<AbiDescriptor>() as u32,
@@ -1241,6 +1271,7 @@ mod tests {
                 history: None,
                 finish: None,
                 clock: None,
+                meter: None,
                 prepare: None,
                 descriptor: AbiDescriptor {
                     struct_size: std::mem::size_of::<AbiDescriptor>() as u32,
@@ -1340,6 +1371,7 @@ mod tests {
             history: None,
             finish: None,
             clock: None,
+            meter: None,
             prepare: None,
             descriptor: AbiDescriptor {
                 struct_size: std::mem::size_of::<AbiDescriptor>() as u32,

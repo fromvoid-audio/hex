@@ -142,6 +142,19 @@ pub extern "C" fn effect_quiet(src: &Processor) -> u32 {
     u32::from(src.runtime.speculative_is_quiescent())
 }
 #[unsafe(no_mangle)]
+pub extern "C" fn effect_meter(p: &mut Processor, out: &mut AbiDynamicsMeter) -> u32 {
+    let Some(meter) = p.runtime.take_dynamics_meter() else {
+        return 0;
+    };
+    *out = AbiDynamicsMeter {
+        reduction_db: meter.reduction_db,
+        post_input_peak: meter.post_input_peak,
+        clipped: u32::from(meter.clipped),
+    };
+    1
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn effect_finish(p: &mut Processor, commit: u32) {
     if commit != 0 {
         p.runtime.commit_block()

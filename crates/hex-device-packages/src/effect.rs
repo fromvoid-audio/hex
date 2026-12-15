@@ -887,6 +887,18 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
         }
     }
 
+    fn take_dynamics_meter(&mut self) -> Option<hex_lattice::DynamicsMeter> {
+        if self.faulted {
+            return None;
+        }
+        let meter = self.instance.take_dynamics_meter()?;
+        Some(hex_lattice::DynamicsMeter {
+            reduction_db: meter.reduction_db,
+            post_input_peak: meter.post_input_peak,
+            clipped: meter.clipped == 1,
+        })
+    }
+
     fn committed_is_quiescent(&self) -> bool {
         self.faulted || self.committed_tail_remaining == 0
     }

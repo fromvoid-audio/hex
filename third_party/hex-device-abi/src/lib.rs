@@ -110,6 +110,12 @@ impl PackageInstance {
     pub fn send_clock(&mut self, frames: &[hex_lattice_contract::package_abi::AbiClockFrame]) {
         self.0.send_clock(frames)
     }
+    /// Drain committed telemetry once, ignoring malformed or missing readings.
+    pub fn take_dynamics_meter(
+        &mut self,
+    ) -> Option<hex_lattice_contract::package_abi::AbiDynamicsMeter> {
+        self.0.take_dynamics_meter()
+    }
     /// Finish an opt-in module transaction. False means use snapshot rollback.
     pub fn finish_block(&mut self, commit: bool) -> bool {
         self.0.finish_block(commit)
