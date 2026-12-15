@@ -162,6 +162,10 @@ pub const PARAM_UNIT_MASK: u32 = 0xff00;
 pub const CAP_FINISH_BLOCK: u64 = 1 << 12;
 /// Borrow the exact performance beat and tempo at every effect input frame.
 pub const CAP_EFFECT_CLOCK: u64 = 1 << 13;
+/// Configure an effect on control and report latency at the actual rate.
+pub const CAP_EFFECT_PREPARE: u64 = 1 << 14;
+/// One setup-only selector (for example lookahead), never a realtime lane.
+pub const PARAM_SETUP: u32 = 1 << 16;
 #[derive(Clone, Copy, Debug, Default)]
 #[repr(C)]
 pub struct AbiClockFrame {
@@ -193,7 +197,8 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_TYPED_PARAMETERS
     | CAP_PROCESS_HISTORY
     | CAP_FINISH_BLOCK
-    | CAP_EFFECT_CLOCK;
+    | CAP_EFFECT_CLOCK
+    | CAP_EFFECT_PREPARE;
 
 /// Note & expressive event kinds in [`AbiNoteEvent::kind`].
 pub const NOTE_EVENT_ON: u32 = 1;
@@ -309,11 +314,20 @@ impl AbiDescriptor {
         if (self.capabilities & !CAP_KNOWN_MASK_V1) != 0 {
             return Err(AbiStatus::UnsupportedAbi);
         }
+        if self.capabilities & CAP_EFFECT_PREPARE != 0
+            && (self.device_kind != DEVICE_KIND_AUDIO_EFFECT
+                || self.capabilities & (CAP_STATE_PERSISTENCE | CAP_ZERO_LATENCY) != 0
+                || self.reported_latency_frames != 0)
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
         if self.capabilities & CAP_FINISH_BLOCK != 0 && self.capabilities & CAP_PROCESS_HISTORY == 0
         {
             return Err(AbiStatus::InvalidArg);
         }
-        if self.capabilities & (CAP_STEREO_SIDECHAIN | CAP_PROCESS_HISTORY | CAP_EFFECT_CLOCK) != 0
+        if self.capabilities
+            & (CAP_STEREO_SIDECHAIN | CAP_PROCESS_HISTORY | CAP_EFFECT_CLOCK | CAP_EFFECT_PREPARE)
+            != 0
             && self.device_kind != DEVICE_KIND_AUDIO_EFFECT
         {
             return Err(AbiStatus::InvalidArg);
@@ -375,8 +389,13 @@ impl AbiParameterDescriptor {
         if capabilities & CAP_TYPED_PARAMETERS == 0 {
             return Ok(0);
         }
+        if self.flags & PARAM_SETUP != 0
+            && (capabilities & CAP_EFFECT_PREPARE == 0 || self.flags != PARAM_SETUP | PARAM_CHOICE)
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
         let unit = (self.flags & PARAM_UNIT_MASK) >> 8;
-        let kind = self.flags & !(PARAM_STEREO_ONLY | PARAM_UNIT_MASK);
+        let kind = self.flags & !(PARAM_STEREO_ONLY | PARAM_UNIT_MASK | PARAM_SETUP);
         if unit as usize >= PARAM_UNITS.len()
             || (unit != 0 && !matches!(kind, 0 | PARAM_LOG | PARAM_AMPLITUDE))
         {
@@ -979,6 +998,12 @@ mod tests {
         param.default_value = 1.5;
         assert!(param.parameter_flags(CAP_TYPED_PARAMETERS).is_err());
         param.default_value = 0.;
+        param.flags = PARAM_CHOICE | PARAM_SETUP;
+        assert!(param.parameter_flags(CAP_TYPED_PARAMETERS).is_err());
+        assert_eq!(
+            param.parameter_flags(CAP_TYPED_PARAMETERS | CAP_EFFECT_PREPARE),
+            Ok(PARAM_CHOICE | PARAM_SETUP)
+        );
         param.flags = PARAM_CHOICE;
         param.max = 63.;
         assert_eq!(

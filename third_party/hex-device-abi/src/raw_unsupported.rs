@@ -60,6 +60,9 @@ impl RawPackageModule {
 }
 
 impl RawPackageInstance {
+    pub(crate) fn prepare_effect(&mut self, _values: &[f32]) -> Result<u32, AbiStatus> {
+        Err(AbiStatus::UnsupportedAbi)
+    }
     pub(crate) fn send_clock(
         &mut self,
         _frames: &[hex_lattice_contract::package_abi::AbiClockFrame],

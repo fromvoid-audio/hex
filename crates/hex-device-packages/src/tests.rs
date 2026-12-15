@@ -1770,3 +1770,51 @@ fn sidechain_negotiation_refuses_unmatched_keys_before_invoking_native_code() {
         }
     }
 }
+
+#[test]
+fn configured_effect_refuses_excessive_or_inconsistent_latency_before_rendering() {
+    let tmp = TempDir::new("configured");
+    let mut source = include_str!("../../../third_party/hex-device-abi-qual/fixtures/utility_v1.c")
+        .replace(
+            "HEX_CAP_ZERO_LATENCY | HEX_CAP_STATE_PERSISTENCE",
+            "HEX_CAP_EFFECT_PREPARE",
+        );
+    source.push_str(r#"
+int32_t hex_device_abi_v1_prepare(void* instance, const float* values, uint32_t count, uint32_t* latency) {
+    static uint32_t sequence;
+    if (!instance || !values || count != 5 || !latency) return HEX_ABI_INVALID_ARG;
+    *latency = values[0] > 1 ? 4097 : ++sequence;
+    return HEX_ABI_OK;
+}
+"#);
+    let lib = compile_inline_fixture(&tmp, "configured", &source);
+    let definition =
+        InstalledPackageEffect::load_on_control(&lib, "hex.factory", [0x34; 32]).unwrap();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48000,
+        tuning: &TuningTable::default(),
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let default = definition.default_state().unwrap();
+    let excessive = definition
+        .patch_parameter(
+            &default,
+            ParameterId::from_static(1),
+            ParameterValue::Float(2.),
+        )
+        .unwrap();
+    assert!(matches!(
+        definition.prepare_runtime_factory(&excessive, &ctx),
+        Err(DeviceContractError::UnsupportedProcessingClass)
+    ));
+    let Some(PreparedProcessorFactory::Owned(factory)) =
+        definition.prepare_runtime_factory(&default, &ctx).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(factory.algorithmic_latency_frames(), Some(1));
+    assert!(matches!(
+        factory.create_runtime(),
+        Err(DeviceContractError::InvalidDescriptor)
+    ));
+}

@@ -82,6 +82,10 @@ impl PackageModule {
 }
 
 impl PackageInstance {
+    /// Control only. Configure the full parameter table before rendering.
+    pub fn prepare_effect(&mut self, values: &[f32]) -> Result<u32, AbiStatus> {
+        self.0.prepare_effect(values)
+    }
     /// Set the clock for the following bounded chunk. Empty means unavailable.
     pub fn send_clock(&mut self, frames: &[hex_lattice_contract::package_abi::AbiClockFrame]) {
         self.0.send_clock(frames)
