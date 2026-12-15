@@ -342,6 +342,7 @@ fn native_effect_export_case(limit: u64, refusal: Option<&str>) {
     let refused = super::super::resident_sections::run_callback(
         &mut h,
         Request::ExportRange {
+            options: hex_session::service::ExportOptions::default(),
             path: original.clone(),
             start: 0,
             frames: Some(1024),

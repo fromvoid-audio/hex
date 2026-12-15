@@ -6475,6 +6475,7 @@ fn installed_instrument_and_effect_export_with_streamed_audio() {
         let refused = super::super::resident_sections::run_callback(
             &mut h,
             Request::ExportRange {
+                options: hex_session::service::ExportOptions::default(),
                 path: destination.clone(),
                 start: 0,
                 frames: Some(1024),

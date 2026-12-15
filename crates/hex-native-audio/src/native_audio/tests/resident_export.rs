@@ -400,6 +400,7 @@ fn streamed_long_repitch_export_matches_resident_prefix() {
             let control = ExportControl::default();
             assert!(control.cancel());
             h.run(Request::ExportRange {
+                options: hex_session::service::ExportOptions::default(),
                 path: existing.clone(),
                 start: 128,
                 frames: Some(512),
@@ -500,6 +501,7 @@ fn streamed_long_pitch_fade_export_matches_resident_prefix() {
             let control = ExportControl::default();
             assert!(control.cancel());
             h.run(Request::ExportRange {
+                options: hex_session::service::ExportOptions::default(),
                 path: existing.clone(),
                 start: 128,
                 frames: Some(512),
