@@ -16,7 +16,7 @@ impl Source {
         let meta = &self.meta;
         meta.validate().ok()?;
         let n = usize::try_from(meta.frame_count).ok()?;
-        if n > hex_devices::wavetable::MAX_TOTAL_FRAMES
+        if n > hex_devices::sampler::MAX_SAMPLE_FRAMES
             || self.samples.is_null()
             || !self.samples.is_aligned()
         {

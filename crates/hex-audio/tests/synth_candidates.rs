@@ -25,7 +25,7 @@ impl hex_lattice::NativeParameterAutomation for Step {
 #[ignore = "requires locally built synth modules via scripts/build_synth_candidates.py --verify"]
 fn signed_synths_match_native_voices() {
     let modules = std::env::var("HEX_SYNTH_MODULES").unwrap();
-    assert_eq!(modules.lines().count(), 5);
+    assert_eq!(modules.lines().count(), 6);
     for line in modules.lines() {
         let (name, path) = line.split_once('=').unwrap();
         let package = InstalledPackageInstrument::load_on_control(
@@ -44,6 +44,18 @@ fn signed_synths_match_native_voices() {
             .unwrap();
         let base = package.default_state().unwrap();
         let native = stock.default_state().unwrap();
+        if name == "sampler" {
+            let bank = package.descriptors_for_state(&base).unwrap();
+            assert_eq!(bank.len(), 52);
+            assert!(
+                bank[..18]
+                    .iter()
+                    .map(|d| d.id)
+                    .eq(stock.descriptors().iter().map(|d| d.id))
+            );
+            compare_sampled(name, stock, &package);
+            continue;
+        }
         for sample_rate in [44_100, 48_000, 96_000] {
             let ctx = DevicePreparationContext {
                 sample_rate,
@@ -96,7 +108,7 @@ fn signed_synths_match_native_voices() {
         }
         assert_eq!(package.descriptors_for_state(&base).unwrap(), descriptors);
         if name == "wavetable" {
-            compare_wavetable(stock, &package);
+            compare_sampled(name, stock, &package);
             continue;
         }
         if name == "sine" {
@@ -336,7 +348,11 @@ fn compare_operator(stock: &dyn NativeInstrumentDefinition, package: &InstalledP
     }
 }
 
-fn compare_wavetable(stock: &dyn NativeInstrumentDefinition, package: &InstalledPackageInstrument) {
+fn compare_sampled(
+    name: &str,
+    stock: &dyn NativeInstrumentDefinition,
+    package: &InstalledPackageInstrument,
+) {
     use hex_devices::wavetable::{
         GAIN, INTERPOLATION, RELEASE, TABLE_POSITION, VOICE_LIMIT, WavetableState,
     };
@@ -414,42 +430,109 @@ fn compare_wavetable(stock: &dyn NativeInstrumentDefinition, package: &Installed
                 tuning: &TuningTable::default(),
                 resources: &resources,
             };
-            let mut native = WavetableState {
-                slot: Some(binding.slot),
-                ..WavetableState::empty()
-            }
-            .to_native_with_asset(binding)
-            .unwrap();
             let mut installed = package
                 .default_state()
                 .unwrap()
                 .with_asset_references(vec![binding])
                 .unwrap();
-            let malformed = [DeviceResourceView {
-                pcm: DeviceResourcePcm::Mono(&mono[..511]),
-                ..view
-            }];
             assert!(
                 package
                     .prepare_instrument(
                         &installed,
                         &DevicePreparationContext {
-                            resources: &BorrowedDeviceResources(&malformed),
+                            resources: &EMPTY_DEVICE_RESOURCES,
                             ..ctx
                         }
                     )
                     .is_err()
             );
-            for (id, value) in [
-                (TABLE_POSITION, ParameterValue::Float(0.625)),
-                (GAIN, ParameterValue::Float(0.7)),
-                (INTERPOLATION, ParameterValue::Choice(0)),
-                (RELEASE, ParameterValue::Float(0.004)),
-                (VOICE_LIMIT, ParameterValue::Float(8.)),
-            ] {
-                native = stock.patch_parameter(&native, id, value).unwrap();
-                installed = package.patch_parameter(&installed, id, value).unwrap();
-            }
+            let native = if name == "sampler" {
+                use hex_devices::sampler::{
+                    catalog as params,
+                    control::{SamplerParameter, patch_sampler_parameter_on_control},
+                    state::SamplerState,
+                };
+                let mut native = SamplerState::for_source_frames(mono.len())
+                    .unwrap()
+                    .to_native()
+                    .unwrap()
+                    .with_asset_references(vec![binding])
+                    .unwrap();
+                let defaults = package
+                    .prepare_instrument(&installed, &ctx)
+                    .unwrap()
+                    .prepare_mutable_runtime()
+                    .unwrap()
+                    .unwrap();
+                let mut sample = defaults.create_runtime_with_resources(&resources).unwrap();
+                let mut output = [[0.; 2]; 128];
+                sample
+                    .preflight_events(&on[..1], output.len(), &resources)
+                    .unwrap();
+                sample.process_block(&on[..1], &mut output, &resources);
+                assert!(output.iter().any(|frame| frame[0] != 0.));
+                for (id, p, value) in [
+                    (19, SamplerParameter::Reverse, ParameterValue::Bool(true)),
+                    (
+                        20,
+                        SamplerParameter::LoopEnabled,
+                        ParameterValue::Bool(true),
+                    ),
+                    (37, SamplerParameter::FilterMode, ParameterValue::Choice(1)),
+                ] {
+                    native = patch_sampler_parameter_on_control(p, &native, 1.).unwrap();
+                    installed = package
+                        .patch_parameter(&installed, ParameterId::new(id).unwrap(), value)
+                        .unwrap();
+                }
+                for (id, value) in [
+                    (params::GAIN, 0.7),
+                    (params::SAMPLE_START, 0.125),
+                    (params::RELEASE, 0.004),
+                    (params::FILTER_CUTOFF, 2400.),
+                ] {
+                    native = stock
+                        .patch_parameter(&native, id, ParameterValue::Float(value))
+                        .unwrap();
+                    installed = package
+                        .patch_parameter(&installed, id, ParameterValue::Float(value))
+                        .unwrap();
+                }
+                native
+            } else {
+                let mut native = WavetableState {
+                    slot: Some(binding.slot),
+                    ..WavetableState::empty()
+                }
+                .to_native_with_asset(binding)
+                .unwrap();
+                let malformed = [DeviceResourceView {
+                    pcm: DeviceResourcePcm::Mono(&mono[..511]),
+                    ..view
+                }];
+                assert!(
+                    package
+                        .prepare_instrument(
+                            &installed,
+                            &DevicePreparationContext {
+                                resources: &BorrowedDeviceResources(&malformed),
+                                ..ctx
+                            }
+                        )
+                        .is_err()
+                );
+                for (id, value) in [
+                    (TABLE_POSITION, ParameterValue::Float(0.625)),
+                    (GAIN, ParameterValue::Float(0.7)),
+                    (INTERPOLATION, ParameterValue::Choice(0)),
+                    (RELEASE, ParameterValue::Float(0.004)),
+                    (VOICE_LIMIT, ParameterValue::Float(8.)),
+                ] {
+                    native = stock.patch_parameter(&native, id, value).unwrap();
+                    installed = package.patch_parameter(&installed, id, value).unwrap();
+                }
+                native
+            };
             let prepare =
                 |def: &dyn NativeInstrumentDefinition,
                  state: &hex_lattice_contract::NativeDeviceState| {
@@ -471,12 +554,13 @@ fn compare_wavetable(stock: &dyn NativeInstrumentDefinition, package: &Installed
                 (&on[..], 1031, true),
             ] {
                 let output = compare_block(
-                    "wavetable",
+                    name,
                     (&mut *reference, &mut *rt),
                     events,
                     len,
                     reset,
-                    None,
+                    (name == "sampler" && reset)
+                        .then_some(&Step(hex_devices::sampler::catalog::GAIN)),
                     &resources,
                 );
                 if events.is_empty() {
