@@ -923,15 +923,17 @@ pub(crate) fn validate_project_with_registry(
     }) {
         return Err(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED));
     }
-    if project.tracks().iter().any(|track| {
-        track.midi_processor().is_some_and(|device| {
-            device
+    for track in project.tracks() {
+        if let Some(device) = track.midi_processor() {
+            crate::device_modulation::EffectModulation::validate_midi_processor(device, project)?;
+            if device
                 .automation()
                 .iter()
                 .any(|lane| !midi_processor_target_supported(device.state(), lane.target))
-        })
-    }) {
-        return Err(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED));
+            {
+                return Err(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED));
+            }
+        }
     }
     for device in effect_devices(project) {
         crate::device_modulation::EffectModulation::validate(device, project)?;

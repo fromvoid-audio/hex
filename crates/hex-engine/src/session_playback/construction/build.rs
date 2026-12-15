@@ -294,27 +294,31 @@ impl SessionPlayback {
                 .transpose()?;
             let mut runtime = runtime;
             if let Some(runtime) = runtime.as_mut() {
-                if let Some((identity, bypassed, bypass_automation, prepared)) =
+                if let Some((identity, bypassed, bypass_automation, modulation, prepared)) =
                     revision.session().mutable_midi_processor(id)
                 {
-                    let stage = runtime.prepare_midi_processor_with_bypass_and_automation(
-                        identity,
-                        prepared,
-                        bypassed,
-                        bypass_automation.cloned(),
-                    )?;
+                    let stage = runtime
+                        .prepare_midi_processor_with_bypass_automation_and_modulation(
+                            identity,
+                            prepared,
+                            bypassed,
+                            bypass_automation.cloned(),
+                            modulation,
+                        )?;
                     runtime.install_prepared_midi_processor(stage);
                 }
                 let mut source_stages = Vec::new();
-                for (identity, bypassed, bypass_automation, prepared) in
+                for (identity, bypassed, bypass_automation, modulation, prepared) in
                     revision.session().mutable_source_midi_processors(id)
                 {
-                    let stage = runtime.prepare_midi_processor_with_bypass_and_automation(
-                        identity,
-                        prepared,
-                        bypassed,
-                        bypass_automation.cloned(),
-                    )?;
+                    let stage = runtime
+                        .prepare_midi_processor_with_bypass_automation_and_modulation(
+                            identity,
+                            prepared,
+                            bypassed,
+                            bypass_automation.cloned(),
+                            modulation,
+                        )?;
                     source_stages.push(stage);
                 }
                 if !source_stages.is_empty() {

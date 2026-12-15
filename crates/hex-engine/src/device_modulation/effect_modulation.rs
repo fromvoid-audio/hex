@@ -19,6 +19,31 @@ impl EffectModulation {
         Ok(())
     }
 
+    pub(crate) fn validate_midi_processor(
+        device: &Device,
+        project: &Project,
+    ) -> Result<(), Invalid> {
+        if !device.modulation().is_empty() {
+            Self::plan_midi_processor(device, project, &[])?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn plan_midi_processor(
+        device: &Device,
+        project: &Project,
+        automation: &[ParameterId],
+    ) -> Result<Option<Self>, Invalid> {
+        Self::plan_bank(
+            device,
+            Some(project),
+            project.sample_rate(),
+            automation,
+            None,
+            true,
+        )
+    }
+
     pub(crate) fn plan(
         device: &Device,
         project: Option<&Project>,
@@ -446,6 +471,44 @@ impl EffectModulation {
         )
         .map_err(|_| Invalid("modulation declaration exceeds its capacity"))
     }
+    pub(crate) fn prepare_midi_processor(
+        self,
+        state: &NativeDeviceState,
+        metadata: &dyn NativeDeviceMetadata,
+        factory: &dyn hex_lattice::midi_processor::PreparedNativeMidiProcessor,
+    ) -> Result<PreparedModulationState, Invalid> {
+        if !self.host_input_routes.is_empty()
+            || !self.host_output_routes.is_empty()
+            || self
+                .sources
+                .iter()
+                .any(PreparedModulationSource::reads_audio_input)
+        {
+            return Err(Invalid(
+                "midi processor modulation requires sources independent of audio input and provider targets",
+            ));
+        }
+        let targets = self.prepare_targets(state, metadata, |parameter| {
+            let descriptor = *factory
+                .parameter_automation_descriptors()
+                .iter()
+                .find(|descriptor| descriptor.id == parameter)?;
+            Some((
+                descriptor,
+                factory.parameter_modulation_semantics(parameter),
+            ))
+        })?;
+        let program = PreparedModulation::new(&targets, &self.routes, self.sources.len())
+            .map_err(|_| Invalid("midi processor modulation program is invalid"))?;
+        PreparedModulationState::with_source_routes(
+            self.sources,
+            program,
+            INSTRUMENT_MODULATION_CHUNK_FRAMES,
+            &self.source_routes,
+        )
+        .map_err(|_| Invalid("midi processor modulation exceeds its bounded storage"))
+    }
+
     pub(crate) fn prepare_instrument(
         self,
         state: &NativeDeviceState,

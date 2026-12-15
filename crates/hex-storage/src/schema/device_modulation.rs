@@ -405,6 +405,35 @@ pub(crate) fn contains_operator_modulation(project: &Project) -> bool {
     })
 }
 
+/// Schema 161 writes modulator banks on Subtractive, Wavetable, Multisample,
+/// Drum Rack, VST3 instruments, and track/source MIDI processors.
+pub(crate) fn contains_extended_device_modulation(project: &Project) -> bool {
+    const SUBTRACTIVE: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.subtractive");
+    const WAVETABLE: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.wavetable");
+    const MULTISAMPLE: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.multisample");
+    const DRUM_RACK: DeviceTypeId = hex_lattice_contract::DRUM_RACK_TYPE_ID;
+    const VST3: DeviceTypeId = hex_lattice_contract::VST3_DEVICE_TYPE_ID;
+    let has_extended_source = project.native_sources().iter().any(|source| {
+        let inst = source.instrument();
+        let inst_match = !inst.modulation().is_empty()
+            && matches!(
+                inst.state().type_id(),
+                SUBTRACTIVE | WAVETABLE | MULTISAMPLE | DRUM_RACK | VST3
+            );
+        let prefix_match = source
+            .pre_instrument_devices()
+            .iter()
+            .any(|device| !device.modulation().is_empty());
+        inst_match || prefix_match
+    });
+    let has_track_midi_mod = project.tracks().iter().any(|track| {
+        track
+            .midi_processor()
+            .is_some_and(|device| !device.modulation().is_empty())
+    });
+    has_extended_source || has_track_midi_mod
+}
+
 const STEPS: DeviceTypeId = hex_lattice_contract::modulator::STEPS;
 
 pub(crate) fn contains_steps(project: &Project) -> bool {

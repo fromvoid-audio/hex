@@ -2,6 +2,14 @@
 
 use super::*;
 
+pub(crate) type PreparedMidiProcessorRef<'a> = (
+    std::num::NonZeroU64,
+    bool,
+    Option<&'a hex_lattice::PreparedParameterAutomation>,
+    Option<&'a hex_lattice::PreparedModulationState>,
+    &'a dyn hex_lattice::midi_processor::PreparedNativeMidiProcessor,
+);
+
 impl PreparedSessionInventory {
     pub fn meter_map(&self) -> &hex_project::MeterMap {
         &self.meter_map
@@ -549,12 +557,7 @@ impl PreparedSessionInventory {
     pub(crate) fn mutable_midi_processor(
         &self,
         track: TrackId,
-    ) -> Option<(
-        std::num::NonZeroU64,
-        bool,
-        Option<&hex_lattice::PreparedParameterAutomation>,
-        &dyn hex_lattice::midi_processor::PreparedNativeMidiProcessor,
-    )> {
+    ) -> Option<PreparedMidiProcessorRef<'_>> {
         self.mutable_instruments
             .iter()
             .find(|instrument| instrument.track == track)
@@ -564,6 +567,7 @@ impl PreparedSessionInventory {
                     proc.identity,
                     proc.bypassed,
                     proc.bypass_automation.as_ref(),
+                    proc.modulation.as_ref(),
                     proc.factory.as_ref(),
                 )
             })
@@ -572,14 +576,7 @@ impl PreparedSessionInventory {
     pub(crate) fn mutable_source_midi_processors(
         &self,
         track: TrackId,
-    ) -> impl Iterator<
-        Item = (
-            std::num::NonZeroU64,
-            bool,
-            Option<&hex_lattice::PreparedParameterAutomation>,
-            &dyn hex_lattice::midi_processor::PreparedNativeMidiProcessor,
-        ),
-    > + '_ {
+    ) -> impl Iterator<Item = PreparedMidiProcessorRef<'_>> + '_ {
         self.mutable_instruments
             .iter()
             .find(|instrument| instrument.track == track)
@@ -590,6 +587,7 @@ impl PreparedSessionInventory {
                     proc.identity,
                     proc.bypassed,
                     proc.bypass_automation.as_ref(),
+                    proc.modulation.as_ref(),
                     proc.factory.as_ref(),
                 )
             })

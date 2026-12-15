@@ -3592,3 +3592,155 @@ fn schema160_reference_track_round_trips_migrates_159_and_refuses_downgrade() {
     json["project"]["reference_track"]["asset"] = serde_json::json!(999_999);
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
 }
+
+#[test]
+fn schema_161_extended_device_modulation_roundtrip_and_version_gate() {
+    use hex_lattice_contract::{
+        DeviceAutomationTarget, DeviceTypeId, NativeDeviceState, ParameterId,
+    };
+    use hex_project::{
+        Command, Created, DeviceCommand, DeviceModulation, DeviceModulationRoute, Editor,
+        ElementColor, ModulationAmount, ModulationDestination, ModulationOutputId, ModulationRange,
+        ModulationRouteId, ModulationSourceId, Modulator,
+    };
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "sub".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected track");
+    };
+    let sub_state = NativeDeviceState::new(
+        DeviceTypeId::from_static("hex.instrument.subtractive"),
+        1,
+        vec![0, 0, 0, 0],
+    )
+    .unwrap();
+    let Created::Device(sub_id) = editor
+        .execute(Command::from(DeviceCommand::InsertInstrument {
+            track,
+            state: sub_state,
+        }))
+        .unwrap()
+    else {
+        panic!("expected instrument device");
+    };
+
+    // Without modulation, schema stays below 161.
+    assert!(
+        crate::schema_version_for(editor.project())
+            < crate::EXTENDED_DEVICE_MODULATION_SCHEMA_VERSION
+    );
+
+    let macro_mod = NativeDeviceState::new(
+        hex_lattice_contract::modulator::MACRO_VALUE,
+        1,
+        vec![0, 0, 0, 0],
+    )
+    .unwrap();
+    let next = editor.project().next_identity();
+    let mod_id = ModulationSourceId::new(next).unwrap();
+    let sub_modulation = DeviceModulation::new(
+        vec![Modulator {
+            id: mod_id,
+            color: ElementColor::default(),
+            enabled: true,
+            state: macro_mod.clone(),
+        }],
+        vec![DeviceModulationRoute {
+            id: ModulationRouteId::new(next + 1).unwrap(),
+            source: mod_id,
+            output: ModulationOutputId::MAIN,
+            destination: ModulationDestination::Device {
+                device_type: DeviceTypeId::from_static("hex.instrument.subtractive"),
+                target: DeviceAutomationTarget::Parameter(ParameterId::from_static(9)),
+                vst3_class: None,
+            },
+            amount: ModulationAmount::new(0.5).unwrap(),
+            range: ModulationRange::default(),
+            enabled: true,
+        }],
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(DeviceCommand::ReplaceDeviceModulation {
+            device: sub_id,
+            modulation: sub_modulation,
+        }))
+        .unwrap();
+
+    // Also add a modulated MIDI processor on the same track.
+    let pitch_state = NativeDeviceState::new(
+        DeviceTypeId::from_static("hex.midi.pitch"),
+        1,
+        vec![0, 0, 0, 0],
+    )
+    .unwrap();
+    let Created::Device(midi_id) = editor
+        .execute(Command::from(DeviceCommand::InsertMidiProcessor {
+            track,
+            state: pitch_state,
+        }))
+        .unwrap()
+    else {
+        panic!("expected midi processor");
+    };
+    let next = editor.project().next_identity();
+    let midi_mod_id = ModulationSourceId::new(next).unwrap();
+    let midi_modulation = DeviceModulation::new(
+        vec![Modulator {
+            id: midi_mod_id,
+            color: ElementColor::default(),
+            enabled: true,
+            state: macro_mod,
+        }],
+        vec![DeviceModulationRoute {
+            id: ModulationRouteId::new(next + 1).unwrap(),
+            source: midi_mod_id,
+            output: ModulationOutputId::MAIN,
+            destination: ModulationDestination::Device {
+                device_type: DeviceTypeId::from_static("hex.midi.pitch"),
+                target: DeviceAutomationTarget::Parameter(ParameterId::from_static(1)),
+                vst3_class: None,
+            },
+            amount: ModulationAmount::new(0.25).unwrap(),
+            range: ModulationRange::default(),
+            enabled: true,
+        }],
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(DeviceCommand::ReplaceDeviceModulation {
+            device: midi_id,
+            modulation: midi_modulation,
+        }))
+        .unwrap();
+
+    let project = editor.project();
+    assert_eq!(
+        crate::schema_version_for(project),
+        crate::EXTENDED_DEVICE_MODULATION_SCHEMA_VERSION
+    );
+    let encoded = crate::encode(project).unwrap();
+    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(
+        json["version"],
+        crate::EXTENDED_DEVICE_MODULATION_SCHEMA_VERSION
+    );
+    assert!(
+        json["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == "extended_device_modulation")
+    );
+    let decoded = crate::decode(&encoded).unwrap();
+    assert_eq!(&decoded, project);
+
+    // Downgrading schema 161 to 160 while declaring extended_device_modulation must refuse.
+    json["version"] = serde_json::json!(crate::REFERENCE_TRACK_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+}

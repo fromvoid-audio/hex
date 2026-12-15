@@ -210,8 +210,15 @@ pub(super) fn prepare_foreign_instrument(
         (None, Some(program)) => hex_lattice::PreparedParameterAutomation::for_foreign(program),
         (None, None) => hex_lattice::PreparedParameterAutomation::default(),
     };
+    let modulation =
+        crate::device_modulation::EffectModulation::plan_instrument(device, arrangement, &[])?
+            .map(|plan| {
+                plan.prepare_foreign(device, identity, registry, facts, context.sample_rate)
+            })
+            .transpose()?
+            .flatten();
     Ok(Some(hex_lattice::PreparedRuntimeInstance {
-        modulation: None,
+        modulation,
         automation,
         meter: Default::default(),
         owner: identity.owner(),

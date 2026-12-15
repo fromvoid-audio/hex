@@ -39,7 +39,13 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = REFERENCE_TRACK_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = EXTENDED_DEVICE_MODULATION_SCHEMA_VERSION;
+/// Schema 161 persists device modulator banks on Subtractive, Wavetable,
+/// Multisample, Drum Rack, VST3 instruments, and track/source MIDI processors
+/// (`extended_device_modulation` capability). Historical schemas `<= 160`
+/// migrate cleanly, and projects without modulation on these device classes
+/// retain their prior minimum schema version.
+pub const EXTENDED_DEVICE_MODULATION_SCHEMA_VERSION: u32 = 161;
 /// Schema 160 persists the optional project-stored reference track (audio asset
 /// reference, level-matching gain trim, active cue slot, and 4 cue/loop slots)
 /// under the `reference_track` capability. Historical schemas `<= 159` migrate
