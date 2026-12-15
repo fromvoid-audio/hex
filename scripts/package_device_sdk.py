@@ -17,7 +17,7 @@ def stage(destination: Path, checker: Path) -> None:
     for path in [
         Path("LICENSE"), Path("scripts/build_device_package.py"),
         ABI / "include/hex_device_abi_v1.h",
-        ABI / "fixtures/resource_player_v1.c",
+        ABI / "fixtures/resource_player_v1.c", ABI / "fixtures/midi_velocity_v1.c",
         ABI / "fixtures/soft_clip_v1.c", ABI / "fixtures/sine_v1.c",
     ]:
         (destination / path).parent.mkdir(exist_ok=True, parents=True)
