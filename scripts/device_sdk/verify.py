@@ -51,6 +51,13 @@ def verify(sdk: Path) -> None:
                 link.symlink_to(key)
                 run("build", name, "--key", key, expected_error="invalid resource")
                 link.unlink()
+                panel = folder / "panel.json"
+                layout = panel.read_text()
+                broken = json.loads(layout)
+                broken["sections"][0]["items"][0]["parameter_id"] = 999
+                panel.write_text(json.dumps(broken))
+                run("build", name, "--key", key, expected_error="invalid device panel")
+                panel.write_text(layout)
                 config = folder / "device.json"
                 metadata = json.loads(config.read_text())
                 metadata["version"] = "2.0.0"

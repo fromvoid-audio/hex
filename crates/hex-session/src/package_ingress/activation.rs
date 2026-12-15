@@ -1,7 +1,9 @@
 //! Approved device loading belongs on a control thread before project preparation.
 use super::*;
 use hex_device_packages::{InstalledPackageEffect, InstalledPackageInstrument};
-use hex_lattice_contract::{DeviceTypeId, package_abi::PackageIdentityEnvelope};
+use hex_lattice_contract::{
+    DeviceTypeId, NativeDeviceMetadata, package_abi::PackageIdentityEnvelope,
+};
 
 pub fn activate_installed(root: &Path, record: &InstalledPackageRecord) -> Result<(), String> {
     let catalog = DevicePackageCatalog::open_and_recover(root).map_err(|e| e.to_string())?;
@@ -23,6 +25,26 @@ pub fn activate_installed(root: &Path, record: &InstalledPackageRecord) -> Resul
             Err("another device generation is active · restart to change versions".into())
         };
     }
+    let presentation = |device: &dyn NativeDeviceMetadata| {
+        let panel = module.panel.map(|result| {
+            result.and_then(|schema| {
+                let state = device
+                    .default_state()
+                    .map_err(|_| "invalid device defaults")?;
+                let descriptors = device
+                    .descriptors_for_state(&state)
+                    .map_err(|_| "invalid device parameters")?;
+                schema
+                    .validate(&descriptors)
+                    .map_err(|error| error.to_string())?;
+                Ok(schema)
+            })
+        });
+        hex_devices::InstalledPresentation {
+            name: record.manifest.display_name.to_lowercase(),
+            panel,
+        }
+    };
     let mismatch = "installed device descriptor differs from the signed manifest";
     if effect {
         let device = InstalledPackageEffect::load_on_control(
@@ -36,7 +58,8 @@ pub fn activate_installed(root: &Path, record: &InstalledPackageRecord) -> Resul
         {
             return Err(mismatch.into());
         }
-        hex_devices::publish_effect_on_control(device)
+        let metadata = presentation(&device);
+        hex_devices::publish_effect_on_control(device, metadata)
     } else {
         let device = InstalledPackageInstrument::load_on_control(
             &module.path,
@@ -49,7 +72,8 @@ pub fn activate_installed(root: &Path, record: &InstalledPackageRecord) -> Resul
         {
             return Err(mismatch.into());
         }
-        hex_devices::publish_instrument_on_control(device)
+        let metadata = presentation(&device);
+        hex_devices::publish_instrument_on_control(device, metadata)
     }
     .map_err(|e| format!("device registration failed · {e:?}"))
 }

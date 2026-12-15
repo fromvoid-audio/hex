@@ -12,10 +12,25 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+use hex_lattice_contract::{DeviceTypeId, package_ui::PackageUiSchema};
+
+/// Metadata is retained by the same immutable slot as the approved generation.
+pub struct InstalledPresentation {
+    pub name: String,
+    pub panel: Option<Result<PackageUiSchema, String>>,
+}
+
+pub fn installed_presentation(id: DeviceTypeId) -> Option<&'static InstalledPresentation> {
+    EFFECTS
+        .presentation(id)
+        .or_else(|| INSTRUMENTS.presentation(id))
+}
+
 static WRITER: Mutex<()> = Mutex::new(());
 
 struct Slot<T: ?Sized, D: ?Sized + 'static, R> {
     owner: OnceLock<Box<T>>,
+    presentation: OnceLock<(DeviceTypeId, InstalledPresentation)>,
     definitions: OnceLock<Vec<&'static D>>,
     registry: OnceLock<R>,
 }
@@ -32,11 +47,19 @@ impl<T: ?Sized, D: ?Sized + 'static, R: Copy> Snapshots<T, D, R> {
             slots: [const {
                 Slot {
                     owner: OnceLock::new(),
+                    presentation: OnceLock::new(),
                     definitions: OnceLock::new(),
                     registry: OnceLock::new(),
                 }
             }; MAX_NATIVE_DEVICE_TYPES],
         }
+    }
+
+    fn presentation(&self, id: DeviceTypeId) -> Option<&InstalledPresentation> {
+        self.slots[..self.count.load(Ordering::Acquire)]
+            .iter()
+            .filter_map(|slot| slot.presentation.get())
+            .find_map(|(key, value)| (*key == id).then_some(value))
     }
 
     fn current(&self) -> Option<R> {
@@ -48,6 +71,7 @@ impl<T: ?Sized, D: ?Sized + 'static, R: Copy> Snapshots<T, D, R> {
     fn publish(
         &'static self,
         definition: Box<T>,
+        presentation: (DeviceTypeId, InstalledPresentation),
         previous: &[&'static D],
         borrow: impl FnOnce(&'static T) -> &'static D,
         build: impl FnOnce(&'static [&'static D]) -> Result<R, DeviceContractError>,
@@ -72,6 +96,9 @@ impl<T: ?Sized, D: ?Sized + 'static, R: Copy> Snapshots<T, D, R> {
         let registry = build(definitions)?;
         slot.registry
             .set(registry)
+            .map_err(|_| DeviceContractError::InvalidDescriptor)?;
+        slot.presentation
+            .set(presentation)
             .map_err(|_| DeviceContractError::InvalidDescriptor)?;
         self.count.store(index + 1, Ordering::Release);
         Ok(())
@@ -111,14 +138,17 @@ fn check_type(definition: &dyn NativeDeviceMetadata) -> Result<(), DeviceContrac
 
 pub fn publish_effect_on_control(
     definition: impl NativeDeviceDefinition + Send + 'static,
+    presentation: InstalledPresentation,
 ) -> Result<(), DeviceContractError> {
     let _guard = WRITER
         .lock()
         .map_err(|_| DeviceContractError::InvalidDescriptor)?;
     check_type(&definition)?;
+    let id = definition.type_id();
     NativeDeviceRegistry::new(&[&definition])?;
     EFFECTS.publish(
         Box::new(definition),
+        (id, presentation),
         native_registry()?.definitions(),
         |owner| owner,
         NativeDeviceRegistry::new,
@@ -127,14 +157,17 @@ pub fn publish_effect_on_control(
 
 pub fn publish_instrument_on_control(
     definition: impl NativeInstrumentDefinition + Send + 'static,
+    presentation: InstalledPresentation,
 ) -> Result<(), DeviceContractError> {
     let _guard = WRITER
         .lock()
         .map_err(|_| DeviceContractError::InvalidDescriptor)?;
     check_type(&definition)?;
+    let id = definition.type_id();
     NativeInstrumentRegistry::new(&[&definition])?;
     INSTRUMENTS.publish(
         Box::new(definition),
+        (id, presentation),
         native_instrument_registry()?.definitions(),
         |owner| owner,
         NativeInstrumentRegistry::new,

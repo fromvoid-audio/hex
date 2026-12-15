@@ -28,6 +28,13 @@ fn main() -> Result<(), String> {
             return Err("unexpected existing device".into());
         };
         activate_installed(root, &record)?;
+        let id = hex_lattice_contract::DeviceTypeId::new(&record.type_id)
+            .map_err(|_| "invalid type id")?;
+        if let Some(Err(message)) =
+            hex_devices::installed_presentation(id).and_then(|device| device.panel.as_ref())
+        {
+            return Err(format!("invalid device panel · {message}"));
+        }
     }
     Ok(())
 }

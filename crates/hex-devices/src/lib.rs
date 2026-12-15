@@ -97,7 +97,10 @@ use hex_lattice_contract::{
 };
 use std::sync::OnceLock;
 mod installed;
-pub use installed::{publish_effect_on_control, publish_instrument_on_control};
+pub use installed::{
+    InstalledPresentation, installed_presentation, publish_effect_on_control,
+    publish_instrument_on_control,
+};
 
 static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 27] = [
     &utility::UTILITY_DEFINITION,

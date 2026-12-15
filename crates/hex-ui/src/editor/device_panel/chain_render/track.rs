@@ -204,9 +204,6 @@ pub(in crate::editor) fn render_track(
         }
         view.device_panel.views.retain(|id, _| alive.contains(id));
         view.device_panel
-            .package_schemas
-            .retain(|id, _| alive.contains(id));
-        view.device_panel
             .package_snapshots
             .retain(|id, _| alive.contains(id));
         retire_transfer_previews(&mut view.device_panel, |device| {

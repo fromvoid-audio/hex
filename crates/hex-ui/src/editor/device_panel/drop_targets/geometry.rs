@@ -89,7 +89,7 @@ pub(in crate::editor::device_panel) fn native_frame_width(
         (NativeDeviceClass::Effect, Some("hex.overdrive")) => overdrive_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.rattle")) => rattle_panel::FRAME_WIDTH,
         (NativeDeviceClass::Effect, Some("hex.shifter")) => shifter_panel::FRAME_WIDTH,
-        _ => package_panel::frame_width(view.device_panel.package_schemas.get(&device)),
+        _ => package_panel::frame_width(package_panel::installed_schema(type_id)),
     };
     frame_width + hex_widgets::DEVICE_FRAME_HEADER_WIDTH
 }

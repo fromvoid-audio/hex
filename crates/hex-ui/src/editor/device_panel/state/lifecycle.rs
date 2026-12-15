@@ -438,7 +438,6 @@ pub(in crate::editor) fn clear_owner_state(
     view.device_panel.chain_window = Default::default();
     view.device_panel.out_section.reset_owner_window();
     view.device_panel.parameter_rows.clear();
-    view.device_panel.package_schemas.clear();
     view.device_panel.package_snapshots.clear();
     view.device_panel.owner = next_owner;
     view.device_panel.add_slides.reset();
