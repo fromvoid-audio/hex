@@ -96,6 +96,8 @@ use hex_lattice_contract::{
     ParameterDescriptor, ParameterId, ParameterValue,
 };
 use std::sync::OnceLock;
+mod installed;
+pub use installed::{publish_effect_on_control, publish_instrument_on_control};
 
 static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 27] = [
     &utility::UTILITY_DEFINITION,
@@ -175,9 +177,12 @@ fn source_effect_arc_bytes<T>() -> usize {
         + 2 * std::mem::align_of::<T>().max(std::mem::align_of::<usize>())
 }
 
-/// The immutable catalog of original built-in native effects.
+/// A stable snapshot of built-in and installed native effects.
 pub fn native_registry()
 -> Result<hex_lattice::NativeDeviceRegistry<'static>, hex_lattice_contract::DeviceContractError> {
+    if let Some(registry) = installed::effects() {
+        return Ok(registry);
+    }
     if let Some(&existing) = BUILTIN_NATIVE_DEVICE_REGISTRY.get() {
         return Ok(existing);
     }
@@ -199,10 +204,13 @@ pub fn native_leaf_instrument_registry()
         .ok_or(DeviceContractError::InvalidDescriptor)
 }
 
-/// The immutable catalog of original built-in native instruments, including
+/// A stable snapshot of built-in and installed native instruments, including
 /// the bounded Drum Rack (`hex.rack.drum`).
 pub fn native_instrument_registry()
 -> Result<hex_lattice::NativeInstrumentRegistry<'static>, DeviceContractError> {
+    if let Some(registry) = installed::instruments() {
+        return Ok(registry);
+    }
     if let Some(&existing) = BUILTIN_NATIVE_INSTRUMENT_REGISTRY.get() {
         return Ok(existing);
     }

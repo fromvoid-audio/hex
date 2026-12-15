@@ -210,7 +210,7 @@ pub(super) fn signing_message(manifest: &PackageManifest) -> Result<Vec<u8>, Pac
     Ok(message)
 }
 
-fn validate_provenance(
+pub(super) fn validate_provenance(
     manifest: &PackageManifest,
     policy: &AdmissionPolicy,
 ) -> Result<(), PackageInstallError> {

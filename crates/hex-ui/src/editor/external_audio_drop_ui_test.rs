@@ -1004,8 +1004,17 @@ fn signed_device_drop_requires_consent_and_installs_once(cx: &mut TestAppContext
         cx.simulate_prompt_answer(answer);
         cx.run_until_parked();
         editor.read_with(cx, |view, _| {
-            assert!(view.error.is_none(), "{:?}", view.error);
-            assert!(view.status.ends_with(expected), "{}", view.status);
+            if answer == "cancel" {
+                assert!(view.error.is_none());
+                assert!(view.status.ends_with(expected));
+            } else {
+                // Inert bytes pass archive validation but must never become playable.
+                let message = view.error.as_deref().unwrap();
+                assert!(
+                    message.contains(&format!("· {expected} · unavailable")),
+                    "{message}"
+                );
+            }
             assert!(!view.browser.installing_packages);
         });
         if answer == "cancel" {

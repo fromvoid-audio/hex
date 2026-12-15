@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
 
 #[cfg(target_os = "macos")]
-fn read_quarantine_xattr_fd(file: &File) -> Option<Vec<u8>> {
+pub(super) fn read_quarantine_xattr_fd(file: &File) -> Option<Vec<u8>> {
     const QUARANTINE: &str = "com.apple.quarantine";
     let mut buf = vec![0u8; 4096];
     match rustix::fs::fgetxattr(file, QUARANTINE, &mut buf) {
@@ -25,7 +25,7 @@ fn read_quarantine_xattr_fd(file: &File) -> Option<Vec<u8>> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn read_quarantine_xattr_fd(_file: &File) -> Option<Vec<u8>> {
+pub(super) fn read_quarantine_xattr_fd(_file: &File) -> Option<Vec<u8>> {
     None
 }
 
@@ -173,13 +173,26 @@ impl PendingDeviceInstall {
 
     /// The caller must obtain explicit consent for the displayed publisher/key.
     pub fn install_approved(self, root: &Path) -> Result<InstallOutcome, PackageInstallError> {
-        DevicePackageCatalog::open_and_recover(root)?.install_bytes_with_quarantine(
+        let catalog = DevicePackageCatalog::open_and_recover(root)?;
+        let outcome = catalog.install_bytes_with_quarantine(
             &self.bytes,
             PackageOrigin::User,
             self.quarantine.as_deref(),
             &self.policy(),
             None,
-        )
+        )?;
+        let (InstallOutcome::Installed(record) | InstallOutcome::AlreadyInstalled(record)) =
+            &outcome;
+        let (header, _) = super::super::archive::read_header(&self.bytes)?;
+        if record.manifest != header.manifest || record.package_sha256 != sha256_hex(&self.bytes) {
+            return Err(PackageInstallError::InvalidManifest(
+                "installed identity differs from approved snapshot",
+            ));
+        }
+        if !record.quarantined && self.quarantine.is_none() {
+            catalog.record_approval(record)?;
+        }
+        Ok(outcome)
     }
 }
 

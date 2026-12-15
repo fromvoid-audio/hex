@@ -13,6 +13,8 @@
 //!   captured `(project_generation, revision, track, replacing/before)` identity,
 //!   hybrid `TrackId`, and existing effect/instrument slot rules.
 
+mod activation;
+pub use activation::{activate_installed, restore_installed_devices};
 use hex_lattice_contract::NativeDeviceState;
 use hex_lattice_contract::package_abi::{DEVICE_KIND_AUDIO_EFFECT, DEVICE_KIND_INSTRUMENT};
 use hex_project::{Command, Created, DeviceId, Editor, TrackId};

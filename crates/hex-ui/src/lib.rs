@@ -14,6 +14,7 @@
 //! project, DSP construction, or direct file/audio-device I/O from rendering. Render app-owned
 //! text through `theme::text` with bundled Ioskeley Mono; preserve original user data and path
 //! casing.
+pub use hex_session::package_ingress::restore_installed_devices;
 pub use hex_ui_kit::{
     assets, context_menu, device_composition, output_meter, section_hit, section_input,
     section_surface, theme,

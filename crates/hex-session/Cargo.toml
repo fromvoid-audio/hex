@@ -17,6 +17,7 @@ recording-fault-test-support = []
 recovery-checkpoint-test-support = []
 
 [dependencies]
+hex-device-packages = { path = "../hex-device-packages" }
 hex-storage = { path = "../hex-storage" }
 hex-devices = { path = "../hex-devices" }
 hex-live-input = { path = "../hex-live-input" }
