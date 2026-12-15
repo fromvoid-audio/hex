@@ -56,6 +56,12 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
         let stock = registry
             .definition(DeviceTypeId::new(&format!("hex.instrument.{name}")).unwrap())
             .unwrap();
+        let package = if matches!(name, "subtractive" | "wavetable" | "multisample") {
+            assert!(!package.supports_modulation_bank(&package.default_state().unwrap()));
+            package.with_static_modulation(stock).unwrap()
+        } else {
+            package
+        };
         let base = package.default_state().unwrap();
         let native = stock.default_state().unwrap();
         if name == "sampler" {
@@ -95,6 +101,15 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
                     voice.max_release_tail_frames(),
                     "{name} at {sample_rate} Hz"
                 );
+            }
+            if matches!(name, "subtractive" | "wavetable" | "multisample") {
+                assert!(package.supports_modulation_bank(&base));
+                for d in factory.parameter_automation_descriptors() {
+                    assert_eq!(
+                        factory.parameter_modulation_semantics(d.id),
+                        stock.parameter_semantics_for_state(&native, d.id).unwrap()
+                    );
+                }
             }
             let limits = hex_lattice::NativeInstrumentRuntimeLimits {
                 max_pair_bytes: 2 * 1024 * 1024,
