@@ -162,7 +162,7 @@ impl Render for MetronomeView {
             .tooltip(|_, cx| {
                 cx.new(|_| crate::editor::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,
-                    description: "toggle metronome · §".into(),
+                    description: "toggle metronome · cmd+k / §".into(),
                 })
                 .into()
             })

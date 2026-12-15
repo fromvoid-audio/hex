@@ -279,7 +279,7 @@ fn user_home_directory_from(
 #[cfg(test)]
 mod window_bounds_tests {
     use super::*;
-    use hex_preferences::{WindowBoundsMode, WindowBoundsPreferences};
+    use hex_preferences::WindowBoundsMode;
 
     #[test]
     fn bounds_from_gpui_persists_windowed_and_maximized_and_skips_fullscreen() {
@@ -323,10 +323,12 @@ mod window_bounds_tests {
         assert!(!bounds_visible_on_any_display(sliver, &[primary]));
     }
 
+    #[cfg(feature = "ui-test-support")]
     #[gpui::test]
     fn resolve_window_bounds_restores_visible_and_recenters_offscreen(
         cx: &mut gpui::TestAppContext,
     ) {
+        use hex_preferences::WindowBoundsPreferences;
         let primary = Bounds::new(gpui::point(px(0.0), px(0.0)), size(px(1920.0), px(1080.0)));
         let saved =
             WindowBoundsPreferences::new(160.0, 90.0, 1500.0, 900.0, WindowBoundsMode::Windowed)

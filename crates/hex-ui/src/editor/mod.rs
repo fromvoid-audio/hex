@@ -450,6 +450,7 @@ actions!(
     hex_editor,
     [
         ToggleFullscreen,
+        CloseWindow,
         TogglePlay,
         ToggleMetronome,
         ToggleTrackLatency,
