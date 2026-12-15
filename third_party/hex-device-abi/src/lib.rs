@@ -114,6 +114,18 @@ impl PackageInstance {
         self.0.prepare_tuning(hz)
     }
 
+    /// Read the prepared process limit on control before admitting any blocks.
+    pub fn event_limit(&self) -> Result<usize, AbiStatus> {
+        let limit = self.0.event_limit();
+        if (1..=hex_lattice_contract::package_abi::DENSE_NOTE_LIMIT).contains(&limit) {
+            Ok(limit)
+        } else {
+            Err(AbiStatus::InvalidArg)
+        }
+    }
+    pub fn dense_notes(&mut self, notes: &hex_lattice_contract::package_abi::AbiDenseNotes) {
+        self.0.dense_notes(notes);
+    }
     /// Copy the current gain ramps and chunk origin before processing.
     pub fn occurrence_gains(
         &mut self,

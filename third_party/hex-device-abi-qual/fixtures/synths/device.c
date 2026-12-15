@@ -11,14 +11,16 @@ extern uint32_t synth_count(const uint8_t (*)[128]);
 extern bool synth_param(const uint8_t (*)[128], uint32_t, HexAbiParameterDescriptor *);
 extern Synth *synth_new(const uint8_t (*)[128], uint32_t, double (*)[128]);
 extern void synth_free(Synth *);
-extern bool synth_render(Synth *, float (*)[512][2], uint32_t, const HexAbiParamEvent (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, const HexAbiNoteEvent (*)[64], uint32_t, uint32_t, const HexAbiResourceView *(*)[64], uint32_t, uint32_t *, const double (*)[128], const HexAbiInstrumentClock *, const uint64_t (*)[64], const HexAbiGainBatch *, uint64_t);
+extern bool synth_render(Synth *, float (*)[512][2], uint32_t, const HexAbiParamEvent (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, const HexAbiNoteEvent (*)[259], uint32_t, uint32_t, const HexAbiResourceView *(*)[64], uint32_t, uint32_t *, const double (*)[128], const HexAbiInstrumentClock *, const uint64_t (*)[259], const HexAbiGainBatch *, uint64_t, const HexAbiDenseNotes *);
+extern uint32_t synth_event_limit(const Synth *);
 extern bool synth_status(const Synth *, HexAbiVoiceStatus *);
 
 typedef struct {
     Synth *synth;
     uint32_t rate, tail;
     double hz[128];
-    uint64_t ids[64];
+    uint64_t ids[259];
+    HexAbiDenseNotes dense;
     HexAbiGainBatch gains;
     uint64_t gain_offset;
 #if CLOCKED
@@ -31,7 +33,7 @@ typedef struct {
     HexAbiPressureRoute pressure;
     float initial[HEX_PACKAGE_ABI_WIDE_PARAMS];
     HexAbiParamEvent params[HEX_PACKAGE_ABI_WIDE_PARAMS];
-    HexAbiNoteEvent notes[64];
+    HexAbiNoteEvent notes[259];
     float audio[512][2];
 } Instance;
 
@@ -86,7 +88,7 @@ static int32_t describe(HexAbiDescriptor *d) {
             (BORROWED ? HEX_CAP_BORROWED_RESOURCES | HEX_CAP_RESOURCE_PREPARE : 0) |
             (RESOURCE_TAIL ? HEX_CAP_RESOURCE_TAIL | HEX_CAP_STATE_PERSISTENCE : 0) |
             (WIDE ? HEX_CAP_WIDE_PARAMETERS : 0) |
-            HEX_CAP_OCCURRENCE_GAINS | HEX_CAP_VOICE_IDENTITIES | HEX_CAP_INSTRUMENT_RESET |
+            HEX_CAP_DENSE_NOTES | HEX_CAP_OCCURRENCE_GAINS | HEX_CAP_VOICE_IDENTITIES | HEX_CAP_INSTRUMENT_RESET |
             (ANALYTIC ? 0 :
              HEX_CAP_PARAMETER_EVENTS | HEX_CAP_TYPED_PARAMETERS | HEX_CAP_CHANNEL_EXPRESSION),
         .parameter_count = synth_count(&source_id), .type_id_len = sizeof(type_id)-1,
@@ -115,6 +117,19 @@ static int32_t create(uint32_t rate, void **out) {
 }
 
 extern bool synth_tune_sine(Synth *, uint32_t, const double (*)[128]);
+uint32_t hex_device_abi_v1_event_limit(const void *instance) {
+    return instance ? synth_event_limit(((const Instance *)instance)->synth) : 0;
+}
+void hex_device_abi_v1_dense_notes(void *instance, const HexAbiDenseNotes *extra) {
+    Instance *s = instance;
+    if (!s || !extra) return;
+    s->dense.id_count = extra->id_count;
+    s->dense.gain_count = extra->gain_count;
+    if (extra->id_count && extra->id_count <= 195)
+        memcpy(s->ids + 64, extra->ids, extra->id_count * sizeof(extra->ids[0]));
+    if (extra->gain_count && extra->gain_count <= 195)
+        memcpy(s->dense.gains, extra->gains, extra->gain_count * sizeof(extra->gains[0]));
+}
 void hex_device_abi_v1_occurrence_gains(void *instance, const HexAbiGainBatch *batch, uint64_t offset) {
     Instance *s = instance;
     if (!s || !batch) return;
@@ -199,7 +214,8 @@ static int32_t process_resources(void *instance, const HexAbiProcessContext *ctx
     (void)input;
     Instance *s = instance;
     if (!s || !ctx || !output || !ctx->frames || ctx->frames > 512 ||
-        ctx->param_event_count > (WIDE ? HEX_PACKAGE_ABI_WIDE_PARAMS : HEX_PACKAGE_ABI_MAX_PARAM_EVENTS) || ctx->note_event_count > 64 ||
+        ctx->param_event_count > (WIDE ? HEX_PACKAGE_ABI_WIDE_PARAMS : HEX_PACKAGE_ABI_MAX_PARAM_EVENTS) || ctx->note_event_count > 259 ||
+        (ctx->flags != HEX_PROCESS_PREPARE_RESOURCES && s->dense.id_count != (ctx->note_event_count > 64 ? ctx->note_event_count - 64 : 0)) ||
         (ctx->param_event_count && !params) || (ctx->note_event_count && !notes)) return HEX_ABI_INVALID_ARG;
     if (ctx->param_event_count) memcpy(s->params, params, ctx->param_event_count * sizeof(*params));
     if (ctx->note_event_count) memcpy(s->notes, notes, ctx->note_event_count * sizeof(*notes));
@@ -211,7 +227,7 @@ static int32_t process_resources(void *instance, const HexAbiProcessContext *ctx
     if (s->clock.frames == ctx->frames) clock = &s->clock;
 #endif
     bool ok = synth_render(s->synth, &s->audio, ctx->frames, &s->params, ctx->param_event_count,
-                      &s->notes, ctx->note_event_count, ctx->flags, &sources, count, &s->tail, &s->hz, clock, &s->ids, &s->gains, s->gain_offset);
+                      &s->notes, ctx->note_event_count, ctx->flags, &sources, count, &s->tail, &s->hz, clock, &s->ids, &s->gains, s->gain_offset, &s->dense);
 #if CLOCKED
     s->clock.frames = 0;
 #endif

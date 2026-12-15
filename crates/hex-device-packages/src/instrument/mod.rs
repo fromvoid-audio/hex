@@ -14,6 +14,7 @@ use runtime::InstalledInstrumentRuntime;
 
 #[derive(Clone, Copy)]
 struct VoiceLimits {
+    event_limit: usize,
     capacity: usize,
     steals_releasing: bool,
 }
@@ -521,6 +522,7 @@ impl InstalledPackageInstrument {
         };
         let initial = InitialState::new(raw_state, bank)?;
         let mut voices = VoiceLimits {
+            event_limit: PACKAGE_ABI_MAX_NOTE_EVENTS as usize,
             capacity: MAX_PACKAGE_VOICES,
             steals_releasing: false,
         };
@@ -569,6 +571,9 @@ impl InstalledPackageInstrument {
                     return Err(DeviceContractError::InvalidDescriptor);
                 }
                 voices = VoiceLimits {
+                    event_limit: probe
+                        .event_limit()
+                        .map_err(|_| DeviceContractError::InvalidDescriptor)?,
                     capacity: status.capacity as usize,
                     steals_releasing: status.steals_releasing != 0,
                 };
@@ -768,11 +773,14 @@ impl<const N: usize, const R: usize> PreparedMutableInstrumentRuntime
     }
 
     fn declared_twin_bytes(&self) -> usize {
-        InstalledInstrumentRuntime::<N, R>::storage_bytes(self.descriptor.capabilities)
+        InstalledInstrumentRuntime::<N, R>::storage_bytes(
+            self.descriptor.capabilities,
+            self.voices.event_limit,
+        )
     }
 
     fn max_events_per_block(&self) -> usize {
-        PACKAGE_ABI_MAX_NOTE_EVENTS as usize
+        self.voices.event_limit
     }
 
     fn supports_occurrence_gain(&self) -> bool {
@@ -871,6 +879,7 @@ impl<const N: usize, const R: usize> PreparedInstalledInstrumentFactory<N, R> {
                 faulted,
                 capabilities: self.descriptor.capabilities,
                 pressure_enabled: self.pressure.is_some(),
+                event_limit: self.voices.event_limit,
                 voice_limit: self.voices.capacity,
                 max_release_tail_frames: u64::from(self.descriptor.tail_frames),
                 bindings: self.bindings,

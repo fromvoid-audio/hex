@@ -85,6 +85,10 @@ impl RawPackageInstance {
         _: &hex_lattice_contract::package_abi::AbiInstrumentClock,
     ) {
     }
+    pub(crate) fn event_limit(&self) -> usize {
+        0
+    }
+    pub(crate) fn dense_notes(&mut self, _: &hex_lattice_contract::package_abi::AbiDenseNotes) {}
     pub(crate) fn occurrence_gains(
         &mut self,
         _: &hex_lattice_contract::package_abi::AbiGainBatch,

@@ -34,7 +34,7 @@ def main():
             prepare = not analytic
             wide = name in ("operator", "multisample")
             expressive = name not in ("sine", "operator", "fm4")
-            capabilities = 2 | 8 | 16 | (1 << 24) | (1 << 26) | (1 << 28) | (1 << 32) | (1 << 31) | (1 << 16) | (0 if analytic else 4 | 128 | 1024)
+            capabilities = 2 | 8 | 16 | (1 << 24) | (1 << 26) | (1 << 28) | (1 << 33) | (1 << 32) | (1 << 31) | (1 << 16) | (0 if analytic else 4 | 128 | 1024)
             modulation = name == "fm4"
             if modulation:
                 capabilities |= (1 << 29) | (1 << 30)
@@ -57,7 +57,7 @@ def main():
             if resource_tail:
                 capabilities |= (1 << 21) | (1 << 5)
             package = "hex.pkg.sampler.modes" if resource_tail else f"hex.pkg.{name}.full"
-            patch = {"sine": 5, "operator": 8, "sampler": 8, "fm4": 8}.get(name, 6)
+            patch = {"sine": 6, "operator": 9, "sampler": 9, "fm4": 9}.get(name, 7)
             source = work / f"{name}.c"
             source.write_text(f'#define SOURCE_ID "hex.instrument.{name}"\n'
                               f'#define PACKAGE_ID "{package}"\n'

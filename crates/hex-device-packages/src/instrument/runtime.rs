@@ -4,8 +4,8 @@
 use crate::shared::*;
 use crate::*;
 use hex_lattice_contract::package_abi::{
-    AbiGainBatch, AbiNoteIdentities, CAP_OCCURRENCE_GAINS, CAP_VOICE_IDENTITIES,
-    MAX_OCCURRENCE_GAINS, MAX_VOICE_IDENTITIES,
+    AbiDenseNotes, AbiGainBatch, AbiNoteIdentities, CAP_DENSE_NOTES, CAP_OCCURRENCE_GAINS,
+    CAP_VOICE_IDENTITIES, MAX_VOICE_IDENTITIES,
 };
 use hex_lattice_contract::package_abi::{AbiInstrumentClock, CAP_INSTRUMENT_CLOCK};
 
@@ -29,6 +29,26 @@ fn instrument_clock(
         }
     }
     timing
+}
+
+fn send_voice_context(
+    instance: &mut PackageInstance,
+    note_count: usize,
+    ids: &AbiNoteIdentities,
+    gains: Option<&AbiGainBatch>,
+    dense: Option<&mut AbiDenseNotes>,
+    start: usize,
+) {
+    if let Some(batch) = gains {
+        instance.occurrence_gains(batch, start as u64);
+    }
+    if note_count != 0 {
+        instance.note_identities(ids);
+    }
+    if let Some(extra) = dense {
+        extra.id_count = note_count.saturating_sub(ids.len()) as u32;
+        instance.dense_notes(extra);
+    }
 }
 
 // Keep the clock buffer off the ordinary package processing stack.
@@ -59,13 +79,14 @@ pub(super) struct InstalledInstrumentRuntime<const N: usize, const R: usize> {
     /// Parameter values last delivered to the live C instance via RT parameter events.
     pub(super) applied_values: [f32; N],
     pub(super) note_detune_cents: [f32; 128],
+    dense: Option<Box<AbiDenseNotes>>,
     gain_batch: Option<Box<AbiGainBatch>>,
     reset_pending: bool,
     pub(super) active_occurrences: [Option<(u64, u8)>; MAX_VOICE_IDENTITIES],
     pub(super) pending_reset_notes: [Option<u8>; MAX_PACKAGE_VOICES],
     pub(super) pending_reset_all_notes_off: bool,
     pub(super) param_scratch: [AbiParamEvent; N],
-    pub(super) note_scratch: [AbiNoteEvent; PACKAGE_ABI_MAX_NOTE_EVENTS as usize],
+    pub(super) note_scratch: Box<[AbiNoteEvent]>,
     pub(super) silence_in: [StereoFrame; PACKAGE_ABI_MAX_FRAMES as usize],
     pub(super) audio_scratch: [StereoFrame; PACKAGE_ABI_MAX_FRAMES as usize],
     pub(super) faulted: bool,
@@ -76,6 +97,7 @@ pub(super) struct InstrumentRuntimeInit<const N: usize, const R: usize> {
     pub(super) faulted: bool,
     pub(super) capabilities: u64,
     pub(super) pressure_enabled: bool,
+    pub(super) event_limit: usize,
     pub(super) voice_limit: usize,
     pub(super) max_release_tail_frames: u64,
     pub(super) bindings: super::Bindings<R>,
@@ -87,8 +109,14 @@ pub(super) struct InstrumentRuntimeInit<const N: usize, const R: usize> {
 }
 
 impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
-    pub(super) fn storage_bytes(capabilities: u64) -> usize {
+    pub(super) fn storage_bytes(capabilities: u64, event_limit: usize) -> usize {
         std::mem::size_of::<Self>()
+            + event_limit * std::mem::size_of::<AbiNoteEvent>()
+            + if capabilities & CAP_DENSE_NOTES != 0 {
+                std::mem::size_of::<AbiDenseNotes>()
+            } else {
+                0
+            }
             + if capabilities & CAP_OCCURRENCE_GAINS != 0 {
                 std::mem::size_of::<AbiGainBatch>()
             } else {
@@ -115,6 +143,7 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
             applied_values: [f32::NAN; N],
             note_detune_cents: init.note_detune_cents,
             voice_limit: init.voice_limit,
+            dense: (init.capabilities & CAP_DENSE_NOTES != 0).then(Box::default),
             gain_batch: (init.capabilities & CAP_OCCURRENCE_GAINS != 0).then(Box::default),
             reset_pending: false,
             active_occurrences: [None; MAX_VOICE_IDENTITIES],
@@ -126,16 +155,20 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                 value: 0.0,
                 reserved: 0,
             }; N],
-            note_scratch: [AbiNoteEvent {
-                sample_offset: 0,
-                kind: 0,
-                note: 0,
-                channel: 0,
-                reserved0: 0,
-                velocity: 0.0,
-                detune_cents: 0.0,
-                reserved1: 0,
-            }; PACKAGE_ABI_MAX_NOTE_EVENTS as usize],
+            note_scratch: vec![
+                AbiNoteEvent {
+                    sample_offset: 0,
+                    kind: 0,
+                    note: 0,
+                    channel: 0,
+                    reserved0: 0,
+                    velocity: 0.0,
+                    detune_cents: 0.0,
+                    reserved1: 0,
+                };
+                init.event_limit
+            ]
+            .into_boxed_slice(),
             silence_in: [[0.0; 2]; PACKAGE_ABI_MAX_FRAMES as usize],
             audio_scratch: [[0.0; 2]; PACKAGE_ABI_MAX_FRAMES as usize],
             faulted: init.faulted,
@@ -194,7 +227,18 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
             return;
         }
         if let Some(batch) = self.gain_batch.as_mut() {
-            if gains.len() > batch.gains.len() {
+            let split = gains.len().min(batch.gains.len());
+            let (gains, extra) = gains.split_at(split);
+            if let Some(dense) = self.dense.as_mut() {
+                if extra.len() > dense.gains.len() {
+                    self.enter_faulted();
+                    return;
+                }
+                dense.gain_count = extra.len() as u32;
+                for (dst, &g) in dense.gains.iter_mut().zip(extra) {
+                    *dst = g.into();
+                }
+            } else if !extra.is_empty() {
                 self.enter_faulted();
                 return;
             }
@@ -334,12 +378,14 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                 let Some(inst) = self.instance.as_mut() else {
                     return;
                 };
-                if let Some(batch) = self.gain_batch.as_ref() {
-                    inst.occurrence_gains(batch, seg_start as u64);
-                }
-                if note_count != 0 && self.capabilities & CAP_VOICE_IDENTITIES != 0 {
-                    inst.note_identities(&identities);
-                }
+                send_voice_context(
+                    inst,
+                    note_count,
+                    &identities,
+                    self.gain_batch.as_deref(),
+                    self.dense.as_deref_mut(),
+                    seg_start,
+                );
                 if self.capabilities & CAP_INSTRUMENT_CLOCK != 0 {
                     send_instrument_clock(inst, clock, seg_start, chunk_len);
                 }
@@ -410,7 +456,12 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                     if is_note_off {
                         tail_start_offset_in_seg = local_offset as usize;
                     }
-                    identities[note_count] = ev.occurrence_id().unwrap_or(0);
+                    let id = ev.occurrence_id().unwrap_or(0);
+                    if let Some(dst) = identities.get_mut(note_count) {
+                        *dst = id;
+                    } else if let Some(dense) = self.dense.as_mut() {
+                        dense.ids[note_count - identities.len()] = id;
+                    }
                     self.note_scratch[note_count] = abi_ev;
                     note_count += 1;
                 }
@@ -422,12 +473,14 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
             let Some(inst) = self.instance.as_mut() else {
                 return;
             };
-            if let Some(batch) = self.gain_batch.as_ref() {
-                inst.occurrence_gains(batch, seg_start as u64);
-            }
-            if note_count != 0 && self.capabilities & CAP_VOICE_IDENTITIES != 0 {
-                inst.note_identities(&identities);
-            }
+            send_voice_context(
+                inst,
+                note_count,
+                &identities,
+                self.gain_batch.as_deref(),
+                self.dense.as_deref_mut(),
+                seg_start,
+            );
             if self.capabilities & CAP_INSTRUMENT_CLOCK != 0 {
                 send_instrument_clock(inst, clock, seg_start, chunk_len);
             }
@@ -576,7 +629,8 @@ impl<const N: usize, const R: usize> MutableInstrumentRuntime for InstalledInstr
         if !self.supports_occurrence_gain() {
             return Err(Error::UnsupportedOccurrenceGain);
         }
-        if gains.len() > MAX_OCCURRENCE_GAINS || events.len() > PACKAGE_ABI_MAX_NOTE_EVENTS as usize
+        if gains.len() > MAX_VOICE_IDENTITIES + self.note_scratch.len()
+            || events.len() > self.note_scratch.len()
         {
             return Err(Error::EventCapacityExceeded);
         }
@@ -823,6 +877,7 @@ impl<const N: usize, const R: usize> MutableInstrumentRuntime for InstalledInstr
         };
         self.supports_speculative_clone()
             && self.voice_limit == old.voice_limit
+            && self.note_scratch.len() == old.note_scratch.len()
             && self.bindings.len == old.bindings.len
             && self.bindings.entries[..self.bindings.len]
                 == old.bindings.entries[..old.bindings.len]
@@ -859,7 +914,7 @@ impl<const N: usize, const R: usize> MutableInstrumentRuntime for InstalledInstr
     }
 
     fn fixed_storage_bytes(&self) -> usize {
-        Self::storage_bytes(self.capabilities)
+        Self::storage_bytes(self.capabilities, self.note_scratch.len())
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -926,6 +981,7 @@ mod tests {
             },
             param_count: 3,
             pressure_enabled: false,
+            event_limit: PACKAGE_ABI_MAX_NOTE_EVENTS as usize,
             voice_limit: MAX_PACKAGE_VOICES,
             param_descriptors: descriptors,
             modulation: [None; PACKAGE_ABI_MAX_PARAMS as usize],
