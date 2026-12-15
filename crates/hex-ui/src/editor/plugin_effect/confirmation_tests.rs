@@ -683,7 +683,7 @@ fn live_mode_settings_toggle_persists_and_controls_confirmation_modal(cx: &mut T
 
     // Open Hex Settings (`Cmd+,`) and toggle Live Mode OFF via the UI row.
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    crate::editor::theme_settings::click_tab(&mut visual, "settings-tab-playback");
     let toggle_bounds = visual
         .debug_bounds("live mode settings")
         .expect("live mode toggle must render in Hex Settings");
@@ -737,7 +737,7 @@ fn live_mode_settings_toggle_persists_and_controls_confirmation_modal(cx: &mut T
 
     // Reopen Settings and toggle Live Mode back ON; verify persistence and modal prompting.
     visual.simulate_keystrokes("cmd-,");
-    visual.run_until_parked();
+    crate::editor::theme_settings::click_tab(&mut visual, "settings-tab-playback");
     let toggle_bounds = visual.debug_bounds("live mode settings").unwrap();
     visual.simulate_click(toggle_bounds.center(), Modifiers::default());
     let deadline = Instant::now() + Duration::from_secs(2);

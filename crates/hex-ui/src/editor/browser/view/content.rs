@@ -67,6 +67,7 @@ impl EditorView {
                 for class in [
                     hex_engine::NativeDeviceClass::Instrument,
                     hex_engine::NativeDeviceClass::Effect,
+                    hex_engine::NativeDeviceClass::MidiProcessor,
                 ] {
                     entries.extend(
                         hex_engine::native_device_catalog_for_class(class)

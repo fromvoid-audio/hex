@@ -202,6 +202,12 @@ pub(in crate::editor) struct DevicePanelState {
 }
 
 impl DevicePanelState {
+    pub(in crate::editor) fn invalidate_device_catalogs(&mut self) {
+        self.midi_processor_catalog = None;
+        self.effect_catalog = None;
+        self.instrument_catalog = None;
+    }
+
     /// Share the picker catalog with compact chain labels without decoding
     /// parameter state for every visible mixer strip.
     pub(in crate::editor) fn device_catalog(
@@ -846,6 +852,24 @@ mod graph_capture_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_refresh_reloads_every_picker_class() {
+        let mut state = DevicePanelState {
+            midi_processor_catalog: Some(Ok(Vec::new())),
+            instrument_catalog: Some(Ok(Vec::new())),
+            effect_catalog: Some(Ok(Vec::new())),
+            ..Default::default()
+        };
+        state.invalidate_device_catalogs();
+        for class in [
+            NativeDeviceClass::Instrument,
+            NativeDeviceClass::Effect,
+            NativeDeviceClass::MidiProcessor,
+        ] {
+            assert!(!state.device_catalog(class).unwrap().is_empty());
+        }
+    }
 
     #[test]
     fn device_panel_state_defaults_empty_and_clears_selection() {

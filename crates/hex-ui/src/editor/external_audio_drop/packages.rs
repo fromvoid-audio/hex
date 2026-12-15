@@ -89,6 +89,7 @@ impl EditorView {
             let _ = this.update(cx, |view, cx| {
                 view.browser.installing_packages = false;
                 view.browser.invalidate_device_catalog();
+                view.device_panel.invalidate_device_catalogs();
                 view.status = if results.is_empty() {
                     "device installation failed".into()
                 } else {
