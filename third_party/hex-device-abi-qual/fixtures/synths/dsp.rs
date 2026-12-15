@@ -1,7 +1,9 @@
 //! Stock voice engines linked independently into signed comparison modules.
 //! The external package borrows a resource view only during its C entry call.
+mod sampler;
 mod table;
 use hex_devices::operator_state::OPERATOR_TYPE_ID;
+use hex_devices::sampler::state::TYPE_ID as SAMPLER;
 use hex_devices::wavetable::instrument::{VOICE_LIMIT, WAVETABLE_TYPE_ID, WavetableState};
 use hex_lattice::{BorrowedDeviceResources, DeviceResources};
 use hex_lattice::{
@@ -32,6 +34,9 @@ fn metadata(name: &[u8; 128]) -> Option<&'static Metadata> {
     CACHE
         .get_or_init(|| {
             let d = definition(name)?;
+            if d.type_id() == SAMPLER {
+                return sampler::metadata();
+            }
             let state = d.default_state().ok()?;
             let mut descriptors = d.descriptors_for_state(&state).ok()?;
             let live = if d.type_id() == OPERATOR_TYPE_ID {
@@ -118,6 +123,7 @@ mod sine;
 pub enum Synth {
     Analytic(sine::Bank),
     Unbound(WavetableState, u32, &'static [ParameterId]),
+    Sampler(sampler::Settings),
     Mutable(Voices),
 }
 pub struct Voices {
@@ -152,6 +158,9 @@ fn prepare(
 ) -> Option<Box<Synth>> {
     let d = definition(name)?;
     let meta = metadata(name)?;
+    if d.type_id() == SAMPLER {
+        return sampler::prepare(meta, sample_rate, values, tail);
+    }
     let mut state = d.default_state().ok()?;
     if let Some(bank) = values {
         if bank.len() != meta.descriptors.len() {
@@ -362,10 +371,22 @@ pub extern "C" fn synth_render(
     let resources = BorrowedDeviceResources(view.as_slice());
     if flags == PROCESS_PREPARE_RESOURCES {
         block.fill([0.; 2]);
-        return table::bind(s, &resources);
+        return match s {
+            Synth::Sampler(settings) => {
+                if resources.is_empty() {
+                    return true;
+                }
+                let Some(next) = settings.bind(&resources) else {
+                    return false;
+                };
+                *s = next;
+                true
+            }
+            _ => table::bind(s, &resources),
+        };
     }
     match s {
-        Synth::Unbound(..) => {
+        Synth::Unbound(..) | Synth::Sampler(_) => {
             block.fill([0.; 2]);
             flags == 0 && view.is_none()
         }

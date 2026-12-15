@@ -143,6 +143,14 @@ described under “Play a project sample”. Use 1 to 256 consecutive cycles of
 table position to morph between cycles. Voice limit is a setup control.
 The package uses the same 16 held-note limit as the other comparisons.
 
+Sampler uses Classic mode. Load a project sample the same way as for
+Wavetable. The 18 live controls include normalized playback and loop
+regions. The other 34 controls apply during preparation, including reverse,
+loop enable and filter mode. Root note, voice count and pitch bend range
+round to whole numbers. Use the built-in Sampler for the waveform editor,
+One-Shot and Slice modes. The comparison starts empty and uses its own
+project identity.
+
 Operator starts from the actual default patch, including the three
 nonzero FM routes. It exposes 518 values, with 33 live controls. Its
 comparison module applies differences from the default in descriptor
