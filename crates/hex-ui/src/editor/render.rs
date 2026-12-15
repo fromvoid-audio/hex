@@ -44,6 +44,10 @@ impl Render for EditorView {
             self.render_count = self.render_count.saturating_add(1);
         }
         self.refresh_sibling_overlay_flag();
+        let target_rem = gpui::px(self.settings.ui_scale.active_rem_size_px());
+        if window.rem_size() != target_rem {
+            window.set_rem_size(target_rem);
+        }
         self.audio_pub.playback_subviews.begin_editor_render();
         let frame_timing_start = super::frame_timing::enabled().then(std::time::Instant::now);
         self.wake_poll_if_busy();

@@ -140,6 +140,7 @@ impl EditorView {
             .child(rows)
             .child(element_swatches)
             .child(content)
+            .child(self.ui_scale_settings_row(cx))
             .child(self.waveform_threshold_row(cx))
     }
 

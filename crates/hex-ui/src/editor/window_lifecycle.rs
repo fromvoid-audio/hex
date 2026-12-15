@@ -18,7 +18,7 @@ pub(super) fn configure_editor_app(cx: &mut App) -> Result<(), String> {
 use keybindings::bind_editor_keys;
 
 pub(super) fn editor_window_options(cx: &App) -> WindowOptions {
-    editor_window_options_with_size(cx, 1240.0, 760.0)
+    editor_window_options_with_size(cx, 1440.0, 820.0)
 }
 
 pub(super) fn editor_window_options_with_size(cx: &App, width: f32, height: f32) -> WindowOptions {
