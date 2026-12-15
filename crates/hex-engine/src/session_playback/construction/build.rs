@@ -279,13 +279,19 @@ impl SessionPlayback {
                 .mutable_instrument_factory(id)
                 .filter(|_| policy != RenderConstruction::BorrowedPauseSources)
                 .map(|factory| {
-                    MutableInstrumentTrackRuntime::new(
+                    let lease = resources
+                        .map(|resources| resources.lease_on_control(id))
+                        .transpose()
+                        .map_err(|_| SessionPlaybackError::MutableInstrumentRuntime)?
+                        .flatten();
+                    MutableInstrumentTrackRuntime::new_with_lease(
                         factory,
                         revision.arrangement().sample_rate(),
+                        lease,
                     )
+                    .map_err(SessionPlaybackError::from)
                 })
-                .transpose()
-                .map_err(SessionPlaybackError::from)?;
+                .transpose()?;
             let mut runtime = runtime;
             if let Some(runtime) = runtime.as_mut() {
                 if let Some((identity, bypassed, bypass_automation, prepared)) =
@@ -320,11 +326,6 @@ impl SessionPlayback {
                 if track.source_id().is_some() && !revision.requires_control_sampler_sources() {
                     runtime.enable_source_live();
                 }
-                runtime.resources = resources
-                    .map(|resources| resources.lease_on_control(id))
-                    .transpose()
-                    .map_err(|_| SessionPlaybackError::MutableInstrumentRuntime)?
-                    .flatten();
                 runtime.expression_identity = track.instrument_id;
             }
             mutable_instruments.push(runtime);

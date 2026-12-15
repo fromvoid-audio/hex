@@ -32,6 +32,16 @@ impl NativeInstrumentRuntimePair {
         prepared: &dyn PreparedMutableInstrumentRuntime,
         limits: NativeInstrumentRuntimeLimits,
     ) -> Result<Self, NativeInstrumentRuntimeError> {
+        Self::new_with_resources(prepared, limits, &crate::EMPTY_DEVICE_RESOURCES)
+    }
+
+    /// Borrow the owner's validated inventory only while constructing the
+    /// twins. If the second fails, the first is retired here on control.
+    pub fn new_with_resources(
+        prepared: &dyn PreparedMutableInstrumentRuntime,
+        limits: NativeInstrumentRuntimeLimits,
+        resources: &dyn crate::DeviceResources,
+    ) -> Result<Self, NativeInstrumentRuntimeError> {
         let runtime_version = prepared.runtime_version();
         let declared_twin_bytes = prepared.declared_twin_bytes();
         let max_events_per_block = prepared.max_events_per_block();
@@ -61,8 +71,8 @@ impl NativeInstrumentRuntimePair {
 
         let descriptors = prepared.parameter_automation_descriptors();
         automation::validate_grants(descriptors)?;
-        let mut primary = prepared.create_runtime();
-        let mut scratch = prepared.create_runtime();
+        let mut primary = prepared.create_runtime_with_resources(resources)?;
+        let mut scratch = prepared.create_runtime_with_resources(resources)?;
         let parameter_automation = !descriptors.is_empty();
         if !automation::validate_prepared_modulation_grants(prepared, descriptors)
             || !automation::matches_grants(primary.as_mut(), prepared, descriptors)

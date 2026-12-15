@@ -124,8 +124,8 @@ fn verify_callbacks(state: &NativeDeviceState, resources: &dyn hex_lattice::Devi
         resource_pcm::mutable::prepare(state, &context, 1).unwrap(),
     ];
     let mut pairs = [
-        NativeInstrumentRuntimePair::new(&factories[0], limits).unwrap(),
-        NativeInstrumentRuntimePair::new(&factories[1], limits).unwrap(),
+        NativeInstrumentRuntimePair::new_with_resources(&factories[0], limits, resources).unwrap(),
+        NativeInstrumentRuntimePair::new_with_resources(&factories[1], limits, resources).unwrap(),
     ];
     let mut mutable_sum = [0.0_f32; 2];
     let mutable_measurement = allocation_counter::measure(|| {

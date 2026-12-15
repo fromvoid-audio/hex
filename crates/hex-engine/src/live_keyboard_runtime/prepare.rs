@@ -116,7 +116,7 @@ impl ComputerKeyboardRuntime {
             });
         let mutable = factory
             .map(|factory| {
-                NativeInstrumentRuntimePair::new(
+                NativeInstrumentRuntimePair::new_with_resources(
                     factory,
                     NativeInstrumentRuntimeLimits {
                         max_pair_bytes: 2 * 1024 * 1024,
@@ -127,6 +127,7 @@ impl ComputerKeyboardRuntime {
                         )
                         .ok_or(hex_lattice::NativeInstrumentRuntimeError::RuntimeBudgetExceeded)?,
                     },
+                    resource_view,
                 )
             })
             .transpose()
