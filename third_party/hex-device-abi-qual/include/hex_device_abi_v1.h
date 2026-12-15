@@ -39,6 +39,12 @@ extern "C" {
    points to two writable uint32_t values: latency and maximum release in
    frames at the current rate. Release must not exceed descriptor.tail_frames. */
 #define HEX_CAP_PREPARED_TAIL (1ull << 18)
+/* Instruments only. Requires BORROWED_RESOURCES. After state and parameter
+ * setup, process_with_resources gets one silent frame on control, no events
+ * and only this flag. Validate or derive bounded state without advancing time.
+ * Return failure to refuse admission. Never retain the views or PCM pointers. */
+#define HEX_CAP_RESOURCE_PREPARE (1ull << 19)
+#define HEX_PROCESS_PREPARE_RESOURCES 8u
 #define HEX_CAP_INSTRUMENT (1ull << 1)
 #define HEX_CAP_PARAMETER_EVENTS (1ull << 2)
 #define HEX_CAP_NOTE_EVENTS (1ull << 3)

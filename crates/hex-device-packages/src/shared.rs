@@ -1,9 +1,9 @@
 //! Shared `.hexdevice` C ABI v1 parameter wrapping, borrowed-resource dispatch, and definition core.
 use super::*;
 use hex_lattice_contract::package_abi::{
-    CAP_TYPED_PARAMETERS, CHOICE_QUERY, PACKAGE_ABI_WIDE_PARAMS, PARAM_AMPLITUDE, PARAM_BOOLEAN,
-    PARAM_CHANNEL_MODE, PARAM_CHOICE, PARAM_HZ, PARAM_LOG, PARAM_SETUP, PARAM_STEREO_ONLY,
-    PARAM_UNIT_MASK, PARAM_UNITS,
+    CAP_RESOURCE_PREPARE, CAP_TYPED_PARAMETERS, CHOICE_QUERY, PACKAGE_ABI_WIDE_PARAMS,
+    PARAM_AMPLITUDE, PARAM_BOOLEAN, PARAM_CHANNEL_MODE, PARAM_CHOICE, PARAM_HZ, PARAM_LOG,
+    PARAM_SETUP, PARAM_STEREO_ONLY, PARAM_UNIT_MASK, PARAM_UNITS,
 };
 
 /// Dispatch one C ABI process call using caller-borrowed immutable PCM
@@ -23,6 +23,46 @@ pub(super) fn call_process_with_borrowed_resources(
             None => inst.process(input, output, param_events, note_events),
         };
     };
+    with_resource_views(resources, |views| match key {
+        Some(key) => inst.process_with_sidechain(input, key, output, param_events, Some(views)),
+        None => inst.process_with_resources(input, output, param_events, note_events, views),
+    })
+}
+
+pub(super) fn borrowed_view(
+    resources: &dyn DeviceResources,
+    idx: usize,
+) -> Result<BorrowedAbiResource<'_>, AbiStatus> {
+    let view = resources.get(idx).ok_or(AbiStatus::InvalidArg)?;
+    let (layout, pcm) = match view.pcm {
+        DeviceResourcePcm::Mono(slice) => (RESOURCE_LAYOUT_MONO, BorrowedAbiPcm::Mono(slice)),
+        DeviceResourcePcm::Stereo(slice) => (
+            RESOURCE_LAYOUT_STEREO_INTERLEAVED,
+            BorrowedAbiPcm::Stereo(slice),
+        ),
+    };
+    let frame_count = u64::try_from(view.pcm.frames()).map_err(|_| AbiStatus::InvalidArg)?;
+    Ok(BorrowedAbiResource {
+        meta: AbiResourceDescriptor {
+            struct_size: std::mem::size_of::<AbiResourceDescriptor>() as u32,
+            slot: view.slot.value(),
+            asset_id: view.identity.asset.value(),
+            sample_rate: view.sample_rate,
+            channel_layout: layout,
+            frame_count,
+            derivation_version: view.identity.derivation_version,
+            reserved: 0,
+            content_sha256: view.identity.content,
+            derivation_sha256: view.identity.derivation,
+        },
+        pcm,
+    })
+}
+
+pub(super) fn with_resource_views<T>(
+    resources: &dyn DeviceResources,
+    run: impl FnOnce(&[BorrowedAbiResource<'_>]) -> Result<T, AbiStatus>,
+) -> Result<T, AbiStatus> {
     let count = resources.len();
     if count > MAX_DEVICE_ASSET_REFERENCES {
         return Err(AbiStatus::InvalidArg);
@@ -32,36 +72,9 @@ pub(super) fn call_process_with_borrowed_resources(
         pcm: BorrowedAbiPcm::Mono(EMPTY_MONO_PCM),
     }; MAX_DEVICE_ASSET_REFERENCES];
     for (idx, dst) in borrowed.iter_mut().take(count).enumerate() {
-        let view = resources.get(idx).ok_or(AbiStatus::InvalidArg)?;
-        let (layout, pcm) = match view.pcm {
-            DeviceResourcePcm::Mono(slice) => (RESOURCE_LAYOUT_MONO, BorrowedAbiPcm::Mono(slice)),
-            DeviceResourcePcm::Stereo(slice) => (
-                RESOURCE_LAYOUT_STEREO_INTERLEAVED,
-                BorrowedAbiPcm::Stereo(slice),
-            ),
-        };
-        let frame_count = u64::try_from(view.pcm.frames()).map_err(|_| AbiStatus::InvalidArg)?;
-        *dst = BorrowedAbiResource {
-            meta: AbiResourceDescriptor {
-                struct_size: std::mem::size_of::<AbiResourceDescriptor>() as u32,
-                slot: view.slot.value(),
-                asset_id: view.identity.asset.value(),
-                sample_rate: view.sample_rate,
-                channel_layout: layout,
-                frame_count,
-                derivation_version: view.identity.derivation_version,
-                reserved: 0,
-                content_sha256: view.identity.content,
-                derivation_sha256: view.identity.derivation,
-            },
-            pcm,
-        };
+        *dst = borrowed_view(resources, idx)?;
     }
-    let views = &borrowed[..count];
-    match key {
-        Some(key) => inst.process_with_sidechain(input, key, output, param_events, Some(views)),
-        None => inst.process_with_resources(input, output, param_events, note_events, views),
-    }
+    run(&borrowed[..count])
 }
 
 pub(super) fn param_value_to_f32(
@@ -559,11 +572,13 @@ impl SharedPackageDefinition {
             .ok_or(DeviceContractError::UnknownParameter)?;
         let float_val = param_value_to_f32(*desc, value)?;
 
-        // Only instantiate and re-capture opaque state when the package declares
-        // `CAP_STATE_PERSISTENCE`. Stateless / borrowed-resource packages persist
-        // parameters solely through the parameter wrapper and must not have
-        // resource-less `process()` invoked on control.
-        let new_raw = if (self.descriptor.capabilities & CAP_STATE_PERSISTENCE) != 0 {
+        // A parameter edit has no track lease. Prepared-resource instruments
+        // keep their opaque bytes unchanged and receive the edited table at
+        // setup or through the initial parameter events on the first block.
+        let new_raw = if self.descriptor.capabilities
+            & (CAP_STATE_PERSISTENCE | CAP_RESOURCE_PREPARE)
+            == CAP_STATE_PERSISTENCE
+        {
             let mut inst = self
                 .module
                 .create_instance(48_000)

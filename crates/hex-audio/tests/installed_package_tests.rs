@@ -1623,7 +1623,8 @@ fn installed_package_borrowed_resources_leases_tails_and_zero_alloc() {
             | CAP_NOTE_EVENTS
             | CAP_ZERO_LATENCY
             | CAP_STATE_PERSISTENCE
-            | CAP_BORROWED_RESOURCES,
+            | CAP_BORROWED_RESOURCES
+            | hex_lattice_contract::package_abi::CAP_RESOURCE_PREPARE,
         token,
     );
     let sine_pkg = build_package(

@@ -27,6 +27,12 @@ typedef struct ResPlayerState {
     ResVoice voices[MAX_VOICES];
 } ResPlayerState;
 
+/* Derived only on control. Keep the saved state layout independent of media. */
+typedef struct ResPlayer {
+    ResPlayerState state;
+    double step;
+} ResPlayer;
+
 static void write_str(uint8_t* dst, size_t cap, const char* src, uint32_t* out_len) {
     size_t len = strlen(src);
     if (len > cap) {
@@ -53,7 +59,8 @@ static int32_t res_describe(HexAbiDescriptor* out) {
     out->package_patch = 0u;
     out->capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_PARAMETER_EVENTS |
                         HEX_CAP_NOTE_EVENTS | HEX_CAP_ZERO_LATENCY |
-                        HEX_CAP_STATE_PERSISTENCE | HEX_CAP_BORROWED_RESOURCES;
+                        HEX_CAP_STATE_PERSISTENCE | HEX_CAP_BORROWED_RESOURCES |
+                        HEX_CAP_RESOURCE_PREPARE;
     out->reported_latency_frames = 0u;
     out->tail_frames = MAX_TAIL_FRAMES;
     out->parameter_count = 2u;
@@ -91,14 +98,15 @@ static int32_t res_create(uint32_t sample_rate, void** out_instance) {
     if (!out_instance || sample_rate < 8000u || sample_rate > 384000u) {
         return HEX_ABI_INVALID_RATE;
     }
-    ResPlayerState* st = (ResPlayerState*)calloc(1, sizeof(ResPlayerState));
-    if (!st) {
+    ResPlayer* player = (ResPlayer*)calloc(1, sizeof(ResPlayer));
+    if (!player) {
         return HEX_ABI_ALLOCATION_FAILED;
     }
+    ResPlayerState* st = &player->state;
     st->sample_rate = sample_rate;
     st->gain = 1.0f;
     st->release_frames = 32.0f;
-    *out_instance = st;
+    *out_instance = player;
     return HEX_ABI_OK;
 }
 
@@ -123,7 +131,7 @@ static int32_t res_set_state(void* instance, const uint8_t* bytes, uint32_t len)
             return HEX_ABI_INVALID_STATE;
         }
     }
-    ResPlayerState* st = (ResPlayerState*)instance;
+    ResPlayerState* st = &((ResPlayer*)instance)->state;
     uint32_t sr = st->sample_rate;
     memcpy(st, &tmp, sizeof(ResPlayerState));
     st->sample_rate = sr;
@@ -138,7 +146,7 @@ static int32_t res_get_state(const void* instance, uint8_t* out_bytes, uint32_t 
     if (!out_bytes || capacity < sizeof(ResPlayerState)) {
         return HEX_ABI_SIZE_MISMATCH;
     }
-    memcpy(out_bytes, instance, sizeof(ResPlayerState));
+    memcpy(out_bytes, &((const ResPlayer*)instance)->state, sizeof(ResPlayerState));
     return HEX_ABI_OK;
 }
 
@@ -198,7 +206,7 @@ static int32_t res_process_core(
     if (ctx->frames == 0u || ctx->frames > HEX_PACKAGE_ABI_MAX_FRAMES) {
         return HEX_ABI_INVALID_FRAMES;
     }
-    ResPlayerState* st = (ResPlayerState*)instance;
+    ResPlayerState* st = &((ResPlayer*)instance)->state;
 
     /* Locate slot 1 borrowed resource strictly for this call (never cached!). */
     const HexAbiResourceView* slot1 = NULL;
@@ -211,9 +219,15 @@ static int32_t res_process_core(
 
     uint32_t p_idx = 0u;
     uint32_t n_idx = 0u;
-    double step = (slot1 && ctx->sample_rate > 0u)
-                      ? ((double)slot1->meta.sample_rate / (double)ctx->sample_rate)
-                      : 0.0;
+    ResPlayer* player = (ResPlayer*)instance;
+    if (ctx->flags == HEX_PROCESS_PREPARE_RESOURCES) {
+        if (resource_count > 1u || (resource_count == 1u && !slot1)) {
+            return HEX_ABI_INVALID_ARG;
+        }
+        player->step = slot1 ? (double)slot1->meta.sample_rate / st->sample_rate : 0.0;
+        return HEX_ABI_OK;
+    }
+    const double step = player->step;
 
     for (uint32_t f = 0u; f < ctx->frames; ++f) {
         while (p_idx < ctx->param_event_count && param_events && param_events[p_idx].sample_offset == f) {

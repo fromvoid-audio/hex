@@ -560,6 +560,26 @@ impl RawPackageInstance {
         })
     }
 
+    pub(crate) fn prepare_resources(
+        &mut self,
+        resources: &[BorrowedAbiResource<'_>],
+    ) -> Result<(), AbiStatus> {
+        use hex_lattice_contract::package_abi::{CAP_RESOURCE_PREPARE, PROCESS_PREPARE_RESOURCES};
+        if crate::is_in_realtime_callback() {
+            return Err(AbiStatus::InvalidState);
+        }
+        if self.lease.descriptor.capabilities & CAP_RESOURCE_PREPARE == 0 || self.pending_flags != 0
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
+        self.pending_flags = PROCESS_PREPARE_RESOURCES;
+        let result =
+            self.process_with_resources(&[[0.; 2]], &mut [[0.; 2]], &[], &[], resources, None);
+        // Input validation may have returned before consuming the flag.
+        self.pending_flags = 0;
+        result
+    }
+
     pub(crate) fn queue_history(&mut self, flag: u32) {
         use hex_lattice_contract::package_abi::{
             CAP_INSTRUMENT_RESET, CAP_PROCESS_HISTORY, PROCESS_RESET,
@@ -741,7 +761,7 @@ impl RawPackageInstance {
             output.fill([0.0; 2]);
             return Err(AbiStatus::InvalidArg);
         }
-        let ctx = AbiProcessContext::new(
+        let mut ctx = AbiProcessContext::new(
             self.sample_rate,
             match u32::try_from(output.len()) {
                 Ok(n) => n,
@@ -765,6 +785,7 @@ impl RawPackageInstance {
                 }
             },
         );
+        ctx.flags = self.pending_flags;
         if let Err(err) = ctx.validate_for_capabilities(self.lease.descriptor.capabilities) {
             output.fill([0.0; 2]);
             return Err(err);
@@ -836,10 +857,7 @@ impl RawPackageInstance {
         } else {
             raw_views.as_ptr()
         };
-        // SAFETY: Contiguous stereo audio slices and read-only borrowed resource views
-        // are valid strictly for the duration of this call; module cannot retain pointers.
-        let mut ctx = ctx;
-        ctx.flags = std::mem::take(&mut self.pending_flags);
+        self.pending_flags = 0;
         let ctx = SidechainContext::new(ctx, self.lease.descriptor.capabilities, key)
             .inspect_err(|_| output.fill([0.; 2]))?;
         // SAFETY: ctx has a C-compatible prefix and its borrowed key, if any,
@@ -1248,6 +1266,10 @@ mod tests {
             assert_eq!(
                 module.parameter_descriptor(0).err(),
                 Some(AbiStatus::InvalidState)
+            );
+            assert_eq!(
+                instance.prepare_resources(&[]),
+                Err(AbiStatus::InvalidState)
             );
             assert_eq!(instance.set_state(&[]).err(), Some(AbiStatus::InvalidState));
             assert_eq!(

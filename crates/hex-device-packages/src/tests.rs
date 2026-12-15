@@ -1655,7 +1655,7 @@ fn borrowed_resource_instrument_reset_defers_flush_and_does_not_fault() {
     };
     use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot};
 
-    struct OneMonoResource<'a>(&'a [f32]);
+    struct OneMonoResource<'a>(&'a [f32], u8);
     impl DeviceResources for OneMonoResource<'_> {
         fn len(&self) -> usize {
             1
@@ -1665,7 +1665,7 @@ fn borrowed_resource_instrument_reset_defers_flush_and_does_not_fault() {
                 slot: DeviceAssetSlot::new(1).unwrap(),
                 identity: DeviceResourceIdentity {
                     asset: DeviceAssetKey::new(1).unwrap(),
-                    content: [1; 32],
+                    content: [self.1; 32],
                     derivation: [2; 32],
                     derivation_version: 1,
                 },
@@ -1680,7 +1680,7 @@ fn borrowed_resource_instrument_reset_defers_flush_and_does_not_fault() {
 #include "hex_device_abi_v1.h"
 #include <stdlib.h>
 #include <string.h>
-typedef struct ResResetInst { uint8_t active; } ResResetInst;
+typedef struct ResResetInst { uint8_t active, ready; } ResResetInst;
 static int32_t d(HexAbiDescriptor* o) {
     memset(o, 0, sizeof(*o));
     o->struct_size = (uint32_t)sizeof(*o);
@@ -1689,6 +1689,9 @@ static int32_t d(HexAbiDescriptor* o) {
     o->device_kind = HEX_DEVICE_KIND_INSTRUMENT;
     o->state_version = 1u; o->ui_version = 1u; o->package_major = 1u;
     o->capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_PARAMETER_EVENTS | HEX_CAP_ZERO_LATENCY | HEX_CAP_BORROWED_RESOURCES;
+#ifdef PREPARE
+    o->capabilities |= HEX_CAP_RESOURCE_PREPARE;
+#endif
     o->tail_frames = 16u;
     o->parameter_count = 1u;
     o->max_state_bytes = 0u;
@@ -1720,6 +1723,14 @@ static int32_t p_res(void* i, const HexAbiProcessContext* ctx, const float* in_s
     (void)in_s; (void)pe;
     if (res_count == 0u || !res || !res[0].samples || res[0].meta.frame_count == 0u) return HEX_ABI_INVALID_ARG;
     ResResetInst* st = (ResResetInst*)i;
+#ifdef PREPARE
+    if (ctx->flags == HEX_PROCESS_PREPARE_RESOURCES) {
+        if (st->ready || res[0].samples[0] < 0.f) return HEX_ABI_INVALID_ARG;
+        st->ready = 1u;
+        return HEX_ABI_OK;
+    }
+    if (!st->ready) return HEX_ABI_INVALID_ARG;
+#endif
     for (uint32_t ni = 0u; ni < ctx->note_event_count; ++ni) {
         if (ne[ni].kind == HEX_NOTE_EVENT_ON) st->active = 1u;
         else if (ne[ni].kind == HEX_NOTE_EVENT_OFF || ne[ni].kind == HEX_NOTE_EVENT_ALL_NOTES_OFF) st->active = 0u;
@@ -1737,91 +1748,130 @@ int32_t hex_device_abi_v1_resources_entry(uint32_t v, HexAbiResourceVtableV1* vt
     vt->abi_version = v; vt->process_with_resources = p_res; return HEX_ABI_OK;
 }
 "#;
-    let dylib = compile_inline_fixture(&tmp, "resreset", c_src);
-    let def =
-        InstalledPackageInstrument::load_on_control(&dylib, "hex.factory", [0x99; 32]).unwrap();
-    let id = DeviceTypeId::new("hex.pkg.resreset").unwrap();
-    let defs: [&dyn NativeInstrumentDefinition; 1] = [&def];
-    let reg = NativeInstrumentRegistry::new(&defs).unwrap();
-    let state = reg
-        .default_state(id)
-        .unwrap()
-        .with_asset_references(vec![DeviceAssetReference {
-            slot: DeviceAssetSlot::new(1).unwrap(),
-            asset: DeviceAssetKey::new(1).unwrap(),
-        }])
-        .unwrap();
-    let sample_pcm = [0.5_f32; 8];
-    let resources = OneMonoResource(&sample_pcm);
-    let tuning = TuningTable::default();
-    let ctx = DevicePreparationContext {
-        sample_rate: 48_000,
-        tuning: &tuning,
-        resources: &resources,
-    };
-    let factory = reg
-        .prepare_instrument(&state, &ctx)
-        .unwrap()
-        .prepare_mutable_runtime()
-        .unwrap()
-        .unwrap();
-    let mut rt = factory.create_runtime();
+    for (name, prefix) in [("legacy", ""), ("prepared", "#define PREPARE\n")] {
+        let dylib = compile_inline_fixture(&tmp, name, &format!("{prefix}{c_src}"));
+        let def =
+            InstalledPackageInstrument::load_on_control(&dylib, "hex.factory", [0x99; 32]).unwrap();
+        let id = DeviceTypeId::new("hex.pkg.resreset").unwrap();
+        let defs: [&dyn NativeInstrumentDefinition; 1] = [&def];
+        let reg = NativeInstrumentRegistry::new(&defs).unwrap();
+        let state = reg
+            .default_state(id)
+            .unwrap()
+            .with_asset_references(vec![DeviceAssetReference {
+                slot: DeviceAssetSlot::new(1).unwrap(),
+                asset: DeviceAssetKey::new(1).unwrap(),
+            }])
+            .unwrap();
+        let sample_pcm = [0.5_f32; 8];
+        let resources = OneMonoResource(&sample_pcm, 1);
+        let tuning = TuningTable::default();
+        let ctx = DevicePreparationContext {
+            sample_rate: 48_000,
+            tuning: &tuning,
+            resources: &resources,
+        };
+        let factory = reg
+            .prepare_instrument(&state, &ctx)
+            .unwrap()
+            .prepare_mutable_runtime()
+            .unwrap()
+            .unwrap();
+        let replacement = OneMonoResource(&[0.75; 8], 2);
+        let mut rt = if prefix.is_empty() {
+            factory.create_runtime()
+        } else {
+            let leases = def.active_module_leases();
+            let rejected = OneMonoResource(&[-0.5; 8], 3);
+            assert!(matches!(
+                reg.prepare_instrument(
+                    &state,
+                    &DevicePreparationContext {
+                        resources: &rejected,
+                        ..ctx
+                    }
+                ),
+                Err(DeviceContractError::AssetResourcesUnavailable)
+            ));
+            for stale in [
+                &EMPTY_DEVICE_RESOURCES as &dyn DeviceResources,
+                &replacement,
+            ] {
+                assert!(matches!(
+                    factory.create_runtime_with_resources(stale),
+                    Err(NativeInstrumentRuntimeError::ResourceUnavailable)
+                ));
+            }
+            assert_eq!(def.active_module_leases(), leases);
+            let mut rt = factory.create_runtime_with_resources(&resources).unwrap();
+            assert_eq!(
+                rt.preflight_events(&[], 4, &replacement),
+                Err(NativeInstrumentRuntimeError::ResourceUnavailable)
+            );
+            let mut untouched = [[0.25; 2]; 4];
+            rt.process_block(&[], &mut untouched, &replacement);
+            assert_eq!(untouched, [[0.25; 2]; 4]);
+            rt
+        };
 
-    // Trigger note on with real borrowed resource -> renders 0.5.
-    let note_on = [NativeInstrumentEvent::NoteOn {
-        frame_offset: 0,
-        occurrence_id: 1,
-        pitch: 60,
-        velocity: 100,
-    }];
-    let mut out = [[0.0_f32; 2]; 4];
-    rt.process_block(&note_on, &mut out, &resources);
-    assert_eq!(out[0], [0.5, 0.5]);
-
-    // Reset has no resources parameter: must NOT call resource-less process or fault!
-    rt.reset();
-    assert!(rt.is_quiescent());
-
-    // Next block with resources receives the deferred note-off -> silent, not faulted.
-    let mut after_reset = [[0.0_f32; 2]; 4];
-    rt.process_block(&[], &mut after_reset, &resources);
-    assert_eq!(after_reset[0], [0.0, 0.0]);
-
-    // Control-side parameter edit on a borrowed-resource package without
-    // CAP_STATE_PERSISTENCE must succeed without invoking resource-less process().
-    let patched = def
-        .patch_parameter(
-            &state,
-            ParameterId::from_static(1),
-            ParameterValue::Float(0.25),
-        )
-        .expect("patch_parameter must skip resource-less process when CAP_STATE_PERSISTENCE == 0");
-    assert_eq!(
-        def.read_parameter(&patched, ParameterId::from_static(1))
-            .unwrap(),
-        ParameterValue::Float(0.25)
-    );
-
-    // Subsequent note-on still works (proves instance was NOT permanently bricked by reset).
-    let mut retriggered = [[0.0_f32; 2]; 4];
-    rt.process_block(&note_on, &mut retriggered, &resources);
-    assert_eq!(retriggered[0], [0.5, 0.5]);
-
-    // After deferred reset, preflight must reject a full 64-event sample-0 batch
-    // rather than silently dropping the 64th event behind the deferred reset note-off.
-    rt.reset();
-    let full_batch: Vec<_> = (0..PACKAGE_ABI_MAX_NOTE_EVENTS)
-        .map(|idx| NativeInstrumentEvent::NoteOn {
+        // Trigger note on with real borrowed resource -> renders 0.5.
+        let note_on = [NativeInstrumentEvent::NoteOn {
             frame_offset: 0,
-            occurrence_id: (idx + 100) as u64,
+            occurrence_id: 1,
             pitch: 60,
             velocity: 100,
-        })
-        .collect();
-    assert_eq!(
-        rt.preflight_events(&full_batch, 4, &resources),
-        Err(NativeInstrumentRuntimeError::EventCapacityExceeded)
-    );
+        }];
+        let mut out = [[0.0_f32; 2]; 4];
+        rt.process_block(&note_on, &mut out, &resources);
+        assert_eq!(out[0], [0.5, 0.5]);
+
+        // Reset has no resources parameter: must NOT call resource-less process or fault!
+        rt.reset();
+        assert!(rt.is_quiescent());
+
+        // Next block with resources receives the deferred note-off -> silent, not faulted.
+        let mut after_reset = [[0.0_f32; 2]; 4];
+        rt.process_block(&[], &mut after_reset, &resources);
+        assert_eq!(after_reset[0], [0.0, 0.0]);
+
+        // Control-side parameter edit on a borrowed-resource package without
+        // CAP_STATE_PERSISTENCE must succeed without invoking resource-less process().
+        let patched = def
+            .patch_parameter(
+                &state,
+                ParameterId::from_static(1),
+                ParameterValue::Float(0.25),
+            )
+            .expect(
+                "patch_parameter must skip resource-less process when CAP_STATE_PERSISTENCE == 0",
+            );
+        assert_eq!(
+            def.read_parameter(&patched, ParameterId::from_static(1))
+                .unwrap(),
+            ParameterValue::Float(0.25)
+        );
+
+        // Subsequent note-on still works (proves instance was NOT permanently bricked by reset).
+        let mut retriggered = [[0.0_f32; 2]; 4];
+        rt.process_block(&note_on, &mut retriggered, &resources);
+        assert_eq!(retriggered[0], [0.5, 0.5]);
+
+        // After deferred reset, preflight must reject a full 64-event sample-0 batch
+        // rather than silently dropping the 64th event behind the deferred reset note-off.
+        rt.reset();
+        let full_batch: Vec<_> = (0..PACKAGE_ABI_MAX_NOTE_EVENTS)
+            .map(|idx| NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: (idx + 100) as u64,
+                pitch: 60,
+                velocity: 100,
+            })
+            .collect();
+        assert_eq!(
+            rt.preflight_events(&full_batch, 4, &resources),
+            Err(NativeInstrumentRuntimeError::EventCapacityExceeded)
+        );
+    }
 }
 
 #[test]
