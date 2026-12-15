@@ -14,6 +14,12 @@ use std::fmt;
 /// A registered memoryless linear effect definition. Implementations own their
 /// parameter codec in the contract trait and prepare a validated matrix here.
 pub trait NativeDeviceDefinition: NativeDeviceMetadata {
+    /// Control-side availability of the runtime's transient selector. The
+    /// active runtime still validates the requested band and lane.
+    fn supports_transient_audition(&self) -> bool {
+        false
+    }
+
     /// Bound for the immutable factory of an asset-free source effect with no
     /// host automation or modulation. Include its Arc backing and owned/shared
     /// children, but not the separately charged state, meter or runtime.

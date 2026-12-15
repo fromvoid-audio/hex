@@ -142,6 +142,34 @@ pub extern "C" fn effect_quiet(src: &Processor) -> u32 {
     u32::from(src.runtime.speculative_is_quiescent())
 }
 #[unsafe(no_mangle)]
+pub extern "C" fn effect_audition(p: &mut Processor, op: u32, index: u32, lane: u8) -> u64 {
+    if op == AuditionOp::Reset as u32 {
+        p.runtime.reset();
+        return 0;
+    }
+    let Some(audition) = p.runtime.transient_audition() else {
+        return 0;
+    };
+    let selection = hex_lattice::ProcessorAuditionSelection { index, lane };
+    if op == AuditionOp::CanSelect as u32 {
+        return u64::from(audition.can_select(selection));
+    }
+    if op == AuditionOp::Requested as u32 {
+        return audition
+            .requested_selection()
+            .map_or(0, |s| 1 + u64::from(s.index) + (u64::from(s.lane) << 32));
+    }
+    if op == AuditionOp::Select as u32 && audition.can_select(selection) {
+        audition.select(Some(selection));
+    } else if op == AuditionOp::Release as u32 {
+        audition.select(None);
+    } else if op == AuditionOp::Cancel as u32 {
+        audition.cancel_immediately();
+    }
+    0
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn effect_meter(p: &mut Processor, out: &mut AbiDynamicsMeter) -> u32 {
     let Some(meter) = p.runtime.take_dynamics_meter() else {
         return 0;

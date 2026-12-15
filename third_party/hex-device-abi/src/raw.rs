@@ -164,6 +164,7 @@ struct AbiVtableV1 {
 }
 
 type PrepareFn = unsafe extern "C" fn(*mut c_void, *const f32, u32, *mut u32) -> i32;
+type AuditionFn = unsafe extern "C" fn(*mut c_void, u32, u32, u8) -> u64;
 type MeterFn = unsafe extern "C" fn(
     *mut c_void,
     *mut hex_lattice_contract::package_abi::AbiDynamicsMeter,
@@ -178,6 +179,7 @@ struct LibraryLease {
     history: Option<(CopyHistoryFn, QuietFn)>,
     prepare: Option<PrepareFn>,
     clock: Option<ClockFn>,
+    audition: Option<AuditionFn>,
     meter: Option<MeterFn>,
     finish: Option<FinishFn>,
     library: Option<Library>,
@@ -441,6 +443,17 @@ impl RawPackageModule {
             } else {
                 None
             };
+        let audition =
+            if descriptor.capabilities & hex_lattice_contract::package_abi::CAP_AUDITION != 0 {
+                // SAFETY: v1 audition requires this exact symbol and C signature.
+                Some(unsafe {
+                    *handle
+                        .get::<AuditionFn>(b"hex_device_abi_v1_audition\0")
+                        .map_err(|_| AbiStatus::UnsupportedAbi)?
+                })
+            } else {
+                None
+            };
         let meter =
             if descriptor.capabilities & hex_lattice_contract::package_abi::CAP_DYNAMICS_METER != 0
             {
@@ -512,6 +525,7 @@ impl RawPackageModule {
                 history,
                 finish,
                 clock,
+                audition,
                 meter,
                 prepare,
                 vtable,
@@ -641,6 +655,19 @@ impl RawPackageInstance {
             return Err(AbiStatus::InvalidArg);
         }
         Ok(timing)
+    }
+
+    pub(crate) fn audition(
+        &self,
+        op: hex_lattice_contract::package_abi::AuditionOp,
+        index: u32,
+        lane: u8,
+    ) -> Option<u64> {
+        let call = self.lease.audition?;
+        // SAFETY: the live lease owns this synchronous symbol and instance.
+        // Shared borrows only dispatch read-only queries. Mutating operations
+        // are private to the exclusive public wrapper below.
+        Some(unsafe { call(self.ptr, op as u32, index, lane) })
     }
 
     pub(crate) fn take_dynamics_meter(
@@ -1179,6 +1206,7 @@ mod tests {
             history: None,
             finish: None,
             clock: None,
+            audition: None,
             meter: None,
             prepare: None,
             descriptor: AbiDescriptor {
@@ -1271,6 +1299,7 @@ mod tests {
                 history: None,
                 finish: None,
                 clock: None,
+                audition: None,
                 meter: None,
                 prepare: None,
                 descriptor: AbiDescriptor {
@@ -1371,6 +1400,7 @@ mod tests {
             history: None,
             finish: None,
             clock: None,
+            audition: None,
             meter: None,
             prepare: None,
             descriptor: AbiDescriptor {

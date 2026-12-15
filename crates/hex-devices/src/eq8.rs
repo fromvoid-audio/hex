@@ -367,6 +367,10 @@ impl Eq8Definition {
 }
 
 impl NativeDeviceDefinition for Eq8Definition {
+    fn supports_transient_audition(&self) -> bool {
+        true
+    }
+
     fn source_effect_factory_bytes(&self) -> Option<usize> {
         Some(crate::source_effect_arc_bytes::<PreparedEq8>())
     }

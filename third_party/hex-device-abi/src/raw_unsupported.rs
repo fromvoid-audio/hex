@@ -71,6 +71,16 @@ impl RawPackageInstance {
     pub(crate) fn prepare_parameters(&mut self, _values: &[f32]) -> Result<[u32; 2], AbiStatus> {
         Err(AbiStatus::UnsupportedAbi)
     }
+    pub(crate) fn audition(
+        &self,
+        op: hex_lattice_contract::package_abi::AuditionOp,
+        index: u32,
+        lane: u8,
+    ) -> Option<u64> {
+        let _ = (op, index, lane);
+        None
+    }
+
     pub(crate) fn take_dynamics_meter(
         &mut self,
     ) -> Option<hex_lattice_contract::package_abi::AbiDynamicsMeter> {

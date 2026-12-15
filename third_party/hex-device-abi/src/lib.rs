@@ -110,6 +110,40 @@ impl PackageInstance {
     pub fn send_clock(&mut self, frames: &[hex_lattice_contract::package_abi::AbiClockFrame]) {
         self.0.send_clock(frames)
     }
+    /// None means this provider did not negotiate audition.
+    pub fn can_audition(&self, index: u32, lane: u8) -> Option<bool> {
+        use hex_lattice_contract::package_abi::AuditionOp;
+        self.0
+            .audition(AuditionOp::CanSelect, index, lane)
+            .map(|v| v == 1)
+    }
+
+    pub fn requested_audition(&self) -> Option<(u32, u8)> {
+        use hex_lattice_contract::package_abi::AuditionOp;
+        let packed = self
+            .0
+            .audition(AuditionOp::Requested, 0, 0)?
+            .checked_sub(1)?;
+        Some((packed as u32, u8::try_from(packed >> 32).ok()?))
+    }
+
+    /// Recheck the selection so direct SDK callers cannot send invalid indices.
+    pub fn select_audition(&mut self, selection: Option<(u32, u8)>) {
+        use hex_lattice_contract::package_abi::AuditionOp;
+        if let Some((index, lane)) = selection {
+            if self.can_audition(index, lane) == Some(true) {
+                self.0.audition(AuditionOp::Select, index, lane);
+            }
+        } else {
+            self.0.audition(AuditionOp::Release, 0, 0);
+        }
+    }
+
+    pub fn cancel_audition(&mut self) {
+        self.0
+            .audition(hex_lattice_contract::package_abi::AuditionOp::Cancel, 0, 0);
+    }
+
     /// Drain committed telemetry once, ignoring malformed or missing readings.
     pub fn take_dynamics_meter(
         &mut self,
@@ -142,8 +176,15 @@ impl PackageInstance {
 
     /// Queue a history clear before the next process block for opt-in modules.
     pub fn request_reset(&mut self) {
-        self.0
-            .queue_history(hex_lattice_contract::package_abi::PROCESS_RESET);
+        // Admission queries must immediately see the reset band configuration.
+        if self
+            .0
+            .audition(hex_lattice_contract::package_abi::AuditionOp::Reset, 0, 0)
+            .is_none()
+        {
+            self.0
+                .queue_history(hex_lattice_contract::package_abi::PROCESS_RESET);
+        }
     }
     /// Save private signal history before the first chunk of a transaction.
     pub fn snapshot_history(&mut self) {

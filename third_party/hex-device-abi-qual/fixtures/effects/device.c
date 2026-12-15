@@ -35,6 +35,7 @@ static int32_t describe(HexAbiDescriptor *d) {
         .capabilities = (WIDE ? HEX_CAP_WIDE_PARAMETERS : 0) | HEX_CAP_AUDIO_EFFECT | HEX_CAP_PARAMETER_EVENTS |
             (PREPARE ? HEX_CAP_EFFECT_PREPARE : (LATENCY ? 0 : HEX_CAP_ZERO_LATENCY)) |
             (KEYED ? HEX_CAP_STEREO_SIDECHAIN : 0) | HEX_CAP_TYPED_PARAMETERS |
+            (AUDITION ? HEX_CAP_AUDITION : 0) |
             (METER ? HEX_CAP_DYNAMICS_METER : 0) |
             HEX_CAP_PROCESS_HISTORY | HEX_CAP_FINISH_BLOCK | (USE_CLOCK ? HEX_CAP_EFFECT_CLOCK : 0),
         .reported_latency_frames = LATENCY,
@@ -152,6 +153,14 @@ uint32_t hex_device_abi_v1_is_quiet(const void *instance) {
 void hex_device_abi_v1_finish_block(void *instance, uint32_t commit) {
     effect_finish(((Instance *)instance)->processor, commit);
 }
+
+#if AUDITION
+extern uint64_t effect_audition(Processor *, uint32_t, uint32_t, uint8_t);
+uint64_t hex_device_abi_v1_audition(void *instance, uint32_t op, uint32_t index, uint8_t lane) {
+    if (!instance) return 0;
+    return effect_audition(((Instance *)instance)->processor, op, index, lane);
+}
+#endif
 
 #if METER
 extern uint32_t effect_meter(Processor *, HexAbiDynamicsMeter *);

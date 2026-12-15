@@ -195,6 +195,22 @@ pub const CAP_FINISH_BLOCK: u64 = 1 << 12;
 pub const CAP_EFFECT_CLOCK: u64 = 1 << 13;
 /// Configure an effect on control and report latency at the actual rate.
 pub const CAP_EFFECT_PREPARE: u64 = 1 << 14;
+/// Optional transient audition. Selectors are independent of saved parameters.
+/// Requires transactional history so a rollback preserves the accepted request.
+pub const CAP_AUDITION: u64 = 1 << 23;
+
+/// Operations for the synchronous hex_device_abi_v1_audition export.
+#[repr(u32)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AuditionOp {
+    CanSelect = 0,
+    Requested = 1,
+    Select = 2,
+    Release = 3,
+    Cancel = 4,
+    Reset = 5,
+}
+
 /// Export hex_device_abi_v1_take_dynamics_meter for committed readings.
 pub const CAP_DYNAMICS_METER: u64 = 1 << 22;
 
@@ -252,6 +268,7 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_FINISH_BLOCK
     | CAP_EFFECT_CLOCK
     | CAP_DYNAMICS_METER
+    | CAP_AUDITION
     | CAP_EFFECT_PREPARE
     | CAP_WIDE_PARAMETERS
     | CAP_INSTRUMENT_RESET
@@ -411,7 +428,8 @@ impl AbiDescriptor {
         {
             return Err(AbiStatus::InvalidArg);
         }
-        if self.capabilities & CAP_DYNAMICS_METER != 0 && self.capabilities & CAP_FINISH_BLOCK == 0
+        if self.capabilities & (CAP_DYNAMICS_METER | CAP_AUDITION) != 0
+            && self.capabilities & CAP_FINISH_BLOCK == 0
         {
             return Err(AbiStatus::InvalidArg);
         }
@@ -1142,6 +1160,15 @@ mod tests {
             reserved1: 0,
             type_id,
         }
+    }
+
+    #[test]
+    fn audition_requires_transactional_history() {
+        let mut d = valid_descriptor();
+        d.capabilities |= CAP_AUDITION | CAP_PROCESS_HISTORY;
+        assert!(d.validate().is_err());
+        d.capabilities |= CAP_FINISH_BLOCK;
+        assert!(d.validate().is_ok());
     }
 
     #[test]
