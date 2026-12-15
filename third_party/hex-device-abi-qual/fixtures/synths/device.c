@@ -25,9 +25,10 @@ static int32_t describe(HexAbiDescriptor *d) {
     *d = (HexAbiDescriptor){
         .struct_size = sizeof(*d), .magic = HEX_PACKAGE_ABI_MAGIC,
         .abi_version = 1, .device_kind = HEX_DEVICE_KIND_INSTRUMENT,
-        .state_version = 1, .ui_version = 1, .package_major = 1,
+        .state_version = 1, .ui_version = 1, .package_major = 1, .package_patch = PREPARE,
         .capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_ZERO_LATENCY |
-            (PREPARE ? HEX_CAP_INSTRUMENT_PREPARE | HEX_CAP_WIDE_PARAMETERS : 0) |
+            (PREPARE ? HEX_CAP_INSTRUMENT_PREPARE | HEX_CAP_PREPARED_TAIL : 0) |
+            (WIDE ? HEX_CAP_WIDE_PARAMETERS : 0) |
             (ANALYTIC ? HEX_CAP_INSTRUMENT_RESET :
              HEX_CAP_PARAMETER_EVENTS | HEX_CAP_TYPED_PARAMETERS | HEX_CAP_CHANNEL_EXPRESSION),
         .parameter_count = synth_count(&source_id), .type_id_len = sizeof(type_id)-1,
@@ -76,7 +77,7 @@ static int32_t process(void *instance, const HexAbiProcessContext *ctx, const fl
     (void)input;
     Instance *s = instance;
     if (!s || !ctx || !output || !ctx->frames || ctx->frames > 512 ||
-        ctx->param_event_count > (PREPARE ? HEX_PACKAGE_ABI_WIDE_PARAMS : HEX_PACKAGE_ABI_MAX_PARAM_EVENTS) || ctx->note_event_count > 64 ||
+        ctx->param_event_count > (WIDE ? HEX_PACKAGE_ABI_WIDE_PARAMS : HEX_PACKAGE_ABI_MAX_PARAM_EVENTS) || ctx->note_event_count > 64 ||
         (ctx->param_event_count && !params) || (ctx->note_event_count && !notes)) return HEX_ABI_INVALID_ARG;
     if (ctx->param_event_count) memcpy(s->params, params, ctx->param_event_count * sizeof(*params));
     if (ctx->note_event_count) memcpy(s->notes, notes, ctx->note_event_count * sizeof(*notes));
@@ -93,17 +94,17 @@ int32_t hex_device_abi_v1_entry(uint32_t version, HexAbiVtableV1 *out) {
 }
 
 #if PREPARE
-extern Synth *synth_prepare(const uint8_t (*)[128], uint32_t, const float (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t);
-int32_t hex_device_abi_v1_prepare(void *instance, const float *values, uint32_t count, uint32_t *latency) {
+extern Synth *synth_prepare(const uint8_t (*)[128], uint32_t, const float (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, uint32_t *);
+int32_t hex_device_abi_v1_prepare(void *instance, const float *values, uint32_t count, uint32_t *timing) {
     Instance *s = instance;
-    if (!s || !values || count > HEX_PACKAGE_ABI_WIDE_PARAMS || !latency) return HEX_ABI_INVALID_ARG;
+    if (!s || !values || count > HEX_PACKAGE_ABI_WIDE_PARAMS || !timing) return HEX_ABI_INVALID_ARG;
     float bank[HEX_PACKAGE_ABI_WIDE_PARAMS] = {0};
     memcpy(bank, values, count * sizeof(*values));
-    Synth *next = synth_prepare(&source_id, s->rate, &bank, count);
+    Synth *next = synth_prepare(&source_id, s->rate, &bank, count, &timing[1]);
     if (!next) return HEX_ABI_INVALID_ARG;
     synth_free(s->synth);
     s->synth = next;
-    *latency = 0;
+    timing[0] = 0;
     return HEX_ABI_OK;
 }
 #endif

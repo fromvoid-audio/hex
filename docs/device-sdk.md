@@ -165,6 +165,13 @@ creating each instance. Setup controls remain editable and saved, and
 only live controls receive parameter events. This mode stores the
 parameter table alone and excludes `HEX_CAP_STATE_PERSISTENCE`.
 
+If the release depends on sample rate or settings, also declare
+`HEX_CAP_PREPARED_TAIL`. The last argument of `hex_device_abi_v1_prepare`
+then points to two writable 32-bit unsigned integers. Write latency to
+index 0 and the maximum release in frames at the current rate to index 1.
+Keep `tail_frames` in the descriptor as an upper bound across all rates
+and patches. Older modules continue to use that fixed frame count.
+
 ## Prepare latency and lookahead
 
 For an effect whose latency depends on the sample rate or a selector,

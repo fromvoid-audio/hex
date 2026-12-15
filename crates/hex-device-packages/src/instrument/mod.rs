@@ -133,18 +133,22 @@ enum InitialState {
 }
 
 impl InitialState {
-    fn apply(&self, instance: &mut PackageInstance, latency: u32) -> Result<(), AbiStatus> {
+    fn apply(
+        &self,
+        instance: &mut PackageInstance,
+        descriptor: &AbiDescriptor,
+    ) -> Result<u32, AbiStatus> {
         match self {
-            Self::Raw { bytes, len } if *len != 0 => {
-                instance.set_state(&bytes[..usize::from(*len)])
-            }
-            Self::Raw { .. } => Ok(()),
-            Self::Parameters { values, len } => {
-                if instance.prepare_parameters(&values[..usize::from(*len)])? != latency {
-                    return Err(AbiStatus::InvalidArg);
+            Self::Raw { bytes, len } => {
+                if *len != 0 {
+                    instance.set_state(&bytes[..usize::from(*len)])?;
                 }
-                Ok(())
+                Ok(descriptor.tail_frames)
             }
+            Self::Parameters { values, len } => instance.prepare_instrument(
+                &values[..usize::from(*len)],
+                descriptor.reported_latency_frames,
+            ),
         }
     }
 }
@@ -192,7 +196,7 @@ impl InstalledPackageInstrument {
             return Err(DeviceContractError::AssetResourcesUnavailable);
         }
         context.validate_for(state)?;
-        let descriptor = self.shared.descriptor;
+        let mut descriptor = self.shared.descriptor;
         if descriptor.capabilities & CAP_STATE_PERSISTENCE == 0 && !raw_state.is_empty() {
             return Err(DeviceContractError::MalformedState);
         }
@@ -224,8 +228,8 @@ impl InstalledPackageInstrument {
                 .module
                 .create_instance(context.sample_rate)
                 .map_err(|_| DeviceContractError::RuntimeAllocation)?;
-            initial
-                .apply(&mut probe, descriptor.reported_latency_frames)
+            descriptor.tail_frames = initial
+                .apply(&mut probe, &descriptor)
                 .map_err(|_| DeviceContractError::MalformedState)?;
         }
         let mut live: Vec<_> = self
@@ -270,7 +274,7 @@ impl InstalledPackageInstrument {
         }
         Ok(Box::new(PreparedInstalledInstrument {
             module: self.shared.module.clone(),
-            descriptor: self.shared.descriptor,
+            descriptor,
             sample_rate: context.sample_rate,
             initial,
             parameters: param_descriptors,
@@ -387,10 +391,8 @@ impl<const N: usize> PreparedMutableInstrumentRuntime for PreparedInstalledInstr
                 .create_instance(self.sample_rate)
                 .ok()
                 .and_then(|mut instance| {
-                    self.initial
-                        .apply(&mut instance, self.descriptor.reported_latency_frames)
-                        .ok()?;
-                    Some(instance)
+                    let tail = self.initial.apply(&mut instance, &self.descriptor).ok()?;
+                    (tail == self.descriptor.tail_frames).then_some(instance)
                 });
         let faulted = instance.is_none();
         Box::new(InstalledInstrumentRuntime::new(
