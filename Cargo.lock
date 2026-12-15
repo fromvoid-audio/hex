@@ -2911,6 +2911,7 @@ dependencies = [
 name = "hex-session"
 version = "0.1.4"
 dependencies = [
+ "hex-device-packages",
  "hex-devices",
  "hex-engine",
  "hex-export",

@@ -1211,9 +1211,21 @@ fn signed_release_binds_publisher_metadata_and_payload_before_install() {
         catalog.install_bytes(&release, &policy, None),
         Ok(InstallOutcome::Installed(_))
     ));
+    let record = catalog.list().unwrap().pop().unwrap();
+    assert!(catalog.approved_module(&record).is_err());
     assert!(matches!(
         pending.install_approved(&tmp.0),
         Ok(InstallOutcome::AlreadyInstalled(_))
     ));
+    let module = catalog.approved_module(&record).unwrap();
+    assert_eq!(module.identity.type_id, record.type_id);
+    let path = tmp
+        .0
+        .join(&record.generation_rel_dir)
+        .join(&record.native_module_rel_path);
+    fs::write(path, b"tampered").unwrap();
+    assert_eq!(fs::read(module.path).unwrap(), dummy_native_slice(4));
+    assert!(catalog.approved_module(&record).is_err());
+    assert!(catalog.list_discoverable().unwrap().is_empty());
     assert_eq!(catalog.list().unwrap().len(), 1);
 }

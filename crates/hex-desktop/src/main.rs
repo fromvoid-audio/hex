@@ -200,6 +200,9 @@ fn main() -> ExitCode {
         midi_worker,
         update_lease,
     });
+    if !demo && let Err(error) = hex_ui::restore_installed_devices() {
+        record_startup_warning(log_handle.as_ref().ok(), &error);
+    }
     let run_exit = Rc::clone(&exit);
     let application = Application::new().with_assets(hex_ui::assets::HexAssets);
     application.run(move |cx: &mut App| {

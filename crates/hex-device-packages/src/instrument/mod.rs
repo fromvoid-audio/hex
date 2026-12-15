@@ -29,6 +29,10 @@ impl InstalledPackageInstrument {
         Ok(Self { shared })
     }
 
+    pub fn capabilities(&self) -> u64 {
+        self.shared.descriptor.capabilities
+    }
+
     pub fn package_identity(&self) -> &PackageIdentityEnvelope {
         &self.shared.identity
     }

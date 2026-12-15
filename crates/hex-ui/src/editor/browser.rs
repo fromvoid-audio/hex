@@ -407,6 +407,10 @@ pub(super) struct BrowserState {
 }
 
 impl BrowserState {
+    pub(super) fn invalidate_device_catalog(&mut self) {
+        self.device_catalog = None;
+    }
+
     pub fn new(
         cx: &mut Context<EditorView>,
         preferences_path: Option<PathBuf>,

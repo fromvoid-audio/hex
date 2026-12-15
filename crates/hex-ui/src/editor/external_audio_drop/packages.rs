@@ -3,7 +3,7 @@
 use super::EditorView;
 use crate::theme;
 use gpui::{AppContext, Context, PromptButton, PromptLevel, Window};
-use hex_session::package_ingress::{InstallOutcome, PendingDeviceInstall};
+use hex_session::package_ingress::{InstallOutcome, PendingDeviceInstall, activate_installed};
 use std::path::PathBuf;
 
 impl EditorView {
@@ -64,20 +64,27 @@ impl EditorView {
                     continue;
                 }
                 let destination = root.clone();
-                let outcome = executor
-                    .spawn(async move { pending.install_approved(&destination) })
-                    .await;
-                match outcome {
-                    Ok(InstallOutcome::Installed(record) | InstallOutcome::AlreadyInstalled(record)) if record.quarantined => {
-                        results.push(format!("{name} · quarantined"));
+                let outcome = executor.spawn(async move {
+                    let outcome = pending.install_approved(&destination).map_err(|error| error.to_string())?;
+                    let (record, status) = match outcome {
+                        InstallOutcome::Installed(record) => (record, "installed"),
+                        InstallOutcome::AlreadyInstalled(record) => (record, "already installed"),
+                    };
+                    if record.quarantined {
+                        return Ok("quarantined");
                     }
-                    Ok(InstallOutcome::Installed(_)) => results.push(format!("{name} · installed")),
-                    Ok(InstallOutcome::AlreadyInstalled(_)) => results.push(format!("{name} · already installed")),
+                    activate_installed(&destination, &record)
+                        .map_err(|error| format!("{status} · unavailable · {error}"))?;
+                    Ok::<_, String>(status)
+                }).await;
+                match outcome {
+                    Ok(status) => results.push(format!("{name} · {status}")),
                     Err(error) => errors.push(format!("{name} · {error}")),
                 }
             }
             let _ = this.update(cx, |view, cx| {
                 view.browser.installing_packages = false;
+                view.browser.invalidate_device_catalog();
                 view.status = if results.is_empty() {
                     "device installation failed".into()
                 } else {
