@@ -50,12 +50,31 @@ pub(super) fn window_controls(
 ) -> Stateful<Div> {
     let muted = theme::color_in(theme, theme::PaletteRole::Muted);
     let controls = [
-        (TitlebarControl::Close, "close window", 0xe65c4f),
-        (TitlebarControl::Minimize, "minimize window", 0xd8a63b),
-        (TitlebarControl::Fullscreen, "toggle fullscreen", 0x57a86b),
+        (
+            TitlebarControl::Close,
+            "close window",
+            "×",
+            0xe65c4f,
+            0x3d100c,
+        ),
+        (
+            TitlebarControl::Minimize,
+            "minimize window",
+            "−",
+            0xd8a63b,
+            0x4d3408,
+        ),
+        (
+            TitlebarControl::Fullscreen,
+            "toggle fullscreen",
+            "+",
+            0x57a86b,
+            0x103c1b,
+        ),
     ];
     let mut lights = div()
         .id("window-controls")
+        .group("window-controls")
         .when(cfg!(target_os = "macos"), |lights| lights.occlude())
         .absolute()
         .left_2()
@@ -64,7 +83,7 @@ pub(super) fn window_controls(
         .flex()
         .items_center()
         .gap(px(4.0));
-    for (control, tooltip, hover_color) in
+    for (control, tooltip, glyph, hover_color, glyph_color) in
         controls.into_iter().filter(|_| cfg!(target_os = "macos"))
     {
         let on_control = on_control(control);
@@ -81,7 +100,6 @@ pub(super) fn window_controls(
                     TitlebarControl::Fullscreen => "window-control-fullscreen".into(),
                 })
                 .size(px(WINDOW_CONTROL_HIT_SIZE))
-                .group("window-control")
                 .flex_shrink_0()
                 .flex()
                 .items_center()
@@ -99,8 +117,18 @@ pub(super) fn window_controls(
                     div()
                         .size(px(11.0))
                         .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .bg(rgb(muted))
-                        .group_hover("window-control", move |style| style.bg(rgb(hover_color))),
+                        .text_size(px(8.5))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .line_height(px(11.0))
+                        .text_color(gpui::transparent_black())
+                        .group_hover("window-controls", move |style| {
+                            style.bg(rgb(hover_color)).text_color(rgb(glyph_color))
+                        })
+                        .child(glyph),
                 )
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(move |event, window, cx| {
