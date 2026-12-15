@@ -65,7 +65,7 @@ fn response(
         return Some(cache.graph.clone());
     }
     let points = (|| {
-        let mut state = device.state().clone();
+        let mut state = hex_devices::device_previews::effect_preview_state(device.state()).ok()?;
         for (number, value) in STATIC_CONTROLS.into_iter().zip(values) {
             let parameter = ParameterId::from_static(number);
             if hex_engine::native_device_parameter_for_class(

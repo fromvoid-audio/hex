@@ -390,7 +390,7 @@ pub(in crate::editor) fn toggle(
         &*cx,
         format!("eq8-spectrum-{}", device.value()),
         "spectrum",
-        if kind == hex_devices::filter::TYPE_ID {
+        if hex_devices::effect_panel_type(kind) == hex_devices::filter::TYPE_ID {
             "show live input and output spectra"
         } else {
             "show live output spectrum while audio is available"

@@ -379,7 +379,7 @@ pub(in crate::editor::device_panel) fn effect_body(
         rattle_panel::render_body(view, cx, device, device_view)
     } else if peak_panel::supports(device_view.type_id) {
         peak_panel::render_body(view, cx, device.id(), device_view)
-    } else if device_view.type_id.as_str() == Ok("hex.filter") {
+    } else if panel.as_str() == Ok("hex.filter") {
         filter_panel::render_body(view, cx, device, device_view, owner)
     } else if panel.as_str() == Ok("hex.gate") {
         gate_panel::render_body(view, cx, device, device_view)

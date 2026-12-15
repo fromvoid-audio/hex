@@ -2,8 +2,17 @@ use super::*;
 
 #[gpui::test]
 fn filter_panel_exposes_controls_and_wet_response(cx: &mut TestAppContext) {
+    exercise_filter(
+        cx,
+        hex_lattice_contract::DeviceTypeId::from_static("hex.filter"),
+    );
+}
+
+pub(super) fn exercise_filter(
+    cx: &mut TestAppContext,
+    type_id: hex_lattice_contract::DeviceTypeId,
+) {
     let (project, track, _, _) = crate::editor::clip_drag_ui_test::midi_project();
-    let type_id = hex_lattice_contract::DeviceTypeId::from_static("hex.filter");
     let mut controller = Editor::new(project, 8).unwrap();
     controller
         .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
