@@ -1264,3 +1264,50 @@ fn signed_release_binds_publisher_metadata_and_payload_before_install() {
     assert_eq!(catalog.list_discoverable().unwrap(), vec![newer]);
     assert_eq!(catalog.list().unwrap().len(), 2);
 }
+
+#[test]
+fn midi_archive_requires_exact_processor_capabilities() {
+    use hex_lattice_contract::package_abi::{
+        CAP_MIDI_PROCESSOR, DEVICE_KIND_MIDI_PROCESSOR, MIDI_CAPABILITIES,
+    };
+    let (policy, auth) = test_policy();
+    let fixture = make_valid_archive("hex.factory", "example.velocity", (1, 0, 0), 5, &auth);
+    let parsed = archive::parse_and_validate_archive(&fixture, &policy).unwrap();
+    let files: Vec<_> = parsed
+        .files
+        .iter()
+        .map(|(path, data)| {
+            (
+                path.as_str(),
+                ArchiveEntryKind::RegularFile,
+                ArchiveCompression::Stored,
+                data.len(),
+                *data,
+            )
+        })
+        .collect();
+    let mut manifest = parsed.manifest;
+    manifest.device_kind = DEVICE_KIND_MIDI_PROCESSOR;
+    manifest.capabilities = MIDI_CAPABILITIES;
+    let valid = encode_hexdevice_archive(&manifest, &files).unwrap();
+    archive::parse_and_validate_archive(&valid, &policy).unwrap();
+    for (kind, caps) in [
+        (
+            DEVICE_KIND_AUDIO_EFFECT,
+            CAP_AUDIO_EFFECT | CAP_MIDI_PROCESSOR,
+        ),
+        (DEVICE_KIND_MIDI_PROCESSOR, CAP_MIDI_PROCESSOR),
+        (
+            DEVICE_KIND_MIDI_PROCESSOR,
+            MIDI_CAPABILITIES | CAP_AUDIO_EFFECT,
+        ),
+    ] {
+        manifest.device_kind = kind;
+        manifest.capabilities = caps;
+        let invalid = encode_hexdevice_archive(&manifest, &files).unwrap();
+        assert!(matches!(
+            archive::parse_and_validate_archive(&invalid, &policy),
+            Err(PackageInstallError::InvalidManifest(_))
+        ));
+    }
+}

@@ -11,13 +11,15 @@
 //!   any filesystem or catalog work on audio callbacks.
 //! - Execute distinct browser-item insertion/replacement commands guarded by
 //!   captured `(project_generation, revision, track, replacing/before)` identity,
-//!   hybrid `TrackId`, and existing effect/instrument slot rules.
+//!   hybrid `TrackId`, and existing effect, MIDI processor and instrument slot rules.
 
 mod activation;
 pub(crate) use activation::missing_release;
 pub use activation::{Activation, activate_installed, restore_installed_devices, select_installed};
 use hex_lattice_contract::NativeDeviceState;
-use hex_lattice_contract::package_abi::{DEVICE_KIND_AUDIO_EFFECT, DEVICE_KIND_INSTRUMENT};
+use hex_lattice_contract::package_abi::{
+    DEVICE_KIND_AUDIO_EFFECT, DEVICE_KIND_INSTRUMENT, DEVICE_KIND_MIDI_PROCESSOR,
+};
 use hex_project::{Command, Created, DeviceId, Editor, TrackId};
 use hex_storage::device_packages::{
     AdmissionPolicy, DevicePackageCatalog, InstalledPackageRecord, PackageInstallError,
@@ -95,6 +97,7 @@ pub fn classify_external_drop(paths: &[PathBuf]) -> ExternalDropKind {
 /// Device slot category advertised by an installed package.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackageCategory {
+    MidiProcessor,
     Effect,
     Instrument,
 }
@@ -102,6 +105,7 @@ pub enum PackageCategory {
 impl PackageCategory {
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::MidiProcessor => "midi processor",
             Self::Effect => "effect",
             Self::Instrument => "instrument",
         }
@@ -142,6 +146,7 @@ pub struct PackageBrowserEntry {
 impl PackageBrowserEntry {
     pub fn from_record(record: &InstalledPackageRecord) -> Self {
         let category = match record.manifest.device_kind {
+            DEVICE_KIND_MIDI_PROCESSOR => PackageCategory::MidiProcessor,
             DEVICE_KIND_INSTRUMENT => PackageCategory::Instrument,
             DEVICE_KIND_AUDIO_EFFECT => PackageCategory::Effect,
             _ => PackageCategory::Effect,
@@ -381,7 +386,7 @@ pub struct PackageInsertDestination {
 }
 
 /// Distinct browser-item insertion/replacement action. Preserves hybrid
-/// `TrackId` and existing effect/instrument slot rules, and refuses stale
+/// `TrackId` and existing effect, MIDI processor and instrument slot rules, and refuses stale
 /// destinations, cancelled requests, or quarantined/unavailable packages.
 pub fn insert_discovered_package(
     editor: &mut Editor,
@@ -414,6 +419,15 @@ pub fn insert_discovered_package(
     })?;
 
     let command = match entry.category {
+        PackageCategory::MidiProcessor => {
+            if destination.before_device.is_some() || destination.replace_instrument.is_some() {
+                return Err("package insert refused · choose the midi processor slot".into());
+            }
+            Command::from(hex_project::DeviceCommand::InsertMidiProcessor {
+                track: destination.track,
+                state: default_state,
+            })
+        }
         PackageCategory::Effect => {
             if let Some(before) = destination.before_device
                 && !track.devices().iter().any(|device| device.id() == before)
@@ -835,7 +849,7 @@ mod tests {
         assert!(util_entry.summary_label().contains("effect"));
 
         // 5. Distinct browser insert enforces stale generation/revision, cancellation,
-        //    and hybrid TrackId + effect/instrument slot rules.
+        //    and hybrid TrackId + effect, MIDI processor and instrument slot rules.
         let stale_dest = PackageInsertDestination {
             project_generation: 99,
             revision: 1,
