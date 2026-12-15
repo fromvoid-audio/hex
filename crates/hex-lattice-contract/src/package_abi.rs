@@ -221,6 +221,20 @@ pub const CAP_INSTRUMENT_HISTORY: u64 = 1 << 28;
 /// Receive active sample-rate modulation targets before rendering. Slots
 /// are live (non-setup) parameters ordered by ascending parameter ID.
 pub const CAP_INSTRUMENT_MODULATION: u64 = 1 << 29;
+/// Optional control-time preparation of a per-occurrence pressure source.
+pub const CAP_INSTRUMENT_PRESSURE: u64 = 1 << 30;
+
+/// A zero parameter leaves the source active but unmapped. Other targets
+/// must be live. The source is nonzero and the three values are in -1..=1.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AbiPressureRoute {
+    pub source: u64,
+    pub parameter: u32,
+    pub amount: f32,
+    pub range: [f32; 2],
+}
+
 /// Bit i%64 of word i/64 corresponds to live slot i, including wide banks.
 pub type AbiInstrumentModulation = [u64; (PACKAGE_ABI_WIDE_PARAMS as usize).div_ceil(64)];
 
@@ -309,6 +323,7 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_INSTRUMENT_CLOCK
     | CAP_INSTRUMENT_HISTORY
     | CAP_INSTRUMENT_MODULATION
+    | CAP_INSTRUMENT_PRESSURE
     | CAP_EFFECT_PREPARE
     | CAP_WIDE_PARAMETERS
     | CAP_INSTRUMENT_RESET
@@ -440,6 +455,14 @@ impl AbiDescriptor {
             != 0
             && (self.device_kind != DEVICE_KIND_INSTRUMENT
                 || self.capabilities & CAP_NOTE_EVENTS == 0)
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
+        let pressure_required =
+            CAP_NOTE_EVENTS | CAP_NOTE_SLOTS | CAP_INSTRUMENT_PREPARE | CAP_PARAMETER_EVENTS;
+        if self.capabilities & CAP_INSTRUMENT_PRESSURE != 0
+            && (self.device_kind != DEVICE_KIND_INSTRUMENT
+                || self.capabilities & pressure_required != pressure_required)
         {
             return Err(AbiStatus::InvalidArg);
         }
@@ -1224,6 +1247,24 @@ mod tests {
             reserved1: 0,
             type_id,
         }
+    }
+
+    #[test]
+    fn prepared_pressure_requires_slot_addressed_instrument_preparation() {
+        assert_eq!(std::mem::size_of::<AbiPressureRoute>(), 24);
+        let mut d = valid_descriptor();
+        d.device_kind = DEVICE_KIND_INSTRUMENT;
+        d.parameter_count = 1;
+        d.capabilities = CAP_INSTRUMENT
+            | CAP_TYPED_PARAMETERS
+            | CAP_INSTRUMENT_PRESSURE
+            | CAP_NOTE_EVENTS
+            | CAP_PARAMETER_EVENTS
+            | CAP_INSTRUMENT_RESET
+            | CAP_INSTRUMENT_PREPARE;
+        assert!(d.validate().is_err());
+        d.capabilities |= CAP_NOTE_SLOTS;
+        assert!(d.validate().is_ok());
     }
 
     #[test]

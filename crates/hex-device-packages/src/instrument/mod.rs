@@ -6,7 +6,8 @@ mod runtime;
 use super::shared::*;
 use super::*;
 use hex_lattice_contract::package_abi::{
-    CAP_INSTRUMENT_PREPARE, CAP_INSTRUMENT_TUNING, CAP_RESOURCE_PREPARE, CAP_RESOURCE_TAIL,
+    AbiPressureRoute, CAP_INSTRUMENT_PREPARE, CAP_INSTRUMENT_PRESSURE, CAP_INSTRUMENT_TUNING,
+    CAP_RESOURCE_PREPARE, CAP_RESOURCE_TAIL,
 };
 use hex_lattice_contract::{ParameterModulation, ParameterSemantics};
 use runtime::InstalledInstrumentRuntime;
@@ -305,9 +306,13 @@ impl InitialState {
         instance: &mut PackageInstance,
         descriptor: &AbiDescriptor,
         tuning: &hex_lattice::TuningTable,
+        pressure: Option<&AbiPressureRoute>,
     ) -> Result<u32, AbiStatus> {
         if descriptor.capabilities & CAP_INSTRUMENT_TUNING != 0 {
             instance.prepare_tuning(tuning.frequencies())?;
+        }
+        if let Some(route) = pressure {
+            instance.prepare_pressure(route)?;
         }
         let (setup, bank) = self.bytes.split_at(usize::from(self.raw_len));
         if !setup.is_empty() {
@@ -336,6 +341,13 @@ impl NativeInstrumentDefinition for InstalledPackageInstrument {
             } else {
                 !self.static_grants.is_empty() && self.shared.validate_and_decode(state).is_ok()
             }
+    }
+
+    fn supports_pressure_mapping(&self) -> bool {
+        self.capabilities() & CAP_INSTRUMENT_PRESSURE != 0
+            && self
+                .controls
+                .is_some_and(|model| model.supports_pressure_mapping())
     }
 
     fn supports_per_note_pitch(&self) -> bool {
@@ -517,7 +529,7 @@ impl InstalledPackageInstrument {
                 .create_instance(context.sample_rate)
                 .map_err(|_| DeviceContractError::RuntimeAllocation)?;
             descriptor.tail_frames = initial
-                .apply(&mut probe, &descriptor, context.tuning)
+                .apply(&mut probe, &descriptor, context.tuning, None)
                 .map_err(|_| DeviceContractError::MalformedState)?;
             if R != 0 {
                 with_resource_views(context.resources, |views| {
@@ -624,7 +636,41 @@ impl<const N: usize, const R: usize> PreparedNativeInstrument
     fn prepare_mutable_runtime(
         &self,
     ) -> Result<Option<Box<dyn PreparedMutableInstrumentRuntime>>, DeviceContractError> {
-        Ok(Some(Box::new(PreparedInstalledInstrumentFactory {
+        Ok(Some(self.factory(None)))
+    }
+
+    fn prepare_mutable_note_pressure(
+        &self,
+        source: hex_lattice_contract::ModulationSourceId,
+        route: Option<hex_lattice::PreparedPressureRoute>,
+    ) -> Result<Box<dyn PreparedMutableInstrumentRuntime>, DeviceContractError> {
+        if self.descriptor.capabilities & CAP_INSTRUMENT_PRESSURE == 0 {
+            return Err(DeviceContractError::UnsupportedProcessingClass);
+        }
+        let mut request = AbiPressureRoute {
+            source: source.value(),
+            ..Default::default()
+        };
+        if let Some(route) = route {
+            let slot = self.parameters[..self.param_count]
+                .iter()
+                .position(|d| *d == route.descriptor())
+                .filter(|&i| self.modulation[i] == Some(route.semantics()))
+                .ok_or(DeviceContractError::UnsupportedProcessingClass)?;
+            request.parameter = self.parameters[slot].id.value();
+            (request.amount, request.range) = route.amount_and_range();
+        }
+        Ok(self.factory(Some(request)))
+    }
+}
+
+impl<const N: usize, const R: usize> PreparedInstalledInstrument<N, R> {
+    fn factory(
+        &self,
+        pressure: Option<AbiPressureRoute>,
+    ) -> Box<PreparedInstalledInstrumentFactory<N, R>> {
+        Box::new(PreparedInstalledInstrumentFactory {
+            pressure,
             module: self.module.clone(),
             descriptor: self.descriptor,
             sample_rate: self.sample_rate,
@@ -635,7 +681,7 @@ impl<const N: usize, const R: usize> PreparedNativeInstrument
             base_values: self.base_values,
             tuning: self.tuning,
             bindings: self.bindings,
-        })))
+        })
     }
 }
 
@@ -643,6 +689,7 @@ impl<const N: usize, const R: usize> PreparedNativeInstrument
 /// Owns zero variable heap buffers; holds only its `PackageModule` generation
 /// lease and fixed-size state/parameter metadata.
 struct PreparedInstalledInstrumentFactory<const N: usize, const R: usize> {
+    pressure: Option<AbiPressureRoute>,
     module: PackageModule,
     descriptor: AbiDescriptor,
     sample_rate: u32,
@@ -680,7 +727,7 @@ impl<const N: usize, const R: usize> PreparedMutableInstrumentRuntime
     }
 
     fn supports_note_pressure(&self) -> bool {
-        (self.descriptor.capabilities & CAP_NOTE_EXPRESSION) != 0
+        self.pressure.is_some() || (self.descriptor.capabilities & CAP_NOTE_EXPRESSION) != 0
     }
 
     fn algorithmic_latency_frames(&self) -> Option<u32> {
@@ -740,7 +787,12 @@ impl<const N: usize, const R: usize> PreparedInstalledInstrumentFactory<N, R> {
             .map_err(|_| NativeInstrumentRuntimeError::RuntimeBudgetExceeded)?;
         let mut tail = self
             .initial
-            .apply(&mut instance, &self.descriptor, &self.tuning)
+            .apply(
+                &mut instance,
+                &self.descriptor,
+                &self.tuning,
+                self.pressure.as_ref(),
+            )
             .map_err(|_| NativeInstrumentRuntimeError::InvalidEventBatch)?;
         if R != 0 {
             with_resource_views(resources, |views| instance.prepare_resources(views))
@@ -777,6 +829,7 @@ impl<const N: usize, const R: usize> PreparedInstalledInstrumentFactory<N, R> {
                 instance,
                 faulted,
                 capabilities: self.descriptor.capabilities,
+                pressure_enabled: self.pressure.is_some(),
                 max_release_tail_frames: u64::from(self.descriptor.tail_frames),
                 bindings: self.bindings,
                 param_count: self.param_count,

@@ -476,6 +476,10 @@ impl NativeInstrumentDefinition for Fm4Definition {
         state.type_id() == NativeDeviceMetadata::type_id(self)
     }
 
+    fn supports_pressure_mapping(&self) -> bool {
+        true
+    }
+
     fn supports_per_note_pitch(&self) -> bool {
         true
     }

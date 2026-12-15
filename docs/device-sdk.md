@@ -73,6 +73,15 @@ frequencies in MIDI key order. The pointer expires on return. Return
 `HEX_ABI_OK` on success. Note-on detune is zero with this capability.
 Other instruments continue to receive per-note detune in cents.
 
+To receive a mapped per-note pressure source, opt into
+`HEX_CAP_INSTRUMENT_PRESSURE` (bit 30) with note slots, parameter events and
+instrument preparation. Export `hex_device_abi_v1_prepare_pressure`. Hex
+sends the source identity and optional live target once after tuning and
+before the bank. Parameter zero keeps an unassigned source active. Preserve
+the authored amount and both endpoints, each in [-1, 1]. Return an error for
+unsupported targets. The current host offers this mapping on validated FM4
+carrier controls. Ordinary pressure expression is independent of this route.
+
 If smoothing differs between automation and sample-rate modulation, declare
 `HEX_CAP_INSTRUMENT_MODULATION` (bit 29) with parameter events. Export
 `hex_device_abi_v1_instrument_modulation` as shown in the header. Copy the

@@ -45,7 +45,11 @@ fn effect_location_supported(project: &Project, location: DeviceLocation<'_>) ->
 
 fn fm4_modulation_supported(source: &hex_project::NativeSource) -> bool {
     source.receiver().is_some()
-        && source.instrument().state().type_id() == hex_devices::fm4::device::FM4_TYPE_ID
+        && hex_devices::native_instrument_registry().is_ok_and(|registry| {
+            registry
+                .definition(source.instrument().state().type_id())
+                .is_some_and(|definition| definition.supports_pressure_mapping())
+        })
 }
 
 fn instrument_note_events_supported(source: &hex_project::NativeSource) -> bool {
@@ -470,7 +474,11 @@ pub(super) fn prepare_voice_pressure(
     let Some(slot) = slots.next() else {
         return Ok(None);
     };
-    if device.state().type_id() != hex_devices::fm4::device::FM4_TYPE_ID || slots.next().is_some() {
+    let definition = registry
+        .definition(device.state().type_id())
+        .filter(|definition| definition.supports_pressure_mapping())
+        .ok_or(Invalid("note pressure requires an fm4 receiver"))?;
+    if slots.next().is_some() {
         return Err(Invalid(
             "one note pressure source is supported on an fm4 receiver",
         ));
@@ -499,11 +507,9 @@ pub(super) fn prepare_voice_pressure(
     {
         return Err(invalid_target());
     }
-    let definition = registry
-        .definition(device_type)
-        .ok_or_else(invalid_target)?;
     let descriptor = definition
-        .descriptors()
+        .descriptors_for_state(device.state())
+        .map_err(|_| invalid_target())?
         .iter()
         .find(|descriptor| descriptor.id == parameter)
         .copied()

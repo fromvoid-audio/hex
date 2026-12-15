@@ -265,6 +265,7 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
         if name == "fm4" {
             use hex_devices::fm4::device::parameter::{carrier, modulation};
             let id = carrier(1);
+            compare_fm4_pressure(stock, &package, &ctx);
             let routed = package
                 .patch_parameter(&base, modulation(1, 2), ParameterValue::Float(0.5))
                 .unwrap();
@@ -330,6 +331,86 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
                 assert!(expected.iter().any(|f| f[0] != 0.));
             }
         }
+    }
+}
+
+fn compare_fm4_pressure(
+    stock: &dyn NativeInstrumentDefinition,
+    package: &InstalledPackageInstrument,
+    ctx: &DevicePreparationContext<'_>,
+) {
+    let id = hex_devices::fm4::device::parameter::carrier(1);
+    let native = stock.default_state().unwrap();
+    let d = *stock.descriptors().iter().find(|d| d.id == id).unwrap();
+    let semantics = stock
+        .parameter_semantics_for_state(&native, id)
+        .unwrap()
+        .unwrap();
+    let pressure =
+        hex_lattice::PreparedPressureRoute::new(d, semantics, -0.75, [0.125, 0.875]).unwrap();
+    let source = hex_lattice_contract::ModulationSourceId::new(8).unwrap();
+    let mut plain = Vec::new();
+    for route in [None, Some(pressure)] {
+        let prepare = |definition: &dyn NativeInstrumentDefinition| {
+            let state = definition.default_state().unwrap();
+            definition
+                .prepare_instrument(&state, ctx)
+                .unwrap()
+                .prepare_mutable_note_pressure(source, route)
+                .unwrap()
+        };
+        let original = prepare(stock);
+        let signed = prepare(package);
+        assert!(signed.supports_note_pressure());
+        let mut a = original.create_runtime();
+        let mut b = signed.create_runtime();
+        let events = [
+            Event::NoteOn {
+                frame_offset: 11,
+                occurrence_id: 1,
+                pitch: 60,
+                velocity: 113,
+            },
+            Event::NoteOn {
+                frame_offset: 35,
+                occurrence_id: 2,
+                pitch: 60,
+                velocity: 100,
+            },
+            Event::NotePressure {
+                frame_offset: 301,
+                occurrence_id: 2_u64.try_into().unwrap(),
+                value: 91,
+            },
+            Event::NoteOff {
+                frame_offset: 741,
+                occurrence_id: 1,
+            },
+        ];
+        let actual = compare_block(
+            "fm4 pressure",
+            (&mut *a, &mut *b),
+            &events,
+            1031,
+            false,
+            None,
+            &EMPTY_DEVICE_RESOURCES,
+        );
+        if route.is_some() {
+            assert_ne!(actual, plain);
+        } else {
+            plain = actual;
+        }
+        handoff(&mut b, signed.create_runtime());
+        compare_block(
+            "fm4 pressure",
+            (&mut *a, &mut *b),
+            &[],
+            117,
+            false,
+            None,
+            &EMPTY_DEVICE_RESOURCES,
+        );
     }
 }
 

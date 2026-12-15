@@ -24,6 +24,7 @@ typedef struct {
     uint8_t setup[HEX_PACKAGE_ABI_MAX_STATE_BYTES];
     uint32_t setup_len;
 #endif
+    HexAbiPressureRoute pressure;
     float initial[HEX_PACKAGE_ABI_WIDE_PARAMS];
     HexAbiParamEvent params[HEX_PACKAGE_ABI_WIDE_PARAMS];
     HexAbiNoteEvent notes[64];
@@ -31,6 +32,14 @@ typedef struct {
 } Instance;
 
 #if MODULATION
+int32_t hex_device_abi_v1_prepare_pressure(void *instance, const HexAbiPressureRoute *route) {
+    if (!instance || !route || !route->source ||
+        (route->parameter && (route->parameter < 29 || route->parameter > 32)))
+        return HEX_ABI_INVALID_ARG;
+    ((Instance *)instance)->pressure = *route;
+    return HEX_ABI_OK;
+}
+
 extern void synth_modulation(Synth *, const uint64_t (*)[10]);
 void hex_device_abi_v1_instrument_modulation(void *instance, const uint64_t (*mask)[10]) {
     if (instance && mask) synth_modulation(((Instance *)instance)->synth, mask);
@@ -44,6 +53,7 @@ uint32_t hex_device_abi_v1_can_copy_history(const void *destination, const void 
     const Instance *a = destination, *b = source;
     return a && b && a->rate == b->rate && a->tail == b->tail
         && !memcmp(a->hz, b->hz, sizeof(a->hz))
+        && !memcmp(&a->pressure, &b->pressure, sizeof(a->pressure))
         && !memcmp(a->initial, b->initial, sizeof(a->initial))
 #if RESOURCE_TAIL
         && a->setup_len == b->setup_len && !memcmp(a->setup, b->setup, a->setup_len)
@@ -64,7 +74,7 @@ static int32_t describe(HexAbiDescriptor *d) {
         .abi_version = 1, .device_kind = HEX_DEVICE_KIND_INSTRUMENT,
         .state_version = 1, .ui_version = 1, .package_major = 1, .package_patch = PACKAGE_PATCH,
         .capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_ZERO_LATENCY |
-            (MODULATION ? HEX_CAP_INSTRUMENT_MODULATION | HEX_CAP_INSTRUMENT_RESET : 0) |
+            (MODULATION ? HEX_CAP_INSTRUMENT_PRESSURE | HEX_CAP_INSTRUMENT_MODULATION | HEX_CAP_INSTRUMENT_RESET : 0) |
             (CLOCKED ? HEX_CAP_INSTRUMENT_CLOCK : 0) |
             HEX_CAP_INSTRUMENT_HISTORY | HEX_CAP_INSTRUMENT_TUNING | HEX_CAP_NOTE_SLOTS | (PITCH_TIMBRE ? HEX_CAP_NOTE_PITCH_TIMBRE : 0) |
             (EXPRESSIVE ? HEX_CAP_NOTE_EXPRESSION : 0) |
@@ -209,7 +219,7 @@ int32_t hex_device_abi_v1_entry(uint32_t version, HexAbiVtableV1 *out) {
 }
 
 #if PREPARE
-extern Synth *synth_prepare(const uint8_t (*)[128], uint32_t, const float (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, uint32_t *, const double (*)[128]);
+extern Synth *synth_prepare(const uint8_t (*)[128], uint32_t, const float (*)[HEX_PACKAGE_ABI_WIDE_PARAMS], uint32_t, uint32_t *, const double (*)[128], const HexAbiPressureRoute *);
 int32_t hex_device_abi_v1_prepare(void *instance, const float *values, uint32_t count, uint32_t *timing) {
     Instance *s = instance;
     if (!s || !values || count > HEX_PACKAGE_ABI_WIDE_PARAMS || !timing) return HEX_ABI_INVALID_ARG;
@@ -220,7 +230,7 @@ int32_t hex_device_abi_v1_prepare(void *instance, const float *values, uint32_t 
     }
     float bank[HEX_PACKAGE_ABI_WIDE_PARAMS] = {0};
     memcpy(bank, values, count * sizeof(*values));
-    Synth *next = synth_prepare(&source_id, s->rate, &bank, count, &timing[1], &s->hz);
+    Synth *next = synth_prepare(&source_id, s->rate, &bank, count, &timing[1], &s->hz, &s->pressure);
     if (!next) return HEX_ABI_INVALID_ARG;
 #if RESOURCE_TAIL
     if (s->setup_len && !sampler_restore(next, &s->setup, s->setup_len)) {

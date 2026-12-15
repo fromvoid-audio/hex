@@ -122,6 +122,8 @@ impl RangeContribution {
 /// admits the real destination and owns the pressure and its lifetime.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PreparedPressureRoute {
+    amount: f32,
+    range: [f32; 2],
     descriptor: ParameterDescriptor,
     semantics: ParameterSemantics,
     mapping: Mapping,
@@ -149,6 +151,8 @@ impl PreparedPressureRoute {
             semantics,
             mapping: Mapping::prepare(descriptor, semantics)?,
             gain_scale: gain::GainScale::prepare(descriptor, semantics),
+            amount,
+            range,
             contribution: RangeContribution::prepare(amount, range)?,
         })
     }
@@ -159,6 +163,11 @@ impl PreparedPressureRoute {
 
     pub const fn semantics(&self) -> ParameterSemantics {
         self.semantics
+    }
+
+    /// Original normalized inputs for control-side external voice preparation.
+    pub const fn amount_and_range(&self) -> (f32, [f32; 2]) {
+        (self.amount, self.range)
     }
 
     /// A pressure of 0/127 selects the first/last authored range endpoint.

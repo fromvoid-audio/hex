@@ -191,7 +191,14 @@ pub extern "C" fn synth_new(
     if d.type_id() == hex_devices::SINE_INSTRUMENT_TYPE_ID {
         return Some(Box::new(Synth::Analytic(sine::Bank::new(sample_rate, hz)?)));
     }
-    prepare(name, sample_rate, None, &mut 0, TuningTable::neutral())
+    prepare(
+        name,
+        sample_rate,
+        None,
+        &mut 0,
+        TuningTable::neutral(),
+        None,
+    )
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn synth_tune_sine(s: &mut Synth, rate: u32, hz: &[f64; 128]) -> bool {
@@ -209,6 +216,7 @@ pub extern "C" fn synth_prepare(
     count: u32,
     tail: &mut u32,
     hz: &[f64; 128],
+    pressure: &AbiPressureRoute,
 ) -> Option<Box<Synth>> {
     prepare(
         name,
@@ -216,6 +224,7 @@ pub extern "C" fn synth_prepare(
         Some(values.get(..count as usize)?),
         tail,
         &TuningTable::new(*hz).ok()?,
+        (pressure.source != 0).then_some(pressure),
     )
 }
 fn prepare(
@@ -224,6 +233,7 @@ fn prepare(
     values: Option<&[f32]>,
     tail: &mut u32,
     tuning: &TuningTable,
+    pressure: Option<&AbiPressureRoute>,
 ) -> Option<Box<Synth>> {
     let d = definition(name)?;
     let meta = metadata(name)?;
@@ -249,6 +259,36 @@ fn prepare(
         let authored = WavetableState::from_native(&state).ok()?;
         *tail = table::tail_frames(&authored, sample_rate);
         return Some(Box::new(Synth::Unbound(authored, sample_rate, &meta.live)));
+    }
+    if let Some(request) = pressure {
+        let source = hex_lattice_contract::ModulationSourceId::new(request.source).ok()?;
+        let route = if request.parameter == 0 {
+            None
+        } else {
+            let id = ParameterId::new(request.parameter).ok()?;
+            let descriptor = *d.descriptors().iter().find(|desc| desc.id == id)?;
+            let semantics = d.parameter_semantics_for_state(&state, id).ok()??;
+            Some(
+                hex_lattice::PreparedPressureRoute::new(
+                    descriptor,
+                    semantics,
+                    request.amount,
+                    request.range,
+                )
+                .ok()?,
+            )
+        };
+        let ctx = DevicePreparationContext {
+            sample_rate,
+            tuning,
+            resources: &EMPTY_DEVICE_RESOURCES,
+        };
+        let factory = d
+            .prepare_instrument(&state, &ctx)
+            .ok()?
+            .prepare_mutable_note_pressure(source, route)
+            .ok()?;
+        return build_voices(factory.as_ref(), ctx.resources, &meta.live, tail).map(Box::new);
     }
     voices(
         d,
@@ -282,6 +322,15 @@ fn voices(
     } else {
         prepared.prepare_mutable_runtime().ok()??
     };
+    build_voices(factory.as_ref(), resources, live, tail)
+}
+
+fn build_voices(
+    factory: &dyn hex_lattice::PreparedMutableInstrumentRuntime,
+    resources: &dyn DeviceResources,
+    live: &[ParameterId],
+    tail: &mut u32,
+) -> Option<Synth> {
     let descriptors = factory.parameter_automation_descriptors().to_vec();
     if descriptors
         .iter()
