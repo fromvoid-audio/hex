@@ -1,14 +1,16 @@
 //! Desktop consent is separate from the catalog. A catalog entry alone never
 //! authorizes loading code. Bind approval to both the archive and signed manifest.
 use super::*;
-use crate::device_packages::{PackageProvenance, archive};
+use crate::device_packages::{PackageProvenance, archive, hardware};
 use std::io::Write;
 
 /// Keep the verified copy alive through eager native loading. The original
 /// generation can change after validation without changing the loader input.
 pub struct ApprovedModule {
     _snapshot: tempfile::TempDir,
+    /// Only executable packages have a file at this path.
     pub path: PathBuf,
+    pub hardware_profile: Option<hardware::HardwareProfile>,
     pub identity: PackageIdentityEnvelope,
     pub presets: Vec<PackagePreset>,
     pub panel: Option<Result<hex_lattice_contract::package_ui::PackageUiSchema, String>>,
@@ -171,6 +173,7 @@ impl DevicePackageCatalog {
         let source = self.root.join(expected_dir);
         let snapshot = tempfile::tempdir()?;
         // Never resolve an unlisted sibling library from the writable installation.
+        let mut hardware_profile = None;
         for relative in std::iter::once(&manifest.native_module_path).chain(
             manifest
                 .native_dependencies
@@ -188,6 +191,10 @@ impl DevicePackageCatalog {
                 persistence::read_open_file_bounded(&file, MAX_ARCHIVE_BYTES, "module too large")?;
             if sha256_hex(&bytes) != *expected {
                 return Err(PackageInstallError::DigestMismatch(relative.clone()));
+            }
+            if hardware::is_profile(manifest.device_kind) {
+                hardware_profile = Some(hardware::parse(manifest, &bytes)?);
+                continue;
             }
             let path = snapshot.path().join(relative);
             fs::create_dir_all(path.parent().ok_or_else(invalid)?)?;
@@ -223,6 +230,7 @@ impl DevicePackageCatalog {
             package_sha256: hash,
         };
         Ok(ApprovedModule {
+            hardware_profile,
             presets: read_presets(&source, record)?,
             path: snapshot.path().join(&manifest.native_module_path),
             _snapshot: snapshot,
