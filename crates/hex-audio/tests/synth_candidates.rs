@@ -7,13 +7,27 @@ use hex_lattice::{
 };
 use hex_lattice_contract::{DeviceTypeId, NativeDeviceMetadata, ParameterId, ParameterValue};
 
-struct Step(ParameterId);
+struct Step {
+    id: ParameterId,
+    modulated: bool,
+}
+impl Step {
+    fn plain(id: ParameterId) -> Self {
+        Self {
+            id,
+            modulated: false,
+        }
+    }
+}
 impl hex_lattice::NativeParameterAutomation for Step {
     fn parameter_ids(&self) -> &[ParameterId] {
-        std::slice::from_ref(&self.0)
+        std::slice::from_ref(&self.id)
+    }
+    fn has_sample_rate_modulation(&self, id: ParameterId) -> bool {
+        self.modulated && id == self.id
     }
     fn value_at(&self, id: ParameterId, frame: usize) -> Option<ParameterValue> {
-        (id == self.0).then_some(ParameterValue::Float(if frame < 111 {
+        (id == self.id).then_some(ParameterValue::Float(if frame < 111 {
             0.02
         } else {
             0.001
@@ -59,6 +73,10 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
         let package = if matches!(name, "subtractive" | "wavetable" | "multisample") {
             assert!(!package.supports_modulation_bank(&package.default_state().unwrap()));
             package.with_static_modulation(stock).unwrap()
+        } else if name == "fm4" {
+            package
+                .with_control_model(&hex_devices::fm4::device::FM4_DEFINITION)
+                .unwrap()
         } else {
             package
         };
@@ -237,13 +255,54 @@ fn compare_synths(modules: &str, tuning: &TuningTable) {
                 value: 0,
             },
         ];
-        let attack = Step(
+        let attack = Step::plain(
             descriptors
                 .iter()
                 .find(|d| d.label.as_str() == "attack")
                 .unwrap()
                 .id,
         );
+        if name == "fm4" {
+            use hex_devices::fm4::device::parameter::{carrier, modulation};
+            let id = carrier(1);
+            let routed = package
+                .patch_parameter(&base, modulation(1, 2), ParameterValue::Float(0.5))
+                .unwrap();
+            let factory = package
+                .prepare_instrument(&routed, &ctx)
+                .unwrap()
+                .prepare_mutable_runtime()
+                .unwrap()
+                .unwrap();
+            assert!(factory.parameter_modulation_semantics(id).is_some());
+            assert!(
+                factory
+                    .parameter_modulation_semantics(modulation(1, 2))
+                    .is_some()
+            );
+            assert!(
+                factory
+                    .parameter_modulation_semantics(modulation(2, 1))
+                    .is_none()
+            );
+            let mut render = |modulated| {
+                compare_block(
+                    name,
+                    (&mut *reference, &mut *rt),
+                    &on,
+                    1031,
+                    true,
+                    Some(&Step { id, modulated }),
+                    &EMPTY_DEVICE_RESOURCES,
+                )
+            };
+            let smoothed = render(false);
+            let direct = render(true);
+            assert_ne!(smoothed, direct);
+            assert_eq!(render(false), smoothed);
+            reference.reset();
+            rt.reset();
+        }
         let mut default_audio = Vec::new();
         for (events, len, reset, automated) in [
             (&on[..], 1031, false, false),
@@ -631,7 +690,7 @@ fn compare_synced_operator(
                 .preflight_events(&events, frames.len(), ctx.resources)
                 .unwrap();
             if automated {
-                let step = Step(ParameterId::new(2).unwrap());
+                let step = Step::plain(ParameterId::new(2).unwrap());
                 let automation = runtime.parameter_automation().unwrap();
                 automation
                     .preflight(
@@ -765,7 +824,7 @@ fn compare_operator(
             (&on[..], 809, false),
         ] {
             handoff(&mut rt, installed.create_runtime());
-            let step = Step(ParameterId::new(2).unwrap());
+            let step = Step::plain(ParameterId::new(2).unwrap());
             let expected = compare_block(
                 "operator",
                 (&mut *reference, &mut *rt),
@@ -1094,7 +1153,7 @@ fn compare_sampled(
                     len,
                     reset,
                     (name == "sampler" && reset)
-                        .then_some(&Step(hex_devices::sampler::catalog::GAIN)),
+                        .then_some(&Step::plain(hex_devices::sampler::catalog::GAIN)),
                     &resources,
                 );
                 if events.is_empty() {
@@ -1309,7 +1368,7 @@ fn compare_multisample(
                     &on,
                     577,
                     true,
-                    Some(&Step(hex_devices::multisample::instrument::GAIN)),
+                    Some(&Step::plain(hex_devices::multisample::instrument::GAIN)),
                     &resources,
                 );
                 assert!(out.iter().any(|frame| frame[0] != 0.));

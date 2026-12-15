@@ -87,7 +87,15 @@ pub extern "C" fn synth_param(
         parameters::describe(&m.descriptors, index, out, |id| !m.live.contains(&id))
     })
 }
+#[unsafe(no_mangle)]
+pub extern "C" fn synth_modulation(s: &mut Synth, mask: &AbiInstrumentModulation) {
+    if let Synth::Mutable(voices) = s {
+        voices.controls.modulation = *mask;
+    }
+}
+
 struct Controls {
+    modulation: AbiInstrumentModulation,
     ids: Vec<ParameterId>,
     values: Vec<ParameterValue>,
     descriptors: Vec<ParameterDescriptor>,
@@ -95,6 +103,11 @@ struct Controls {
 impl NativeParameterAutomation for Controls {
     fn parameter_ids(&self) -> &[ParameterId] {
         &self.ids
+    }
+    fn has_sample_rate_modulation(&self, id: ParameterId) -> bool {
+        self.ids
+            .binary_search(&id)
+            .is_ok_and(|slot| self.modulation[slot / 64] & (1_u64 << (slot % 64)) != 0)
     }
     fn value_at(&self, id: ParameterId, _: usize) -> Option<ParameterValue> {
         self.values
@@ -151,6 +164,7 @@ pub extern "C" fn synth_copy(next: &mut Synth, old: &Synth) {
     match (next, old) {
         (Synth::Mutable(a), Synth::Mutable(b)) => {
             a.runtime.copy_history_from(b.runtime.as_ref());
+            a.controls.modulation = b.controls.modulation;
             a.controls.values.copy_from_slice(&b.controls.values);
             a.held = b.held;
             a.serial = b.serial;
@@ -280,6 +294,7 @@ fn voices(
     Some(Synth::Mutable(Voices {
         runtime: factory.create_runtime_with_resources(resources).ok()?,
         controls: Controls {
+            modulation: AbiInstrumentModulation::default(),
             ids: descriptors.iter().map(|d| d.id).collect(),
             values: descriptors.iter().map(|d| d.default).collect(),
             descriptors,
@@ -526,7 +541,14 @@ pub extern "C" fn synth_render(
                 params.is_empty() && bank.render(block, notes, flags).is_some()
             }
             Synth::Mutable(voices) => {
-                flags == 0
+                if flags == PROCESS_RESET {
+                    // Start cold at the first real frame. A dummy reset frame
+                    // would start the carrier smoother at its authored value.
+                    voices.runtime.reset();
+                    voices.held.fill(None);
+                    voices.serial = 0;
+                }
+                (flags == 0 || flags == PROCESS_RESET)
                     && voices
                         .render(block, params, notes, clock, resources)
                         .is_some()

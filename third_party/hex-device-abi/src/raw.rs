@@ -166,6 +166,10 @@ struct AbiVtableV1 {
 type PrepareFn = unsafe extern "C" fn(*mut c_void, *const f32, u32, *mut u32) -> i32;
 use hex_lattice_contract::package_abi::AbiInstrumentClock;
 type CheckClockFn = unsafe extern "C" fn(*const c_void, *const AbiInstrumentClock) -> i32;
+type InstrumentModulationFn = unsafe extern "C" fn(
+    *mut c_void,
+    *const hex_lattice_contract::package_abi::AbiInstrumentModulation,
+);
 type InstrumentClockFn = unsafe extern "C" fn(*mut c_void, *const AbiInstrumentClock);
 type TuningFn = unsafe extern "C" fn(*mut c_void, *const f64) -> i32;
 type AuditionFn = unsafe extern "C" fn(*mut c_void, u32, u32, u8) -> u64;
@@ -182,6 +186,7 @@ type QuietFn = unsafe extern "C" fn(*const c_void) -> u32;
 struct LibraryLease {
     midi: Option<MidiFn>,
     history: Option<(CopyHistoryFn, QuietFn)>,
+    instrument_modulation: Option<InstrumentModulationFn>,
     instrument_history: Option<(CanCopyHistoryFn, CopyHistoryFn)>,
     prepare: Option<PrepareFn>,
     clock: Option<ClockFn>,
@@ -421,6 +426,20 @@ impl RawPackageModule {
         } else {
             None
         };
+        let instrument_modulation = if descriptor.capabilities
+            & hex_lattice_contract::package_abi::CAP_INSTRUMENT_MODULATION
+            != 0
+        {
+            // SAFETY: Negotiation requires this signature. The module lease
+            // keeps the function loaded for the instance lifetime.
+            Some(unsafe {
+                *handle
+                    .get::<InstrumentModulationFn>(b"hex_device_abi_v1_instrument_modulation\0")
+                    .map_err(|_| AbiStatus::UnsupportedAbi)?
+            })
+        } else {
+            None
+        };
         let instrument_history = if descriptor.capabilities
             & hex_lattice_contract::package_abi::CAP_INSTRUMENT_HISTORY
             != 0
@@ -581,6 +600,7 @@ impl RawPackageModule {
                 library: Some(handle),
                 midi,
                 history,
+                instrument_modulation,
                 instrument_history,
                 finish,
                 clock,
@@ -689,6 +709,17 @@ impl RawPackageInstance {
         // SAFETY: the module borrows the live instance and initialized timing
         // read-only for a synchronous preflight. Neither pointer escapes.
         AbiStatus::from_i32(unsafe { check(self.ptr, clock) }) == AbiStatus::Ok
+    }
+
+    pub(crate) fn instrument_modulation(
+        &mut self,
+        mask: &hex_lattice_contract::package_abi::AbiInstrumentModulation,
+    ) {
+        if let Some(send) = self.lease.instrument_modulation {
+            // SAFETY: Unique live instance and initialized fixed-size mask.
+            // The negotiated export borrows the mask only for this call.
+            unsafe { send(self.ptr, mask) };
+        }
     }
 
     pub(crate) fn instrument_clock(&mut self, clock: &AbiInstrumentClock) {
@@ -1314,6 +1345,7 @@ mod tests {
             resource_vtable: None,
             midi: None,
             history: None,
+            instrument_modulation: None,
             instrument_history: None,
             finish: None,
             clock: None,
@@ -1410,6 +1442,7 @@ mod tests {
                 resource_vtable: None,
                 midi: None,
                 history: None,
+                instrument_modulation: None,
                 instrument_history: None,
                 finish: None,
                 clock: None,
@@ -1517,6 +1550,7 @@ mod tests {
             resource_vtable: None,
             midi: None,
             history: None,
+            instrument_modulation: None,
             instrument_history: None,
             finish: None,
             clock: None,

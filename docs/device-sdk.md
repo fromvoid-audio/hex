@@ -73,6 +73,14 @@ frequencies in MIDI key order. The pointer expires on return. Return
 `HEX_ABI_OK` on success. Note-on detune is zero with this capability.
 Other instruments continue to receive per-note detune in cents.
 
+If smoothing differs between automation and sample-rate modulation, declare
+`HEX_CAP_INSTRUMENT_MODULATION` (bit 29) with parameter events. Export
+`hex_device_abi_v1_instrument_modulation` as shown in the header. Copy the
+ten-word mask before returning. Hex replaces it before every nonempty render,
+including a zero mask when modulation ends. Keep it across internal block
+splits. Bit zero denotes the first live parameter in ascending ID order,
+excluding setup-only controls. Parameter events still carry the values.
+
 For seamless graph changes, opt into `HEX_CAP_INSTRUMENT_HISTORY` (bit 28).
 Export `hex_device_abi_v1_can_copy_history` and `hex_device_abi_v1_copy_history`
 with the signatures in the header. Hex checks module identity, rate and resource

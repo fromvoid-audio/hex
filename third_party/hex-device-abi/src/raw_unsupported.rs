@@ -74,6 +74,12 @@ impl RawPackageInstance {
     ) -> bool {
         false
     }
+    pub(crate) fn instrument_modulation(
+        &mut self,
+        _mask: &hex_lattice_contract::package_abi::AbiInstrumentModulation,
+    ) {
+    }
+
     pub(crate) fn instrument_clock(
         &mut self,
         _: &hex_lattice_contract::package_abi::AbiInstrumentClock,

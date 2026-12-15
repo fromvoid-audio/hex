@@ -458,6 +458,19 @@ impl NativeDeviceMetadata for Fm4Definition {
     }
 }
 
+impl hex_lattice::InstrumentControlModel for Fm4Definition {
+    fn control_values(
+        &self,
+        state: &NativeDeviceState,
+    ) -> Result<Vec<ParameterValue>, DeviceContractError> {
+        let settings = Fm4Settings::from_state(state)?;
+        PARAMETERS
+            .iter()
+            .map(|d| settings.read_parameter(d.id))
+            .collect()
+    }
+}
+
 impl NativeInstrumentDefinition for Fm4Definition {
     fn supports_modulation_bank(&self, state: &NativeDeviceState) -> bool {
         state.type_id() == NativeDeviceMetadata::type_id(self)

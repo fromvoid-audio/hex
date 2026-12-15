@@ -215,6 +215,9 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
         }
 
         let supports_params = self.supports_param_events();
+        let mut modulation = hex_lattice_contract::package_abi::AbiInstrumentModulation::default();
+        let send_modulation =
+            self.capabilities & hex_lattice_contract::package_abi::CAP_INSTRUMENT_MODULATION != 0;
         let mut active_slots = [0usize; N];
         let mut active_count = 0usize;
         if supports_params {
@@ -224,11 +227,17 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                     if let Some(slot) = self.param_index(id)
                         && !lane_present[slot]
                     {
+                        if send_modulation && auto.has_sample_rate_modulation(id) {
+                            modulation[slot / 64] |= 1_u64 << (slot % 64);
+                        }
                         lane_present[slot] = true;
                         active_slots[active_count] = slot;
                         active_count += 1;
                     }
                 }
+            }
+            if send_modulation && let Some(instance) = self.instance.as_mut() {
+                instance.instrument_modulation(&modulation);
             }
             // Restore any unautomated parameter whose applied value drifted from
             // base_values (including initial NaN sync) once at sample 0.

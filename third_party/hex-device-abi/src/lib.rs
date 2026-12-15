@@ -93,6 +93,14 @@ impl PackageInstance {
         self.0.check_clock(clock)
     }
 
+    /// Replace the modulation mask for this render and all its segments.
+    pub fn instrument_modulation(
+        &mut self,
+        mask: &hex_lattice_contract::package_abi::AbiInstrumentModulation,
+    ) {
+        self.0.instrument_modulation(mask);
+    }
+
     /// Deliver only the timing for the immediately following process call.
     pub fn instrument_clock(
         &mut self,

@@ -30,6 +30,13 @@ typedef struct {
     float audio[512][2];
 } Instance;
 
+#if MODULATION
+extern void synth_modulation(Synth *, const uint64_t (*)[10]);
+void hex_device_abi_v1_instrument_modulation(void *instance, const uint64_t (*mask)[10]) {
+    if (instance && mask) synth_modulation(((Instance *)instance)->synth, mask);
+}
+#endif
+
 extern bool synth_compatible(const Synth *, const Synth *);
 extern void synth_copy(Synth *, const Synth *);
 
@@ -57,6 +64,7 @@ static int32_t describe(HexAbiDescriptor *d) {
         .abi_version = 1, .device_kind = HEX_DEVICE_KIND_INSTRUMENT,
         .state_version = 1, .ui_version = 1, .package_major = 1, .package_patch = PACKAGE_PATCH,
         .capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_ZERO_LATENCY |
+            (MODULATION ? HEX_CAP_INSTRUMENT_MODULATION | HEX_CAP_INSTRUMENT_RESET : 0) |
             (CLOCKED ? HEX_CAP_INSTRUMENT_CLOCK : 0) |
             HEX_CAP_INSTRUMENT_HISTORY | HEX_CAP_INSTRUMENT_TUNING | HEX_CAP_NOTE_SLOTS | (PITCH_TIMBRE ? HEX_CAP_NOTE_PITCH_TIMBRE : 0) |
             (EXPRESSIVE ? HEX_CAP_NOTE_EXPRESSION : 0) |
