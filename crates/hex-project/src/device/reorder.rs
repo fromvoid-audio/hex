@@ -139,12 +139,98 @@ pub(super) fn move_local_unit(
     Ok(())
 }
 
+pub(super) fn locate_midi_processor(project: &Project, id: DeviceId) -> Option<(usize, usize)> {
+    project
+        .tracks
+        .iter()
+        .enumerate()
+        .find_map(|(track_index, track)| {
+            track
+                .midi_processors
+                .iter()
+                .position(|device| device.id == id)
+                .map(|index| (track_index, index))
+        })
+}
+
+fn move_midi_processor(
+    project: &mut Project,
+    source_index: usize,
+    source_position: usize,
+    target_index: usize,
+    before: Option<DeviceId>,
+) -> Result<(), Invalid> {
+    if project.tracks[target_index].is_group() {
+        return Err(Invalid("group tracks cannot host a midi processor"));
+    }
+    let target_track = &project.tracks[target_index];
+    let destination = match before {
+        Some(anchor) => {
+            if let Some(pos) = target_track
+                .midi_processors
+                .iter()
+                .position(|device| device.id == anchor)
+            {
+                pos
+            } else if target_track.device_section(anchor) == Some(crate::DeviceChainSection::Main) {
+                target_track.midi_processors.len()
+            } else {
+                return Err(Invalid("device insertion anchor no longer exists"));
+            }
+        }
+        None => target_track.midi_processors.len(),
+    };
+    if source_index == target_index {
+        if destination == source_position || destination == source_position + 1 {
+            return Ok(());
+        }
+        let processors = &mut project.tracks[source_index].midi_processors;
+        if destination < source_position {
+            processors
+                .get_mut(destination..=source_position)
+                .ok_or(Invalid("device move range is invalid"))?
+                .rotate_right(1);
+        } else {
+            processors
+                .get_mut(source_position..destination)
+                .ok_or(Invalid("device move range is invalid"))?
+                .rotate_left(1);
+        }
+        return Ok(());
+    }
+    if project.tracks[target_index].midi_processors.len() >= crate::MAX_MIDI_PROCESSORS_PER_TRACK {
+        return Err(Invalid("track midi processor limit reached"));
+    }
+    project.tracks[target_index]
+        .midi_processors
+        .try_reserve(1)
+        .map_err(|_| Invalid("could not reserve destination midi processor slot"))?;
+    let device = project.tracks[source_index]
+        .midi_processors
+        .remove(source_position);
+    project.tracks[target_index]
+        .midi_processors
+        .insert(destination, device);
+    Ok(())
+}
+
 pub(super) fn move_device(
     project: &mut Project,
     id: DeviceId,
     target_track: TrackId,
     before: Option<DeviceId>,
 ) -> Result<(), Invalid> {
+    if let Some((source_index, source_position)) = locate_midi_processor(project, id) {
+        let target_index = project
+            .tracks
+            .iter()
+            .position(|track| track.id == target_track)
+            .ok_or(Invalid("target track no longer exists"))?;
+        if before == Some(id) && source_index == target_index {
+            return Ok(());
+        }
+        return move_midi_processor(project, source_index, source_position, target_index, before);
+    }
     let (source_index, source_position) = locate_device(project, id)?;
     let target_index = project
         .tracks
@@ -276,6 +362,7 @@ fn transfer_local_unit(
 
 #[derive(Clone, Copy)]
 enum DeviceLocation {
+    MidiProcessor { track: usize, index: usize },
     Effect { track: usize, index: usize },
     Instrument { track: usize },
 }
@@ -288,6 +375,16 @@ fn locate_chain_device(
     for (track_index, track) in project.tracks.iter().enumerate() {
         if owner.is_some_and(|owner| owner != track.id()) {
             continue;
+        }
+        if let Some(index) = track
+            .midi_processors
+            .iter()
+            .position(|device| device.id == id)
+        {
+            return Ok(DeviceLocation::MidiProcessor {
+                track: track_index,
+                index,
+            });
         }
         if let Some(index) = track.devices.iter().position(|device| device.id == id) {
             return Ok(DeviceLocation::Effect {
@@ -384,7 +481,9 @@ pub(super) fn move_track_device_in_section(
         .position(|track| track.id == target_track)
         .ok_or(Invalid("target track no longer exists"))?;
     let source_index = match source {
-        DeviceLocation::Effect { track, .. } | DeviceLocation::Instrument { track } => track,
+        DeviceLocation::MidiProcessor { track, .. }
+        | DeviceLocation::Effect { track, .. }
+        | DeviceLocation::Instrument { track } => track,
     };
     if before == Some(id) && source_index == target_index {
         let same_section = project.tracks[source_index].device_section(id) == Some(target_section);
@@ -396,11 +495,21 @@ pub(super) fn move_track_device_in_section(
         let anchor_location =
             locate_chain_device(project, anchor, source_track.map(|_| target_track))?;
         let anchor_track = match anchor_location {
-            DeviceLocation::Effect { track, .. } | DeviceLocation::Instrument { track } => track,
+            DeviceLocation::MidiProcessor { track, .. }
+            | DeviceLocation::Effect { track, .. }
+            | DeviceLocation::Instrument { track } => track,
         };
         if anchor_track != target_index {
             return Err(Invalid("device insertion anchor belongs to another track"));
         }
+    }
+    if let DeviceLocation::MidiProcessor { track, index } = source {
+        if target_section == crate::DeviceChainSection::Out {
+            return Err(Invalid(
+                "midi processors cannot be placed in the out section",
+            ));
+        }
+        return move_midi_processor(project, track, index, target_index, before);
     }
     if let DeviceLocation::Effect { track, index } = source {
         if track == target_index {
@@ -495,7 +604,10 @@ impl Project {
         source: TrackId,
         selected: &crate::DeviceSelectionIds,
         destination: TrackId,
-    ) -> Result<[Option<DeviceId>; MAX_DEVICES_PER_TRACK + 1], Invalid> {
+    ) -> Result<
+        [Option<DeviceId>; MAX_DEVICES_PER_TRACK + crate::MAX_MIDI_PROCESSORS_PER_TRACK + 1],
+        Invalid,
+    > {
         if source == destination {
             return Err(Invalid("drop onto another track to move devices"));
         }
@@ -505,20 +617,28 @@ impl Project {
         let target = self
             .track(destination)
             .ok_or(Invalid("device target track no longer exists"))?;
-        let mut order = [None; MAX_DEVICES_PER_TRACK + 1];
+        let mut order = [None; MAX_DEVICES_PER_TRACK + crate::MAX_MIDI_PROCESSORS_PER_TRACK + 1];
         let mut order_len = 0;
         let mut selected_found = 0;
         let mut next_effect = 0;
         let mut subtree_end = 0;
         let mut effect_count = target.devices().len();
+        let mut midi_processor_count = target.midi_processors().len();
         for entry in source.ordered_device_chain() {
             match entry {
                 crate::TrackDeviceRef::MidiProcessor(device)
                     if selected.ids().contains(&device.id()) =>
                 {
-                    return Err(Invalid(
-                        "moving midi processors between tracks is unsupported",
-                    ));
+                    if target.is_group() {
+                        return Err(Invalid("group tracks cannot host a midi processor"));
+                    }
+                    midi_processor_count += 1;
+                    if midi_processor_count > crate::MAX_MIDI_PROCESSORS_PER_TRACK {
+                        return Err(Invalid("track midi processor limit reached"));
+                    }
+                    selected_found += 1;
+                    order[order_len] = Some(device.id());
+                    order_len += 1;
                 }
                 crate::TrackDeviceRef::MidiProcessor(_) => {}
                 crate::TrackDeviceRef::Instrument(device)
@@ -578,7 +698,7 @@ pub(super) fn reorder_selection_in_section(
 ) -> Result<(), Invalid> {
     use crate::{DeviceChainOwner, DeviceChainSection, TrackDeviceRef};
 
-    let (effects, split, instrument) = match owner {
+    let (midi_processors, effects, split, instrument) = match owner {
         DeviceChainOwner::Track(track) => {
             let track = project
                 .track(track)
@@ -592,9 +712,15 @@ pub(super) fn reorder_selection_in_section(
                         .ok_or(Invalid("instrument position is missing"))
                 })
                 .transpose()?;
-            (track.devices(), track.out_section_start(), instrument)
+            (
+                track.midi_processors(),
+                track.devices(),
+                track.out_section_start(),
+                instrument,
+            )
         }
         DeviceChainOwner::Main => (
+            &[][..],
             project.main_devices(),
             project.main_out_section_start(),
             None,
@@ -605,9 +731,18 @@ pub(super) fn reorder_selection_in_section(
                 .iter()
                 .find(|track| track.id() == id)
                 .ok_or(Invalid("return no longer exists"))?;
-            (track.devices(), track.out_section_start(), None)
+            (&[][..], track.devices(), track.out_section_start(), None)
         }
     };
+    if section == DeviceChainSection::Out
+        && midi_processors
+            .iter()
+            .any(|device| selected.ids().contains(&device.id()))
+    {
+        return Err(Invalid(
+            "midi processors cannot be placed in the out section",
+        ));
+    }
     if section == DeviceChainSection::Out
         && instrument.is_some_and(|(device, _)| selected.ids().contains(&device.id()))
     {
@@ -617,12 +752,13 @@ pub(super) fn reorder_selection_in_section(
     let (leading, trailing) = effects
         .split_at_checked(gap)
         .ok_or(Invalid("instrument position is out of bounds"))?;
-    let order = leading
+    let order = midi_processors
         .iter()
-        .map(TrackDeviceRef::Effect)
+        .map(TrackDeviceRef::MidiProcessor)
+        .chain(leading.iter().map(TrackDeviceRef::Effect))
         .chain(instrument.map(|(device, _)| TrackDeviceRef::Instrument(device)))
         .chain(trailing.iter().map(TrackDeviceRef::Effect));
-    let mut roots = [None; MAX_DEVICES_PER_TRACK + 1];
+    let mut roots = [None; MAX_DEVICES_PER_TRACK + crate::MAX_MIDI_PROCESSORS_PER_TRACK + 1];
     let mut selected_found = 0;
     let mut next_effect = 0;
     let mut subtree_end = 0;

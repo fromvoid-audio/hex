@@ -3110,7 +3110,7 @@ fn capability_manifest_dtos_reject_oversized_sequences_during_deserialization() 
     check_bounded(
         "track_midi_processors",
         midi_proc_item,
-        hex_project::MAX_TRACKS,
+        hex_project::MAX_TRACKS * hex_project::MAX_MIDI_PROCESSORS_PER_TRACK,
     );
 
     // Also verify nested TrackFocalRangesDto.ranges stops at MAX_FOCAL_RANGES_PER_TRACK + 1.
@@ -3889,5 +3889,80 @@ fn schema_162_daw_wide_modulation_roundtrip_and_version_gate() {
 
     // Downgrading schema 162 to 161 while carrying daw_wide_modulation must refuse cleanly.
     json["version"] = serde_json::json!(crate::EXTENDED_DEVICE_MODULATION_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+}
+
+#[test]
+fn schema_163_round_trips_midi_processor_chains_and_refuses_downgrade() {
+    let pitch_type = hex_lattice_contract::DeviceTypeId::from_static("hex.midi.pitch");
+    let pitch_a =
+        hex_lattice_contract::NativeDeviceState::new(pitch_type, 1, vec![7, 0, 127, 0]).unwrap();
+    let pitch_b =
+        hex_lattice_contract::NativeDeviceState::new(pitch_type, 1, vec![5, 0, 127, 0]).unwrap();
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "chain-track".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    let Created::Device(p1) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: pitch_a.clone(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("p1");
+    };
+    // Single MIDI processor stays on Schema 132 without midi_processor_chain capability.
+    assert_eq!(
+        crate::schema_version_for(editor.project()),
+        crate::MIDI_PROCESSOR_SCHEMA_VERSION
+    );
+
+    let Created::Device(p2) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: pitch_b.clone(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("p2");
+    };
+    let project = editor.project();
+    assert_eq!(
+        crate::schema_version_for(project),
+        crate::MIDI_PROCESSOR_CHAIN_SCHEMA_VERSION
+    );
+    let encoded = crate::encode(project).unwrap();
+    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::MIDI_PROCESSOR_CHAIN_SCHEMA_VERSION);
+    let caps = json["capabilities"].as_array().unwrap();
+    assert!(caps.iter().any(|c| c == "midi_processor"));
+    assert!(caps.iter().any(|c| c == "midi_processor_chain"));
+
+    let decoded = crate::decode(&encoded).unwrap();
+    assert_eq!(&decoded, project);
+    let chain = decoded.track(track).unwrap().midi_processors();
+    assert_eq!(chain.len(), 2);
+    assert_eq!(chain[0].id(), p1);
+    assert_eq!(chain[0].state(), &pitch_a);
+    assert_eq!(chain[1].id(), p2);
+    assert_eq!(chain[1].state(), &pitch_b);
+
+    // Downgrading schema 163 to 162 while carrying a multi-stage chain must refuse cleanly.
+    json["version"] = serde_json::json!(crate::DAW_WIDE_MODULATION_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+
+    // Even stripping the capability on schema 162 must still refuse via Dto gate.
+    json["capabilities"] = serde_json::json!(["midi_processor"]);
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
 }

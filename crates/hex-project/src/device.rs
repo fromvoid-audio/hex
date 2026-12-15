@@ -94,6 +94,8 @@ mod unit_removal_tests;
 mod unit_track_tests;
 
 pub const MAX_DEVICES_PER_TRACK: usize = 64;
+/// Maximum number of pre-instrument native MIDI processors chained on one ordinary track.
+pub const MAX_MIDI_PROCESSORS_PER_TRACK: usize = 8;
 pub const MAX_DEVICES: usize = crate::MAX_TRACKS * (MAX_DEVICES_PER_TRACK + 1)
     + crate::MAX_RETURN_TRACKS * MAX_DEVICES_PER_TRACK;
 pub const DEFAULT_INSTRUMENT_TYPE_ID: DeviceTypeId =

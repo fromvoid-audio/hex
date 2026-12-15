@@ -98,7 +98,7 @@ pub(crate) fn new_track(
         automation_mode: crate::AutomationMode::Read,
         devices: Vec::new(),
         out_device_count: 0,
-        midi_processor: None,
+        midi_processors: Vec::new(),
         instrument: None,
         retained_source_path: false,
         instrument_position: None,

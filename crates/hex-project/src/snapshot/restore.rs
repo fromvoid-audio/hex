@@ -30,7 +30,7 @@ pub(super) struct TrackRestoreMaps {
     pub(super) mixer_automation: BTreeMap<u64, crate::TrackMixerAutomationSnapshot>,
     pub(super) frozen_tracks: BTreeMap<u64, crate::FrozenTrackSnapshot>,
     pub(super) track_io: BTreeMap<u64, crate::TrackIoSnapshot>,
-    pub(super) track_midi_processors: BTreeMap<u64, DeviceSnapshot>,
+    pub(super) track_midi_processors: BTreeMap<u64, Vec<DeviceSnapshot>>,
     pub(super) mark_type_ids: BTreeSet<u64>,
     pub(super) track_focal_ranges: BTreeMap<u64, Vec<crate::FocalRangeSnapshot>>,
 }
@@ -169,19 +169,23 @@ impl Project {
                 .into_iter()
                 .map(|entry| (entry.track, entry.ranges))
                 .collect();
-        if track_midi_processor_entries.len() > MAX_TRACKS
+        if track_midi_processor_entries.len() > MAX_TRACKS * crate::MAX_MIDI_PROCESSORS_PER_TRACK
             || track_midi_processor_entries
                 .windows(2)
-                .any(|pair| pair[0].track >= pair[1].track)
+                .any(|pair| pair[0].track > pair[1].track)
         {
             return Err(Invalid(
-                "track midi processor entries must have unique ascending track ids",
+                "track midi processor entries must have ascending track ids",
             ));
         }
-        let track_midi_processor_map: BTreeMap<u64, DeviceSnapshot> = track_midi_processor_entries
-            .into_iter()
-            .map(|entry| (entry.track, entry.device))
-            .collect();
+        let mut track_midi_processor_map: BTreeMap<u64, Vec<DeviceSnapshot>> = BTreeMap::new();
+        for entry in track_midi_processor_entries {
+            let chain = track_midi_processor_map.entry(entry.track).or_default();
+            if chain.len() >= crate::MAX_MIDI_PROCESSORS_PER_TRACK {
+                return Err(Invalid("track midi processor limit reached"));
+            }
+            chain.push(entry.device);
+        }
         if mixer_automation_entries.len() > MAX_TRACKS
             || mixer_automation_entries
                 .windows(2)
@@ -556,7 +560,7 @@ impl Project {
                 .devices()
                 .iter()
                 .chain(track.instrument())
-                .chain(track.midi_processor())
+                .chain(track.midi_processors())
             {
                 if let Some(comparison) = device.comparison() {
                     comparison.validate(device.state())?;

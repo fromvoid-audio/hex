@@ -135,7 +135,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
         track_midi_processors: {
             let mut entries = Vec::new();
             for track in project.tracks() {
-                if let Some(device) = track.midi_processor() {
+                for device in track.midi_processors() {
                     entries.push(TrackMidiProcessorSer {
                         track: track.id().value(),
                         device: DeviceSer::from_model(device)?,

@@ -432,7 +432,10 @@ fn read_track_midi_processors<'de, D>(
 where
     D: Deserializer<'de>,
 {
-    bounded(deserializer, MAX_TRACKS)
+    bounded(
+        deserializer,
+        MAX_TRACKS * hex_project::MAX_MIDI_PROCESSORS_PER_TRACK,
+    )
 }
 
 #[derive(Serialize, Deserialize)]

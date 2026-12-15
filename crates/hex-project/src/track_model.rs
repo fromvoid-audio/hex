@@ -107,8 +107,9 @@ pub struct TrackData {
     /// far-right `out` section. Always `<= devices.len()`, never splits a
     /// nested serial unit, and always leaves `instrument_position` in `Main`.
     pub(crate) out_device_count: usize,
-    /// Optional bounded pre-instrument native MIDI processor on an ordinary track.
-    pub(crate) midi_processor: Option<Device>,
+    /// Ordered pre-instrument native MIDI processor chain on an ordinary track
+    /// (up to [`crate::MAX_MIDI_PROCESSORS_PER_TRACK`] serial roots).
+    pub(crate) midi_processors: Vec<Device>,
     pub(crate) instrument: Option<native_sources::SourceBinding>,
     /// The bound receiver retains its source path after its own MIDI was printed.
     pub(crate) retained_source_path: bool,
@@ -252,7 +253,7 @@ impl Track {
     /// True when this track holds at least one non-instrument processing device
     /// (audio effect or pre-instrument MIDI processor).
     pub fn has_processing_devices(&self) -> bool {
-        !self.devices.is_empty() || self.midi_processor.is_some()
+        !self.devices.is_empty() || !self.midi_processors.is_empty()
     }
     pub fn devices(&self) -> &[Device] {
         &self.devices
@@ -275,7 +276,7 @@ impl Track {
     }
     /// Which chain section owns `id` on this track, if present.
     pub fn device_section(&self, id: DeviceId) -> Option<crate::DeviceChainSection> {
-        if self.midi_processor.as_ref().is_some_and(|d| d.id == id)
+        if self.midi_processors.iter().any(|d| d.id == id)
             || self.instrument.as_ref().is_some_and(|d| d.id == id)
         {
             return Some(crate::DeviceChainSection::Main);
@@ -287,9 +288,13 @@ impl Track {
             crate::DeviceChainSection::Main
         })
     }
-    /// Optional bounded pre-instrument native MIDI processor on this track.
+    /// First pre-instrument native MIDI processor on this track, if any.
     pub fn midi_processor(&self) -> Option<&Device> {
-        self.midi_processor.as_ref()
+        self.midi_processors.first()
+    }
+    /// Ordered pre-instrument native MIDI processor chain on this track.
+    pub fn midi_processors(&self) -> &[Device] {
+        &self.midi_processors
     }
     /// Optional instrument in the track's ordered device chain. `None` means
     /// MIDI on this track is silent.
@@ -317,12 +322,12 @@ impl Track {
         self.instrument_position
     }
     /// Borrowed device order for clients that need to present the canonical
-    /// chain. Any pre-instrument MIDI processor comes first; `Effect` values
-    /// remain in `devices()` order; the instrument is yielded at its persisted gap.
+    /// chain. Pre-instrument MIDI processors come first in chain order; `Effect`
+    /// values remain in `devices()` order; the instrument is yielded at its persisted gap.
     pub fn ordered_device_chain(&self) -> OrderedDeviceChain<'_> {
         OrderedDeviceChain {
-            midi_processor: self.midi_processor.as_ref(),
-            midi_processor_yielded: false,
+            midi_processors: &self.midi_processors,
+            midi_processor_index: 0,
             effects: &self.devices,
             instrument: self.instrument.as_deref(),
             instrument_position: self.instrument_position,
@@ -361,10 +366,10 @@ pub enum TrackDeviceRef<'a> {
     Effect(&'a Device),
 }
 
-/// Allocation-free borrowed iteration over a track's MIDI processor, effects and instrument.
+/// Allocation-free borrowed iteration over a track's MIDI processors, effects and instrument.
 pub struct OrderedDeviceChain<'a> {
-    midi_processor: Option<&'a Device>,
-    midi_processor_yielded: bool,
+    midi_processors: &'a [Device],
+    midi_processor_index: usize,
     effects: &'a [Device],
     instrument: Option<&'a Device>,
     instrument_position: Option<usize>,
@@ -375,11 +380,9 @@ impl<'a> Iterator for OrderedDeviceChain<'a> {
     type Item = TrackDeviceRef<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if !self.midi_processor_yielded {
-            self.midi_processor_yielded = true;
-            if let Some(midi_processor) = self.midi_processor {
-                return Some(TrackDeviceRef::MidiProcessor(midi_processor));
-            }
+        if let Some(midi_processor) = self.midi_processors.get(self.midi_processor_index) {
+            self.midi_processor_index += 1;
+            return Some(TrackDeviceRef::MidiProcessor(midi_processor));
         }
         if !self.instrument_yielded
             && self.instrument_position == Some(self.effect_index)

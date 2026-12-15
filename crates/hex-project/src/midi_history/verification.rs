@@ -616,7 +616,7 @@ pub(super) fn same_shell(
             automation_mode,
             devices,
             out_device_count,
-            midi_processor,
+            midi_processors,
             instrument,
             retained_source_path,
             instrument_position,
@@ -653,7 +653,7 @@ pub(super) fn same_shell(
             && automation_mode == &b.automation_mode
             && devices == &b.devices
             && out_device_count == &b.out_device_count
-            && midi_processor == &b.midi_processor
+            && midi_processors == &b.midi_processors
             && instrument == &b.instrument
             && retained_source_path == &b.retained_source_path
             && instrument_position == &b.instrument_position

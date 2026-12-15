@@ -289,10 +289,13 @@ impl Project {
                     comparison.validate(instrument.state())?;
                 }
             }
-            if let Some(midi_processor) = track.midi_processor() {
-                if track.kind == TrackKind::Group {
-                    return Err(Invalid("group tracks cannot host a midi processor"));
-                }
+            if !track.midi_processors().is_empty() && track.kind == TrackKind::Group {
+                return Err(Invalid("group tracks cannot host a midi processor"));
+            }
+            if track.midi_processors().len() > crate::MAX_MIDI_PROCESSORS_PER_TRACK {
+                return Err(Invalid("track midi processor limit reached"));
+            }
+            for midi_processor in track.midi_processors() {
                 if midi_processor.parent().is_some() {
                     return Err(Invalid("midi processor must be a serial root"));
                 }

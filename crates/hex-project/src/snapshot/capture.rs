@@ -240,10 +240,10 @@ impl Project {
             track_midi_processors: {
                 let mut entries: Vec<_> = tracks
                     .iter()
-                    .filter_map(|track| {
+                    .flat_map(|track| {
                         track
-                            .midi_processor
-                            .as_ref()
+                            .midi_processors
+                            .iter()
                             .map(|device| TrackMidiProcessorSnapshot {
                                 track: track.id.0,
                                 device: DeviceSnapshot {

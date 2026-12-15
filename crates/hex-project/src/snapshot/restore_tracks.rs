@@ -341,31 +341,38 @@ pub(super) fn restore_tracks(
                     crate::InputMonitoring::Auto,
                 )
             };
-        let midi_processor = if let Some(device) = track_midi_processor_map.remove(&track.id) {
+        let midi_processors = if let Some(devices) = track_midi_processor_map.remove(&track.id) {
             if track.kind == crate::TrackKind::Group {
                 return Err(Invalid("group tracks cannot host a midi processor"));
             }
-            if device.parent.is_some() {
-                return Err(Invalid("midi processor must be a serial root"));
+            if devices.len() > crate::MAX_MIDI_PROCESSORS_PER_TRACK {
+                return Err(Invalid("track midi processor limit reached"));
             }
-            *total_devices = (*total_devices)
-                .checked_add(1)
-                .ok_or(Invalid("device count overflow"))?;
-            if *total_devices > MAX_DEVICES {
-                return Err(Invalid("project device limit reached"));
+            let mut restored = Vec::with_capacity(devices.len());
+            for device in devices {
+                if device.parent.is_some() {
+                    return Err(Invalid("midi processor must be a serial root"));
+                }
+                *total_devices = (*total_devices)
+                    .checked_add(1)
+                    .ok_or(Invalid("device count overflow"))?;
+                if *total_devices > MAX_DEVICES {
+                    return Err(Invalid("project device limit reached"));
+                }
+                insert_id(device.id, ids, max_id)?;
+                restored.push(Device {
+                    modulation: device.modulation,
+                    parent: None,
+                    automation: device.automation,
+                    comparison: device.comparison,
+                    id: DeviceId(device.id),
+                    state: device.state,
+                    bypassed: device.bypassed,
+                });
             }
-            insert_id(device.id, ids, max_id)?;
-            Some(Device {
-                modulation: device.modulation,
-                parent: None,
-                automation: device.automation,
-                comparison: device.comparison,
-                id: DeviceId(device.id),
-                state: device.state,
-                bypassed: device.bypassed,
-            })
+            restored
         } else {
-            None
+            Vec::new()
         };
         let focal_ranges = match track_focal_ranges_map.remove(&track.id) {
             Some(ranges) => crate::focal_points::snapshot_ranges(ranges, &mark_type_ids)?,
@@ -405,7 +412,7 @@ pub(super) fn restore_tracks(
             automation_mode: crate::AutomationMode::Read,
             devices,
             out_device_count: 0,
-            midi_processor,
+            midi_processors,
             instrument,
             retained_source_path: retained_source_paths.remove(&track.id),
             instrument_position: track.instrument_position,
