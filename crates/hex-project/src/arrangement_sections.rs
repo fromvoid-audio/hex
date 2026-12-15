@@ -255,7 +255,10 @@ fn finish_audio_row(clips: &mut [crate::Clip], tempo: &crate::TempoMap) -> Resul
                 - i128::from(left.audio_edit().map_or(0, |e| e.placement_end_offset));
             let nominal_start = i128::from(right.start())
                 - i128::from(right.audio_edit().map_or(0, |e| e.placement_start_offset));
-            if nominal_end > nominal_start
+            // Touching samples can have overlapping nominal beats after a
+            // translation. Each edge can absorb one frame of rounding, so
+            // only a larger nominal overlap is impossible to reconcile.
+            if nominal_end > nominal_start + 2
                 || crate::arrangement_occupancy::crossfade_covers(left, right, tempo)?
             {
                 continue;

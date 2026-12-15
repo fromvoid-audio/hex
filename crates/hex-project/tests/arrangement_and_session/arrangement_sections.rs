@@ -2548,3 +2548,73 @@ fn repeated_duplicates_at_a_fractional_tempo_keep_musical_audio_editable() {
         );
     }
 }
+
+#[test]
+fn duplicate_preserves_touching_musical_clips_with_rounded_beat_overlap() {
+    let mut editor = Editor::new(Project::new(44_100).unwrap(), 8).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
+            beat: b(0),
+            tempo: Tempo::new(154_000_000).unwrap(),
+        }))
+        .unwrap();
+    let Created::Imported { clip, .. } = editor
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "audio".into(),
+            path: "loop.wav".into(),
+            sample_rate: 44_100,
+            frames: 137_455,
+        }))
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClip(clip)))
+        .unwrap();
+    // Two rounded eight-beat samples touch at 154 bpm. Moving them by eight
+    // beats makes the nominal end round one frame beyond its neighbor.
+    let mut snapshot = editor.project().snapshot();
+    for (audio, beat) in snapshot.tracks[0]
+        .audio_clips_mut()
+        .unwrap()
+        .iter_mut()
+        .zip([14, 22])
+    {
+        let start = BeatTime::from_raw(b(beat).raw() - 272_695);
+        let edit = audio.edit.as_mut().unwrap();
+        edit.timing = hex_project::AudioClipTiming::Musical(start);
+        edit.processing_projection = Some(
+            hex_project::AudioProcessingProjection {
+                tempo: std::sync::Arc::new(editor.project().tempo_map().clone()),
+                origin_beat_raw: 0,
+            }
+            .into(),
+        );
+        edit.placement_start_offset = 1;
+        edit.placement_end_offset = 1;
+        audio.start = editor.project().tempo_map().beat_to_frame(start).unwrap() + 1;
+    }
+    let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 8).unwrap();
+    let source = section(&mut editor, "a", 1, 9);
+    let before = editor.project().tracks()[0].clips().to_vec();
+    editor
+        .execute(Command::from(
+            hex_project::SectionCommand::DuplicateArrangementSection(source),
+        ))
+        .unwrap();
+    let clips = editor.project().tracks()[0].clips();
+    assert_eq!(clips.len(), 2);
+    assert_eq!(clips[0].start() + clips[0].duration(), clips[1].start());
+    assert!(clips.iter().all(|c| c.duration() == 137_455));
+    assert!(editor.undo());
+    assert_eq!(editor.project().tracks()[0].clips(), before);
+}
