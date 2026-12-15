@@ -206,6 +206,185 @@ fn signed_synths_match_native_voices() {
             }
         }
     }
+    compare_drum_pad(&modules);
+}
+
+fn compare_drum_pad(modules: &str) {
+    use hex_devices::drum_rack_drop::{
+        build_pad_instrument_state, default_drum_rack_with_empty_pads, is_supported_pad_instrument,
+    };
+    use hex_lattice::drum_rack::DRUM_RACK_TYPE_ID;
+    use hex_project::{Command, Created, DeviceCommand, Editor, MidiCommand, Project};
+    use std::num::NonZeroU64;
+    let before = hex_devices::native_instrument_registry().unwrap();
+    let old_leaves = hex_devices::native_leaf_instrument_registry().unwrap();
+    let id = DeviceTypeId::new("hex.pkg.fm4.full").unwrap();
+    assert!(!is_supported_pad_instrument(id));
+    for name in ["fm4", "sampler"] {
+        let path = modules
+            .lines()
+            .find_map(|line| {
+                let (key, path) = line.split_once('=')?;
+                (key == name).then_some(path)
+            })
+            .unwrap();
+        let package = InstalledPackageInstrument::load_on_control(
+            std::path::Path::new(path),
+            "hex.factory",
+            [17; 32],
+        )
+        .unwrap();
+        hex_devices::publish_instrument_on_control(
+            package,
+            hex_devices::InstalledPresentation {
+                name: name.into(),
+                panel: None,
+                presets: vec![],
+            },
+        )
+        .unwrap();
+    }
+    assert!(old_leaves.definition(id).is_none());
+    assert!(is_supported_pad_instrument(id));
+    assert!(!is_supported_pad_instrument(DRUM_RACK_TYPE_ID));
+    let rack = default_drum_rack_with_empty_pads(NonZeroU64::MIN, 36, 1).unwrap();
+    let pad = |ty| build_pad_instrument_state(&rack, NonZeroU64::MIN, ty, None).unwrap();
+    let stock = pad(DeviceTypeId::new("hex.instrument.fm4").unwrap());
+    let installed = pad(id);
+    assert!(before.migrate_state(&installed).is_err());
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(MidiCommand::AddMidiTrack {
+            name: "drums".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("missing track")
+    };
+    editor
+        .execute(Command::from(DeviceCommand::InsertInstrument {
+            track,
+            state: installed.clone(),
+        }))
+        .unwrap();
+    assert!(editor.undo());
+    assert!(editor.redo());
+    let reopened = hex_storage::decode(&hex_storage::encode(editor.project()).unwrap()).unwrap();
+    let restored = reopened.track(track).unwrap().instrument().unwrap().state();
+    assert_eq!(&installed, restored);
+    let registry = hex_devices::native_instrument_registry().unwrap();
+    let prepare = |state: &hex_lattice_contract::NativeDeviceState| {
+        registry
+            .prepare_instrument(
+                state,
+                &DevicePreparationContext {
+                    sample_rate: 48000,
+                    tuning: &TuningTable::default(),
+                    resources: &EMPTY_DEVICE_RESOURCES,
+                },
+            )
+            .unwrap()
+            .prepare_mutable_runtime()
+            .unwrap()
+            .unwrap()
+            .create_runtime()
+    };
+    let mut reference = prepare(&stock);
+    let mut actual = prepare(restored);
+    let events = [
+        Event::NoteOn {
+            frame_offset: 3,
+            occurrence_id: 1,
+            pitch: 36,
+            velocity: 100,
+        },
+        Event::NoteOff {
+            frame_offset: 227,
+            occurrence_id: 1,
+        },
+    ];
+    let out = compare_block(
+        "fm4 pad",
+        (&mut *reference, &mut *actual),
+        &events,
+        512,
+        true,
+        None,
+        &EMPTY_DEVICE_RESOURCES,
+    );
+    assert!(out.iter().any(|f| f[0] != 0.));
+    check_sample_pad(&rack, &events);
+}
+
+fn check_sample_pad(rack: &hex_lattice_contract::NativeDeviceState, events: &[Event]) {
+    use hex_lattice::{
+        BorrowedDeviceResources, DeviceResourceIdentity, DeviceResourcePcm, DeviceResourceView,
+    };
+    use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot};
+    let registry = hex_devices::native_instrument_registry().unwrap();
+    let child = registry
+        .default_state(DeviceTypeId::new("hex.pkg.sampler.full").unwrap())
+        .unwrap()
+        .with_asset_references(vec![DeviceAssetReference {
+            slot: DeviceAssetSlot::new(1).unwrap(),
+            asset: DeviceAssetKey::new(77).unwrap(),
+        }])
+        .unwrap();
+    let state = hex_devices::drum_rack_drop::replace_pad(
+        rack,
+        std::num::NonZeroU64::MIN,
+        Some(child),
+        None,
+    )
+    .unwrap();
+    let binding = state.asset_references()[0];
+    let views = [DeviceResourceView {
+        slot: binding.slot,
+        identity: DeviceResourceIdentity {
+            asset: binding.asset,
+            content: [3; 32],
+            derivation_version: 1,
+            derivation: [4; 32],
+        },
+        sample_rate: 32000,
+        pcm: DeviceResourcePcm::Mono(&[0.4; 2048]),
+    }];
+    let resources = BorrowedDeviceResources(&views);
+    let factory = registry
+        .prepare_instrument(
+            &state,
+            &DevicePreparationContext {
+                sample_rate: 48000,
+                tuning: &TuningTable::default(),
+                resources: &resources,
+            },
+        )
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+    assert!(
+        factory
+            .create_runtime_with_resources(&EMPTY_DEVICE_RESOURCES)
+            .is_err()
+    );
+    let mut pad = factory.create_runtime_with_resources(&resources).unwrap();
+    let mut frames = [[0.; 2]; 512];
+    let stats = allocation_counter::measure(|| {
+        pad.preflight_events(events, frames.len(), &resources)
+            .unwrap();
+        pad.process_block(events, &mut frames, &resources);
+    });
+    assert_eq!(
+        (
+            stats.count_total,
+            stats.bytes_total,
+            stats.count_current,
+            stats.bytes_current
+        ),
+        (0, 0, 0, 0)
+    );
+    assert!(frames.iter().any(|f| f[0] != 0.));
 }
 
 fn compare_analytic_sine(package: &InstalledPackageInstrument) {

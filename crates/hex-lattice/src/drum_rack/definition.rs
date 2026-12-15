@@ -504,6 +504,14 @@ impl PreparedDrumRackMultiOutput {
     pub fn create_runtime(&self) -> DrumRackRuntime {
         self.inner.create_runtime_inner()
     }
+
+    /// Construct a multi-output rack with the exact admitted track inventory.
+    pub fn create_runtime_with_resources(
+        &self,
+        resources: &dyn DeviceResources,
+    ) -> Result<DrumRackRuntime, NativeInstrumentRuntimeError> {
+        self.inner.bind_runtime(resources)
+    }
 }
 
 struct PreparedDrumRack {
@@ -532,6 +540,29 @@ fn signal_capacity(pads: &[PreparedPadFactory]) -> usize {
 
 impl PreparedDrumRack {
     fn create_runtime_inner(&self) -> DrumRackRuntime {
+        self.build_runtime(|pad| Ok::<_, std::convert::Infallible>(pad.factory.create_runtime()))
+            .unwrap_or_else(|never| match never {})
+    }
+
+    // Recreate the same slot mapping used at preparation for each twin.
+    // If any child refuses its inventory, drop the partial rack on control.
+    fn bind_runtime(
+        &self,
+        resources: &dyn DeviceResources,
+    ) -> Result<DrumRackRuntime, NativeInstrumentRuntimeError> {
+        self.build_runtime(|pad| {
+            pad.factory
+                .create_runtime_with_resources(&PadDeviceResources {
+                    parent: resources,
+                    mappings: &pad.asset_slot_map,
+                })
+        })
+    }
+
+    fn build_runtime<E>(
+        &self,
+        mut child: impl FnMut(&PreparedPadFactory) -> Result<Box<dyn MutableInstrumentRuntime>, E>,
+    ) -> Result<DrumRackRuntime, E> {
         let mut pads = Vec::with_capacity(self.pads.len());
         let mut note_to_pad = [None; 128];
 
@@ -569,7 +600,7 @@ impl PreparedDrumRack {
                 port_index,
                 compensation_delay_frames: prepared.compensation_delay_frames,
                 asset_slot_map,
-                runtime: prepared.factory.create_runtime(),
+                runtime: child(prepared)?,
                 effects: prepared
                     .effects
                     .iter()
@@ -589,7 +620,7 @@ impl PreparedDrumRack {
             self.max_events_per_block
         ];
 
-        DrumRackRuntime {
+        Ok(DrumRackRuntime {
             signals: PadSignals::new(signal_capacity(&self.pads)),
             rack_id: self.rack_id,
             gain: self.gain,
@@ -607,7 +638,7 @@ impl PreparedDrumRack {
             chunk_events,
             pad_scratch: [[0.0; 2]; DRUM_RACK_CHUNK_FRAMES],
             scratch_dirty_len: 0,
-        }
+        })
     }
 }
 
@@ -752,6 +783,27 @@ pub(super) const DRUM_RACK_GAIN_SEMANTICS: hex_lattice_contract::ParameterSemant
         change_impact: hex_lattice_contract::ParameterChangeImpact::ValueOnly,
     };
 
+impl PreparedDrumRackRuntime {
+    fn prepared(&self) -> PreparedDrumRack {
+        PreparedDrumRack {
+            rack_id: self.rack_id,
+            gain: self.gain,
+            sample_rate: self.sample_rate,
+            rack_latency_frames: self.rack_latency_frames,
+            port_descriptors: self.port_descriptors,
+            port_count: self.port_count,
+            max_events_per_block: self.max_events_per_block,
+            max_active_occurrences: self.max_active_occurrences,
+            max_release_tail_frames: self.max_release_tail_frames,
+            declared_twin_bytes: self.declared_twin_bytes,
+            supports_occurrence_gain: self.supports_occurrence_gain,
+            supports_active_occurrence_ids: self.supports_active_occurrence_ids,
+            steals_releasing_voices: self.steals_releasing_voices,
+            pads: Arc::clone(&self.pads),
+        }
+    }
+}
+
 impl PreparedMutableInstrumentRuntime for PreparedDrumRackRuntime {
     fn parameter_automation_descriptors(&self) -> &[ParameterDescriptor] {
         &DESCRIPTORS
@@ -801,23 +853,14 @@ impl PreparedMutableInstrumentRuntime for PreparedDrumRackRuntime {
     }
 
     fn create_runtime(&self) -> Box<dyn MutableInstrumentRuntime> {
-        let prepared = PreparedDrumRack {
-            rack_id: self.rack_id,
-            gain: self.gain,
-            sample_rate: self.sample_rate,
-            rack_latency_frames: self.rack_latency_frames,
-            port_descriptors: self.port_descriptors,
-            port_count: self.port_count,
-            max_events_per_block: self.max_events_per_block,
-            max_active_occurrences: self.max_active_occurrences,
-            max_release_tail_frames: self.max_release_tail_frames,
-            declared_twin_bytes: self.declared_twin_bytes,
-            supports_occurrence_gain: self.supports_occurrence_gain,
-            supports_active_occurrence_ids: self.supports_active_occurrence_ids,
-            steals_releasing_voices: self.steals_releasing_voices,
-            pads: Arc::clone(&self.pads),
-        };
-        Box::new(prepared.create_runtime_inner())
+        Box::new(self.prepared().create_runtime_inner())
+    }
+
+    fn create_runtime_with_resources(
+        &self,
+        resources: &dyn DeviceResources,
+    ) -> Result<Box<dyn MutableInstrumentRuntime>, NativeInstrumentRuntimeError> {
+        Ok(Box::new(self.prepared().bind_runtime(resources)?))
     }
 
     fn as_any(&self) -> &dyn Any {
