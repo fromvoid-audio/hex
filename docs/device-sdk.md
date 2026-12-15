@@ -359,8 +359,12 @@ matching built-in. Compatible graph replacements can copy voice history.
 
 Wavetable starts silent. Load a mono or stereo WAV through the browser as
 described under “Play a project sample”. Use 1 to 256 consecutive cycles of
-256 frames each. Other cycle sizes require the built-in instrument. Adjust
-table position to morph between cycles. Voice limit is a setup control.
+256 frames each by default. To preserve another supported cycle size, pass
+the little-endian four-byte Wavetable state version followed by the encoded
+Wavetable payload through `with_preparation_state`. The module reads cycle
+size from that payload. The current parameter bank and project binding
+supply the controls and PCM. Adjust table position to morph between cycles.
+Voice limit is a setup control.
 
 Sampler modes candidate starts empty in Classic mode. Load a project sample
 the same way as for Wavetable. The 18 live controls include normalized

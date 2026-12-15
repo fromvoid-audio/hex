@@ -210,6 +210,34 @@ pub extern "C" fn synth_tune_sine(s: &mut Synth, rate: u32, hz: &[f64; 128]) -> 
     true
 }
 #[unsafe(no_mangle)]
+pub extern "C" fn synth_restore(
+    synth: &mut Synth,
+    bytes: &[u8; PACKAGE_ABI_MAX_STATE_BYTES as usize],
+    len: u32,
+) -> bool {
+    let Some((version, payload)) = bytes
+        .get(..len as usize)
+        .and_then(|b| b.split_first_chunk::<4>())
+    else {
+        return false;
+    };
+    let version = u32::from_le_bytes(*version);
+    if let Synth::Unbound(authored, ..) = synth {
+        // The live bank owns all exposed controls. The resource call binds
+        // the actual slot. Only cycle size is unique to the setup payload.
+        if version != hex_devices::wavetable::WAVETABLE_STATE_VERSION {
+            return false;
+        }
+        let Ok(setup) = hex_devices::wavetable::WavetableState::decode_payload(payload) else {
+            return false;
+        };
+        authored.frame_size = setup.frame_size;
+        return true;
+    }
+    sampler::restore(synth, version, payload)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn synth_prepare(
     name: &[u8; 128],
     sample_rate: u32,

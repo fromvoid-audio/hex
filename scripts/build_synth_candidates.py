@@ -54,16 +54,20 @@ def main():
             if wide:
                 capabilities |= 1 << 15
             resource_tail = name == "sampler"
+            stateful = resource_tail or name == "wavetable"
+            if stateful:
+                capabilities |= 1 << 5
             if resource_tail:
-                capabilities |= (1 << 21) | (1 << 5)
+                capabilities |= 1 << 21
             package = "hex.pkg.sampler.modes" if resource_tail else f"hex.pkg.{name}.full"
-            patch = {"sine": 6, "operator": 9, "sampler": 9, "fm4": 9}.get(name, 7)
+            patch = {"sine": 6, "operator": 9, "sampler": 9, "fm4": 9, "wavetable": 8}.get(name, 7)
             source = work / f"{name}.c"
             source.write_text(f'#define SOURCE_ID "hex.instrument.{name}"\n'
                               f'#define PACKAGE_ID "{package}"\n'
                               f'#define PACKAGE_PATCH {patch}\n'
                               f'#define MULTI {int(name == "multisample")}\n'
                               f'#define BORROWED {int(borrowed)}\n'
+                              f'#define STATEFUL {int(stateful)}\n'
                               f'#define RESOURCE_TAIL {int(resource_tail)}\n'
                               f'#define WIDE {int(wide)}\n'
                               f'#define PREPARE {int(prepare)}\n'
