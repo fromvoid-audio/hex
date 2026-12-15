@@ -119,11 +119,14 @@ struct History {
 
 impl History {
     fn update(&mut self, now: Instant, reading: Option<Reading>) {
-        let Some(reading) = reading else {
+        let Some(mut reading) = reading else {
             self.points.clear();
             self.last_update = None;
             return;
         };
+        // Preserve the measured key and reduction peaks without the extra
+        // visual release used by the stationary meter bars.
+        [reading.detector, reading.reduction] = reading.activity;
         if self
             .last_update
             .is_some_and(|last| now.saturating_duration_since(last) > MAX_SAMPLE_GAP)
@@ -149,6 +152,7 @@ impl History {
         {
             last.input = last.input.max(reading.input);
             last.output = last.output.max(reading.output);
+            last.detector = last.detector.max(reading.detector);
             last.reduction = last.reduction.max(reading.reduction);
         } else {
             self.points.push_back((now, reading));
@@ -1060,6 +1064,7 @@ impl CompressorDisplayView {
         let traces = [
             ("in", style.muted),
             ("out", colors.signal),
+            ("key", style.accent),
             ("gr", colors.near_peak),
         ];
         let now = self.now;
@@ -1074,6 +1079,7 @@ impl CompressorDisplayView {
                 let y = [
                     1.0 - MeterLevel::fraction_from_amplitude(reading.input),
                     1.0 - MeterLevel::fraction_from_amplitude(reading.output),
+                    1.0 - MeterLevel::fraction_from_amplitude(reading.detector),
                     (reading.reduction / REDUCTION_RANGE_DB).clamp(0.0, 1.0),
                 ];
                 (x, y)
@@ -1108,7 +1114,10 @@ impl CompressorDisplayView {
                                 div().text_color(rgb(color)).child(theme::text(label))
                             })),
                     )
-                    .child(theme::text("3 s")),
+                    .child(theme::text(self.history.points.back().map_or_else(
+                        || "3 s".to_owned(),
+                        |(_, peak)| format!("3 s   {:.1} db gr", peak.reduction),
+                    ))),
             )
             .child(
                 div()
@@ -1160,7 +1169,12 @@ impl CompressorDisplayView {
                                     )
                                 };
                                 let mut grid = PathBuilder::stroke(px(0.5));
-                                for fraction in [0.25, 0.5, 0.75] {
+                                for i in 1..6 {
+                                    let x = i as f32 / 6.0;
+                                    grid.move_to(position(x, 0.0));
+                                    grid.line_to(position(x, 1.0));
+                                }
+                                for fraction in [0.2, 0.4, 0.6, 0.8] {
                                     grid.move_to(position(0.0, fraction));
                                     grid.line_to(position(1.0, fraction));
                                 }
@@ -1181,8 +1195,33 @@ impl CompressorDisplayView {
                                         window.paint_path(path, rgb(handle_color));
                                     }
                                 }
+                                // Attenuation hangs from unity while the key rises
+                                // from silence. Their overlap shows the recovery tail.
+                                if let (Some((first, _)), Some((last, _))) =
+                                    (points.first(), points.last())
+                                    && last > first
+                                {
+                                    for (lane, edge, color) in
+                                        [(2, 1.0, style.accent), (3, 0.0, colors.near_peak)]
+                                    {
+                                        let mut area = PathBuilder::fill();
+                                        area.move_to(position(*first, edge));
+                                        for (x, y) in &points {
+                                            area.line_to(position(*x, y[lane]));
+                                        }
+                                        area.line_to(position(*last, edge));
+                                        area.close();
+                                        if let Ok(path) = area.build() {
+                                            window.paint_path(
+                                                path,
+                                                gpui::Hsla::from(rgb(color)).opacity(0.14),
+                                            );
+                                        }
+                                    }
+                                }
                                 for (lane, (_, color)) in traces.into_iter().enumerate() {
-                                    let mut trace = PathBuilder::stroke(px(1.0));
+                                    let mut trace =
+                                        PathBuilder::stroke(px(if lane >= 2 { 1.6 } else { 1.0 }));
                                     for (index, (x, y)) in points.iter().enumerate() {
                                         if index == 0 {
                                             trace.move_to(position(*x, y[lane]));
@@ -1533,18 +1572,21 @@ mod tests {
         let sample = Reading {
             input: 0.5,
             output: 0.25,
-            reduction: 6.0,
+            reduction: 12.0,
+            activity: [0.1, 6.0],
             ..Reading::default()
         };
         history.update(start, Some(sample));
         let transient = Reading {
             input: 0.25,
             output: 0.4,
-            reduction: 7.0,
+            reduction: 11.0,
+            activity: [0.9, 7.0],
             ..sample
         };
         history.update(start + Duration::from_millis(10), Some(transient));
         let (_, peak) = history.points[0];
+        assert_eq!(peak.detector, 0.9);
         assert_eq!([peak.input, peak.output, peak.reduction], [0.5, 0.4, 7.0]);
         for index in 1..200 {
             history.update(start + SAMPLE_INTERVAL * index, Some(sample));
@@ -1659,6 +1701,7 @@ mod tests {
             output: 0.3,
             reduction: 6.0,
             detector: 0.5,
+            activity: [0.5, 6.0],
         };
         assert!(view.sync_live(
             start + SAMPLE_INTERVAL * 2,

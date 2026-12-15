@@ -165,6 +165,8 @@ pub(in crate::editor::device_panel) struct DynamicsReading {
     pub output: f32,
     pub reduction: f32,
     pub detector: f32,
+    /// Unsmoothed peaks from this drain for the compressor time plot.
+    pub activity: [f32; 2],
 }
 
 /// Use the same input/output drain as the inter-device meter strip. Dynamics
@@ -211,6 +213,12 @@ pub(super) fn dynamics_reading(
         output: state.levels[0].max(state.levels[1]),
         reduction: dynamics.reduction_db[0],
         detector: dynamics.post_input_peak,
+        activity: drained.map_or([0.0; 2], |meter| {
+            [
+                meter.post_input_peak.max(0.0),
+                meter.reduction_db[0].max(0.0),
+            ]
+        }),
     })
 }
 
