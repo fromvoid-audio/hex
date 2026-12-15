@@ -1,12 +1,15 @@
 //! Native export admission and completion display; never applies canonical state.
+#[path = "export/dialog.rs"]
+mod dialog;
 use super::EditorView;
 use crate::theme::{self, PaletteRole};
+pub(in crate::editor) use dialog::ExportModal;
 use gpui::{
     AnyWindowHandle, AppContext, Context, Div, PromptButton, PromptLevel, Stateful, Window, div,
     prelude::*, px, relative, rgb,
 };
 use hex_session::service::{
-    ExportControl, ExportFormat, ExportPublication, ExportSignal, Request, Stem,
+    ExportControl, ExportFormat, ExportOptions, ExportPublication, ExportSignal, Request, Stem,
 };
 use std::{path::Path, sync::mpsc::TryRecvError};
 
@@ -84,6 +87,15 @@ fn resolve_export_range(
     (0, None)
 }
 
+pub(super) struct ExportJobRequest {
+    pub(super) handle: AnyWindowHandle,
+    pub(super) start: u64,
+    pub(super) frames: Option<u64>,
+    pub(super) signal: ExportSignal,
+    pub(super) format: ExportFormat,
+    pub(super) options: ExportOptions,
+}
+
 impl EditorView {
     pub(super) fn selected_export_tracks(&self) -> Vec<Stem> {
         self.state().map_or_else(Vec::new, |state| {
@@ -125,6 +137,7 @@ impl EditorView {
             self.error = Some("finish the current dialog before exporting".into());
             return;
         }
+        self.close_non_strict_overlays(window, cx);
         self.persistence.export_dialog_open = true;
         // The selection is canonical frame timing, captured when requesting
         // the dialog. A time highlight never silently changes output scope.
@@ -133,14 +146,10 @@ impl EditorView {
             self.state().map(|state| state.project.as_ref()),
             range.as_ref(),
         );
-        let detail = if range.is_some() {
-            "exporting time selection · choose output scope explicitly."
-        } else if frames.is_some() {
-            "exporting full arrangement · drag a time selection for a custom range."
-        } else {
-            "time selection sets the range. choose output scope explicitly."
-        };
-        let selected = self.selected_track_ids();
+        let project_sample_rate = self
+            .state()
+            .map_or(48_000, |state| state.project.sample_rate());
+        let selected_tracks = self.selected_track_ids();
         let returns: Vec<_> = self
             .state()
             .map(|state| {
@@ -162,130 +171,43 @@ impl EditorView {
                 })
             }))
             .collect();
-        let handle = window.window_handle();
-        let scope = window.prompt(
-            PromptLevel::Info,
-            "export output",
-            Some(detail),
-            &[
-                PromptButton::cancel("cancel"),
-                PromptButton::new("main mix"),
-                PromptButton::new("selected tracks"),
-                PromptButton::new("shared returns"),
-                PromptButton::new("selected stems and shared returns"),
-            ],
-            cx,
-        );
-        let generation = self.project_generation;
-        cx.spawn(async move |this, cx| {
-            let choice = scope.await;
-            let _ = this.update(cx, |view, cx| {
-                if !view.export_project_is_current(generation, cx) {
-                    return;
-                }
-                match choice {
-                    Ok(1) => {
-                        view.export_format_dialog(handle, start, frames, ExportSignal::Main, cx)
-                    }
-                    Ok(2) if !selected.is_empty() => view.export_format_dialog(
-                        handle,
-                        start,
-                        frames,
-                        ExportSignal::CapturedMix(
-                            selected
-                                .iter()
-                                .copied()
-                                .map(hex_engine::OutputCaptureId::Track)
-                                .collect(),
-                        ),
-                        cx,
-                    ),
-                    Ok(3) if !returns.is_empty() => view.export_format_dialog(
-                        handle,
-                        start,
-                        frames,
-                        ExportSignal::CapturedMix(returns),
-                        cx,
-                    ),
-                    Ok(4) if !selected.is_empty() => view.export_format_dialog(
-                        handle,
-                        start,
-                        frames,
-                        ExportSignal::Stems(stems),
-                        cx,
-                    ),
-                    Ok(2..=4) => {
-                        view.persistence.export_dialog_open = false;
-                        view.error = Some("export output selection is empty".into());
-                    }
-                    _ => view.persistence.export_dialog_open = false,
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Second native prompt: the sample format of the file or of every stem
-    /// file. The choice is per export and is not saved in the project.
-    fn export_format_dialog(
-        &mut self,
-        handle: AnyWindowHandle,
-        start: u64,
-        frames: Option<u64>,
-        signal: ExportSignal,
-        cx: &mut Context<Self>,
-    ) {
-        let mut buttons = vec![PromptButton::cancel("cancel")];
-        buttons.extend(
-            ExportFormat::ALL
-                .iter()
-                .map(|format| PromptButton::new(format_label(*format))),
-        );
-        let prompt = cx.update_window(handle, |_, window, cx| {
-            window.prompt(
-                PromptLevel::Info,
-                "export format",
-                Some(
-                    "16-bit is dithered. 24-bit and float keep more resolution; float keeps overs.",
-                ),
-                &buttons,
-                cx,
-            )
+        let document_path = self
+            .state
+            .as_ref()
+            .and_then(|state| state.document_path.clone());
+        let focus = cx.focus_handle();
+        let previous = window.focused(cx);
+        focus.focus(window);
+        self.export_modal = Some(ExportModal {
+            handle: window.window_handle(),
+            generation: self.project_generation,
+            focus,
+            previous,
+            start,
+            frames,
+            has_selection: range.is_some(),
+            project_sample_rate,
+            selected_tracks,
+            returns,
+            stems,
+            document_path,
+            scope: dialog::ExportScope::Main,
+            format: ExportFormat::Pcm16,
+            target_sample_rate: None,
+            normalization: dialog::NormalizationPreset::Off,
         });
-        let Ok(prompt) = prompt else {
-            self.persistence.export_dialog_open = false;
-            self.error = Some("export window closed before choosing a format".into());
-            return;
-        };
-        let generation = self.project_generation;
-        cx.spawn(async move |this, cx| {
-            let choice = prompt.await;
-            let _ = this.update(cx, |view, cx| {
-                if !view.export_project_is_current(generation, cx) {
-                    return;
-                }
-                match choice.ok().and_then(format_choice) {
-                    Some(format) => {
-                        view.export_path_dialog(handle, start, frames, signal, format, cx)
-                    }
-                    None => view.persistence.export_dialog_open = false,
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        cx.notify();
     }
 
-    fn export_path_dialog(
-        &mut self,
-        handle: AnyWindowHandle,
-        start: u64,
-        frames: Option<u64>,
-        signal: ExportSignal,
-        format: ExportFormat,
-        cx: &mut Context<Self>,
-    ) {
+    fn export_path_dialog(&mut self, request: ExportJobRequest, cx: &mut Context<Self>) {
+        let ExportJobRequest {
+            handle,
+            start,
+            frames,
+            signal,
+            format,
+            options,
+        } = request;
         let generation = self.project_generation;
         let batch = matches!(&signal, ExportSignal::Stems(_));
         let Some(directory) = super::user_home_directory() else {
@@ -375,7 +297,7 @@ impl EditorView {
                         control: control.clone(),
                         format,
                         publication,
-                        options: hex_session::service::ExportOptions::default(),
+                        options,
                     }) {
                         view.persistence.export_pending = true;
                         view.persistence.export_control = Some(control);
@@ -529,7 +451,7 @@ impl EditorView {
                 }
                 match event.result {
                     Ok(report) => {
-                        self.status = export_status(
+                        let mut status = export_status(
                             event.revision,
                             report.frames,
                             report.clipped_samples,
@@ -540,6 +462,13 @@ impl EditorView {
                                 .retained_stage
                                 .map(|path| hex_session::service::text::verbatim(path.display())),
                         );
+                        if report.applied_gain_db.abs() >= 0.05 {
+                            status.push_str(&format!(
+                                " · normalized {:+.1} db",
+                                report.applied_gain_db
+                            ));
+                        }
+                        self.status = status;
                         self.error = None;
                     }
                     Err(error) => self.error = Some(error.to_string().into()),
@@ -618,7 +547,7 @@ fn export_extension_tracks_encoding() {
     }
 }
 
-/// Lowercase format prompt button label.
+/// Lowercase format button label.
 fn format_label(format: ExportFormat) -> &'static str {
     match format {
         ExportFormat::Pcm16 => "16-bit pcm",
@@ -627,14 +556,6 @@ fn format_label(format: ExportFormat) -> &'static str {
         ExportFormat::Flac16 => "16-bit flac",
         ExportFormat::Flac24 => "24-bit flac",
     }
-}
-
-/// Format for a format prompt answer: index 0 is cancel, then
-/// [`ExportFormat::ALL`] in button order.
-fn format_choice(answer: usize) -> Option<ExportFormat> {
-    answer
-        .checked_sub(1)
-        .and_then(|index| ExportFormat::ALL.get(index).copied())
 }
 
 /// Completed-export status line. Integer exports that clamped overs report the
@@ -663,7 +584,8 @@ fn export_status(
 
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod status_tests {
-    use super::{ExportFormat, export_status, format_choice, format_label, resolve_export_range};
+    use super::dialog::NormalizationPreset;
+    use super::{ExportFormat, export_status, format_label, resolve_export_range};
 
     #[test]
     fn resolve_export_range_uses_explicit_arrangement_end_for_unbounded_tail_devices() {
@@ -727,14 +649,7 @@ mod status_tests {
     }
 
     #[test]
-    fn format_prompt_answers_map_to_lowercase_labelled_formats_and_cancel() {
-        assert_eq!(format_choice(0), None, "cancel");
-        assert_eq!(format_choice(1), Some(ExportFormat::Pcm16));
-        assert_eq!(format_choice(2), Some(ExportFormat::Pcm24));
-        assert_eq!(format_choice(3), Some(ExportFormat::Float32));
-        assert_eq!(format_choice(4), Some(ExportFormat::Flac16));
-        assert_eq!(format_choice(5), Some(ExportFormat::Flac24));
-        assert_eq!(format_choice(6), None);
+    fn format_and_normalization_presets_use_lowercase_labels_and_valid_options() {
         let labels: Vec<_> = ExportFormat::ALL.iter().map(|f| format_label(*f)).collect();
         assert_eq!(
             labels,
@@ -747,6 +662,10 @@ mod status_tests {
             ]
         );
         assert!(labels.iter().all(|label| *label == label.to_lowercase()));
+        for preset in NormalizationPreset::ALL {
+            assert_eq!(preset.label(), preset.label().to_lowercase());
+            assert!(preset.to_normalization().validate().is_ok());
+        }
     }
 
     #[test]
@@ -782,26 +701,26 @@ mod tests {
         let (project, _, _, _) = clip_drag_ui_test::midi_project();
         let (handle, editor) =
             clip_drag_ui_test::editor_window(cx, project, std::sync::Arc::default());
-        for format in [false, true] {
-            cx.update_window(handle, |_, window, cx| {
-                editor.update(cx, |view, cx| view.export_dialog(window, cx))
-            })
-            .unwrap();
-            cx.run_until_parked();
-            if format {
-                cx.simulate_prompt_answer("main mix");
-                cx.run_until_parked();
-            }
-            editor.update(cx, |view, _| view.project_generation += 1);
-            cx.simulate_prompt_answer(if format { "16-bit pcm" } else { "main mix" });
-            cx.run_until_parked();
-            assert!(!cx.has_pending_prompt());
-            assert!(!cx.did_prompt_for_new_path());
-            editor.read_with(cx, |view, _| {
-                assert!(!view.persistence.export_dialog_open && !view.persistence.export_pending);
-                assert!(view.error.as_ref().unwrap().contains("project changed"));
-            });
-        }
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1100.0), px(720.0)));
+        cx.update_window(handle, |_, window, cx| {
+            editor.update(cx, |view, cx| view.export_dialog(window, cx))
+        })
+        .unwrap();
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("export-dialog-panel").is_some());
+
+        editor.update(&mut visual, |view, _| view.project_generation += 1);
+        let confirm = visual.debug_bounds("export-confirm").unwrap().center();
+        visual.simulate_click(confirm, Modifiers::default());
+        visual.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        assert!(!cx.did_prompt_for_new_path());
+        editor.read_with(&visual, |view, _| {
+            assert!(!view.persistence.export_dialog_open && !view.persistence.export_pending);
+            assert!(view.export_modal.is_none());
+            assert!(view.error.as_ref().unwrap().contains("project changed"));
+        });
     }
 
     #[gpui::test]
@@ -811,51 +730,68 @@ mod tests {
         let (project, _, _, _) = clip_drag_ui_test::midi_project();
         let (handle, editor) =
             clip_drag_ui_test::editor_window(cx, project, std::sync::Arc::default());
-        let begin = |cx: &mut TestAppContext| {
-            cx.update_window(handle, |_, window, cx| {
-                editor.update(cx, |view, cx| view.export_dialog(window, cx))
-            })
-            .unwrap();
-            cx.run_until_parked();
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1100.0), px(720.0)));
+        let open = |visual: &mut VisualTestContext| {
+            visual.update(|window, cx| {
+                editor.update(cx, |view, cx| view.export_dialog(window, cx));
+            });
+            visual.run_until_parked();
         };
-        begin(cx);
-        assert!(cx.has_pending_prompt());
-        cx.simulate_prompt_answer("cancel");
-        cx.run_until_parked();
-        assert!(!editor.read_with(cx, |view, _| view.persistence.export_dialog_open));
-        begin(cx);
-        cx.simulate_prompt_answer("main mix");
-        cx.run_until_parked();
-        // Cancelling the format prompt ends the dialog without a path prompt.
-        cx.simulate_prompt_answer("cancel");
-        cx.run_until_parked();
-        assert!(!cx.did_prompt_for_new_path());
-        assert!(!editor.read_with(cx, |view, _| view.persistence.export_dialog_open));
-        begin(cx);
-        cx.simulate_prompt_answer("main mix");
-        cx.run_until_parked();
-        cx.simulate_prompt_answer("16-bit pcm");
-        cx.run_until_parked();
+
+        // Opening shows one unified modal (no chained OS prompts).
+        open(&mut visual);
+        assert!(!cx.has_pending_prompt());
+        assert!(visual.debug_bounds("export-dialog-panel").is_some());
+
+        // Escape cancels cleanly.
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("export-dialog-panel").is_none());
+        assert!(!editor.read_with(&visual, |view, _| view.persistence.export_dialog_open));
+
+        // Reopen, pick 24-bit PCM, 44.1 kHz, and Peak -1.0 dBFS, then cancel native save dialog.
+        open(&mut visual);
+        let pcm24 = visual.debug_bounds("export-format-1").unwrap().center();
+        visual.simulate_click(pcm24, Modifiers::default());
+        let rate_44k = visual.debug_bounds("export-rate-44100").unwrap().center();
+        visual.simulate_click(rate_44k, Modifiers::default());
+        let peak_1 = visual.debug_bounds("export-norm-peak-1").unwrap().center();
+        visual.simulate_click(peak_1, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            let modal = view.export_modal.as_ref().unwrap();
+            assert_eq!(modal.format, ExportFormat::Pcm24);
+            assert_eq!(modal.target_sample_rate, Some(44_100));
+            assert_eq!(
+                modal.effective_options().normalization,
+                hex_session::service::ExportNormalization::Peak { target_dbfs: -1.0 }
+            );
+        });
+        let confirm = visual.debug_bounds("export-confirm").unwrap().center();
+        visual.simulate_click(confirm, Modifiers::default());
+        visual.run_until_parked();
         assert!(cx.did_prompt_for_new_path());
         cx.simulate_new_path_selection(|directory| {
             assert_eq!(directory, crate::editor::user_home_directory().unwrap());
             None
         });
-        cx.run_until_parked();
-        assert!(!editor.read_with(cx, |view, _| view.persistence.export_dialog_open));
-        begin(cx);
-        cx.simulate_prompt_answer("main mix");
-        cx.run_until_parked();
-        cx.simulate_prompt_answer("24-bit pcm");
-        cx.run_until_parked();
+        visual.run_until_parked();
+        assert!(!editor.read_with(&visual, |view, _| view.persistence.export_dialog_open));
+
+        // Reopen and confirm destination -> starts export with no second OS prompt.
+        open(&mut visual);
+        let confirm = visual.debug_bounds("export-confirm").unwrap().center();
+        visual.simulate_click(confirm, Modifiers::default());
+        visual.run_until_parked();
         cx.simulate_new_path_selection(|_| {
             Some(std::path::PathBuf::from(
                 "/tmp/hex-nonexistent-export-parent/no-extension",
             ))
         });
-        cx.run_until_parked();
+        visual.run_until_parked();
         assert!(!cx.has_pending_prompt());
-        editor.read_with(cx, |view, _| {
+        editor.read_with(&visual, |view, _| {
             assert!(view.persistence.export_pending);
             assert!(!view.persistence.export_dialog_open);
             assert!(view.persistence.export_control.is_some());

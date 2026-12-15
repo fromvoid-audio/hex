@@ -821,6 +821,7 @@ impl EditorView {
             variation: None,
             project_search: None,
             command_palette: None,
+            export_modal: None,
             viewport: None,
             status,
             history_feedback: None,
