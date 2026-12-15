@@ -261,13 +261,20 @@ described under “Play a project sample”. Use 1 to 256 consecutive cycles of
 table position to morph between cycles. Voice limit is a setup control.
 The package uses the same 16 held-note limit as the other comparisons.
 
-Sampler uses Classic mode. Load a project sample the same way as for
-Wavetable. The 18 live controls include normalized playback and loop
-regions. The other 34 controls apply during preparation, including reverse,
-loop enable and filter mode. Root note, voice count and pitch bend range
-round to whole numbers. Use the built-in Sampler for the waveform editor,
-One-Shot and Slice modes. The comparison starts empty and uses its own
-project identity.
+Sampler modes candidate starts empty in Classic mode. Load a project sample
+the same way as for Wavetable. The 18 live controls include normalized
+playback and loop regions. The 38 setup controls include reverse, loop
+enable, filter mode and playback mode. For One-Shot and Slice, turn trigger
+off to release on note-off. Slice divides the trimmed region equally, one
+note per slice starting at slice base note. The count must fit both the
+region in frames and the remaining notes through 127. Note numbers, slice
+count, voice count and pitch bend range round to whole numbers. Use the
+built-in Sampler for the waveform editor and free placement of markers.
+
+This comparison has its own identity, separate from the earlier Classic-only
+build. Keep that build installed for projects using it. The new build needs
+a host supporting resource-dependent release timing. Hex refuses a setup
+if playback at any mapped pitch exceeds the declared 23,040,000-frame bound.
 
 Multisample starts with one zone spanning the keyboard. Loading a WAV
 from the browser binds slot 1. Set another zone's slot to 1 to reuse

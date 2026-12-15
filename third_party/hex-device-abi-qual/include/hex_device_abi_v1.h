@@ -47,6 +47,10 @@ extern "C" {
  * and only this flag. Validate or derive bounded state without advancing time.
  * Return failure to refuse admission. Never retain the views or PCM pointers. */
 #define HEX_CAP_RESOURCE_PREPARE (1ull << 19)
+/* Requires RESOURCE_PREPARE and PREPARED_TAIL. After resource setup, the
+ * host calls prepare with count zero. Do not read values or mutate state.
+ * Return final timing within descriptor bounds, including for empty slots. */
+#define HEX_CAP_RESOURCE_TAIL (1ull << 21)
 #define HEX_PROCESS_PREPARE_RESOURCES 8u
 #define HEX_CAP_INSTRUMENT (1ull << 1)
 #define HEX_CAP_PARAMETER_EVENTS (1ull << 2)

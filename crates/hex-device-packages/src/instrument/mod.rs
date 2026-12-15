@@ -5,7 +5,9 @@ mod runtime;
 
 use super::shared::*;
 use super::*;
-use hex_lattice_contract::package_abi::{CAP_INSTRUMENT_PREPARE, CAP_RESOURCE_PREPARE};
+use hex_lattice_contract::package_abi::{
+    CAP_INSTRUMENT_PREPARE, CAP_RESOURCE_PREPARE, CAP_RESOURCE_TAIL,
+};
 use runtime::InstalledInstrumentRuntime;
 
 /// No metadata storage for existing packages. Opt-in instruments pin the
@@ -290,6 +292,11 @@ impl InstalledPackageInstrument {
                     probe.prepare_resources(views)
                 })
                 .map_err(|_| DeviceContractError::AssetResourcesUnavailable)?;
+                if descriptor.capabilities & CAP_RESOURCE_TAIL != 0 {
+                    descriptor.tail_frames = probe
+                        .prepare_instrument(&[], descriptor.reported_latency_frames)
+                        .map_err(|_| DeviceContractError::MalformedState)?;
+                }
             }
         }
         let mut live: Vec<_> = self
@@ -480,16 +487,21 @@ impl<const N: usize, const R: usize> PreparedInstalledInstrumentFactory<N, R> {
             .module
             .create_instance(self.sample_rate)
             .map_err(|_| NativeInstrumentRuntimeError::RuntimeBudgetExceeded)?;
-        let tail = self
+        let mut tail = self
             .initial
             .apply(&mut instance, &self.descriptor)
             .map_err(|_| NativeInstrumentRuntimeError::InvalidEventBatch)?;
-        if tail != self.descriptor.tail_frames {
-            return Err(NativeInstrumentRuntimeError::RuntimeBudgetExceeded);
-        }
         if R != 0 {
             with_resource_views(resources, |views| instance.prepare_resources(views))
                 .map_err(|_| NativeInstrumentRuntimeError::ResourceUnavailable)?;
+            if self.descriptor.capabilities & CAP_RESOURCE_TAIL != 0 {
+                tail = instance
+                    .prepare_instrument(&[], self.descriptor.reported_latency_frames)
+                    .map_err(|_| NativeInstrumentRuntimeError::RuntimeBudgetExceeded)?;
+            }
+        }
+        if tail != self.descriptor.tail_frames {
+            return Err(NativeInstrumentRuntimeError::RuntimeBudgetExceeded);
         }
         Ok(instance)
     }

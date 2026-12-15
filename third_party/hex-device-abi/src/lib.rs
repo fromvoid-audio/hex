@@ -93,6 +93,8 @@ impl PackageInstance {
     }
     /// Control only. Report the release bound of the prepared instrument and
     /// check that its latency agrees with the published fixed latency.
+    /// With CAP_RESOURCE_TAIL, pass an empty slice after binding resources
+    /// to query the final timing without configuring the instrument again.
     pub fn prepare_instrument(
         &mut self,
         values: &[f32],
