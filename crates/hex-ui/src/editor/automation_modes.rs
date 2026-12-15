@@ -83,7 +83,7 @@ pub(in crate::editor) fn mode_colors(
         ),
         AutomationMode::Read => (
             theme::color_in(active_theme, theme::PaletteRole::Raised),
-            theme::color_in(active_theme, theme::PaletteRole::SecondaryText),
+            theme::color_in(active_theme, theme::PaletteRole::Text),
             border,
         ),
         AutomationMode::Touch => (
@@ -858,6 +858,17 @@ mod unit_tests {
                 !seen.contains(&(bg, fg)),
                 "mode {} must have distinct semantic colors",
                 mode.label()
+            );
+            let min_ratio = if mode == AutomationMode::Write {
+                3.0
+            } else {
+                4.5
+            };
+            assert!(
+                theme::contrast_ratio(bg, fg) >= min_ratio,
+                "mode {} must maintain legible foreground contrast (got {:.2})",
+                mode.label(),
+                theme::contrast_ratio(bg, fg)
             );
             seen.push((bg, fg));
         }

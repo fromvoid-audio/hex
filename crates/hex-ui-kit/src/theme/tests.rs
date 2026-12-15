@@ -220,9 +220,21 @@ fn default_palette_keeps_the_four_shipped_roles_and_readable_derived_tokens() {
     assert!(
         contrast_ratio(
             theme.color(PaletteRole::Secondary),
-            theme.color(PaletteRole::SecondaryText)
+            theme.color(PaletteRole::OnSecondary)
         ) >= 4.5
     );
+    for surface in [
+        PaletteRole::Background,
+        PaletteRole::Surface,
+        PaletteRole::Raised,
+    ] {
+        for ink in [PaletteRole::Text, PaletteRole::Muted] {
+            assert!(
+                contrast_ratio(theme.color(surface), theme.color(ink)) >= 4.5,
+                "{ink:?} must remain WCAG AA legible on {surface:?}"
+            );
+        }
+    }
 }
 
 #[test]

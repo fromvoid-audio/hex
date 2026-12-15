@@ -522,7 +522,7 @@ pub(super) fn paint_roll_content(
                             px(1.0)
                         },
                     })
-                    .border_color(rgb(active_theme.color(theme::PaletteRole::SecondaryText))),
+                    .border_color(rgb(active_theme.color(theme::PaletteRole::Muted))),
             );
         }
     }

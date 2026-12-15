@@ -550,10 +550,6 @@ fn return_button(
         .debug_selector(move || id.clone())
         .size(px(15.0))
         .text_xs()
-        .text_color(rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::SecondaryText,
-        )))
         .cursor(gpui::CursorStyle::PointingHand)
         .tooltip(move |_, cx| {
             cx.new(|_| super::transport::MiniTooltip {

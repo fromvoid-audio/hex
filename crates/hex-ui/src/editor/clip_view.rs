@@ -85,7 +85,7 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .text_color(rgb(if self.device_panel.active {
-                    theme::color_in(active_theme, theme::PaletteRole::SecondaryText)
+                    theme::color_in(active_theme, theme::PaletteRole::Secondary)
                 } else {
                     theme::color_in(active_theme, theme::PaletteRole::Muted)
                 }))
@@ -115,7 +115,7 @@ impl EditorView {
                         .justify_center()
                         .text_color(rgb(theme::color_in(
                             active_theme,
-                            theme::PaletteRole::SecondaryText,
+                            theme::PaletteRole::Muted,
                         )))
                         .hover(move |style| {
                             style.bg(rgb(theme::color_in(

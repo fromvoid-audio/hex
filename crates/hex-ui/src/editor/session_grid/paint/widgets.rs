@@ -225,7 +225,6 @@ impl EditorView {
 
     pub(in crate::editor::session_grid) fn route_marker_for_track(
         &self,
-        theme: impl theme::ThemeSource,
         track_id: u64,
         snapshot: Option<SessionRouteSnapshot>,
         routes_ready: bool,
@@ -247,12 +246,11 @@ impl EditorView {
                 SessionRouteOwner::Arrangement => return None,
             },
         };
-        Some(self.route_marker(theme, glyph, label, track_id, 0))
+        Some(self.route_marker(glyph, label, track_id, 0))
     }
 
     pub(in crate::editor::session_grid) fn route_marker(
         &self,
-        theme: impl theme::ThemeSource,
         glyph: &'static str,
         label: &'static str,
         track: u64,
@@ -268,10 +266,6 @@ impl EditorView {
             .items_center()
             .justify_center()
             .text_xs()
-            .text_color(rgb(theme::color_in(
-                theme,
-                theme::PaletteRole::SecondaryText,
-            )))
             .tooltip(move |_, cx| {
                 cx.new(|_| crate::editor::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,

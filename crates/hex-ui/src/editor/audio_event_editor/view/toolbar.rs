@@ -124,7 +124,7 @@ pub(super) fn event_controls(
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(active_theme.color(theme::PaletteRole::SecondaryText)))
+                            .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                             .child(theme::text(label.clone())),
                     )
                     .child(
@@ -229,7 +229,7 @@ pub(super) fn event_controls(
                 .w(px(62.))
                 .text_center()
                 .text_xs()
-                .text_color(rgb(active_theme.color(theme::PaletteRole::SecondaryText)))
+                .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
                 .child(theme::text(format!(
                     "±{:.1} db",
                     f64::from(view.audio_detail.random_gain_millidb) / 1000.
