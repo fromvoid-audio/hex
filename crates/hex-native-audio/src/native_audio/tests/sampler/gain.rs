@@ -381,6 +381,7 @@ fn postcommit_open_failure(kind: FailedEdit) {
     );
     let path = files.0.join("gain-after-open-failure.wav");
     h.run(Request::ExportRange {
+        options: hex_session::service::ExportOptions::default(),
         path: path.clone(),
         start: 0,
         frames: Some(8),

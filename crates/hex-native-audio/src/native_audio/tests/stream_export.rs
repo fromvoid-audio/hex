@@ -277,6 +277,7 @@ fn verified_export_refuses_missing_changed_and_short_sources_preserving_existing
         let queued = run(
             &service,
             Request::ExportRange {
+                options: hex_session::service::ExportOptions::default(),
                 path: output.clone(),
                 start: 0,
                 frames: None,
@@ -423,6 +424,7 @@ fn verified_export_rechecks_cached_sources_and_cancellation_before_publication()
         run(
             &service,
             Request::ExportRange {
+                options: hex_session::service::ExportOptions::default(),
                 path: output.clone(),
                 start: 0,
                 frames: None,

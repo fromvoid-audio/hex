@@ -337,6 +337,7 @@ fn service_sampler_original_wav_reaches_real_fresh_native_current_with_tuning_st
         // actual original source owner, alongside the installed independent copy.
         let export_path = files.0.join("export.wav");
         h.run(Request::ExportRange {
+            options: hex_session::service::ExportOptions::default(),
             path: export_path.clone(),
             start: 0,
             frames: Some(12),
