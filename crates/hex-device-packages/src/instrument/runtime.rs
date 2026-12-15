@@ -4,11 +4,11 @@
 use crate::shared::*;
 use crate::*;
 
-pub(super) struct InstalledInstrumentRuntime<const N: usize> {
+pub(super) struct InstalledInstrumentRuntime<const N: usize, const R: usize> {
     pub(super) instance: Option<PackageInstance>,
     pub(super) capabilities: u64,
     pub(super) supports_borrowed_resources: bool,
-    pub(super) required_resource_count: usize,
+    pub(super) bindings: super::Bindings<R>,
     pub(super) max_release_tail_frames: u64,
     pub(super) tail_frames_remaining: u64,
     pub(super) param_count: usize,
@@ -28,25 +28,25 @@ pub(super) struct InstalledInstrumentRuntime<const N: usize> {
     pub(super) faulted: bool,
 }
 
-pub(super) struct InstrumentRuntimeInit<const N: usize> {
+pub(super) struct InstrumentRuntimeInit<const N: usize, const R: usize> {
     pub(super) instance: Option<PackageInstance>,
     pub(super) faulted: bool,
     pub(super) capabilities: u64,
     pub(super) max_release_tail_frames: u64,
-    pub(super) required_resource_count: usize,
+    pub(super) bindings: super::Bindings<R>,
     pub(super) param_count: usize,
     pub(super) param_descriptors: [ParameterDescriptor; N],
     pub(super) base_values: [f32; N],
     pub(super) note_detune_cents: [f32; 128],
 }
 
-impl<const N: usize> InstalledInstrumentRuntime<N> {
-    pub(super) fn new(init: InstrumentRuntimeInit<N>) -> Self {
+impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
+    pub(super) fn new(init: InstrumentRuntimeInit<N, R>) -> Self {
         Self {
             instance: init.instance,
             capabilities: init.capabilities,
             supports_borrowed_resources: (init.capabilities & CAP_BORROWED_RESOURCES) != 0,
-            required_resource_count: init.required_resource_count,
+            bindings: init.bindings,
             max_release_tail_frames: init.max_release_tail_frames,
             tail_frames_remaining: 0,
             param_count: init.param_count,
@@ -124,7 +124,11 @@ impl<const N: usize> InstalledInstrumentRuntime<N> {
         values: Option<&dyn NativeParameterAutomation>,
         resources: &dyn DeviceResources,
     ) {
-        if self.faulted || frames.is_empty() || self.instance.is_none() {
+        if self.faulted
+            || frames.is_empty()
+            || self.instance.is_none()
+            || !self.bindings.matches(resources)
+        {
             return;
         }
         let max_chunk = PACKAGE_ABI_MAX_FRAMES as usize;
@@ -350,7 +354,9 @@ impl<const N: usize> InstalledInstrumentRuntime<N> {
     }
 }
 
-impl<const N: usize> InstrumentParameterRuntime for InstalledInstrumentRuntime<N> {
+impl<const N: usize, const R: usize> InstrumentParameterRuntime
+    for InstalledInstrumentRuntime<N, R>
+{
     fn descriptors(&self) -> &[ParameterDescriptor] {
         &self.param_descriptors[..self.param_count]
     }
@@ -429,7 +435,7 @@ impl<const N: usize> InstrumentParameterRuntime for InstalledInstrumentRuntime<N
     }
 }
 
-impl<const N: usize> MutableInstrumentRuntime for InstalledInstrumentRuntime<N> {
+impl<const N: usize, const R: usize> MutableInstrumentRuntime for InstalledInstrumentRuntime<N, R> {
     fn parameter_automation(&mut self) -> Option<&mut dyn InstrumentParameterRuntime> {
         self.supports_param_events()
             .then_some(self as &mut dyn InstrumentParameterRuntime)
@@ -483,7 +489,7 @@ impl<const N: usize> MutableInstrumentRuntime for InstalledInstrumentRuntime<N> 
         // resource-less `reset()`: leave `applied_values` untouched so drifted
         // parameters resync at sample 0 of the next block, and defer note-offs
         // until real resources are provided.
-        if self.supports_borrowed_resources && self.required_resource_count > 0 {
+        if self.supports_borrowed_resources && self.bindings.len > 0 {
             if self.supports_channel_expression() {
                 self.active_occurrences.fill(None);
                 self.pending_reset_notes.fill(None);
@@ -663,7 +669,10 @@ mod tests {
             faulted: false,
             capabilities: hex_lattice_contract::package_abi::CAP_INSTRUMENT | CAP_PARAMETER_EVENTS,
             max_release_tail_frames: 0,
-            required_resource_count: 0,
+            bindings: super::super::Bindings {
+                entries: [],
+                len: 0,
+            },
             param_count: 3,
             param_descriptors: descriptors,
             base_values,

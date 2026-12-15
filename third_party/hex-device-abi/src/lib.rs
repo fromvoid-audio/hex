@@ -120,6 +120,15 @@ impl PackageInstance {
         self.0.is_quiet()
     }
 
+    /// Control only. Lend validated media to a new opt-in instrument before
+    /// its first block. The one-frame buffers carry no musical time.
+    pub fn prepare_resources(
+        &mut self,
+        resources: &[BorrowedAbiResource<'_>],
+    ) -> Result<(), AbiStatus> {
+        self.0.prepare_resources(resources)
+    }
+
     /// Queue a history clear before the next process block for opt-in modules.
     pub fn request_reset(&mut self) {
         self.0

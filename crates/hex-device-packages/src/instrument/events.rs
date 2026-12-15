@@ -3,7 +3,7 @@
 use super::runtime::InstalledInstrumentRuntime;
 use crate::*;
 
-impl<const N: usize> InstalledInstrumentRuntime<N> {
+impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
     pub(super) fn translate_event(
         &mut self,
         ev: NativeInstrumentEvent,
@@ -179,7 +179,10 @@ impl<const N: usize> InstalledInstrumentRuntime<N> {
         if self.instance.is_none() {
             return Err(NativeInstrumentRuntimeError::RuntimeBudgetExceeded);
         }
-        if self.required_resource_count > 0 && resources.len() < self.required_resource_count {
+        if !self.bindings.matches(resources) {
+            return Err(NativeInstrumentRuntimeError::ResourceUnavailable);
+        }
+        if resources.len() < self.bindings.len {
             return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
         }
         if events.len() > PACKAGE_ABI_MAX_NOTE_EVENTS as usize {

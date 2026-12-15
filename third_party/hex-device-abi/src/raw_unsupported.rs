@@ -78,6 +78,12 @@ impl RawPackageInstance {
     pub(crate) fn is_quiet(&self) -> Option<bool> {
         None
     }
+    pub(crate) fn prepare_resources(
+        &mut self,
+        _: &[BorrowedAbiResource<'_>],
+    ) -> Result<(), AbiStatus> {
+        Err(AbiStatus::UnsupportedAbi)
+    }
     pub(crate) fn queue_history(&mut self, _flag: u32) {}
     pub(crate) fn sample_rate(&self) -> u32 {
         self.sample_rate

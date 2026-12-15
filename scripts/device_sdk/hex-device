@@ -49,7 +49,7 @@ def create(args):
         source = "#define HEX_EXAMPLE_SIDECHAIN\n" + source
     capabilities = 62 if args.instrument else 53
     if args.sample_player:
-        capabilities |= 1 << 8
+        capabilities |= (1 << 8) | (1 << 19)
     if args.sidechain:
         capabilities |= 1 << 9
     config = dict(type_id=args.type_id, publisher_id=args.publisher, display_name=args.directory.name,

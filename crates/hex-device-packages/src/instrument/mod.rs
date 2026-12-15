@@ -5,8 +5,29 @@ mod runtime;
 
 use super::shared::*;
 use super::*;
-use hex_lattice_contract::package_abi::CAP_INSTRUMENT_PREPARE;
+use hex_lattice_contract::package_abi::{CAP_INSTRUMENT_PREPARE, CAP_RESOURCE_PREPARE};
 use runtime::InstalledInstrumentRuntime;
+
+/// No metadata storage for existing packages. Opt-in instruments pin the
+/// ordered identities and shape, never an address or an owning PCM handle.
+#[derive(Clone, Copy)]
+struct Bindings<const R: usize> {
+    entries: [AbiResourceDescriptor; R],
+    len: usize,
+}
+
+impl<const R: usize> Bindings<R> {
+    fn matches(&self, resources: &dyn DeviceResources) -> bool {
+        R == 0
+            || (self.len == resources.len()
+                && self.entries[..self.len]
+                    .iter()
+                    .enumerate()
+                    .all(|(index, expected)| {
+                        borrowed_view(resources, index).is_ok_and(|view| view.meta == *expected)
+                    }))
+    }
+}
 
 /// Generic `NativeInstrumentDefinition` backed by an installed `.hexdevice`
 /// instrument package (e.g. `hex.pkg.sine`).
@@ -159,12 +180,13 @@ impl NativeInstrumentDefinition for InstalledPackageInstrument {
     }
 
     fn resource_factory_inline_bound(&self) -> Option<usize> {
-        self.supports_asset_resources()
-            .then_some(if self.shared.parameters.len() > STANDARD {
-                std::mem::size_of::<PreparedInstalledInstrumentFactory<WIDE>>()
+        self.supports_asset_resources().then(|| {
+            if self.capabilities() & CAP_RESOURCE_PREPARE != 0 {
+                self.factory_size::<MAX_DEVICE_ASSET_REFERENCES>()
             } else {
-                std::mem::size_of::<PreparedInstalledInstrumentFactory<STANDARD>>()
-            })
+                self.factory_size::<0>()
+            }
+        })
     }
 
     fn prepare_instrument(
@@ -172,18 +194,38 @@ impl NativeInstrumentDefinition for InstalledPackageInstrument {
         state: &NativeDeviceState,
         context: &DevicePreparationContext<'_>,
     ) -> Result<Box<dyn PreparedNativeInstrument>, DeviceContractError> {
-        if self.shared.parameters.len() > STANDARD {
-            self.prepare_bank::<WIDE>(state, context)
+        if self.capabilities() & CAP_RESOURCE_PREPARE != 0 {
+            self.prepare_bound::<MAX_DEVICE_ASSET_REFERENCES>(state, context)
         } else {
-            self.prepare_bank::<STANDARD>(state, context)
+            self.prepare_bound::<0>(state, context)
         }
     }
 }
 
 impl InstalledPackageInstrument {
+    fn factory_size<const R: usize>(&self) -> usize {
+        if self.shared.parameters.len() > STANDARD {
+            std::mem::size_of::<PreparedInstalledInstrumentFactory<WIDE, R>>()
+        } else {
+            std::mem::size_of::<PreparedInstalledInstrumentFactory<STANDARD, R>>()
+        }
+    }
+
+    fn prepare_bound<const R: usize>(
+        &self,
+        state: &NativeDeviceState,
+        context: &DevicePreparationContext<'_>,
+    ) -> Result<Box<dyn PreparedNativeInstrument>, DeviceContractError> {
+        if self.shared.parameters.len() > STANDARD {
+            self.prepare_bank::<WIDE, R>(state, context)
+        } else {
+            self.prepare_bank::<STANDARD, R>(state, context)
+        }
+    }
+
     // Keep the original inline footprint for ordinary instruments, including
     // prepared resource factories. A wide bank reserves a complete sample.
-    fn prepare_bank<const N: usize>(
+    fn prepare_bank<const N: usize, const R: usize>(
         &self,
         state: &NativeDeviceState,
         context: &DevicePreparationContext<'_>,
@@ -222,7 +264,13 @@ impl InstalledPackageInstrument {
                     .map_err(|_| DeviceContractError::MalformedState)?,
             }
         };
-        if descriptor.capabilities & CAP_INSTRUMENT_PREPARE != 0 || !raw_state.is_empty() {
+        let mut bindings = Bindings::<R> {
+            entries: [AbiResourceDescriptor::empty(); R],
+            len: state.asset_references().len(),
+        };
+        if descriptor.capabilities & (CAP_INSTRUMENT_PREPARE | CAP_RESOURCE_PREPARE) != 0
+            || !raw_state.is_empty()
+        {
             let mut probe = self
                 .shared
                 .module
@@ -231,6 +279,18 @@ impl InstalledPackageInstrument {
             descriptor.tail_frames = initial
                 .apply(&mut probe, &descriptor)
                 .map_err(|_| DeviceContractError::MalformedState)?;
+            if R != 0 {
+                with_resource_views(context.resources, |views| {
+                    if views.len() != bindings.len || views.len() > R {
+                        return Err(AbiStatus::InvalidArg);
+                    }
+                    for (dst, view) in bindings.entries.iter_mut().zip(views) {
+                        *dst = view.meta;
+                    }
+                    probe.prepare_resources(views)
+                })
+                .map_err(|_| DeviceContractError::AssetResourcesUnavailable)?;
+            }
         }
         let mut live: Vec<_> = self
             .shared
@@ -281,12 +341,12 @@ impl InstalledPackageInstrument {
             param_count,
             base_values,
             note_detune_cents,
-            required_resource_count: state.asset_references().len(),
+            bindings,
         }))
     }
 }
 
-struct PreparedInstalledInstrument<const N: usize> {
+struct PreparedInstalledInstrument<const N: usize, const R: usize> {
     module: PackageModule,
     descriptor: AbiDescriptor,
     sample_rate: u32,
@@ -295,10 +355,12 @@ struct PreparedInstalledInstrument<const N: usize> {
     param_count: usize,
     base_values: [f32; N],
     note_detune_cents: [f32; 128],
-    required_resource_count: usize,
+    bindings: Bindings<R>,
 }
 
-impl<const N: usize> PreparedNativeInstrument for PreparedInstalledInstrument<N> {
+impl<const N: usize, const R: usize> PreparedNativeInstrument
+    for PreparedInstalledInstrument<N, R>
+{
     fn algorithmic_latency_frames(&self) -> Option<u32> {
         Some(self.descriptor.reported_latency_frames)
     }
@@ -323,7 +385,7 @@ impl<const N: usize> PreparedNativeInstrument for PreparedInstalledInstrument<N>
             param_count: self.param_count,
             base_values: self.base_values,
             note_detune_cents: self.note_detune_cents,
-            required_resource_count: self.required_resource_count,
+            bindings: self.bindings,
         })))
     }
 }
@@ -331,7 +393,7 @@ impl<const N: usize> PreparedNativeInstrument for PreparedInstalledInstrument<N>
 /// Inline-only immutable factory for installed instrument packages (`#3002`).
 /// Owns zero variable heap buffers; holds only its `PackageModule` generation
 /// lease and fixed-size state/parameter metadata.
-struct PreparedInstalledInstrumentFactory<const N: usize> {
+struct PreparedInstalledInstrumentFactory<const N: usize, const R: usize> {
     module: PackageModule,
     descriptor: AbiDescriptor,
     sample_rate: u32,
@@ -340,10 +402,12 @@ struct PreparedInstalledInstrumentFactory<const N: usize> {
     param_count: usize,
     base_values: [f32; N],
     note_detune_cents: [f32; 128],
-    required_resource_count: usize,
+    bindings: Bindings<R>,
 }
 
-impl<const N: usize> PreparedMutableInstrumentRuntime for PreparedInstalledInstrumentFactory<N> {
+impl<const N: usize, const R: usize> PreparedMutableInstrumentRuntime
+    for PreparedInstalledInstrumentFactory<N, R>
+{
     fn resource_factory_inline_bytes(&self) -> Option<usize> {
         ((self.descriptor.capabilities & CAP_BORROWED_RESOURCES) != 0)
             .then_some(std::mem::size_of::<Self>())
@@ -370,7 +434,7 @@ impl<const N: usize> PreparedMutableInstrumentRuntime for PreparedInstalledInstr
     }
 
     fn declared_twin_bytes(&self) -> usize {
-        std::mem::size_of::<InstalledInstrumentRuntime<N>>()
+        std::mem::size_of::<InstalledInstrumentRuntime<N, R>>()
     }
 
     fn max_events_per_block(&self) -> usize {
@@ -386,14 +450,51 @@ impl<const N: usize> PreparedMutableInstrumentRuntime for PreparedInstalledInstr
     }
 
     fn create_runtime(&self) -> Box<dyn MutableInstrumentRuntime> {
-        let instance =
-            self.module
-                .create_instance(self.sample_rate)
-                .ok()
-                .and_then(|mut instance| {
-                    let tail = self.initial.apply(&mut instance, &self.descriptor).ok()?;
-                    (tail == self.descriptor.tail_frames).then_some(instance)
-                });
+        self.runtime(
+            self.create_instance(&hex_lattice::EMPTY_DEVICE_RESOURCES)
+                .ok(),
+        )
+    }
+
+    fn create_runtime_with_resources(
+        &self,
+        resources: &dyn DeviceResources,
+    ) -> Result<Box<dyn MutableInstrumentRuntime>, NativeInstrumentRuntimeError> {
+        Ok(self.runtime(Some(self.create_instance(resources)?)))
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl<const N: usize, const R: usize> PreparedInstalledInstrumentFactory<N, R> {
+    fn create_instance(
+        &self,
+        resources: &dyn DeviceResources,
+    ) -> Result<PackageInstance, NativeInstrumentRuntimeError> {
+        if !self.bindings.matches(resources) {
+            return Err(NativeInstrumentRuntimeError::ResourceUnavailable);
+        }
+        let mut instance = self
+            .module
+            .create_instance(self.sample_rate)
+            .map_err(|_| NativeInstrumentRuntimeError::RuntimeBudgetExceeded)?;
+        let tail = self
+            .initial
+            .apply(&mut instance, &self.descriptor)
+            .map_err(|_| NativeInstrumentRuntimeError::InvalidEventBatch)?;
+        if tail != self.descriptor.tail_frames {
+            return Err(NativeInstrumentRuntimeError::RuntimeBudgetExceeded);
+        }
+        if R != 0 {
+            with_resource_views(resources, |views| instance.prepare_resources(views))
+                .map_err(|_| NativeInstrumentRuntimeError::ResourceUnavailable)?;
+        }
+        Ok(instance)
+    }
+
+    fn runtime(&self, instance: Option<PackageInstance>) -> Box<dyn MutableInstrumentRuntime> {
         let faulted = instance.is_none();
         Box::new(InstalledInstrumentRuntime::new(
             runtime::InstrumentRuntimeInit {
@@ -401,16 +502,12 @@ impl<const N: usize> PreparedMutableInstrumentRuntime for PreparedInstalledInstr
                 faulted,
                 capabilities: self.descriptor.capabilities,
                 max_release_tail_frames: u64::from(self.descriptor.tail_frames),
-                required_resource_count: self.required_resource_count,
+                bindings: self.bindings,
                 param_count: self.param_count,
                 param_descriptors: self.parameters,
                 base_values: self.base_values,
                 note_detune_cents: self.note_detune_cents,
             },
         ))
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
     }
 }

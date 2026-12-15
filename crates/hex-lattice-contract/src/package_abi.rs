@@ -113,6 +113,11 @@ pub const CAP_INSTRUMENT_PREPARE: u64 = 1 << 17;
 /// Prepare returns latency followed by the configured release bound, in
 /// frames at this instance's rate. The descriptor still bounds every rate.
 pub const CAP_PREPARED_TAIL: u64 = 1 << 18;
+/// Instrument-only control call through the borrowed resource entry after
+/// state and parameter preparation. No PCM pointer may outlive that call.
+pub const CAP_RESOURCE_PREPARE: u64 = 1 << 19;
+/// One silent frame, no events or other flags. Do not advance DSP history.
+pub const PROCESS_PREPARE_RESOURCES: u32 = 8;
 /// Default limit for sample-offset parameter events per process call.
 pub const PACKAGE_ABI_MAX_PARAM_EVENTS: u32 = 64;
 /// Maximum sample-offset MIDI/note events per process call.
@@ -215,7 +220,8 @@ pub const CAP_KNOWN_MASK_V1: u64 = CAP_AUDIO_EFFECT
     | CAP_WIDE_PARAMETERS
     | CAP_INSTRUMENT_RESET
     | CAP_INSTRUMENT_PREPARE
-    | CAP_PREPARED_TAIL;
+    | CAP_PREPARED_TAIL
+    | CAP_RESOURCE_PREPARE;
 
 /// Note & expressive event kinds in [`AbiNoteEvent::kind`].
 pub const NOTE_EVENT_ON: u32 = 1;
@@ -330,6 +336,12 @@ impl AbiDescriptor {
         }
         if (self.capabilities & !CAP_KNOWN_MASK_V1) != 0 {
             return Err(AbiStatus::UnsupportedAbi);
+        }
+        if self.capabilities & CAP_RESOURCE_PREPARE != 0
+            && (self.device_kind != DEVICE_KIND_INSTRUMENT
+                || self.capabilities & CAP_BORROWED_RESOURCES == 0)
+        {
+            return Err(AbiStatus::InvalidArg);
         }
         if self.capabilities & CAP_PREPARED_TAIL != 0
             && self.capabilities & CAP_INSTRUMENT_PREPARE == 0
@@ -617,6 +629,19 @@ impl AbiProcessContext {
         }
         if self.frames == 0 || self.frames > PACKAGE_ABI_MAX_FRAMES {
             return Err(AbiStatus::InvalidFrames);
+        }
+        if self.flags == PROCESS_PREPARE_RESOURCES {
+            return if capabilities & CAP_RESOURCE_PREPARE != 0
+                && capabilities & CAP_BORROWED_RESOURCES != 0
+                && self.frames == 1
+                && self.note_event_count == 0
+                && self.param_event_count == 0
+                && self.reserved == 0
+            {
+                Ok(())
+            } else {
+                Err(AbiStatus::InvalidArg)
+            };
         }
         if self.param_event_count > event_limit
             || self.note_event_count > PACKAGE_ABI_MAX_NOTE_EVENTS
@@ -1151,6 +1176,50 @@ mod tests {
         let mut trailing_garbage = desc;
         trailing_garbage.type_id[desc.type_id_len as usize] = b'x';
         assert_eq!(trailing_garbage.validate(), Err(AbiStatus::InvalidArg));
+    }
+
+    #[test]
+    fn preparation_requires_borrowed_instrument_resources_and_an_isolated_call() {
+        let mut desc = valid_descriptor();
+        desc.capabilities |= CAP_RESOURCE_PREPARE | CAP_BORROWED_RESOURCES;
+        assert_eq!(desc.validate(), Err(AbiStatus::InvalidArg));
+        desc.device_kind = DEVICE_KIND_INSTRUMENT;
+        desc.capabilities = CAP_INSTRUMENT
+            | CAP_NOTE_EVENTS
+            | CAP_PARAMETER_EVENTS
+            | CAP_RESOURCE_PREPARE
+            | CAP_ZERO_LATENCY;
+        assert_eq!(desc.validate(), Err(AbiStatus::InvalidArg));
+        desc.capabilities |= CAP_BORROWED_RESOURCES;
+        assert!(desc.validate().is_ok());
+        let mut call = AbiProcessContext::new(48000, 1, 0, 0);
+        call.flags = PROCESS_PREPARE_RESOURCES;
+        assert!(call.validate_for_capabilities(desc.capabilities).is_ok());
+        assert!(
+            call.validate_for_capabilities(CAP_BORROWED_RESOURCES)
+                .is_err()
+        );
+        for malformed in [
+            AbiProcessContext { frames: 2, ..call },
+            AbiProcessContext {
+                note_event_count: 1,
+                ..call
+            },
+            AbiProcessContext {
+                param_event_count: 1,
+                ..call
+            },
+            AbiProcessContext {
+                flags: PROCESS_RESET | call.flags,
+                ..call
+            },
+        ] {
+            assert!(
+                malformed
+                    .validate_for_capabilities(desc.capabilities)
+                    .is_err()
+            );
+        }
     }
 
     #[test]

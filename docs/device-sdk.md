@@ -214,6 +214,21 @@ retain a pointer to audio or reopen a file on the audio thread. The user
 sample belongs to the project and must travel with its media. Files in the
 package's assets folder are not automatically bound as project samples.
 
+To derive sample-dependent settings before playback, also declare
+`HEX_CAP_RESOURCE_PREPARE`. Hex calls `process_with_resources` on control
+after restoring state or preparing parameters, once for a validation instance
+and once for each new runtime. Handle `HEX_PROCESS_PREPARE_RESOURCES` before
+normal rendering. The call carries one silent stereo frame and no events.
+Return success without advancing voices, clocks or envelopes. Returning an
+error rejects preparation. The sample player uses this call to calculate its
+playback step and supports an empty slot.
+
+Store only bounded derived values. Every audio pointer expires when its call
+returns. Hex checks the ordered sample identities, rates, lengths and layouts
+before using a prepared runtime. Replacing a sample requires fresh preparation.
+This is a contract for trusted native code. Hex cannot prevent a native module
+from copying or retaining a pointer in violation of that contract.
+
 ## Add a stereo sidechain
 
 Use `./hex-device new duck --publisher example.audio --type-id example.duck --effect --sidechain`
