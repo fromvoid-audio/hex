@@ -616,8 +616,10 @@ fn bypassed_branch_does_not_leak_pending_empty_input_work() {
         fn max_work_units_per_block(&self) -> usize {
             64
         }
-        fn create_runtime(&self) -> Box<dyn MutableMidiProcessorRuntime> {
-            Box::new(PendingCcRuntime)
+        fn create_runtime(
+            &self,
+        ) -> Result<Box<dyn MutableMidiProcessorRuntime>, NativeMidiProcessorError> {
+            Ok(Box::new(PendingCcRuntime))
         }
         fn as_any(&self) -> &dyn std::any::Any {
             self
@@ -632,7 +634,7 @@ fn bypassed_branch_does_not_leak_pending_empty_input_work() {
         MidiRackCaps::default(),
     )
     .unwrap();
-    let mut rt = rack.create_runtime();
+    let mut rt = rack.create_runtime().unwrap();
     assert!(!rt.has_pending_empty_input_work());
     assert_eq!(rt.preflight_block(&[], 64, 16, None), Ok(0));
     let mut buf = [NativeInstrumentEvent::NoteOff {
@@ -764,4 +766,59 @@ fn midi_rack_branch_bypass_automation_and_semantics() {
         .collect();
     assert_eq!(note_ons, vec![(4, 65), (20, 72)]);
     assert!(pair.committed_is_quiescent());
+}
+
+#[test]
+fn failure_in_second_rack_twin_refuses_the_whole_pair() {
+    use crate::midi_processor::{MutableMidiProcessorRuntime, PreparedNativeMidiProcessor};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct FailSecond(PreparedTransposeMidiProcessor, AtomicBool);
+    impl PreparedNativeMidiProcessor for FailSecond {
+        fn runtime_version(&self) -> u32 {
+            self.0.runtime_version()
+        }
+        fn declared_twin_bytes(&self) -> usize {
+            self.0.declared_twin_bytes()
+        }
+        fn max_input_events_per_block(&self) -> usize {
+            self.0.max_input_events_per_block()
+        }
+        fn max_output_events_per_block(&self) -> usize {
+            self.0.max_output_events_per_block()
+        }
+        fn max_active_occurrences(&self) -> usize {
+            self.0.max_active_occurrences()
+        }
+        fn max_work_units_per_block(&self) -> usize {
+            self.0.max_work_units_per_block()
+        }
+        fn create_runtime(
+            &self,
+        ) -> Result<Box<dyn MutableMidiProcessorRuntime>, NativeMidiProcessorError> {
+            if self.1.swap(true, Ordering::Relaxed) {
+                return Err(NativeMidiProcessorError::RuntimeCreationFailed);
+            }
+            self.0.create_runtime()
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+    let processor =
+        PreparedTransposeMidiProcessor::new(4, TransposeOutOfRangePolicy::Refuse).unwrap();
+    let rack = PreparedMidiRack::with_caps(
+        NonZeroU64::new(9).unwrap(),
+        [NonZeroU64::new(91).unwrap(), NonZeroU64::new(92).unwrap()],
+        [false, false],
+        [
+            None,
+            Some(Box::new(FailSecond(processor, AtomicBool::new(false)))),
+        ],
+        MidiRackCaps::default(),
+    )
+    .unwrap();
+    assert!(matches!(
+        NativeMidiProcessorRuntimePair::new(&rack, test_limits()),
+        Err(NativeMidiProcessorError::RuntimeCreationFailed)
+    ));
 }

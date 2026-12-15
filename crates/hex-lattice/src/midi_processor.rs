@@ -47,6 +47,7 @@ pub struct NativeMidiProcessorLimits {
 /// instrument state is modified.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeMidiProcessorError {
+    RuntimeCreationFailed,
     RuntimeBudgetExceeded,
     IncompatibleTwins,
     IncompatibleHistory,
@@ -69,6 +70,7 @@ impl NativeMidiProcessorError {
     /// Allocation-free lowercase diagnostic message for callback reporting.
     pub const fn diagnostic_message(self) -> &'static str {
         match self {
+            Self::RuntimeCreationFailed => "native midi processor initialization failed",
             Self::RuntimeBudgetExceeded => "native midi processor runtime exceeds caller limits",
             Self::IncompatibleTwins => "native midi processor runtime twins are incompatible",
             Self::IncompatibleHistory => "native midi processor runtime histories are incompatible",
@@ -349,7 +351,10 @@ pub trait PreparedNativeMidiProcessor: Send + Sync {
     fn max_output_events_per_block(&self) -> usize;
     fn max_active_occurrences(&self) -> usize;
     fn max_work_units_per_block(&self) -> usize;
-    fn create_runtime(&self) -> Box<dyn MutableMidiProcessorRuntime>;
+    /// Construct a fresh runtime on control. A failed twin or rack child refuses the entire pair.
+    fn create_runtime(
+        &self,
+    ) -> Result<Box<dyn MutableMidiProcessorRuntime>, NativeMidiProcessorError>;
     fn as_any(&self) -> &dyn Any;
 }
 

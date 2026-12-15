@@ -11,7 +11,8 @@ use super::{
 use crate::{
     NativeInstrumentEvent, midi_processor::GENERATED_OCCURRENCE_ID_BASE,
     midi_processor::MutableMidiProcessorRuntime, midi_processor::NativeMidiProcessorDefinition,
-    midi_processor::NativeMidiProcessorRegistry, midi_processor::PreparedNativeMidiProcessor,
+    midi_processor::NativeMidiProcessorError, midi_processor::NativeMidiProcessorRegistry,
+    midi_processor::PreparedNativeMidiProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
@@ -326,15 +327,23 @@ impl PreparedNativeMidiProcessor for PreparedMidiRack {
         self.max_work_units
     }
 
-    fn create_runtime(&self) -> Box<dyn MutableMidiProcessorRuntime> {
+    fn create_runtime(
+        &self,
+    ) -> Result<Box<dyn MutableMidiProcessorRuntime>, NativeMidiProcessorError> {
         let default_event = NativeInstrumentEvent::NoteOff {
             frame_offset: 0,
             occurrence_id: 1,
         };
         let max_branch_active = self.max_active_occurrences / MIDI_RACK_BRANCH_COUNT;
         let mut branch_runtimes = [
-            self.branches[0].as_deref().map(|b| b.create_runtime()),
-            self.branches[1].as_deref().map(|b| b.create_runtime()),
+            self.branches[0]
+                .as_deref()
+                .map(|b| b.create_runtime())
+                .transpose()?,
+            self.branches[1]
+                .as_deref()
+                .map(|b| b.create_runtime())
+                .transpose()?,
         ];
         let mut branch_enforces_active_cap = [true; MIDI_RACK_BRANCH_COUNT];
         for b in 0..MIDI_RACK_BRANCH_COUNT {
@@ -346,7 +355,7 @@ impl PreparedNativeMidiProcessor for PreparedMidiRack {
                 branch_enforces_active_cap[b] = narrowed || declared_fits;
             }
         }
-        Box::new(MidiRackRuntime {
+        Ok(Box::new(MidiRackRuntime {
             rack_id: self.rack_id,
             branch_ids: self.branch_ids,
             branch_bypassed: self.branch_bypassed,
@@ -368,7 +377,7 @@ impl PreparedNativeMidiProcessor for PreparedMidiRack {
             branch_in_scratch: [default_event; MIDI_RACK_MAX_INPUT_EVENTS],
             branch_out_scratch: [default_event; MIDI_RACK_MAX_OUTPUT_EVENTS],
             merged_scratch: [default_event; MIDI_RACK_MAX_OUTPUT_EVENTS],
-        })
+        }))
     }
 
     fn as_any(&self) -> &dyn Any {

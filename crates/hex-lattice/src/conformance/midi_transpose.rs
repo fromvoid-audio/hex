@@ -298,11 +298,13 @@ impl PreparedNativeMidiProcessor for PreparedTransposeMidiProcessor {
         self.max_work_units
     }
 
-    fn create_runtime(&self) -> Box<dyn MutableMidiProcessorRuntime> {
-        Box::new(TransposeMidiRuntime {
+    fn create_runtime(
+        &self,
+    ) -> Result<Box<dyn MutableMidiProcessorRuntime>, NativeMidiProcessorError> {
+        Ok(Box::new(TransposeMidiRuntime {
             config: *self,
             active: [None; TRANSPOSE_MAX_ACTIVE_OCCURRENCES],
-        })
+        }))
     }
 
     fn as_any(&self) -> &dyn Any {

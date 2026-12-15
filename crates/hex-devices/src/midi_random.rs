@@ -608,14 +608,16 @@ impl PreparedNativeMidiProcessor for PreparedRandomMidiProcessor {
         self.max_work_units
     }
 
-    fn create_runtime(&self) -> Box<dyn MutableMidiProcessorRuntime> {
-        Box::new(RandomMidiRuntime {
+    fn create_runtime(
+        &self,
+    ) -> Result<Box<dyn MutableMidiProcessorRuntime>, NativeMidiProcessorError> {
+        Ok(Box::new(RandomMidiRuntime {
             config: *self,
             rng_state: initial_rng_state(self.settings.seed),
             last_seed: self.settings.seed,
             active: [EMPTY_RANDOM_OCCURRENCE; RANDOM_MAX_ACTIVE_OCCURRENCES],
             active_len: 0,
-        })
+        }))
     }
 
     fn as_any(&self) -> &dyn Any {

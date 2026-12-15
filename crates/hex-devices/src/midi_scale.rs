@@ -622,12 +622,14 @@ impl PreparedNativeMidiProcessor for PreparedScaleMidiProcessor {
         self.max_work_units
     }
 
-    fn create_runtime(&self) -> Box<dyn MutableMidiProcessorRuntime> {
-        Box::new(ScaleMidiRuntime {
+    fn create_runtime(
+        &self,
+    ) -> Result<Box<dyn MutableMidiProcessorRuntime>, NativeMidiProcessorError> {
+        Ok(Box::new(ScaleMidiRuntime {
             config: *self,
             active: [EMPTY_SCALE_OCCURRENCE; SCALE_MAX_ACTIVE_OCCURRENCES],
             active_len: 0,
-        })
+        }))
     }
 
     fn as_any(&self) -> &dyn Any {

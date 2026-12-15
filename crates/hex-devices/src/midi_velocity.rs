@@ -557,12 +557,14 @@ impl PreparedNativeMidiProcessor for PreparedVelocityMidiProcessor {
         self.max_work_units
     }
 
-    fn create_runtime(&self) -> Box<dyn MutableMidiProcessorRuntime> {
-        Box::new(VelocityMidiRuntime {
+    fn create_runtime(
+        &self,
+    ) -> Result<Box<dyn MutableMidiProcessorRuntime>, NativeMidiProcessorError> {
+        Ok(Box::new(VelocityMidiRuntime {
             config: *self,
             active: [EMPTY_VELOCITY_OCCURRENCE; VELOCITY_MAX_ACTIVE_OCCURRENCES],
             active_len: 0,
-        })
+        }))
     }
 
     fn as_any(&self) -> &dyn Any {

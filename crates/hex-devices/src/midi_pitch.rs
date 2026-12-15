@@ -480,12 +480,14 @@ impl PreparedNativeMidiProcessor for PreparedPitchMidiProcessor {
         self.max_work_units
     }
 
-    fn create_runtime(&self) -> Box<dyn MutableMidiProcessorRuntime> {
-        Box::new(PitchMidiRuntime {
+    fn create_runtime(
+        &self,
+    ) -> Result<Box<dyn MutableMidiProcessorRuntime>, NativeMidiProcessorError> {
+        Ok(Box::new(PitchMidiRuntime {
             config: *self,
             active: [EMPTY_PITCH_OCCURRENCE; PITCH_MAX_ACTIVE_OCCURRENCES],
             active_len: 0,
-        })
+        }))
     }
 
     fn as_any(&self) -> &dyn Any {
