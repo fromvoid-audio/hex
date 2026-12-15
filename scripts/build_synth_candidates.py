@@ -1,4 +1,4 @@
-"""Sign independent Sine, FM4, Operator and subtractive voice comparisons for a local host."""
+"""Sign independent Sine, FM4, Operator, Wavetable and subtractive voice comparisons for a local host."""
 import argparse
 import os
 from pathlib import Path
@@ -25,19 +25,23 @@ def main():
         compile_dsp(library, SOURCE / "dsp.rs")
         modules = []
         # Absolute ceilings. Mutable voices report the actual prepared release.
-        for name, release_ms in (("fm4", 120_000), ("subtractive", 10_000), ("sine", 50), ("operator", 600_000)):
+        for name, release_ms in (("fm4", 120_000), ("subtractive", 10_000), ("sine", 50), ("operator", 600_000), ("wavetable", 10_000)):
             analytic = name == "sine"
             prepare = not analytic
             wide = name == "operator"
             capabilities = 2 | 8 | 16 | ((1 << 16) if analytic else 4 | 128 | 1024)
             if prepare:
                 capabilities |= (1 << 17) | (1 << 18)
+            borrowed = name == "wavetable"
+            if borrowed:
+                capabilities |= (1 << 8) | (1 << 19)
             if wide:
                 capabilities |= 1 << 15
             package = f"hex.pkg.{name}.full"
             source = work / f"{name}.c"
             source.write_text(f'#define SOURCE_ID "hex.instrument.{name}"\n'
                               f'#define PACKAGE_ID "{package}"\n'
+                              f'#define BORROWED {int(borrowed)}\n'
                               f'#define WIDE {int(wide)}\n'
                               f'#define PREPARE {int(prepare)}\n'
                               f'#define ANALYTIC {int(analytic)}\n'

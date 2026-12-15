@@ -125,10 +125,10 @@ Effects with their own transaction buffers may combine
 notes) and micro-BPM values for the next chunk only. A zero count means
 the host has no clock for that chunk.
 
-## Package Sine, FM4, Operator and subtractive
+## Package Sine, FM4, Operator, Subtractive and Wavetable
 
 Run `scripts/build_synth_candidates.py` with the same output, signing key
-and `--verify` arguments as the effects builder. All four modules use the
+and `--verify` arguments as the effects builder. These modules use the
 shipping synth engines and standard tuning. Sine uses its original fixed
 voice. The other synths expose generic controls. Use the
 separate candidate entries in a scratch project. The installed v1 path
@@ -136,6 +136,12 @@ supports 16 held notes and 64 note events per call. Overlapping notes of
 the same pitch release oldest first. Compare channel expression and
 automation here. Custom tuning, per-note expression and voice transfer
 across graph replacements still require the built-in instruments.
+
+Wavetable starts silent. Load a mono or stereo WAV through the browser as
+described under “Play a project sample”. Use 1 to 256 consecutive cycles of
+256 frames each. Other cycle sizes require the built-in instrument. Adjust
+table position to morph between cycles. Voice limit is a setup control.
+The package uses the same 16 held-note limit as the other comparisons.
 
 Operator starts from the actual default patch, including the three
 nonzero FM routes. It exposes 518 values, with 33 live controls. Its
