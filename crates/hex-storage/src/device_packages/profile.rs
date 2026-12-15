@@ -7,6 +7,7 @@ pub const DEVICE_KIND_EXTERNAL_AUDIO: u32 = 4;
 pub const DEVICE_KIND_EXTERNAL_INSTRUMENT: u32 = 5;
 pub const DEVICE_KIND_DRUM_RACK: u32 = 6;
 pub const DEVICE_KIND_MIDI_RACK: u32 = 7;
+pub const DEVICE_KIND_MODULATOR: u32 = 8;
 
 // Bound the cost of constructing and validating child defaults on activation.
 // Empty slots are cheap and may span the entire MIDI note range.
@@ -35,12 +36,16 @@ pub(super) fn is_profile(kind: u32) -> bool {
             | DEVICE_KIND_EXTERNAL_INSTRUMENT
             | DEVICE_KIND_DRUM_RACK
             | DEVICE_KIND_MIDI_RACK
+            | DEVICE_KIND_MODULATOR
     )
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 #[serde(tag = "device", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HostProfile {
+    Modulator {
+        source: super::modulator::ModulatorProfile,
+    },
     DrumRack {
         base_note: u8,
         pads: Vec<Option<DrumPadProfile>>,
@@ -80,6 +85,7 @@ pub(super) fn parse(
     let invalid = || {
         PackageInstallError::InvalidManifest(match manifest.device_kind {
             DEVICE_KIND_DRUM_RACK | DEVICE_KIND_MIDI_RACK => "invalid rack profile",
+            DEVICE_KIND_MODULATOR => "invalid modulator profile",
             _ => "invalid hardware profile",
         })
     };
@@ -101,6 +107,7 @@ pub(super) fn parse(
     let latency = 0.0..=MAX_HARDWARE_LATENCY_MS;
     let valid_id = |id: &str| hex_lattice_contract::DeviceTypeId::new(id).is_ok();
     let valid = match &profile {
+        HostProfile::Modulator { .. } => manifest.device_kind == DEVICE_KIND_MODULATOR,
         HostProfile::DrumRack { base_note, pads } => {
             manifest.device_kind == DEVICE_KIND_DRUM_RACK
                 && !pads.is_empty()

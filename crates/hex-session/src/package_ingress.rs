@@ -14,6 +14,7 @@
 //!   hybrid `TrackId`, and existing effect, MIDI processor and instrument slot rules.
 
 mod activation;
+mod modulator;
 pub(crate) use activation::missing_release;
 pub use activation::{Activation, activate_installed, restore_installed_devices, select_installed};
 use hex_lattice_contract::NativeDeviceState;
@@ -23,8 +24,8 @@ use hex_lattice_contract::package_abi::{
 use hex_project::{Command, Created, DeviceId, Editor, TrackId};
 use hex_storage::device_packages::{
     AdmissionPolicy, DEVICE_KIND_DRUM_RACK, DEVICE_KIND_EXTERNAL_AUDIO,
-    DEVICE_KIND_EXTERNAL_INSTRUMENT, DEVICE_KIND_MIDI_RACK, DevicePackageCatalog,
-    InstalledPackageRecord, PackageInstallError, PackageOrigin,
+    DEVICE_KIND_EXTERNAL_INSTRUMENT, DEVICE_KIND_MIDI_RACK, DEVICE_KIND_MODULATOR,
+    DevicePackageCatalog, InstalledPackageRecord, PackageInstallError, PackageOrigin,
 };
 pub use hex_storage::device_packages::{
     InstallOutcome, PendingDeviceInstall, parse_package_ui_json,
@@ -98,6 +99,7 @@ pub fn classify_external_drop(paths: &[PathBuf]) -> ExternalDropKind {
 /// Device slot category advertised by an installed package.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackageCategory {
+    Modulator,
     MidiProcessor,
     Effect,
     Instrument,
@@ -106,6 +108,7 @@ pub enum PackageCategory {
 impl PackageCategory {
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Modulator => "modulator",
             Self::MidiProcessor => "midi processor",
             Self::Effect => "effect",
             Self::Instrument => "instrument",
@@ -147,6 +150,7 @@ pub struct PackageBrowserEntry {
 impl PackageBrowserEntry {
     pub fn from_record(record: &InstalledPackageRecord) -> Self {
         let category = match record.manifest.device_kind {
+            DEVICE_KIND_MODULATOR => PackageCategory::Modulator,
             DEVICE_KIND_MIDI_PROCESSOR | DEVICE_KIND_MIDI_RACK => PackageCategory::MidiProcessor,
             DEVICE_KIND_INSTRUMENT | DEVICE_KIND_EXTERNAL_INSTRUMENT | DEVICE_KIND_DRUM_RACK => {
                 PackageCategory::Instrument
@@ -419,9 +423,16 @@ pub fn insert_discovered_package(
         .and_then(hex_devices::installed_template)
     {
         let class = match entry.category {
-            PackageCategory::MidiProcessor => hex_engine::NativeDeviceClass::MidiProcessor,
-            PackageCategory::Instrument => hex_engine::NativeDeviceClass::Instrument,
-            PackageCategory::Effect => hex_engine::NativeDeviceClass::Effect,
+            PackageCategory::Modulator => hex_devices::TemplateClass::Modulator,
+            PackageCategory::MidiProcessor => {
+                hex_devices::TemplateClass::Device(hex_engine::NativeDeviceClass::MidiProcessor)
+            }
+            PackageCategory::Instrument => {
+                hex_devices::TemplateClass::Device(hex_engine::NativeDeviceClass::Instrument)
+            }
+            PackageCategory::Effect => {
+                hex_devices::TemplateClass::Device(hex_engine::NativeDeviceClass::Effect)
+            }
         };
         if template.class != class
             || template.state != default_state
@@ -438,6 +449,9 @@ pub fn insert_discovered_package(
     })?;
 
     let command = match entry.category {
+        PackageCategory::Modulator => {
+            return Err("add a modulator from the device modulation panel".into());
+        }
         PackageCategory::MidiProcessor => {
             if destination.before_device.is_some() || destination.replace_instrument.is_some() {
                 return Err("package insert refused · choose the midi processor slot".into());

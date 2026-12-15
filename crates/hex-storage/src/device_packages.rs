@@ -29,10 +29,11 @@
 
 mod archive;
 mod catalog;
+pub mod modulator;
 mod profile;
 pub use profile::{
     DEVICE_KIND_DRUM_RACK, DEVICE_KIND_EXTERNAL_AUDIO, DEVICE_KIND_EXTERNAL_INSTRUMENT,
-    DEVICE_KIND_MIDI_RACK, DrumPadProfile, HostProfile, MidiBranchProfile,
+    DEVICE_KIND_MIDI_RACK, DEVICE_KIND_MODULATOR, DrumPadProfile, HostProfile, MidiBranchProfile,
 };
 mod panel;
 pub use panel::parse_package_ui_json;

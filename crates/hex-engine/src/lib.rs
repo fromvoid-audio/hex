@@ -477,7 +477,9 @@ pub fn default_native_device_state_for_class(
     class: NativeDeviceClass,
     type_id: hex_lattice_contract::DeviceTypeId,
 ) -> Result<hex_lattice_contract::NativeDeviceState, Invalid> {
-    if let Some(template) = hex_devices::installed_template(type_id).filter(|t| t.class == class) {
+    if let Some(template) = hex_devices::installed_template(type_id)
+        .filter(|t| t.class == hex_devices::TemplateClass::Device(class))
+    {
         return Ok(template.state.clone());
     }
     match class {

@@ -128,6 +128,7 @@ pub(super) fn instruments() -> Option<NativeInstrumentRegistry<'static>> {
 
 fn check_type(id: DeviceTypeId) -> Result<(), DeviceContractError> {
     if installed_template(id).is_some()
+        || crate::native_modulator_registry()?.definition(id).is_some()
         || native_registry()?.definition(id).is_some()
         || native_instrument_registry()?.definition(id).is_some()
         || crate::native_midi_processor_registry()?
@@ -318,13 +319,23 @@ pub fn publish_midi_processor_on_control(
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TemplateClass {
+    Device(NativeDeviceClass),
+    Modulator,
+}
+
+pub fn installed_modulators() -> impl Iterator<Item = &'static InstalledTemplate> {
+    templates().filter(|t| t.class == TemplateClass::Modulator)
+}
+
 /// A browser entry with its own signed identity. Inserting a template copies
 /// canonical state, so projects retain host routing and need no template on reopen.
 pub struct InstalledTemplate {
     pub id: DeviceTypeId,
     pub identity: hex_lattice_contract::package_abi::PackageIdentityEnvelope,
     pub name: String,
-    pub class: NativeDeviceClass,
+    pub class: TemplateClass,
     pub state: hex_lattice_contract::NativeDeviceState,
 }
 
@@ -348,22 +359,29 @@ pub fn publish_template_on_control(template: InstalledTemplate) -> Result<(), De
         .lock()
         .map_err(|_| DeviceContractError::InvalidDescriptor)?;
     check_type(template.id)?;
-    if template.id.as_str()? != template.identity.type_id
-        || template.name.trim().is_empty()
-        || !matches!(
-            (template.class, template.state.type_id()),
-            (NativeDeviceClass::Effect, EXTERNAL_AUDIO_EFFECT_TYPE_ID)
-                | (
-                    NativeDeviceClass::Instrument,
-                    EXTERNAL_INSTRUMENT_TYPE_ID | DRUM_RACK_TYPE_ID
-                )
-                | (NativeDeviceClass::MidiProcessor, MIDI_RACK_TYPE_ID)
-        )
-    {
+    if template.id.as_str()? != template.identity.type_id || template.name.trim().is_empty() {
         return Err(DeviceContractError::InvalidDescriptor);
     }
-    crate::device_view::validate_native_device_state_for_class(template.class, &template.state)
-        .map_err(|_| DeviceContractError::InvalidDescriptor)?;
+    match template.class {
+        TemplateClass::Modulator => {
+            crate::native_modulator_registry()?.validate_state(&template.state)?
+        }
+        TemplateClass::Device(class) => {
+            if !matches!(
+                (class, template.state.type_id()),
+                (NativeDeviceClass::Effect, EXTERNAL_AUDIO_EFFECT_TYPE_ID)
+                    | (
+                        NativeDeviceClass::Instrument,
+                        EXTERNAL_INSTRUMENT_TYPE_ID | DRUM_RACK_TYPE_ID
+                    )
+                    | (NativeDeviceClass::MidiProcessor, MIDI_RACK_TYPE_ID)
+            ) {
+                return Err(DeviceContractError::InvalidDescriptor);
+            }
+            crate::device_view::validate_native_device_state_for_class(class, &template.state)
+                .map_err(|_| DeviceContractError::InvalidDescriptor)?;
+        }
+    }
     let index = TEMPLATE_COUNT.load(Ordering::Relaxed);
     TEMPLATES
         .get(index)

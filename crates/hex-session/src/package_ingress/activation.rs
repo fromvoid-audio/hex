@@ -90,6 +90,8 @@ fn activate(
         && (hex_devices::native_registry().is_ok_and(|registry| registry.definition(id).is_some())
             || hex_devices::native_instrument_registry()
                 .is_ok_and(|registry| registry.definition(id).is_some())
+            || hex_devices::native_modulator_registry()
+                .is_ok_and(|registry| registry.definition(id).is_some())
             || hex_devices::native_midi_processor_registry()
                 .is_ok_and(|registry| registry.definition(id).is_some()))
     {
@@ -262,7 +264,7 @@ pub fn restore_installed_devices() -> Result<(), String> {
 fn profile_state(
     profile: hex_storage::device_packages::HostProfile,
 ) -> Result<
-    (hex_engine::NativeDeviceClass, NativeDeviceState),
+    (hex_devices::TemplateClass, NativeDeviceState),
     hex_lattice_contract::DeviceContractError,
 > {
     use hex_devices::{
@@ -273,13 +275,20 @@ fn profile_state(
     use hex_lattice_contract::{HardwareAudioPortRef, HardwareMidiPortRef};
     use hex_storage::device_packages::HostProfile;
     match profile {
+        HostProfile::Modulator { source } => Ok((
+            hex_devices::TemplateClass::Modulator,
+            super::modulator::state(source)?,
+        )),
         HostProfile::MidiRack { branches } => {
             let state = hex_devices::rack_template::midi_rack(
                 branches
                     .each_ref()
                     .map(|branch| (branch.processor.as_deref(), branch.bypassed)),
             )?;
-            Ok((NativeDeviceClass::MidiProcessor, state))
+            Ok((
+                hex_devices::TemplateClass::Device(NativeDeviceClass::MidiProcessor),
+                state,
+            ))
         }
         HostProfile::DrumRack { base_note, pads } => {
             let slots = pads.iter().map(|pad| {
@@ -290,7 +299,7 @@ fn profile_state(
                 })
             });
             Ok((
-                NativeDeviceClass::Instrument,
+                hex_devices::TemplateClass::Device(NativeDeviceClass::Instrument),
                 hex_devices::rack_template::drum_rack(base_note, slots)?,
             ))
         }
@@ -305,7 +314,7 @@ fn profile_state(
             hardware_latency_ms,
             latency_compensation_enabled,
         } => Ok((
-            NativeDeviceClass::Effect,
+            hex_devices::TemplateClass::Device(NativeDeviceClass::Effect),
             ExternalAudioEffectState {
                 send: HardwareAudioPortRef::new(send_port, send_pair)?,
                 return_port: HardwareAudioPortRef::new(return_port, return_pair)?,
@@ -330,7 +339,7 @@ fn profile_state(
             hardware_latency_ms,
             latency_compensation_enabled,
         } => Ok((
-            NativeDeviceClass::Instrument,
+            hex_devices::TemplateClass::Device(NativeDeviceClass::Instrument),
             ExternalInstrumentState {
                 midi_out: HardwareMidiPortRef::new(midi_port, midi_channel)?,
                 audio_return: HardwareAudioPortRef::new(return_port, return_pair)?,
