@@ -4574,6 +4574,7 @@ fn verify_instrument_takeover(
                         control: hex_session::service::ExportControl::default(),
                         format: hex_session::service::ExportFormat::Pcm16,
                         publication: hex_session::service::ExportPublication::CreateNew,
+                        options: hex_session::service::ExportOptions::default(),
                     }
                 })
                 .unwrap();
@@ -5412,6 +5413,7 @@ fn native_vst3_instrument_and_streamed_audio_export() {
             control: ExportControl::default(),
             format: hex_export::ExportFormat::Pcm16,
             publication: hex_session::service::ExportPublication::CreateNew,
+            options: hex_session::service::ExportOptions::default(),
         },
     );
     assert!(queued.error.is_none(), "{:?}", queued.error);
@@ -6231,6 +6233,7 @@ fn installed_instrument_and_effect_export_with_streamed_audio() {
             control: control.clone(),
             format: hex_export::ExportFormat::Pcm16,
             publication: hex_session::service::ExportPublication::CreateNew,
+            options: hex_session::service::ExportOptions::default(),
         },
     );
     assert!(queued.error.is_none(), "{:?}", queued.error);
@@ -6415,6 +6418,7 @@ fn installed_instrument_and_effect_export_with_streamed_audio() {
             control: ExportControl::default(),
             format: hex_export::ExportFormat::Pcm16,
             publication: hex_session::service::ExportPublication::CreateNew,
+            options: hex_session::service::ExportOptions::default(),
         },
     );
     assert!(muted_queued.error.is_none(), "{:?}", muted_queued.error);

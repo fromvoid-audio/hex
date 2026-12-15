@@ -328,6 +328,7 @@ fn verified_export_cancellation_preserves_destination_and_allows_retry() {
             control,
             format: hex_export::ExportFormat::Pcm16,
             publication: hex_session::service::ExportPublication::confirmed_save(&output).unwrap(),
+            options: hex_export::ExportOptions::default(),
         },
     );
     assert!(exported(&service).result.is_err());
@@ -365,6 +366,7 @@ fn verified_export_never_overwrites_its_original_source_even_with_export_overwri
                 control: ExportControl::default(),
                 format: hex_export::ExportFormat::Pcm16,
                 publication: hex_session::service::ExportPublication::CreateNew,
+                options: hex_export::ExportOptions::default(),
             },
         );
         let error = exported(&service).result.unwrap_err();
@@ -537,6 +539,7 @@ fn verified_export_cancellation_during_page_backed_render_discards_staging() {
             control: control.clone(),
             format: hex_export::ExportFormat::Pcm16,
             publication: hex_session::service::ExportPublication::CreateNew,
+            options: hex_export::ExportOptions::default(),
         },
     );
     assert!(
@@ -587,6 +590,7 @@ fn verified_export_writes_the_requested_format_through_streamed_pages() {
                 control: ExportControl::default(),
                 format,
                 publication: hex_session::service::ExportPublication::CreateNew,
+                options: hex_export::ExportOptions::default(),
             },
         );
         let report = exported(&service).result.unwrap();

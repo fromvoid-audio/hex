@@ -54,6 +54,7 @@ pub struct StreamedExportRequest<'a> {
     pub(super) format: hex_export::ExportFormat,
     pub(super) control: &'a hex_export::ExportControl,
     pub(super) publication: &'a hex_export::Publication,
+    pub(super) options: hex_export::ExportOptions,
 }
 impl<'a> StreamedExportRequest<'a> {
     /// Transfer the job's private processor borrow once to the synchronous
@@ -98,5 +99,9 @@ impl<'a> StreamedExportRequest<'a> {
     }
     pub fn publication(&self) -> &hex_export::Publication {
         self.publication
+    }
+    /// Optional target sample-rate conversion and normalization policy.
+    pub fn options(&self) -> hex_export::ExportOptions {
+        self.options
     }
 }

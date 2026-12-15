@@ -68,10 +68,18 @@ pub(crate) fn render_with_config_and_foreign(
         control: request.control(),
         publication: request.publication(),
     };
+    let options = request.options();
+    options.validate()?;
+    let source_rate = request.prepared().arrangement().sample_rate();
     if let Some(foreign) = foreign {
+        if !options.is_identity(source_rate) {
+            return Err(ExportError::Invalid(
+                "target sample-rate conversion and normalization are not yet supported for hosted vst3 export",
+            ));
+        }
         return hex_export::render_prepared_with_foreign(spec, Some(&mut pages), foreign);
     }
-    hex_export::render_prepared_with_pages_and_policy(spec, &mut pages)
+    hex_export::render_prepared_with_options(spec, options, Some(&mut pages))
 }
 
 /// [`hex_session::StreamedBouncer`]: one isolated bounce item through the same

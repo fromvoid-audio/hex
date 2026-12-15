@@ -193,6 +193,7 @@ pub(crate) fn run_export_worker_with_recovery(config: ExportWorkerConfig) {
                         format: controlled.format,
                         control: &controlled.control,
                         publication: &controlled.publication,
+                        options: controlled.options,
                     })
                 }
             } else if let Some(foreign) = job.foreign.as_deref_mut() {
@@ -200,31 +201,19 @@ pub(crate) fn run_export_worker_with_recovery(config: ExportWorkerConfig) {
                     .controlled
                     .take()
                     .unwrap_or_else(ControlledExport::whole_main);
-                hex_export::render_prepared_with_foreign(
-                    hex_export::ExportJobSpec {
-                        path: &job.path,
-                        revision: Arc::clone(&job.prepared),
-                        resources: job.resources.as_ref(),
-                        start: controlled.start,
-                        frames: job.frames,
-                        signal: controlled.signal,
-                        format: controlled.format,
-                        control: &controlled.control,
-                        publication: &controlled.publication,
-                    },
-                    None,
-                    foreign,
-                )
-                .map_err(ExportFailure::from)
-            } else if job.sources.is_some() && job.resources.is_some() {
-                Err("export cannot combine private and ordinary source scopes".into())
-            } else if let Some(resources) = job.resources.take() {
-                if let Some(controlled) = job.controlled.take() {
-                    hex_export::render_prepared_with_device_resources_and_policy(
+                let source_rate = job.prepared.arrangement().sample_rate();
+                if let Err(err) = controlled.options.validate() {
+                    Err(ExportFailure::from(err))
+                } else if !controlled.options.is_identity(source_rate) {
+                    Err(ExportFailure::from(hex_export::ExportError::Invalid(
+                        "target sample-rate conversion and normalization are not yet supported for hosted vst3 export",
+                    )))
+                } else {
+                    hex_export::render_prepared_with_foreign(
                         hex_export::ExportJobSpec {
                             path: &job.path,
-                            revision: job.prepared,
-                            resources: None,
+                            revision: Arc::clone(&job.prepared),
+                            resources: job.resources.as_ref(),
                             start: controlled.start,
                             frames: job.frames,
                             signal: controlled.signal,
@@ -232,7 +221,29 @@ pub(crate) fn run_export_worker_with_recovery(config: ExportWorkerConfig) {
                             control: &controlled.control,
                             publication: &controlled.publication,
                         },
-                        &resources,
+                        None,
+                        foreign,
+                    )
+                    .map_err(ExportFailure::from)
+                }
+            } else if job.sources.is_some() && job.resources.is_some() {
+                Err("export cannot combine private and ordinary source scopes".into())
+            } else if let Some(resources) = job.resources.take() {
+                if let Some(controlled) = job.controlled.take() {
+                    hex_export::render_prepared_with_options(
+                        hex_export::ExportJobSpec {
+                            path: &job.path,
+                            revision: job.prepared,
+                            resources: Some(&resources),
+                            start: controlled.start,
+                            frames: job.frames,
+                            signal: controlled.signal,
+                            format: controlled.format,
+                            control: &controlled.control,
+                            publication: &controlled.publication,
+                        },
+                        controlled.options,
+                        None,
                     )
                     .map_err(ExportFailure::from)
                 } else {
@@ -250,35 +261,66 @@ pub(crate) fn run_export_worker_with_recovery(config: ExportWorkerConfig) {
                     .controlled
                     .take()
                     .unwrap_or_else(ControlledExport::whole_main);
-                hex_export::render_control_sampler_with_policy(
-                    hex_export::ExportJobSpec {
-                        path: &job.path,
-                        revision: job.prepared,
-                        resources: None,
-                        start: controlled.start,
-                        frames: job.frames,
-                        signal: controlled.signal,
-                        format: controlled.format,
-                        control: &controlled.control,
-                        publication: &controlled.publication,
-                    },
-                    sources,
-                )
-                .map_err(ExportFailure::from)
+                let source_rate = job.prepared.arrangement().sample_rate();
+                if let Err(err) = controlled.options.validate() {
+                    Err(ExportFailure::from(err))
+                } else if !controlled.options.is_identity(source_rate) {
+                    Err(ExportFailure::from(hex_export::ExportError::Invalid(
+                        "target sample-rate conversion and normalization are not yet supported for private sampler export",
+                    )))
+                } else {
+                    hex_export::render_control_sampler_with_policy(
+                        hex_export::ExportJobSpec {
+                            path: &job.path,
+                            revision: job.prepared,
+                            resources: None,
+                            start: controlled.start,
+                            frames: job.frames,
+                            signal: controlled.signal,
+                            format: controlled.format,
+                            control: &controlled.control,
+                            publication: &controlled.publication,
+                        },
+                        sources,
+                    )
+                    .map_err(ExportFailure::from)
+                }
             } else {
                 // Every service request carries controlled parts; a bare job
                 // renders as the automatic whole-project Main export.
                 let controlled = job.controlled.unwrap_or_else(ControlledExport::whole_main);
-                exporter(
-                    &job.path,
-                    &job.prepared,
-                    controlled.start,
-                    job.frames,
-                    controlled.signal,
-                    controlled.format,
-                    &controlled.control,
-                    &controlled.publication,
-                )
+                let source_rate = job.prepared.arrangement().sample_rate();
+                if let Err(err) = controlled.options.validate() {
+                    Err(ExportFailure::from(err))
+                } else if !controlled.options.is_identity(source_rate) {
+                    hex_export::render_prepared_with_options(
+                        hex_export::ExportJobSpec {
+                            path: &job.path,
+                            revision: job.prepared,
+                            resources: None,
+                            start: controlled.start,
+                            frames: job.frames,
+                            signal: controlled.signal,
+                            format: controlled.format,
+                            control: &controlled.control,
+                            publication: &controlled.publication,
+                        },
+                        controlled.options,
+                        None,
+                    )
+                    .map_err(ExportFailure::from)
+                } else {
+                    exporter(
+                        &job.path,
+                        &job.prepared,
+                        controlled.start,
+                        job.frames,
+                        controlled.signal,
+                        controlled.format,
+                        &controlled.control,
+                        &controlled.publication,
+                    )
+                }
             };
             (
                 job.job_id,

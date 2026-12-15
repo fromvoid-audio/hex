@@ -208,6 +208,7 @@ fn export_pcm(service: &Service, revision: &Event, destination: &Path) -> Vec<he
             format: ExportFormat::Float32,
             publication: hex_session::service::ExportPublication::CreateNew,
             control: ExportControl::default(),
+            options: hex_session::service::ExportOptions::default(),
         },
     );
     assert_eq!(queued.state.revision, revision.state.revision);

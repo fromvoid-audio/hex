@@ -159,6 +159,7 @@ fn desktop_save_collects_before_and_after_bounces_and_reopens_a_moved_folder() {
                 signal: hex_export::ExportSignal::Main,
                 control: ExportControl::default(),
                 format: hex_export::ExportFormat::Pcm16,
+                options: hex_export::ExportOptions::default(),
             })
             .unwrap();
         next(&service);

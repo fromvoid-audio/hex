@@ -125,6 +125,7 @@ fn ordinary_export_source_remains_charged_through_new_cancel_and_physical_comple
                 control: control.clone(),
                 format: hex_export::ExportFormat::Pcm16,
                 publication: ExportPublication::CreateNew,
+                options: hex_export::ExportOptions::default(),
             },
         );
         entered.recv_timeout(Duration::from_secs(5)).unwrap();

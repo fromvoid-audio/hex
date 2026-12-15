@@ -1075,6 +1075,7 @@ mod unit_tests {
                 control: control.clone(),
                 format: hex_session::service::ExportFormat::Pcm16,
                 publication: hex_session::service::ExportPublication::CreateNew,
+                options: hex_session::service::ExportOptions::default(),
             },
             Request::Undo,
             Request::Open("confirmed.hex".into()),

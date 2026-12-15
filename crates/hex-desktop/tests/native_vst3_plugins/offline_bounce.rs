@@ -299,6 +299,7 @@ fn native_effect_export_case(limit: u64, refusal: Option<&str>) {
             control: ExportControl::default(),
             format: hex_export::ExportFormat::Pcm16,
             publication: hex_session::service::ExportPublication::confirmed_save(&path).unwrap(),
+            options: hex_session::service::ExportOptions::default(),
         },
     );
     assert!(queued.error.is_none(), "{:?}", queued.error);

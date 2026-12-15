@@ -11,6 +11,7 @@ fn export_pcm(service: &Service, path: PathBuf) -> Vec<[i16; 2]> {
             control: Default::default(),
             format: hex_export::ExportFormat::Pcm16,
             publication: ExportPublication::CreateNew,
+            options: hex_export::ExportOptions::default(),
         })
         .unwrap();
     assert!(event(service).error.is_none());

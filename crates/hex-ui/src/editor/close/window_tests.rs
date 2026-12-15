@@ -649,6 +649,7 @@ fn failed_gesture_compile_refuses_deferred_save_and_export(cx: &mut TestAppConte
             control: export_control.clone(),
             format: hex_session::service::ExportFormat::Pcm16,
             publication: hex_session::service::ExportPublication::CreateNew,
+            options: hex_session::service::ExportOptions::default(),
         }));
         view.persistence.export_control = Some(export_control.clone());
         view.persistence.export_window = Some(handle);
