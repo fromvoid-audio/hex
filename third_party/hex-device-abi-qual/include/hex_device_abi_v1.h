@@ -48,7 +48,8 @@ extern "C" {
 /* With HEX_CAP_TYPED_PARAMETERS, flags=0 is linear float. For a boolean
  * declare min=0, max=1 and default and event values of exactly 0 or 1. */
 #define HEX_PARAM_BOOLEAN 1u
-/* Choice range 0..N-1, 2..64 names. parameter_descriptor receives
+/* Choice range 0..N-1, 2..64 names (1 allowed for instrument setup only).
+   parameter_descriptor receives
    HEX_CHOICE_QUERY | (index << 8) | choice. Return the same ID with
    the choice label as name and a valid descriptor. */
 #define HEX_PARAM_CHOICE 32u

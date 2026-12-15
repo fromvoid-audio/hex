@@ -1,5 +1,6 @@
 //! Stock voice engines linked independently into signed comparison modules.
 //! Only fixed-size C buffers and opaque instance handles cross the boundary.
+use hex_devices::operator_state::OPERATOR_TYPE_ID;
 use hex_lattice::{
     DevicePreparationContext, EMPTY_DEVICE_RESOURCES, MutableInstrumentRuntime,
     NativeInstrumentDefinition, NativeInstrumentEvent as Event,
@@ -17,13 +18,45 @@ fn definition(name: &[u8; 128]) -> Option<&'static dyn NativeInstrumentDefinitio
         .ok()?
         .definition(id)
 }
-fn metadata(name: &[u8; 128]) -> Option<Vec<ParameterDescriptor>> {
-    let d = definition(name)?;
-    d.descriptors_for_state(&d.default_state().ok()?).ok()
+// Every library has one compile-time source ID. Resolve the real default
+// patch and its runtime grants once, on control, including fixed selectors.
+struct Metadata {
+    descriptors: Vec<ParameterDescriptor>,
+    live: Vec<ParameterId>,
+}
+fn metadata(name: &[u8; 128]) -> Option<&'static Metadata> {
+    static CACHE: std::sync::OnceLock<Option<Metadata>> = std::sync::OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            let d = definition(name)?;
+            let state = d.default_state().ok()?;
+            let mut descriptors = d.descriptors_for_state(&state).ok()?;
+            let live = if d.type_id() == OPERATOR_TYPE_ID {
+                for desc in &mut descriptors {
+                    desc.default = d.read_parameter(&state, desc.id).ok()?;
+                }
+                let ctx = DevicePreparationContext {
+                    sample_rate: 48000,
+                    tuning: &TuningTable::default(),
+                    resources: &EMPTY_DEVICE_RESOURCES,
+                };
+                let prepared = d.prepare_instrument(&state, &ctx).ok()?;
+                let factory = prepared.prepare_mutable_continuation_runtime().ok()??;
+                factory
+                    .parameter_automation_descriptors()
+                    .iter()
+                    .map(|d| d.id)
+                    .collect()
+            } else {
+                descriptors.iter().map(|d| d.id).collect()
+            };
+            Some(Metadata { descriptors, live })
+        })
+        .as_ref()
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn synth_count(name: &[u8; 128]) -> u32 {
-    metadata(name).map_or(0, |v| v.len() as u32)
+    metadata(name).map_or(0, |m| m.descriptors.len() as u32)
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn synth_param(
@@ -31,7 +64,9 @@ pub extern "C" fn synth_param(
     index: u32,
     out: &mut AbiParameterDescriptor,
 ) -> bool {
-    metadata(name).is_some_and(|ds| parameters::describe(&ds, index, out, |_| false))
+    metadata(name).is_some_and(|m| {
+        parameters::describe(&m.descriptors, index, out, |id| !m.live.contains(&id))
+    })
 }
 struct Controls {
     ids: Vec<ParameterId>,
@@ -52,20 +87,22 @@ impl Controls {
     fn set(&mut self, e: &AbiParamEvent) -> Option<()> {
         let i = self.ids.iter().position(|x| x.value() == e.parameter_id)?;
         let d = self.descriptors.get(i)?;
-        let v = match d.kind {
-            ParameterKind::Float { .. } => ParameterValue::Float(e.value),
-            ParameterKind::Bool if matches!(e.value, 0. | 1.) => {
-                ParameterValue::Bool(e.value == 1.)
-            }
-            ParameterKind::Choice { .. } if e.value >= 0. && e.value.fract() == 0. => {
-                ParameterValue::Choice(e.value as u32)
-            }
-            _ => return None,
-        };
-        d.validate(v).ok()?;
+        let v = typed(d, e.value)?;
         *self.values.get_mut(i)? = v;
         Some(())
     }
+}
+fn typed(d: &ParameterDescriptor, value: f32) -> Option<ParameterValue> {
+    let v = match d.kind {
+        ParameterKind::Float { .. } => ParameterValue::Float(value),
+        ParameterKind::Bool if matches!(value, 0. | 1.) => ParameterValue::Bool(value == 1.),
+        ParameterKind::Choice { .. } if value >= 0. && value.fract() == 0. => {
+            ParameterValue::Choice(value as u32)
+        }
+        _ => return None,
+    };
+    d.validate(v).ok()?;
+    Some(v)
 }
 mod sine;
 
@@ -85,15 +122,49 @@ pub extern "C" fn synth_new(name: &[u8; 128], sample_rate: u32) -> Option<Box<Sy
     if d.type_id() == hex_devices::SINE_INSTRUMENT_TYPE_ID {
         return Some(Box::new(Synth::Analytic(sine::Bank::new(sample_rate)?)));
     }
-    let descriptors = metadata(name)?;
+    prepare(name, sample_rate, None)
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn synth_prepare(
+    name: &[u8; 128],
+    sample_rate: u32,
+    values: &[f32; PACKAGE_ABI_WIDE_PARAMS as usize],
+    count: u32,
+) -> Option<Box<Synth>> {
+    prepare(name, sample_rate, Some(values.get(..count as usize)?))
+}
+fn prepare(name: &[u8; 128], sample_rate: u32, values: Option<&[f32]>) -> Option<Box<Synth>> {
+    let d = definition(name)?;
+    let meta = metadata(name)?;
+    let mut state = d.default_state().ok()?;
+    if let Some(bank) = values {
+        if bank.len() != meta.descriptors.len() {
+            return None;
+        }
+        for (desc, &value) in meta.descriptors.iter().zip(bank) {
+            let v = typed(desc, value)?;
+            if v != desc.default {
+                state = d.patch_parameter(&state, desc.id, v).ok()?;
+            }
+        }
+    }
     let ctx = DevicePreparationContext {
         sample_rate,
         tuning: &TuningTable::default(),
         resources: &EMPTY_DEVICE_RESOURCES,
     };
-    let prepared = d.prepare_instrument(&d.default_state().ok()?, &ctx).ok()?;
-    let factory = prepared.prepare_mutable_runtime().ok()??;
-    if descriptors != factory.parameter_automation_descriptors() || descriptors.len() > 64 {
+    let prepared = d.prepare_instrument(&state, &ctx).ok()?;
+    let factory = if d.type_id() == OPERATOR_TYPE_ID {
+        prepared.prepare_mutable_continuation_runtime().ok()??
+    } else {
+        prepared.prepare_mutable_runtime().ok()??
+    };
+    let descriptors = factory.parameter_automation_descriptors().to_vec();
+    if descriptors
+        .iter()
+        .map(|desc| desc.id)
+        .ne(meta.live.iter().copied())
+    {
         return None;
     }
     Some(Box::new(Synth::Mutable(Voices {
@@ -232,7 +303,7 @@ pub extern "C" fn synth_render(
     s: &mut Synth,
     audio: &mut [[f32; 2]; 512],
     frames: u32,
-    params: &[AbiParamEvent; 64],
+    params: &[AbiParamEvent; PACKAGE_ABI_WIDE_PARAMS as usize],
     np: u32,
     notes: &[AbiNoteEvent; 64],
     nn: u32,

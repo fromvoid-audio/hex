@@ -28,9 +28,6 @@ pub fn describe(
         }
         ParameterKind::Choice { labels } => {
             out.flags = PARAM_CHOICE;
-            if is_setup(d.id) {
-                out.flags |= PARAM_SETUP;
-            }
             out.max = (labels.len() - 1) as f32;
             if label_query {
                 let Some(text) = labels.get((index & 255) as usize) else {
@@ -52,6 +49,9 @@ pub fn describe(
                     ParameterPresentation::LinearAmplitudeDecibels => PARAM_AMPLITUDE,
                 };
         }
+    }
+    if is_setup(d.id) {
+        out.flags |= PARAM_SETUP;
     }
     out.default_value = match d.default {
         ParameterValue::Bool(b) => u8::from(b) as f32,

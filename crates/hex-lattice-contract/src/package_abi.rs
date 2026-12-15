@@ -437,7 +437,10 @@ impl AbiParameterDescriptor {
             PARAM_CHOICE => {
                 self.min == 0.
                     && self.max.fract() == 0.
-                    && (1.0..=63.).contains(&self.max)
+                    && ((1.0..=63.).contains(&self.max)
+                        || (self.max == 0.
+                            && self.flags & PARAM_SETUP != 0
+                            && capabilities & CAP_INSTRUMENT_PREPARE != 0))
                     && self.default_value.fract() == 0.
             }
             PARAM_LOG => self.min > 0.,
@@ -1045,7 +1048,24 @@ mod tests {
             param.parameter_flags(CAP_TYPED_PARAMETERS | CAP_EFFECT_PREPARE),
             Ok(PARAM_CHOICE | PARAM_SETUP)
         );
+        param.max = 0.;
+        param.default_value = 0.;
+        assert!(
+            param
+                .parameter_flags(CAP_TYPED_PARAMETERS | CAP_INSTRUMENT_PREPARE)
+                .is_ok()
+        );
+        assert!(
+            param
+                .parameter_flags(CAP_TYPED_PARAMETERS | CAP_EFFECT_PREPARE)
+                .is_err()
+        );
         param.flags = PARAM_CHOICE;
+        assert!(
+            param
+                .parameter_flags(CAP_TYPED_PARAMETERS | CAP_INSTRUMENT_PREPARE)
+                .is_err()
+        );
         param.max = 63.;
         assert_eq!(
             param.parameter_flags(CAP_TYPED_PARAMETERS),
