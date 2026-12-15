@@ -805,6 +805,15 @@ fn build_pipelined_compensated_revision(
     else {
         panic!("expected return track");
     };
+    // Exercise both tap positions across wide blocks and the narrow fallback.
+    editor
+        .execute(Command::from(
+            hex_project::TrackCommand::SetReturnPreFader {
+                return_track: ret_a,
+                pre_fader: true,
+            },
+        ))
+        .unwrap();
     editor
         .execute(Command::from(
             hex_project::DeviceCommand::InsertReturnDevice {
