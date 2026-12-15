@@ -222,11 +222,13 @@ fn production_eq_and_global_submit_the_same_clipped_fill_and_trace_system(cx: &m
             let neutral = cx.new(|cx| ResponseGraph::new(cx, "spectrum-neutral-owner", STYLE));
             let layers = SpectrumPlotLayers::new(vec![
                 SpectrumPlotLayer {
+                    trace: None,
                     points: points(),
                     peak: None,
                     color: 0xff6655,
                 },
                 SpectrumPlotLayer {
+                    trace: None,
                     points: points(),
                     peak: Some(peak_points()),
                     color: 0x55ddff,
@@ -439,6 +441,47 @@ impl Render for BudgetFixture {
 }
 
 #[gpui::test]
+fn independent_lines_replace_live_outlines_above_both_fills(cx: &mut TestAppContext) {
+    let handle = *cx.add_window(|_, _| Empty);
+    let colors = [0xff6655, 0x55ddff];
+    let layers = SpectrumPlotLayers::new(
+        colors
+            .into_iter()
+            .map(|color| SpectrumPlotLayer {
+                points: points(),
+                trace: Some(peak_points()),
+                peak: None,
+                color,
+            })
+            .collect(),
+    )
+    .unwrap();
+    cx.update_window(handle, |_, window, cx| {
+        window.replace_root(cx, |_, _| BudgetFixture { layers })
+    })
+    .unwrap();
+    let visual = VisualTestContext::from_window(handle, cx);
+    RECORDS.with(|r| *r.borrow_mut() = Some(Vec::new()));
+    visual.simulate_resize(size(px(440.0), px(200.0)));
+    visual.run_until_parked();
+    let records = RECORDS.with(|r| r.borrow_mut().take().unwrap());
+    assert!(!records.is_empty());
+    assert_eq!(records.len() % 4, 0);
+    for frame in records.chunks_exact(4) {
+        for (index, record) in frame.iter().enumerate() {
+            let (pass, curve) = if index < 2 {
+                (Pass::Fill, points())
+            } else {
+                (Pass::Trace, peak_points())
+            };
+            assert_eq!(record.pass, pass);
+            assert_eq!(record.color, colors[index % 2]);
+            assert!(matches!(record.commands[0], Command::Move(p) if p == curve[0]));
+        }
+    }
+}
+
+#[gpui::test]
 fn production_active_fill_budget_ignores_silent_and_invalid_layers(cx: &mut TestAppContext) {
     let handle = *cx.add_window(|_, _| Empty);
     let fixture = cx
@@ -452,11 +495,13 @@ fn production_active_fill_budget_ignores_silent_and_invalid_layers(cx: &mut Test
     visual.simulate_resize(size(px(440.0), px(200.0)));
     visual.run_until_parked();
     let active = SpectrumPlotLayer {
+        trace: None,
         points: points(),
         peak: None,
         color: 0xff6655,
     };
     let floor = SpectrumPlotLayer {
+        trace: None,
         points: vec![[0.0, 0.0], [1.0, 0.0]],
         peak: None,
         color: 0x55ddff,
@@ -479,7 +524,7 @@ fn production_active_fill_budget_ignores_silent_and_invalid_layers(cx: &mut Test
             vec![invalid.clone(); invalid_count],
         ]
         .concat();
-        assert!(layers.len() <= 257);
+        assert!(layers.len() <= MAX_LAYERS);
         RECORDS.with(|r| *r.borrow_mut() = Some(Vec::new()));
         fixture.update(cx, |view, cx| {
             view.layers = SpectrumPlotLayers::new(layers).unwrap();
@@ -575,7 +620,7 @@ fn shared_fill_budget_skips_malformed_layers_without_bypassing_total_input_cap(
         (points(), 0x55ddff, px(5.0)),
         (vec![[0.0, 0.0], [1.0, 0.0]], 0x55ddff, px(1.0)),
     ];
-    for (supplied, active_count) in [(257, 1), (258, 1), (257, 0)] {
+    for (supplied, active_count) in [(MAX_LAYERS, 1), (MAX_LAYERS + 1, 1), (MAX_LAYERS, 0)] {
         let mut layers = (0..supplied)
             .map(|i| invalid[i % invalid.len()].clone())
             .collect::<Vec<_>>();
@@ -589,7 +634,7 @@ fn shared_fill_budget_skips_malformed_layers_without_bypassing_total_input_cap(
         });
         visual.run_until_parked();
         let records = RECORDS.with(|r| r.borrow_mut().take().unwrap());
-        if supplied > 257 || active_count == 0 {
+        if supplied > MAX_LAYERS || active_count == 0 {
             assert!(
                 records.is_empty(),
                 "total {supplied}/active {active_count}: cap and empty output remain strict"

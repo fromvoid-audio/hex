@@ -316,6 +316,9 @@ impl ProjectCore {
                 self.clear();
                 return None;
             };
+            if layer == 0 {
+                self.insight.observe_spectrum(&frame.bins_dbfs);
+            }
             ballistics.apply(&mut frame, pending.elapsed);
             if let Some(slot) = pending.frames.get_mut(layer) {
                 *slot = frame;
@@ -329,6 +332,7 @@ impl ProjectCore {
                     .analyze(&self.reference_window)
                     .ok()
                     .map(|mut frame| {
+                        self.reference_insight.observe_spectrum(&frame.bins_dbfs);
                         self.reference_ballistics.apply(&mut frame, pending.elapsed);
                         Arc::new(frame)
                     })

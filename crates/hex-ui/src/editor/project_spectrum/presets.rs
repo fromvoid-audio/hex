@@ -118,6 +118,7 @@ impl RangePreset {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::editor) enum PeakMode {
     #[default]
+    Rms,
     Decay,
     Hold,
     Off,
@@ -126,6 +127,7 @@ pub(in crate::editor) enum PeakMode {
 impl PeakMode {
     pub(super) fn label(self) -> &'static str {
         match self {
+            Self::Rms => "rms",
             Self::Decay => "pk",
             Self::Hold => "max",
             Self::Off => "off",
@@ -134,7 +136,8 @@ impl PeakMode {
 
     pub(super) fn next(self) -> Self {
         match self {
-            Self::Decay => Self::Hold,
+            Self::Rms => Self::Hold,
+            Self::Decay => Self::Rms,
             Self::Hold => Self::Off,
             Self::Off => Self::Decay,
         }

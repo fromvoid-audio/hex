@@ -87,6 +87,21 @@ fn project_spectrum_layers_preserve_all_members_colors_and_clear_replaced_contex
                 view.tracks.selection.select(&project, *last, true, false);
             }
             let now = Instant::now();
+            if count == 256 {
+                let mut comparison = result(view, now);
+                comparison.reference_frame = Some(Arc::new(comparison.frames[0].clone()));
+                comparison.reference_insight = Some(Arc::default());
+                view.device_panel.project_spectrum.result = Some(comparison);
+                view.device_panel
+                    .project_spectrum
+                    .set_compare_reference(true);
+                let layers = view.project_spectrum_layers(now, &*cx);
+                assert_eq!(layers.len(), count + 2);
+                assert!(layers[count..].iter().all(|layer| layer.trace.is_some()));
+                view.device_panel
+                    .project_spectrum
+                    .set_compare_reference(false);
+            }
             view.device_panel.project_spectrum.result = Some(result(view, now));
             let layers = view.project_spectrum_layers(now, &*cx);
             assert_eq!(

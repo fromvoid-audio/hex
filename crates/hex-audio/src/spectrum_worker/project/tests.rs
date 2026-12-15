@@ -294,6 +294,44 @@ fn real_independent_tones_keep_stereo_power_and_master_on_one_window() {
     );
 }
 #[test]
+fn master_and_reference_publish_independent_tonal_balance_and_clear_inactive_reference() {
+    let (mut capture, mut reader, mut worker) = channel(48_000).unwrap();
+    let selection = selected(&[]);
+    let now = Instant::now();
+    for sequence in 0..FFT_SIZE / MAX_CAPTURE_FRAMES {
+        let tone: [Frame; MAX_CAPTURE_FRAMES] = std::array::from_fn(|i| {
+            let phase = (sequence * MAX_CAPTURE_FRAMES + i) as f32 * std::f32::consts::TAU * 64.0
+                / FFT_SIZE as f32;
+            [phase.sin() * 0.5; 2]
+        });
+        capture.begin(Some(selection), MAX_CAPTURE_FRAMES, true);
+        capture.observe(ProjectSignal::Master, 0, &tone);
+        capture.observe_reference(0, &tone.map(|frame| [frame[0] * 0.25; 2]));
+        capture.finish(now, 11, true);
+        worker.poll(now);
+    }
+    let result = reader.latest_at(now, selection).unwrap();
+    let peak = |insight: &MainInsight| {
+        insight
+            .rms_dbfs
+            .iter()
+            .copied()
+            .fold(f32::NEG_INFINITY, f32::max)
+    };
+    let main = peak(&result.main_insight);
+    let reference = peak(result.reference_insight.as_deref().unwrap());
+    assert!((main - reference - 12.0412).abs() < 0.01);
+    let next = now + selection.analysis_interval();
+    capture.begin(Some(selection), MAX_CAPTURE_FRAMES, true);
+    capture.observe(ProjectSignal::Master, 0, &[[0.0; 2]; MAX_CAPTURE_FRAMES]);
+    capture.finish(next, 11, true);
+    worker.poll(next);
+    let result = reader.latest_at(next, selection).unwrap();
+    assert!(result.reference_insight.is_none());
+    assert!(peak(&result.main_insight) > main - 3.0);
+}
+
+#[test]
 fn rates_silence_nonfinite_and_wrong_publication_reset_every_layer() {
     for rate in [8_000, 44_100, 48_000, 96_000, 192_000] {
         let (mut capture, mut reader, mut worker) = channel(rate).unwrap();
