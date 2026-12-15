@@ -2,13 +2,28 @@
 
 use super::runtime::InstalledInstrumentRuntime;
 use crate::*;
+use hex_lattice_contract::package_abi::{CAP_NOTE_PITCH_TIMBRE, CAP_NOTE_SLOTS, NOTE_SLOT_COUNT};
 
 impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
+    fn held_note(&self, occurrence: u64) -> Option<(usize, u8)> {
+        self.active_occurrences
+            .iter()
+            .enumerate()
+            .find_map(|(slot, entry)| {
+                entry
+                    .filter(|(id, _)| *id == occurrence)
+                    .map(|(_, pitch)| (slot, pitch))
+            })
+    }
+
     pub(super) fn translate_event(
         &mut self,
         ev: NativeInstrumentEvent,
         local_offset: u32,
     ) -> Option<AbiNoteEvent> {
+        let slotted = self.capabilities & CAP_NOTE_SLOTS != 0;
+        // The fixed occurrence table has exactly NOTE_SLOT_COUNT entries.
+        let channel = |slot: usize| if slotted { slot as u8 } else { 0 };
         match ev {
             NativeInstrumentEvent::NoteOn {
                 occurrence_id,
@@ -16,15 +31,14 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                 velocity,
                 ..
             } => {
-                if let Some(slot) = self.active_occurrences.iter_mut().find(|s| s.is_none()) {
-                    *slot = Some((occurrence_id, pitch));
-                }
+                let slot = self.active_occurrences.iter().position(Option::is_none)?;
+                self.active_occurrences[slot] = Some((occurrence_id, pitch));
                 let detune_cents = self.note_detune_cents[usize::from(pitch.min(127))];
                 Some(AbiNoteEvent {
                     sample_offset: local_offset,
                     kind: NOTE_EVENT_ON,
                     note: pitch,
-                    channel: 0,
+                    channel: channel(slot),
                     reserved0: 0,
                     velocity: f32::from(velocity) / 127.0,
                     detune_cents,
@@ -32,12 +46,8 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                 })
             }
             NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
-                let slot = self
-                    .active_occurrences
-                    .iter_mut()
-                    .find(|s| matches!(s, Some((id, _)) if *id == occurrence_id))?;
-                let pitch = slot.map(|(_, p)| p).unwrap_or(0);
-                *slot = None;
+                let (slot, pitch) = self.held_note(occurrence_id)?;
+                self.active_occurrences[slot] = None;
                 if self.max_release_tail_frames > 0 {
                     self.tail_frames_remaining = self.max_release_tail_frames;
                 }
@@ -45,7 +55,7 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                     sample_offset: local_offset,
                     kind: NOTE_EVENT_OFF,
                     note: pitch,
-                    channel: 0,
+                    channel: channel(slot),
                     reserved0: 0,
                     velocity: 0.0,
                     detune_cents: 0.0,
@@ -57,15 +67,12 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                 value,
                 ..
             } => {
-                let pitch = self.active_occurrences.iter().find_map(|s| {
-                    s.filter(|(id, _)| *id == occurrence_id.get())
-                        .map(|(_, p)| p)
-                })?;
+                let (slot, pitch) = self.held_note(occurrence_id.get())?;
                 Some(AbiNoteEvent {
                     sample_offset: local_offset,
                     kind: NOTE_EVENT_PRESSURE,
                     note: pitch,
-                    channel: 0,
+                    channel: channel(slot),
                     reserved0: 0,
                     velocity: f32::from(value) / 127.0,
                     detune_cents: 0.0,
@@ -77,15 +84,12 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                 cents,
                 ..
             } => {
-                let pitch = self.active_occurrences.iter().find_map(|s| {
-                    s.filter(|(id, _)| *id == occurrence_id.get())
-                        .map(|(_, p)| p)
-                })?;
+                let (slot, pitch) = self.held_note(occurrence_id.get())?;
                 Some(AbiNoteEvent {
                     sample_offset: local_offset,
                     kind: NOTE_EVENT_PITCH_BEND,
                     note: pitch,
-                    channel: 0,
+                    channel: channel(slot),
                     reserved0: 0,
                     velocity: 0.0,
                     detune_cents: f32::from(cents),
@@ -97,15 +101,16 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                 value,
                 ..
             } => {
-                let pitch = self.active_occurrences.iter().find_map(|s| {
-                    s.filter(|(id, _)| *id == occurrence_id.get())
-                        .map(|(_, p)| p)
-                })?;
+                let (slot, pitch) = self.held_note(occurrence_id.get())?;
                 Some(AbiNoteEvent {
                     sample_offset: local_offset,
                     kind: NOTE_EVENT_CC,
                     note: NOTE_EVENT_CC_TIMBRE,
-                    channel: pitch,
+                    channel: if slotted {
+                        NOTE_SLOT_COUNT + channel(slot)
+                    } else {
+                        pitch
+                    },
                     reserved0: 0,
                     velocity: f32::from(value) / 127.0,
                     detune_cents: 0.0,
@@ -273,7 +278,7 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                     cents,
                     ..
                 } => {
-                    if !self.supports_note_expression() {
+                    if self.capabilities & (CAP_NOTE_EXPRESSION | CAP_NOTE_PITCH_TIMBRE) == 0 {
                         return Err(NativeInstrumentRuntimeError::UnsupportedNotePressure);
                     }
                     if !(-9600..=9600).contains(&cents)
@@ -289,7 +294,7 @@ impl<const N: usize, const R: usize> InstalledInstrumentRuntime<N, R> {
                     value,
                     ..
                 } => {
-                    if !self.supports_note_expression() {
+                    if self.capabilities & (CAP_NOTE_EXPRESSION | CAP_NOTE_PITCH_TIMBRE) == 0 {
                         return Err(NativeInstrumentRuntimeError::UnsupportedNotePressure);
                     }
                     if value > 127

@@ -29,8 +29,10 @@ static int32_t describe(HexAbiDescriptor *d) {
     *d = (HexAbiDescriptor){
         .struct_size = sizeof(*d), .magic = HEX_PACKAGE_ABI_MAGIC,
         .abi_version = 1, .device_kind = HEX_DEVICE_KIND_INSTRUMENT,
-        .state_version = 1, .ui_version = 1, .package_major = 1, .package_patch = PREPARE + 2 * RESOURCE_TAIL,
+        .state_version = 1, .ui_version = 1, .package_major = 1, .package_patch = 1 + PREPARE + 2 * RESOURCE_TAIL,
         .capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_ZERO_LATENCY |
+            HEX_CAP_NOTE_SLOTS | (PITCH_TIMBRE ? HEX_CAP_NOTE_PITCH_TIMBRE : 0) |
+            (EXPRESSIVE ? HEX_CAP_NOTE_EXPRESSION : 0) |
             (PREPARE ? HEX_CAP_INSTRUMENT_PREPARE | HEX_CAP_PREPARED_TAIL : 0) |
             (BORROWED ? HEX_CAP_BORROWED_RESOURCES | HEX_CAP_RESOURCE_PREPARE : 0) |
             (RESOURCE_TAIL ? HEX_CAP_RESOURCE_TAIL | HEX_CAP_STATE_PERSISTENCE : 0) |

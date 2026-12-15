@@ -85,6 +85,13 @@ extern "C" {
  * CAN_SELECT returns 0 or 1. REQUESTED returns 0 or 1 + index + (lane << 32)
  * using uint64_t arithmetic. Commands return zero and must not fail. */
 #define HEX_CAP_AUDITION (1ull << 23)
+/* Instrument note-on/off and per-note pressure/bend carry a held slot in
+   channel (0..15). Per-note CC74 carries 16 + slot. Release frees the slot.
+   Requires note events and either channel expression or instrument reset. */
+#define HEX_CAP_NOTE_SLOTS (1ull << 24)
+#define HEX_NOTE_SLOT_COUNT 16u
+/* Per-note pitch and timbre only. HEX_CAP_NOTE_EXPRESSION also accepts pressure. */
+#define HEX_CAP_NOTE_PITCH_TIMBRE (1ull << 25)
 #define HEX_AUDITION_CAN_SELECT 0u
 #define HEX_AUDITION_REQUESTED 1u
 #define HEX_AUDITION_SELECT 2u

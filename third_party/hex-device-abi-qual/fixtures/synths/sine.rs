@@ -5,7 +5,7 @@ use hex_lattice_contract::package_abi::*;
 
 struct Voice {
     note: PreparedVoice,
-    pitch: u8,
+    slot: u8,
     age: u64,
     gate: u64,
 }
@@ -45,7 +45,7 @@ impl Bank {
                 }
                 self.voices.push(Voice {
                     note,
-                    pitch: event.note,
+                    slot: event.channel,
                     age: 0,
                     gate: u64::MAX,
                 });
@@ -54,7 +54,7 @@ impl Bank {
                 let v = self
                     .voices
                     .iter_mut()
-                    .find(|v| v.pitch == event.note && v.gate == u64::MAX)?;
+                    .find(|v| v.slot == event.channel && v.gate == u64::MAX)?;
                 v.gate = v.age;
             }
             _ => return None,

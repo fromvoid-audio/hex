@@ -62,7 +62,7 @@ use std::any::Any;
 use std::path::Path;
 use std::sync::Arc;
 
-const MAX_PACKAGE_VOICES: usize = 16;
+const MAX_PACKAGE_VOICES: usize = hex_lattice_contract::package_abi::NOTE_SLOT_COUNT as usize;
 const PARAM_TABLE_MAGIC: [u8; 4] = *b"HXPM";
 const EMPTY_MONO_PCM: &[f32] = &[];
 

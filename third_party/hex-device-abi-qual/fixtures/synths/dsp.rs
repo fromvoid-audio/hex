@@ -135,7 +135,7 @@ pub enum Synth {
 pub struct Voices {
     runtime: Box<dyn MutableInstrumentRuntime>,
     controls: Controls,
-    held: [Option<(u8, u64)>; 16],
+    held: [Option<(u8, u64)>; NOTE_SLOT_COUNT as usize],
     serial: u64,
 }
 #[unsafe(no_mangle)]
@@ -233,7 +233,7 @@ fn voices(
             values: descriptors.iter().map(|d| d.default).collect(),
             descriptors,
         },
-        held: [None; 16],
+        held: [None; NOTE_SLOT_COUNT as usize],
         serial: 0,
     }))
 }
@@ -241,14 +241,22 @@ fn voices(
 pub extern "C" fn synth_free(_synth: Box<Synth>) {}
 
 impl Voices {
-    // ABI v1 carries pitches. Resolve overlapping occurrences oldest first.
+    fn occurrence(&self, slot: u8) -> Option<std::num::NonZeroU64> {
+        let (_, id) = (*self.held.get(usize::from(slot))?)?;
+        std::num::NonZeroU64::new(id)
+    }
+
     fn event(&mut self, e: &AbiNoteEvent, frame_offset: usize) -> Option<Event> {
         let value = (e.velocity * 127.).round() as u8;
         Some(match e.kind {
             NOTE_EVENT_ON => {
                 let occurrence_id = self.serial.checked_add(1)?;
                 self.serial = occurrence_id;
-                *self.held.iter_mut().find(|x| x.is_none())? = Some((e.note, occurrence_id));
+                let entry = self.held.get_mut(usize::from(e.channel))?;
+                if entry.is_some() {
+                    return None;
+                }
+                *entry = Some((e.note, occurrence_id));
                 Event::NoteOn {
                     frame_offset,
                     occurrence_id,
@@ -257,15 +265,18 @@ impl Voices {
                 }
             }
             NOTE_EVENT_OFF => {
-                let slot = self
-                    .held
-                    .iter_mut()
-                    .filter(|x| x.is_some_and(|(p, _)| p == e.note))
-                    .min_by_key(|x| x.map(|(_, id)| id))?;
-                let (_, occurrence_id) = slot.take()?;
+                let slot = self.held.get_mut(usize::from(e.channel))?;
+                let (_, occurrence_id) = slot.take().filter(|(pitch, _)| *pitch == e.note)?;
                 Event::NoteOff {
                     frame_offset,
                     occurrence_id,
+                }
+            }
+            NOTE_EVENT_CC if e.note == NOTE_EVENT_CC_TIMBRE && e.channel >= NOTE_SLOT_COUNT => {
+                Event::NoteTimbre {
+                    frame_offset,
+                    occurrence_id: self.occurrence(e.channel - NOTE_SLOT_COUNT)?,
+                    value,
                 }
             }
             NOTE_EVENT_CC => Event::ControlChange {
@@ -283,6 +294,16 @@ impl Voices {
             NOTE_EVENT_PRESSURE if e.note == NOTE_EVENT_CHANNEL_WIDE => Event::Expression {
                 frame_offset,
                 expression: Expression::ChannelPressure(value),
+            },
+            NOTE_EVENT_PRESSURE => Event::NotePressure {
+                frame_offset,
+                occurrence_id: self.occurrence(e.channel)?,
+                value,
+            },
+            NOTE_EVENT_PITCH_BEND => Event::NotePitchBend {
+                frame_offset,
+                occurrence_id: self.occurrence(e.channel)?,
+                cents: e.detune_cents as i16,
             },
             _ => return None,
         })
