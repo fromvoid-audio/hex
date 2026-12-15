@@ -286,24 +286,23 @@ mod tests {
             .unwrap();
         let factory = instrument.prepare_mutable_runtime().unwrap().unwrap();
         let mut runtime = MutableInstrumentTrackRuntime::new(factory.as_ref(), 48000).unwrap();
-        let expected_ids: Vec<_> = [
-            2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 16, 17, 19, 20, 21, 22, 24, 25, 26, 27, 29, 30, 31,
-            32,
-        ]
-        .into_iter()
-        .map(ParameterId::from_static)
-        .collect();
+        // FM4 reserves only the four diagonal modulation routes for self-feedback.
+        let expected_ids: Vec<_> = (1..=36)
+            .filter(|id| !matches!(id, 13 | 18 | 23 | 28))
+            .map(ParameterId::from_static)
+            .collect();
+        let expected_bytes = FrozenParameters::quote(expected_ids.len()).unwrap();
         assert_eq!(runtime.frozen_parameters.ids, expected_ids);
         assert_eq!(
             runtime.frozen_parameters.storage_bytes(),
-            FrozenParameters::quote(24)
+            Some(expected_bytes)
         );
         assert_eq!(
             MutableInstrumentTrackRuntime::checkpoint_storage_upper_bound(factory.as_ref(), 48000),
             runtime
                 .declared_pair_bytes()
                 .checked_add(runtime.ledger_capacity_bytes().unwrap())
-                .and_then(|bytes| bytes.checked_add(FrozenParameters::quote(24).unwrap()))
+                .and_then(|bytes| bytes.checked_add(expected_bytes))
         );
         assert!(runtime.with_frozen_parameters(|_, _| ()).is_err());
         runtime.capture_tail_parameters().unwrap();
