@@ -79,6 +79,10 @@ pub fn instrument_panel_type(
         .map_or(id, |definition| definition.editor_type())
 }
 
+pub fn is_sampler(id: hex_lattice_contract::DeviceTypeId) -> bool {
+    instrument_panel_type(id) == crate::sampler::state::TYPE_ID
+}
+
 pub fn is_operator(id: hex_lattice_contract::DeviceTypeId) -> bool {
     instrument_panel_type(id) == crate::operator_state::OPERATOR_TYPE_ID
 }

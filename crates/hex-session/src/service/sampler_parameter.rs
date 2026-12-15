@@ -112,12 +112,16 @@ pub(super) fn patch_sampler_loop_region_state(
 pub(super) fn clear_sampler_state(
     original: &hex_lattice_contract::NativeDeviceState,
 ) -> Result<hex_lattice_contract::NativeDeviceState, String> {
-    if original.type_id().as_str().ok() != Some("hex.instrument.sampler")
+    if !hex_devices::device_previews::is_sampler(original.type_id())
         || hex_engine::is_empty_sampler_state_on_control(original)
     {
         return Err("sampler is already empty".into());
     }
-    hex_devices::sampler::state::empty_state()
+    let registry = hex_devices::native_instrument_registry().map_err(|e| e.to_string())?;
+    registry
+        .definition(original.type_id())
+        .ok_or("sampler is unavailable")?
+        .default_state()
         .and_then(|empty| empty.with_input_gain_millidb(original.input_gain_millidb()))
         .and_then(|empty| empty.with_output_gain_millidb(original.output_gain_millidb()))
         .map_err(|e| e.to_string())

@@ -2,152 +2,19 @@
 //! admitted source on control. No media or native state enters the archive.
 use super::*;
 use hex_devices::sampler::{
-    MAX_SLICES,
     catalog::DEFINITION,
     control::{
-        SamplerParameter::{self, *},
+        SamplerParameter::{Gate, Mode},
         SamplerSliceEdit, patch_sampler_parameter_on_control, patch_sampler_slices_on_control,
-        sampler_parameter_value_on_control,
     },
+    package::{SETUP, descriptors},
     state::SamplerState,
 };
-use hex_lattice_contract::{
-    DeviceAssetReference, NativeDeviceMetadata, ParameterLabel, ParameterPresentation,
-};
-
-// Stable setup IDs follow the native automation bank, starting at 19.
-const SETUP: &[SamplerParameter] = &[
-    Reverse,
-    LoopEnabled,
-    RootNote,
-    VelocityAmount,
-    Voices,
-    LoopCrossfadeMs,
-    LoopMode,
-    CrossfadeLaw,
-    DownPitchInterp,
-    VoiceMode,
-    ChokeSelf,
-    SustainLoopReleaseTail,
-    PitchBendRange,
-    AmpHoldMs,
-    AmpCurve,
-    FadeInMs,
-    FadeOutMs,
-    GlideMs,
-    FilterMode,
-    FilterDriveDb,
-    FilterKeytrack,
-    FilterVelAmount,
-    FilterEnvAmount,
-    FilterAttackMs,
-    FilterDecayMs,
-    FilterSustainPercent,
-    FilterReleaseMs,
-    PitchEnvSemitones,
-    PitchEnvAttackMs,
-    PitchEnvDecayMs,
-    LfoShape,
-    LfoRetrigger,
-    LfoPanDepth,
-    ModWheelDepth,
-];
+use hex_lattice_contract::{DeviceAssetReference, NativeDeviceMetadata};
 
 pub(super) fn metadata() -> Option<Metadata> {
-    // At full extent, normalized defaults are independent of media length.
-    let state = SamplerState::for_source_frames(1).ok()?.to_native().ok()?;
-    let mut descriptors = DEFINITION.descriptors().to_vec();
-    for d in &mut descriptors {
-        d.default = DEFINITION.read_parameter(&state, d.id).ok()?;
-    }
-    let live = descriptors.iter().map(|d| d.id).collect();
-    for (i, &param) in SETUP.iter().enumerate() {
-        let (min, max) = param.bounds();
-        let kind = match param {
-            Reverse | LoopEnabled | ChokeSelf | SustainLoopReleaseTail | LfoRetrigger => {
-                ParameterKind::Bool
-            }
-            LoopMode => ParameterKind::Choice {
-                labels: &["forward", "ping pong"],
-            },
-            CrossfadeLaw => ParameterKind::Choice {
-                labels: &["linear", "equal power"],
-            },
-            DownPitchInterp => ParameterKind::Choice {
-                labels: &["linear", "cubic hermite"],
-            },
-            VoiceMode => ParameterKind::Choice {
-                labels: &["poly", "mono", "legato"],
-            },
-            FilterMode => ParameterKind::Choice {
-                labels: &["off", "low pass", "high pass", "band pass", "notch"],
-            },
-            LfoShape => ParameterKind::Choice {
-                labels: &["sine", "triangle", "saw", "square"],
-            },
-            _ => ParameterKind::Float {
-                min: min as f32,
-                max: max as f32,
-                unit: param.unit(),
-            },
-        };
-        let raw = sampler_parameter_value_on_control(param, &state).ok()?;
-        descriptors.push(ParameterDescriptor {
-            id: ParameterId::new(19 + i as u32).ok()?,
-            label: ParameterLabel::from_static(param.label()),
-            kind,
-            default: match kind {
-                ParameterKind::Float { .. } => ParameterValue::Float(raw as f32),
-                ParameterKind::Bool => ParameterValue::Bool(raw != 0.),
-                ParameterKind::Choice { .. } => ParameterValue::Choice(raw as u32),
-            },
-            presentation: ParameterPresentation::Linear,
-        });
-    }
-    for (id, label, kind, default) in [
-        (
-            53,
-            "mode",
-            ParameterKind::Choice {
-                labels: &["classic", "one shot", "slice"],
-            },
-            ParameterValue::Choice(0),
-        ),
-        (
-            54,
-            "trigger",
-            ParameterKind::Bool,
-            ParameterValue::Bool(true),
-        ),
-        (
-            55,
-            "slice base note",
-            ParameterKind::Float {
-                min: 0.,
-                max: 127.,
-                unit: None,
-            },
-            ParameterValue::Float(36.),
-        ),
-        (
-            56,
-            "equal slices",
-            ParameterKind::Float {
-                min: 1.,
-                max: MAX_SLICES as f32,
-                unit: None,
-            },
-            ParameterValue::Float(1.),
-        ),
-    ] {
-        descriptors.push(ParameterDescriptor {
-            id: ParameterId::new(id).ok()?,
-            label: ParameterLabel::from_static(label),
-            kind,
-            default,
-            presentation: ParameterPresentation::Linear,
-        });
-    }
+    let descriptors = descriptors().ok()?;
+    let live = DEFINITION.descriptors().iter().map(|d| d.id).collect();
     Some(Metadata { descriptors, live })
 }
 

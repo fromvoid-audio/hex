@@ -14,6 +14,7 @@ pub mod catalog;
 pub mod control;
 mod envelope;
 mod interpolation;
+pub mod package;
 mod plan;
 mod runtime;
 pub mod state;

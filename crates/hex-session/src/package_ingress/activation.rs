@@ -245,6 +245,12 @@ fn activate(
                 device
                     .with_control_model(&hex_devices::operator_state::OPERATOR_METADATA)
                     .map_err(|_| "operator package control bank is incompatible".to_string())?
+            } else if id.as_str() == Ok("hex.pkg.sampler.modes")
+                && !matches!(metadata.panel, Some(Err(_)))
+            {
+                device
+                    .with_control_model(&hex_devices::sampler::catalog::DEFINITION)
+                    .map_err(|_| "sampler package control bank is incompatible".to_string())?
             } else {
                 device
             };

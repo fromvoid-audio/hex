@@ -30,12 +30,44 @@ impl fmt::Display for DeviceViewError {
 
 impl std::error::Error for DeviceViewError {}
 
+fn sampler_projection(
+    state: &NativeDeviceState,
+) -> Result<std::borrow::Cow<'_, NativeDeviceState>, DeviceViewError> {
+    if state.type_id() == crate::sampler::state::TYPE_ID {
+        return Ok(std::borrow::Cow::Borrowed(state));
+    }
+    if !crate::device_previews::is_sampler(state.type_id()) {
+        return Err(DeviceViewError("not a sampler"));
+    }
+    crate::device_previews::instrument_editor_state(state)
+        .map(std::borrow::Cow::Owned)
+        .map_err(sampler_state_error)
+}
+
+fn apply_sampler_edit(
+    original: &NativeDeviceState,
+    edited: NativeDeviceState,
+) -> Result<NativeDeviceState, DeviceViewError> {
+    if original.type_id() == crate::sampler::state::TYPE_ID {
+        return Ok(edited);
+    }
+    crate::native_instrument_registry()
+        .map_err(sampler_state_error)?
+        .definition(original.type_id())
+        .ok_or(DeviceViewError("sampler is unavailable"))?
+        .apply_editor_state(original, &edited)
+        .map_err(sampler_state_error)
+}
+
 pub fn sampler_parameter_value_on_control(
     parameter: SamplerParameter,
     state: &NativeDeviceState,
 ) -> Result<f64, DeviceViewError> {
-    crate::sampler::control::sampler_parameter_value_on_control(parameter, state)
-        .map_err(sampler_control_error)
+    crate::sampler::control::sampler_parameter_value_on_control(
+        parameter,
+        sampler_projection(state)?.as_ref(),
+    )
+    .map_err(sampler_control_error)
 }
 
 /// Values remain readable when inactive; this never converts a gate mode.
@@ -43,8 +75,11 @@ pub fn sampler_parameter_active_on_control(
     parameter: SamplerParameter,
     state: &NativeDeviceState,
 ) -> Result<bool, DeviceViewError> {
-    crate::sampler::control::sampler_parameter_active_on_control(parameter, state)
-        .map_err(sampler_control_error)
+    crate::sampler::control::sampler_parameter_active_on_control(
+        parameter,
+        sampler_projection(state)?.as_ref(),
+    )
+    .map_err(sampler_control_error)
 }
 
 pub fn patch_sampler_parameter_on_control(
@@ -52,22 +87,32 @@ pub fn patch_sampler_parameter_on_control(
     state: &NativeDeviceState,
     value: f64,
 ) -> Result<NativeDeviceState, DeviceViewError> {
-    crate::sampler::control::patch_sampler_parameter_on_control(parameter, state, value)
-        .map_err(sampler_control_error)
+    let edited = crate::sampler::control::patch_sampler_parameter_on_control(
+        parameter,
+        sampler_projection(state)?.as_ref(),
+        value,
+    )
+    .map_err(sampler_control_error)?;
+    apply_sampler_edit(state, edited)
 }
 
 pub fn sampler_slices_on_control(
     state: &NativeDeviceState,
 ) -> Result<Option<(u8, Vec<usize>)>, DeviceViewError> {
-    crate::sampler::control::sampler_slices_on_control(state).map_err(sampler_control_error)
+    crate::sampler::control::sampler_slices_on_control(sampler_projection(state)?.as_ref())
+        .map_err(sampler_control_error)
 }
 
 pub fn patch_sampler_slices_on_control(
     edit: SamplerSliceEdit,
     state: &NativeDeviceState,
 ) -> Result<NativeDeviceState, DeviceViewError> {
-    crate::sampler::control::patch_sampler_slices_on_control(edit, state)
-        .map_err(sampler_control_error)
+    let edited = crate::sampler::control::patch_sampler_slices_on_control(
+        edit,
+        sampler_projection(state)?.as_ref(),
+    )
+    .map_err(sampler_control_error)?;
+    apply_sampler_edit(state, edited)
 }
 
 fn sampler_control_error(error: crate::sampler::control::ControlError) -> DeviceViewError {
@@ -170,7 +215,7 @@ fn sampler_control_error(error: crate::sampler::control::ControlError) -> Device
 
 /// Exact asset-free catalog state; all other sampler states require source validation.
 pub fn is_empty_sampler_state_on_control(state: &NativeDeviceState) -> bool {
-    crate::sampler::state::is_empty_state(state)
+    sampler_projection(state).is_ok_and(|s| crate::sampler::state::is_empty_state(&s))
 }
 
 /// Validate that `state` is an empty or well-formed sampler state before decoding replacement media.
@@ -180,7 +225,8 @@ pub fn validate_sampler_replacement_on_control(
     if is_empty_sampler_state_on_control(state) {
         return Ok(());
     }
-    crate::sampler::state::SamplerState::from_native(state).map_err(sampler_state_error)?;
+    crate::sampler::state::SamplerState::from_native(sampler_projection(state)?.as_ref())
+        .map_err(sampler_state_error)?;
     Ok(())
 }
 
@@ -190,6 +236,9 @@ pub fn sampler_replacement_template_on_control(
     state: &NativeDeviceState,
     frames: usize,
 ) -> Result<(NativeDeviceState, hex_lattice_contract::DeviceAssetSlot), DeviceViewError> {
+    let original = state;
+    let projected = sampler_projection(original)?;
+    let state = projected.as_ref();
     validate_sampler_replacement_on_control(state)?;
     use crate::sampler::state::{AuthoredMode, SamplerState};
     let mut authored = if is_empty_sampler_state_on_control(state) {
@@ -216,15 +265,16 @@ pub fn sampler_replacement_template_on_control(
             gate,
         },
     };
+    let edited = if is_empty_sampler_state_on_control(state) {
+        authored
+            .to_native()
+            .and_then(|s| s.with_host_metadata_from(state))
+            .map_err(sampler_state_error)?
+    } else {
+        authored.replace_in(state).map_err(sampler_state_error)?
+    };
     Ok((
-        if is_empty_sampler_state_on_control(state) {
-            authored
-                .to_native()
-                .and_then(|s| s.with_host_metadata_from(state))
-                .map_err(sampler_state_error)?
-        } else {
-            authored.replace_in(state).map_err(sampler_state_error)?
-        },
+        apply_sampler_edit(original, edited)?,
         hex_lattice_contract::DeviceAssetSlot::new(crate::sampler::state::SOURCE_SLOT)
             .map_err(sampler_state_error)?,
     ))
@@ -237,6 +287,12 @@ pub fn is_sampler_configuration_history_on_control(
     target: &NativeDeviceState,
 ) -> Result<bool, DeviceViewError> {
     use crate::sampler::state::SamplerState;
+    if current.type_id() != target.type_id() {
+        return Ok(false);
+    }
+    let current = sampler_projection(current)?;
+    let target = sampler_projection(target)?;
+    let (current, target) = (current.as_ref(), target.as_ref());
     let mut allowed = SamplerState::from_native(current).map_err(sampler_state_error)?;
     let next = SamplerState::from_native(target).map_err(sampler_state_error)?;
     allowed.region = next.region;

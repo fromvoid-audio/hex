@@ -317,6 +317,14 @@ pub trait PreparedNativeInstrument: Send + Sync {
 /// A fixed bank shared with a portable instrument. Decode once per edit,
 /// returning validated values in descriptor order. This is control-only.
 pub trait InstrumentControlModel: NativeDeviceMetadata {
+    /// Models with structural data outside the parameter table supply the
+    /// exact bank for admission. Their versioned payload precedes bank setup.
+    fn preparation_bank(
+        &self,
+    ) -> Result<Option<Vec<hex_lattice_contract::ParameterDescriptor>>, DeviceContractError> {
+        Ok(None)
+    }
+
     fn control_values(
         &self,
         state: &NativeDeviceState,
