@@ -236,7 +236,9 @@ pub(super) fn event_controls(
     div()
         .h(px(22.0))
         .flex_1()
-        .min_w(px(230.))
+        // Below this width let the outer toolbar scroll instead of
+        // squeezing the editing group behind the navigation buttons.
+        .min_w(px(480.))
         .flex()
         .items_center()
         .gap(px(2.0))
