@@ -126,6 +126,7 @@ pub(crate) struct Observation {
     pub(crate) pause_poll: Option<(SyncSender<()>, mpsc::Receiver<()>)>,
     pause_keyboard_activation: Option<(SyncSender<()>, mpsc::Receiver<()>)>,
     pub(crate) pause_resident_publication: Option<(SyncSender<()>, mpsc::Receiver<()>)>,
+    pub(crate) pause_after_verified_effect_projection: Option<(SyncSender<()>, mpsc::Receiver<()>)>,
     pub(crate) pause_verified_effect_projection: Option<(SyncSender<()>, mpsc::Receiver<()>)>,
     blocked: Option<AudioSourceContext>,
     fresh_before_input: Option<(EditorAudio, Arc<Mutex<Option<HeadlessBackend>>>)>,
@@ -353,20 +354,36 @@ impl WorkerAudioSink for ObservedSink {
         )
             -> Result<hex_engine::PreparedRevision, hex_engine::Invalid>,
     ) -> Result<hex_engine::PreparedRevision, String> {
-        let pause = attempt
+        let pause = |gate: Option<(SyncSender<()>, mpsc::Receiver<()>)>| {
+            if let Some((entered, release)) = gate {
+                entered.send(()).unwrap();
+                release.recv_timeout(Duration::from_secs(2)).unwrap();
+            }
+        };
+        // Release the observation lock before waiting on either test gate.
+        if attempt
             .and_then(|attempt| attempt.proposal_control())
-            .and_then(|_| {
-                self.observation
-                    .lock()
-                    .unwrap()
-                    .pause_verified_effect_projection
-                    .take()
-            });
-        if let Some((entered, release)) = pause {
-            entered.send(()).unwrap();
-            release.recv_timeout(Duration::from_secs(2)).unwrap();
+            .is_some()
+        {
+            let before = self
+                .observation
+                .lock()
+                .unwrap()
+                .pause_verified_effect_projection
+                .take();
+            pause(before);
         }
-        self.inner.prepare_verified_effects(input, attempt, prepare)
+        let prepared = self
+            .inner
+            .prepare_verified_effects(input, attempt, prepare)?;
+        let after = self
+            .observation
+            .lock()
+            .unwrap()
+            .pause_after_verified_effect_projection
+            .take();
+        pause(after);
+        Ok(prepared)
     }
     fn confirms_verified_device_inserts(&self) -> bool {
         self.inner.confirms_verified_device_inserts()

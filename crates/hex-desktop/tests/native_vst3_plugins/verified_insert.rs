@@ -1117,23 +1117,36 @@ fn verified_hosted_removal_undo_installs_a_fresh_catalog_worker() {
     check_refused(&refused, &h);
     fs::rename(&unavailable, &module).unwrap();
 
-    submit(&h, Request::Undo);
-    let pending = h.next_with_audio();
-    assert!(pending.error.is_none(), "{:?}", pending.error);
-    assert!(!pending.request_complete);
-    assert_eq!(pending.state.project, removed.state.project);
-    assert_eq!(applied(&h), Some(predecessor));
+    let pending_undo = |h: &mut Harness| {
+        // Restoring the worker needs callback progress. Stop driving it
+        // after preparation, before the graph can reach the callback.
+        let (ready, prepared) = mpsc::sync_channel(1);
+        let (resume, release) = mpsc::sync_channel(1);
+        h.observation
+            .lock()
+            .unwrap()
+            .pause_after_verified_effect_projection = Some((ready, release));
+        submit(h, Request::Undo);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while prepared.try_recv().is_err() {
+            assert!(Instant::now() < deadline, "Undo did not prepare");
+            h.render();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        resume.send(()).unwrap();
+        let pending = h.next();
+        assert!(pending.error.is_none(), "{:?}", pending.error);
+        assert!(!pending.request_complete);
+        assert_eq!(pending.state.project, removed.state.project);
+        assert_eq!(applied(h), Some(predecessor));
+    };
+    pending_undo(&mut h);
     transport(&mut h, PlaybackCommand::Play);
     let interrupted = terminal(&mut h);
     check_refused(&interrupted, &h);
     settle_transport(&mut h, PlaybackCommand::Pause);
 
-    submit(&h, Request::Undo);
-    let pending = h.next_with_audio();
-    assert!(pending.error.is_none(), "{:?}", pending.error);
-    assert!(!pending.request_complete);
-    assert_eq!(pending.state.project, removed.state.project);
-    assert_eq!(applied(&h), Some(predecessor));
+    pending_undo(&mut h);
     let undone = terminal(&mut h);
     assert!(
         undone.error.is_none(),
