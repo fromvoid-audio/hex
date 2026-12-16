@@ -255,6 +255,9 @@ fn assert_verified_running_vst3_replacement(owner: VerifiedReplacementOwner) {
     };
     let approved = std::cell::Cell::new(None);
     let pump = || {
+        // Pace the 256-frame callback while the control worker prepares the
+        // replacement. An unpaced poll can exhaust the 512-block source.
+        std::thread::sleep(Duration::from_millis(1));
         let frame = status.performance_frame.load(Acquire);
         let pcm = render_hosted_quantum(&h);
         if approved.get().is_none()
@@ -553,6 +556,8 @@ fn assert_verified_replacement_history(
         assert!(status.playing.load(Acquire));
     };
     let pump = || {
+        // Pace retirement as well, so Redo still has source audio after Undo.
+        std::thread::sleep(Duration::from_millis(1));
         let frame = status.performance_frame.load(Acquire);
         let sample = render_hosted_quantum(h);
         wait(|| {
@@ -626,7 +631,6 @@ fn assert_verified_replacement_history(
                 heard_predecessor |= pending && preparing_target();
                 last = sample;
             }
-            std::thread::sleep(Duration::from_millis(1));
         };
     assert!(pending && heard_predecessor);
     let receipt = restored.device_insert_complete.unwrap();
