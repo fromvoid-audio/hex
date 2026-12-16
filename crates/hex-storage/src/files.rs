@@ -9,7 +9,8 @@ use std::{
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 pub fn load(path: impl AsRef<Path>) -> Result<Project, StorageError> {
-    decode(&read_document(path.as_ref())?)
+    let project = decode(&read_document(path.as_ref())?)?;
+    Ok(crate::project_folder::resolve(path.as_ref(), project)?)
 }
 
 /// Compare a destination against many original media paths. On Unix, stat
@@ -76,7 +77,10 @@ pub fn load_with_token(path: impl AsRef<Path>) -> Result<(Project, FileToken), S
     let bytes = read_document(path.as_ref())?;
     let decoded = crate::decode_with_metadata(&bytes)?;
     let token = FileToken::from_decoded(bytes.into(), 0, decoded.version, decoded.capabilities);
-    Ok((decoded.project, token))
+    Ok((
+        crate::project_folder::resolve(path.as_ref(), decoded.project)?,
+        token,
+    ))
 }
 
 /// Read a project document or recovery sidecar of at most

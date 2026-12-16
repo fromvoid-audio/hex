@@ -1547,3 +1547,36 @@ fn projects_expand_and_drop_saved_track_without_opening_source(cx: &mut TestAppC
     visual.run_until_parked();
     assert!(visual.debug_bounds("saved-track-0").is_none());
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[gpui::test]
+fn projects_rename_folder_preserves_version_names(cx: &mut TestAppContext) {
+    let (handle, editor, environment, _) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let root = environment.root().join("Projects");
+    let source = root.join("Song.1");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(source.join(".hex-project"), []).unwrap();
+    std::fs::write(source.join("Song_b1.hex"), b"version").unwrap();
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.set_projects_folder(Some(root.clone()), cx);
+        view.select_browser_source(BrowserSection::Projects, cx);
+    });
+    settle(&editor, visual);
+    let index = row_for(&editor, visual, &source);
+    let row = Box::leak(format!("browser-entry-{index}").into_boxed_str());
+    let start = visual.debug_bounds(row).unwrap().center();
+    visual.simulate_click(start, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("f2");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("browser-file-rename").is_some());
+    visual.simulate_input("Remix.2");
+    visual.simulate_keystrokes("enter");
+    settle(&editor, visual);
+    assert_eq!(
+        std::fs::read(root.join("Remix.2/Song_b1.hex")).unwrap(),
+        b"version"
+    );
+}
