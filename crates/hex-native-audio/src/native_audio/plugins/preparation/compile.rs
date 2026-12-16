@@ -592,6 +592,11 @@ impl Plugins {
                     .unwrap();
                 entered
             });
+            // Busy means the compiler has not run yet. Let previews and other
+            // non-edit requests retry briefly without holding the session queue
+            // for the full import/edit timeout.
+            let interactive_deadline =
+                std::time::Instant::now() + std::time::Duration::from_millis(10);
             loop {
                 check_wait()?;
                 if movement
@@ -619,10 +624,13 @@ impl Plugins {
                             && !input.preparing_edit()
                             && self.edit != Some(context)
                         {
-                            return Err(error.to_string());
+                            if std::time::Instant::now() >= interactive_deadline {
+                                return Err(error.to_string());
+                            }
+                            edits::poll_control_fast(control);
+                        } else {
+                            edits::poll_control(control);
                         }
-                        // Root has not called the compiler while its Work or bank is busy.
-                        edits::poll_control(control);
                     }
                     Ok(prepared) => {
                         if let Some(route) = movement {
