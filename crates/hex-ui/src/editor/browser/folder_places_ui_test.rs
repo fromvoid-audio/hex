@@ -525,13 +525,16 @@ fn browser_rename_edits_the_selected_file_and_preserves_its_suffix(cx: &mut Test
     let start = visual.debug_bounds(row).unwrap().center();
     visual.simulate_click(start, Modifiers::default());
     visual.run_until_parked();
+    visual.simulate_keystrokes("f2");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("browser-file-rename").is_none());
     for (name, key) in [
         ("cancelled", "escape"),
         ("first", "enter"),
         ("other", "enter"),
         ("warm", "enter"),
     ] {
-        visual.simulate_keystrokes("f2");
+        visual.simulate_keystrokes("cmd-r");
         visual.run_until_parked();
         let field = visual.debug_bounds("browser-file-rename").unwrap();
         assert_eq!(field.center().y, start.y);
@@ -1703,7 +1706,7 @@ fn projects_rename_folder_preserves_stage_and_version_names(cx: &mut TestAppCont
     assert_eq!(saved.project_stage(&source.join("Song_b1.hex")), None);
     visual.simulate_click(start, Modifiers::default());
     visual.run_until_parked();
-    visual.simulate_keystrokes("f2");
+    visual.simulate_keystrokes("cmd-r");
     visual.run_until_parked();
     assert!(visual.debug_bounds("browser-file-rename").is_some());
     visual.simulate_input("Remix.2");

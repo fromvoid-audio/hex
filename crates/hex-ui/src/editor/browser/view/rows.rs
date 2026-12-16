@@ -528,17 +528,17 @@ impl EditorView {
             None
         };
         let hint = if entry.kind != EntryKind::Directory {
-            Some("f2 to rename")
+            Some("cmd+r to rename")
         } else {
             project_folder.then_some(
-                "double-click to open latest build · right-click to set stage · f2 to rename",
+                "double-click to open latest build · right-click to set stage · cmd+r to rename",
             )
         };
         let mut opacity = 1.0;
         let mut detail = error.or_else(|| hint.map(str::to_owned));
         if let Some(info) = presentation {
             let description = info.description;
-            detail = Some(format!("{description} · + / - to vote · f2 to rename"));
+            detail = Some(format!("{description} · + / - to vote · cmd+r to rename"));
             if !selected && !marked {
                 opacity = ratings::readable_opacity(
                     active_theme.color(theme::PaletteRole::Text),
