@@ -4171,6 +4171,7 @@ fn verify_instrument_takeover(
             .submit(Request::device_gesture(request.clone()))
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
+        const FRAGMENTS: [usize; 5] = [3, 5, 117, 1, 130];
         let mut fragment = 0usize;
         loop {
             h.pump();
@@ -4199,7 +4200,7 @@ fn verify_instrument_takeover(
             );
             render_takeover_partial(
                 h,
-                [3, 5, 117, 1, 130][fragment % 5],
+                FRAGMENTS[fragment % FRAGMENTS.len()],
                 playing
                     && case != "delivery_retire"
                     && !stop_recording
@@ -4222,7 +4223,14 @@ fn verify_instrument_takeover(
                 assert!(Instant::now() < deadline);
                 std::thread::yield_now();
             }
-            std::thread::yield_now();
+            // Give the recording control lane time to acknowledge the
+            // gesture after each 256-frame quantum. Unpaced rendering can
+            // outrun the bounded replay window before the first lane exists.
+            if case.starts_with("session_") && fragment.is_multiple_of(FRAGMENTS.len()) {
+                std::thread::sleep(Duration::from_millis(1));
+            } else {
+                std::thread::yield_now();
+            }
         }
     };
     let mut client = GestureClient::default();
@@ -4971,7 +4979,7 @@ fn verify_instrument_takeover(
         hex_storage::save_new(&reference_path, reference.project()).unwrap();
         let end_frame = end_frame.expect("a committed take has an actual restored output witness");
         let blocks = usize::try_from(end_frame / 256 + 8).unwrap();
-        assert!(blocks < 512, "bounded signed replay fixture");
+        assert!(blocks < 512, "{case} replay requires {blocks} blocks");
         let expected = replay_reopened_instrument(h, &reference_path, device, blocks);
         let actual = replay_reopened_instrument(h, &path, device, blocks);
         assert_eq!(expected.len(), actual.len());
