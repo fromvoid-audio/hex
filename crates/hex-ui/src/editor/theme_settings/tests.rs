@@ -279,6 +279,32 @@ fn settings_modal_blocks_the_underlying_ruler(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn vst3_stability_changes_the_audio_draft_until_applied(cx: &mut TestAppContext) {
+    let directory = TestDirectory::new();
+    let (handle, editor) = editor_fixture(cx, &directory);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    visual.simulate_keystrokes("cmd-,");
+    click_tab(&mut visual, "settings-tab-audio");
+    editor.update(&mut visual, |view, cx| {
+        let state = &mut view.settings.audio_device;
+        state.loading = false;
+        state.writable = true;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    for enabled in [true, false] {
+        click_bounds(&mut visual, "vst3 stability");
+        editor.update(&mut visual, |view, _| {
+            let state = &view.settings.audio_device;
+            assert_eq!(state.draft.vst3_stability, enabled);
+            assert!(!state.preferences.vst3_stability);
+            assert_eq!(state.can_apply(), enabled);
+        });
+    }
+}
+
+#[gpui::test]
 fn selected_role_picker_drag_updates_hsb_rgb_preview_and_saved_preferences(
     cx: &mut TestAppContext,
 ) {

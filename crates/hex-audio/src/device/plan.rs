@@ -58,8 +58,8 @@ pub enum WorkerOutputProfile {
     #[default]
     DeviceDefault,
     PluginBridge,
-    /// Plugin bridge capped at an explicit 64, 128, or 256-frame quantum even
-    /// when the device uses default or larger hardware buffers.
+    /// Fix the worker quantum independently of the hardware buffer. Smaller
+    /// callbacks accumulate into a quantum and larger callbacks are split.
     PluginBridgeQuantum(PluginBridgeQuantum),
 }
 impl WorkerOutputProfile {
@@ -88,6 +88,14 @@ pub(super) struct BridgeStreamPlan {
 }
 
 impl PreparedOutputKind {
+    fn same_rate_quantum(self, callback_frames: u16) -> u16 {
+        match self {
+            Self::Worker(WorkerOutputProfile::PluginBridgeQuantum(q))
+            | Self::WorkerReliable(WorkerOutputProfile::PluginBridgeQuantum(q)) => q.frames(),
+            _ => callback_frames,
+        }
+    }
+
     fn bridge_quantum(self) -> Option<u16> {
         match self {
             Self::Legacy => None,
@@ -108,7 +116,7 @@ impl PreparedOutputKind {
             let device_frames = bridge_callback_request(supported, u32::from(quantum), false)?;
             return Ok(Some(BridgeStreamPlan {
                 device_frames,
-                project_quantum: device_frames.unwrap_or(quantum),
+                project_quantum: self.same_rate_quantum(device_frames.unwrap_or(quantum)),
                 converting_device_rate: None,
             }));
         }
@@ -176,7 +184,7 @@ pub(super) fn negotiate_output_buffer_plan(
                 hardware_buffer: Some(req),
                 bridge: Some(BridgeStreamPlan {
                     device_frames: Some(frames),
-                    project_quantum: frames,
+                    project_quantum: kind.same_rate_quantum(frames),
                     converting_device_rate: None,
                 }),
             });

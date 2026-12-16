@@ -46,8 +46,12 @@ impl State {
         }
     }
 
+    fn can_edit(&self) -> bool {
+        !self.loading && !self.saving && self.writable
+    }
+
     pub(super) fn can_apply(&self) -> bool {
-        !self.loading && !self.saving && self.writable && self.draft != self.preferences
+        self.can_edit() && self.draft != self.preferences
     }
 }
 
@@ -345,7 +349,7 @@ impl EditorView {
             active_buffer_frames,
             state.preferences.buffer_size_frames,
         );
-        let interactive = !state.loading && !state.saving && state.writable;
+        let interactive = state.can_edit();
 
         let header = div()
             .flex()
@@ -549,6 +553,36 @@ impl EditorView {
             .children(buffer_buttons)
             .child(
                 hex_widgets::action(
+                    theme::text(if state.draft.vst3_stability {
+                        "vst3 stability · 256 frames · extra latency"
+                    } else {
+                        "vst3 stability · off"
+                    }),
+                    theme::action_style(active_theme),
+                )
+                .id("vst3 stability")
+                .debug_selector(|| "vst3 stability".into())
+                .border_1()
+                .border_color(rgb(if state.draft.vst3_stability {
+                    style.accent
+                } else {
+                    style.border
+                }))
+                .px(px(4.0))
+                .text_xs()
+                .opacity(if interactive { 1.0 } else { 0.45 })
+                .on_click(cx.listener(|view, _, _, cx| {
+                    let state = &mut view.settings.audio_device;
+                    if state.can_edit() {
+                        state.draft.vst3_stability = !state.draft.vst3_stability;
+                        state.error = None;
+                        state.status = None;
+                        cx.notify();
+                    }
+                })),
+            )
+            .child(
+                hex_widgets::action(
                     theme::text(if state.saving {
                         "applying…"
                     } else {
@@ -631,6 +665,7 @@ mod tests {
             output_device_uid: Some("missing-usb-uid".into()),
             sample_rate_hz: None,
             buffer_size_frames: Some(256),
+            ..Default::default()
         };
         let error = validate_draft_against_snapshot(&draft, &snapshot, true)
             .expect_err("unavailable pinned UID must be refused");
@@ -644,6 +679,7 @@ mod tests {
             output_device_uid: Some("built-in-uid".into()),
             sample_rate_hz: Some(48_000),
             buffer_size_frames: Some(1024),
+            ..Default::default()
         };
         let error = validate_draft_against_snapshot(&draft, &snapshot, true)
             .expect_err("1024 frames exceeds built-in 512 frame max");
@@ -657,6 +693,7 @@ mod tests {
             output_device_uid: Some("usb-dac-uid".into()),
             sample_rate_hz: Some(44_100),
             buffer_size_frames: Some(256),
+            ..Default::default()
         };
         let advisory = validate_draft_against_snapshot(&draft, &snapshot, true)
             .expect("conversion advisory is allowed")
@@ -671,6 +708,7 @@ mod tests {
             output_device_uid: Some("usb-dac-uid".into()),
             sample_rate_hz: Some(96_000),
             buffer_size_frames: Some(256),
+            ..Default::default()
         };
         let advisory = validate_draft_against_snapshot(&draft, &snapshot, true)
             .expect("native configuration must pass");

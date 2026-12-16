@@ -102,12 +102,7 @@ impl NativeAudioSink {
             return;
         }
         if self.lifecycle.opening.is_none() {
-            let profile =
-                if self.plugins.wants_profile() && self.lifecycle.bridge_rate_mismatch.is_none() {
-                    hex_audio::WorkerOutputProfile::PluginBridge
-                } else {
-                    hex_audio::WorkerOutputProfile::DeviceDefault
-                };
+            let profile = self.lifecycle.output_profile(self.plugins.wants_profile());
             match hex_audio::request_worker_open_with_selection(
                 self.lifecycle.requested_rate,
                 profile,
