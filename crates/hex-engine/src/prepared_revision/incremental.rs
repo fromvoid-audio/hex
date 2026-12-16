@@ -1292,6 +1292,18 @@ mod tests {
                     points: Vec::new(),
                 },
             ),
+            // Switch the filter from its default low-pass to a different topology.
+            Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: track_filter,
+                    target: DeviceAutomationTarget::Parameter(hex_devices::filter::parameter::TYPE),
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(1.0).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    }],
+                },
+            ),
         ];
 
         let mut prev_pcm = render_revision(Arc::clone(&prev_rev), 1_024);
@@ -1323,7 +1335,7 @@ mod tests {
             let inc_pcm = render_revision(Arc::clone(&inc), 1_024);
             let full_pcm = render_revision(full, 1_024);
             assert_eq!(inc_pcm, full_pcm, "step {step} PCM must match full compile");
-            if matches!(step, 0 | 1 | 6 | 7) {
+            if matches!(step, 0 | 1 | 6 | 7 | 9) {
                 assert_ne!(
                     inc_pcm, prev_pcm,
                     "step {step} device automation edit must change rendered audio"
@@ -1353,21 +1365,21 @@ mod tests {
         else {
             panic!("track");
         };
-        let filter_default_state = hex_devices::native_registry()
+        let compressor_default_state = hex_devices::native_registry()
             .unwrap()
-            .definition(hex_devices::filter::TYPE_ID)
+            .definition(hex_devices::compressor::COMPRESSOR_TYPE_ID)
             .unwrap()
             .default_state()
             .unwrap();
-        let Created::Device(_filter) = editor
+        let Created::Device(_) = editor
             .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
-                state: filter_default_state,
+                state: compressor_default_state,
             }))
             .unwrap()
         else {
-            panic!("filter");
+            panic!("compressor");
         };
 
         let table = Arc::new(SineTable::new());
@@ -1376,13 +1388,15 @@ mod tests {
         let base_rev =
             PreparedRevision::prepare(&base_project, &empty, Arc::clone(&table), None).unwrap();
 
-        // 1. Unsupported Choice parameter automation on native filter must fail with the same error.
+        // 1. Compressor lookahead changes latency and does not support automation.
         let mut bad_fx_snapshot = base_project.snapshot();
         bad_fx_snapshot.tracks[0].devices[0]
             .automation
             .push(DeviceAutomation {
                 read_selection: AutomationReadSelection::Base,
-                target: DeviceAutomationTarget::Parameter(hex_devices::filter::parameter::TYPE),
+                target: DeviceAutomationTarget::Parameter(
+                    hex_devices::compressor::parameter::LOOKAHEAD,
+                ),
                 vst3_class: None,
                 points: vec![AutomationPoint {
                     beat: BeatTime::ZERO,
@@ -1399,7 +1413,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(inc_err, full_err);
 
-        // 2. Unknown native parameter ID on a native filter must fail identically.
+        // 2. Unknown native parameter ID on the compressor must fail identically.
         let mut bad_param_snapshot = base_project.snapshot();
         bad_param_snapshot.tracks[0].devices[0]
             .automation
