@@ -152,15 +152,18 @@ impl EditorView {
         let trim = self.fade_trim_preview(clip.id());
         let prepared = state.audio_clip_waveforms.get(&clip.id());
         let fallback = if let Some(prepared) = prepared {
-            let root_offset = trim
-                .and_then(Clip::audio_edit)
-                .and_then(|edit| edit.projected_domain(state.project.tempo_map()).ok())
-                .map_or(prepared.offset, |(_, _, offset, _)| offset);
+            // Prepared peaks belong to the accepted placement. A lower fade
+            // handle crops that output, even when the processing domain repeats.
+            let timeline_origin = if trim.is_some() {
+                state.project.clip(clip.id())?.start()
+            } else {
+                clip.start()
+            };
             Some((
                 std::sync::Arc::clone(&prepared.waveform),
                 WaveformMapping::Prepared {
-                    timeline_origin: clip.start(),
-                    root_offset,
+                    timeline_origin,
+                    root_offset: prepared.offset,
                     gain: gain.unwrap_or(clip.gain()),
                 },
             ))

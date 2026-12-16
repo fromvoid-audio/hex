@@ -993,6 +993,74 @@ fn real_faded_clip(
 }
 
 #[gpui::test]
+fn lower_left_fade_trim_keeps_prepared_peaks_on_the_timeline(cx: &mut TestAppContext) {
+    let (_files, editor, mut visual, clip) = real_faded_clip(cx);
+    for command in [
+        hex_project::ClipCommand::SetAudioClipMusical {
+            clip,
+            enabled: true,
+        },
+        hex_project::ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                project_frame: 192_000,
+            },
+        },
+    ] {
+        editor.update(&mut visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(Command::from(command))));
+        });
+        pump(&editor, &mut visual);
+    }
+    key(&mut visual, true, "f");
+    let down = visual
+        .debug_bounds(Box::leak(
+            format!("fade-in-bottom-{}", clip.value()).into_boxed_str(),
+        ))
+        .unwrap()
+        .center();
+    let to = point(down.x + px(12.0), down.y);
+    visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    for released in [false, true] {
+        if released {
+            visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        }
+        editor.update(&mut visual, |view, cx| {
+            view.timeline_caches
+                .waveform_geometry_cache
+                .borrow_mut()
+                .clear();
+            cx.notify();
+        });
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            let original = state.project.clip(clip).unwrap();
+            let preview = view.fade_trim_preview(clip).unwrap();
+            assert!(preview.start() > original.start());
+            let prepared = &state.audio_clip_waveforms[&clip];
+            let rendered = view
+                .timeline_caches
+                .waveform_geometry_cache
+                .borrow()
+                .rendered_waveforms();
+            let (origin, offset) = rendered
+                .iter()
+                .find(|sample| Arc::ptr_eq(&sample.source, &prepared.waveform))
+                .expect("painted prepared waveform")
+                .prepared
+                .unwrap();
+            let landmark = 48_000;
+            assert_eq!(
+                origin + landmark - offset,
+                original.start() + landmark - prepared.offset
+            );
+        });
+    }
+}
+
+#[gpui::test]
 fn double_click_straightens_only_the_selected_s_curve(cx: &mut TestAppContext) {
     let (_files, editor, mut visual, clip) = real_faded_clip(cx);
     let authored = editor.update(&mut visual, |v, _| {
