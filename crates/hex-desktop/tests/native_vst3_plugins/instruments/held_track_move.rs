@@ -1,4 +1,7 @@
-//! Observe the original worker in a private direct Arrangement move candidate.
+//! Preserve the donor worker when a fresh instrument move is cancelled or refused.
+use super::held_track_cut::{
+    ObservedRoute, assert_sample_level, render_during_handoff, stage_move,
+};
 use super::*;
 use hex_audio::prepared::FreshRuntimeCancellationResult;
 use hex_project::DeviceSelectionIds;
@@ -44,7 +47,7 @@ fn direct_held_vst3_move_preserves_original_worker_on_cancel_and_refusal() {
     );
     h.next();
     let (mut applied, _) = h.applied(0);
-    h.run(Request::Import(files.wav(48_000, 8_192)));
+    h.run(Request::Import(files.wav(48_000, 96_000)));
     (applied, _) = h.applied(applied);
     let mut add_track = |name: &str| {
         let Created::Track(track) = h
@@ -136,52 +139,28 @@ fn direct_held_vst3_move_preserves_original_worker_on_cancel_and_refusal() {
     }
     let note = 63.0 / 127.0;
     let donor_pcm = 0.25 + 0.25 * note;
-    let predecessor_pcm = render_completed_block(&h);
-    assert!(
-        predecessor_pcm
-            .iter()
-            .flatten()
-            .all(|sample| (*sample - donor_pcm).abs() < 1e-5),
-        "held worker output before move: {:?}",
-        predecessor_pcm[0]
-    );
+    assert_sample_level(&render_completed_block(&h), donor_pcm);
     let predecessor = recording_source(&h);
     let mut last_move_revision = predecessor.audio_revision;
     for cancel in [true, false] {
-        let prepared_binding = h
-            .device_insert_probe()
-            .observe_next_foreign_binding(receiver, instrument);
-        let (submitted, resume) = h.probe_next_submitted_device_insert();
-        h.service
-            .submit(Request::MoveTrackDevices {
+        let (exact, _) = stage_move(
+            &mut h,
+            &before.state,
+            Request::MoveTrackDevices {
                 project_generation: 0,
                 revision: before.state.revision,
                 source: donor,
                 selected: DeviceSelectionIds::new(&[instrument]).unwrap(),
                 destination: receiver,
-            })
-            .unwrap();
-        // The candidate borrows compiler facts. Neither fresh worker capture
-        // nor a callback should be needed to compile or submit it.
-        let exact = submitted.recv_timeout(Duration::from_millis(800)).unwrap();
-        let selected = prepared_binding
-            .try_recv()
-            .expect("prepared graph observation precedes submission");
-        assert_eq!(
-            selected,
-            Some((
-                hex_engine::ProcessorChainOwner::Track(donor.value()),
-                original_worker
-            ))
+            },
+            ObservedRoute {
+                destination: receiver,
+                device: instrument,
+                incumbent: original_worker,
+            },
+            donor_pcm,
         );
-        assert_eq!(exact.output_identity, predecessor.output_identity);
         assert!(exact.audio_revision > last_move_revision);
-        assert_eq!(recording_source(&h), predecessor);
-        resume.send(()).unwrap();
-        let pending = h.next();
-        assert!(pending.error.is_none(), "{:?}", pending.error);
-        assert!(!pending.request_complete, "move finished before a callback");
-        assert_eq!(pending.state.project, before.state.project);
         if cancel {
             wait(|| {
                 match h
@@ -198,10 +177,19 @@ fn direct_held_vst3_move_preserves_original_worker_on_cancel_and_refusal() {
                     }
                 }
             });
+        } else {
+            // A new transport ticket invalidates this submission without
+            // interrupting the already playing note on the original worker.
+            h.audio
+                .as_mut()
+                .unwrap()
+                .control
+                .command(PlaybackCommand::Play)
+                .unwrap();
         }
         let deadline = Instant::now() + Duration::from_millis(800);
         let terminal = loop {
-            render_replay_block(&h);
+            assert_sample_level(&render_during_handoff(&h), donor_pcm);
             h.pump();
             if let Ok(event) = h.service.try_event() {
                 assert!(event.device_insert_confirmation.is_none());
@@ -221,14 +209,12 @@ fn direct_held_vst3_move_preserves_original_worker_on_cancel_and_refusal() {
         let expected = if cancel {
             DeviceInsertOutcome::Cancelled
         } else {
-            DeviceInsertOutcome::Refused(hex_engine::PlaybackHandoffRejection::SessionRuntime)
+            DeviceInsertOutcome::Refused(hex_engine::PlaybackHandoffRejection::RuntimeFenceChanged)
         };
         assert_eq!(complete.outcome, expected);
         assert_eq!(recording_source(&h), predecessor);
         assert_eq!(binding(&h), Some(original_worker));
-        assert!(render_completed_block(&h).iter().flatten().all(|sample| {
-            (*sample - donor_pcm).abs() < 1e-5 || (*sample - 0.25 * note).abs() < 1e-5
-        }));
+        assert_sample_level(&render_completed_block(&h), donor_pcm);
     }
 
     // An unrelated edit recompiles the current canonical donor. It must still
@@ -259,7 +245,5 @@ fn direct_held_vst3_move_preserves_original_worker_on_cancel_and_refusal() {
         predecessor.output_identity
     );
     assert_eq!(binding(&h), Some(original_worker));
-    assert!(render_completed_block(&h).iter().flatten().all(|sample| {
-        (*sample - donor_pcm).abs() < 1e-5 || (*sample - 0.25 * note).abs() < 1e-5
-    }));
+    assert_sample_level(&render_completed_block(&h), donor_pcm);
 }

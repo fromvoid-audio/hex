@@ -206,7 +206,7 @@ fn verify_direct_vst3_cut(after_cut: AfterCut) {
     });
     let deadline = Instant::now() + Duration::from_millis(800);
     loop {
-        assert_sample_level(&render_continuous_block(&h).1, wet);
+        assert_sample_level(&render_during_handoff(&h), wet);
         h.pump();
         if let Ok(event) = h.service.try_event() {
             assert_eq!(event.state.project, before.state.project);
@@ -268,7 +268,7 @@ fn verify_direct_vst3_cut(after_cut: AfterCut) {
             assert!(refreshed.request_complete && refreshed.error.is_none());
             let deadline = Instant::now() + Duration::from_millis(800);
             loop {
-                assert_sample_level(&render_continuous_block(&h).1, 0.0);
+                assert_sample_level(&render_during_handoff(&h), 0.0);
                 if let Some(source) = status(&h).recording_source()
                     && source.audio_revision > previous.audio_revision
                 {
@@ -362,10 +362,10 @@ fn verify_direct_vst3_cut(after_cut: AfterCut) {
 }
 
 #[derive(Clone, Copy)]
-struct ObservedRoute {
-    destination: TrackId,
-    device: hex_project::DeviceId,
-    incumbent: EffectBinding,
+pub(super) struct ObservedRoute {
+    pub(super) destination: TrackId,
+    pub(super) device: hex_project::DeviceId,
+    pub(super) incumbent: EffectBinding,
 }
 
 fn live_binding(h: &ResidentHarness, device: hex_project::DeviceId) -> EffectBinding {
@@ -376,7 +376,7 @@ fn live_binding(h: &ResidentHarness, device: hex_project::DeviceId) -> EffectBin
     binding
 }
 
-fn stage_move(
+pub(super) fn stage_move(
     h: &mut ResidentHarness,
     before: &ViewState,
     request: Request,
@@ -410,10 +410,12 @@ fn stage_move(
             assert_eq!(event.state.project, before.project);
         }
         assert!(Instant::now() < deadline, "move did not reach submission");
-        if !enqueued {
-            assert_sample_level(&render_continuous_block(h).1, before_sample);
+        if enqueued {
+            // Leave the first installation callback to the receipt driver.
+            std::thread::yield_now();
+        } else {
+            assert_sample_level(&render_during_handoff(h), before_sample);
         }
-        std::thread::sleep(Duration::from_millis(5));
     };
     let (owner, fresh) = prepared_worker
         .try_recv()
@@ -459,7 +461,7 @@ fn install_move(
     let mut heard_fade = false;
     let mut saw_cut = false;
     let finished = loop {
-        let (_, pcm) = render_continuous_block(h);
+        let pcm = render_during_handoff(h);
         if status(h).recording_source() == Some(applied) {
             saw_cut = true;
             assert_sample_level(&pcm, 0.0);
@@ -496,7 +498,7 @@ fn install_move(
             break;
         }
         assert!(Instant::now() < deadline, "old worker did not return");
-        assert_sample_level(&render_continuous_block(h).1, 0.0);
+        assert_sample_level(&render_during_handoff(h), 0.0);
     }
     (finished.state, fresh)
 }
@@ -530,7 +532,7 @@ fn add_lane(h: &mut ResidentHarness, applied: &mut u64, name: &str) -> (TrackId,
 }
 
 #[track_caller]
-fn assert_sample_level(frames: &[hex_engine::Frame], expected: f32) {
+pub(super) fn assert_sample_level(frames: &[hex_engine::Frame], expected: f32) {
     for (index, frame) in frames.iter().enumerate() {
         assert!(
             frame.iter().all(|sample| (*sample - expected).abs() < 1e-5),
@@ -545,6 +547,16 @@ fn status(h: &ResidentHarness) -> &hex_audio::prepared::Status {
 
 fn cursor(h: &ResidentHarness) -> u64 {
     status(h).performance_frame.load(Acquire)
+}
+
+// During worker preparation and retirement, an accelerated callback loop
+// can pass the authored note-off or the receiver onset before control polls.
+// Pace only those handoffs. The subsequent PCM sweep runs at worker speed.
+pub(super) fn render_during_handoff(h: &ResidentHarness) -> [hex_engine::Frame; BLOCK as usize] {
+    let next = Instant::now() + Duration::from_secs_f64(BLOCK as f64 / 48_000.0);
+    let (_, pcm) = render_continuous_block(h);
+    std::thread::sleep(next.saturating_duration_since(Instant::now()));
+    pcm
 }
 
 fn render_continuous_block(h: &ResidentHarness) -> (u64, [hex_engine::Frame; BLOCK as usize]) {
