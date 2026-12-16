@@ -6,3 +6,4 @@ These subsystem briefs inherit the [Hex project overview](../../README.md) and s
 - [Shared device host](device-host-brief.md)
 - [Editable Frame studies](../../design/frame/README.md)
 - [Kiln dynamic saturation](kiln-brief.md)
+- [Browser ratings and audition history](browser-ratings-brief.md)

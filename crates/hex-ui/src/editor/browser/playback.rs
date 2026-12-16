@@ -145,7 +145,7 @@ impl EditorView {
         }
         self.browser.playback_phase = Phase::Idle;
         let output = self.browser.playback_output.take();
-        self.browser.playback_path = None;
+        let path = self.browser.playback_path.take();
         self.browser.playback_project_sample = None;
         self.browser.playback_fraction = 0.0;
         if let Some(output) = output
@@ -154,6 +154,14 @@ impl EditorView {
                 .as_mut()
                 .filter(|audio| matches_preview(audio, output))
         {
+            // Rapid navigation can replace an audible preview between UI ticks.
+            if let Some(path) = path
+                && let Some(snapshot) = audio.control.preview_snapshot()
+                && snapshot.started
+                && matches!(snapshot.phase, Phase::Playing | Phase::Finished)
+            {
+                self.browser.ratings.acknowledge(output, &path);
+            }
             audio.control.preview_cancel();
         }
     }

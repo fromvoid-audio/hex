@@ -61,6 +61,9 @@ impl EditorView {
             .as_ref()
             .filter(|listing| listing.directory == self.browser.directory);
         let indexed = match &self.browser.section {
+            BrowserSection::Loved | BrowserSection::Trash => {
+                return self.browser_visible_entries(cx);
+            }
             BrowserSection::Samples => self.browser.samples.visible(&query),
             BrowserSection::Place(root) => {
                 self.browser
@@ -83,6 +86,7 @@ impl EditorView {
             | BrowserSection::Modulators
             | BrowserSection::ProjectSamples => return Arc::new(Vec::new()),
         };
+        let indexed = self.browser.ratings.visible(indexed);
         if indexed
             .iter()
             .any(|entry| entry.kind == EntryKind::WaveAudio)

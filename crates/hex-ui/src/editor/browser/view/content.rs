@@ -122,7 +122,7 @@ impl EditorView {
         let rows = uniform_list(
             "library-browser-entries",
             row_count,
-            cx.processor(move |view, range: std::ops::Range<usize>, _window, cx| {
+            cx.processor(move |view, range: std::ops::Range<usize>, window, cx| {
                 range
                     .filter_map(|index| {
                         if children.contains(&index) {
@@ -152,7 +152,7 @@ impl EditorView {
                                 entries
                                     .get(index - positions.files.start)
                                     .cloned()
-                                    .map(|entry| view.browser_row(index, entry, cx))
+                                    .map(|entry| view.accessible_file_row(index, entry, window, cx))
                             }
                         } else if positions.devices.contains(&index) {
                             devices.get(index - positions.devices.start).cloned().map(

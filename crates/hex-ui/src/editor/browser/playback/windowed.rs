@@ -310,6 +310,13 @@ impl EditorView {
             self.status = "sample preview stopped".into();
             return true;
         }
+        if snapshot.started
+            && matches!(snapshot.phase, Phase::Playing | Phase::Finished)
+            && let Some(output) = self.browser.playback_output
+            && let Some(path) = self.browser.playback_path.as_deref()
+        {
+            self.browser.ratings.acknowledge(output, path);
+        }
         let mut progress_changed = false;
         if snapshot.frames > 0
             && matches!(

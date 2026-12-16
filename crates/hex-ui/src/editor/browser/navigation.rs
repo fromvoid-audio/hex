@@ -805,6 +805,12 @@ impl EditorView {
             .filter(|listing| listing.directory == self.browser.directory);
         let mode = self.browser.samples.results_mode(&query);
         let base = match &self.browser.section {
+            BrowserSection::Loved | BrowserSection::Trash => {
+                return self
+                    .browser
+                    .ratings
+                    .source(self.browser.section == BrowserSection::Loved, &query);
+            }
             BrowserSection::Samples if mode == samples::ResultsMode::Hierarchy => {
                 self.browser.tree.roots(self.sample_roots())
             }
@@ -835,7 +841,7 @@ impl EditorView {
             | BrowserSection::Modulators
             | BrowserSection::ProjectSamples => Arc::new(Vec::new()),
         };
-        self.browser.tree.visible(
+        self.browser.ratings.visible(self.browser.tree.visible(
             base,
             &query,
             match self.browser.section {
@@ -843,7 +849,7 @@ impl EditorView {
                 BrowserSection::Projects => tree::Files::Projects,
                 _ => tree::Files::All,
             },
-        )
+        ))
     }
 
     pub(super) fn browser_visible_devices(

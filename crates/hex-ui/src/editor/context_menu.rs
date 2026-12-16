@@ -119,6 +119,11 @@ pub(super) enum EditorContextAction {
         command: Box<Command>,
     },
     MoveTracksToGroup(MoveTracksToGroupAction),
+    BrowserRating(
+        std::path::PathBuf,
+        hex_library::EntryKind,
+        hex_preferences::browser_ratings::Change,
+    ),
     RevealSample(std::path::PathBuf),
     LoadFirstSampler(super::sampler_load::Target),
     CancelSamplerLoad {

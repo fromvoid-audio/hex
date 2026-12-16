@@ -277,6 +277,8 @@ fn windowed_audition_matches_resident_pcm(cx: &mut TestAppContext, rate: u32, fr
         (Phase::Finished, expected.frames().len() as u64)
     );
     editor.update(&mut visual, |view, cx| {
+        view.poll_browser_sample_playback();
+        assert!(view.browser.ratings.audition(&replay_path).is_some());
         view.play_browser_sample_from(replay_path, fraction, cx);
     });
     let replay_deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
@@ -1196,7 +1198,8 @@ fn browser_hover_and_selection_keep_selected_waveform_and_surroundings_stable(
         let entries = view.browser_visible_entries(cx);
         let cached_before = view.browser.preview_cache.len();
         for (index, entry) in entries.iter().cloned().enumerate() {
-            let _ = view.browser_row(index, entry, cx);
+            let info = view.browser.ratings.presentation(&entry);
+            let _ = view.browser_row(index, entry, info, cx);
         }
         assert_eq!(
             view.browser.preview_cache.len(),
@@ -2004,3 +2007,189 @@ mod search_and_navigation_tests;
 mod tag_editor_tests;
 #[path = "browser_ui_test/tag_filter_tests.rs"]
 mod tag_filter_tests;
+
+#[gpui::test]
+fn browser_rating_keys_focus_sticky_views_and_recovery(cx: &mut TestAppContext) {
+    use hex_preferences::browser_ratings::{Kind, LOVED, Ratings};
+    cx.update(crate::editor::bind_editor_keys);
+    let (handle, editor, _, directory, path) = browser_drag_fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let preset = directory.0.join("synth.hexpreset");
+    std::fs::write(&preset, b"preset").unwrap();
+    let db = directory.0.join("browser-ratings.json");
+    editor.update(visual, |view, cx| {
+        view.browser
+            .set_test_preferences_path(directory.0.join("browser.json"));
+        view.ratings_loaded(Ok(Ratings::default()), cx);
+        view.browser.auto_audition = false;
+        view.browser.listing = Some(hex_library::scan_directory(&directory.0).unwrap());
+        view.browser.samples.invalidate_listing();
+        cx.notify();
+    });
+    let click = |visual: &mut VisualTestContext, id: &'static str| {
+        visual.run_until_parked();
+        let bounds = visual
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        visual.simulate_click(bounds.center(), Modifiers::default());
+    };
+    click(visual, "browser-entry-0");
+    visual.simulate_keystrokes("= +");
+    visual.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("+").unwrap(),
+        is_held: true,
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        Ratings::load(&db)
+            .unwrap()
+            .get(Kind::Sample, &path)
+            .unwrap()
+            .effective(0),
+        2
+    );
+    click(visual, "browser-search");
+    visual.simulate_keystrokes("- =");
+    editor.read_with(visual, |view, cx| {
+        assert_eq!(view.browser.search.read(cx).text(), "-=")
+    });
+    visual.simulate_keystrokes("cmd-a backspace");
+    click(visual, "browser-entry-0");
+    visual.simulate_keystrokes("+ + -");
+    visual.run_until_parked();
+    assert_eq!(
+        Ratings::load(&db)
+            .unwrap()
+            .get(Kind::Sample, &path)
+            .unwrap()
+            .effective(0),
+        LOVED
+    );
+    click(visual, "browser-entry-1");
+    visual.simulate_keystrokes("- - - - -");
+    visual.run_until_parked();
+    editor.read_with(visual, |view, cx| {
+        assert_eq!(view.browser_visible_entries(cx).len(), 1);
+        assert_eq!(view.browser_selected_entry(cx).unwrap().path, path);
+        assert!(view.browser.playback_output.is_none());
+        assert_eq!(view.state.as_ref().unwrap().revision, 1);
+    });
+    click(visual, "browser-search");
+    visual.simulate_input("synth");
+    editor.read_with(visual, |view, cx| {
+        assert!(view.browser_visible_entries(cx).is_empty())
+    });
+    visual.simulate_keystrokes("cmd-a backspace");
+    click(visual, "browser-trash");
+    visual.run_until_parked();
+    let bounds = visual.debug_bounds("browser-entry-0").unwrap();
+    visual.simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::default());
+    visual.simulate_mouse_up(bounds.center(), MouseButton::Right, Modifiers::default());
+    editor.read_with(visual, |view, cx| {
+        assert_eq!(view.browser_visible_entries(cx)[0].path, preset);
+        assert_eq!(
+            view.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .last()
+                .unwrap()
+                .label,
+            "restore"
+        );
+    });
+    visual.simulate_keystrokes("down enter");
+    visual.run_until_parked();
+    assert!(
+        Ratings::load(&db)
+            .unwrap()
+            .get(Kind::Preset, &preset)
+            .is_none()
+    );
+    click(visual, "browser-undo-rating");
+    visual.run_until_parked();
+    editor.read_with(visual, |view, cx| {
+        assert_eq!(view.browser_visible_entries(cx)[0].path, preset)
+    });
+    click(visual, "browser-loved");
+    visual.run_until_parked();
+    editor.read_with(visual, |view, cx| {
+        assert_eq!(view.browser_visible_entries(cx)[0].path, path)
+    });
+    let bounds = visual.debug_bounds("browser-entry-0").unwrap();
+    visual.simulate_mouse_down(bounds.center(), MouseButton::Right, Modifiers::default());
+    visual.simulate_mouse_up(bounds.center(), MouseButton::Right, Modifiers::default());
+    editor.read_with(visual, |view, _| {
+        assert_eq!(
+            view.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .last()
+                .unwrap()
+                .label,
+            "unlove"
+        );
+    });
+    visual.simulate_keystrokes("up enter");
+    visual.run_until_parked();
+    assert!(
+        Ratings::load(&db)
+            .unwrap()
+            .get(Kind::Sample, &path)
+            .is_none()
+    );
+    assert_eq!(std::fs::read(path).unwrap(), mono_pcm_wav(4800));
+    assert_eq!(std::fs::read(preset).unwrap(), b"preset");
+}
+
+#[gpui::test]
+fn browser_rating_audition_requires_mixed_frames(cx: &mut TestAppContext) {
+    use hex_audio::sample_preview::{Phase, Snapshot};
+    let (handle, editor, _, directory, path) = browser_drag_fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    editor.update(visual, |view, cx| {
+        view.browser
+            .set_test_preferences_path(directory.0.join("browser.json"));
+        view.ratings_loaded(Ok(Default::default()), cx);
+        for (generation, phase, started) in [
+            (1, Phase::Unavailable, false),
+            (2, Phase::Finished, false),
+            (3, Phase::Finished, true),
+        ] {
+            view.browser.playback_path = Some(path.clone());
+            view.browser.playback_output = Some((1, generation));
+            view.browser.playback_phase = Phase::Preparing;
+            view.accept_browser_sample_snapshot(Some(Snapshot {
+                generation,
+                phase,
+                started,
+                frame: 3,
+                frames: 3,
+            }));
+            view.flush_browser_auditions(cx);
+            assert_eq!(view.browser.ratings.audition(&path).is_some(), started);
+        }
+    });
+    visual.run_until_parked();
+    let saved =
+        hex_preferences::browser_ratings::Ratings::load(&directory.0.join("browser-ratings.json"))
+            .unwrap();
+    assert!(saved.last_audition(&path).is_some());
+    assert_eq!(saved.entries().count(), 0);
+}
+
+#[test]
+fn browser_rating_recency_boundaries() {
+    use super::ratings::{readable_opacity, recency};
+    assert_eq!(readable_opacity(0x777777, 0xffffff, 0.67), 1.0);
+    assert_eq!(readable_opacity(0xffffff, 0x000000, 0.67), 0.67);
+    let levels = [0, 6, 7, 29, 30, 89, 90, 120].map(|day| recency(Some(0), day * 86400).0);
+    assert_eq!(levels, [1.0, 1.0, 0.89, 0.89, 0.78, 0.78, 0.67, 0.67]);
+    assert_eq!(recency(None, 0), (levels[7], "never auditioned".into()));
+    assert_eq!(recency(Some(0), 90 * 86400).1, "last auditioned 90 d ago");
+}

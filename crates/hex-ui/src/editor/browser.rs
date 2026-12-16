@@ -19,6 +19,7 @@ mod plugins;
 mod project_tracks;
 pub(super) use project_tracks::SavedTrackDrag;
 mod random;
+mod ratings;
 mod replacement;
 mod resize;
 mod samples;
@@ -201,6 +202,8 @@ pub(super) enum BrowserSection {
     Instruments,
     Plugins,
     Projects,
+    Loved,
+    Trash,
     ProjectSamples,
     Modulators,
     Place(PathBuf),
@@ -337,6 +340,7 @@ pub(super) struct BrowserState {
     /// the save chain ends so a later success cannot hide it.
     unreported_places_save_error: Option<String>,
     pub(super) places_status: Option<String>,
+    ratings: ratings::State,
     samples: samples::SampleBrowser,
     project_samples: RefCell<Option<Rc<ProjectSampleCache>>>,
     plugins: plugins::Plugins,
@@ -453,6 +457,7 @@ impl BrowserState {
             places,
             place_icons: HashMap::new(),
             source_preferences: BrowserPlaces::default(),
+            ratings: ratings::State::default(),
             preferences_path,
             preferences_loading: true,
             preferences_writable: true,

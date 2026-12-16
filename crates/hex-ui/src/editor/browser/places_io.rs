@@ -28,11 +28,17 @@ impl EditorView {
                 .spawn(async move {
                     #[cfg(test)]
                     let _test_environment = test_environment;
-                    hex_preferences::load(&path)
+                    (
+                        hex_preferences::load(&path),
+                        hex_preferences::browser_ratings::Ratings::load(
+                            &path.with_file_name("browser-ratings.json"),
+                        ),
+                    )
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                view.browser_places_loaded(result, cx);
+                view.browser_places_loaded(result.0, cx);
+                view.ratings_loaded(result.1, cx);
                 cx.notify();
             });
         })

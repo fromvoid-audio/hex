@@ -271,7 +271,10 @@ impl EditorView {
                 .collections
                 .get(*index)
                 .is_none_or(|item| !item.enabled),
-            BrowserSection::Modulators | BrowserSection::ProjectSamples => false,
+            BrowserSection::Loved
+            | BrowserSection::Trash
+            | BrowserSection::Modulators
+            | BrowserSection::ProjectSamples => false,
         };
         if hidden {
             self.cancel_browser_sample_playback();
