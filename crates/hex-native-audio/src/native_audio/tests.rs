@@ -795,6 +795,17 @@ impl Files {
     pub(crate) fn wav(&self, rate: u32, frames: u32) -> PathBuf {
         self.constant_wav("mixed-rate.wav", rate, frames, &[8192])
     }
+    fn pitch_tone(&self) -> PathBuf {
+        let path = self.wav(48_000, 96_000);
+        // Replace the mono fixture's constant PCM with a 750 Hz tone.
+        let mut wav = std::fs::read(&path).unwrap();
+        for (i, sample) in wav[44..].chunks_exact_mut(2).enumerate() {
+            let phase = std::f64::consts::TAU * (i as f64 - 8.) / 64.;
+            sample.copy_from_slice(&((phase.sin() * 8192.) as i16).to_le_bytes());
+        }
+        std::fs::write(&path, wav).unwrap();
+        path
+    }
     pub(crate) fn constant_wav(
         &self,
         name: &str,

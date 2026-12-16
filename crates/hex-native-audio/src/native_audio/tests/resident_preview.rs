@@ -1291,6 +1291,74 @@ fn held_stretch_audition_reaches_playing_callback_and_releases_once() {
     );
 }
 
+// Pace the callback while the worker prepares audio. A tight render loop can
+// run past the end of the fixture before the new revision arrives.
+fn advance_clip_preview(h: &mut ResidentHarness, after: u64) -> (u64, ResidentPublicationMetadata) {
+    let deadline = Instant::now() + Duration::from_millis(750);
+    loop {
+        h.pump();
+        let status = h.audio.as_ref().unwrap().status().unwrap();
+        let applied = status.applied_revision.load(Acquire);
+        if let Some((revision, metadata)) = h.submitted
+            && revision == applied
+            && revision > after
+        {
+            break (revision, metadata);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "clip preview did not reach the callback"
+        );
+        if applied <= after {
+            h.render_worker_step();
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn held_pitch_changes_rendered_frequency_and_cancel_restores_it() {
+    use hex_session::service::{ArrangementGainAudition, GainEdit};
+    let _native = native_fixture();
+    let files = Files::new();
+    let path = files.pitch_tone();
+    let mut h = ResidentHarness::with_frame_limit(524_288);
+    h.next();
+    let (initial, _) = h.applied(0);
+    let imported = h.run(Request::Import(path));
+    let clip = imported.state.project.tracks()[0].clips()[0].id();
+    let (base, metadata) = h.applied(initial);
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    let cycles = |h: &ResidentHarness| {
+        // Let the transition finish before counting positive-going crossings.
+        for _ in 0..4 {
+            h.render();
+        }
+        let frames: Vec<_> = (0..9).flat_map(|_| h.render()).collect();
+        frames
+            .windows(2)
+            .take(512)
+            .filter(|pair| pair[0][0] <= 0. && pair[1][0] > 0.)
+            .count()
+    };
+    assert_eq!(cycles(&h), 8);
+    h.service
+        .audition_arrangement_gain(Some(ArrangementGainAudition {
+            context: metadata.context,
+            edit: GainEdit::Pitch { clip, cents: 1200 },
+        }));
+    let (preview, _) = advance_clip_preview(&mut h, base);
+    assert_eq!(cycles(&h), 16);
+    h.service.audition_arrangement_gain(None);
+    advance_clip_preview(&mut h, preview);
+    assert_eq!(cycles(&h), 8);
+}
+
 #[test]
 fn held_clip_and_event_gains_reach_the_callback_without_editing_history() {
     use hex_project::{AudioEventEdit, ClipGain, Command};
@@ -1349,28 +1417,6 @@ fn held_clip_and_event_gains_reach_the_callback_without_editing_history() {
                 edit,
             }));
     };
-    let advance = |h: &mut ResidentHarness, after| {
-        let deadline = Instant::now() + Duration::from_millis(750);
-        loop {
-            h.pump();
-            let status = h.audio.as_ref().unwrap().status().unwrap();
-            let applied = status.applied_revision.load(Acquire);
-            if let Some((revision, metadata)) = h.submitted
-                && revision == applied
-                && revision > after
-            {
-                break (revision, metadata);
-            }
-            assert!(
-                Instant::now() < deadline,
-                "gain preview did not reach the callback"
-            );
-            if applied <= after {
-                h.render_worker_step();
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    };
     assert_audio(&h, ClipGain::UNITY);
     let long = hex_project::ClipFade::new(96_000, 0, 48_000, 0).unwrap();
     let short = hex_project::ClipFade::new(96_000, 0, 24_000, 0)
@@ -1405,7 +1451,7 @@ fn held_clip_and_event_gains_reach_the_callback_without_editing_history() {
         ),
     ] {
         hold(&h, edit);
-        (applied, _) = advance(&mut h, applied);
+        (applied, _) = advance_clip_preview(&mut h, applied);
         let status = h.audio.as_ref().unwrap().status().unwrap();
         let start = status.position.load(Acquire);
         assert!(start < fade.fade_in());
@@ -1421,12 +1467,12 @@ fn held_clip_and_event_gains_reach_the_callback_without_editing_history() {
         assert!(h.service.try_event().is_err());
     }
     h.service.audition_arrangement_gain(None);
-    (applied, _) = advance(&mut h, applied);
+    (applied, _) = advance_clip_preview(&mut h, applied);
     assert_audio(&h, ClipGain::UNITY);
     for millidb in [-6_000, -12_000] {
         let gain = ClipGain::new(millidb).unwrap();
         hold(&h, GainEdit::Clip { clip, gain });
-        let (revision, report) = advance(&mut h, applied);
+        let (revision, report) = advance_clip_preview(&mut h, applied);
         applied = revision;
         assert_eq!(report.source_origin, ResidentSourceOrigin::ClipGainPreview);
         assert_audio(&h, gain);
@@ -1436,7 +1482,7 @@ fn held_clip_and_event_gains_reach_the_callback_without_editing_history() {
         );
     }
     h.service.audition_arrangement_gain(None);
-    let (applied, _) = advance(&mut h, applied);
+    let (applied, _) = advance_clip_preview(&mut h, applied);
     assert_audio(&h, ClipGain::UNITY);
 
     let gain = ClipGain::new(-3_000).unwrap();
@@ -1449,7 +1495,7 @@ fn held_clip_and_event_gains_reach_the_callback_without_editing_history() {
             gain,
         },
     );
-    let (preview, report) = advance(&mut h, applied);
+    let (preview, report) = advance_clip_preview(&mut h, applied);
     assert_eq!(report.source_origin, ResidentSourceOrigin::ClipGainPreview);
     assert_audio(&h, gain);
     h.service.finish_arrangement_gain_audition();
@@ -1463,11 +1509,11 @@ fn held_clip_and_event_gains_reach_the_callback_without_editing_history() {
     assert!(committed.error.is_none(), "{:?}", committed.error);
     assert_eq!(committed.state.revision, split.state.revision + 1);
     h.service.retire_arrangement_gain_audition();
-    let (committed, _) = advance(&mut h, preview);
+    let (committed, _) = advance_clip_preview(&mut h, preview);
     assert_audio(&h, gain);
     let undone = h.run(Request::Undo);
     assert_eq!(undone.state.project.snapshot(), original);
-    advance(&mut h, committed);
+    advance_clip_preview(&mut h, committed);
     assert_audio(&h, ClipGain::UNITY);
 }
 

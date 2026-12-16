@@ -235,14 +235,14 @@ impl EditorView {
             self.session_grid.active_clip_drag = None;
             self.session_grid.clip_drag_preview = None;
         }
-        let gain_control_preview = self.audio_detail.clip_controls.has_gain_preview();
+        let scalar_control_preview = self.audio_detail.clip_controls.has_scalar_preview();
         let play_start_control_preview = self.audio_detail.clip_controls.has_play_start_preview();
         if self
             .audio_detail
             .clip_controls
             .observe(self.project_generation, event)
         {
-            if gain_control_preview {
+            if scalar_control_preview {
                 self.set_held_gain_audition(None);
                 self.service.retire_arrangement_gain_audition();
             }

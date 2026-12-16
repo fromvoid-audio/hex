@@ -6,6 +6,7 @@ use super::*;
 /// against the active authoring state. The underlying source catalog is sealed.
 pub struct VerifiedArrangementGainSource {
     canonical: Arc<CanonicalAudioSourceSnapshot>,
+    pitch_requirements: Option<CanonicalAudioSourceSnapshot>,
     project: Arc<Project>,
     sequence: u64,
 }
@@ -63,6 +64,11 @@ impl VerifiedArrangementGainSource {
             }
         }
         Ok(Self {
+            pitch_requirements: matches!(
+                target.edit,
+                GainEdit::Pitch { .. } | GainEdit::SelectionPitch { .. }
+            )
+            .then(|| canonical.pitch_requirements(&project)),
             canonical: Arc::clone(canonical),
             project,
             sequence,
@@ -71,6 +77,11 @@ impl VerifiedArrangementGainSource {
 
     pub fn canonical(&self) -> &Arc<CanonicalAudioSourceSnapshot> {
         &self.canonical
+    }
+
+    /// Source requirements for native domain selection and construction only.
+    pub fn stream_requirements(&self) -> &CanonicalAudioSourceSnapshot {
+        self.pitch_requirements.as_ref().unwrap_or(&self.canonical)
     }
 
     pub fn sequence(&self) -> u64 {

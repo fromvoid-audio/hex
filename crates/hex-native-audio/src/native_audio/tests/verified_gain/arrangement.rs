@@ -4,6 +4,51 @@ use hex_project::{ClipGain, ClipId, Command};
 use hex_session::service::{ArrangementGainAudition, GainEdit};
 
 #[test]
+fn verified_held_pitch_prepares_the_new_stream_and_restores_the_original() {
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = open_verified();
+    let imported = h.run(Request::Import(files.pitch_tone()));
+    let clip = imported.state.project.tracks()[0].clips()[0].id();
+    let context = h.context.unwrap();
+    h.applied(context);
+    start_playing(&mut h);
+    let expect_cycles = |expected| {
+        let until = Instant::now() + h.wait;
+        let mut consecutive = 0;
+        loop {
+            let frames = h.render();
+            let cycles = frames
+                .windows(2)
+                .filter(|pair| pair[0][0] <= 0. && pair[1][0] > 0.)
+                .count();
+            consecutive = if cycles == expected {
+                consecutive + 1
+            } else {
+                0
+            };
+            if consecutive == 3 {
+                return;
+            }
+            assert!(
+                Instant::now() < until,
+                "expected {expected} cycles per block, got {cycles}"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    expect_cycles(1);
+    let service = h.service.as_ref().unwrap();
+    service.audition_arrangement_gain(Some(ArrangementGainAudition {
+        context,
+        edit: GainEdit::Pitch { clip, cents: 1200 },
+    }));
+    expect_cycles(2);
+    service.audition_arrangement_gain(None);
+    expect_cycles(1);
+}
+
+#[test]
 fn verified_arrangement_gain_auditions_cancels_commits_and_undoes() {
     let _native = native_fixture();
     let files = Files::new();

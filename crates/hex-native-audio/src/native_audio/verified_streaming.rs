@@ -413,7 +413,7 @@ impl NativeAudioSink {
                 return;
             };
             let existing = self.verified.domains.iter().flatten().find(|d| {
-                d.ready && !d.retiring && d.sources.covers(snapshot.canonical(), d.token, control)
+                d.ready && !d.retiring && d.sources.covers(snapshot.catalog(), d.token, control)
             });
             let domain = existing.map(|d| d.token);
             let catalog = if let Some(d) = existing {
