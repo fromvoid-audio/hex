@@ -1060,10 +1060,8 @@ fn released_push_keeps_both_pushed_handles_painted_until_real_worker_ack(cx: &mu
     assert!(deeper.fade_out() < preview.fade_out() && preview.fade_out() < 24_000);
     let held_out = visual.debug_bounds(out_top).unwrap();
     let held_in = visual.debug_bounds(in_top).unwrap();
-    assert_eq!(
-        held_in, held_out,
-        "pushed top handles exercise actual paint overlap"
-    );
+    assert_eq!(held_in.right(), held_out.left());
+    assert_eq!(held_in.top(), held_out.top());
     super::paint_probe::assert_style(&mut visual, in_top, theme::FadeHandleState::Active);
     assert!(held_out.center().x > before_out.center().x);
     visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
@@ -1110,6 +1108,18 @@ fn released_push_keeps_both_pushed_handles_painted_until_real_worker_ack(cx: &mu
     assert_eq!(visual.debug_bounds(out_top), Some(held_out));
     assert_eq!(visual.debug_bounds(in_top), Some(held_in));
     super::paint_probe::assert_not_active(&mut visual, in_top);
+
+    // Re-grab the other square and push back from the right.
+    let from = held_out.center();
+    let to = point(from.x - px(32.0), from.y);
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    super::paint_probe::assert_style(&mut visual, out_top, theme::FadeHandleState::Active);
+    let pushed = visual.debug_bounds(in_top).unwrap();
+    assert!(pushed.left() < held_in.left());
+    assert_eq!(pushed.right(), visual.debug_bounds(out_top).unwrap().left());
+    visual.simulate_keystrokes("escape");
 }
 
 #[gpui::test]
