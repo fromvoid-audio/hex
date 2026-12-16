@@ -1977,7 +1977,7 @@ fn instrument_entrypoint(workflow: InstrumentWorkflow) {
             BeatTime::from_quarters(1024).unwrap(),
             BeatTime::from_quarters(1024).unwrap(),
         )
-    } else if takeover {
+    } else if takeover || matches!(workflow, InstrumentWorkflow::AuthoringAcrossPlay) {
         // The headless control driver can render far faster than wall time
         // while waiting for SDK work. Keep its held note alive throughout
         // these operations without adding processing to the test.
@@ -2203,6 +2203,7 @@ fn instrument_entrypoint(workflow: InstrumentWorkflow) {
             &mut harness,
             project_track.instrument().unwrap().id(),
             applied,
+            note_duration,
         );
         return;
     }
