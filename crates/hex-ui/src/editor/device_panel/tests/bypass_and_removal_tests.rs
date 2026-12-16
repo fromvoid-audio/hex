@@ -450,6 +450,9 @@ fn typed_numeric_owner_finalization_saves_actor_state_and_undo_restores_it(
         );
         assert!(view.device_panel.pending_values.is_empty());
     });
+    let path = editor.read_with(cx, |view, _| {
+        view.state.as_ref().unwrap().document_path.clone().unwrap()
+    });
     let reload = Service::new(48_000, 8, 8_000_000).expect("reload service");
     let _initial = receive_service_event(&reload);
     reload

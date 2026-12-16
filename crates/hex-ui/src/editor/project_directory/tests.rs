@@ -192,7 +192,7 @@ fn project_directory_successful_save_open_and_restart_share_one_native_folder(
         cx.pending_save_options(),
         Some((PathBuf::from("."), Some("untitled.hex".into())))
     );
-    let first = save_folder.join("First Take/First Take.hex");
+    let first = save_folder.join("First Take/First Take_b1.hex");
     let project_folder = first.parent().unwrap().to_path_buf();
     cx.simulate_new_path_selection(|_| Some(save_folder.join("First Take")));
     saved(&mut visual, &editor, &first);
@@ -434,7 +434,7 @@ fn project_directory_invalid_preferences_still_open_default_and_preserve_bytes(
     let destination = owned.folder("Actual Successful Save").join("Take.hex");
     save_as(&mut visual, &editor, true);
     cx.simulate_new_path_selection(|_| Some(destination.clone()));
-    let project = destination.with_extension("").join("Take.hex");
+    let project = destination.with_extension("").join("Take_b1.hex");
     saved(&mut visual, &editor, &project);
     flush(&editor, &mut visual);
     assert_eq!(
@@ -503,7 +503,7 @@ fn project_directory_owned_writer_persists_latest_success_after_view_drop(cx: &m
     saved(
         &mut visual,
         &editor,
-        &first.with_extension("").join("One.hex"),
+        &first.with_extension("").join("One_b1.hex"),
     );
     pump(&editor, &mut visual, |_| {
         gate.reached.load(Ordering::Acquire)
@@ -605,13 +605,15 @@ fn project_directory_named_save_uses_actual_document_path_without_a_chooser(
     editor.update_in(&mut visual, |view, window, _| view.focus.focus(window));
     visual.run_until_parked();
     visual.dispatch_action(SaveProject);
-    saved(&mut visual, &editor, &current);
+    let version = current.with_file_name("Named Take_b1.hex");
+    saved(&mut visual, &editor, &version);
     pump(&editor, &mut visual, |view| {
         settled(view) && !view.persistence.saving_project && !view.state.as_ref().unwrap().unsaved
     });
     flush(&editor, &mut visual);
     assert!(cx.pending_save_options().is_none());
-    assert_ne!(std::fs::read(&current).unwrap(), original);
+    assert_eq!(std::fs::read(&current).unwrap(), original);
+    assert_ne!(std::fs::read(version).unwrap(), original);
     assert!(!remembered.join("Named Take.hex").exists());
     assert!(!remembered.join("untitled.hex").exists());
     assert_eq!(
@@ -853,8 +855,9 @@ fn named_startup_success(
         visual.pending_save_options().is_none(),
         "named Save has no chooser"
     );
+    assert_eq!(std::fs::read(current).unwrap(), before);
     assert_ne!(
-        std::fs::read(current).unwrap(),
+        std::fs::read(current.with_file_name("Current_b1.hex")).unwrap(),
         before,
         "canonical named Save changed actual project bytes"
     );

@@ -229,20 +229,12 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             }
             let _ = reply.try_send(result);
         }
-        request @ (Request::SaveNew(_) | Request::SaveProjectAs { .. }) => {
+        request @ (Request::SaveNew(_)
+        | Request::SaveProjectAs { .. }
+        | Request::SaveVersion(_)) => {
             ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::Save {
                 confirmation_required: false,
             });
-            let (path, folder_layout) = match request {
-                Request::SaveNew(path) => (path, None),
-                Request::SaveProjectAs {
-                    path,
-                    extension_added,
-                } => (path, Some(extension_added)),
-                _ => {
-                    return ControlFlow::Break(());
-                }
-            };
             // Earlier source intent may cancel the edit ahead of Save,
             // but FIFO still saves its resulting canonical project.
             // Only a new intent during this capture cancels this Save.
@@ -263,32 +255,38 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 &save_cancellation,
                 ctx.worker.io.events.sampler_edit_audio(),
             ) {
-                Ok(project) => match absolute_document_path(&path) {
-                    Ok(path)
-                        if ctx
-                            .worker
-                            .doc
-                            .document
-                            .as_ref()
-                            .is_some_and(|handle| is_open_document(handle, &path)) =>
-                    {
-                        ctx.outcome.error = Some(
-                            "save as chose the open project · use save to update it, or choose a new name"
-                                .into(),
-                        );
-                    }
-                    Ok(path) => match if let Some(extension_added) = folder_layout {
-                        project_save::save_as(
-                            path,
-                            extension_added,
-                            project,
-                            ctx.worker.doc.document.as_ref(),
-                            ctx.worker.doc.recovery.as_deref(),
-                            &save_cancellation,
-                        )
-                    } else {
-                        save_document_as(path, &project)
-                    } {
+                Ok(project) => {
+                    let source = ctx.worker.doc.document.as_ref();
+                    let recovery = ctx.worker.doc.recovery.as_deref();
+                    let result = match request {
+                        // A stale UI compatibility flag must still surface the
+                        // existing older-format decision before saving.
+                        Request::SaveVersion(None)
+                            if source.is_some_and(|handle| handle.token.requires_format_upgrade()) =>
+                        {
+                            ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::Save {
+                                confirmation_required: true,
+                            });
+                            Err("older project format · choose save as or confirm overwrite".into())
+                        }
+                        Request::SaveVersion(base) => project_save::save_version(
+                            base, project, source, recovery, &save_cancellation,
+                        ),
+                        Request::SaveNew(ref path) | Request::SaveProjectAs { ref path, .. } => {
+                            absolute_document_path(path).and_then(|path| {
+                                if source.is_some_and(|handle| is_open_document(handle, &path)) {
+                                    return Err("save as chose the open project · use save to create a new version, or choose a new name".into());
+                                }
+                                if let Request::SaveProjectAs { extension_added, .. } = request {
+                                    project_save::save_as(path, extension_added, project, source, recovery, &save_cancellation)
+                                } else {
+                                    save_document_as(path, &project)
+                                }
+                            })
+                        }
+                        _ => return ControlFlow::Break(()),
+                    };
+                    match result {
                         Ok((handle, commit)) => {
                             ctx.worker.doc.document = Some(handle);
                             ctx.worker.doc.unsaved = commit.dirty;
@@ -317,9 +315,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             ctx.outcome.status = Some(commit.status);
                         }
                         Err(reason) => ctx.outcome.error = Some(reason),
-                    },
-                    Err(reason) => ctx.outcome.error = Some(reason),
-                },
+                    }
+                }
                 Err(reason) => ctx.outcome.error = Some(reason),
             }
             if let Some(audio) = ctx.worker.io.events.sampler_edit_audio() {

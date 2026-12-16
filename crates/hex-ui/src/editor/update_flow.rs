@@ -205,6 +205,7 @@ impl EditorView {
             request,
             Request::SaveCurrent
                 | Request::SaveNew(_)
+                | Request::SaveVersion(_)
                 | Request::SaveProjectAs { .. }
                 | Request::SaveCurrentWithFormatUpgrade { .. }
         ) {
@@ -236,6 +237,7 @@ impl EditorView {
         };
         let request = match request {
             Request::SaveCurrent => Request::SaveCurrent,
+            Request::SaveVersion(path) => Request::SaveVersion(path.clone()),
             Request::SaveNew(path) => Request::SaveNew(path.clone()),
             Request::SaveProjectAs {
                 path,

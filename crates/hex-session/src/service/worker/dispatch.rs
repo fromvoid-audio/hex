@@ -128,6 +128,7 @@ impl WorkerLoop {
                     | Request::MoveExistingClips { .. }
                     | Request::ImportDeviceAsset { .. }
                     | Request::SaveNew(_)
+                    | Request::SaveVersion(_)
                     | Request::SaveProjectAs { .. }
                     | Request::SaveCommittedParameterCopy { .. }
                     | Request::SaveCurrent
@@ -394,6 +395,7 @@ impl WorkerLoop {
                 | Request::ResetDefaultTemplate
                 | Request::SaveCommittedParameterCopy { .. }
                 | Request::SaveNew(..)
+                | Request::SaveVersion(_)
                 | Request::SaveProjectAs { .. }
                 | Request::TuningLibrary { .. }
                 | Request::Undo) => document_ops::handle(&mut ctx, req),
@@ -529,6 +531,7 @@ pub(super) fn refuse_request(
     if matches!(
         request,
         Request::SaveNew(_)
+            | Request::SaveVersion(_)
             | Request::SaveProjectAs { .. }
             | Request::SaveCurrent
             | Request::SaveCurrentWithFormatUpgrade { .. }

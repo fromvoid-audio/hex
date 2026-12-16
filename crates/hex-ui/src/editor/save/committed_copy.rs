@@ -89,7 +89,7 @@ impl EditorView {
                         if window.focused(cx).is_none() { view.focus.focus(window); }
                         if answer == Some(0) {
                             if Intent::current(view) == Some(intent) {
-                                view.choose_save_path(Some(intent), cx);
+                                view.choose_save_path(super::SavePicker::Copy(intent), cx);
                             } else {
                                 view.error = Some("project or pending parameter changed · copy cancelled".into());
                             }

@@ -65,6 +65,12 @@ fn prepare_save_path(mut path: PathBuf) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+enum SavePicker {
+    Version,
+    SaveAs,
+    Copy(committed_copy::Intent),
+}
+
 impl EditorView {
     pub(super) fn save_project(&mut self, cx: &mut Context<Self>) {
         if self.offer_committed_copy() {
@@ -84,13 +90,13 @@ impl EditorView {
                 cx.notify();
             }
             SaveAdmission::Current => {
-                if self.enqueue_device_barrier(Request::SaveCurrent) {
+                if self.enqueue_device_barrier(Request::SaveVersion(None)) {
                     self.persistence.saving_project = true;
                     self.status = "saving project".into();
                     self.error = None;
                 }
             }
-            SaveAdmission::ChoosePath => self.save_as_dialog(cx),
+            SaveAdmission::ChoosePath => self.choose_save_path(SavePicker::Version, cx),
             SaveAdmission::AlreadySaving => {
                 self.status = "saving project".into();
             }
@@ -283,10 +289,10 @@ impl EditorView {
             }
         }
 
-        self.choose_save_path(None, cx);
+        self.choose_save_path(SavePicker::SaveAs, cx);
     }
 
-    fn choose_save_path(&mut self, copy: Option<committed_copy::Intent>, cx: &mut Context<Self>) {
+    fn choose_save_path(&mut self, picker: SavePicker, cx: &mut Context<Self>) {
         let fallback_directory = self
             .state
             .as_ref()
@@ -294,7 +300,7 @@ impl EditorView {
             .and_then(Path::parent)
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf();
-        let suggested_name = if copy.is_some() {
+        let suggested_name = if matches!(picker, SavePicker::Copy(_)) {
             Some("committed copy.hex".into())
         } else if self.persistence.document_format_upgrade_required {
             self.state
@@ -330,10 +336,10 @@ impl EditorView {
                     }
                     match picked {
                         Ok(Ok(Some(path))) => {
-                            if let Some(intent) = copy {
+                            if let SavePicker::Copy(intent) = picker {
                                 view.submit_committed_copy(intent, path);
                             } else if super::device_panel::finalize_controls(view, cx) {
-                                view.begin_save_new(path);
+                                view.begin_save_new(path, matches!(picker, SavePicker::Version));
                             }
                         }
                         Ok(Err(error)) => {
@@ -372,7 +378,7 @@ impl EditorView {
         )
     }
 
-    fn begin_save_new(&mut self, path: PathBuf) {
+    fn begin_save_new(&mut self, path: PathBuf, versioned: bool) {
         // The OS replace prompt confirmed only the exact chosen path. Pass
         // `extension_added` to the session worker so the existence/collision
         // check runs off the UI thread atomically with save admission.
@@ -384,10 +390,15 @@ impl EditorView {
                 return;
             }
         };
-        if self.enqueue_device_barrier(Request::SaveProjectAs {
-            path,
-            extension_added,
-        }) {
+        let request = if versioned {
+            Request::SaveVersion(Some(path))
+        } else {
+            Request::SaveProjectAs {
+                path,
+                extension_added,
+            }
+        };
+        if self.enqueue_device_barrier(request) {
             self.persistence.saving_project = true;
             self.status = "saving project as".into();
             self.error = None;

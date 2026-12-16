@@ -215,9 +215,9 @@ fn rename_open(cx: &mut TestAppContext, clip: bool, answer: &str, initially_clea
         });
         if answer == "save" {
             let saved = if initially_clean {
-                saved
+                saved.with_file_name("current_b1.hex")
             } else {
-                saved.with_extension("").join("current.hex")
+                saved.with_extension("").join("current_b1.hex")
             };
             select_open(&editor, &mut visual, cx, saved);
             pump(&editor, cx, |view| {

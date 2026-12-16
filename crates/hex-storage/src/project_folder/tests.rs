@@ -475,3 +475,19 @@ fn save_as_succeeds_through_symlinked_parent_directory() {
             .is_file()
     );
 }
+
+#[test]
+fn version_in_marked_folder_never_replaces_a_competing_save() {
+    let files = Files::new();
+    fs::write(files.0.join(MARKER), []).unwrap();
+    let version = files.0.join("Song_b1.hex");
+    let Destination::File(path) =
+        Destination::prepare_version(files.0.join("Song.hex"), &version).unwrap()
+    else {
+        panic!("version must share the existing project folder");
+    };
+    assert_eq!(path, version);
+    fs::write(&version, b"concurrent save").unwrap();
+    assert!(crate::save_new_with_outcome(path, &Project::new(48_000).unwrap()).is_err());
+    assert_eq!(fs::read(version).unwrap(), b"concurrent save");
+}
