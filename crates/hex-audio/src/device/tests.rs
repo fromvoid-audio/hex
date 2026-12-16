@@ -800,3 +800,34 @@ fn successful_and_failed_host_conversion_allocate_nothing() {
         (0, 0, 0, 0)
     );
 }
+
+#[test]
+fn explicit_bridge_quantum_survives_smaller_hardware_buffers() {
+    use super::PluginBridgeQuantum;
+    let fixed = WorkerOutputProfile::PluginBridgeQuantum(PluginBridgeQuantum::Frames256);
+    for frames in [64, 128] {
+        let supported = cpal::SupportedBufferSize::Range {
+            min: 64,
+            max: frames,
+        };
+        for request in [None, Some(frames)] {
+            for (profile, expected) in [
+                (WorkerOutputProfile::PluginBridge, frames as u16),
+                (fixed, 256),
+            ] {
+                let plan = negotiate_output_buffer_plan(
+                    supported,
+                    request,
+                    PreparedOutputKind::WorkerReliable(profile),
+                    44_100,
+                    44_100,
+                )
+                .unwrap();
+                assert_eq!(plan.hardware_buffer, Some(frames));
+                let bridge = plan.bridge.unwrap();
+                assert_eq!(bridge.device_frames, Some(frames as u16));
+                assert_eq!(bridge.project_quantum, expected);
+            }
+        }
+    }
+}

@@ -34,6 +34,9 @@ pub struct AudioDevicePreferences {
     pub output_device_uid: Option<String>,
     pub sample_rate_hz: Option<u32>,
     pub buffer_size_frames: Option<u32>,
+    /// Give VST3 workers 256 frames even on smaller hardware buffers.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub vst3_stability: bool,
 }
 
 impl AudioDevicePreferences {
@@ -153,6 +156,7 @@ mod tests {
                 output_device_uid: Some("coreaudio:Scarlett-4i4-USB".into()),
                 sample_rate_hz: Some(48_000),
                 buffer_size_frames,
+                vst3_stability: buffer_size_frames == Some(128),
             };
             save_audio_device_preferences(&path, &prefs).unwrap();
             assert_eq!(load_audio_device_preferences(&path).unwrap(), prefs);

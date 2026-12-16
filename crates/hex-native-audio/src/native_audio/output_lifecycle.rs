@@ -67,6 +67,7 @@ pub(crate) struct OutputLifecycle {
     pub(super) route_follow: route_follow::RouteFollow,
     pub(super) output_preferences_path: Option<PathBuf>,
     pub(super) output_selection: hex_audio::OutputDeviceSelection,
+    vst3_stability: bool,
     pub(super) preferred_sample_rate: Option<u32>,
     /// Last scheduled cursor read from a relinquished output.
     pub(super) last_stopped_frame: u64,
@@ -96,6 +97,7 @@ impl OutputLifecycle {
             }),
             output_selection: hex_audio::OutputDeviceSelection::default(),
             preferred_sample_rate: None,
+            vst3_stability: false,
             last_stopped_frame: 0,
             suspended_output: None,
         }
@@ -126,6 +128,17 @@ impl OutputLifecycle {
         self.output_identity = None;
     }
 
+    pub(super) fn output_profile(&self, plugins: bool) -> hex_audio::WorkerOutputProfile {
+        use hex_audio::{PluginBridgeQuantum, WorkerOutputProfile};
+        if !plugins || self.bridge_rate_mismatch.is_some() {
+            WorkerOutputProfile::DeviceDefault
+        } else if self.vst3_stability {
+            WorkerOutputProfile::PluginBridgeQuantum(PluginBridgeQuantum::Frames256)
+        } else {
+            WorkerOutputProfile::PluginBridge
+        }
+    }
+
     pub(super) fn reload_preferences(&mut self) -> Result<(), String> {
         let Some(path) = self.output_preferences_path.as_deref() else {
             return Ok(());
@@ -136,6 +149,7 @@ impl OutputLifecycle {
                     device_uid: prefs.output_device_uid,
                     buffer_size_frames: prefs.buffer_size_frames,
                 };
+                self.vst3_stability = prefs.vst3_stability;
                 self.preferred_sample_rate = prefs.sample_rate_hz;
                 Ok(())
             }
@@ -159,6 +173,42 @@ impl OutputLifecycle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stability_only_changes_plugin_opens_after_reload() {
+        use hex_audio::{PluginBridgeQuantum, WorkerOutputProfile};
+        let dir = crate::test_temp::TestTempDir::new("vst3-stability");
+        let path = dir.join("audio-device.json");
+        let mut lifecycle = OutputLifecycle::new();
+        lifecycle.output_preferences_path = Some(path.clone());
+        assert_eq!(
+            lifecycle.output_profile(true),
+            WorkerOutputProfile::PluginBridge
+        );
+        let mut prefs = hex_preferences::AudioDevicePreferences {
+            buffer_size_frames: Some(128),
+            vst3_stability: true,
+            ..Default::default()
+        };
+        hex_preferences::save_audio_device_preferences(&path, &prefs).unwrap();
+        lifecycle.reload_preferences().unwrap();
+        assert_eq!(lifecycle.output_selection.buffer_size_frames, Some(128));
+        assert_eq!(
+            lifecycle.output_profile(true),
+            WorkerOutputProfile::PluginBridgeQuantum(PluginBridgeQuantum::Frames256)
+        );
+        assert_eq!(
+            lifecycle.output_profile(false),
+            WorkerOutputProfile::DeviceDefault
+        );
+        prefs.vst3_stability = false;
+        hex_preferences::save_audio_device_preferences(&path, &prefs).unwrap();
+        lifecycle.reload_preferences().unwrap();
+        assert_eq!(
+            lifecycle.output_profile(true),
+            WorkerOutputProfile::PluginBridge
+        );
+    }
 
     #[test]
     fn request_open_and_relinquish_preserve_identity_custody() {
