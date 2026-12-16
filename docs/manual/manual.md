@@ -780,6 +780,15 @@ hover a track input or output to underline the connected channels in arrangement
 
 - unmuting a member track or enabling its solo also unmutes its enclosing groups. solo remains assigned to the member track.
 
+### make room for a kick in the bass
+
+1. put **compressor** on the bass. choose the kick track under **sidechain**, or drag its track header onto that field. the kick triggers the detector while the bass changes level.
+2. on compressors with **hold** and **range**, click **light** for a subtle dip (up to 3 db), **tight** for a short gap (6 db), or **pump** for a longer swell (12 db). these replace the dynamics settings in one undo step. key gain, key eq and lookahead stay as set.
+3. loop a bar and watch **activity**. the key rises from the bottom and reduction dips from the top. the peak shows the largest reduction in the last three seconds. if the key moves but the bass barely dips, drag the threshold down. use **range** to limit the deepest dip.
+4. listen to the bass between kicks. increase **hold** if it comes back under the kick, or shorten **release** if the next note loses its attack. keep **key %** at 100% to trigger from the kick alone. **mix** blends the processed bass with the original.
+
+light, tight and pump set release to a sixteenth, thirty-second and eighth note respectively at the cursor tempo when clicked, up to 1000 ms. the value stays in milliseconds. click again to recalculate after changing tempo. the kick tail and hold also affect when the bass returns.
+
 ## latency and performance indicators
 
 - **view → track latency indicators**: displays a `lat` badge in track headers; hover to inspect local device latency, post-fader arrival, default route compensation, send alignment, and main output arrival in samples and milliseconds (applied graph delay, excluding hardware interface round-trip).

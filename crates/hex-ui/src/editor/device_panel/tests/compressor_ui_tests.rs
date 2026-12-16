@@ -780,6 +780,49 @@ fn compressor_sidechain_dropdown_and_track_drop_share_one_undoable_route(cx: &mu
         Box::leak(format!("compressor-{name}-{}", device.value()).into_boxed_str())
     };
     assert!(visual.debug_bounds(named("activity")).is_some());
+    let original = editor.read_with(cx, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .state()
+            .clone()
+    });
+    let tight = visual
+        .debug_bounds(named("kick-tight"))
+        .expect("kick settings")
+        .center();
+    visual.simulate_click(tight, Modifiers::default());
+    pump_until(&editor, cx, |view| {
+        let state = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .state();
+        hex_engine::native_device_parameter(state, hex_devices::compressor::parameter::RANGE)
+            == Ok(ParameterValue::Float(6.0))
+    });
+    editor.update(cx, |view, _| {
+        assert_eq!(source(view), Some(first));
+        assert!(view.enqueue(Request::Undo));
+    });
+    pump_until(&editor, cx, |view| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .device(device)
+            .unwrap()
+            .state()
+            == &original
+    });
+    editor.update(cx, |view, _| assert_eq!(source(view), Some(first)));
+    visual.run_until_parked();
     let curve_tab = visual.debug_bounds(named("view-curve")).unwrap().center();
     visual.simulate_click(curve_tab, Modifiers::default());
     visual.run_until_parked();
