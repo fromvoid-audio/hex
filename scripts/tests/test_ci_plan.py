@@ -668,7 +668,7 @@ class ScopeTests(unittest.TestCase):
                 wrapper.write_text('#!/usr/bin/env python3\nimport os,sys\n'
                     'if "--crate-name" in sys.argv:\n'
                     f' with open({str(log)!r},"a") as f:f.write({label!r}+":"+sys.argv[sys.argv.index("--crate-name")+1]+"\\n")\n'
-                    'os.execv(sys.argv[1],sys.argv[1:])\n')
+                    'os.execvp(sys.argv[1],sys.argv[1:])\n')
                 wrapper.chmod(0o755)
             write_wrapper("first")
             env = {

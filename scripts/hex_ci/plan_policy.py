@@ -270,12 +270,16 @@ REVIEWED_EQUIVALENT_FEATURE_CFGS: dict[tuple[str, str], str] = {
     # Only the lint level changes; the method exists in both configurations.
     ("hex-ui", "src/editor/arrangement_focus/fixture.rs"): '#[cfg(not(feature = "ui-test-support"))]',
     ("hex-ui", "src/editor/browser/samples.rs"): '#[cfg_attr(not(all(test, feature = "ui-test-support")), allow(dead_code))]',
+    ("hex-ui", "src/editor/browser/samples/state.rs"): '#[cfg_attr(not(all(test, feature = "ui-test-support")), allow(dead_code))]',
     ("hex-ui", "src/editor/clip_boundary.rs"): '#[cfg(not(any(test, feature = "ui-test-support")))]',
     # Spectrum fixtures exist only in the rendered harness. Production and
     # default tests both clear disconnected spectrum results.
     ("hex-ui", "src/editor/controller/tick/audio_publish.rs"): '#[cfg(not(all(test, feature = "ui-test-support")))]',
     ("hex-ui", "src/editor/device_automation/paint/mod.rs"): '#[cfg(all(test, not(feature = "ui-test-support")))]',
     ("hex-ui", "src/editor/device_panel/eq_panel/node_geometry.rs"): '#[cfg(all(test, not(feature = "ui-test-support")))]',
+    # The headless header test observes a move request instead of calling the
+    # native window API. The default build still compiles the native call.
+    ("hex-ui", "src/editor/header.rs"): '#[cfg(not(all(test, feature = "ui-test-support")))]',
     ("hex-ui", "src/editor/midi_ruler/geometry.rs"): '#[cfg(all(test, any(feature = "ui-unit-tier", not(feature = "ui-test-support"))))]',
     ("hex-ui", "src/editor/musical_audio_controls/sliders.rs"): '#[cfg(all(test, not(feature = "ui-test-support")))]',
     ("hex-ui", "src/editor/trim/geometry.rs"): '#[cfg(all(test, any(feature = "ui-unit-tier", not(feature = "ui-test-support"))))]',

@@ -16,6 +16,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # Changelog validation checks ancestry against historical releases.
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -108,6 +111,8 @@ jobs:
 
       - name: Run Cargo-dependent guard unit tests
         run: |
+          # Temporary Cargo workspaces live outside the repository override.
+          export RUSTUP_TOOLCHAIN="$(rustup show active-toolchain | cut -d' ' -f1)"
           PYTHONPATH=scripts/tests python3 -m unittest \
             test_ci_plan \
             test_hex_test_build \

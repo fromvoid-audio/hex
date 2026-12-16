@@ -1250,7 +1250,7 @@ every tagged hex release records its user-visible additions, improvements, and f
 - press `u` to lock arrangement play start at the cursor or selection start. press again at the same position to unlock, or at another position to move the lock.
 - use `y` to toggle object and time selections. with an arrangement clip focused, `command+a` selects all clips on its track.
 - press `q` in the focused piano roll to quantize selected note starts, or all note starts when none are selected, to the current grid while retaining note lengths.
-- configure automatic split fades and a default fade length in settings. use `option+f` on unfaded arrangement clips or a selected unfaded audio event and `command+option+f` for selection fades or crossfades.
+- configure automatic split fades and a default fade length in settings. use `option+f` on unfaded arrangement clips and `command+option+f` for selection fades or crossfades.
 - resize the audio clip inspector and use its grouped sample and timing controls. new audio clips inherit sample names, and stacked stem tracks take their imported clip names.
 - delivered track-volume and native-device automation now appears in arrangement lanes while recording.
 - toggle the spectrum and waveform pane from the toolbar. export filenames default to the project name, and newly generated track names avoid duplicates.

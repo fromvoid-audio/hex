@@ -4269,11 +4269,14 @@ runpy.run_path(sys.argv[1], run_name='__main__')
                 path.write_bytes(b"previous lock metadata")
                 lock = local_ci.CargoTargetLock(path, {"run_id": kind})
                 original = os.stat
+                # mkdir(exist_ok=True) may stat the parent before it is pinned.
+                # Swap it during the pending check between identity checks.
+                pending = local_ci.target_admission_pending_path(path).name
                 replaced = False
                 def replace(path_arg, *args, **kwargs):
                     nonlocal replaced
                     if not replaced and ((kind == "lock" and path_arg == path.name)
-                                         or (kind == "directory" and path_arg == state)):
+                                         or (kind == "directory" and path_arg == pending)):
                         replaced = True
                         if kind == "lock":
                             path.rename(state / "original.lock")
