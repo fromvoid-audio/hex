@@ -114,7 +114,7 @@ fn save_with_group_pressure(capacity_exceeded: bool) {
             .env(
                 "HEX_ORIGINAL_GROUPED_EDITOR_PATTERN",
                 if capacity_exceeded {
-                    "overflow"
+                    "capacity"
                 } else {
                     "held"
                 },
