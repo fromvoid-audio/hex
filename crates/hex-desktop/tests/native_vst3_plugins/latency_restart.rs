@@ -262,12 +262,20 @@ fn run_latency_change(streamed: bool, route: Route, decrease: bool) {
     let before = audio.status().unwrap().native_effect_source().unwrap();
     audio.control.command(PlaybackCommand::Play).unwrap();
     let deadline = Instant::now() + Duration::from_secs(3);
-    while h.plugin_completed.load(Acquire) == 0 {
-        // Real file pages can still be arriving. A waiting callback may not
-        // move the musical clock or stand in for a completed foreign block.
+    // Session samples worker diagnostics asynchronously. Rendering until the
+    // counter changes can submit extra blocks before the first poll arrives.
+    loop {
         assert_eq!(instruments::render_completed_block(&h), [[0.0; 2]; 256]);
+        let status = h.audio.as_ref().unwrap().status().unwrap();
+        let frame = status.performance_frame.load(Acquire);
+        if !status.stream_buffering.load(Acquire) {
+            assert_eq!(frame, 256);
+            break;
+        }
+        assert_eq!(frame, 0);
         assert!(Instant::now() < deadline, "initial stream did not advance");
     }
+    wait(|| h.plugin_completed.load(Acquire) != 0);
     assert_eq!(h.plugin_completed.load(Acquire), 1);
     if decrease {
         let binding = bindings[0].1;
