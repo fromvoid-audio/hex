@@ -1627,6 +1627,51 @@ fn projects_expand_and_drop_saved_track_without_opening_source(cx: &mut TestAppC
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[gpui::test]
+fn projects_stage_updates_selected_folders_only(cx: &mut TestAppContext) {
+    use hex_preferences::ProjectStage;
+    let (handle, editor, environment, _) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let root = environment.root().join("Projects");
+    let folders = ["a", "b", "c"].map(|name| root.join(name));
+    for folder in &folders {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join(".hex-project"), []).unwrap();
+    }
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.set_projects_folder(Some(root), cx);
+        view.select_browser_source(BrowserSection::Projects, cx);
+    });
+    settle(&editor, visual);
+    let [first, middle, last] = ["browser-entry-0", "browser-entry-1", "browser-entry-2"]
+        .map(|row| visual.debug_bounds(row).unwrap().center());
+    let assign = |visual: &mut VisualTestContext, position, keys: &str| {
+        visual.simulate_mouse_down(position, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(position, MouseButton::Right, Modifiers::default());
+        visual.simulate_keystrokes(keys);
+        settle(&editor, visual);
+        let saved = hex_preferences::load(&environment.root().join("config/browser.json")).unwrap();
+        folders.each_ref().map(|path| saved.project_stage(path))
+    };
+    visual.simulate_click(first, Modifiers::default());
+    visual.simulate_click(
+        last,
+        Modifiers {
+            platform: true,
+            ..Default::default()
+        },
+    );
+    let archived = Some(ProjectStage::Archived);
+    assert_eq!(
+        assign(visual, first, "up enter"),
+        [archived, None, archived]
+    );
+    assert_eq!(assign(visual, last, "down enter"), [None; 3]);
+    assert_eq!(assign(visual, middle, "up enter"), [None, archived, None]);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[gpui::test]
 fn projects_rename_folder_preserves_stage_and_version_names(cx: &mut TestAppContext) {
     let (handle, editor, environment, _) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
