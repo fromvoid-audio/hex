@@ -11,6 +11,7 @@ pub(super) struct Pending {
     pub(super) preview: AudioEvents,
     pub(super) placement: Option<std::sync::Arc<placement::Preview>>,
     receipt: Receipt,
+    gain_audition: bool,
     intent: Option<(u64, u64)>,
     before: Selection,
     pub(super) clipboard: Option<Clipboard>,
@@ -131,8 +132,18 @@ impl EditorView {
                 matches!(&operation, AudioEventEdit::SetFade { event, .. } if *event == identity.0)
                     .then_some(identity)
             });
+        let gain_audition = matches!(
+            operation,
+            AudioEventEdit::SetGain { .. } | AudioEventEdit::SetRetainedGain { .. }
+        ) || self
+            .audio_detail
+            .event
+            .gesture
+            .as_ref()
+            .is_some_and(|gesture| matches!(gesture.kind, Kind::Fade(_)));
         self.audio_detail.event.gesture = None;
         self.audio_detail.event.pending = Some(Pending {
+            gain_audition,
             owner: (clip, self.project_generation),
             operation: operation.clone(),
             preview,
@@ -173,7 +184,7 @@ impl EditorView {
         let Some(p) = self.audio_detail.event.pending.take() else {
             return false;
         };
-        if is_gain(&p.operation) {
+        if p.gain_audition {
             self.service.retire_arrangement_gain_audition();
         }
         if self.audio_detail.event.owner == Some(p.owner)
@@ -202,7 +213,7 @@ impl EditorView {
             }
             Disposition::Terminal => {
                 let p = self.audio_detail.event.pending.take()?;
-                if is_gain(&p.operation) {
+                if p.gain_audition {
                     self.service.retire_arrangement_gain_audition();
                 }
                 if let Some(clipboard) = p.clipboard {
@@ -263,7 +274,7 @@ impl EditorView {
                 }
             }
             Disposition::Invalidated => {
-                if is_gain(&p.operation) {
+                if p.gain_audition {
                     self.service.retire_arrangement_gain_audition();
                 }
                 self.audio_detail.event.pending = None;
@@ -292,11 +303,4 @@ impl EditorView {
         }
         editor.retained_selection = None;
     }
-}
-
-fn is_gain(operation: &AudioEventEdit) -> bool {
-    matches!(
-        operation,
-        AudioEventEdit::SetGain { .. } | AudioEventEdit::SetRetainedGain { .. }
-    )
 }

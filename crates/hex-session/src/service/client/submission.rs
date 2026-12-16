@@ -212,6 +212,14 @@ impl Service {
     }
 
     #[cfg(feature = "source-overview-test-support")]
+    pub fn held_arrangement_gain_audition_for_test(&self) -> Option<ArrangementGainAudition> {
+        match self.clip_audition.held()? {
+            clip_audition::Target::Gain(target) => Some(target),
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "source-overview-test-support")]
     pub fn held_arrangement_stretch_audition_for_test(&self) -> Option<ArrangementStretchAudition> {
         match self.clip_audition.held()? {
             clip_audition::Target::Stretch(target) => Some(target),

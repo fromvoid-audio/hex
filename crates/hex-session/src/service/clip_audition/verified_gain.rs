@@ -39,7 +39,10 @@ impl VerifiedArrangementGainSource {
         target: &ArrangementGainAudition,
         sequence: u64,
     ) -> Result<Self, SessionError> {
-        if let GainEdit::Event { clip, .. } = target.edit {
+        if let GainEdit::Event { clip, .. }
+        | GainEdit::EventFade { clip, .. }
+        | GainEdit::EventFadeTrim { clip, .. } = target.edit
+        {
             let clip = project
                 .clip(clip)
                 .ok_or(SessionError::Invalid("gain audition clip unavailable"))?;

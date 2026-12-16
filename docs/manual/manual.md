@@ -416,6 +416,7 @@ while dragging arrangement clip or audio event gain, the audio editor’s play s
 ## fades and crossfades
 
 - hold `f` (with computer midi keyboard off) to reveal momentary fade handles on audio clips; edited fades stay visible.
+- during playback, listen as you drag a fade handle in the arrangement or audio event editor. release to keep the change in one undo step. press `escape` to cancel.
 - drag upper corner squares to adjust fade length, drag the curve diamond to reshape (double-click to straighten an s-curve), `option`-drag fade endpoints to adjust floor gain, hold `shift` for fine drag, and double-click an endpoint to reset fades.
 - **fades from a time selection** — press `option+f` across a clip’s start or end to fit a fade-in or fade-out to the selected audio. span the join between two adjacent audio clips to create a crossfade in one undo step. both clips need enough source audio to cover the range. `command+option+f` still works for time selections.
 - select multiple audio clips before editing a fade to apply the edit across the selected clip instances.

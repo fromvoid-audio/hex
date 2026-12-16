@@ -1,5 +1,5 @@
-//! Hover and momentary Arrangement fade controls. Pointer previews never compile audio or
-//! mutate history; release submits one validated canonical envelope command.
+//! Arrangement fade controls send the latest envelope to the playback worker.
+//! Release commits that same edit once through the ordinary receipt.
 use super::{EditorView, ViewState, drag::LaneBounds, viewport::Viewport};
 use crate::theme;
 use gpui::{
@@ -7,10 +7,10 @@ use gpui::{
     canvas, div, point, prelude::*, px, relative, rgba,
 };
 use hex_project::{
-    Clip, ClipCommand, ClipEdit, ClipFade, ClipFadeEdit, ClipId, Command, FadeCurveLaw, Track,
-    TrackId, TrimEdge,
+    Clip, ClipCommand, ClipFade, ClipFadeEdit, ClipId, Command, FadeCurveLaw, Track, TrackId,
+    TrimEdge,
 };
-use hex_session::service::Request;
+use hex_session::service::{GainEdit, Request};
 use std::rc::Rc;
 
 #[cfg(all(test, feature = "ui-test-support"))]
@@ -142,11 +142,39 @@ pub(super) struct FadeDrag {
     preview_clip: Option<Clip>,
     trim_frame: Option<u64>,
     snap_grid: super::musical_time::SnapGrid,
-    targets: Vec<ClipId>,
+    targets: std::sync::Arc<[ClipId]>,
     fade_edit: Option<ClipFadeEdit>,
 }
 
 impl FadeDrag {
+    fn edit(&self) -> GainEdit {
+        if !self.targets.is_empty()
+            && self.trim_frame.is_none()
+            && let Some(edit) = self.fade_edit
+        {
+            return GainEdit::SelectionFade {
+                clips: self.targets.clone(),
+                edit,
+            };
+        }
+        let clip = self.clip.id();
+        match (self.handle, self.trim_frame) {
+            (Handle::InBottom | Handle::OutBottom, Some(frame)) => GainEdit::FadeTrim {
+                clip,
+                frame,
+                edge: if self.handle == Handle::InBottom {
+                    TrimEdge::Left
+                } else {
+                    TrimEdge::Right
+                },
+            },
+            _ => GainEdit::Fade {
+                clip,
+                fade: self.preview,
+            },
+        }
+    }
+
     pub(super) fn affects_track(&self, track: &Track) -> bool {
         self.track == track.id()
             || (self.fade_edit.is_some()
@@ -646,6 +674,8 @@ impl EditorView {
                 drag.preview = next;
                 drag.preview_clip = preview_clip;
                 drag.fade_edit = next_edit;
+                let edit = drag.moved.then(|| drag.edit());
+                self.set_held_gain_audition(edit);
                 cx.notify();
             }
         }
@@ -666,45 +696,21 @@ impl EditorView {
         let Some(drag) = self.interaction.active_fade_drag.take() else {
             return;
         };
-        let multi_edit = (!drag.targets.is_empty() && drag.trim_frame.is_none())
-            .then_some(drag.fade_edit)
-            .flatten();
+        let edit = drag.edit();
         let primary_changed = drag.preview != drag.original
             || drag
                 .preview_clip
                 .as_ref()
                 .is_some_and(|clip| clip != drag.clip.as_ref());
         let any_changed = primary_changed
-            || multi_edit.is_some_and(|edit| self.multi_fade_changes_any(&drag.targets, edit));
+            || matches!(&edit, GainEdit::SelectionFade {clips,edit} if self.multi_fade_changes_any(clips,*edit));
         if self.focus.is_focused(window)
             && self.fade_drag_current(&drag)
             && drag.moved
             && any_changed
         {
-            let command = if let Some(edit) = multi_edit {
-                Command::from(hex_project::ClipCommand::EditClips {
-                    clips: drag.targets.clone(),
-                    edit: ClipEdit::Fade(edit),
-                })
-            } else {
-                match (drag.handle, drag.trim_frame) {
-                    (Handle::InBottom | Handle::OutBottom, Some(frame)) => {
-                        Command::from(hex_project::ClipCommand::TrimClipFadeEdge {
-                            clip: drag.clip.id(),
-                            edge: if drag.handle == Handle::InBottom {
-                                TrimEdge::Left
-                            } else {
-                                TrimEdge::Right
-                            },
-                            frame,
-                        })
-                    }
-                    _ => Command::from(hex_project::ClipCommand::SetClipFadeEnvelope {
-                        clip: drag.clip.id(),
-                        fade: drag.preview,
-                    }),
-                }
-            };
+            let command = edit.command();
+            self.finish_gain_audition();
             self.interaction.pending_fade = Some(PendingFade {
                 receipt: super::pending_edit::Receipt::new(self.project_generation),
                 command: command.clone(),
@@ -713,6 +719,8 @@ impl EditorView {
             if !self.enqueue(Request::Edit(command)) {
                 self.retire_pending_fade();
             }
+        } else {
+            self.set_held_gain_audition(None);
         }
         cx.notify();
     }
@@ -790,7 +798,11 @@ impl EditorView {
         }
     }
     pub(super) fn retire_pending_fade(&mut self) -> bool {
-        self.interaction.pending_fade.take().is_some()
+        let removed = self.interaction.pending_fade.take().is_some();
+        if removed {
+            self.service.retire_arrangement_gain_audition();
+        }
+        removed
     }
     pub(super) fn retire_abandoned_fade(&mut self) -> bool {
         let abandoned = self.interaction.pending_fade.as_ref().is_some_and(|p| {

@@ -162,6 +162,7 @@ impl EditorView {
         if self.interaction.clip_gain.audition_held
             && !self.interaction.clip_gain.held()
             && self.audio_detail.clip_controls.gain_preview(self).is_none()
+            && self.interaction.active_fade_drag.is_none()
             && !self.event_gain_held()
         {
             self.set_held_gain_audition(None);
