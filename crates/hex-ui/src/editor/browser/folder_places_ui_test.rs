@@ -1492,6 +1492,48 @@ fn projects_reveal_clicked_folder_and_file_without_opening(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn projects_double_click_starts_project_open(cx: &mut TestAppContext) {
+    let (handle, editor, environment, _) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let root = environment.root().join("Projects");
+    let folder = root.join("renamed");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("song_b1.hex"), []).unwrap();
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.set_projects_folder(Some(root), cx);
+        view.select_browser_source(BrowserSection::Projects, cx);
+    });
+    settle(&editor, visual);
+    let position = visual.debug_bounds("browser-entry-0").unwrap().center();
+    visual.simulate_click(position, Modifiers::default());
+    visual.simulate_event(gpui::MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(visual, |view, cx| {
+        assert_eq!(
+            view.browser.tree.disclosure(&folder),
+            tree::Disclosure::Collapsed
+        );
+        assert!(
+            view.persistence.pending_open_path.as_ref() == Some(&folder.join("song_b1.hex"))
+                || view.persistence.project_open.busy()
+                || view.persistence.opening_project,
+            "expected project open, got {} {:?} {:?}",
+            view.status,
+            view.error,
+            view.browser_selected_item(cx)
+        );
+    });
+}
+
+#[gpui::test]
 fn projects_expand_and_drop_saved_track_without_opening_source(cx: &mut TestAppContext) {
     let (handle, editor, environment, _) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);

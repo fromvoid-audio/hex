@@ -257,6 +257,46 @@ impl EditorView {
         .detach();
     }
 
+    fn open_project_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        let generation = self.browser.scan_generation();
+        let project = self.project_generation;
+        // A new double-click supersedes any pending lookup. Always rescan so
+        // saves made since the folder was expanded participate in the choice.
+        self.browser.project_folder_scan = Some(cx.spawn(async move |this, cx| {
+            let (folder, result) = cx
+                .background_executor()
+                .spawn(async move {
+                    let result = scan_directory(&folder)
+                        .map_err(|error| error.user_message())
+                        .and_then(latest_build);
+                    (folder, result)
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.project_generation != project
+                    || view.browser.scan_generation() != generation
+                    || view.browser.section != BrowserSection::Projects
+                    || view.browser_place_unavailable()
+                {
+                    return;
+                }
+                if view.browser_selected_item(cx)
+                    != Some(BrowserItemKey::Entry(folder.clone(), EntryKind::Directory))
+                {
+                    return;
+                }
+                match result {
+                    Ok(Some(path)) => view.open_browser_project(path, cx),
+                    Ok(None) => view.toggle_browser_folder(folder, false, cx),
+                    Err(message) => {
+                        view.error = Some(message.into());
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+    }
+
     pub(super) fn open_browser_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if self.browser_place_unavailable() {
             return;
@@ -264,6 +304,25 @@ impl EditorView {
         self.choose_project(path, hex_session::DocumentAudioMode::Resident);
         cx.notify();
     }
+}
+
+fn latest_build(listing: DirectoryListing) -> Result<Option<PathBuf>, &'static str> {
+    if listing.truncated {
+        return Err("folder listing incomplete · choose a project file directly");
+    }
+    Ok(listing
+        .entries
+        .into_iter()
+        .filter(|entry| entry.kind == EntryKind::Project)
+        .filter_map(|entry| {
+            let (base, digits) = entry.path.file_stem()?.to_str()?.rsplit_once("_b")?;
+            if base.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            Some((digits.parse::<u64>().ok()?, entry.path))
+        })
+        .max()
+        .map(|(_, path)| path))
 }
 
 pub(super) fn file_row_tooltip(
@@ -283,6 +342,39 @@ pub(super) fn file_row_tooltip(
 mod tests {
     use super::*;
     use crate::editor::transport::MiniTooltip;
+
+    #[test]
+    fn latest_build_requires_a_complete_listing_and_a_numeric_project_suffix() {
+        let mut listing = DirectoryListing {
+            directory: "renamed".into(),
+            entries: Vec::new(),
+            enumerated_entries: 0,
+            truncated: false,
+        };
+        for (name, kind) in [
+            ("song_b11-copy.hex", EntryKind::Project),
+            ("song_b12.wav", EntryKind::WaveAudio),
+            ("song.hex", EntryKind::Project),
+            ("song_b10.hex", EntryKind::Project),
+            ("song_b9.hex", EntryKind::Project),
+        ] {
+            listing.entries.push(LibraryEntry {
+                name: name.into(),
+                path: listing.directory.join(name),
+                kind,
+            });
+            listing.enumerated_entries += 1;
+        }
+        assert_eq!(
+            latest_build(listing.clone()).unwrap(),
+            Some(listing.directory.join("song_b10.hex"))
+        );
+        listing.truncated = true;
+        assert!(latest_build(listing.clone()).is_err());
+        listing.truncated = false;
+        listing.entries.truncate(3);
+        assert_eq!(latest_build(listing).unwrap(), None);
+    }
 
     #[gpui::test]
     fn file_tooltip_keeps_native_case_and_literal_markers_until_paint(
