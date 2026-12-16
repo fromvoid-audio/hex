@@ -23,6 +23,25 @@ pub(crate) fn run_callback(h: &mut ResidentHarness, request: Request) -> Event {
         std::thread::sleep(Duration::from_millis(1));
     }
 }
+// These scenarios author disjoint markers over existing clips. Remove
+// only the first automatic marker, leaving its underlying media intact.
+fn manual_sections(h: &mut ResidentHarness, event: Event, applied: &mut u64) -> Event {
+    let hex_project::AutoFirstSection::Active(section) = event.state.project.auto_first_section()
+    else {
+        panic!("expected an automatic first section");
+    };
+    let cleared = h.run(section_request(
+        event.state.revision,
+        Command::from(hex_project::SectionCommand::RemoveArrangementSection(
+            section,
+        )),
+    ));
+    assert!(cleared.state.project.arrangement_sections().is_empty());
+    assert_eq!(cleared.state.project.tracks(), event.state.project.tracks());
+    *applied = h.applied(*applied).0;
+    cleared
+}
+
 fn add(
     h: &mut ResidentHarness,
     revision: u64,
@@ -68,6 +87,7 @@ fn resident_sections_reproject_stopped_cursor_and_refuse_stale_or_failed_edits()
         },
     )));
     (applied, _) = h.applied(applied);
+    let clip = manual_sections(&mut h, clip, &mut applied);
     let (first, intro) = add(&mut h, clip.state.revision, "intro", 0, 2);
     (applied, _) = h.applied(applied);
     let (second, chorus) = add(&mut h, first.state.revision, "chorus", 4, 7);
@@ -405,6 +425,7 @@ fn structural_section_splices_apply_live_or_stopped_and_preserve_failed_history(
             },
         )));
         (applied, _) = h.applied(applied);
+        let event = manual_sections(&mut h, event, &mut applied);
         let (mut event, section) = add(&mut h, event.state.revision, "intro", 0, 2);
         (applied, _) = h.applied(applied);
         let adjacent = if kind == 3 {
@@ -534,6 +555,7 @@ fn live_section_moves_duplicates_and_history_keep_advancing_audio_and_atomic_ref
     let audio = hex_engine::Audio::new(48_000, frames).unwrap();
     let asset = imported.state.project.tracks()[0].clips()[0].asset();
     let media = std::collections::BTreeMap::from([(asset, audio)]);
+    let imported = manual_sections(&mut h, imported, &mut applied);
     let (first, intro) = add(&mut h, imported.state.revision, "intro", 0, 2);
     (applied, _) = h.applied(applied);
     let (_, chorus) = add(&mut h, first.state.revision, "chorus", 4, 7);
@@ -814,6 +836,7 @@ fn live_section_edits_retain_sampler(micro_bpm: u32, copy_before_self: bool) {
         },
     )));
     (applied, _) = h.applied(applied);
+    let notes = manual_sections(&mut h, notes, &mut applied);
     let (first, intro) = add(&mut h, notes.state.revision, "intro", 0, 2);
     (applied, _) = h.applied(applied);
     let (mut event, chorus) = add(&mut h, first.state.revision, "chorus", 4, 7);
@@ -1799,6 +1822,7 @@ fn stopped_section_edits_reset_device_tails_at_a_late_cursor_without_replay() {
     });
     assert!(added.error.is_none(), "{:?}", added.error);
     (applied, _) = h.applied(applied);
+    let added = manual_sections(&mut h, added, &mut applied);
     let (event, section) = add(&mut h, added.state.revision, "hit", 200, 201);
     (applied, _) = h.applied(applied);
     let seek = |h: &mut ResidentHarness, frame: u64| {
@@ -1960,6 +1984,7 @@ fn marker_only_edits_and_history_republish_without_preparation() {
         },
     )));
     (applied, _) = h.applied(applied);
+    let clip = manual_sections(&mut h, clip, &mut applied);
     let tracks = clip.state.project.tracks().to_vec();
     let prepare_us = |outcomes: &Mutex<Vec<String>>| -> u64 {
         let details = outcomes.lock().unwrap().last().cloned().unwrap();
