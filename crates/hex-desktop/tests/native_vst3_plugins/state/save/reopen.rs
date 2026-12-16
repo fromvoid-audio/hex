@@ -604,7 +604,7 @@ fn idle_reading_vst3_drag_restores_or_commits_without_pcm() {
 
 #[test]
 #[ignore = "explicit original SDK helper/source receipts required"]
-fn stopped_reading_vst3_drag_keeps_the_open_parameter_list() {
+fn stopped_reading_vst3_drag_refreshes_the_open_parameter_list() {
     authored_drag(true, false, GestureTransport::Stopped);
 }
 
@@ -726,26 +726,30 @@ fn authored_drag(reading: bool, editor_changed: bool, transport: GestureTranspor
             .command(PlaybackCommand::Play)
             .unwrap();
     }
+    let render_block = |h: &ResidentHarness, phase: &str| {
+        let block = h.render_plugin_block();
+        let status = h.audio.as_ref().unwrap().status().unwrap();
+        assert!(
+            status.playing.load(Acquire),
+            "{phase}: transport did not play, position={}, rejected={:?}",
+            status.position.load(Acquire),
+            status.rejected_action()
+        );
+        wait(|| {
+            h.callback
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .native_workers_idle_on_control()
+                == Some(true)
+        });
+        block
+    };
     let render_steady = |h: &ResidentHarness, phase: &str| {
         let mut block = [[0.0; 2]; 256];
         for _ in 0..3 {
-            block = h.render_plugin_block();
-            let status = h.audio.as_ref().unwrap().status().unwrap();
-            assert!(
-                status.playing.load(Acquire),
-                "{phase}: transport did not play, position={}, rejected={:?}",
-                status.position.load(Acquire),
-                status.rejected_action()
-            );
-            wait(|| {
-                h.callback
-                    .lock()
-                    .unwrap()
-                    .as_mut()
-                    .unwrap()
-                    .native_workers_idle_on_control()
-                    == Some(true)
-            });
+            block = render_block(h, phase);
         }
         let status = h.audio.as_ref().unwrap().status().unwrap();
         assert!(
@@ -801,7 +805,7 @@ fn authored_drag(reading: bool, editor_changed: bool, transport: GestureTranspor
                 .load(Acquire)
         );
     }
-    let send = |h: &mut ResidentHarness, client: &mut GestureClient| {
+    let submit = |h: &mut ResidentHarness, client: &mut GestureClient| {
         let request = client.next_request().unwrap();
         client.mark_submitted();
         h.service
@@ -815,8 +819,6 @@ fn authored_drag(reading: bool, editor_changed: bool, transport: GestureTranspor
                 && ack.key == request.key()
                 && ack.phase == request.phase()
             {
-                assert!(ack.accepted, "{ack:?} {:?}", event.error);
-                assert!(client.acknowledge(ack));
                 return event;
             }
             assert!(
@@ -826,6 +828,31 @@ fn authored_drag(reading: bool, editor_changed: bool, transport: GestureTranspor
             std::thread::sleep(Duration::from_millis(5));
             h.render_worker_step();
         }
+    };
+    // Stop renews the worker epoch. A page from before Play cannot
+    // authorize an edit, even if the device has the same parameter IDs.
+    let first = if matches!(transport, GestureTransport::Stopped) {
+        let mut stale = GestureClient::default();
+        stale.begin_plugin(first).unwrap();
+        let event = submit(&mut h, &mut stale);
+        let ack = event.gesture_ack.unwrap();
+        assert!(!ack.accepted && !ack.source_lost, "{ack:?}");
+        assert_eq!(
+            ack.reason.as_deref(),
+            Some("refresh the vst3 parameter list")
+        );
+        assert_eq!(event.state.project.as_ref(), &before);
+        assert!(!event.state.can_undo && !event.state.can_redo);
+        query(&mut h, 1)
+    } else {
+        first
+    };
+    let send = |h: &mut ResidentHarness, client: &mut GestureClient| {
+        let event = submit(h, client);
+        let ack = event.gesture_ack.as_ref().unwrap();
+        assert!(ack.accepted, "{ack:?} {:?}", event.error);
+        assert!(client.acknowledge(ack));
+        event
     };
     let mut client = GestureClient::default();
     let manual = PluginParameterValue::new(0.5).unwrap();
@@ -1069,7 +1096,21 @@ fn authored_drag(reading: bool, editor_changed: bool, transport: GestureTranspor
             .unwrap()
             .is_reading()
     );
-    assert_eq!(render_steady(&reopened, "reopened canonical base"), 0.5);
+    // History pumps 64-frame callbacks, so the 256-frame SDK quantum
+    // can straddle the switch after the two delayed blocks. Require a
+    // single clean step and a full block at the saved base thereafter.
+    let mut previous = 1.0;
+    for _ in 0..3 {
+        for frame in render_block(&reopened, "switch to canonical base") {
+            assert!(frame == [previous; 2] || frame == [0.5; 2], "{frame:?}");
+            previous = frame[0];
+        }
+    }
+    assert_eq!(previous, 0.5);
+    assert_eq!(
+        render_block(&reopened, "reopened canonical base"),
+        [[0.5; 2]; 256]
+    );
 }
 
 #[test]
