@@ -88,7 +88,12 @@ fn assert_rolling_history(
     } else {
         0.03125
     };
-    let sample = |h: &ResidentHarness| instruments::render_replay_block(h)[0][0];
+    let sample = |h: &ResidentHarness| {
+        // Pace preparation, publication and retirement so a fast host
+        // cannot render all 512 source blocks before the worker replies.
+        std::thread::sleep(Duration::from_millis(1));
+        instruments::render_replay_block(h)[0][0]
+    };
     let mut last = settled_ramp(h, predecessor, incumbent, ramp);
     let assert_incumbent = |h: &ResidentHarness| {
         assert!(status(h).playing.load(Acquire));
@@ -125,7 +130,6 @@ fn assert_rolling_history(
             Instant::now() < deadline,
             "rolling {destination:?} replacement {direction} did not prepare"
         );
-        std::thread::yield_now();
     }
     let (device, fresh, accepted) = h.plugin_progress.lock().unwrap().newest_source.unwrap();
     assert_eq!(device, target_id);
@@ -165,7 +169,6 @@ fn assert_rolling_history(
             Instant::now() < deadline,
             "rolling {destination:?} replacement {direction} missed its receipt"
         );
-        std::thread::yield_now();
     };
     assert!(pending);
     let receipt = restored
