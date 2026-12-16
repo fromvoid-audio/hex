@@ -10,6 +10,9 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
+mod version;
+pub(super) use version::save_version;
+
 pub(super) fn save_as(
     path: PathBuf,
     extension_added: bool,
@@ -80,6 +83,24 @@ pub(super) fn publish_as(
     cancellation: &RequestCancellation,
 ) -> Result<(DocumentHandle, SaveCurrentCommit), String> {
     let destination = Destination::prepare(path, replace_existing).map_err(display)?;
+    publish_destination(
+        destination,
+        replace_existing,
+        project,
+        source_document,
+        recovery_path,
+        cancellation,
+    )
+}
+
+fn publish_destination(
+    destination: Destination,
+    replace_existing: bool,
+    project: Arc<Project>,
+    source_document: Option<&DocumentHandle>,
+    recovery_path: Option<&Path>,
+    cancellation: &RequestCancellation,
+) -> Result<(DocumentHandle, SaveCurrentCommit), String> {
     match destination {
         Destination::File(path) => {
             let image = Image::for_document(

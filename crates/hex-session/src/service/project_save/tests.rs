@@ -456,3 +456,53 @@ fn stalled_media_lookup_releases_save_before_a_late_result_and_allows_retry() {
     assert_eq!(reopened.assets().next().unwrap().path(), source);
     assert_eq!(reopened.tracks(), imported.state.project.tracks());
 }
+
+#[test]
+fn numbered_save_rebinds_preserves_history_and_advances_past_newer_siblings() {
+    let files = Files::new();
+    let service = Service::new(48_000, 16, 8_000_000).unwrap();
+    next(&service);
+    let root = files.0.join("Mix.v2");
+    let first = root.join("Mix.v2_b1.hex");
+    let saved = run(
+        &service,
+        Request::SaveVersion(Some(files.0.join("Mix.v2.hex"))),
+    );
+    assert_eq!(saved.state.document_path.as_ref(), Some(&first));
+    let bytes = fs::read(&first).unwrap();
+    run(
+        &service,
+        Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "take".into(),
+            },
+        )),
+    );
+    let second = run(&service, Request::SaveVersion(None));
+    let path = root.join("Mix.v2_b2.hex");
+    assert_eq!(second.state.document_path.as_ref(), Some(&path));
+    assert!(second.state.can_undo && !second.state.unsaved);
+    assert_eq!(fs::read(&first).unwrap(), bytes);
+    assert_eq!(
+        run(&service, Request::Open(path)).state.project,
+        second.state.project
+    );
+    assert_eq!(
+        run(&service, Request::Open(first.clone())).state.project,
+        saved.state.project
+    );
+    fs::write(root.join("Mix.v2_b10.hex"), b"reserved").unwrap();
+    fs::write(root.join("Mix.v2_b99.wav"), b"unrelated").unwrap();
+    let latest = run(&service, Request::SaveVersion(None));
+    assert_eq!(
+        latest.state.document_path.as_ref(),
+        Some(&root.join("Mix.v2_b11.hex"))
+    );
+    assert_eq!(fs::read(root.join("Mix.v2_b10.hex")).unwrap(), b"reserved");
+    fs::write(root.join("Mix.v2_b18446744073709551615.hex"), b"limit").unwrap();
+    service.submit(Request::SaveVersion(None)).unwrap();
+    let refused = next(&service);
+    assert!(refused.error.is_some());
+    assert_eq!(refused.state.document_path, latest.state.document_path);
+    assert_eq!(fs::read(first).unwrap(), bytes);
+}

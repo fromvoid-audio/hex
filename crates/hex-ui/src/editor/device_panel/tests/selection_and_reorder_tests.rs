@@ -2146,6 +2146,9 @@ fn exercise_operator_envelope(
             && !view.persistence.saving_project
             && view.state.as_ref().is_some_and(|state| !state.unsaved)
     });
+    let path = editor.read_with(cx, |view, _| {
+        view.state.as_ref().unwrap().document_path.clone().unwrap()
+    });
     let reload = Service::new(48_000, 8, 8_000_000).expect("reload service");
     let _initial = receive_service_event(&reload);
     reload

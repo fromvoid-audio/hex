@@ -208,6 +208,9 @@ fn lfo_pitch_assignment_clicks_commit_history_and_project_reopen(cx: &mut TestAp
             && !view.persistence.saving_project
             && view.state.as_ref().is_some_and(|state| !state.unsaved)
     });
+    let path = editor.read_with(cx, |view, _| {
+        view.state.as_ref().unwrap().document_path.clone().unwrap()
+    });
     let reload = Service::new(48_000, 8, 8_000_000).unwrap();
     let _ = receive_service_event(&reload);
     reload.submit(Request::Open(path.clone())).unwrap();

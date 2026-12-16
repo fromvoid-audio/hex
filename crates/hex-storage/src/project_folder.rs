@@ -188,8 +188,29 @@ impl Destination {
         replace_existing: bool,
         after_reserve: impl FnOnce(&Path),
     ) -> Result<Self, StorageError> {
+        Self::prepare_named(chosen, replace_existing, None, after_reserve)
+    }
+
+    /// Keep a new project folder's chosen name while numbering its document.
+    /// Only the final filename is used, never a caller-provided parent.
+    pub fn prepare_version(chosen: PathBuf, version: &Path) -> Result<Self, StorageError> {
+        let name = version
+            .file_name()
+            .ok_or(StorageError::Invalid("missing version name"))?;
+        Self::prepare_named(chosen, false, Some(name), |_| {})
+    }
+
+    fn prepare_named(
+        chosen: PathBuf,
+        replace_existing: bool,
+        version: Option<&std::ffi::OsStr>,
+        after_reserve: impl FnOnce(&Path),
+    ) -> Result<Self, StorageError> {
         if replace_existing || root_for_document(&chosen)?.is_some() {
-            return Ok(Self::File(chosen));
+            return Ok(Self::File(match version {
+                Some(name) => chosen.with_file_name(name),
+                None => chosen,
+            }));
         }
         match fs::symlink_metadata(&chosen) {
             Ok(_) => return Err(StorageError::Invalid("project destination already exists")),
@@ -215,7 +236,7 @@ impl Destination {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
-        let path = root.join(name);
+        let path = root.join(version.unwrap_or(name));
         let path_bytes = path.as_os_str().len();
         if path_bytes > crate::project_name::MAX_PROJECT_PATH_BYTES {
             return Err(StorageError::Invalid(

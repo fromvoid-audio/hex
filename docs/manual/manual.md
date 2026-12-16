@@ -284,7 +284,7 @@ all native instruments, effects, and midi processors run through hex's unified l
 ![the project name and save confirmation appear together at the bottom left.](images/saved.png){width=54%}
 
 - start with **file → new project** (`command+n`), **open project…** (`command+o`) or **recent projects**. you can cancel while hex verifies a project.
-- use `command+s` to save. **save as…** (`command+shift+s`) writes to a new path and keeps the original and its permissions intact.
+- use `command+s` to save a new version. choose a name like `song` for the first save. hex writes `song/song_b1.hex`, then `song_b2.hex` in the same folder. opening an earlier version and saving continues after the highest matching number in that folder. **save as…** (`command+shift+s`) writes to a new path and keeps the original and its permissions intact.
 - hex opens supported older projects in memory. if saving would prevent an older version from reading the file, choose **save as…** and add a version to the name. cancel to wait or confirm overwrite to replace the older format.
 - choose **file → save as default template** to start future projects from this one. **reset default template** restores a blank start.
 

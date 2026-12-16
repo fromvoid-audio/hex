@@ -94,6 +94,7 @@ impl State {
             || !matches!(
                 queued.request,
                 Request::SaveNew(_)
+                    | Request::SaveVersion(_)
                     | Request::SaveProjectAs { .. }
                     | Request::SaveCurrent
                     | Request::SaveCurrentWithFormatUpgrade { .. }

@@ -152,6 +152,7 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::CopyTimeRange(_)
         | Request::CopyClips(_)
         | Request::SaveNew(_)
+        | Request::SaveVersion(_)
         | Request::SaveProjectAs { .. }
         | Request::SaveCommittedParameterCopy { .. }
         | Request::SaveCurrent

@@ -260,6 +260,7 @@ impl Service {
         if !matches!(
             request,
             Request::SaveNew(_)
+                | Request::SaveVersion(_)
                 | Request::SaveProjectAs { .. }
                 | Request::SaveCurrent
                 | Request::SaveCurrentWithFormatUpgrade { .. }

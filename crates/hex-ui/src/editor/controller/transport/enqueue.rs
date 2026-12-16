@@ -273,6 +273,7 @@ impl EditorView {
                 &request,
                 Request::SaveCurrent
                     | Request::SaveNew(_)
+                    | Request::SaveVersion(_)
                     | Request::SaveProjectAs { .. }
                     | Request::SaveCurrentWithFormatUpgrade { .. }
             );

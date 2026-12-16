@@ -395,7 +395,7 @@ fn same_update_typed_value_finishes_before_save_barrier(cx: &mut TestAppContext)
         assert!(view.device_panel.gesture.has_pending_terminal());
         assert!(matches!(
             view.device_panel.gesture_barriers.front(),
-            Some(Request::SaveCurrent)
+            Some(Request::SaveVersion(None))
         ));
         assert!(view.persistence.saving_project);
     });
@@ -450,6 +450,9 @@ fn typed_numeric_owner_finalization_saves_actor_state_and_undo_restores_it(
         );
         assert!(view.device_panel.pending_values.is_empty());
     });
+    let path = editor.read_with(cx, |view, _| {
+        view.state.as_ref().unwrap().document_path.clone().unwrap()
+    });
     let reload = Service::new(48_000, 8, 8_000_000).expect("reload service");
     let _initial = receive_service_event(&reload);
     reload
@@ -459,7 +462,7 @@ fn typed_numeric_owner_finalization_saves_actor_state_and_undo_restores_it(
     assert_eq!(
         parameter_value(&disk_state, track, device, numeric_parameter),
         ParameterValue::Float(2.5),
-        "owner-finalized value is persisted before SaveCurrent completes"
+        "owner-finalized value is persisted before numbered save completes"
     );
 
     let revision = editor.read_with(cx, |view, _| view.state.as_ref().expect("state").revision);
@@ -832,7 +835,7 @@ fn full_device_barrier_refusal_keeps_numeric_draft_and_retry_commits_once(cx: &m
         );
         assert!(matches!(
             view.device_panel.gesture_barriers.front(),
-            Some(Request::SaveCurrent)
+            Some(Request::SaveVersion(None))
         ));
         assert!(view.persistence.saving_project);
     });
