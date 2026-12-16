@@ -433,17 +433,12 @@ impl EditorView {
                 .unwrap_or(hex_project::BeatTime::ONE.raw()),
         );
         let step = i128::from(step);
-        let origin = i128::from(marker.unwrap_or(0));
-        let relative_start = start.saturating_sub(origin);
-        let first = -(-relative_start).div_euclid(step);
+        let first = -(-start).div_euclid(step);
         for index in 0..=8_i128 {
-            let Some(relative) = first
+            let Some(raw) = first
                 .checked_add(index)
                 .and_then(|value| value.checked_mul(step))
             else {
-                break;
-            };
-            let Some(raw) = origin.checked_add(relative) else {
                 break;
             };
             let Some(offset) = raw
@@ -453,13 +448,13 @@ impl EditorView {
                 break;
             };
             let fraction = (offset as f64 / span as f64) as f32;
-            let beats = relative as f64 / hex_project::BeatTime::ONE.raw() as f64;
+            let beats = raw as f64 / hex_project::BeatTime::ONE.raw() as f64;
             let beats = if beats == 0.0 { 0.0 } else { beats };
             ruler = ruler.children(super::timeline_strip::ruler_tick(
                 active_theme,
                 fraction,
                 format!("{beats:.2}b"),
-                relative.rem_euclid(i128::from(super::midi_viewport_grid::ACCENT_PERIOD)) == 0,
+                raw.rem_euclid(i128::from(super::midi_viewport_grid::ACCENT_PERIOD)) == 0,
                 false,
                 false,
             ));

@@ -1,7 +1,7 @@
 //! Grid-aligned onset edits use the same validated MIDI batch as note dragging.
 use super::super::{
     EditorView,
-    midi_drag::{last_grid_at_or_before, snap_raw_aligned},
+    midi_drag::{last_grid_at_or_before, snap_raw},
     musical_time::SnapGrid,
     viewport::Viewport,
 };
@@ -78,7 +78,6 @@ impl EditorView {
         } else {
             selection.len()
         };
-        let origin = source.source_start().raw();
         let grid = self.midi_editor.snap_grid;
         quantized_updates(source, target_count, |note| {
             if !all_notes && !selection.contains(note.id()) {
@@ -89,10 +88,10 @@ impl EditorView {
                 .raw()
                 .checked_sub(note.duration().raw())
                 .ok_or(Invalid("midi note duration exceeds its source"))?;
-            let Some(last_line) = last_grid_at_or_before(last_start, grid_step, origin) else {
+            let Some(last_line) = last_grid_at_or_before(last_start, grid_step, 0) else {
                 return Ok(None);
             };
-            let start = snap_raw_aligned(note.start().raw(), grid, origin).min(last_line);
+            let start = snap_raw(note.start().raw(), grid).min(last_line);
             Ok(Some(BeatTime::from_raw(start)))
         })
     }

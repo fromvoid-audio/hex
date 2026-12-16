@@ -701,10 +701,7 @@ fn loop_region_bar(
             raw_end,
             region.enabled(),
             hovered,
-            [
-                "arrangement-loop-start-marker",
-                "arrangement-loop-end-marker",
-            ],
+            super::timeline_strip::ScopeMarkers::Arrangement,
         )?
         .debug_selector(|| "loop-rail-range".into())
         .children(

@@ -23,8 +23,6 @@ pub(super) struct RollPaintInput {
     pub(super) beat_span: BeatTime,
     pub(super) pitch: crate::editor::PitchViewport,
     pub(super) grid: crate::editor::midi_drag::MidiGrid,
-    pub(super) grid_origin: u64,
-    pub(super) canonical_grid_origin: u64,
     pub(super) canvas_scene: std::sync::Arc<crate::editor::midi_scene::MidiScene>,
     pub(super) draw_overwrite: Option<hex_project::MidiNoteOverwriteGeometry>,
     pub(super) draw_selected: std::sync::Arc<[hex_project::NoteId]>,
@@ -62,7 +60,6 @@ pub(super) struct RollEventInput {
     pub(super) beat_span: BeatTime,
     pub(super) pitch: crate::editor::PitchViewport,
     pub(super) grid: crate::editor::midi_drag::MidiGrid,
-    pub(super) canonical_grid_origin: u64,
     pub(super) canvas_scene_events: std::sync::Arc<crate::editor::midi_scene::MidiScene>,
     pub(super) hover_allowed: bool,
 }
@@ -153,10 +150,6 @@ impl EditorView {
         let beat_span = self.midi_editor.piano_beat_span;
         let pitch = self.midi_editor.piano_pitch;
         let grid = self.midi_editor.snap_grid;
-        let grid_origin = self
-            .midi_display_play_start()
-            .unwrap_or(source_values.source_start);
-        let canonical_grid_origin = source_values.source_start;
         let notes = source.notes();
         let key = crate::editor::midi_scene::SceneKey {
             generation,
@@ -337,8 +330,6 @@ impl EditorView {
             beat_span,
             pitch,
             grid,
-            grid_origin,
-            canonical_grid_origin,
             canvas_scene,
             draw_overwrite,
             draw_selected,
@@ -368,7 +359,6 @@ impl EditorView {
             beat_span,
             pitch,
             grid,
-            canonical_grid_origin,
             canvas_scene_events,
             hover_allowed,
         };

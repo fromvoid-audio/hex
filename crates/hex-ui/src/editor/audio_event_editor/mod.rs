@@ -93,10 +93,9 @@ pub(in crate::editor) fn editor_bounds(root: &AudioClipEdit) -> (u64, u64) {
         (root.view_start, root.view_end)
     }
 }
-/// The event grid anchors project time to the clip's saved play start whenever
-/// that view exposes a forward or editable start cursor, so `clip.start()`
-/// aligns with where playback begins.
-pub(in crate::editor) fn event_grid_origin(
+/// Only playback maps the saved start flag to the Arrangement clip start.
+/// Display and snap positions use the retained source clock directly.
+fn event_playback_origin(
     clip: &hex_project::Clip,
     root: &AudioClipEdit,
     tempo: &hex_project::TempoMap,

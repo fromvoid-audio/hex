@@ -3,11 +3,8 @@
 //! focused editor's cursor, respecting active grid snapping and preserving scope length
 //! when the requested boundary crosses the opposite edge.
 use super::{
-    EditorMode, EditorView,
-    audio_event_editor::{editor_bounds, event_grid_origin},
-    midi_drag,
-    midi_source_controls::SourceValues,
-    midi_stroke::CanvasBounds,
+    EditorMode, EditorView, audio_event_editor::editor_bounds, midi_drag,
+    midi_source_controls::SourceValues, midi_stroke::CanvasBounds,
 };
 use gpui::{Context, Window};
 use hex_project::{AudioViewResizeOperation, BeatTime, LoopRegion};
@@ -298,7 +295,7 @@ impl EditorView {
         };
         let arrangement = state.project.midi_clip(clip);
         let grid = self.midi_editor.snap_grid;
-        let origin = values.source_start;
+        let origin = 0;
 
         let raw_beat = match hover {
             Some((bounds, x)) => {
@@ -399,10 +396,6 @@ impl EditorView {
         let Ok(horizon) = root.root_frame_at(clock_length, tempo) else {
             return;
         };
-        let Ok(grid_origin) = root.root_frame_at(event_grid_origin(source, &root, tempo), tempo)
-        else {
-            return;
-        };
         let viewport = self.event_frame_window(&root);
         let (raw_frame, width) = match hover {
             Some((bounds, x)) => {
@@ -438,7 +431,7 @@ impl EditorView {
                 (frame, width)
             }
         };
-        let absolute = i128::from(source.start()) + i128::from(raw_frame) - i128::from(grid_origin);
+        let absolute = i128::from(source.start()) + i128::from(raw_frame);
         let snapped_frame = self
             .event_project_window(&root)
             .and_then(|window| {
@@ -446,8 +439,7 @@ impl EditorView {
                     .snap_signed_frame(&state.project, absolute, window, width)
             })
             .map_or(raw_frame, |frame| {
-                (i128::from(grid_origin) + frame - i128::from(source.start()))
-                    .clamp(0, i128::from(horizon)) as u64
+                (frame - i128::from(source.start())).clamp(0, i128::from(horizon)) as u64
             });
         let Ok(target) = root.root_position_at(snapped_frame, tempo) else {
             return;

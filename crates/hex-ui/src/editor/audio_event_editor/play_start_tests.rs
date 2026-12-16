@@ -1216,9 +1216,7 @@ fn directed_frame_repeat_start_matches_processed_pcm_through_receipt_and_roundtr
 }
 
 #[gpui::test]
-fn audio_play_start_realigns_event_grid_through_drag_delayed_ack_and_history(
-    cx: &mut TestAppContext,
-) {
+fn audio_play_start_keeps_event_grid_through_drag_delayed_ack_and_history(cx: &mut TestAppContext) {
     let (_files, mut visual, editor, clip) = open(cx);
     editor.update(&mut visual, |v, cx| {
         v.audio_detail.event.grid = super::super::SnapGrid::Quarter;
@@ -1227,6 +1225,14 @@ fn audio_play_start_realigns_event_grid_through_drag_delayed_ack_and_history(
     visual.run_until_parked();
 
     let body = visual.debug_bounds("audio-events-waveform").unwrap();
+    let scope = |visual: &mut VisualTestContext| {
+        ["audio-loop-start-marker", "audio-loop-end-marker"].map(|marker| {
+            let bounds = visual.debug_bounds(marker).unwrap();
+            assert!(!visual.rendered_quad_paint_layers(marker, false).is_empty());
+            bounds
+        })
+    };
+    let initial_scope = scope(&mut visual);
     let initial_beat_two = visual.debug_bounds("clip-grid-line-24000").unwrap().left();
     assert!(
         (f32::from(initial_beat_two - body.left()) / f32::from(body.size.width) - 0.25).abs()
@@ -1244,7 +1250,7 @@ fn audio_play_start_realigns_event_grid_through_drag_delayed_ack_and_history(
     };
     let shifted = point(handle.x + body.size.width * 0.15, handle.y);
 
-    // Held drag realigns the grid live; Escape restores the original grid.
+    // The flag moves independently of the beat lines.
     visual.simulate_mouse_down(handle, MouseButton::Left, free);
     visual.simulate_mouse_move(shifted, MouseButton::Left, free);
     visual.run_until_parked();
@@ -1253,10 +1259,8 @@ fn audio_play_start_realigns_event_grid_through_drag_delayed_ack_and_history(
         .unwrap()
         .left();
     let held_beat_two = visual.debug_bounds("clip-grid-line-24000").unwrap().left();
-    assert!(
-        (f32::from(held_beat_two - held_marker) / f32::from(body.size.width) - 0.25).abs() < 0.004,
-        "held play-start drag realigns beat 1.2 relative to the dragged marker",
-    );
+    assert!(held_marker > body.left() + body.size.width * 0.1);
+    assert_eq!(held_beat_two, initial_beat_two);
     visual.simulate_keystrokes("escape");
     visual.simulate_mouse_up(shifted, MouseButton::Left, free);
     visual.run_until_parked();
@@ -1267,7 +1271,7 @@ fn audio_play_start_realigns_event_grid_through_drag_delayed_ack_and_history(
         "escape restores the original grid alignment",
     );
 
-    // Release holds the realigned grid across delayed-ACK repaints without flicker.
+    // Release holds the fixed grid across delayed-ACK repaints without flicker.
     visual.simulate_mouse_down(handle, MouseButton::Left, free);
     visual.simulate_mouse_move(shifted, MouseButton::Left, free);
     visual.run_until_parked();
@@ -1280,7 +1284,7 @@ fn audio_play_start_realigns_event_grid_through_drag_delayed_ack_and_history(
         let pending_beat_two = visual.debug_bounds("clip-grid-line-24000").unwrap().left();
         assert!(
             (f32::from(pending_beat_two - released_beat_two)).abs() < 0.5,
-            "pending play-start receipt must keep the realigned grid without release flicker",
+            "pending play-start receipt must keep the fixed grid without release flicker",
         );
     }
 
@@ -1293,18 +1297,15 @@ fn audio_play_start_realigns_event_grid_through_drag_delayed_ack_and_history(
         .debug_bounds("audio-play-start-marker")
         .unwrap()
         .left();
+    assert_eq!(scope(&mut visual), initial_scope);
     let acked_beat_two = visual.debug_bounds("clip-grid-line-24000").unwrap().left();
     assert!(
         (f32::from(acked_beat_two - released_beat_two)).abs() < 0.5,
-        "canonical ACK keeps the exact realigned grid",
+        "canonical ACK keeps the exact fixed grid",
     );
-    assert!(
-        (f32::from(acked_beat_two - acked_marker) / f32::from(body.size.width) - 0.25).abs()
-            < 0.004,
-        "beat 1.2 sits one quarter note after the accepted play start",
-    );
+    assert_eq!(acked_marker, held_marker);
 
-    // Snapping and cursor playback start follow the realigned grid.
+    // Editing stays on the source grid. Playback follows the flag.
     editor.update(&mut visual, |v, _| {
         let state = v.state.as_ref().unwrap();
         let source = state.project.clip(clip).unwrap();
@@ -1315,9 +1316,9 @@ fn audio_play_start_realigns_event_grid_through_drag_delayed_ack_and_history(
             .unwrap();
         assert!(play_start > 10_000 && play_start < 20_000);
         assert_eq!(
-            v.event_snap_position(play_start + 24_000 + 2_000, false),
-            Some(play_start + 24_000),
-            "event snapping uses the play-start-aligned quarter-note grid",
+            v.event_snap_position(26_000, false),
+            Some(24_000),
+            "event snapping uses the source-aligned quarter-note grid",
         );
         v.audio_detail.event.cursor = play_start;
         assert_eq!(
@@ -1327,7 +1328,7 @@ fn audio_play_start_realigns_event_grid_through_drag_delayed_ack_and_history(
         );
     });
 
-    // Undo and Redo realign the grid with history.
+    // Undo and Redo preserve grid alignment.
     editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
     pump(&editor, &mut visual);
     assert!(
@@ -1342,7 +1343,7 @@ fn audio_play_start_realigns_event_grid_through_drag_delayed_ack_and_history(
         (f32::from(visual.debug_bounds("clip-grid-line-24000").unwrap().left() - acked_beat_two))
             .abs()
             < 1.0,
-        "redo restores the realigned grid",
+        "redo restores the fixed grid",
     );
 }
 
@@ -1524,7 +1525,7 @@ fn audio_clip_end_drag_resizes_unlooped_clip_through_delayed_ack_and_keeps_grid_
             .clip(clip)
             .unwrap()
             .audio_event_root();
-        v.display_event_project_window(&root).unwrap()
+        v.event_project_window(&root).unwrap()
     });
     let body = visual.debug_bounds("audio-events-waveform").unwrap();
     let end_handle = visual.debug_bounds("audio-clip-end-handle").unwrap();
@@ -1552,7 +1553,7 @@ fn audio_clip_end_drag_resizes_unlooped_clip_through_delayed_ack_and_keeps_grid_
             .unwrap()
             .audio_event_root();
         assert_eq!(
-            v.display_event_project_window(&root).unwrap(),
+            v.event_project_window(&root).unwrap(),
             grid_before,
             "dragging clip end must not shift the clip editor grid"
         );
@@ -1589,7 +1590,7 @@ fn audio_clip_end_drag_resizes_unlooped_clip_through_delayed_ack_and_keeps_grid_
         assert_eq!(root.view_end, c.duration());
         assert_eq!(root.loop_bounds(), (12_000, 48_000));
         assert_eq!(
-            v.display_event_project_window(&root).unwrap(),
+            v.event_project_window(&root).unwrap(),
             grid_before,
             "accepted clip-end edit must leave the clip editor grid unchanged"
         );
@@ -1634,7 +1635,7 @@ fn audio_looped_play_start_lead_in_and_scope_start_preserve_grid_and_alignment(
         assert_eq!(root.repeat_lead_in, Some(24_000));
         assert_eq!(v.audio_play_start_position(), Some(0));
         assert_eq!(v.audio_clip_end_position(), Some((72_000, false)));
-        v.display_event_project_window(&root).unwrap()
+        v.event_project_window(&root).unwrap()
     });
     assert!(
         visual.debug_bounds("audio-clip-end-readonly").is_some(),
@@ -1681,10 +1682,10 @@ fn audio_looped_play_start_lead_in_and_scope_start_preserve_grid_and_alignment(
         let play_start = v.audio_play_start_position().unwrap();
         assert!(play_start > 0 && play_start < 24_000);
         assert_eq!(root.repeat_lead_in, Some(24_000 - play_start));
-        let grid = v.display_event_project_window(&root).unwrap();
-        assert_ne!(
+        let grid = v.event_project_window(&root).unwrap();
+        assert_eq!(
             grid, grid_at_zero,
-            "slipping PlayStart must realign the clip editor grid"
+            "slipping PlayStart must preserve the clip editor grid"
         );
         grid
     });
@@ -1708,7 +1709,7 @@ fn audio_looped_play_start_lead_in_and_scope_start_preserve_grid_and_alignment(
         let root = c.audio_event_root();
         assert!(root.view_start > 24_000);
         assert_eq!(
-            v.display_event_project_window(&root).unwrap(),
+            v.event_project_window(&root).unwrap(),
             grid_at_lead,
             "adjusting the scope bar start must never shift the clip editor grid"
         );

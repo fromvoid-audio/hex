@@ -72,7 +72,7 @@ fn beat_at(context: Context, x: f32, invert: bool) -> Option<u64> {
         context.span,
     )?;
     let grid = midi_drag::effective_grid(context.grid, invert);
-    let origin = context.values.source_start;
+    let origin = 0;
     Some(clamp_loop_grid(
         midi_drag::snap_signed_aligned(i128::from(raw), grid, origin),
         0,

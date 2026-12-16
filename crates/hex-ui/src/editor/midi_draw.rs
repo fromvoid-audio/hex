@@ -232,7 +232,7 @@ impl EditorView {
             minimum_gate: self.midi_minimum_creation_gate()?,
             grid: self.midi_editor.snap_grid,
             effective_grid: midi_drag::effective_grid(self.midi_editor.snap_grid, modifiers.snap),
-            grid_origin: clip.source_start().raw(),
+            grid_origin: 0,
             snap_modifier: modifiers.snap,
             pitch_modifier: modifiers.pitch,
             view_start: self.midi_editor.piano_beat_start,

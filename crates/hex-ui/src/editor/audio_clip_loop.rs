@@ -1,7 +1,7 @@
 //! Audio clip scope bar in the event editor's retained-root viewport.
 //! Window input capture ends independently of the existing clip-loop receipt.
 use super::*;
-use crate::editor::audio_event_editor::{editor_bounds, event_grid_origin};
+use crate::editor::audio_event_editor::editor_bounds;
 use crate::editor::{musical_time::SnapGrid, signed_frame_viewport::SignedFrameViewport};
 use gpui::{Bounds, Context, Div, MouseButton, Pixels, canvas, div, prelude::*, px, relative};
 use hex_project::AudioClipEdit;
@@ -190,11 +190,6 @@ impl EditorView {
         if (x - g.down_x).abs() >= 3.0 {
             let tempo = state.project.tempo_map();
             let clip = state.project.clip(g.clip);
-            let first = clip.and_then(|clip| {
-                g.root
-                    .root_frame_at(event_grid_origin(clip, &g.root, tempo), tempo)
-                    .ok()
-            });
             let play_start = if g.looping {
                 clip.and_then(|clip| hex_project::AudioViewProjection::new(clip, tempo).ok())
                     .and_then(|projection| projection.play_start_position().ok().flatten())
@@ -206,7 +201,7 @@ impl EditorView {
                 .root_frame_at(g.root.domain.clock.length(), tempo)
                 .ok();
             let width = f32::from(g.bounds.size.width);
-            if let (Some(first), Some(horizon)) = (first, horizon) {
+            if let Some(horizon) = horizon {
                 let offset =
                     (f64::from(x - g.down_x) / f64::from(width) * g.viewport.length as f64).round();
                 let Ok(edge) = g.root.root_frame_at(
@@ -222,7 +217,7 @@ impl EditorView {
                 let raw = (i128::from(edge)
                     + offset.clamp(-(u64::MAX as f64), u64::MAX as f64) as i128)
                     .clamp(0, i128::from(horizon)) as u64;
-                let absolute = i128::from(g.clip_start) + i128::from(raw) - i128::from(first);
+                let absolute = i128::from(g.clip_start) + i128::from(raw);
                 let snapped = self
                     .event_project_window(&g.root)
                     .and_then(|window| {
@@ -234,8 +229,7 @@ impl EditorView {
                         )
                     })
                     .map_or(raw, |frame| {
-                        (i128::from(first) + frame - i128::from(g.clip_start))
-                            .clamp(0, i128::from(horizon)) as u64
+                        (frame - i128::from(g.clip_start)).clamp(0, i128::from(horizon)) as u64
                     });
                 if let Ok(position) = g.root.root_position_at(snapped, tempo) {
                     match g.handle {
@@ -517,7 +511,7 @@ impl EditorView {
                 b,
                 looping,
                 bar_hovered,
-                ["audio-loop-start-marker", "audio-loop-end-marker"],
+                crate::editor::timeline_strip::ScopeMarkers::Audio,
             ));
             let order = if layout.prioritize_body {
                 // Too narrow to distinguish edges from a body drag: give the body hit priority.

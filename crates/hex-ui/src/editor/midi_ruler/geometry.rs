@@ -119,7 +119,7 @@ impl Gesture {
                 .round()
                 .clamp(-(u64::MAX as f64), u64::MAX as f64) as i128;
             let grid = midi_drag::effective_grid(self.context.grid, invert_snap);
-            let origin = original.source_start;
+            let origin = 0;
             let moved = |start: u64| {
                 let raw = i128::from(start) + ticks;
                 midi_drag::snap_signed_aligned(raw, grid, origin)

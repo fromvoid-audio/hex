@@ -20,7 +20,6 @@ pub(super) fn register_roll_events(
         beat_span,
         pitch,
         grid,
-        canonical_grid_origin,
         canvas_scene_events,
         hover_allowed,
     } = input;
@@ -323,7 +322,7 @@ pub(super) fn register_roll_events(
                             pitch,
                             clip_length: effective_clip_len,
                             grid,
-                            grid_origin: canonical_grid_origin,
+                            grid_origin: 0,
                         },
                     );
                     if let Some(gesture) = gesture
@@ -370,7 +369,7 @@ pub(super) fn register_roll_events(
                     clip_length: effective_clip_len,
                     pitch,
                     grid,
-                    grid_origin: canonical_grid_origin,
+                    grid_origin: 0,
                 })
                 .and_then(midi_drag::begin);
                 if let Some(gesture) = gesture
@@ -400,7 +399,6 @@ pub(super) fn register_roll_events(
                     beat_span,
                     authoring_length,
                     effective_grid,
-                    canonical_grid_origin,
                 ) else {
                     return;
                 };
@@ -443,7 +441,6 @@ pub(super) fn register_roll_events(
                 beat_span,
                 authoring_length,
                 effective_grid,
-                canonical_grid_origin,
             ) else {
                 return;
             };
