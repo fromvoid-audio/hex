@@ -245,6 +245,7 @@ impl Session {
                     (
                         Command::from(hex_project::ClipCommand::ReplaceAudioClipAsset {
                             clip: file.clip,
+                            event: file.event,
                             expected_asset: file.expected_asset,
                             asset,
                         }),
@@ -262,8 +263,8 @@ impl Session {
                     )?;
                     admission.check_legacy_stage(self, std::slice::from_ref(&member))?;
                     (
-                        member.replacement_command(file.clip, file.expected_asset)?,
-                        Some((file.clip, member)),
+                        member.replacement_command(file.clip, file.event, file.expected_asset)?,
+                        Some(member),
                     )
                 }
             }
@@ -273,11 +274,10 @@ impl Session {
         let result = (|| {
             let project = self.editor.stage_preview(command)?;
             let mut media = self.media_bank();
-            if let Some((clip, member)) = &staged {
-                let asset = project
-                    .clip(*clip)
-                    .ok_or(SessionError::Invalid("preview clip is missing"))?
-                    .asset();
+            if let Some(member) = &staged {
+                // A retained event can change media without changing the container asset.
+                let asset =
+                    crate::session_import::new_import_asset(self.project(), &project, &media)?;
                 if media.insert(asset, member.audio.clone()).is_some() {
                     return Err(SessionError::Invalid("preview asset already exists"));
                 }

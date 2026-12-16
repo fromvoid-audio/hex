@@ -1350,6 +1350,7 @@ fn sample_replacement_is_one_edit_and_reopens_with_the_chosen_media() {
             editor_revision: before.revision,
         },
         clip,
+        event: None,
         expected_asset: source.asset(),
         asset,
     };
@@ -1368,7 +1369,12 @@ fn sample_replacement_is_one_edit_and_reopens_with_the_chosen_media() {
     assert_eq!(submit(Request::Undo).project, before.project);
     assert_eq!(submit(Request::Redo).project, after.project);
     submit(Request::SaveNew(path.clone()));
-    assert_eq!(submit(Request::Open(path)).project, after.project);
+    let reopened = submit(Request::Open(path));
+    assert!(reopened.project.asset(source.asset()).is_none());
+    assert_eq!(
+        *reopened.project,
+        (*after.project).clone().without_unused_assets()
+    );
     assert_eq!(fs::read(original).unwrap(), dry);
     assert_eq!(fs::read(alternative).unwrap(), wet);
 }
@@ -1393,6 +1399,7 @@ fn replacing_from_a_file_rejects_stale_and_broken_choices_and_reopens() {
         project_generation: 0,
         revision,
         clip: clip.id(),
+        event: None,
         expected_asset: clip.asset(),
         path: other.clone(),
     };
@@ -1419,5 +1426,29 @@ fn replacing_from_a_file_rejects_stale_and_broken_choices_and_reopens() {
     assert!(run(Request::SaveNew(path.clone())).error.is_none());
     let opened = run(Request::Open(path));
     assert!(opened.error.is_none(), "{:?}", opened.error);
-    assert_eq!(opened.state.project, *project);
+    assert!(opened.state.project.asset(clip.asset()).is_none());
+    assert_eq!(
+        *opened.state.project,
+        (**project).clone().without_unused_assets()
+    );
+
+    // Event replacement must retain the new file even though no outer clip
+    // names its asset directly.
+    let event_path = dir.0.join("event.hex");
+    let sample = dir.0.join("kick.wav");
+    fs::write(&sample, wav_mono(&[750; 32])).unwrap();
+    let changed = run(Request::ReplaceClipSampleFile {
+        project_generation: 1, // first document open
+        revision: opened.state.revision,
+        clip: clip.id(),
+        event: Some(clip.audio_events().events[0].id),
+        expected_asset: new_asset,
+        path: sample,
+    });
+    assert!(changed.error.is_none(), "{:?}", changed.error);
+    assert_eq!(changed.state.project.assets().count(), 2);
+    assert!(run(Request::SaveNew(event_path.clone())).error.is_none());
+    let reopened = run(Request::Open(event_path));
+    assert!(reopened.error.is_none(), "{:?}", reopened.error);
+    assert_eq!(reopened.state.project, changed.state.project);
 }

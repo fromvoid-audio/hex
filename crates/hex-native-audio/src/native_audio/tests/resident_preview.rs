@@ -204,6 +204,7 @@ fn held_file_replacement_is_private_restores_on_bad_decode_and_commits_once() {
     let choice = ArrangementFileAudition {
         context: metadata.context,
         clip: clip.id(),
+        event: None,
         expected_asset: clip.asset(),
         path: files.constant_wav("new.wav", 48_000, 96_000, &[4096]),
     };
@@ -244,8 +245,26 @@ fn held_file_replacement_is_private_restores_on_bad_decode_and_commits_once() {
         h.run(Request::Undo).state.project.clip(clip.id()).unwrap(),
         clip
     );
-    h.applied(applied);
+    let (applied, metadata) = h.applied(applied);
     assert_loop_pcm(&h, 0.25);
+
+    // Event previews stage new media under the retained root, while the
+    // container still references first.wav.
+    let event = ArrangementFileAudition {
+        context: metadata.context,
+        clip: clip.id(),
+        event: Some(clip.audio_events().events[0].id),
+        expected_asset: clip.asset(),
+        path: files.constant_wav("event.wav", 48_000, 16_384, &[2048]),
+    };
+    h.service.audition_arrangement_file(event.clone());
+    let (preview, _) = h.applied(applied);
+    assert_loop_pcm(&h, 0.0625);
+    h.service.finish_arrangement_sample_audition();
+    let committed = h.run(event.request());
+    assert!(committed.error.is_none(), "{:?}", committed.error);
+    h.applied(preview);
+    assert_loop_pcm(&h, 0.0625);
 }
 
 #[test]
@@ -280,6 +299,7 @@ fn held_sample_replacement_is_private_cancellable_and_commits_once() {
     let choice = ArrangementSampleAudition {
         context: metadata.context,
         clip: clip.id(),
+        event: None,
         expected_asset: clip.asset(),
         asset: tracks[1].clips()[0].asset(),
     };

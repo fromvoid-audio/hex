@@ -226,6 +226,83 @@ fn try_coalesce_contiguous(
     Ok(Some(next))
 }
 
+impl Clip {
+    /// Independent sample roots use finite frame coordinates. Never reinterpret
+    /// musical positions as frames or freeze a live warp to the current tempo.
+    pub fn supports_event_sample_replacement(&self) -> bool {
+        self.audio_edit().is_none_or(|edit| {
+            matches!(edit.timing, AudioClipTiming::Frames)
+                && matches!(edit.domain.clock, AudioDomainClock::Frames(_))
+                && edit.processing_projection.is_none()
+                && !edit.domain.warp_enabled
+        })
+    }
+}
+
+/// Keep sibling reads independent even when several slices share one source.
+/// A short one-shot ends early, leaving silence until the next event.
+pub(crate) fn replace_sample(
+    project: &Project,
+    original: &Clip,
+    id: u64,
+    asset: crate::AssetId,
+    frames: u64,
+) -> Result<Clip, Invalid> {
+    if !original.supports_event_sample_replacement() {
+        return Err(Invalid(
+            "sample replacement requires frame-based audio events",
+        ));
+    }
+    let mut edit = original.audio_event_root();
+    let mut next = original.editable_audio_events()?;
+    if next.sources.is_empty() {
+        promote_direct_frame_root(project, original, &mut edit, &mut next)?;
+    }
+    let event = next
+        .events
+        .iter_mut()
+        .find(|event| event.id == id)
+        .ok_or(Invalid("selected audio event is missing"))?;
+    let old = event.source;
+    let source = next
+        .sources
+        .iter()
+        .map(|root| root.id)
+        .max()
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or(Invalid("retained audio source identity exhausted"))?;
+    let length = event.length().min(frames);
+    event.end = event.start + length;
+    event.source_start = 0;
+    event.source = source;
+    event.fade = event
+        .fade
+        .map(|fade| fade.reanchor(0, length))
+        .transpose()?;
+    if !next.events.iter().any(|event| event.source == old) {
+        next.sources.retain(|root| root.id != old);
+    }
+    let mut sample = original.clone();
+    sample.asset = asset;
+    sample.active = true;
+    sample.start = 0;
+    sample.duration = frames;
+    sample.source_offset = 0;
+    sample.source_length = frames;
+    sample.source_phase = 0;
+    sample.looping = false;
+    sample.edit = None;
+    sample.gain = ClipGain::UNITY;
+    sample.fade = ClipFade::neutral(frames)?;
+    next.sources.push(project.restore_retained_audio_root(
+        source,
+        sample.retained_snapshot(),
+        Arc::clone(&project.tempo_map),
+    )?);
+    finish_candidate(project, original, edit, next)
+}
+
 fn promote_direct_frame_root(
     project: &Project,
     original: &Clip,

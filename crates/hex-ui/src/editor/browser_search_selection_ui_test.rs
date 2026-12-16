@@ -358,7 +358,7 @@ fn toggle_fixture(
     (handle, editor, directory, samples)
 }
 
-fn double_click_at(
+pub(super) fn double_click_at(
     visual: &mut VisualTestContext,
     at: gpui::Point<gpui::Pixels>,
     first_count: usize,
