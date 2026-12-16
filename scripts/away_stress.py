@@ -21,9 +21,9 @@ def check_workflows(output):
             raise ValueError(f"no passing {module} workflow")
 
 
-def check_export(output):
+def check_integration(output):
     if not re.search(r"^test result: ok\. [1-9]\d* passed; 0 failed; 0 ignored;", output, re.M):
-        raise ValueError("expected active instrument export tests")
+        raise ValueError("expected a nonempty integration target with no ignored tests")
 
 
 def workloads():
@@ -53,9 +53,16 @@ def workloads():
         binary = build(package, target, features)
         cases.append(([binary, "--ignored", "--nocapture", "--exact", test],
                       lambda output: require_tests(output, 1)))
-    for target in ("compensated", "prepared_mutable"):
-        binary = build("hex-export", target, "instrument-test-support")
-        cases.append(([binary, "--test-threads=1"], check_export))
+    for package, features, targets in (
+        ("hex-export", "instrument-test-support", ("compensated", "prepared_mutable")),
+        ("hex-session", "", ("automation_take_density",)),
+        ("hex-audio", "allocation-probe,stream-test-support",
+         ("gain_recording_native", "stream_pressure_boundary", "stream_publication")),
+        ("hex-stream", "test-support,allocation-probe", ("read_fault_gate", "worker_runtime")),
+    ):
+        for target in targets:
+            binary = build(package, target, features)
+            cases.append(([binary, "--test-threads=1"], check_integration))
     return cases
 
 
