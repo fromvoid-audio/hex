@@ -44,8 +44,7 @@ fn cached_view_retains_declared_and_undeclared_controls() {
         assert!(parameter.semantics.is_some());
     }
 
-    // FM4's ratio remains undeclared, while a zero routing edge becomes
-    // declared only after the authored edge is enabled.
+    // Ratios and acyclic routing edges support automation even at zero depth.
     let fm4 = &hex_devices::fm4::device::FM4_DEFINITION;
     let state = fm4.default_state().unwrap();
     let edge = hex_devices::fm4::device::parameter::modulation(1, 2);
@@ -57,7 +56,14 @@ fn cached_view_retains_declared_and_undeclared_controls() {
             .iter()
             .find(|p| p.descriptor.id == id)
             .unwrap();
-        assert!(parameter.semantics.is_none());
+        assert_eq!(
+            parameter.semantics,
+            fm4.parameter_semantics_for_state(&state, id).unwrap()
+        );
+        assert_eq!(
+            parameter.semantics.unwrap().automation,
+            ParameterAutomation::DeviceArrangementEnvelope
+        );
         assert!(parameter.enabled);
     }
     let state = fm4
@@ -69,6 +75,15 @@ fn cached_view_retains_declared_and_undeclared_controls() {
         .iter()
         .find(|p| p.descriptor.id == edge)
         .unwrap();
+    // The reverse edge would now form a cycle. Keep the control visible
+    // without advertising automation that the instrument would reject.
+    let reverse = hex_devices::fm4::device::parameter::modulation(2, 1);
+    let reverse = view
+        .parameters
+        .iter()
+        .find(|p| p.descriptor.id == reverse)
+        .unwrap();
+    assert!(reverse.semantics.is_none());
     assert_eq!(parameter.value, ParameterValue::Float(0.2));
     assert_eq!(
         parameter.semantics,
@@ -318,6 +333,13 @@ fn sampler_facade_delegates_scalar_controls_and_retains_host_errors() {
         .unwrap();
     assert_eq!(
         sampler_parameter_active_on_control(SamplerParameter::Gain, &other)
+            .unwrap_err()
+            .to_string(),
+        "not a sampler"
+    );
+    let malformed = NativeDeviceState::new(TYPE_ID, STATE_VERSION, vec![0]).unwrap();
+    assert_eq!(
+        sampler_parameter_active_on_control(SamplerParameter::Gain, &malformed)
             .unwrap_err()
             .to_string(),
         "sampler state is invalid"
