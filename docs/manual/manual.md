@@ -550,13 +550,13 @@ with the computer midi keyboard off, select one or more clips of one media kind 
 
 ## clip automation
 
-open an arrangement clip and click **automation** in the audio editor or piano roll. the line controls audio source gain or midi clip volume. the background shows the source waveform or notes. the ruler covers the full source, including material beyond the current trim. a loop repeats the same source curve. grouped audio with independent processing roots has no shared source lane.
+open an arrangement clip and click **automation** in the audio editor or piano roll. the line controls audio source gain or midi clip volume. in audio, the line sits over the current waveform. use the same ruler, loop controls and zoom. drag the event header to move audio. switch to **source** to edit beyond the trim. in midi, the lane shows notes across the full source. a loop repeats the same source curve. grouped audio with independent processing roots has no shared source lane.
 
 - click to add a point or drag one to change its time and level. release to commit one edit. press **escape** while dragging to cancel.
 - turn on **snap** for 10 ms audio steps or sixteenth notes in midi. the readout shows the selected time and level in db.
 - use the left and right arrows to select points and up or down to adjust the level by 1 db. double-click a point or press **delete** to remove it.
 - **fade in** and **fade out** replace the curve with a full-source ramp. **reset** clears the curve to unity and preserves the separate clip gain. use **command+z** to undo.
-- click **audio** or **notes** to return to the editor.
+- click **automation** again to hide the audio overlay, or **notes** to return to the piano roll.
 
 ## warping, warp pins, and audio clip pitch
 

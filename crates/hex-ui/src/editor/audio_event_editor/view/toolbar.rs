@@ -5,11 +5,11 @@ use crate::editor::{clip_chrome, waveform, zoom_fit};
 use crate::theme;
 use gpui::{Context, Div, div, prelude::*, px, rgb};
 
-pub(super) fn event_controls(
+fn event_edit_tools(
     view: &EditorView,
     preview: &hex_project::AudioEvents,
     cx: &mut Context<EditorView>,
-) -> Div {
+) -> gpui::Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
     let step = |label, tooltip, id: &'static str, delta: i32| {
         waveform::button(active_theme, label, tooltip, (id, 0))
@@ -142,30 +142,9 @@ pub(super) fn event_controls(
                     )
             }))
     });
-    let grid = view.audio_detail.event.grid;
     let has_retained = retained_controls.is_some();
-    div()
-        .h(px(22.0))
-        .flex_grow()
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .gap(px(2.0))
-        .child(
-            waveform::button(
-                active_theme,
-                if view.seam_active() { "stop" } else { "seam" },
-                "repeat scope end into scope start",
-                ("audio-seam", 0),
-            )
-            .rounded(px(2.))
-            .w(px(42.))
-            .debug_selector(|| "audio-seam".into())
-            .on_click(cx.listener(|view, _, window, cx| {
-                view.audio_detail.focus.focus(window);
-                view.toggle_seam(cx);
-            })),
-        )
+    clip_chrome::toolbar("audio-event-edit-tools", 22.)
+        .gap(px(2.))
         .children(retained_controls)
         .when(has_retained, |row| {
             row.child(clip_chrome::divider(active_theme))
@@ -241,7 +220,44 @@ pub(super) fn event_controls(
             "audio-event-random-more",
             500,
         ))
-        .child(div().flex_grow().min_w(px(6.)))
+}
+
+pub(super) fn event_controls(
+    view: &EditorView,
+    preview: &hex_project::AudioEvents,
+    cx: &mut Context<EditorView>,
+) -> Div {
+    let active_theme = theme::ActiveTheme::get(cx);
+    let grid = view.audio_detail.event.grid;
+    // Keep seam and timeline navigation stationary as editing tools change.
+    let editing = view
+        .automation_tools(cx)
+        .unwrap_or_else(|| event_edit_tools(view, preview, cx));
+    div()
+        .h(px(22.0))
+        .flex_1()
+        // Below this width let the outer toolbar scroll instead of
+        // squeezing the editing group behind the navigation buttons.
+        .min_w(px(480.))
+        .flex()
+        .items_center()
+        .gap(px(2.0))
+        .child(
+            waveform::button(
+                active_theme,
+                if view.seam_active() { "stop" } else { "seam" },
+                "repeat scope end into scope start",
+                ("audio-seam", 0),
+            )
+            .rounded(px(2.))
+            .w(px(42.))
+            .debug_selector(|| "audio-seam".into())
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.audio_detail.focus.focus(window);
+                view.toggle_seam(cx);
+            })),
+        )
+        .child(editing.flex_1().min_w_0())
         .child(
             waveform::button(
                 active_theme,
