@@ -172,7 +172,7 @@ impl EditorView {
             EditorContextAction::BrowserRating(path, kind, change) => {
                 self.change_browser_rating(path, kind, change, cx)
             }
-            EditorContextAction::RevealSample(path) => self.reveal_sample(path, cx),
+            EditorContextAction::RevealPath(path) => self.reveal_browser_path(path, cx),
             EditorContextAction::ProjectStage(path, stage) => {
                 self.assign_project_stage(&path, stage, cx)
             }
@@ -803,7 +803,7 @@ impl EditorView {
                     !owner_matches || !device_exists || action.generation != self.project_generation
                 }
                 EditorContextAction::BrowserRating(..)
-                | EditorContextAction::RevealSample(_)
+                | EditorContextAction::RevealPath(_)
                 | EditorContextAction::RestartAudioEngine => false,
                 EditorContextAction::ProjectTargetGain { generation, .. } => {
                     *generation != self.project_generation

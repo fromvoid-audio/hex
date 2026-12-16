@@ -1457,6 +1457,41 @@ fn projects_folder_picker_persists_and_projects_reopens_the_root(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn projects_reveal_clicked_folder_and_file_without_opening(cx: &mut TestAppContext) {
+    use crate::editor::context_menu::EditorContextAction;
+
+    let (handle, editor, environment, _) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let root = environment.root().join("Projects");
+    let folder = root.join("Song");
+    let project = root.join("Other_b1.hex");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(&project, b"version").unwrap();
+    settle_catalog(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.set_projects_folder(Some(root), cx);
+        view.select_browser_source(BrowserSection::Projects, cx);
+    });
+    settle(&editor, visual);
+    for path in [&folder, &project] {
+        let index = row_for(&editor, visual, path);
+        let row = ["browser-entry-0", "browser-entry-1"][index];
+        let point = visual.debug_bounds(row).unwrap().center();
+        visual.simulate_mouse_down(point, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(point, MouseButton::Right, Modifiers::default());
+        editor.read_with(visual, |view, _| {
+            let menu = view.interaction.context_menu.as_ref().unwrap();
+            assert!(menu.items.iter().any(|item| {
+                matches!(&item.action, EditorContextAction::RevealPath(target) if target == path)
+            }));
+            assert!(!view.persistence.opening_project);
+        });
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+    }
+}
+
+#[gpui::test]
 fn projects_expand_and_drop_saved_track_without_opening_source(cx: &mut TestAppContext) {
     let (handle, editor, environment, _) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);

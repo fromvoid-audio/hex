@@ -243,10 +243,10 @@ impl EditorView {
                 EditorContextAction::LoadFirstSampler(target),
             ))
         };
-        self.open_sample_file_menu(path, sampler, position, window, cx);
+        self.open_browser_path_menu(path, sampler, position, window, cx);
     }
 
-    pub(super) fn open_sample_file_menu(
+    pub(super) fn open_browser_path_menu(
         &mut self,
         path: PathBuf,
         sampler: Option<(&'static str, super::context_menu::EditorContextAction)>,
@@ -278,7 +278,7 @@ impl EditorView {
                     checked: false,
                     action,
                 })
-                .chain([super::context_menu::reveal_sample_item(path)])
+                .chain([super::context_menu::reveal_path_item(path)])
                 .collect(),
         });
         cx.notify();

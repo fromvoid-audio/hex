@@ -44,34 +44,34 @@ pub(super) fn clip_item(
         Some(clip) => source_asset(clip, event)?,
         None => state.project.session_audio_clip(id)?.asset(),
     };
-    Some(reveal_sample_item(sample_path(state, asset)?))
+    Some(reveal_path_item(sample_path(state, asset)?))
 }
 
-pub(in crate::editor) fn reveal_sample_item(path: PathBuf) -> MenuItem<EditorContextAction> {
+pub(in crate::editor) fn reveal_path_item(path: PathBuf) -> MenuItem<EditorContextAction> {
     MenuItem {
         label: if cfg!(target_os = "macos") {
-            "show in finder"
+            "open in finder"
         } else {
             "show in folder"
         },
         swatch: None,
         checked: false,
-        action: EditorContextAction::RevealSample(path),
+        action: EditorContextAction::RevealPath(path),
     }
 }
 
 impl EditorView {
-    pub(super) fn reveal_sample(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub(super) fn reveal_browser_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let file = cx
+            let available = cx
                 .background_executor()
-                .spawn(async move { std::path::absolute(path).ok().filter(|path| path.is_file()) })
+                .spawn(async move { std::path::absolute(path).ok().filter(|path| path.exists()) })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if let Some(path) = file {
+                if let Some(path) = available {
                     cx.reveal_path(&path);
                 } else {
-                    view.error = Some("sample file is missing or unavailable".into());
+                    view.error = Some("file or folder is missing or unavailable".into());
                     cx.notify();
                 }
             });
