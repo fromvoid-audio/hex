@@ -72,7 +72,16 @@ impl Clip {
             return fade.fit_visible_domain_to_corners(self.duration, vis_start, vis_end);
         }
         if let Some(edit) = self.audio_edit() {
-            if edit.placement.is_none() && edit.content_view.is_none() {
+            // Reversing a finite source changes the read direction, but its
+            // fade still runs forward over the destination crop. Only reuse
+            // that crop when it matches the directed view's base clock.
+            let aligned = edit.content_view.is_none_or(|view| {
+                view.base_placement.is_none()
+                    && view.base_start_delta
+                        == i128::from(view.base_view_start) - i128::from(edit.view_start)
+                    && edit.view_end <= view.base_view_end
+            });
+            if edit.placement.is_none() && aligned {
                 let (_, _, view_start, view_end) = edit.projected_domain(tempo)?;
                 let projected = edit.projected_fade(tempo)?;
                 let Some(vis_end) = projected.domain_position_at_frame(view_end)? else {

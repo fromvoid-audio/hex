@@ -553,6 +553,38 @@ fn visible_corner_fade_omits_hidden_ramps_on_retained_section_fragments() {
 }
 
 #[test]
+fn reversed_fragments_keep_only_the_forward_destination_ramps() {
+    let (mut editor, clip) = imported(96_000, ClipFade::new(96_000, 0, 10_000, 12_000).unwrap());
+    for command in [
+        crate::ClipCommand::SetAudioClipMusical {
+            clip,
+            enabled: true,
+        },
+        crate::ClipCommand::ReverseClips(vec![clip]),
+    ] {
+        editor.execute(Command::from(command)).unwrap();
+    }
+    let tempo = editor.project().tempo_map();
+    let original = editor.project().clip(clip).unwrap();
+    assert!(original.audio_edit().unwrap().content_view.is_some());
+    for (start, end, expected) in [
+        (0, 24_000, (10_000, 0)),
+        (24_000, 72_000, (0, 0)),
+        (72_000, 96_000, (0, 12_000)),
+    ] {
+        let part =
+            crate::edit::retained_audio_fragment(original, start, end, crate::ClipId(100), tempo)
+                .unwrap();
+        let fade = part.visible_corner_fade(tempo).unwrap();
+        assert_eq!(
+            (fade.fade_in(), fade.fade_out()),
+            expected,
+            "fragment {start}..{end}"
+        );
+    }
+}
+
+#[test]
 fn split_auto_fades_new_edges_and_preserves_outer_shapes_in_one_undo() {
     let outer = ClipFade::new(1_000, 0, 100, 140)
         .unwrap()
