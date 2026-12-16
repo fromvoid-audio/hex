@@ -146,8 +146,7 @@ fn actual_root_stop_returns_graph_and_endpoint_before_same_instance_successor_pc
             assert!(control.status.reserve_midi_begin().is_err());
             assert!(!control.status.publication_pending.reserve_publication());
             data.owner_mut().unwrap().run(|callback, _| {
-                let Some(ActivePublication::Eligible(active)) = callback.custody.active.as_ref()
-                else {
+                let Some(ActivePublication::Eligible(active)) = callback.custody.active() else {
                     panic!("original active runtime");
                 };
                 let target = ticket.native_epoch_target(root.root_id()).unwrap();
@@ -155,12 +154,12 @@ fn actual_root_stop_returns_graph_and_endpoint_before_same_instance_successor_pc
                 assert!(
                     callback
                         .transport
-                        .status
+                        .status()
                         .sampler_edit
                         .matches_source(fence, active.applied_audio_source().unwrap())
                 );
                 assert!(!active.runtime().unwrap().status().unwrap().playing);
-                assert!(callback.plugins.native_sources.has_endpoints());
+                assert!(callback.plugins.native_sources().has_endpoints());
             });
             if let Some(stale) = previous_ticket.as_ref() {
                 control
@@ -201,19 +200,22 @@ fn actual_root_stop_returns_graph_and_endpoint_before_same_instance_successor_pc
                 None,
                 "exact stopped runtime must return at its callback frontier"
             );
-            // With two sources, the actual returned runtime plus the first
-            // endpoint fill the bounded return ring. The second stays on callback
-            // until control drains it; independent Stop must still be consumed.
+            // The graph and both endpoints travel on separate queues. Stop
+            // must still be consumed while all three returns await ingestion.
             allocation_free(|| {
                 data.owner_mut()
                     .unwrap()
                     .run(|callback, _| callback.begin_block())
             });
+            let interrupt = source_count == 2 && epoch == 1;
             if source_count == 2 {
                 data.owner_mut().unwrap().run(|callback, _| {
-                    assert!(callback.custody.retired.is_full());
-                    assert!(callback.plugins.native_sources.has_endpoints());
+                    assert_eq!(callback.custody.retired().slots(), RETIRED - 1);
+                    assert!(!callback.plugins.native_sources().has_endpoints());
                 });
+                assert_eq!(control.native_endpoint_returns.as_ref().unwrap().slots(), 2);
+            }
+            if interrupt {
                 control.stop();
                 allocation_free(|| {
                     data.owner_mut()
@@ -221,6 +223,10 @@ fn actual_root_stop_returns_graph_and_endpoint_before_same_instance_successor_pc
                         .run(|callback, _| callback.begin_block())
                 });
                 assert_eq!(control.status.pending_stop_marker.load(Acquire), 0);
+                assert_eq!(
+                    control.stopped_edit_fence_state(fence),
+                    StoppedEditFenceState::Refused
+                );
                 assert!(!control.status.playing.load(Acquire));
                 for binding in &bindings {
                     assert!(
@@ -302,8 +308,14 @@ fn actual_root_stop_returns_graph_and_endpoint_before_same_instance_successor_pc
                     .run(|callback, _| callback.begin_block())
             });
             previous_ticket = Some(ticket);
-            ticket =
-                replacement_epoch_preparation(&mut control, &bindings, &project, &samples, fence);
+            ticket = if interrupt {
+                // A second Stop cancels the ready gate. Rebuild from the
+                // same canonical inputs without reusing the refused fence.
+                control.release_stopped_edit_fence(fence);
+                replacement_preparation(&mut control, &bindings, &project, &samples)
+            } else {
+                replacement_epoch_preparation(&mut control, &bindings, &project, &samples, fence)
+            };
             allocation_free(|| {
                 data.owner_mut()
                     .unwrap()
@@ -313,7 +325,9 @@ fn actual_root_stop_returns_graph_and_endpoint_before_same_instance_successor_pc
                 control.status.applied_audio_source().unwrap().context,
                 expected_source.context
             );
-            control.release_stopped_edit_fence(fence);
+            if !interrupt {
+                control.release_stopped_edit_fence(fence);
+            }
             assert!(
                 control
                     .return_stopped_native_epoch_runtime(&ticket, fence)

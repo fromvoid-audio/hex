@@ -24,6 +24,34 @@ pub(super) fn validate_canonical_state_input(
     Ok(canonical.payload().len())
 }
 
+crate::include_vst3_sdk_tests! {
+    impl Custody {
+        pub(in crate::candidate_custody) fn begin_native_source(
+            &self,
+            request: NativeSourcePreparationRequest<'_>,
+        ) -> Result<Binding, crate::prepared::NativeControlError> {
+            self.begin_native_source_with_canonical(request, None)
+        }
+
+        pub(super) fn begin_native_source_between(
+            &self,
+            request: NativeSourcePreparationRequest<'_>,
+            make_cancellation: impl FnOnce() -> Result<
+                native::PreparationCancellation,
+                hex_plugin_host::Error,
+            >,
+            after_reservation: impl FnOnce(),
+        ) -> Result<Binding, crate::prepared::NativeControlError> {
+            self.begin_native_source_with_canonical_between(
+                request,
+                None,
+                make_cancellation,
+                after_reservation,
+            )
+        }
+    }
+}
+
 impl Custody {
     pub(in crate::candidate_custody) fn configure_native_sources(
         &self,
@@ -95,14 +123,6 @@ impl Custody {
         Ok(())
     }
 
-    #[cfg_attr(not(all(test, feature = "vst3-sdk-tests")), allow(dead_code))]
-    pub(in crate::candidate_custody) fn begin_native_source(
-        &self,
-        request: NativeSourcePreparationRequest<'_>,
-    ) -> Result<Binding, crate::prepared::NativeControlError> {
-        self.begin_native_source_with_canonical(request, None)
-    }
-
     pub(in crate::candidate_custody) fn begin_native_source_with_canonical(
         &self,
         request: NativeSourcePreparationRequest<'_>,
@@ -113,24 +133,6 @@ impl Custody {
             canonical_state,
             native::PreparationCancellation::new_on_control,
             || {},
-        )
-    }
-
-    #[cfg_attr(not(all(test, feature = "vst3-sdk-tests")), allow(dead_code))]
-    fn begin_native_source_between(
-        &self,
-        request: NativeSourcePreparationRequest<'_>,
-        make_cancellation: impl FnOnce() -> Result<
-            native::PreparationCancellation,
-            hex_plugin_host::Error,
-        >,
-        after_reservation: impl FnOnce(),
-    ) -> Result<Binding, crate::prepared::NativeControlError> {
-        self.begin_native_source_with_canonical_between(
-            request,
-            None,
-            make_cancellation,
-            after_reservation,
         )
     }
 

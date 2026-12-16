@@ -91,7 +91,10 @@ fn held_worker_misses_pipeline(location: usize) {
                     Instant::now()
                 ));
                 assert_eq!(
-                    callback.plugins.native_sources.test_committed_frames(binding),
+                    callback
+                        .plugins
+                        .native_sources()
+                        .test_committed_frames(binding),
                     Some((block + 1) * QUANTUM as u64)
                 );
             })
@@ -108,7 +111,10 @@ fn held_worker_misses_pipeline(location: usize) {
             loop {
                 let mut pending = None;
                 data.owner_mut().unwrap().run(|callback, _| {
-                    pending = callback.plugins.native_sources.test_pending_requests(binding);
+                    pending = callback
+                        .plugins
+                        .native_sources()
+                        .test_pending_requests(binding);
                 });
                 assert!(pending.is_some());
                 if pending == Some(0) {
@@ -144,10 +150,13 @@ fn held_worker_misses_pipeline(location: usize) {
                 Instant::now()
             ));
             assert_eq!(
-                callback.plugins.native_sources.test_committed_frames(binding),
+                callback
+                    .plugins
+                    .native_sources()
+                    .test_committed_frames(binding),
                 Some(TERMINAL_FRAME)
             );
-            assert!(!callback.plugins.native_sources.rendering_revoked());
+            assert!(!callback.plugins.native_sources().rendering_revoked());
         })
     });
     for frame in host.chunks_exact(2) {
@@ -189,7 +198,7 @@ fn held_worker_misses_pipeline(location: usize) {
 
 #[test]
 #[ignore = "run exactly with source-bound native receipts and HEX_ORIGINAL_INSTANCE_VARIANT=31"]
-fn actual_native_process_crash_silences_host_and_reaps_original_owner() {
+fn actual_native_process_crash_preserves_aligned_dry_audio_and_reaps_original_owner() {
     use std::os::unix::process::ExitStatusExt;
     // Run this ignored test by exact name in its own process. The fixture
     // reads its fault mode from the inherited child environment; requiring it
@@ -250,38 +259,44 @@ fn actual_native_process_crash_silences_host_and_reaps_original_owner() {
             );
             std::thread::yield_now();
         }
-        host.fill(9.0);
-        frames.fill([9.0; 2]);
-        let mut reported_error = None;
-        allocation_free(|| {
-            data.owner_mut().unwrap().run(|callback, _| {
-                callback.begin_block();
-                let begun = callback.begin_native_effect_callback(8);
-                let rendered = begun.and_then(|()| callback.render(&mut frames));
-                reported_error = rendered.as_ref().err().map(|error| error.0);
-                assert!(reported_error.is_some());
-                assert!(!crate::device::finish_host_chunk(
-                    callback,
-                    &mut host,
-                    &mut frames,
-                    2,
-                    &rendered,
-                    8,
-                    Instant::now()
-                ));
+        // A revoked effect degrades to latency-aligned dry audio. The second
+        // quantum is still pre-roll. The third carries the original input,
+        // plus the direct track when the crashed effect is on a Return.
+        for offset in [8, 16] {
+            host.fill(9.0);
+            frames.fill([9.0; 2]);
+            allocation_free(|| {
+                data.owner_mut().unwrap().run(|callback, _| {
+                    callback.begin_block();
+                    callback.begin_native_effect_callback(8).unwrap();
+                    let rendered = callback.render(&mut frames);
+                    assert!(rendered.is_ok());
+                    assert!(crate::device::finish_host_chunk(
+                        callback,
+                        &mut host,
+                        &mut frames,
+                        2,
+                        &rendered,
+                        offset,
+                        Instant::now()
+                    ));
+                });
             });
-        });
-        assert_eq!(
-            host, [0.0; 16],
-            "whole host output must be silent for location {location}"
-        );
-        let fault = control
-            .status
-            .render_fault_snapshot()
-            .expect("crash render fault");
-        assert_eq!(Some(fault.message.as_str()), reported_error);
-        assert_eq!((fault.audio_revision, fault.frame), (1, 8));
+            let gain = match (offset, location) {
+                (8, _) => 0.0,
+                (_, 1) => 2.0,
+                _ => 1.0,
+            };
+            for frame in host.chunks_exact(2) {
+                assert_eq!(frame, [0.25 * gain, -0.5 * gain], "location {location}, frame {offset}");
+            }
+            assert!(control.status.render_fault_snapshot().is_none());
+        }
+        assert!(control.status.playing.load(Acquire));
         control.stop();
+        allocation_free(|| {
+            data.owner_mut().unwrap().run(|callback, _| callback.begin_block())
+        });
         assert!(!control.status.playing.load(Acquire));
         let mut retirement = close_backend(data, errors, retirement);
         let returned = crate::prepared::candidate_tests::recover(&mut control, &ticket);

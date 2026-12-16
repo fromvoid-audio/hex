@@ -428,6 +428,18 @@ pub(crate) struct NativeRetirement {
     final_active: Option<crate::candidate_custody::FinalActiveReturn>,
     root: crate::candidate_custody::CandidateRoot,
 }
+crate::include_vst3_sdk_tests! {
+    impl NativeRetirement {
+        pub(crate) fn test_native_source_carriers_pending(&self) -> usize {
+            self.native_sources.iter().flatten().count()
+        }
+
+        pub(crate) fn test_native_source_carriers_returned(&self) -> bool {
+            self.states == [Disposal::Complete; 2] && self.test_native_source_carriers_pending() == 0
+        }
+    }
+}
+
 impl NativeRetirement {
     pub(crate) fn new(
         terminals: NativeTerminals,

@@ -604,6 +604,21 @@ fn digest(value: &str) -> Result<[u8; 32], String> {
     Ok(bytes)
 }
 
+crate::include_vst3_sdk_tests! {
+    #[cfg(test)]
+    impl Hosting {
+        pub(crate) fn from_test_build(build: InstanceBuild, limits: native::Limits) -> Self {
+            Self {
+                build,
+                limits,
+                grouped_editor_callbacks: false,
+                transport_space: false,
+                inspected_sources: Arc::new(Mutex::new(InspectedSourceCache::default())),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -663,20 +678,5 @@ mod tests {
         assert!(
             reservation.max_construction_peak_data_bytes >= reservation.max_retained_data_bytes
         );
-    }
-}
-
-crate::include_vst3_sdk_tests! {
-    #[cfg(test)]
-    impl Hosting {
-        pub(crate) fn from_test_build(build: InstanceBuild, limits: native::Limits) -> Self {
-            Self {
-                build,
-                limits,
-                grouped_editor_callbacks: false,
-                transport_space: false,
-                inspected_sources: Arc::new(Mutex::new(InspectedSourceCache::default())),
-            }
-        }
     }
 }
