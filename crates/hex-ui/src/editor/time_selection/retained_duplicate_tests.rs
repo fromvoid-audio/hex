@@ -262,7 +262,15 @@ fn committed_time_copy_paints_exact_rows_until_its_terminal(cx: &mut TestAppCont
     use hex_session::service::{ArrangementEditViewKind, ArrangementEditViewObservation};
     let (mut visual, editor, _environment, tracks, originals) = fixture_with_audio(cx, true);
     let source = pointer_range(&mut visual, &editor, &tracks);
+    let original = Box::leak(format!("clip-name-{}", originals[0].value()).into_boxed_str());
+    let bounds = visual.debug_bounds(original).expect("existing audio clip");
     visual.simulate_keystrokes("d");
+    // Hold back both worker messages while the destination overlaps the clip.
+    for _ in 0..2 {
+        editor.update(&mut visual, |_, cx| cx.notify());
+        visual.run_until_parked();
+        assert_eq!(visual.debug_bounds(original), Some(bounds));
+    }
     let deadline = crate::test_wait::hang_deadline();
     let observation = loop {
         if let Ok(view) =

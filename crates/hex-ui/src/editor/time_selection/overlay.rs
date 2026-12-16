@@ -412,6 +412,11 @@ impl EditorView {
         let state = self.state.as_ref()?;
         let (source, destination_first_index, destination_last_index, start, end, copy_modifier) =
             if let Some(pending) = &self.interaction.pending_time_range_move {
+                // Only pointer edits have a drag preview to retain. Keyboard copies
+                // keep the intact lane until the committed rows replace it.
+                if pending.keyboard.is_some() {
+                    return None;
+                }
                 let PendingTimeRangeDestination::Existing {
                     range,
                     first_index,
