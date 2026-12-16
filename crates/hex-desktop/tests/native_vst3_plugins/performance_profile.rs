@@ -1,5 +1,6 @@
 //! Opt-in optimized baseline using the actual resident callback and original
 //! VST3 fixture. Setup, output validation and pacing stay outside render timing.
+mod stages;
 mod track_switch;
 
 use super::super::resident_lifecycle::finish_replacement;
@@ -20,6 +21,7 @@ const PLUGIN_QUANTUM: usize = 256;
 enum PlaybackProfile {
     Serial,
     Paced,
+    Stages,
     Resume,
     Contended,
     TrackSwitch { paired: bool },
@@ -53,6 +55,12 @@ fn dense_twelve_vst3_resume_deadline_profile() {
 #[ignore = "opt-in optimized timing reproduction with sixteen original SDK instances"]
 fn dense_sixteen_vst3_deadline_profile() {
     profile(16, 44_100, PlaybackProfile::Paced);
+}
+
+#[test]
+#[ignore = "opt-in original SDK callback wall and thread CPU measurement"]
+fn dense_sixteen_vst3_stage_profile() {
+    profile(16, 44_100, PlaybackProfile::Stages);
 }
 
 #[test]
@@ -148,7 +156,10 @@ fn fixture(files: &Files, rate: u32, profile: PlaybackProfile) -> PathBuf {
 fn profile(plugins: usize, rate: u32, profile: PlaybackProfile) {
     let minimum_callback_spacing = matches!(
         profile,
-        PlaybackProfile::Paced | PlaybackProfile::Resume | PlaybackProfile::Contended
+        PlaybackProfile::Paced
+            | PlaybackProfile::Stages
+            | PlaybackProfile::Resume
+            | PlaybackProfile::Contended
     );
     let _native = native_fixture();
     require_release();
@@ -315,19 +326,29 @@ fn profile(plugins: usize, rate: u32, profile: PlaybackProfile) {
     } else {
         Vec::new()
     };
+    let mut stage_samples = (profile == PlaybackProfile::Stages)
+        .then(|| Vec::with_capacity((WARMUP + SAMPLES) as usize));
     let mut target = Instant::now();
     for index in 0..WARMUP + SAMPLES {
         if let Some(until) = target.checked_duration_since(Instant::now()) {
             std::thread::sleep(until);
         }
-        let begin = Instant::now();
-        let result = callback.render_native_direct(&mut frames, &mut host);
-        let elapsed = begin.elapsed();
+        let (begin, elapsed) = if let Some(samples) = &mut stage_samples {
+            let sample = stages::measure(callback, &mut frames, &mut host);
+            let timing = (sample.begin(), sample.elapsed());
+            samples.push(sample);
+            timing
+        } else {
+            let begin = Instant::now();
+            let result = callback.render_native_direct(&mut frames, &mut host);
+            let elapsed = begin.elapsed();
+            assert!(
+                result.is_ok(),
+                "callback {index} failed after {elapsed:?}: {result:?}"
+            );
+            (begin, elapsed)
+        };
         let start_lateness = begin.saturating_duration_since(target);
-        assert!(
-            result.is_ok(),
-            "callback {index} failed after {elapsed:?}: {result:?}"
-        );
         if index >= WARMUP {
             times.push(elapsed);
             late_starts += usize::from(start_lateness >= budget);
@@ -387,6 +408,9 @@ fn profile(plugins: usize, rate: u32, profile: PlaybackProfile) {
         }
     }
     let worker_blocks = harness.plugin_completed.load(Acquire);
+    if let Some(samples) = stage_samples {
+        stages::report(&samples, budget);
+    }
     times.sort_unstable();
     let percentile = |percent: usize| times[(times.len() - 1) * percent / 100].as_nanos();
     let mean = times.iter().map(Duration::as_nanos).sum::<u128>() / u128::from(SAMPLES);

@@ -232,6 +232,18 @@ impl HeadlessBackend {
         frames: &mut [hex_engine::Frame],
         host: &mut [f32],
     ) -> Result<(), hex_engine::Invalid> {
+        self.render_native_direct_with_probe(frames, host, || {})
+    }
+
+    /// The headless profiler can sample clocks at the setup/render and
+    /// render/host boundaries. Both observations run inside the callback
+    /// scope and must neither allocate nor block.
+    pub fn render_native_direct_with_probe(
+        &mut self,
+        frames: &mut [hex_engine::Frame],
+        host: &mut [f32],
+        mut mark: impl FnMut(),
+    ) -> Result<(), hex_engine::Invalid> {
         if frames.len().checked_mul(2) != Some(host.len()) {
             return Err(hex_engine::Invalid(
                 "headless stereo host extent is invalid",
@@ -250,7 +262,9 @@ impl HeadlessBackend {
                 return;
             }
             let start = status.position.load(std::sync::atomic::Ordering::Relaxed);
+            mark();
             let rendered = callback.render(frames);
+            mark();
             if !crate::device::finish_host_chunk(
                 callback,
                 host,
