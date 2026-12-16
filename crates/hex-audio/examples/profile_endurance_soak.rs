@@ -14,6 +14,8 @@
 //!
 //! Append `-- --sweep` to also measure 64, 32 and 16 frames. These are exploratory
 //! deadline measurements. All sizes enforce the same audio and custody checks.
+//! Append `--workers 3` after the optional sweep flag to compare worker counts
+//! on a fixed machine. The callback coordinator is separate from these workers.
 
 use hex_audio::{
     AudioCandidateDomainReservation, AudioWorkerPool,
@@ -1399,6 +1401,13 @@ fn run_endurance_soak_scenario(
                 faults_injected_and_recovered += 1;
             } else {
                 rejection_wait_blocks += 1;
+                // When a pending stream window stalls playback, a tight retry
+                // loop can exhaust every attempt in less than one audio period.
+                // Pace only these retries, outside callback timing and probes.
+                if is_playing && after_frame == before_frame && elapsed_ns < block_period_ns {
+                    let remaining = u64::try_from(block_period_ns - elapsed_ns)?;
+                    thread::sleep(Duration::from_nanos(remaining));
+                }
             }
         }
     }
@@ -1550,17 +1559,29 @@ fn run_endurance_soak_scenario(
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let blocks: &[usize] = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
-        [] => &[128, 256],
-        [flag] if flag == "--sweep" => &[128, 256, 64, 32, 16],
-        _ => return Err("usage: profile_endurance_soak [--sweep]".into()),
+    let mut args = std::env::args().skip(1).peekable();
+    let blocks: &[usize] = if args.next_if(|arg| arg == "--sweep").is_some() {
+        &[128, 256, 64, 32, 16]
+    } else {
+        &[128, 256]
     };
     let cores = thread::available_parallelism()
         .map(usize::from)
         .unwrap_or(1);
-    let workers = cores
+    let max_workers = cores
         .saturating_sub(1)
         .min(hex_audio::worker_pool::MAX_WORKERS);
+    let workers = match (args.next().as_deref(), args.next(), args.next()) {
+        (None, None, None) => max_workers,
+        (Some("--workers"), Some(count), None) => {
+            let count = count.parse::<usize>()?;
+            if count > max_workers {
+                return Err(format!("worker count exceeds available maximum {max_workers}").into());
+            }
+            count
+        }
+        _ => return Err("usage: profile_endurance_soak [--sweep] [--workers N]".into()),
+    };
     let hw = hardware_name();
     let sine_table = Arc::new(SineTable::new());
 
