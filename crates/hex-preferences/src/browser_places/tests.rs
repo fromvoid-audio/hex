@@ -646,3 +646,23 @@ fn malformed_sidebar_and_collection_documents_fail_load_and_preserve_bytes() {
         assert_eq!(fs::read(&config).unwrap(), bytes);
     }
 }
+
+#[test]
+fn projects_folder_is_optional_validated_and_separate_from_places() {
+    let directory = TestDirectory::new("projects-root");
+    let config = directory.0.join("browser.json");
+    fs::write(&config, br#"{"version":1,"additional_places":[]}"#).unwrap();
+    let mut places = load(&config).unwrap();
+    assert!(places.projects_folder().is_none());
+    places
+        .set_projects_folder(Some(directory.0.clone()))
+        .unwrap();
+    assert!(places.set_projects_folder(Some("relative".into())).is_err());
+    save(&config, &places).unwrap();
+    let mut restored = load(&config).unwrap();
+    assert_eq!(restored.projects_folder(), Some(directory.0.as_path()));
+    assert!(restored.additional().is_empty());
+    restored.set_projects_folder(None).unwrap();
+    save(&config, &restored).unwrap();
+    assert!(load(&config).unwrap().projects_folder().is_none());
+}

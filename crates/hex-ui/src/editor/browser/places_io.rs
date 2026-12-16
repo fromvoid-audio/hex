@@ -89,6 +89,9 @@ impl EditorView {
             }
         }
         self.reconcile_browser_source_visibility(cx);
+        if self.browser.section == BrowserSection::Projects && self.projects_folder().is_some() {
+            self.apply_browser_source(BrowserSection::Projects, cx);
+        }
         self.refresh_sample_catalog(cx);
     }
 
@@ -108,6 +111,7 @@ impl EditorView {
             .filter(|path| **path != self.browser.home && **path != self.browser.music)
             .cloned();
         let places = BrowserPlaces::new(additional).and_then(|mut places| {
+            places.set_projects_folder(self.projects_folder().map(PathBuf::from))?;
             places.set_vst3_scan_sources(
                 self.browser.source_preferences.vst3_scan_sources().clone(),
             )?;
@@ -231,6 +235,51 @@ impl EditorView {
         });
     }
 
+    pub(in crate::editor) fn projects_folder(&self) -> Option<&std::path::Path> {
+        self.browser.source_preferences.projects_folder()
+    }
+
+    pub(in crate::editor) fn set_projects_folder(
+        &mut self,
+        folder: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.browser.preferences_loading || !self.browser.preferences_writable {
+            self.error = Some("browser settings unavailable".into());
+        } else if let Err(error) = self.browser.source_preferences.set_projects_folder(folder) {
+            self.error = Some(places_error("could not set projects folder", &error).into());
+        } else {
+            self.queue_browser_places_save(cx);
+            if self.browser.section == BrowserSection::Projects {
+                self.apply_browser_source(BrowserSection::Projects, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(in crate::editor) fn choose_projects_folder(&mut self, cx: &mut Context<Self>) {
+        let response = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("choose projects folder".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = response.await;
+            let _ = this.update(cx, |view, cx| match result {
+                Ok(Ok(Some(mut paths))) if !paths.is_empty() => {
+                    view.set_projects_folder(paths.pop(), cx)
+                }
+                Ok(Ok(_)) => {}
+                _ => {
+                    view.error = Some("could not choose projects folder".into());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn select_browser_source(&mut self, source: BrowserSection, cx: &mut Context<Self>) {
         self.checkpoint_browser_history(cx);
         self.apply_browser_source(source, cx);
@@ -251,7 +300,11 @@ impl EditorView {
         match &self.browser.section {
             BrowserSection::Place(path) => self.request_browser_scan(path.clone(), cx),
             BrowserSection::All | BrowserSection::Projects => {
-                if self
+                if self.browser.section == BrowserSection::Projects
+                    && let Some(path) = self.projects_folder()
+                {
+                    self.request_browser_scan(path.to_owned(), cx);
+                } else if self
                     .browser
                     .listing
                     .as_ref()
