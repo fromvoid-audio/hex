@@ -48,9 +48,12 @@
 //! - On platforms without `openat`/`mkdirat` (e.g., Windows), staging falls
 //!   back to path-based creation and [`publication::rename_directory_exclusive`].
 
+mod rename;
 mod samples;
 mod staging;
 
+pub use rename::rename;
+pub(crate) use rename::resolve;
 pub use samples::{collect_sample, sample_directory};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use staging::StageIdentity;

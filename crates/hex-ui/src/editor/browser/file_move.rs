@@ -211,13 +211,14 @@ impl EditorView {
         let Some(name) = source.file_name() else {
             return;
         };
-        self.transfer_browser_file(source, directory.join(name), cx);
+        self.transfer_browser_entry(source, directory.join(name), false, cx);
     }
 
-    pub(super) fn transfer_browser_file(
+    pub(super) fn transfer_browser_entry(
         &mut self,
         source: &Path,
         destination: PathBuf,
+        folder: bool,
         cx: &mut Context<Self>,
     ) {
         let project = self.state.as_ref().map(|state| Arc::clone(&state.project));
@@ -244,8 +245,11 @@ impl EditorView {
                         .flat_map(|project| project.assets())
                         .map(|asset| base.join(asset.path()));
                     let protected = document.iter().cloned().chain(assets);
-                    let result =
-                        hex_library::file_move::move_file_to(&source, destination, protected);
+                    let result = if folder {
+                        hex_session::service::rename_project_folder(&source, destination, protected)
+                    } else {
+                        hex_library::file_move::move_file_to(&source, destination, protected)
+                    };
                     (source, result)
                 })
                 .await;
@@ -253,7 +257,11 @@ impl EditorView {
                 view.browser.file_transfer_pending = false;
                 match result {
                     Ok(destination) => {
-                        if hex_library::is_supported_audio_extension(source.extension()) {
+                        if folder {
+                            view.browser
+                                .preview_cache
+                                .retain(|key, _| !key.path.starts_with(&source));
+                        } else if hex_library::is_supported_audio_extension(source.extension()) {
                             view.relocate_catalog_file(&source, &destination);
                             view.browser
                                 .preview_cache
@@ -261,7 +269,12 @@ impl EditorView {
                         }
                         view.refresh_browser_tree(cx);
                         view.status = format!(
-                            "moved file · {}",
+                            "{} · {}",
+                            if folder {
+                                "renamed project folder"
+                            } else {
+                                "moved file"
+                            },
                             hex_session::service::text::verbatim(destination.display())
                         );
                     }
@@ -275,7 +288,12 @@ impl EditorView {
                             }
                             _ => error.to_string().to_lowercase(),
                         };
-                        view.browser.tree.status = Some(format!("could not move file · {reason}"));
+                        let action = if folder {
+                            "rename project folder"
+                        } else {
+                            "move file"
+                        };
+                        view.browser.tree.status = Some(format!("could not {action} · {reason}"));
                     }
                 }
                 cx.notify();

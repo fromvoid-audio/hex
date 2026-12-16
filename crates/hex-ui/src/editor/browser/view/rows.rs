@@ -406,7 +406,12 @@ impl EditorView {
                 );
         }
         let error = self.browser.tree.error(&path).map(str::to_owned);
-        let hint = (entry.kind != EntryKind::Directory).then_some("f2 to rename");
+        let hint = if entry.kind != EntryKind::Directory {
+            Some("f2 to rename")
+        } else {
+            (self.browser.section == BrowserSection::Projects)
+                .then_some("f2 to rename a hex project folder")
+        };
         row.tooltip(move |_, cx| file_row_tooltip(&path, error.as_deref().or(hint), cx))
             .child(
                 div()
