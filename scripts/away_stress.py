@@ -1,0 +1,85 @@
+"""Opt-in local qualification. Run from the checkout with
+python3 scripts/cargo-slot.py python3 scripts/away_stress.py --rounds 3
+
+Use short batches to release the build slot between runs. Capture stdout and
+stderr together for the raw benchmark reports. No external plugins or sound card.
+"""
+import argparse
+import os
+import subprocess
+import sys
+import time
+
+from playback_stress import ROOT, build, check_soak, require_tests
+
+
+def check_workflows(output):
+    for module in ("scene_editing", "bounce_fidelity", "project_recovery", "service"):
+        if not any(line.startswith(f"test {module}::") and line.endswith(" ... ok")
+                   for line in output.splitlines()):
+            raise ValueError(f"no passing {module} workflow")
+
+
+def workloads():
+    soak = build("hex-audio", "profile_endurance_soak", "allocation-probe", example=True)
+    live = build("hex-engine", "session_and_live")
+    edits = build("hex-project", "profile_edits", example=True)
+    midi = build("hex-session", "profile_midi_edits", example=True)
+    session = build("hex-session", "session_and_project")
+    cases = [
+        ([soak], check_soak),
+        ([live, "--ignored", "--test-threads=1", "mixed_profile_oracle_100_track_soak"],
+         lambda output: require_tests(output, 2)),
+        ([edits], None),
+        ([session, "--test-threads=1"], check_workflows),
+        ([midi], None),
+    ]
+    for action in ("", "duplicate-", "paste-", "switch-", "time-copy-", "locator-"):
+        cases.append(([midi, f"--{action}recovery"], None))
+    return cases
+
+
+def run_rounds(cases, rounds):
+    failures = 0
+    for index in range(1, rounds + 1):
+        for command, check in cases:
+            print(f"\nround={index} command={command}", flush=True)
+            start = time.monotonic()
+            try:
+                result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        text=True, timeout=25)
+                print(result.stdout, flush=True)
+                result.check_returncode()
+                if check:
+                    check(result.stdout)
+            except (ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
+                if isinstance(error, subprocess.TimeoutExpired) and error.stdout:
+                    print(error.stdout.decode(errors="replace"))
+                print(f"FAILED round={index} command={command}: {error}", flush=True)
+                failures += 1
+            finally:
+                print(f"elapsed={time.monotonic() - start:.3f}s", flush=True)
+        if failures:
+            break
+    return failures
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rounds", type=int, default=1)
+    args = parser.parse_args()
+    if args.rounds < 1:
+        parser.error("--rounds must be positive")
+    os.chdir(ROOT)
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    print(f"revision={revision} rounds={args.rounds}", flush=True)
+    start = time.monotonic()
+    cases = workloads()
+    print(f"build_seconds={time.monotonic() - start:.3f}", flush=True)
+    failures = run_rounds(cases, args.rounds)
+    print(f"failures={failures}")
+    return int(bool(failures))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
