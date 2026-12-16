@@ -252,8 +252,10 @@ impl EditorView {
         };
         let start = selection.anchor_frame.min(selection.end_frame);
         let end = selection.anchor_frame.max(selection.end_frame);
-        let tempo = state.project.tempo_map();
-        let (Ok(start), Ok(end)) = (tempo.frame_to_beat(start), tempo.frame_to_beat(end)) else {
+        let (Some(start), Some(end)) = (
+            Self::section_beat_at_frame(&state.project, start),
+            Self::section_beat_at_frame(&state.project, end),
+        ) else {
             self.error = Some("scene range is outside the timeline".into());
             return true;
         };

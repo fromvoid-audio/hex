@@ -4,6 +4,25 @@
 use super::*;
 
 impl EditorView {
+    /// A frame inside a time selection can represent an exact section seam.
+    /// Recover that beat before a splice can split off a sub-frame marker.
+    pub(super) fn section_beat_at_frame(
+        project: &hex_project::Project,
+        frame: u64,
+    ) -> Option<BeatTime> {
+        let tempo = project.tempo_map();
+        let beat = tempo.frame_to_beat(frame).ok()?;
+        let sections = project.arrangement_sections();
+        let next = sections.partition_point(|section| section.start() <= beat);
+        let edge = sections[next.saturating_sub(1)..]
+            .iter()
+            .take(2)
+            .flat_map(|section| [section.start(), section.end()])
+            .filter(|edge| tempo.beat_to_frame(*edge).ok() == Some(frame))
+            .min_by_key(|edge| edge.raw().abs_diff(beat.raw()));
+        Some(edge.unwrap_or(beat))
+    }
+
     /// Resolve the active time interval in beats from either the current
     /// Arrangement time selection (on any track or Main lane) or a single
     /// selected Main section.
@@ -13,9 +32,8 @@ impl EditorView {
             let start_frame = selection.anchor_frame.min(selection.end_frame);
             let end_frame = selection.anchor_frame.max(selection.end_frame);
             if start_frame < end_frame {
-                let tempo = state.project.tempo_map();
-                let start = tempo.frame_to_beat(start_frame).ok()?;
-                let end = tempo.frame_to_beat(end_frame).ok()?;
+                let start = Self::section_beat_at_frame(&state.project, start_frame)?;
+                let end = Self::section_beat_at_frame(&state.project, end_frame)?;
                 if start < end {
                     return Some((start, end));
                 }
@@ -38,7 +56,7 @@ impl EditorView {
             let start_frame = selection.anchor_frame.min(selection.end_frame);
             let end_frame = selection.anchor_frame.max(selection.end_frame);
             if start_frame < end_frame {
-                return state.project.tempo_map().frame_to_beat(start_frame).ok();
+                return Self::section_beat_at_frame(&state.project, start_frame);
             }
         }
         if self.device_panel.main_selected == Some(self.project_generation)
@@ -52,7 +70,7 @@ impl EditorView {
             .interaction
             .edit_cursor
             .filter(|cursor| cursor.generation == self.project_generation)
-            && let Ok(beat) = state.project.tempo_map().frame_to_beat(cursor.frame)
+            && let Some(beat) = Self::section_beat_at_frame(&state.project, cursor.frame)
         {
             return Some(beat);
         }
