@@ -83,6 +83,36 @@ impl AudioEventFade {
     ) -> Result<Option<Self>, Invalid> {
         Self::non_neutral(source_start, self.shape.reanchor_to_corners(length)?)
     }
+    /// A lower handle moves the event edge under a fixed ramp. An edge
+    /// without a ramp stays neutral even when the source window grows.
+    pub(crate) fn trim_lower_handles(
+        self,
+        source_start: u64,
+        length: u64,
+    ) -> Result<Option<Self>, Invalid> {
+        let end = source_start
+            .checked_add(length)
+            .ok_or(Invalid("audio event trim overflow"))?;
+        let shape = self.shape;
+        let in_end = self.source_start + shape.fade_in();
+        let out_start = self.source_start + shape.span() - shape.fade_out();
+        let fade_in = if shape.fade_in() == 0 {
+            0
+        } else {
+            in_end.saturating_sub(source_start).min(length)
+        };
+        let fade_out = if shape.fade_out() == 0 {
+            0
+        } else {
+            end.saturating_sub(out_start).min(length)
+        };
+        let next = ClipFade::new(length, 0, fade_in, fade_out)?
+            .with_shape(0, 0, shape.in_curve(), shape.out_curve())?
+            .with_curve_positions(shape.in_position(), shape.out_position())?
+            .with_endpoint_floors(shape.in_floor(), shape.out_floor())?
+            .with_curve_laws(shape.curve_laws());
+        Self::non_neutral(source_start, next)
+    }
     /// Split an event fade at `cut` inside `[source_start, source_start + length)`,
     /// producing left (`cut`) and right (`length - cut`) corner-anchored fades.
     /// Each half preserves its uncut outer ramp (clamped if the cut falls inside

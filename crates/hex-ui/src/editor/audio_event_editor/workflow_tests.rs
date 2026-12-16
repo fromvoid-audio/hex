@@ -2934,6 +2934,8 @@ fn event_fade_curves_and_lower_knots_keep_source_and_resolve_final_snap_modifier
     });
     visual.simulate_keystrokes("cmd-shift-z");
     pump(&editor, &mut visual);
+    let top = "audio-event-fade-in-top-1";
+    let original_x = visual.debug_bounds(top).unwrap().center().x;
     let down = visual
         .debug_bounds("audio-event-fade-in-bottom-1")
         .unwrap()
@@ -2941,8 +2943,14 @@ fn event_fade_curves_and_lower_knots_keep_source_and_resolve_final_snap_modifier
     let target = point(down.x + px(24.0), down.y);
     visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
+    repaint(&mut visual, &editor);
+    let preview_x = visual.debug_bounds(top).unwrap().center().x;
     visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
     pump(&editor, &mut visual);
+    let committed_x = visual.debug_bounds(top).unwrap().center().x;
+    for x in [preview_x, committed_x] {
+        assert!(f32::from(x - original_x).abs() <= 1.0);
+    }
     let (free, snapped) = editor.read_with(&visual, |v, _| {
         let current = v
             .state

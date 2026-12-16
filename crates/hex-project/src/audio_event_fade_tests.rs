@@ -413,3 +413,26 @@ fn source_clock_projection_maps_every_knot_and_keeps_both_shape_coordinates() {
     let scaled = fade.reproject(|at| Ok(at * 3)).unwrap();
     assert_eq!(scaled.reproject(|at| Ok(at / 3)).unwrap(), fade);
 }
+
+#[test]
+fn lower_handles_keep_active_upper_knots_in_source_time() {
+    let mut events = AudioEvents::identity(128);
+    events.events[0].fade =
+        Some(AudioEventFade::new(0, ClipFade::new(128, 0, 8, 16).unwrap()).unwrap());
+    for (start, end) in [(3, 128), (3, 120), (0, 120), (0, 128)] {
+        events = events
+            .edited(
+                AudioEventEdit::TrimFade {
+                    event: 1,
+                    start,
+                    end,
+                },
+                128,
+            )
+            .unwrap();
+        let event = events.events[0];
+        let shape = event.fade.unwrap().shape();
+        assert_eq!((event.start, event.end), (start, end));
+        assert_eq!((start + shape.fade_in(), end - shape.fade_out()), (8, 112));
+    }
+}

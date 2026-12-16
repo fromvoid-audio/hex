@@ -162,7 +162,7 @@ impl GainEdit {
                 end,
             } => Command::from(ClipCommand::EditAudioEvents {
                 clip: *clip,
-                operation: AudioEventEdit::Trim {
+                operation: AudioEventEdit::TrimFade {
                     event: *event,
                     start: *start,
                     end: *end,
@@ -299,7 +299,7 @@ impl GainEdit {
                 },
                 ClipCommand::EditAudioEvents {
                     clip: b,
-                    operation: AudioEventEdit::Trim { event: y, .. },
+                    operation: AudioEventEdit::TrimFade { event: y, .. },
                 },
             ) => (a, x) == (b, y),
             (
