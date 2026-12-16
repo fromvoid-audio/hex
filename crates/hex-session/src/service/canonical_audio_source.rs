@@ -33,6 +33,22 @@ impl CanonicalAudioSourceSnapshot {
             },
         }
     }
+    /// Project the derived stream requirements of a held pitch edit. Only
+    /// preparation may use this view. The original Arc remains the identity
+    /// for publication, cancellation and release.
+    pub(super) fn pitch_requirements(&self, project: &Arc<Project>) -> Self {
+        Self {
+            project: Arc::clone(project),
+            context: self.context,
+            mode: self.mode,
+            sources: self
+                .required_sources()
+                .map(|(asset, binding)| (asset, binding.clone()))
+                .collect(),
+            required_assets: Default::default(),
+        }
+    }
+
     /// Control-side identity check for retaining this exact preparation source.
     /// File facts and PCM handles are compared, never read/copied/adopted here.
     pub(super) fn matches_session_sources(&self, session: &Session) -> bool {

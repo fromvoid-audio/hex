@@ -4,6 +4,33 @@ use super::*;
 use hex_project::{BeatTime, ClipGroupPosition, Created, Editor, Project};
 
 #[test]
+fn pitch_drag_coalesces_only_with_the_same_scope_and_matches_its_release() {
+    let source = target();
+    let single = GainEdit::Pitch {
+        clip: source.anchor,
+        cents: -100,
+    };
+    let group = |cents| GainEdit::SelectionPitch {
+        clips: source.clips.clone(),
+        cents,
+    };
+    assert!(single.matches_release(&single.command()));
+    assert!(group(100).same_gesture(&group(-200)));
+    assert!(group(100).matches_release(&group(-200).command()));
+    assert!(!single.same_gesture(&group(100)));
+    assert!(!group(100).matches_release(&single.command()));
+    assert!(
+        !single.matches_release(
+            &GainEdit::Clip {
+                clip: source.anchor,
+                gain: hex_project::ClipGain::UNITY
+            }
+            .command()
+        )
+    );
+}
+
+#[test]
 fn newer_gain_values_coalesce_without_cancelling_the_running_preparation() {
     let source = target();
     let gain_target = |millidb| {

@@ -19,6 +19,7 @@ pub(super) use widgets::{number, toggle};
 pub(crate) struct Controls {
     key: Option<(ClipId, u64, u64)>,
     capture: Option<ClipWindow>,
+    pitch_preview: Option<ClipWindow>,
     gain_preview: Option<(ClipWindow, hex_project::ClipGain)>,
     play_start_preview: Option<(
         ClipWindow,
@@ -73,6 +74,7 @@ impl Controls {
         changed
     }
     fn retire_bindings(&mut self) {
+        self.pitch_preview = None;
         self.gain_preview = None;
         self.play_start_preview = None;
         self.retired_focus
@@ -127,8 +129,12 @@ impl Controls {
             _ => None,
         }
     }
-    pub(crate) fn has_gain_preview(&self) -> bool {
-        self.gain_preview.is_some()
+    pub(crate) fn has_scalar_preview(&self) -> bool {
+        self.gain_preview.is_some() || self.pitch_preview.is_some()
+    }
+    pub(in crate::editor) fn pitch_preview_current(&self, view: &EditorView) -> bool {
+        self.pitch_preview
+            .is_some_and(|window| clip_window_is_current(view, window))
     }
     pub(crate) fn has_play_start_preview(&self) -> bool {
         self.play_start_preview.is_some()
@@ -505,7 +511,7 @@ fn spec(window: ClipWindow, field: Field, horizon: u64) -> Option<NumericSpec> {
 
 impl EditorView {
     pub(crate) fn retire_clip_detail(&mut self) -> bool {
-        if self.audio_detail.clip_controls.has_gain_preview() {
+        if self.audio_detail.clip_controls.has_scalar_preview() {
             self.set_held_gain_audition(None);
             self.service.retire_arrangement_gain_audition();
         }

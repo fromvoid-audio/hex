@@ -44,6 +44,13 @@ impl VerifiedSource {
     pub(super) fn canonical(&self) -> &CanonicalAudioSourceSnapshot {
         self.canonical_arc().as_ref()
     }
+    /// Pitch can change the derived stream keys without changing the source identity.
+    pub(super) fn catalog(&self) -> &CanonicalAudioSourceSnapshot {
+        match self {
+            Self::ArrangementGain(source) => source.stream_requirements(),
+            _ => self.canonical(),
+        }
+    }
     pub(crate) fn canonical_arc(&self) -> &Arc<CanonicalAudioSourceSnapshot> {
         match self {
             Self::Canonical(source) => source,
