@@ -94,6 +94,7 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::DuplicateSessionCell { .. }
         | Request::GroupClips { .. }
         | Request::GroupTimeRange { .. }
+        | Request::NormalizeAudio { .. }
         | Request::GroupAudioEvents { .. }
         | Request::AppendChainPreset { .. }
         | Request::LoadPackagePreset { .. }
@@ -415,6 +416,11 @@ pub(super) fn request_is_current_for_recovery(
             ..
         }
         | Request::GroupTimeRange {
+            project_generation,
+            revision,
+            ..
+        }
+        | Request::NormalizeAudio {
             project_generation,
             revision,
             ..

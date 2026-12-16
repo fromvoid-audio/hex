@@ -173,6 +173,7 @@ impl EditorView {
                 | Request::DuplicateSessionCell { .. }
                 | Request::GroupClips { .. }
                 | Request::GroupTimeRange { .. }
+                | Request::NormalizeAudio { .. }
                 | Request::GroupAudioEvents { .. }
                 | Request::CopyArrangementClipToConsoleTrack { .. }
                 | Request::ReorderTracks { .. }
@@ -672,6 +673,7 @@ impl EditorView {
                 | Request::DuplicateSessionCell { .. }
                 | Request::GroupClips { .. }
                 | Request::GroupTimeRange { .. }
+                | Request::NormalizeAudio { .. }
                 | Request::GroupAudioEvents { .. }
                 | Request::Edit(_)
                 | Request::ChangeProjectSampleRate { .. }

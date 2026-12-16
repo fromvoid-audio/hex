@@ -7,6 +7,36 @@ use hex_session::service::Request;
 use std::sync::Arc;
 
 #[gpui::test]
+fn right_click_normalize_targets_only_the_clicked_event(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Split { at: 24000 },
+    );
+    let body = visual.debug_bounds("audio-events-waveform").unwrap();
+    let at = point(body.left() + body.size.width * 0.125, body.top() + px(42.0));
+    visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    visual.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.interaction.context_menu.as_ref().unwrap().items[0].label,
+            "normalize"
+        );
+    });
+    visual.simulate_keystrokes("enter");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let target = v.state.as_ref().unwrap().project.clip(clip).unwrap();
+        let events = target.audio_events();
+        assert_eq!(events.events[0].gain.millidb(), 12041, "{:?}", v.error);
+        assert_eq!(events.events[1].gain.millidb(), 0);
+        assert_eq!(target.gain().millidb(), 0);
+    });
+}
+
+#[gpui::test]
 fn oversized_event_edits_keep_canonical_data_and_retire_refused_previews(cx: &mut TestAppContext) {
     let (files, mut visual, editor, clip) = open(cx);
     // A legacy looping placement plays from its short original without a large

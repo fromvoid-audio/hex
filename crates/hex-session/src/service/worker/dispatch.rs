@@ -290,6 +290,7 @@ impl WorkerLoop {
                 | Request::Edit(..)
                 | Request::EditArrangementSection { .. }
                 | Request::GainLane { .. }
+                | Request::NormalizeAudio { .. }
                 | Request::GroupAudioEvents { .. }
                 | Request::GroupClips { .. }
                 | Request::GroupTimeRange { .. }

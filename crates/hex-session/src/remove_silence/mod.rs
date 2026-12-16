@@ -386,18 +386,18 @@ impl Session {
             visited += 1;
             if visited > MAX_NESTED_ASSET_VISITS {
                 return Err(SessionError::Invalid(
-                    "cannot remove silence · audio clip nesting exceeds limit",
+                    "cannot scan audio · audio clip nesting exceeds limit",
                 ));
             }
             let asset_id = current.asset();
             if project.asset(asset_id).is_none() {
                 return Err(SessionError::Invalid(
-                    "cannot remove silence · audio source missing",
+                    "cannot scan audio · audio source missing",
                 ));
             }
             if project.asset_offline(asset_id) {
                 return Err(SessionError::Invalid(
-                    "cannot remove silence · audio source is offline",
+                    "cannot scan audio · audio source is offline",
                 ));
             }
             if self.native_assets.contains(asset_id) && !self.media.contains_key(&asset_id) {
@@ -406,7 +406,7 @@ impl Session {
             if !self.media.contains_key(&asset_id) && !self.verified_sources.contains_key(&asset_id)
             {
                 return Err(SessionError::Invalid(
-                    "cannot remove silence · audio source is unavailable",
+                    "cannot scan audio · audio source is unavailable",
                 ));
             }
             if let Some(edit) = current.audio_edit()
@@ -488,12 +488,15 @@ impl Session {
             )?;
         } else {
             let media = media_bank.get_or_insert_with(|| self.media_bank());
-            self.scan_edited_clip_via_engine(
-                project,
-                clip,
+            let mut snapshot = clip.retained_snapshot();
+            snapshot.active = true;
+            let isolated = isolated_single_clip_project(project, clip, snapshot)?;
+            self.scan_isolated_clip(
+                &isolated,
+                clip.start(),
                 local_range,
                 media,
-                &mut scanner,
+                |frames| scanner.observe(frames),
                 cancelled,
             )?;
         }
@@ -502,19 +505,18 @@ impl Session {
         merge_preserved_outer_spans(clip_start, clip_end, scan_start, scan_end, scanned)
     }
 
-    fn scan_edited_clip_via_engine(
+    fn scan_isolated_clip(
         &self,
-        project: &Project,
-        clip: &Clip,
+        isolated: &Project,
+        start: u64,
         local: std::ops::Range<u64>,
         media: &crate::MediaBank,
-        scanner: &mut SilenceScanner,
+        mut observe: impl FnMut(&[[f32; 2]]) -> Result<(), SessionError>,
         cancelled: &mut impl FnMut() -> bool,
     ) -> Result<(), SessionError> {
-        let isolated = isolated_single_clip_project(project, clip)?;
         let prepared = if media.verified.is_empty() {
             hex_engine::PreparedRevision::prepare_with_audio_transforms(
-                &isolated,
+                isolated,
                 &media.resident,
                 self.sine_table(),
                 None,
@@ -524,7 +526,7 @@ impl Session {
         } else {
             media
                 .prepare_with_effects(
-                    &isolated,
+                    isolated,
                     self.sine_table(),
                     None,
                     None,
@@ -534,10 +536,9 @@ impl Session {
         };
         let playback = prepared.arrangement();
         let mut renderer = hex_engine::Renderer::new(playback);
-        let seek_frame = clip
-            .start()
+        let seek_frame = start
             .checked_add(local.start)
-            .ok_or(SessionError::Invalid("silence scan timeline overflow"))?;
+            .ok_or(SessionError::Invalid("audio scan timeline overflow"))?;
         renderer.seek(seek_frame);
         renderer.play();
 
@@ -552,26 +553,26 @@ impl Session {
             let mut pages = VerifiedScanPages::new(&self.verified_sources, cancelled)?;
             while remaining > 0 {
                 if pages.is_cancelled() {
-                    return Err(SessionError::Invalid("remove silence cancelled"));
+                    return Err(SessionError::Invalid("audio scan cancelled"));
                 }
                 let take = usize::try_from(remaining.min(SCAN_CHUNK_FRAMES as u64))
-                    .map_err(|_| SessionError::Invalid("silence scan block overflow"))?;
+                    .map_err(|_| SessionError::Invalid("audio scan block overflow"))?;
                 renderer.render_with_pages(&mut buffer[..take], &mut pages)?;
                 if let Some(error) = pages.take_error() {
                     return Err(error);
                 }
-                scanner.observe(&buffer[..take])?;
+                observe(&buffer[..take])?;
                 remaining -= take as u64;
             }
         } else {
             while remaining > 0 {
                 if cancelled() {
-                    return Err(SessionError::Invalid("remove silence cancelled"));
+                    return Err(SessionError::Invalid("audio scan cancelled"));
                 }
                 let take = usize::try_from(remaining.min(SCAN_CHUNK_FRAMES as u64))
-                    .map_err(|_| SessionError::Invalid("silence scan block overflow"))?;
+                    .map_err(|_| SessionError::Invalid("audio scan block overflow"))?;
                 renderer.render(&mut buffer[..take])?;
-                scanner.observe(&buffer[..take])?;
+                observe(&buffer[..take])?;
                 remaining -= take as u64;
             }
         }
@@ -579,6 +580,7 @@ impl Session {
     }
 }
 
+mod normalize;
 mod scan;
 use scan::{
     ReversedScanWindow, VerifiedScanPages, isolated_single_clip_project,
@@ -700,6 +702,89 @@ mod tests {
         match created {
             Created::Imported { clip, .. } => clip,
             other => panic!("expected Created::Imported, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn normalize_measures_one_event_or_the_playing_clip_and_preserves_history() {
+        let mut session = Session::new(48000, 16, 1_000_000).unwrap();
+        let mut frames = vec![[0.0, -0.25]; 512];
+        frames[400] = [0.5, 0.0];
+        let import = prepared_import("/tmp/normalize.wav", 48000, frames);
+        let clip = imported_clip_id(session.import_prepared_revision(import, None).unwrap().0);
+        session
+            .command(Command::from(ClipCommand::EditAudioEvents {
+                clip,
+                operation: hex_project::AudioEventEdit::Split { at: 256 },
+            }))
+            .unwrap();
+        let before = session.project().clip(clip).unwrap().clone();
+        let first = before.audio_events().events[0].id;
+        assert!(session.normalize_audio(clip, Some(99), || false).is_err());
+        assert!(session.normalize_audio(clip, None, || true).is_err());
+        let command = session
+            .normalize_audio(clip, Some(first), || false)
+            .unwrap();
+        session.command(command).unwrap();
+        let events = session.project().clip(clip).unwrap().audio_events();
+        assert_eq!(events.events[0].gain.millidb(), 12041);
+        assert_eq!(events.events[1].gain.millidb(), 0);
+        assert!(session.undo());
+        assert_eq!(session.project().clip(clip).unwrap(), &before);
+        let command = session.normalize_audio(clip, None, || false).unwrap();
+        session.command(command).unwrap();
+        assert_eq!(session.project().clip(clip).unwrap().gain().millidb(), 6020);
+        assert!(session.undo());
+        assert_eq!(session.project().clip(clip).unwrap(), &before);
+    }
+
+    #[test]
+    fn normalize_console_uses_only_the_source_window_and_refuses_silence() {
+        let mut session = Session::new(48000, 16, 1_000_000).unwrap();
+        let mut frames = vec![[0.0; 2]; 512];
+        frames[0] = [1.0; 2];
+        frames[200] = [0.5; 2];
+        let import = prepared_import("/tmp/normalize.wav", 48000, frames);
+        let id = imported_clip_id(session.import_prepared_revision(import, None).unwrap().0);
+        let asset = session.project().clip(id).unwrap().asset();
+        let track = session.project().tracks()[0].id();
+        for start in [100, 300] {
+            let Created::Scene(scene) = session
+                .command(Command::from(ClipCommand::AddScene {
+                    name: "scene".into(),
+                }))
+                .unwrap()
+            else {
+                panic!("scene")
+            };
+            let Created::SessionClip(clip) = session
+                .command(Command::from(ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: "window".into(),
+                    asset,
+                    source_start: start,
+                    source_end: 512,
+                }))
+                .unwrap()
+            else {
+                panic!("clip")
+            };
+            let result = session.normalize_audio(clip, None, || false);
+            if start == 100 {
+                session.command(result.unwrap()).unwrap();
+                assert_eq!(
+                    session
+                        .project()
+                        .session_audio_clip(clip)
+                        .unwrap()
+                        .gain()
+                        .millidb(),
+                    6020
+                );
+            } else {
+                assert!(result.unwrap_err().to_string().contains("silent"));
+            }
         }
     }
 
@@ -1217,7 +1302,7 @@ mod tests {
             .unwrap();
         let clip = imported_clip_id(created);
 
-        // Apply a clip fade envelope so scanning takes `scan_edited_clip_via_engine` ->
+        // Apply a clip fade envelope so scanning takes `scan_isolated_clip` ->
         // `isolated_single_clip_project`.
         let duration = session.project().clip(clip).unwrap().duration();
         let envelope = hex_project::ClipFade::new(duration, 0, 480, 480)
@@ -1345,7 +1430,7 @@ mod tests {
         let clip = imported_clip_id(created);
 
         // Frame-clock outer fade envelope is a non-resident AudioClipEdit, so playback stays
-        // streamed while Remove Silence routes through scan_edited_clip_via_engine.
+        // streamed while Remove Silence routes through scan_isolated_clip.
         let duration = session.project().clip(clip).unwrap().duration();
         let envelope = hex_project::ClipFade::new(duration, 0, 480, 480)
             .unwrap()
@@ -1357,6 +1442,12 @@ mod tests {
                 fade: envelope,
             }))
             .unwrap();
+
+        let normalized = session.normalize_audio(clip, None, || false).unwrap();
+        assert!(matches!(
+            normalized.as_clip(),
+            Some(ClipCommand::SetAudioClipGain { millidb: 10308, .. })
+        ));
 
         let plans = session
             .plan_remove_clip_silence(&[clip], None, SilenceScanConfig::default(), || false)

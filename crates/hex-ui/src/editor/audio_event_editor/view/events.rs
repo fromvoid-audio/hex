@@ -155,6 +155,27 @@ pub(super) fn add_event_elements(
             .bg(rgb(active_theme.color(theme::PaletteRole::Clip)))
             .opacity(if event.active { 1.0 } else { 0.5 })
             .cursor(gpui::CursorStyle::Arrow)
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |view, mouse: &gpui::MouseDownEvent, window, cx| {
+                    if view.audio_detail.event.owner != Some(owner)
+                        || view.audio_detail.event.revision != revision
+                        || !view.event_context_current()
+                        || view.audio_detail.event.gesture.is_some()
+                        || view.edit_pending()
+                    {
+                        return;
+                    }
+                    view.advance_audio_event_selection_intent();
+                    view.audio_detail.focus.focus(window);
+                    let selection = &mut view.audio_detail.event;
+                    selection.selected = Some(event_id);
+                    selection.range = None;
+                    selection.retained_selection = None;
+                    view.open_audio_event_menu(mouse.position, event_id, window, cx);
+                    cx.stop_propagation();
+                }),
+            )
             .on_mouse_move(
                 cx.listener(move |view, event: &gpui::MouseMoveEvent, _, cx| {
                     if event.pressed_button.is_some() {

@@ -236,6 +236,14 @@ pub(in super::super) fn request(value: &Request) -> Description {
         } => {
             describe!("group_time_range"; ["project_generation" => project_generation, "revision" => revision]; omitted="range")
         }
+        Request::NormalizeAudio {
+            project_generation,
+            revision,
+            clip,
+            event,
+        } => {
+            describe!("normalize_audio"; ["project_generation" => project_generation, "revision" => revision, "clip" => clip.value(), "event" => event]; omitted="")
+        }
         Request::GroupAudioEvents {
             project_generation,
             revision,

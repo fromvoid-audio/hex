@@ -11,6 +11,10 @@ pub(crate) use audio_clip_ops::import;
 
 pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
     match request {
+        Request::NormalizeAudio { .. } => {
+            ctx.outcome.error = Some("normalize target was not resolved".into());
+            ControlFlow::Continue(())
+        }
         Request::GroupAudioEvents { .. }
         | Request::ReplaceClipSampleFile { .. }
         | Request::InsertProjectSample { .. }

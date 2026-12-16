@@ -75,6 +75,27 @@ impl EditorView {
                 revision,
                 clip,
             } => self.open_variation(generation, revision, clip, window, cx),
+            EditorContextAction::NormalizeAudio {
+                generation,
+                revision,
+                clip,
+                event,
+            } => {
+                if !self.edit_pending()
+                    && !self.active_edit_blocks_context_command()
+                    && self.project_generation == generation
+                    && self.state.as_ref().is_some_and(|s| s.revision == revision)
+                    && (event.is_none() || self.detail_clip_id() == Some(clip))
+                {
+                    self.enqueue(Request::NormalizeAudio {
+                        project_generation: generation,
+                        revision,
+                        clip,
+                        event,
+                    });
+                }
+                cx.notify();
+            }
             EditorContextAction::SliceSampler {
                 generation,
                 revision,
@@ -617,6 +638,16 @@ impl EditorView {
                         || self.state.as_ref().is_none_or(|s| {
                             s.revision != *revision || s.project.track(*track).is_none()
                         })
+                }
+                EditorContextAction::NormalizeAudio {
+                    generation,
+                    revision,
+                    clip,
+                    event,
+                } => {
+                    *generation != self.project_generation
+                        || self.state.as_ref().is_none_or(|s| s.revision != *revision)
+                        || (event.is_some() && self.detail_clip_id() != Some(*clip))
                 }
                 EditorContextAction::SliceSampler {
                     generation,

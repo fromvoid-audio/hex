@@ -1,6 +1,25 @@
 //! Context-menu builders, opening guards, and dismissal for `EditorView`.
 use super::*;
 
+fn normalize_item(
+    generation: u64,
+    revision: u64,
+    clip: ClipId,
+    event: Option<u64>,
+) -> MenuItem<EditorContextAction> {
+    MenuItem {
+        label: "normalize",
+        swatch: None,
+        checked: false,
+        action: EditorContextAction::NormalizeAudio {
+            generation,
+            revision,
+            clip,
+            event,
+        },
+    }
+}
+
 impl EditorView {
     pub(in super::super) fn open_console_scene_context_menu(
         &mut self,
@@ -439,6 +458,47 @@ impl EditorView {
         cx.notify();
     }
 
+    pub(in super::super) fn open_audio_event_menu(
+        &mut self,
+        position: Point<Pixels>,
+        event: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.edit_pending() || !device_panel::finalize_controls(self, cx) {
+            return;
+        }
+        let Some(clip) = self.detail_clip_id() else {
+            return;
+        };
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let previous_focus = self
+            .interaction
+            .context_menu
+            .take()
+            .and_then(|menu| menu.previous_focus)
+            .or_else(|| window.focused(cx));
+        let focus = cx.focus_handle();
+        window.focus(&focus);
+        self.interaction.context_menu = Some(PopupMenu {
+            scroll: gpui::ScrollHandle::new(),
+            icon_grid: None,
+            position,
+            selected: 0,
+            focus,
+            previous_focus,
+            items: vec![normalize_item(
+                self.project_generation,
+                state.revision,
+                clip,
+                Some(event),
+            )],
+        });
+        cx.notify();
+    }
+
     pub(in super::super) fn open_clip_context_menu(
         &mut self,
         position: Point<Pixels>,
@@ -538,6 +598,8 @@ impl EditorView {
                 && (state.project.clip(clip).is_some()
                     || state.project.session_audio_clip(clip).is_some())
             {
+                menu.items
+                    .push(normalize_item(generation, revision, clip, None));
                 menu.items.push(MenuItem {
                     label: "slice transients to sampler",
                     swatch: None,
