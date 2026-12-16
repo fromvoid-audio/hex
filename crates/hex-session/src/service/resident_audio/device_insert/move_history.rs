@@ -4,8 +4,8 @@
 //! forward move. Audio retains authority over the cut and resource custody.
 use super::hosted_instrument_move::Intent;
 use hex_project::{
-    Command, Device, DeviceSelectionIds, Editor, Invalid, Project, SourceId, StagedProjectHistory,
-    Track,
+    Command, Device, DeviceId, DeviceSelectionIds, Editor, Invalid, Project, SourceId,
+    StagedProjectHistory, Track,
 };
 
 pub(super) struct StagedMove {
@@ -43,29 +43,40 @@ pub(super) fn stage(
     )
 }
 
+// A single move either brings a later device to the first changed slot
+// or sends the old occupant down the chain. stage() checks the replay
+// against the whole normalized project before accepting this candidate.
+fn bus_move(old: &[Device], new: &[Device]) -> Option<(DeviceId, Option<DeviceId>)> {
+    if old.len() != new.len() {
+        return None;
+    }
+    let first = old.iter().zip(new).position(|(a, b)| a.id() != b.id())?;
+    if new.get(first + 1) == old.get(first) {
+        return Some((new[first].id(), Some(old[first].id())));
+    }
+    let device = old[first].id();
+    let target = new.iter().position(|d| d.id() == device)?;
+    Some((device, new.get(target + 1).map(Device::id)))
+}
+
 fn move_command(before: &Project, after: &Project, running_hosted_effect: bool) -> Option<Command> {
     if before.tracks().len() != after.tracks().len() {
         return None;
     }
-    let old = before.main_devices();
-    let new = after.main_devices();
-    if old.len() == new.len()
-        && let Some(first) = old.iter().zip(new).position(|(a, b)| a.id() != b.id())
-    {
-        // A single move either brings a later device to the first changed
-        // slot or sends the old occupant down the chain. stage() verifies
-        // the entire normalized project, including settings and routing.
-        let (device, before) = if new.get(first + 1) == old.get(first) {
-            (new[first].id(), Some(old[first].id()))
-        } else {
-            let device = old[first].id();
-            let target = new.iter().position(|d| d.id() == device)?;
-            (device, new.get(target + 1).map(Device::id))
-        };
+    if let Some((device, before)) = bus_move(before.main_devices(), after.main_devices()) {
         return Some(Command::from(hex_project::DeviceCommand::MoveMainDevice {
             device,
             before,
         }));
+    }
+    for (old, new) in before.return_tracks().iter().zip(after.return_tracks()) {
+        if old.id() == new.id()
+            && let Some((device, before)) = bus_move(old.devices(), new.devices())
+        {
+            return Some(Command::from(
+                hex_project::DeviceCommand::MoveReturnDevice { device, before },
+            ));
+        }
     }
     let mut source = None;
     let mut destination = None;
@@ -228,6 +239,54 @@ mod tests {
             editor.commit_staged_history(staged.edge).unwrap();
             assert_eq!(editor.project().main_devices()[0].id(), first);
         }
+    }
+
+    #[test]
+    fn return_reorder_history_keeps_the_target_bus_and_anchor() {
+        use hex_project::{DeviceCommand, TrackCommand};
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let mut add_return = |name: &str| {
+            let Created::ReturnTrack(id) = editor
+                .execute(Command::from(TrackCommand::AddReturnTrack {
+                    name: name.into(),
+                }))
+                .unwrap()
+            else {
+                panic!("return track")
+            };
+            id
+        };
+        add_return("first");
+        let return_track = add_return("second");
+        let mut ids = Vec::new();
+        for _ in 0..4 {
+            let Created::Device(id) = editor
+                .execute(Command::from(DeviceCommand::InsertReturnDevice {
+                    return_track,
+                    before: None,
+                    state: hosted_state(),
+                }))
+                .unwrap()
+            else {
+                panic!("return effect")
+            };
+            ids.push(id);
+        }
+        let original = editor.project().clone();
+        editor
+            .execute(Command::from(DeviceCommand::MoveReturnDevice {
+                device: ids[0],
+                before: Some(ids[3]),
+            }))
+            .unwrap();
+        let moved = editor.project().clone();
+        let undo = stage(&mut editor, false, false).unwrap().unwrap();
+        assert_eq!(editor.project(), &moved);
+        assert_eq!(undo.edge.project(), &original);
+        editor.commit_staged_history(undo.edge).unwrap();
+        let redo = stage(&mut editor, true, true).unwrap().unwrap();
+        assert_eq!(redo.edge.project(), &moved);
+        assert_eq!(editor.project(), &original);
     }
 
     #[test]

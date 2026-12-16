@@ -1758,16 +1758,33 @@ fn native_effect_coordinator_live_bypass_and_removal_keep_original_clock_and_tai
 #[test]
 #[ignore = "explicit original SDK helper and source fixtures required"]
 fn native_effect_coordinator_reorder_main_playing() {
-    check_main_reorder_history(true);
+    check_bus_reorder_history(ReorderBus::Main, true);
 }
 
 #[test]
 #[ignore = "explicit original SDK helper and source fixtures required"]
 fn native_effect_coordinator_reorder_main_stopped() {
-    check_main_reorder_history(false);
+    check_bus_reorder_history(ReorderBus::Main, false);
 }
 
-fn check_main_reorder_history(playing: bool) {
+#[test]
+#[ignore = "explicit original SDK helper and source fixtures required"]
+fn native_effect_coordinator_reorder_return_playing() {
+    check_bus_reorder_history(ReorderBus::Return, true);
+}
+
+#[test]
+#[ignore = "explicit original SDK helper and source fixtures required"]
+fn native_effect_coordinator_reorder_return_stopped() {
+    check_bus_reorder_history(ReorderBus::Return, false);
+}
+
+enum ReorderBus {
+    Main,
+    Return,
+}
+
+fn check_bus_reorder_history(bus: ReorderBus, playing: bool) {
     use hex_project::{DeviceChainOwner, DeviceSelectionIds};
     use hex_session::service::DeviceInsertOutcome;
 
@@ -1793,27 +1810,63 @@ fn check_main_reorder_history(playing: bool) {
     let mut applied = h.applied(0).0;
     let imported = h.run(Request::Import(files.wav(48_000, 131_072)));
     applied = h.applied(applied).0;
-    let added = h.run(Request::Edit(Command::from(
-        hex_project::DeviceCommand::InsertMainDevice {
-            before: None,
-            state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
-                "hex.utility",
-            ))
-            .unwrap(),
-        },
-    )));
+    let state = hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
+        "hex.utility",
+    ))
+    .unwrap();
+    let (owner, destination, insert, ramp) = match bus {
+        ReorderBus::Main => (
+            DeviceChainOwner::Main,
+            PluginEffectDestination::Main,
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+            0.03125,
+        ),
+        ReorderBus::Return => {
+            let added = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "reorder send".into(),
+                },
+            )));
+            let Some(Created::ReturnTrack(return_track)) = added.created else {
+                panic!("return track")
+            };
+            applied = h.applied(applied).0;
+            h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetReturnSend {
+                    track: imported.state.project.tracks()[0].id(),
+                    return_track,
+                    gain: 0.5,
+                },
+            )));
+            applied = h.applied(applied).0;
+            (
+                DeviceChainOwner::Return(return_track),
+                PluginEffectDestination::Return(return_track),
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track,
+                    before: None,
+                    state,
+                },
+                0.015625,
+            )
+        }
+    };
+    let added = h.run(Request::Edit(Command::from(insert)));
     let Some(Created::Device(utility)) = added.created else {
         panic!("utility")
     };
     applied = h.applied(applied).0;
     h.run(Request::InsertPluginEffect(request(
         &added.state,
-        PluginEffectDestination::Main,
+        destination,
     )));
     let inserted = terminal(&mut h);
     assert!(inserted.error.is_none(), "{:?}", inserted.error);
     let Some(Created::Device(native)) = inserted.created else {
-        panic!("signed Main effect")
+        panic!("signed bus effect")
     };
     h.applied(applied);
     h.enable_confirmed_device_inserts();
@@ -1839,7 +1892,7 @@ fn check_main_reorder_history(playing: bool) {
     let reorder = Request::ReorderDevices {
         project_generation: source.context.project_generation,
         revision: previous.revision,
-        owner: DeviceChainOwner::Main,
+        owner,
         selected: DeviceSelectionIds::new(&[utility]).unwrap(),
         before: None,
     };
@@ -1851,7 +1904,7 @@ fn check_main_reorder_history(playing: bool) {
         }
         let first = instruments::render_replay_block(h);
         let second = instruments::render_replay_block(h);
-        assert_eq!(second[255][0] - first[255][0], 0.03125);
+        assert_eq!(second[255][0] - first[255][0], ramp);
     };
     if playing {
         play(&mut h);
@@ -1888,7 +1941,7 @@ fn check_main_reorder_history(playing: bool) {
             std::thread::sleep(Duration::from_millis(1));
         };
         let current = installed_source(&h);
-        let receipt = installed.device_insert_complete.expect("Main move receipt");
+        let receipt = installed.device_insert_complete.expect("bus move receipt");
         assert_eq!(receipt.outcome, DeviceInsertOutcome::Installed);
         assert_eq!(current.context, receipt.submission.context);
         assert_eq!(current.audio_revision, receipt.submission.audio_revision);
@@ -1903,16 +1956,16 @@ fn check_main_reorder_history(playing: bool) {
         assert_eq!(current.context.editor_revision, previous.revision + 1);
         assert_eq!(
             installed.state.project.tracks(),
-            imported.state.project.tracks()
+            added.state.project.tracks()
         );
         assert_eq!(
-            installed
-                .state
-                .project
-                .main_devices()
-                .iter()
-                .map(|d| d.id())
-                .collect::<Vec<_>>(),
+            match bus {
+                ReorderBus::Main => installed.state.project.main_devices(),
+                ReorderBus::Return => installed.state.project.return_tracks()[0].devices(),
+            }
+            .iter()
+            .map(|d| d.id())
+            .collect::<Vec<_>>(),
             order
         );
         assert_eq!(
