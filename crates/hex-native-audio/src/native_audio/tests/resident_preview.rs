@@ -4263,13 +4263,19 @@ impl ResidentHarness {
     }
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(crate) fn render_plugin_block(&self) -> [hex_engine::Frame; 256] {
+        self.render_plugin_frames(256)
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(crate) fn render_plugin_frames(&self, frames: usize) -> [hex_engine::Frame; 256] {
         let mut pcm = [[0.0; 2]; 256];
         let mut host = [0.0; 512];
+        let host = &mut host[..2 * frames];
         let mut slot = self.callback.lock().unwrap();
         let callback = slot.as_mut().unwrap();
         let mut rendered = Ok(());
         let counts = allocation_counter::measure(|| {
-            rendered = callback.render_native_direct(&mut pcm, &mut host);
+            rendered = callback.render_native_direct(&mut pcm[..frames], host);
         });
         assert!(
             rendered.is_ok(),

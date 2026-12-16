@@ -227,11 +227,9 @@ fn profile(plugins: usize, rate: u32, profile: PlaybackProfile) {
         return;
     }
     let (start_frame, worker_blocks_before_resume) = if profile == PlaybackProfile::Resume {
-        assert_eq!(
-            block, PLUGIN_QUANTUM,
-            "resume profile uses the physical fixture block"
-        );
-        render_paced_fixture_blocks(&mut harness, budget, 8);
+        // Keep the pre-roll and pause durations constant in project frames.
+        let callbacks_per_quantum = PLUGIN_QUANTUM / block;
+        render_paced_fixture_blocks(&mut harness, budget, 8 * callbacks_per_quantum, block);
         assert!(
             harness
                 .audio
@@ -251,7 +249,7 @@ fn profile(plugins: usize, rate: u32, profile: PlaybackProfile) {
             .unwrap();
         // Keep the physical callback cadence through a pause long enough
         // for the workers to leave active PCM scheduling.
-        render_paced_fixture_blocks(&mut harness, budget, 12);
+        render_paced_fixture_blocks(&mut harness, budget, 12 * callbacks_per_quantum, block);
         assert!(
             !harness
                 .audio
@@ -434,10 +432,15 @@ fn profile(plugins: usize, rate: u32, profile: PlaybackProfile) {
     }
 }
 
-fn render_paced_fixture_blocks(harness: &mut ResidentHarness, period: Duration, count: usize) {
+fn render_paced_fixture_blocks(
+    harness: &mut ResidentHarness,
+    period: Duration,
+    count: usize,
+    block: usize,
+) {
     for _ in 0..count {
         let started = Instant::now();
-        harness.render_plugin_block();
+        harness.render_plugin_frames(block);
         harness.pump();
         if let Some(remaining) = period.checked_sub(started.elapsed()) {
             std::thread::sleep(remaining);
