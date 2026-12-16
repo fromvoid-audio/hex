@@ -666,3 +666,31 @@ fn projects_folder_is_optional_validated_and_separate_from_places() {
     save(&config, &restored).unwrap();
     assert!(load(&config).unwrap().projects_folder().is_none());
 }
+
+#[test]
+fn project_stages_are_optional_and_keyed_by_full_path() {
+    let directory = TestDirectory::new("hex-project-stages");
+    let config = directory.0.join("browser.json");
+    fs::write(&config, br#"{"version":1,"additional_places":[]}"#).unwrap();
+    let mut places = load(&config).unwrap();
+    let first = directory.0.join("first/song");
+    let other = directory.0.join("second/song");
+    assert_eq!(places.project_stage(&first), None);
+    places
+        .set_project_stage(&first, Some(ProjectStage::Idea))
+        .unwrap();
+    places
+        .set_project_stage(&other, Some(ProjectStage::Mixing))
+        .unwrap();
+    places
+        .set_project_stage(&first, Some(ProjectStage::Archived))
+        .unwrap();
+    save(&config, &places).unwrap();
+    let mut restored = load(&config).unwrap();
+    assert_eq!(restored.project_stage(&first), Some(ProjectStage::Archived));
+    restored.set_project_stage(&first, None).unwrap();
+    save(&config, &restored).unwrap();
+    let restored = load(&config).unwrap();
+    assert_eq!(restored.project_stage(&first), None);
+    assert_eq!(restored.project_stage(&other), Some(ProjectStage::Mixing));
+}

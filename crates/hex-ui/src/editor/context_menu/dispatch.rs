@@ -173,6 +173,9 @@ impl EditorView {
                 self.change_browser_rating(path, kind, change, cx)
             }
             EditorContextAction::RevealSample(path) => self.reveal_sample(path, cx),
+            EditorContextAction::ProjectStage(path, stage) => {
+                self.assign_project_stage(&path, stage, cx)
+            }
             EditorContextAction::LoadFirstSampler(target) => self.load_first_sampler(target, cx),
             EditorContextAction::CancelSamplerLoad { request_id } => {
                 self.cancel_first_sampler_load(Some(request_id))
@@ -598,6 +601,7 @@ impl EditorView {
                 EditorContextAction::DevicePreset(target) => {
                     !super::super::device_preset::current(self, target)
                 }
+                EditorContextAction::ProjectStage(_, _) => !self.project_stages_available(),
                 EditorContextAction::PlaceIcon { path, .. } => {
                     !self.browser_place_icon_assignable(path)
                 }

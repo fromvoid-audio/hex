@@ -117,6 +117,7 @@ impl EditorView {
             .filter(|path| **path != self.browser.home && **path != self.browser.music)
             .cloned();
         let places = BrowserPlaces::new(additional).and_then(|mut places| {
+            places.copy_project_stages_from(&self.browser.source_preferences);
             places.set_projects_folder(self.projects_folder().map(PathBuf::from))?;
             places.set_vst3_scan_sources(
                 self.browser.source_preferences.vst3_scan_sources().clone(),

@@ -227,40 +227,19 @@ fn browser_device_drag_reveals_devices_and_preserves_clip_selection_on_cancel(
 fn browser_project_open_queues_selected_path_without_second_click_confirmation(
     cx: &mut TestAppContext,
 ) {
-    let bootstrap = cx.add_window(|_, _| Empty);
-    let handle = *bootstrap;
+    use crate::editor::dialogs::ui_tests::{add_track, pump_open_preflight};
+
+    let handle = *cx.add_window(|_, _| Empty);
     let editor = cx
         .update_window(handle, |_, window, cx| {
             let service = Service::new(48_000, 32, 8_000_000).expect("disposable test service");
-            let editor = window.replace_root(cx, |window, cx| {
+            window.replace_root(cx, |window, cx| {
                 EditorView::new(window, cx, service, Err("offline test".into()))
-            });
-            editor.update(cx, |view, cx| {
-                let project = Editor::new(Project::new(48_000).expect("test project"), 4)
-                    .expect("test editor")
-                    .project()
-                    .clone();
-                view.state = Some(Arc::new(ViewState {
-                    canonical_audio_source: None,
-                    comparison_audio: None,
-                    project: Arc::new(project),
-                    waveforms: Default::default(),
-                    source_overviews: Default::default(),
-                    audio_clip_waveforms: Default::default(),
-                    midi_preview: Arc::new(Default::default()),
-                    gain_preview: Ok(Arc::new(hex_engine::GainAutomationPreview::default())),
-                    timeline_frames: 0,
-                    can_undo: true,
-                    can_redo: false,
-                    revision: 1,
-                    unsaved: true,
-                    document_path: None,
-                }));
-                cx.notify();
-            });
-            editor
+            })
         })
         .expect("editor window");
+    // Open preflight checks the worker revision before presenting the prompt.
+    add_track(&editor, cx);
     let first = std::path::PathBuf::from("/tmp/first.hex");
     let second = std::path::PathBuf::from("/tmp/second.hex");
 
@@ -272,6 +251,8 @@ fn browser_project_open_queues_selected_path_without_second_click_confirmation(
         });
     })
     .expect("editor window");
+    cx.run_until_parked();
+    pump_open_preflight(&editor, cx);
     assert!(
         cx.has_pending_prompt(),
         "the first selection reaches confirmation"
@@ -300,6 +281,8 @@ fn browser_project_open_queues_selected_path_without_second_click_confirmation(
         });
     })
     .expect("editor window");
+    cx.run_until_parked();
+    pump_open_preflight(&editor, cx);
     assert!(cx.has_pending_prompt());
     cx.simulate_prompt_answer("cancel");
     cx.run_until_parked();

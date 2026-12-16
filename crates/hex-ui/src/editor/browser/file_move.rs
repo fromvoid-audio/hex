@@ -258,6 +258,7 @@ impl EditorView {
                 match result {
                     Ok(destination) => {
                         if folder {
+                            view.relocate_project_stage(&source, &destination, cx);
                             view.browser
                                 .preview_cache
                                 .retain(|key, _| !key.path.starts_with(&source));

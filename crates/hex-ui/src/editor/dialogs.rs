@@ -642,4 +642,4 @@ mod tests {
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]
-mod ui_tests;
+pub(super) mod ui_tests;

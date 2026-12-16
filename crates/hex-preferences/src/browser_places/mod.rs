@@ -58,6 +58,7 @@ struct BuiltinPreference {
 pub struct BrowserPlaces {
     projects_folder: Option<PathBuf>,
     additional: Vec<PathBuf>,
+    project_stages: BTreeMap<PathBuf, ProjectStage>,
     icons: BTreeMap<PathBuf, String>,
     builtins: BTreeMap<BrowserBuiltin, BuiltinPreference>,
     hidden_places: HashSet<PathBuf>,
@@ -67,6 +68,48 @@ pub struct BrowserPlaces {
     sidebar_width: Option<u32>,
     tags_visible: Option<bool>,
     vst3_scan_sources: Vst3ScanSources,
+}
+
+/// One optional local workflow marker per project folder. Archived is descriptive only.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectStage {
+    Idea,
+    Production,
+    Mixing,
+    Mastering,
+    Complete,
+    Archived,
+}
+
+impl BrowserPlaces {
+    pub fn project_stage(&self, path: &Path) -> Option<ProjectStage> {
+        self.project_stages.get(path).copied()
+    }
+
+    pub fn set_project_stage(
+        &mut self,
+        path: &Path,
+        stage: Option<ProjectStage>,
+    ) -> Result<(), PreferencesError> {
+        if let Some(stage) = stage {
+            validate_saved_path(path)?;
+            if !path.is_absolute() {
+                return Err(PreferencesError::InvalidDocument(
+                    "project stage requires an absolute path".into(),
+                ));
+            }
+            self.project_stages.insert(path.to_owned(), stage);
+        } else {
+            self.project_stages.remove(path);
+        }
+        Ok(())
+    }
+
+    /// Keep stages independent of which sidebar folders are currently pinned.
+    pub fn copy_project_stages_from(&mut self, source: &Self) {
+        self.project_stages.clone_from(&source.project_stages);
+    }
 }
 
 impl BrowserPlaces {
@@ -95,6 +138,7 @@ impl BrowserPlaces {
         Ok(Self {
             projects_folder: None,
             additional,
+            project_stages: BTreeMap::new(),
             icons: BTreeMap::new(),
             builtins: BTreeMap::new(),
             hidden_places: HashSet::new(),
@@ -260,6 +304,8 @@ struct Document {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     place_icons: Vec<StoredPlaceIcon>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    project_stages: Vec<(StoredPath, ProjectStage)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     builtin_sources: Vec<StoredBuiltinPreference>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hidden_places: Vec<StoredPath>,
@@ -316,6 +362,15 @@ pub fn load(path: &Path) -> Result<BrowserPlaces, PreferencesError> {
         )?;
         if let Some(scan) = document.vst3_scan_sources {
             places.set_vst3_scan_sources(decode_vst3_scan_sources(scan)?)?;
+        }
+        for (path, stage) in document.project_stages {
+            let path = path.into_path()?;
+            if places.project_stage(&path).is_some() {
+                return Err(PreferencesError::InvalidDocument(
+                    "duplicate project stage".into(),
+                ));
+            }
+            places.set_project_stage(&path, Some(stage))?;
         }
         if document.place_icons.len() > places.additional.len() {
             return Err(PreferencesError::InvalidDocument(
@@ -445,6 +500,11 @@ pub fn save(path: &Path, places: &BrowserPlaces) -> Result<(), PreferencesError>
             .filter(|path| places.place_hidden(path))
             .map(|path| StoredPath::from_path(path))
             .collect::<Result<Vec<_>, _>>()?,
+        project_stages: places
+            .project_stages
+            .iter()
+            .map(|(path, stage)| Ok((StoredPath::from_path(path)?, *stage)))
+            .collect::<Result<Vec<_>, PreferencesError>>()?,
         place_icons: places
             .icons
             .iter()
