@@ -700,12 +700,6 @@ pub(in super::super) fn trim_placement(
     frame: u64,
     tempo: &TempoMap,
 ) -> Result<Clip, Invalid> {
-    if clip
-        .audio_edit()
-        .is_some_and(|edit| edit.repeat_period.is_some())
-    {
-        return Err(Invalid("trimming a silent repeat gap is not yet supported"));
-    }
     let edit = clip
         .audio_edit()
         .ok_or(Invalid("audio placement has no root"))?;
@@ -742,9 +736,12 @@ pub(in super::super) fn trim_placement(
                 i128::from(placement.cycle_phase)
             };
             let phase = signed_start + position - first_read;
-            let cycle = edit.view_end - edit.view_start;
+            let cycle = edit
+                .repeat_period
+                .unwrap_or(edit.view_end - edit.view_start);
             placement.cycle_phase = if placement.mode == AudioViewMode::Repeat {
                 if phase < 0
+                    && edit.repeat_period.is_none()
                     && let Ok(lead) = u64::try_from(-phase)
                     && lead <= view_start
                 {
@@ -783,6 +780,14 @@ pub(in super::super) fn trim_placement(
     let next = result
         .audio_edit_mut()
         .ok_or(Invalid("audio placement has no root"))?;
+    // A fragment ending before the next attack is a single read with
+    // a possible silent tail. Once also represents a fully exhausted read.
+    if let Some(period) = edit.repeat_period
+        && new_length <= period - placement.cycle_phase
+    {
+        placement.mode = AudioViewMode::Once;
+        next.repeat_period = None;
+    }
     next.view_start = view_start;
     next.repeat_lead_in = repeat_lead_in;
     if next.loop_range == Some((next.view_start, next.view_end)) {

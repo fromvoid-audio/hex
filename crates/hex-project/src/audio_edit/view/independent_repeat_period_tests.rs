@@ -237,3 +237,98 @@ fn frame_occurrences_keep_source_separate_from_a_silent_repeat_gap() {
         );
     }
 }
+
+fn silent_repeat() -> (Editor, crate::ClipId) {
+    use crate::ClipCommand;
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported { clip, .. } = editor
+        .execute(Command::from(ClipCommand::ImportAudioTrack {
+            name: "source".into(),
+            path: "source.wav".into(),
+            sample_rate: 48_000,
+            frames: 8,
+        }))
+        .unwrap()
+    else {
+        panic!("audio fixture")
+    };
+    for operation in [
+        AudioViewResizeOperation::RepeatOuterEnd { project_frame: 32 },
+        AudioViewResizeOperation::CycleEnd { project_frame: 10 },
+    ] {
+        editor
+            .execute(Command::from(ClipCommand::ResizeAudioClipView {
+                clip,
+                operation,
+            }))
+            .unwrap();
+    }
+    (editor, clip)
+}
+
+#[test]
+fn silent_repeat_can_extend_move_and_paste_a_range_starting_in_the_gap() {
+    use crate::{ClipCommand, TimeRange, TrimEdge};
+    let (mut editor, clip) = silent_repeat();
+    let track = editor.project().tracks()[0].id();
+    editor
+        .execute(Command::from(ClipCommand::TrimClipEdge {
+            clip,
+            edge: TrimEdge::Right,
+            frame: 52,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(ClipCommand::MoveClip {
+            clip,
+            track,
+            start: 10,
+        }))
+        .unwrap();
+    let range = TimeRange::new(vec![track], 49, 62).unwrap();
+    let clipboard = editor.project().capture_time_range(&range).unwrap();
+    editor
+        .execute(Command::from(ClipCommand::PasteTimeRange {
+            clipboard: clipboard.into(),
+            track,
+            frame: 80,
+        }))
+        .unwrap();
+    let project = editor.project();
+    let pasted = project.tracks()[0]
+        .clips()
+        .iter()
+        .find(|c| c.start() == 80)
+        .unwrap();
+    let view = AudioViewProjection::new(pasted, project.tempo_map()).unwrap();
+    assert_eq!(view.outer_frame_bounds(), (80, 93));
+    assert_eq!(view.root_position_for_frame(80).unwrap(), None);
+    assert_eq!(view.root_position_for_frame(81).unwrap(), Some(0));
+    assert_eq!(view.root_position_for_frame(91).unwrap(), Some(0));
+}
+
+#[test]
+fn silent_repeat_fragments_keep_phase_inside_audio_and_silence() {
+    use crate::preview_clip_fragment_with_tempo;
+    let (editor, clip) = silent_repeat();
+    let project = editor.project();
+    let tempo = project.tempo_map();
+    let original = project.clip(clip).unwrap();
+    for (start, end) in [(0, 9), (8, 10), (9, 29), (12, 31), (20, 32), (30, 32)] {
+        let part = preview_clip_fragment_with_tempo(original, start, end, 100, tempo).unwrap();
+        part.audio_edit()
+            .unwrap()
+            .validate(&part, tempo, 8)
+            .unwrap();
+        let projection = AudioViewProjection::new(&part, tempo).unwrap();
+        for frame in start..end {
+            let phase = frame % 10;
+            assert_eq!(
+                projection
+                    .root_position_for_frame(100 + frame - start)
+                    .unwrap(),
+                (phase < 8).then_some(phase)
+            );
+        }
+    }
+}

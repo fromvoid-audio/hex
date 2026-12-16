@@ -3966,3 +3966,33 @@ fn schema_163_round_trips_midi_processor_chains_and_refuses_downgrade() {
     json["capabilities"] = serde_json::json!(["midi_processor"]);
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
 }
+
+#[test]
+fn grouped_silent_repeat_fragments_round_trip() {
+    let project = build_rich_multi_feature_project();
+    let track = project
+        .tracks()
+        .iter()
+        .find(|row| {
+            row.clips().iter().any(|clip| {
+                clip.start() == 600_000
+                    && clip
+                        .audio_edit()
+                        .is_some_and(|edit| edit.repeat_period.is_some())
+            })
+        })
+        .unwrap()
+        .id();
+    let mut editor = Editor::new(project, 8).unwrap();
+    let range = hex_project::TimeRange::new(vec![track], 625_000, 661_000).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::GroupTimeRange(
+            range,
+        )))
+        .unwrap();
+    let encoded = crate::encode(editor.project()).unwrap();
+    assert_eq!(
+        crate::decode(&encoded).unwrap().snapshot(),
+        editor.project().snapshot()
+    );
+}
