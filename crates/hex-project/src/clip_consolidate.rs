@@ -416,34 +416,59 @@ fn audio(
                 });
             }
         } else {
-            if sources.len() == MAX_AUDIO_EVENTS {
-                return Err(Invalid("grouped audio source limit reached"));
+            let mut retain = |fragment: crate::Clip| -> Result<(), Invalid> {
+                let offset = fragment.start() - start;
+                let length = fragment.duration();
+                if sources.len() == MAX_AUDIO_EVENTS {
+                    return Err(Invalid("grouped audio source limit reached"));
+                }
+                let id = sources.len() as u64 + 1;
+                sources
+                    .try_reserve(1)
+                    .map_err(|_| Invalid("could not reserve grouped audio roots"))?;
+                sources.push(RetainedAudioRoot {
+                    id,
+                    clip: fragment,
+                    tempo: Arc::clone(&tempo),
+                });
+                if events.len() == MAX_AUDIO_EVENTS {
+                    return Err(Invalid("grouped audio event limit reached"));
+                }
+                events
+                    .try_reserve(1)
+                    .map_err(|_| Invalid("could not reserve grouped audio events"))?;
+                events.push(AudioEvent {
+                    active: clip.active(),
+                    gain: crate::ClipGain::UNITY,
+                    fade: None,
+                    source: id,
+                    id: events.len() as u64 + 1,
+                    start: offset,
+                    end: offset + length,
+                    source_start: 0,
+                });
+                Ok(())
+            };
+            if clip
+                .audio_edit()
+                .is_some_and(|edit| edit.repeat_period.is_some())
+            {
+                // Retained roots cannot encode a silent repeat period. Keep each
+                // audible pass as a one-shot and leave the gaps between events empty.
+                let projection = crate::AudioViewProjection::new(clip, &tempo)?;
+                for index in 0..projection.occurrence_count() {
+                    let pass = projection.occurrence(index)?;
+                    retain(crate::preview_clip_fragment_with_tempo(
+                        clip,
+                        pass.destination_start,
+                        pass.destination_end,
+                        pass.destination_start,
+                        &tempo,
+                    )?)?;
+                }
+            } else {
+                retain((*clip).clone())?;
             }
-            let id = sources.len() as u64 + 1;
-            sources
-                .try_reserve(1)
-                .map_err(|_| Invalid("could not reserve grouped audio roots"))?;
-            sources.push(RetainedAudioRoot {
-                id,
-                clip: (*clip).clone(),
-                tempo: Arc::clone(&tempo),
-            });
-            if events.len() == MAX_AUDIO_EVENTS {
-                return Err(Invalid("grouped audio event limit reached"));
-            }
-            events
-                .try_reserve(1)
-                .map_err(|_| Invalid("could not reserve grouped audio events"))?;
-            events.push(AudioEvent {
-                active: clip.active(),
-                gain: crate::ClipGain::UNITY,
-                fade: None,
-                source: id,
-                id: events.len() as u64 + 1,
-                start: offset,
-                end: offset + clip.duration(),
-                source_start: 0,
-            });
         }
         if events.len() > MAX_AUDIO_EVENTS {
             return Err(Invalid("grouped audio event limit reached"));

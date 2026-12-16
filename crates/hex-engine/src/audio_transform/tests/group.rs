@@ -2250,3 +2250,43 @@ fn bounded_source_window_checks_union_overlapping_clips_and_skip_direct_streamed
 
 #[path = "group_outer_fade.rs"]
 mod outer_fade;
+
+#[test]
+fn grouping_across_silent_repeat_gaps_preserves_every_frame() {
+    use hex_project::{AudioViewResizeOperation as Resize, ClipCommand, TimeRange};
+    let (mut editor, clip, media) = fixture_at(16_000, 800, 0, 0, false);
+    for operation in [
+        Resize::RepeatOuterEnd {
+            project_frame: 3200,
+        },
+        Resize::CycleEnd {
+            project_frame: 1000,
+        },
+    ] {
+        editor
+            .execute(Command::from(ClipCommand::ResizeAudioClipView {
+                clip,
+                operation,
+            }))
+            .unwrap();
+    }
+    let context = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
+    let expected = render(&prepare(&editor, &media, &context), 0, 3200, 127);
+    assert!(expected[800..1000].iter().all(|sample| *sample == [0.; 2]));
+    assert!(expected[1000..1800].iter().any(|sample| *sample != [0.; 2]));
+    let track = editor.project().tracks()[0].id();
+    let before = editor.project().tracks().to_vec();
+    for end in [2850, 3400] {
+        let range = TimeRange::new(vec![track], 900, end).unwrap();
+        editor.project().capture_time_range(&range).unwrap();
+        editor
+            .execute(Command::from(ClipCommand::GroupTimeRange(range)))
+            .unwrap();
+        assert_eq!(
+            render(&prepare(&editor, &media, &context), 0, 3200, 64),
+            expected
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.project().tracks(), before);
+    }
+}
