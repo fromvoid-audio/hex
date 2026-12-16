@@ -397,7 +397,15 @@ fn roundtrip_placed_events(looping: bool, directed: bool) {
     );
     let edit = placed.audio_edit().unwrap();
     assert_eq!(edit.view_start, 25);
-    assert_eq!(edit.domain.clock.length(), if directed { 195 } else { 215 });
+    // The reversed 80-frame view does not truncate the second event.
+    // Its full 60 frames move to 130, then shift by the 25-frame lead.
+    assert_eq!(edit.domain.clock.length(), 215);
+    let events = placed.audio_events();
+    let [first, second] = events.events.as_slice() else {
+        panic!("expected both split events");
+    };
+    assert_eq!((first.start, first.end), (0, 40));
+    assert_eq!((second.start, second.end), (155, 215));
     let saved = hex_storage::encode(project).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&saved).unwrap();
     assert_eq!(value["version"], hex_storage::CURRENT_SCHEMA_VERSION);
