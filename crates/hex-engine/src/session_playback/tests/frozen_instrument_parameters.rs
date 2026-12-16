@@ -504,7 +504,7 @@ fn profile_four_carrier_playing_and_detached_release_cost() {
                                 }
                                 let elapsed = start.elapsed();
                                 if detached {
-                                    let tail = runtime.tail_mutable_instruments.iter().flatten().next().unwrap();
+                                    let tail = runtime.tails.mutable_instruments.iter().flatten().next().unwrap();
                                     assert!(!tail.runtime.committed_is_quiescent());
                                 }
                                 eprintln!(

@@ -127,7 +127,11 @@ impl SessionPlayback {
             || self.clocks.playing
             || self.scratch.resident_sources.len() != self.scratch.routes.len()
             || self.scratch.resident_sources.is_empty()
-            || !self.scratch.releases.is_empty()
+            // Current-track releases use the normal generator bus. Detached
+            // voices need their original routing and remain on the scalar path.
+            || self.scratch.releases.last().is_some_and(|entry| {
+                entry.location.track_index() >= self.scratch.routes.len()
+            })
             || self.tails.group_limit != 0
             || !self.live_input.current_sampler_keyboards.is_empty()
             || self.aux_routers.processor_midi_router.is_some()
@@ -512,7 +516,10 @@ impl SessionPlayback {
             };
             streak >= c.horizon()
         });
+        // Paused parallel staging handles live audio only. Keep release
+        // voices on the inline block path until their envelopes have ended.
         let parallel_wave_allowed = daw.is_none()
+            && (ctx.playing || self.scratch.releases.is_empty())
             && stamps_uniform_for_wave
             && !self.jump_crossfade_active(ctx.performance_frame)
             && wave_io

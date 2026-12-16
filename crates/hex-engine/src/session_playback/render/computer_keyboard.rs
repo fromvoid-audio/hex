@@ -219,6 +219,7 @@ impl SessionPlayback {
                             foreign,
                         )
                     })?;
+                    self.advance_paused_analytic_releases(block_span)?;
                     offset = end;
                     continue;
                 }
