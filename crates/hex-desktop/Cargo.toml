@@ -42,6 +42,9 @@ gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "
 [target.'cfg(unix)'.dependencies]
 nix = { version = "=0.31.3", features = ["poll", "signal", "process", "resource", "user"] }
 
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dev-dependencies]
+nix = { version = "=0.31.3", features = ["time"] }
+
 [dev-dependencies]
 hex-devices = { path = "../hex-devices" }
 # The native VST3 integration target includes the host adapter's test fixtures.
