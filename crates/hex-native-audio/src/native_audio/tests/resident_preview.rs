@@ -3691,6 +3691,8 @@ pub(crate) struct ResidentHarness {
     pub(crate) retirement_issues: Vec<(u64, hex_editor_backend::PluginEditorRetirementIssue)>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(crate) degraded_devices: Vec<u64>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(crate) degraded_reasons: Vec<(u64, String)>,
     constructor_submitted: Option<(u64, AudioSourceContext)>,
     /// `OutputReleased` events in delivery order: (generation, old output).
     pub(crate) released: Vec<(u64, u64)>,
@@ -4038,6 +4040,8 @@ impl ResidentHarness {
             retirement_issues: Vec::new(),
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             degraded_devices: Vec::new(),
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            degraded_reasons: Vec::new(),
             constructor_submitted: None,
             released: Vec::new(),
             rebound: None,
@@ -4139,7 +4143,10 @@ impl ResidentHarness {
                     ..
                 } => self.publication_refusals.push(error),
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                EditorAudioEvent::DegradedPlugins { devices, .. } => {
+                EditorAudioEvent::DegradedPlugins {
+                    devices, reasons, ..
+                } => {
+                    self.degraded_reasons = reasons;
                     self.degraded_devices = devices;
                 }
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

@@ -239,46 +239,34 @@ fn verify_streamed_effect(location: EffectRoute, after: AfterPlayback) {
         let restored = restored_terminal(&mut h);
         assert_eq!(restored.state.project, accepted.state.project);
         assert_eq!(restored.state.revision, accepted.state.revision);
-        if after == AfterPlayback::UnannouncedLatency {
-            let error = restored
-                .error
-                .as_ref()
-                .expect("changed latency must refuse renewal");
-            assert!(error.contains("presentation latency refused"), "{error}");
+        assert!(
+            restored.error.is_none(),
+            "streamed renewal: {:?}",
+            restored.error
+        );
+        let (fresh, metadata) = h.applied(applied);
+        assert!(metadata.stopped_restore);
+        let refused = after == AfterPlayback::UnannouncedLatency;
+        if refused {
             let status = h.audio.as_ref().unwrap().status().unwrap();
-            assert_eq!(status.applied_revision.load(Acquire), applied);
             assert!(!status.playing.load(Acquire));
+            assert_eq!(status.applied_revision.load(Acquire), fresh);
+            assert!(status.native_effect_source().is_none());
+            let device = accepted.state.project.main_devices()[0].id().value();
+            wait(|| {
+                h.pump();
+                !h.degraded_devices.is_empty()
+            });
+            assert_eq!(h.degraded_devices, [device]);
+            assert_eq!(h.degraded_reasons.len(), 1);
+            let (id, reason) = &h.degraded_reasons[0];
+            assert_eq!(*id, device);
+            assert!(reason.contains("presentation latency refused"), "{reason}");
             for _ in 0..4 {
                 h.pump();
                 assert_eq!(h.render_plugin_block(), [[0.0; 2]; 256]);
             }
-            let status = h.audio.as_ref().unwrap().status().unwrap();
-            assert_eq!(status.applied_revision.load(Acquire), applied);
-            // The original fixture records SDK control phases. Refusal must
-            // follow actual quiescence without another construction or start.
-            let observed =
-                fs::read(std::env::var_os("HEX_ORIGINAL_INSTANCE_TRACE").unwrap()).unwrap();
-            let observed: Vec<i32> = observed
-                .chunks_exact(4)
-                .map(|bytes| i32::from_ne_bytes(bytes.try_into().unwrap()))
-                .collect();
-            assert_eq!(observed.len(), 14);
-            assert_eq!(observed[1], 0, "no SDK thread/lifecycle violation");
-            assert_eq!(observed[2], 1, "same original processor");
-            assert_eq!(
-                (observed[8], observed[9]),
-                (1, 1),
-                "one start and completed SDK Stop"
-            );
-            assert!(observed[10] >= 10, "initial processing actually ran");
         } else {
-            assert!(
-                restored.error.is_none(),
-                "streamed renewal: {:?}",
-                restored.error
-            );
-            let (fresh, metadata) = h.applied(applied);
-            assert!(metadata.stopped_restore);
             let new = h
                 .audio
                 .as_ref()
@@ -300,31 +288,56 @@ fn verify_streamed_effect(location: EffectRoute, after: AfterPlayback) {
                         next.instance == binding.instance && next.epoch > binding.epoch
                     })
             });
-            wait(|| {
-                h.audio
-                    .as_mut()
-                    .unwrap()
-                    .control
-                    .command(PlaybackCommand::PlayFrom(0))
-                    .is_ok()
-            });
-            let mut resumed = Vec::new();
-            let deadline = Instant::now() + Duration::from_secs(3);
-            while resumed.len() < 1536 {
-                let block = instruments::render_completed_block(&h);
-                let status = h.audio.as_ref().unwrap().status().unwrap();
-                if status.stream_buffering.load(Acquire) {
-                    assert_eq!(block, [[0.0; 2]; 256]);
-                    assert_eq!(status.performance_frame.load(Acquire), resumed.len() as u64);
-                    assert!(
-                        Instant::now() < deadline,
-                        "stream pages did not become ready after renewal"
-                    );
-                    std::thread::yield_now();
-                } else {
-                    resumed.extend(block);
-                }
+        }
+        wait(|| {
+            h.audio
+                .as_mut()
+                .unwrap()
+                .control
+                .command(PlaybackCommand::PlayFrom(0))
+                .is_ok()
+        });
+        let mut resumed = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while resumed.len() < 1536 {
+            let block = instruments::render_completed_block(&h);
+            let status = h.audio.as_ref().unwrap().status().unwrap();
+            if status.stream_buffering.load(Acquire) {
+                assert_eq!(block, [[0.0; 2]; 256]);
+                assert_eq!(status.performance_frame.load(Acquire), resumed.len() as u64);
+                assert!(
+                    Instant::now() < deadline,
+                    "stream pages did not become ready after renewal"
+                );
+                std::thread::yield_now();
+            } else {
+                resumed.extend(block);
             }
+        }
+        if refused {
+            // The new stopped graph uses an identity placeholder instead of a live
+            // bridge. Its first frame must be the first file frame.
+            for (index, frame) in resumed.iter().enumerate() {
+                assert_eq!(*frame, [source_sample(index); 2], "isolated frame {index}");
+            }
+            // The original fixture records SDK control phases. Refusal must
+            // follow actual quiescence without another construction or start.
+            let observed =
+                fs::read(std::env::var_os("HEX_ORIGINAL_INSTANCE_TRACE").unwrap()).unwrap();
+            let observed: Vec<i32> = observed
+                .chunks_exact(4)
+                .map(|bytes| i32::from_ne_bytes(bytes.try_into().unwrap()))
+                .collect();
+            assert_eq!(observed.len(), 14);
+            assert_eq!(observed[1], 0, "no SDK thread/lifecycle violation");
+            assert_eq!(observed[2], 1, "same original processor");
+            assert_eq!(
+                (observed[8], observed[9]),
+                (1, 1),
+                "one start and completed SDK Stop"
+            );
+            assert!(observed[10] >= 10, "initial processing actually ran");
+        } else {
             let effect_gain = |sample: f32, source: f32| match location {
                 EffectRoute::Return => (sample / source - 1.0) * 2.0,
                 EffectRoute::Track | EffectRoute::Main => sample / source,

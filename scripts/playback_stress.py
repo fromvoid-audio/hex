@@ -115,6 +115,11 @@ def main():
     run([probes, "endurance_soak_boundary"], lambda out: require_tests(out, 1))
     run([session, "--ignored", "--test-threads=1", "mixed_profile_oracle_100_track_soak"],
         lambda out: require_tests(out, 2))
+    run([native, "--ignored", "--test-threads=1", "plugins::live_stream::"],
+        lambda out: require_tests(out, 8))
+    run([native, "--ignored", "--nocapture", "--test-threads=1",
+         "plugins::performance_profile::track_switch::"],
+        lambda out: require_tests(out, 2), 256)
     cases = [(block, "dense_sixteen_vst3_deadline_profile") for block in (64, 128, 256)]
     cases.extend([(128, "dense_twelve_vst3_resume_deadline_profile"),
                   (128, "dense_sixteen_vst3_contended_deadline_profile")])
