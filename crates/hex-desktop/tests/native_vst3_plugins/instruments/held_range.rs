@@ -162,6 +162,10 @@ fn resident_held_range_deactivation_releases_note_and_keeps_later_mixer_edits() 
             "held VST3 note must release immediately on live deactivation: {actual} != {expected}"
         );
     }
+    let mut states = vec![
+        installed.state.project.clone(),
+        applied.state.project.clone(),
+    ];
     let mut last_audio = after_deactivate.audio_revision;
     for muted in [true, false] {
         let event = h.run(Request::Edit(Command::from(
@@ -171,6 +175,7 @@ fn resident_held_range_deactivation_releases_note_and_keeps_later_mixer_edits() 
             event.state.project.track(audio_track).unwrap().muted(),
             muted
         );
+        states.push(event.state.project.clone());
         let (next, receipt) = h.applied(last_audio);
         assert!(next > last_audio);
         assert_eq!(receipt.context.editor_revision, event.state.revision);
@@ -206,18 +211,19 @@ fn resident_held_range_deactivation_releases_note_and_keeps_later_mixer_edits() 
         ons == 1 && offs == 1 && on_id > 0 && on_id == off_id
     });
 
-    for (request, active) in [(Request::Undo, true), (Request::Redo, false)] {
+    // Each mute toggle is a separate edit after the range deactivation.
+    // Walk back to the held clip, then forward through both mixer states.
+    let undo = states
+        .iter()
+        .rev()
+        .skip(1)
+        .map(|state| (Request::Undo, state));
+    let redo = states.iter().skip(1).map(|state| (Request::Redo, state));
+    for (request, expected) in undo.chain(redo) {
         h.service.submit(request).unwrap();
         let history = edit_terminal(&mut h);
-        assert!(
-            history.error.is_none(),
-            "history active={active}: {:?}",
-            history.error
-        );
-        assert_eq!(
-            history.state.project.midi_clip(clip).unwrap().active(),
-            active
-        );
+        assert!(history.error.is_none(), "history: {:?}", history.error);
+        assert_eq!(&history.state.project, expected);
     }
 }
 
