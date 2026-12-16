@@ -855,12 +855,22 @@ fn arrangement_bounce_caps_actual_nonquiescent_tail_and_preserves_destinations()
         u32::from_le_bytes(bytes[24..28].try_into().unwrap()),
         TAIL_RATE
     );
-    assert!(
-        bytes[bytes.len() - 8..]
-            .chunks_exact(4)
-            .all(|sample| f32::from_le_bytes(sample.try_into().unwrap()).abs() > 0.0),
-        "the tail is still sounding at the exact cap"
-    );
+    // The stuck voice is constant until the final 5 ms. Check the last
+    // unfaded frame and the entire stereo ramp, including its silent endpoint.
+    const FADE_FRAMES: usize = TAIL_RATE as usize / 200;
+    let tail = &bytes[bytes.len() - (FADE_FRAMES + 1) * 8..];
+    let level = f32::from_le_bytes(tail[..4].try_into().unwrap());
+    assert!(level > 0.0);
+    for (index, frame) in tail.chunks_exact(8).enumerate() {
+        let expected = level * (FADE_FRAMES - index) as f32 / FADE_FRAMES as f32;
+        for sample in frame.chunks_exact(4) {
+            let actual = f32::from_le_bytes(sample.try_into().unwrap());
+            assert!(
+                (actual - expected).abs() <= f32::EPSILON,
+                "fade frame {index}"
+            );
+        }
+    }
     let original = bytes;
     let (revision, _) = prepared_hybrid(false, false, false);
     assert!(
