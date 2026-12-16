@@ -861,6 +861,8 @@ fn verified_running_vst3_copy_keeps_the_original_until_exact_install() {
                 event = Some(received);
                 return true;
             }
+            // Keep the 512-block source playing while the copy prepares.
+            std::thread::sleep(Duration::from_millis(1));
             let frame = status(h).performance_frame.load(Acquire);
             let sample = render_hosted_quantum(h);
             if !approved.get() && status(h).performance_frame.load(Acquire) == frame + 256 {
@@ -903,8 +905,8 @@ fn verified_running_vst3_copy_keeps_the_original_until_exact_install() {
             before: None,
         })
     };
-    // Hold actual Root Work longer than Session's ten-second preparation
-    // budget. Only the private edit may expire; the playing source is retained.
+    // Holding Root Work blocks captured-state approval. Its five-second
+    // deadline must release the edit before Session's ten-second timeout.
     let (held, observed) = std::sync::mpsc::sync_channel(1);
     let (release, resume) = std::sync::mpsc::sync_channel(1);
     let backend = Arc::clone(&h.backend);
@@ -922,7 +924,7 @@ fn verified_running_vst3_copy_keeps_the_original_until_exact_install() {
     });
     observed.recv_timeout(Duration::from_secs(1)).unwrap();
     submit(&h, duplicate());
-    let deadline = Instant::now() + Duration::from_secs(11);
+    let deadline = Instant::now() + Duration::from_secs(8);
     let expired = loop {
         if let Ok(event) = h.service.as_ref().unwrap().try_event()
             && event.request_complete
@@ -939,7 +941,7 @@ fn verified_running_vst3_copy_keeps_the_original_until_exact_install() {
     let expired = expired.expect("staged copy must expire while Root Work is still held");
     assert_eq!(
         expired.error.as_deref(),
-        Some("verified vst3 preparation timed out")
+        Some("timed out waiting for vst3 state approval")
     );
     assert_eq!(expired.state.project, inserted.state.project);
     assert_eq!(expired.state.revision, inserted.state.revision);
