@@ -2603,6 +2603,11 @@ fn running_native_device_duplicate_waits_for_the_exact_install() {
     use hex_project::{DeviceChainOwner, DeviceSelectionIds};
     use hex_session::service::{DeviceClipboardAction, DeviceInsertOutcome};
 
+    // Duplicate captures the playing instance. The default fixture writes a
+    // block counter it refuses to restore, so use round-trippable live state.
+    if std::env::var_os("HEX_RESTART_FIXTURE_CHILD").is_none() {
+        return run_restart_fixture("37");
+    }
     let _native = native_fixture();
     let (mut h, _files, before) = fixture_with_frames(Start::Unsaved, 8192);
     let original = &before.project.main_devices()[0];
