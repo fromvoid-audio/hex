@@ -218,7 +218,7 @@ fn actual_editor_takeover_restores_reading_and_unlaned_values_without_cutting_no
 fn sdk_group_performs_wait_together_for_real_physical_capacity() {
     const QUANTUM: usize = crate::transport::MAX_PARAMETER_POINTS;
     const { assert!(QUANTUM <= crate::transport::MAX_FRAMES) };
-    for pattern in ["held", "split", "repeat", "overflow"] {
+    for pattern in ["held", "split", "repeat", "open-prefix"] {
         let case = Case::new();
         let setup = case.setup_restore(148);
         let end = case.root.join("group-end");
@@ -250,11 +250,8 @@ fn sdk_group_performs_wait_together_for_real_physical_capacity() {
         loop {
             let batch = instance.poll_parameter_edits_on_worker().unwrap();
             ordered.extend_from_slice(batch.as_slice());
-            let ready = if pattern == "overflow" {
-                // With HOST_EDIT_COUNT = 32, the 8th record (beginEdit(0))
-                // succeeds instead of overflowing the old 8-slot cohort budget,
-                // short-circuiting the fixture's finishGroupEdit() check and
-                // queuing an 8-record cohort prefix.
+            let ready = if pattern == "open-prefix" {
+                // Leave the eighth record open across two exchanges.
                 batch.ready >= 8
             } else {
                 let begins = ordered
@@ -278,7 +275,7 @@ fn sdk_group_performs_wait_together_for_real_physical_capacity() {
             thread::yield_now();
         }
         let input = [0.125, -0.25];
-        if pattern == "overflow" {
+        if pattern == "open-prefix" {
             let mut dense = request(instance.configuration(), 0);
             dense.pcm[..QUANTUM].fill(input);
             for frame in 1..u16::try_from(QUANTUM).unwrap() {

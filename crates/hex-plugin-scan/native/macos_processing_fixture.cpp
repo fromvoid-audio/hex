@@ -281,7 +281,8 @@ class RestoreController final : public IEditController, public IMidiMapping, pub
         const bool staggered=pattern && !std::strcmp(pattern,"staggered");
         const bool abort_held=pattern && !std::strcmp(pattern,"abort-held");
         const bool split=repeat || staggered || ordinary_first || (pattern && !std::strcmp(pattern,"split"));
-        const bool overflow=pattern && !std::strcmp(pattern,"overflow");
+        const bool open_prefix=pattern && !std::strcmp(pattern,"open-prefix");
+        const bool capacity=pattern && !std::strcmp(pattern,"capacity");
         const auto* end=std::getenv(first_group_end_sent?
             "HEX_ORIGINAL_EDITOR_SECOND_END_RELEASE":"HEX_ORIGINAL_EDITOR_END_RELEASE");
         if(edits_sent && (!end || std::strlen(end)>4096 || ::access(end,F_OK)!=0)) return;
@@ -299,11 +300,20 @@ class RestoreController final : public IEditController, public IMidiMapping, pub
             if(split) {check(group->finishGroupEdit());check(group->startGroupEdit());}
             check(handler->performEdit(0,0.75));
             check(handler->performEdit(drag_axis_id,0.5));
-            if(overflow) {
-                // Seven pending callbacks use the entire group budget
-                // except its reserved terminal. A new Begin cannot steal it.
+            if(open_prefix || capacity) {
+                // Leave one of the 32 records for the terminal. Extra performs
+                // must disappear with the rest of the refused group.
+                if(capacity) {
+                    for(int n=0;n<24;++n) check(handler->performEdit(0,0.75));
+                }
                 check(handler->endEdit(0));check(handler->endEdit(drag_axis_id));
-                if(handler->beginEdit(0)!=kResultFalse || group->finishGroupEdit()!=kResultFalse) ok=false;
+                if(capacity) {
+                    if(handler->beginEdit(0)!=kResultFalse) ok=false;
+                    if(group->finishGroupEdit()!=kResultFalse) ok=false;
+                } else {
+                    // The host exchange test needs an open eight-record prefix.
+                    check(handler->beginEdit(0));
+                }
                 CFRunLoopTimerInvalidate(edit_timer);
             } else if(split) {
                 check(group->finishGroupEdit());
