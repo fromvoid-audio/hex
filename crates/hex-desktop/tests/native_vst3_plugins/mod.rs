@@ -2359,14 +2359,14 @@ fn admitted_parameter_conversion_survives_output_close() {
         );
         std::thread::yield_now();
     }
-    h.service
-        .submit(Request::RestartAudio {
-            project_generation: metadata.context.project_generation,
-            request_id: 3,
-        })
-        .unwrap();
-    let restarted = h.next();
-    assert!(restarted.plugin_parameter_conversion.is_none());
+    // Restart must capture current state and can refuse while the controller
+    // is held. Replace the document to actually close the output mid-query.
+    let replacement = h.run(Request::NewWithAudioMode {
+        mode: DocumentAudioMode::Resident,
+        reservation: None,
+    });
+    assert!(replacement.project_replaced);
+    assert!(replacement.plugin_parameter_conversion.is_none());
     h.release_relinquished_output();
     let held_until = Instant::now() + Duration::from_millis(50);
     let mut terminal = None;
