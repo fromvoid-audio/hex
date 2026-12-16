@@ -474,6 +474,7 @@ actions!(
         BrowserPreviewSelected,
         BrowserRandomSample,
         BrowserRandomSampleInContext,
+        BrowserRenameSelected,
         BrowserCollapseFolder,
         BrowserEscape,
         ToggleMute,

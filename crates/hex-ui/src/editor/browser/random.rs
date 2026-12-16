@@ -1,5 +1,5 @@
 //! One random rank in the current filtered file projection (`r`) or across all
-//! subfolders inside the active place and filter context (`cmd+r`), expanding
+//! subfolders inside the active place and filter context (`cmd+option+r`), expanding
 //! collapsed ancestor folders automatically so the picked file is focused. This
 //! owner never scans disk directly, inserts project content, or prepares audio.
 //! Existing tree workers, row offsets/history, UniformList and selection
@@ -149,7 +149,7 @@ impl EditorView {
         }
     }
 
-    /// Completes focus/scroll to a `Cmd+R` sample once its automatically
+    /// Completes focus/scroll to a `Cmd+Option+R` sample once its automatically
     /// expanded ancestor folders finish scanning. Keeps audition running across
     /// intermediate directory completions.
     pub(super) fn reconcile_random_context_reveal(&mut self, cx: &mut Context<Self>) -> bool {
@@ -169,7 +169,7 @@ impl EditorView {
     }
 
     /// Picks a random audio sample across all subfolders in the active browser
-    /// place/section and current filter context (`Cmd+R`), automatically
+    /// place/section and current filter context (`Cmd+Option+R`), automatically
     /// expanding collapsed ancestor folders to focus and scroll to the file.
     pub(in crate::editor) fn browser_random_sample_in_context(
         &mut self,
@@ -223,7 +223,7 @@ impl EditorView {
                     .browser_random_context_entries(cx)
                     .iter()
                     .any(|entry| entry.kind == EntryKind::WaveAudio));
-        let description = theme::text("random sample · r (folder) · cmd+r (all matching)");
+        let description = theme::text("random sample · r (folder) · cmd+option+r (all matching)");
         // Draw an outlined die in the theme's muted ink so it matches sibling
         // browser icons instead of painting a solid bright block.
         let icon = canvas(

@@ -190,7 +190,7 @@ fn click_random_in_context(visual: &mut VisualTestContext) {
 }
 
 #[gpui::test]
-fn cmd_r_expands_collapsed_subfolders_to_focus_actual_sample_and_respects_place_scope(
+fn cmd_alt_r_expands_collapsed_subfolders_to_focus_actual_sample_and_respects_place_scope(
     cx: &mut TestAppContext,
 ) {
     cx.update(super::super::super::bind_editor_keys);
@@ -256,16 +256,16 @@ fn cmd_r_expands_collapsed_subfolders_to_focus_actual_sample_and_respects_place_
         assert_eq!(view.browser_visible_entries(cx).len(), 2);
     });
 
-    // `Cmd+R` expands collapsed ancestor folders automatically and focuses the actual file.
-    visual.simulate_keystrokes("cmd-r");
+    // `Cmd+Option+R` expands collapsed ancestor folders automatically and focuses the actual file.
+    visual.simulate_keystrokes("cmd-alt-r");
     visual.run_until_parked();
     let (first_pick, first_index) = editor.read_with(visual, |view, cx| {
         let picked = view
             .browser_selected_sample(cx)
-            .expect("cmd-r must select a sample");
+            .expect("cmd-alt-r must select a sample");
         assert!(
             picked == kick_path || picked == snare_path,
-            "cmd-r must stay within the active place; got {picked:?}"
+            "cmd-alt-r must stay within the active place; got {picked:?}"
         );
         assert_ne!(picked, pad_path);
         assert!(
@@ -310,13 +310,13 @@ fn cmd_r_expands_collapsed_subfolders_to_focus_actual_sample_and_respects_place_
     let first_selector = Box::leak(format!("browser-entry-{first_index}").into_boxed_str());
     assert!(visual.debug_bounds(first_selector).is_some());
 
-    // Second `Cmd+R` avoids immediate repeat, collapses the previous branch,
+    // Second `Cmd+Option+R` avoids immediate repeat, collapses the previous branch,
     // and expands the other subfolder to focus its actual sample.
     click_random_in_context(visual);
     let second_pick = editor.read_with(visual, |view, cx| {
         let picked = view
             .browser_selected_sample(cx)
-            .expect("second cmd-r must select a sample");
+            .expect("second cmd-alt-r must select a sample");
         assert!(picked == kick_path || picked == snare_path);
         assert_ne!(picked, first_pick);
         assert!(view.browser.random_context_sample.is_none());
@@ -382,7 +382,7 @@ fn cmd_r_expands_collapsed_subfolders_to_focus_actual_sample_and_respects_place_
     });
     visual.run_until_parked();
     let gate = editor.update(visual, |view, _| view.browser.tree.test_gate_next_scan());
-    visual.simulate_keystrokes("cmd-r");
+    visual.simulate_keystrokes("cmd-alt-r");
     visual.run_until_parked();
     assert!(gate.reached.load(std::sync::atomic::Ordering::Acquire));
     let pending_pick = editor.read_with(visual, |view, cx| {
@@ -419,7 +419,7 @@ fn cmd_r_expands_collapsed_subfolders_to_focus_actual_sample_and_respects_place_
     });
     visual.run_until_parked();
     let gate = editor.update(visual, |view, _| view.browser.tree.test_gate_next_scan());
-    visual.simulate_keystrokes("cmd-r");
+    visual.simulate_keystrokes("cmd-alt-r");
     visual.run_until_parked();
     assert!(gate.reached.load(std::sync::atomic::Ordering::Acquire));
     visual.simulate_keystrokes("down");
@@ -437,7 +437,7 @@ fn cmd_r_expands_collapsed_subfolders_to_focus_actual_sample_and_respects_place_
     });
 
     // Reloading the active place hides unavailable rows cleanly and preserves the focused file.
-    visual.simulate_keystrokes("cmd-r");
+    visual.simulate_keystrokes("cmd-alt-r");
     visual.run_until_parked();
     let focused_before_reload = editor.update(visual, |view, cx| {
         let picked = view.browser_selected_sample(cx).unwrap();
@@ -462,7 +462,7 @@ fn cmd_r_expands_collapsed_subfolders_to_focus_actual_sample_and_respects_place_
 }
 
 #[gpui::test]
-fn cmd_r_respects_search_and_tag_filters_from_search_focus_and_preserves_editor_cmd_r(
+fn cmd_alt_r_respects_search_and_tag_filters_from_search_focus_and_preserves_editor_cmd_r(
     cx: &mut TestAppContext,
 ) {
     cx.update(super::super::super::bind_editor_keys);
@@ -503,12 +503,12 @@ fn cmd_r_respects_search_and_tag_filters_from_search_focus_and_preserves_editor_
     });
     visual.run_until_parked();
 
-    // Pressing `Cmd+R` directly while focused in browser search uses the search filter.
+    // Pressing `Cmd+Option+R` directly while focused in browser search uses the search filter.
     let search = visual.debug_bounds("browser-search").unwrap().center();
     visual.simulate_click(search, Modifiers::default());
     visual.simulate_keystrokes("p a d");
     visual.run_until_parked();
-    visual.simulate_keystrokes("cmd-r");
+    visual.simulate_keystrokes("cmd-alt-r");
     visual.run_until_parked();
     editor.read_with(visual, |view, cx| {
         assert_eq!(view.browser_selected_sample(cx).as_ref(), Some(&pad_path));
@@ -516,7 +516,7 @@ fn cmd_r_respects_search_and_tag_filters_from_search_focus_and_preserves_editor_
         assert_eq!(view.browser.playback_path.as_ref(), Some(&pad_path));
     });
 
-    // Switching to a tag filter shrinks the Cmd+R pool to matching tagged samples only.
+    // Switching to a tag filter shrinks the Cmd+Option+R pool to matching tagged samples only.
     editor.update(visual, |view, cx| {
         view.browser.search.update(cx, |input, cx| input.clear(cx));
         view.browser.samples.tag_filter = Some("punchy".into());
@@ -525,7 +525,7 @@ fn cmd_r_respects_search_and_tag_filters_from_search_focus_and_preserves_editor_
     });
     visual.run_until_parked();
     for step in 2..=5 {
-        visual.simulate_keystrokes("cmd-r");
+        visual.simulate_keystrokes("cmd-alt-r");
         visual.run_until_parked();
         editor.read_with(visual, |view, cx| {
             let picked = view.browser_selected_sample(cx).expect("tagged sample");
@@ -552,7 +552,7 @@ fn cmd_r_respects_search_and_tag_filters_from_search_focus_and_preserves_editor_
         )
     });
     visual.update(|window, cx| editor.read(cx).browser.results_focus.focus(window));
-    visual.simulate_keystrokes("cmd-r");
+    visual.simulate_keystrokes("cmd-alt-r");
     visual.run_until_parked();
     editor.read_with(visual, |view, _| {
         assert_eq!(
@@ -580,7 +580,7 @@ fn cmd_r_respects_search_and_tag_filters_from_search_focus_and_preserves_editor_
     });
 }
 #[gpui::test]
-fn cmd_r_in_all_keeps_the_picked_import_across_plugin_refresh(cx: &mut TestAppContext) {
+fn cmd_alt_r_in_all_keeps_the_picked_import_across_plugin_refresh(cx: &mut TestAppContext) {
     cx.update(super::super::super::bind_editor_keys);
     let (handle, editor, track, directory, path) = browser_drag_fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -594,7 +594,7 @@ fn cmd_r_in_all_keeps_the_picked_import_across_plugin_refresh(cx: &mut TestAppCo
     });
     visual.run_until_parked();
     visual.update(|window, cx| editor.read(cx).browser.results_focus.focus(window));
-    visual.simulate_keystrokes("cmd-r");
+    visual.simulate_keystrokes("cmd-alt-r");
     visual.run_until_parked();
     editor.update(&mut visual, |view, cx| {
         assert_eq!(view.browser_selected_sample(cx).as_ref(), Some(&path));
