@@ -41,6 +41,7 @@ fn native_start_refusal_retains_original_source_and_any_queue_pair_until_observe
                 reaper,
                 _callback: callback,
                 native,
+                ..
             } = pair.as_mut();
             assert!(native.is_none());
             assert!(callback.matches_control(&reaper.control));
@@ -80,6 +81,7 @@ fn native_start_refusal_retains_original_source_and_any_queue_pair_until_observe
                 reaper,
                 _callback: callback,
                 native,
+                ..
             } = pair.as_ref();
             assert!(callback.matches_control(&reaper.control));
             assert!(native.is_some());
@@ -164,6 +166,7 @@ fn dense_start_refusal_retains_the_exact_reserved_effect_or_instrument_source() 
                 reaper,
                 _callback: RetainedCallback::Dense(callback),
                 native,
+                ..
             } = pair.as_mut()
             else {
                 panic!("wrong native refusal custody");

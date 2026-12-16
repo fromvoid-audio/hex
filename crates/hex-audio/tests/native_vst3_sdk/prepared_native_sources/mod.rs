@@ -7,6 +7,7 @@ use crate::native_callback_owner::{
     ErrorCallbackOwner, Guard, NativeCallbackOwner, NativeRetirement,
 };
 use crate::prepared::candidate_tests::{finish, serial};
+use hex_plugin_host::native;
 use std::time::{Duration, Instant};
 
 fn setup() -> (
@@ -377,7 +378,7 @@ fn actual_native_endpoint_moves_through_callback_and_returns_before_worker_dispo
     allocation_free(|| {
         assert_eq!(
             control.publish_native_source_endpoint(binding),
-            Err(crate::prepared::NativeControlError::EndpointPublicationBusy)
+            Err(crate::prepared::NativeControlError::failed("native endpoint is not available"))
         )
     });
     assert_eq!(
@@ -440,14 +441,15 @@ fn actual_native_endpoint_moves_through_callback_and_returns_before_worker_dispo
     };
     assert_eq!(progress, crate::NativeSourcePreparationProgress::Retiring);
     assert!(control.recover_native_source_preparation(binding).is_none());
-    // Fill the actual return ring with real, control-constructed empty graph
-    // owners. Pressure must leave this original endpoint in its callback cell.
+    // A full graph return ring must not block the independent endpoint
+    // return or priority Stop. Control still owns ingestion of both queues.
     let callback = &mut data.owner_mut().unwrap().callback;
-    while !callback.custody.retired.is_full() {
+    while !callback.custody.retired().is_full() {
         let graph = Playback::new(hex_engine::Project::new(48_000, vec![]).unwrap());
         assert!(
             callback
-                .custody.retired
+                .custody
+                .retired_mut()
                 .push(ReturnedPublication::Ordinary(Box::new(Publication {
                     pcm_frames: 0,
                     forwarded_pcm: false,
@@ -472,9 +474,10 @@ fn actual_native_endpoint_moves_through_callback_and_returns_before_worker_dispo
     allocation_free(|| {
         data.owner_mut().unwrap().run(|callback, _| {
             callback.begin_block();
-            assert!(callback.has_native_source_endpoints());
+            assert!(!callback.has_native_source_endpoints());
         })
     });
+    assert_eq!(control.native_endpoint_returns.as_ref().unwrap().slots(), 1);
     assert_eq!(
         control.status.pending_stop_marker.load(Acquire),
         0,

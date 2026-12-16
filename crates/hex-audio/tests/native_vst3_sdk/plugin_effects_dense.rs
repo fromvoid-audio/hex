@@ -60,10 +60,14 @@ fn native_dense_effect_applies_each_frame_only_after_host_acceptance() {
     }
     let source = original_instance_for_binding(BINDING);
     let class = source.configuration().identity.class;
-    let configuration = NativeEffect::configuration_on_control(identity(), &source).unwrap();
-    let quoted =
-        NativeEffect::preconstruction_data_bytes_on_control(&source, configuration.prepared, true)
-            .unwrap();
+    let configuration = NativeEffect::configuration_on_control(identity(), &source, None).unwrap();
+    let quoted = NativeEffect::preconstruction_data_bytes_on_control(
+        &source,
+        configuration.prepared,
+        true,
+        0,
+    )
+    .unwrap();
     let effect = NativeEffect::prepare_retained_with_dense_parameter_on_control(
         identity(),
         source,
@@ -85,7 +89,7 @@ fn native_dense_effect_applies_each_frame_only_after_host_acceptance() {
     );
     let (mut worker, mut callback) = effect.into_parts();
     assert!(callback.matches_worker(&worker));
-    let config = callback.configuration.clone();
+    let config = callback.inner.configuration.clone();
     let node = node(&config);
     let values = [0.125, 0.75, 0.125, 0.75, 0.125, 0.75, 0.125, 0.75];
     let mut pcm = [[0.25; 2]; 8];
@@ -120,7 +124,7 @@ fn native_dense_effect_applies_each_frame_only_after_host_acceptance() {
         stage();
         let deadline = Instant::now() + Duration::from_secs(2);
         while worker.published_blocks_on_control() <= block {
-            assert!(!callback.transport.is_revoked());
+            assert!(!callback.inner.transport.is_revoked());
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }
@@ -144,7 +148,7 @@ fn native_dense_effect_applies_each_frame_only_after_host_acceptance() {
         )
         .unwrap();
     assert_eq!(callback.finish_host_callback(false), Err(Fault::Protocol));
-    assert_eq!(callback.transport.dispatched_blocks_on_control(), 3);
+    assert_eq!(callback.inner.transport.dispatched_blocks_on_control(), 3);
     assert_eq!(worker.published_blocks_on_control(), 3);
     assert!(worker.retire_on_control().unwrap().failure.is_none());
 }

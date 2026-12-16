@@ -14,7 +14,7 @@ impl Custody {
     > {
         self.parameter_change_admission(binding, id, normalized, idle, || {})
     }
-    fn parameter_change_admission(
+    pub(super) fn parameter_change_admission(
         &self,
         binding: Binding,
         id: u32,
@@ -124,7 +124,7 @@ impl Custody {
     ) -> Result<NativeWorkerControllerQuery, crate::prepared::NativeControlError> {
         self.controller_query_admission(binding, query, || {})
     }
-    fn controller_query_admission(
+    pub(super) fn controller_query_admission(
         &self,
         binding: Binding,
         query: impl Into<hex_plugin_host::protocol::ControllerRequest>,
@@ -208,7 +208,7 @@ impl Custody {
             "native idle sequenced capture was not admitted",
         )
     }
-    fn sequenced_capture_admission(
+    pub(super) fn sequenced_capture_admission(
         &self,
         binding: Binding,
         input: &NativeWorkerParameterChange,

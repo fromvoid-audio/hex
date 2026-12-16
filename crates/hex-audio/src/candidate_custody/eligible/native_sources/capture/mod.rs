@@ -11,7 +11,7 @@ use crate::plugin_worker::{
 };
 crate::include_vst3_sdk_tests! {
     #[cfg(test)]
-    #[path = "../../../../tests/native_vst3_sdk/candidate_capture.rs"]
+    #[path = "../../../../../tests/native_vst3_sdk/candidate_capture.rs"]
     mod tests;
 }
 
