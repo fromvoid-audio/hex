@@ -90,3 +90,27 @@ fn committed_quantum_is_unavailable_without_native_custody_or_after_closing() {
         ))
     );
 }
+
+#[test]
+fn endpoint_status_distinguishes_busy_bank_from_missing_source() {
+    let (mut control, _callback) = channel(48_000).unwrap();
+    let publication = &mut control.publication;
+    publication.enable_native_custody().unwrap();
+    let binding = Binding {
+        root: 1,
+        instance: 1,
+        graph: 1,
+        epoch: 1,
+    };
+    publication.candidate_root.with_domain_bank_held(|| {
+        assert_eq!(
+            publication.try_native_source_endpoint_status(binding),
+            Err(NativeControlError::SourceBusy)
+        );
+        assert_eq!(publication.native_source_endpoint_status(binding), None);
+    });
+    assert_eq!(
+        publication.try_native_source_endpoint_status(binding),
+        Err(NativeControlError::SourceDiffers)
+    );
+}

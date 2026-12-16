@@ -5078,7 +5078,8 @@ fn verify_instrument_takeover(
         }
         return;
     }
-    client.begin_plugin(query(h, 14)).unwrap();
+    let origin = query(h, 14);
+    client.begin_plugin(origin).unwrap();
     send(h, &mut client, true);
     let manual = PluginParameterValue::new(0.5).unwrap();
     client.change_plugin(manual).unwrap();
@@ -5150,15 +5151,15 @@ fn verify_instrument_takeover(
             0.5
         );
         assert!(original_binding.is_some());
-        assert_ne!(
+        assert_eq!(
             after.source, original_binding,
-            "fixture must replace the worker"
+            "an idle-flushed unlaned commit must reuse the stopped instrument"
         );
-        assert!(after.source.is_some());
         let undone = super::automation::edit_with_running_callback(h, Request::Undo);
         assert!(undone.error.is_none(), "{:?}", undone.error);
         assert_eq!(undone.state.project.as_ref(), &before);
         h.applied(applied);
+        assert_eq!(query(h, 18).initial, origin.initial);
         return;
     }
     if playing {

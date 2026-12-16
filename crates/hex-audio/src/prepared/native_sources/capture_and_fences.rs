@@ -191,11 +191,22 @@ impl PublicationControl {
     /// None includes contention/stale/retiring/closed sources. This is not
     /// endpoint installation, graph admission, or callback readiness authority.
     pub fn native_source_endpoint_status(&self, binding: Binding) -> Option<(bool, bool)> {
-        if self.status.closing.load(Acquire) {
-            return None;
-        }
-        self.candidate_root.native_source_endpoint_status(binding)
+        self.try_native_source_endpoint_status(binding).ok()
     }
+
+    /// Like [`Self::native_source_endpoint_status`], but distinguishes temporary
+    /// contention from a missing endpoint for owners of pending control work.
+    pub fn try_native_source_endpoint_status(
+        &self,
+        binding: Binding,
+    ) -> Result<(bool, bool), NativeControlError> {
+        if self.status.closing.load(Acquire) {
+            return Err(NativeControlError::ParameterOutputClosing);
+        }
+        self.candidate_root
+            .try_native_source_endpoint_status(binding)
+    }
+
     /// Whether this loaned native source was cleanly revoked by PriorityStop
     /// (not by a callback or worker fault) and is awaiting stopped-epoch renewal.
     pub fn native_source_revoked_for_stop(&self, binding: Binding) -> bool {

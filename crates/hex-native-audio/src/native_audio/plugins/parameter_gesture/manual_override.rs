@@ -162,7 +162,13 @@ impl Plugins {
                     .and_then(|received| received.program)
                     .is_some_and(|actual| actual >= expected)
             });
-            let endpoint = control.native_source_endpoint_status(gesture.binding);
+            // Dropping the gesture also drops the only token that can drain
+            // an outstanding release. Retry contention on the next control poll.
+            let endpoint = match control.try_native_source_endpoint_status(gesture.binding) {
+                Ok(status) => Some(status),
+                Err(error) if binding_active && error.is_busy() => return,
+                Err(_) => None,
+            };
             let playing = control
                 .status
                 .playing
@@ -453,7 +459,7 @@ mod tests {
     #[test]
     fn poll_parameter_override_clears_accepted_commit_on_stop_removal_and_pause() {
         let _serial = hex_audio::worker_fixture::serial_output();
-        let (mut output, backend) =
+        let (mut output, mut backend) =
             hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
         let control = output.publication.control().unwrap();
         let context = AudioSourceContext {
@@ -568,6 +574,14 @@ mod tests {
         plugins.sources[0].accepted = true;
         plugins.sources[0].retiring = false;
         plugins.parameter_gesture = Some(make_gesture());
+        // A busy source lookup cannot prove the endpoint has disappeared.
+        // Keep ownership until the next poll can actually inspect the binding.
+        backend
+            .with_native_source_work_held_on_control(|| {
+                plugins.poll_parameter_override(control, Some(context));
+                assert!(plugins.parameter_gesture.is_some());
+            })
+            .unwrap();
         control
             .status
             .playing
