@@ -615,7 +615,8 @@ impl AudioEvents {
                 moved.end = end;
                 next.events.push(moved);
             }
-            AudioEventEdit::Trim { event, start, end } => {
+            AudioEventEdit::Trim { event, start, end }
+            | AudioEventEdit::TrimFade { event, start, end } => {
                 let index = next
                     .events
                     .iter()
@@ -643,10 +644,16 @@ impl AudioEvents {
                     fade: original
                         .fade
                         .map(|fade| {
-                            fade.fit_to_corners(original.source_start, original.length())?
-                                .map(|fitted| fitted.reanchor_to_corners(source_start, end - start))
-                                .transpose()
-                                .map(Option::flatten)
+                            let Some(fitted) =
+                                fade.fit_to_corners(original.source_start, original.length())?
+                            else {
+                                return Ok(None);
+                            };
+                            if matches!(operation, AudioEventEdit::TrimFade { .. }) {
+                                fitted.trim_lower_handles(source_start, end - start)
+                            } else {
+                                fitted.reanchor_to_corners(source_start, end - start)
+                            }
                         })
                         .transpose()?
                         .flatten(),

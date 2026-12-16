@@ -28,7 +28,8 @@ pub(super) fn replacement_spans(
         start.checked_add(source.length()).map(|end| (start, end))
     } else {
         match *operation {
-            AudioEventEdit::Trim { event, start, end } => {
+            AudioEventEdit::Trim { event, start, end }
+            | AudioEventEdit::TrimFade { event, start, end } => {
                 excluded_id = Some(event);
                 Some((start, end))
             }

@@ -465,7 +465,7 @@ impl EditorView {
                     (fade.event.start, at.max(fade.event.start + 1))
                 };
                 (start != fade.event.start || end != fade.event.end).then_some(
-                    AudioEventEdit::Trim {
+                    AudioEventEdit::TrimFade {
                         event: fade.event.id,
                         start,
                         end,
@@ -548,12 +548,14 @@ impl EditorView {
                     AudioEventEdit::SetFade { event, fade } => {
                         Some(GainEdit::EventFade { clip, event, fade })
                     }
-                    AudioEventEdit::Trim { event, start, end } => Some(GainEdit::EventFadeTrim {
-                        clip,
-                        event,
-                        start,
-                        end,
-                    }),
+                    AudioEventEdit::TrimFade { event, start, end } => {
+                        Some(GainEdit::EventFadeTrim {
+                            clip,
+                            event,
+                            start,
+                            end,
+                        })
+                    }
                     _ => None,
                 }
             });

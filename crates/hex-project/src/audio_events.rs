@@ -178,6 +178,12 @@ pub enum AudioEventEdit {
         destination: u64,
         fade_ms: Option<u16>,
     },
+    /// Trim from a lower fade handle, keeping active upper knots in source time.
+    TrimFade {
+        event: u64,
+        start: u64,
+        end: u64,
+    },
     Trim {
         event: u64,
         start: u64,
