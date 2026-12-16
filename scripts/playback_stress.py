@@ -121,6 +121,8 @@ def main():
         lambda out: require_tests(out, 6))
     run([native, "--ignored", "--test-threads=1", "plugins::offline_bounce::"],
         lambda out: require_tests(out, 4))
+    run([native, "--ignored", "--test-threads=1", "plugins::track_effect_move::",
+         "plugins::track_effect_reorder::"], lambda out: require_tests(out, 7))
     run([native, "--ignored", "--nocapture", "--test-threads=1",
          "plugins::performance_profile::track_switch::"],
         lambda out: require_tests(out, 2), 256)
