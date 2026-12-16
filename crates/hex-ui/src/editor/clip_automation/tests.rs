@@ -22,9 +22,19 @@ fn audio_drag_cancel_commit_and_undo_use_source_frames(cx: &mut TestAppContext) 
     let (handle, editor, _, id) = audio_detail_fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|w, _| w.activate_window());
+    visual.run_until_parked();
+    let waveform = visual.debug_bounds("audio-events-waveform").unwrap();
+    let ruler = visual.debug_bounds("audio-events-time-ruler").unwrap();
+    let zoom = visual.debug_bounds("audio-zoom-back").unwrap();
+    let loop_bar = visual.debug_bounds("audio-loop-ruler").unwrap();
     press(&mut visual, "clip-automation-open");
-    assert!(visual.debug_bounds("audio-events-waveform").is_none());
+    assert_eq!(visual.debug_bounds("audio-events-waveform"), Some(waveform));
+    assert_eq!(visual.debug_bounds("audio-events-time-ruler"), Some(ruler));
+    assert_eq!(visual.debug_bounds("audio-loop-ruler"), Some(loop_bar));
+    assert_eq!(visual.debug_bounds("audio-zoom-back"), Some(zoom));
     let area = visual.debug_bounds("clip-automation-graph").unwrap();
+    assert!(area.top() >= ruler.bottom());
+    assert!(area.bottom() <= waveform.bottom());
     let pos = point(area.center().x, area.bottom() - area.size.height * 0.25);
     for cancel in [true, false] {
         visual.simulate_mouse_down(area.center(), MouseButton::Left, Modifiers::default());
@@ -59,6 +69,48 @@ fn audio_drag_cancel_commit_and_undo_use_source_frames(cx: &mut TestAppContext) 
         assert!(model.undo());
         assert_eq!(model.project().clip(id), project.clip(id));
     });
+}
+
+#[gpui::test]
+fn audio_overlay_tracks_source_zoom_and_toggles_without_changing_tabs(cx: &mut TestAppContext) {
+    let (handle, editor, _, id) = audio_detail_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|w, _| w.activate_window());
+    press(&mut visual, "clip-automation-open");
+    press(&mut visual, "audio-source-tab");
+    press(&mut visual, "audio-source-zoom-in");
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.audio_source_viewport().length, 48_000)
+    });
+    let waveform = visual.debug_bounds("arrangement-audio-waveform").unwrap();
+    let graph = visual.debug_bounds("clip-automation-graph").unwrap();
+    let start = graph.center();
+    let end = point(start.x - graph.size.width * 0.25, start.y);
+    visual.simulate_mouse_down(start, MouseButton::Middle, Modifiers::default());
+    visual.simulate_mouse_move(end, MouseButton::Middle, Modifiers::default());
+    visual.simulate_mouse_up(end, MouseButton::Middle, Modifiers::default());
+    visual.run_until_parked();
+    let viewport = editor.read_with(&visual, |v, _| v.audio_source_viewport());
+    assert!(viewport.start > 0);
+    visual.simulate_click(graph.center(), Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        let mut model = Editor::new((**project).clone(), 8).unwrap();
+        model
+            .execute(v.test_probes.last_enqueued_edit.clone().unwrap())
+            .unwrap();
+        assert_eq!(
+            Domain::resolve(project, id).unwrap().knots(model.project()),
+            [Knot::linear(viewport.start as u64 + 24_000, 2.)]
+        );
+    });
+    press(&mut visual, "clip-automation-open");
+    assert!(visual.debug_bounds("clip-automation-graph").is_none());
+    assert_eq!(
+        visual.debug_bounds("arrangement-audio-waveform"),
+        Some(waveform)
+    );
 }
 
 #[gpui::test]

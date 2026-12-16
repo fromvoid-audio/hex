@@ -6,6 +6,7 @@ use crate::theme;
 use curve::{Clock, Domain, Knot};
 use gpui::{Context, Div, FocusHandle, Stateful, div, prelude::*, px};
 use hex_session::service::Request;
+pub(super) use plot::Span;
 
 pub(super) struct Lane {
     generation: u64,
@@ -41,30 +42,39 @@ impl EditorView {
         let domain = self.curve_domain()?;
         let generation = self.project_generation;
         Some(
-            hex_widgets::toggle_action(theme::text("automation"), theme::action_style(&**cx))
-                .id("clip-automation-open")
-                .debug_selector(|| "clip-automation-open".into())
-                .h(px(20.))
-                .px(px(6.))
-                .text_xs()
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    if generation != view.project_generation || view.curve_domain() != Some(domain)
-                    {
-                        return;
-                    }
-                    view.cancel_midi_note_gesture();
-                    let focus = cx.focus_handle();
-                    focus.focus(window);
-                    view.audio_detail.automation = Some(Lane {
-                        generation,
-                        domain,
-                        focus,
-                        snap: false,
-                        selected: None,
-                        drag: None,
-                    });
-                    cx.notify();
-                })),
+            hex_widgets::toggle_action(
+                theme::text("automation"),
+                clip_chrome::mode_style(
+                    theme::ActiveTheme::get(cx),
+                    self.audio_detail.automation.is_some(),
+                ),
+            )
+            .id("clip-automation-open")
+            .debug_selector(|| "clip-automation-open".into())
+            .h(px(20.))
+            .px(px(6.))
+            .text_xs()
+            .on_click(cx.listener(move |view, _, window, cx| {
+                if generation != view.project_generation || view.curve_domain() != Some(domain) {
+                    return;
+                }
+                if view.audio_detail.automation.is_some() {
+                    view.curve_tool(Tool::Back, window, cx);
+                    return;
+                }
+                view.cancel_midi_note_gesture();
+                let focus = cx.focus_handle();
+                focus.focus(window);
+                view.audio_detail.automation = Some(Lane {
+                    generation,
+                    domain,
+                    focus,
+                    snap: false,
+                    selected: None,
+                    drag: None,
+                });
+                cx.notify();
+            })),
         )
     }
 
@@ -220,27 +230,12 @@ impl EditorView {
         self.apply_curve(domain, state.revision, knots, None);
     }
 
-    pub(super) fn clip_automation_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn automation_tools(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let lane = self.audio_detail.automation.as_ref()?;
         let state = self.state.as_ref()?;
         let domain = lane.domain;
         let theme = theme::ActiveTheme::get(cx);
-        let canonical = domain.knots(&state.project);
-        let (points, selected) = if let Some(drag) = &lane.drag {
-            (drag.points.clone(), Some(drag.index))
-        } else {
-            let selected = canonical.iter().position(|p| Some(*p) == lane.selected);
-            (canonical, selected)
-        };
-        let (back, title) = match domain.clock {
-            Clock::Midi => ("notes", "clip volume · source beats"),
-            Clock::Audio(_) => ("audio", "source gain · source time"),
-        };
-        let step = match domain.clock {
-            Clock::Midi => hex_project::BeatTime::ONE.raw() / 4,
-            Clock::Audio(rate) => u64::from(rate) / 100,
-        }
-        .max(1);
+        let (points, selected) = lane.display_points(&state.project);
         let button = |id: &'static str, label: &'static str, tool: Tool, active: bool| {
             let revision = state.revision;
             let generation = lane.generation;
@@ -271,10 +266,17 @@ impl EditorView {
                 format!("{} · {db} db", domain.label(p.time))
             },
         );
-        let tools = clip_chrome::toolbar("clip-automation-tools", 28.)
+        let height = if domain.clock == Clock::Midi {
+            28.
+        } else {
+            22.
+        };
+        let tools = clip_chrome::toolbar("clip-automation-tools", height)
             .px(px(6.))
-            .child(button("clip-automation-back", back, Tool::Back, false))
-            .child(clip_chrome::label(theme, title))
+            .when(domain.clock == Clock::Midi, |row| {
+                row.child(button("clip-automation-back", "notes", Tool::Back, false))
+                    .child(clip_chrome::label(theme, "clip volume · source beats"))
+            })
             .child(clip_chrome::divider(theme))
             .child(button(
                 "clip-automation-snap",
@@ -304,7 +306,58 @@ impl EditorView {
             })
             .child(clip_chrome::divider(theme))
             .child(div().text_xs().child(theme::text(readout)));
-        let graph = plot::graph(self, lane, state.revision, points, selected, step, cx);
+        Some(tools)
+    }
+
+    pub(super) fn automation_graph(
+        &self,
+        spans: Vec<Span>,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let lane = self.audio_detail.automation.as_ref()?;
+        let domain = lane.domain;
+        let revision = self.state.as_ref()?.revision;
+        let graph = plot::graph(self, lane, revision, spans, cx);
+        Some(
+            div()
+                .id("clip-automation")
+                .debug_selector(|| "clip-automation".into())
+                .when(domain.clock == Clock::Midi, |d| d.flex_1().min_h_0())
+                .when(domain.clock != Clock::Midi, |d| {
+                    d.absolute().inset_0().overflow_hidden()
+                })
+                .flex()
+                .flex_col()
+                .track_focus(&lane.focus)
+                .on_action(
+                    cx.listener(|view, _: &super::MoveLeft, _, cx| {
+                        view.curve_arrow(true, false, cx)
+                    }),
+                )
+                .on_action(
+                    cx.listener(|view, _: &super::MoveRight, _, cx| {
+                        view.curve_arrow(true, true, cx)
+                    }),
+                )
+                .on_action(cx.listener(|view, _: &super::PreviousTrack, _, cx| {
+                    view.curve_arrow(false, true, cx)
+                }))
+                .on_action(cx.listener(|view, _: &super::NextTrack, _, cx| {
+                    view.curve_arrow(false, false, cx)
+                }))
+                .on_action(cx.listener(|view, _: &DeleteClip, window, cx| {
+                    cx.stop_propagation();
+                    view.curve_tool(Tool::Delete, window, cx);
+                }))
+                .child(graph),
+        )
+    }
+
+    pub(super) fn midi_automation_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let domain = self.audio_detail.automation.as_ref()?.domain;
+        if domain.clock != Clock::Midi {
+            return None;
+        }
         let ruler = div()
             .flex()
             .justify_between()
@@ -319,35 +372,23 @@ impl EditorView {
             div()
                 .w_full()
                 .h(px(self.audio_detail.detail_body_height))
-                .child(
-                    div()
-                        .id("clip-automation")
-                        .debug_selector(|| "clip-automation".into())
-                        .size_full()
-                        .flex()
-                        .flex_col()
-                        .track_focus(&lane.focus)
-                        .on_action(cx.listener(|view, _: &super::MoveLeft, _, cx| {
-                            view.curve_arrow(true, false, cx)
-                        }))
-                        .on_action(cx.listener(|view, _: &super::MoveRight, _, cx| {
-                            view.curve_arrow(true, true, cx)
-                        }))
-                        .on_action(cx.listener(|view, _: &super::PreviousTrack, _, cx| {
-                            view.curve_arrow(false, true, cx)
-                        }))
-                        .on_action(cx.listener(|view, _: &super::NextTrack, _, cx| {
-                            view.curve_arrow(false, false, cx)
-                        }))
-                        .on_action(cx.listener(|view, _: &DeleteClip, window, cx| {
-                            cx.stop_propagation();
-                            view.curve_tool(Tool::Delete, window, cx);
-                        }))
-                        .child(tools)
-                        .child(graph)
-                        .child(ruler),
-                ),
+                .flex()
+                .flex_col()
+                .child(self.automation_tools(cx)?)
+                .child(self.automation_graph(vec![Span::full(domain.length)], cx)?)
+                .child(ruler),
         )
+    }
+}
+
+impl Lane {
+    fn display_points(&self, project: &hex_project::Project) -> (Vec<Knot>, Option<usize>) {
+        if let Some(drag) = &self.drag {
+            return (drag.points.clone(), Some(drag.index));
+        }
+        let points = self.domain.knots(project);
+        let selected = points.iter().position(|p| Some(*p) == self.selected);
+        (points, selected)
     }
 }
 

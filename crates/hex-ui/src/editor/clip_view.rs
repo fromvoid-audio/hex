@@ -400,7 +400,7 @@ impl EditorView {
                     super::device_panel::view(self, hovered, Some(window), cx)
                         .map(|element| div().child(element)),
                 )
-            } else if let Some(lane) = self.clip_automation_panel(cx) {
+            } else if let Some(lane) = self.midi_automation_panel(cx) {
                 Some(lane)
             } else if plan.has_session_audio {
                 super::session_audio_panel::view(self, cx).map(|element| div().child(element))

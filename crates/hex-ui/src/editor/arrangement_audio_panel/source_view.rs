@@ -158,7 +158,13 @@ pub(super) fn waveform_panel(
     }
     panel = panel.child(
         toolbar
-            .child(div().flex_grow())
+            .children(
+                view.automation_tools(cx)
+                    .map(|tools| tools.flex_1().min_w_0()),
+            )
+            .when(view.audio_detail.automation.is_none(), |row| {
+                row.child(div().flex_grow())
+            })
             .child(source_navigation(view, cx)),
     );
     if let Some(prepared) = state.audio_clip_waveforms.get(&clip_id) {
@@ -307,6 +313,12 @@ pub(super) fn waveform_panel(
                 )))
                 .child(theme::text("waveform unavailable")),
         );
+    }
+    if view.audio_detail.automation.is_some()
+        && let Some(span) =
+            crate::editor::clip_automation::Span::source(viewport, window.asset_frames)
+    {
+        canvas_region = canvas_region.children(view.automation_graph(vec![span], cx));
     }
     let display_source_start = view
         .audio_detail
@@ -478,6 +490,7 @@ fn source_navigation(view: &EditorView, cx: &mut Context<EditorView>) -> Div {
     ] {
         toolbar = toolbar.child(
             waveform::button(active_theme, label, "zoom original audio source", (id, 0))
+                .debug_selector(move || id.into())
                 .rounded(px(2.))
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.audio_detail.focus.focus(window);

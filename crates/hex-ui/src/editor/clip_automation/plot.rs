@@ -14,6 +14,7 @@ pub(super) struct Drag {
     pub points: Vec<Knot>,
     pub index: usize,
     bounds: Area,
+    span: Span,
     down: Pos,
     offset: Pos,
     step: Option<u64>,
@@ -21,17 +22,64 @@ pub(super) struct Drag {
     incoming: Option<f64>,
 }
 
+/// A visible piece of the waveform and the corresponding media boundaries.
+/// Display fractions include blank space from the signed pan viewport.
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::editor) struct Span {
+    pub left: f32,
+    pub right: f32,
+    pub first: u64,
+    pub end: u64,
+}
+
+impl Span {
+    pub(super) fn full(end: u64) -> Self {
+        Self {
+            left: 0.,
+            right: 1.,
+            first: 0,
+            end,
+        }
+    }
+
+    pub(in crate::editor) fn source(
+        view: crate::editor::signed_frame_viewport::SignedFrameViewport,
+        length: u64,
+    ) -> Option<Self> {
+        let (first, end) = view.intersect(0, length)?;
+        Some(Self {
+            first,
+            end,
+            left: view.fraction(first.into())? as f32,
+            right: view.fraction(end.into())? as f32,
+        })
+    }
+
+    fn plot(self, domain: Domain, area: Area) -> Plot {
+        let mut bounds = area;
+        bounds.origin.x += area.size.width * self.left;
+        bounds.size.width = area.size.width * (self.right - self.left);
+        Plot {
+            domain,
+            bounds,
+            span: self,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Plot {
     domain: Domain,
     bounds: Area,
+    span: Span,
 }
 
 impl Plot {
     fn position(self, time: u64, gain: f64) -> Pos {
+        let fraction = (i128::from(time) - i128::from(self.span.first)) as f64
+            / (self.span.end - self.span.first) as f64;
         point(
-            self.bounds.left()
-                + self.bounds.size.width * (time as f64 / self.domain.length as f64) as f32,
+            self.bounds.left() + self.bounds.size.width * fraction as f32,
             self.bounds.bottom() - self.bounds.size.height * (gain / 4.) as f32,
         )
     }
@@ -39,7 +87,9 @@ impl Plot {
     fn knot(self, pos: Pos, step: Option<u64>) -> Knot {
         let x = f64::from(f32::from(pos.x - self.bounds.left()))
             / f64::from(f32::from(self.bounds.size.width));
-        let mut time = (x.clamp(0., 1.) * self.domain.length as f64).round() as u64;
+        let mut time = self.span.first.saturating_add(
+            (x.clamp(0., 1.) * (self.span.end - self.span.first) as f64).round() as u64,
+        );
         if let Some(step) = step
             && time != self.domain.length
         {
@@ -62,14 +112,17 @@ pub(super) fn graph(
     view: &EditorView,
     lane: &Lane,
     revision: u64,
-    points: Vec<Knot>,
-    selected: Option<usize>,
-    step: u64,
+    spans: Vec<Span>,
     cx: &mut Context<EditorView>,
 ) -> Div {
     let domain = lane.domain;
     let generation = lane.generation;
-    let snap = lane.snap.then_some(step);
+    let snap = lane.snap.then(|| match domain.clock {
+        Clock::Midi => hex_project::BeatTime::ONE.raw() / 4,
+        Clock::Audio(rate) => (u64::from(rate) / 100).max(1),
+    });
+    let spans = Rc::new(spans);
+    let hit_spans = Rc::clone(&spans);
     let measured = Rc::new(Cell::new(None::<Area>));
     let hit = measured.clone();
     let entity = cx.entity();
@@ -78,11 +131,13 @@ pub(super) fn graph(
     div()
         .flex_1()
         .min_h_0()
-        .mx(px(8.))
-        .my(px(5.))
+        .when(domain.clock == Clock::Midi, |d| {
+            d.mx(px(8.))
+                .my(px(5.))
+                .bg(rgb(theme.color(theme::PaletteRole::WaveBackground)))
+        })
         .relative()
         .debug_selector(|| "clip-automation-graph".into())
-        .bg(rgb(theme.color(theme::PaletteRole::WaveBackground)))
         .when(!busy, |d| d.cursor_crosshair())
         .on_mouse_down(
             MouseButton::Left,
@@ -110,15 +165,25 @@ pub(super) fn graph(
                 else {
                     return;
                 };
+                let Some(plot) = hit_spans
+                    .iter()
+                    .map(|s| s.plot(domain, bounds))
+                    .find(|p| p.bounds.size.width > px(0.) && p.bounds.contains(&event.position))
+                else {
+                    return;
+                };
                 window.prevent_default();
                 cx.stop_propagation();
                 lane.focus.focus(window);
-                let plot = Plot { domain, bounds };
+
                 let mut knots = domain.knots(&state.project);
                 let picked = knots
                     .iter()
                     .enumerate()
                     .filter_map(|(i, k)| {
+                        if !(plot.span.first..=plot.span.end).contains(&k.time) {
+                            return None;
+                        }
                         let delta = plot.position(k.time, k.gain) - event.position;
                         let distance = f32::from(delta.x).hypot(f32::from(delta.y));
                         (distance <= 8.).then_some((i, distance))
@@ -141,6 +206,7 @@ pub(super) fn graph(
                 } else {
                     point(px(0.), px(0.))
                 };
+                let drag_spans = Rc::clone(&hit_spans);
                 let weak = cx.entity().downgrade();
                 let cancel = weak.clone();
                 if window.capture_pointer(
@@ -183,7 +249,17 @@ pub(super) fn graph(
                             let delta = position - drag.down;
                             drag.moved |= f32::from(delta.x).hypot(f32::from(delta.y)) >= 2.;
                             if drag.moved {
-                                let mut next = plot.knot(position + drag.offset, drag.step);
+                                let target = position + drag.offset;
+                                let current = drag_spans
+                                    .iter()
+                                    .map(|span| span.plot(domain, bounds))
+                                    .find(|p| {
+                                        p.bounds.size.width > px(0.)
+                                            && target.x >= p.bounds.left()
+                                            && target.x <= p.bounds.right()
+                                    })
+                                    .unwrap_or(plot);
+                                let mut next = current.knot(target, drag.step);
                                 if let Some(before) = drag.incoming {
                                     next.before = before;
                                 }
@@ -211,6 +287,7 @@ pub(super) fn graph(
                         points: knots,
                         index,
                         bounds,
+                        span: plot.span,
                         down: event.position,
                         offset,
                         step: snap,
@@ -225,48 +302,49 @@ pub(super) fn graph(
             canvas(
                 move |bounds, _, _| measured.set(Some(bounds)),
                 move |bounds, _, window, cx| {
-                    if entity
-                        .read(cx)
-                        .audio_detail
-                        .automation
-                        .as_ref()
-                        .is_some_and(|l| {
-                            l.focus.is_focused(window)
-                                && l.drag
-                                    .as_ref()
-                                    .is_some_and(|d| d.bounds == bounds && d.revision == revision)
+                    let view = entity.read(cx);
+                    let Some(lane) = &view.audio_detail.automation else {
+                        return;
+                    };
+                    let Some(state) = &view.state else {
+                        return;
+                    };
+                    if lane.focus.is_focused(window)
+                        && lane.drag.as_ref().is_some_and(|d| {
+                            d.bounds == bounds && d.revision == revision && spans.contains(&d.span)
                         })
                     {
                         window.renew_pointer_capture(entity.entity_id(), CursorStyle::Crosshair);
                     }
-                    let plot = Plot { domain, bounds };
-                    paint_source(plot, entity.read(cx), theme, window);
-                    paint(plot, &points, selected, snap, theme, window);
+                    let (points, selected) = lane.display_points(&state.project);
+                    for span in spans.iter() {
+                        let plot = span.plot(domain, bounds);
+                        if domain.clock == Clock::Midi {
+                            paint_notes(plot, view, theme, window);
+                            paint_grid(plot, snap, theme, window);
+                        }
+                        paint(plot, &points, selected, theme, window);
+                    }
                 },
             )
             .size_full(),
         )
-        .child(
-            div()
-                .absolute()
-                .left(px(4.))
-                .bottom(gpui::relative(0.25))
-                .text_size(px(10.))
-                .child(theme::text("0 db")),
-        )
+        .when(domain.clock == Clock::Midi, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left(px(4.))
+                    .bottom(gpui::relative(0.25))
+                    .text_size(px(10.))
+                    .child(theme::text("0 db")),
+            )
+        })
 }
 
-fn paint(
-    plot: Plot,
-    points: &[Knot],
-    selected: Option<usize>,
-    snap: Option<u64>,
-    theme: theme::ActiveTheme,
-    window: &mut gpui::Window,
-) {
+fn paint_grid(plot: Plot, snap: Option<u64>, theme: theme::ActiveTheme, window: &mut gpui::Window) {
     use theme::PaletteRole::*;
     let area = plot.bounds;
-    let accent = rgb(theme.color(Primary));
+
     let guide = rgb(theme.color(Border));
     let divisions = snap.filter(|s| plot.domain.length / s <= 128);
     let step = divisions.unwrap_or_else(|| (plot.domain.length / 8).max(1));
@@ -286,19 +364,47 @@ fn paint(
             },
         ));
     }
+}
+
+// Clip before tessellation so deep zoom never sends distant points to the GPU.
+fn paint(
+    plot: Plot,
+    points: &[Knot],
+    selected: Option<usize>,
+    theme: theme::ActiveTheme,
+    window: &mut gpui::Window,
+) {
+    use theme::PaletteRole::*;
+    let accent = rgb(theme.color(Primary));
+    let Span { first, end, .. } = plot.span;
+    let start = points.partition_point(|p| p.time < first);
+    let stop = points.partition_point(|p| p.time <= end);
+    let boundary = |time: u64, index: usize| {
+        let before = index.checked_sub(1).and_then(|i| points.get(i));
+        match (before, points.get(index)) {
+            (Some(a), Some(b)) => {
+                a.gain + (b.before - a.gain) * (time - a.time) as f64 / (b.time - a.time) as f64
+            }
+            (None, Some(b)) => b.before,
+            (Some(a), None) => a.gain,
+            _ => 1.,
+        }
+    };
+    let visible = &points[start..stop];
     let mut path = PathBuilder::stroke(px(1.6));
-    path.move_to(plot.position(0, points.first().map_or(1., |p| p.before)));
-    for k in points {
+    path.move_to(plot.position(first, boundary(first, start)));
+    for k in visible {
         path.line_to(plot.position(k.time, k.before));
         if k.before != k.gain {
             path.line_to(plot.position(k.time, k.gain));
         }
     }
-    path.line_to(plot.position(plot.domain.length, points.last().map_or(1., |p| p.gain)));
+    path.line_to(plot.position(end, boundary(end, stop)));
     if let Ok(path) = path.build() {
         window.paint_path(path, accent);
     }
-    for (i, k) in points.iter().enumerate() {
+    for (offset, k) in visible.iter().enumerate() {
+        let i = start + offset;
         let center = plot.position(k.time, k.gain);
         let (r, ink) = if selected == Some(i) {
             (px(5.), rgb(theme.color(Secondary)))
@@ -312,9 +418,7 @@ fn paint(
     }
 }
 
-// Borrow the cached source overview. No file reads or waveform preparation
-// during pointer previews. MIDI uses note positions in the same source clock.
-fn paint_source(
+fn paint_notes(
     plot: Plot,
     view: &EditorView,
     theme: theme::ActiveTheme,
@@ -349,32 +453,6 @@ fn paint_source(
                 Bounds::new(
                     point(start, y),
                     size((end - start).max(px(1.)), height.min(px(5.))),
-                ),
-                ink,
-            ));
-        }
-    } else if let Some(wave) = project
-        .clip(plot.domain.clip)
-        .and_then(|clip| state.waveforms.get(&clip.asset()))
-    {
-        let frames = wave.source_frames();
-        let columns = (f32::from(bounds.size.width) / 2.).ceil() as usize;
-        let columns = columns.min(1024).min(frames);
-        for x in 0..columns {
-            let Some([l, r]) =
-                wave.peaks_for_frames(x * frames / columns, (x + 1) * frames / columns)
-            else {
-                continue;
-            };
-            let top =
-                bounds.center().y - bounds.size.height * (0.46 * l.max.max(r.max).clamp(-1., 1.));
-            let bottom =
-                bounds.center().y - bounds.size.height * (0.46 * l.min.min(r.min).clamp(-1., 1.));
-            let width = bounds.size.width / columns as f32;
-            window.paint_quad(gpui::fill(
-                Bounds::new(
-                    point(bounds.left() + width * x as f32, top),
-                    size(width, (bottom - top).max(px(1.))),
                 ),
                 ink,
             ));

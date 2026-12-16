@@ -6,6 +6,7 @@ use super::{
     EVENT_TOP, RenderFrame, prepared_waveform_position,
 };
 use crate::editor::{
+    clip_automation::Span,
     waveform, waveform_frame,
     waveform_geometry::{WaveformMapping, WaveformWindow},
     waveform_musical_event,
@@ -118,6 +119,8 @@ pub(super) fn add_event_elements(
         } else {
             None
         };
+    let mut spans = Vec::new();
+    let mut header_height = 0.;
     let owner = frame.owner;
     let revision = frame.revision;
     for (index, event) in frame.preview.events.iter().enumerate() {
@@ -208,6 +211,10 @@ pub(super) fn add_event_elements(
                 RangeSelectionZones::new(f32::from(bounds.size.height) - EVENT_RULER_HEIGHT, 0.0)
             })
             .map_or(0.0, |zones| (zones.handle_height() - 3.0).max(0.0));
+        if view.audio_detail.automation.is_some() {
+            header_height = handle_height;
+            let _ = automation_spans(frame, *event, visible_start, visible_end, &mut spans);
+        }
         element = element.child(
             div()
                 .absolute()
@@ -530,7 +537,122 @@ pub(super) fn add_event_elements(
         ));
         body = body.child(element);
     }
+    if !spans.is_empty()
+        && let Some(graph) = view.automation_graph(spans, cx)
+    {
+        body = body.child(graph.top(px(EVENT_TOP + header_height)).bottom(px(3.)));
+    }
     Some(body)
+}
+
+/// Translate visible event boundaries back to media frames. Split at warp
+/// markers and source wraps so neither pointer edits nor strokes cross a seam.
+fn automation_spans(
+    frame: &RenderFrame<'_>,
+    event: AudioEvent,
+    start: u64,
+    end: u64,
+    spans: &mut Vec<Span>,
+) -> Option<()> {
+    let root = frame.root;
+    let domain = &root.domain;
+    let tempo = frame.state.project.tempo_map();
+    let source = |frame| {
+        let position = root
+            .root_position_at(frame, tempo)
+            .ok()?
+            .clamp(event.start, event.end);
+        event.source_start.checked_add(position - event.start)
+    };
+    let mut pos = source(start)?;
+    let limit = source(end)?;
+    let mut left = frame.frame_to_x(start);
+
+    let length = domain.source_length;
+    if length == 0 {
+        return None;
+    }
+    let warp = root.event_warp_markers(event.source);
+    let phase = if warp.is_some() {
+        domain.warp_phase_beat().ok()?
+    } else {
+        domain.source_phase
+    };
+    // Bound repeated projections to display resolution for very short loops.
+    let budget = (frame.width.ceil() as usize)
+        .max(1)
+        .saturating_add(warp.map_or(0, <[_]>::len));
+    for _ in 0..budget {
+        if pos >= limit {
+            break;
+        }
+        let (offset, next, next_offset) = if let Some(markers) = warp {
+            let period = markers.last()?.beat.raw();
+            let beat = pos.checked_add(phase)?.checked_rem(period)?;
+            let index = markers.partition_point(|m| m.beat.raw() <= beat);
+            let a = markers.get(index.checked_sub(1)?)?;
+            let b = markers.get(index)?;
+            let next = limit.min(pos.saturating_add(b.beat.raw() - beat));
+            let read = |at| {
+                let delta = u128::from(at - a.beat.raw())
+                    * u128::from(b.source_frame - a.source_frame)
+                    / u128::from(b.beat.raw() - a.beat.raw());
+                a.source_frame
+                    .checked_sub(domain.source_offset)?
+                    .checked_add(u64::try_from(delta).ok()?)
+            };
+            (read(beat)?, next, read(beat + (next - pos))?)
+        } else {
+            let read = |p| {
+                root.event_source_frame_at(event.source, p, tempo)
+                    .ok()?
+                    .checked_add(phase)
+            };
+            let first = read(pos)?;
+            let offset = if domain.looping {
+                first % length
+            } else {
+                first
+            };
+            let remaining = read(limit)?.checked_sub(first)?;
+            let count = remaining.min(length.checked_sub(offset)?);
+            let next = if count == remaining {
+                limit
+            } else {
+                root.event_source_position_at(
+                    event.source,
+                    first.checked_add(count)?.checked_sub(phase)?,
+                    tempo,
+                )
+                .ok()?
+            };
+            (offset, next, offset + count)
+        };
+        if next <= pos {
+            break;
+        }
+        let right_frame = if next == limit {
+            end
+        } else {
+            frame.frame_at(
+                event
+                    .start
+                    .checked_add(next.checked_sub(event.source_start)?)?,
+            )?
+        };
+        let right = frame.frame_to_x(right_frame);
+        if left < right && offset < next_offset {
+            spans.push(Span {
+                left,
+                right,
+                first: domain.source_offset.checked_add(offset)?,
+                end: domain.source_offset.checked_add(next_offset)?,
+            });
+        }
+        left = right;
+        pos = next;
+    }
+    Some(())
 }
 
 #[derive(Clone, Copy)]
