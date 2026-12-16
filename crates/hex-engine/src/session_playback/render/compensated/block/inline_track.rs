@@ -434,7 +434,7 @@ impl SessionPlayback {
                     &self.analytic_state.retained_contexts,
                     &self.analytic_state.analytic_continuations,
                     ctx.performance_frame,
-                    true,
+                    ctx.playing,
                     &mut generator[..frames],
                 )?;
             }

@@ -389,9 +389,18 @@ fn check_authored_pause_release(
                 keys.set_key(0, Some((67, 100, 1))).unwrap();
             }
             let mut paused = [[0.0; 2]; 257];
+            let mut max_slice = 0;
             for block in paused.chunks_mut(partition) {
-                playback.render(block).unwrap();
+                playback
+                    .render_with_node_signal_observer(
+                        block,
+                        Some(&mut |_, _, _, slice: &[Frame]| {
+                            max_slice = max_slice.max(slice.len());
+                        }),
+                    )
+                    .unwrap();
             }
+            assert_eq!(max_slice > 1, partition > 1, "paused release block size");
             assert!(paused[32..].iter().any(|frame| *frame != [0.0; 2]));
             if keyboard {
                 assert_ne!(paused[32..], authored_only[32..]);
