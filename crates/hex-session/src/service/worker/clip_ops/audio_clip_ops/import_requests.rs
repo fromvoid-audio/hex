@@ -15,11 +15,12 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
 
         Request::ReplaceClipSampleFile {
             clip,
+            event,
             expected_asset,
             path,
             ..
         } => {
-            if let Err(error) = replace_file(ctx, clip, expected_asset, path) {
+            if let Err(error) = replace_file(ctx, clip, event, expected_asset, path) {
                 ctx.outcome.error = Some(error);
             }
         }
@@ -607,6 +608,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
 fn replace_file(
     ctx: &mut WorkerDispatch<'_>,
     clip: hex_project::ClipId,
+    event: Option<u64>,
     expected_asset: hex_project::AssetId,
     path: PathBuf,
 ) -> Result<(), String> {
@@ -660,35 +662,42 @@ fn replace_file(
     let previous = worker.media.compiled.as_ref().map(|(_, p)| p.as_ref());
     let mut resident = None;
     let (_, revision) = session
-        .replace_prepared_audio_clip_with(prepared, clip, expected_asset, previous, |input| {
-            if let Some(sink) = worker.io.events.resident_audio() {
-                let context = hex_engine::AudioSourceContext {
-                    project_generation: worker.doc.project_generation,
-                    editor_revision: worker.doc.revision.checked_add(1).ok_or(
-                        SessionError::Invalid("sample replacement revision exhausted"),
-                    )?,
-                };
-                let snapshot = resident_audio::prepare_import_playback(
-                    input,
-                    context,
-                    sink,
-                    admission,
-                    worker.media.resident_snapshot.as_ref(),
-                    resident_audio::ImportPlayback::Samples {
-                        audition: None,
-                        cancellation: &cancellation,
-                    },
-                    &mut admit,
-                )?;
-                let revision = Arc::clone(&snapshot.prepared);
-                resident = Some(snapshot);
-                Ok(revision)
-            } else {
-                let revision = crate::import_reuse::prepare_resident_revision(input)?;
-                admit()?;
-                Ok(revision)
-            }
-        })
+        .replace_prepared_audio_clip_with(
+            prepared,
+            clip,
+            event,
+            expected_asset,
+            previous,
+            |input| {
+                if let Some(sink) = worker.io.events.resident_audio() {
+                    let context = hex_engine::AudioSourceContext {
+                        project_generation: worker.doc.project_generation,
+                        editor_revision: worker.doc.revision.checked_add(1).ok_or(
+                            SessionError::Invalid("sample replacement revision exhausted"),
+                        )?,
+                    };
+                    let snapshot = resident_audio::prepare_import_playback(
+                        input,
+                        context,
+                        sink,
+                        admission,
+                        worker.media.resident_snapshot.as_ref(),
+                        resident_audio::ImportPlayback::Samples {
+                            audition: None,
+                            cancellation: &cancellation,
+                        },
+                        &mut admit,
+                    )?;
+                    let revision = Arc::clone(&snapshot.prepared);
+                    resident = Some(snapshot);
+                    Ok(revision)
+                } else {
+                    let revision = crate::import_reuse::prepare_resident_revision(input)?;
+                    admit()?;
+                    Ok(revision)
+                }
+            },
+        )
         .map_err(display)?;
     if let Some(snapshot) = resident {
         worker.media.resident_snapshot = Some(snapshot);

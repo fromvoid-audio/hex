@@ -386,6 +386,7 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
             clip,
             expected_asset,
             asset,
+            ..
         } => {
             describe!("replace_audio_clip_asset"; ["clip" => clip.value(), "expected_asset" => expected_asset.value(), "asset" => asset.value()]; omitted="")
         }

@@ -27,6 +27,7 @@ impl Project {
     pub(super) fn replace_audio_clip_asset(
         &mut self,
         id: ClipId,
+        event: Option<u64>,
         expected_asset: AssetId,
         asset: AssetId,
     ) -> Result<Created, Invalid> {
@@ -37,11 +38,18 @@ impl Project {
         if clip.asset != expected_asset {
             return Err(Invalid("clip media changed since selection"));
         }
-        if asset == expected_asset {
+        if event.is_none() && asset == expected_asset {
             return Err(Invalid("clip already uses this sample"));
         }
         if self.clip_alias(id).is_some() {
             return Err(Invalid("make the clip unique before replacing its sample"));
+        }
+        if let Some(event) = event {
+            let frames = self.existing_import_frames(asset)?;
+            let candidate =
+                crate::audio_event_group::replace_sample(self, &clip, event, asset, frames)?;
+            *self.clip_mut(id)? = candidate;
+            return Ok(Created::None);
         }
         if clip.has_retained_audio_roots() {
             return Err(Invalid("ungroup the clip before replacing its sample"));
@@ -335,6 +343,7 @@ impl Project {
         match command {
             ClipCommand::ImportAudioClipReplacement {
                 clip,
+                event,
                 expected_asset,
                 path,
                 source_sample_rate,
@@ -349,7 +358,7 @@ impl Project {
                     playback_frames,
                     conversion_version,
                 )?;
-                self.replace_audio_clip_asset(clip, expected_asset, asset)?;
+                self.replace_audio_clip_asset(clip, event, expected_asset, asset)?;
                 Ok(Created::Asset(asset))
             }
             ClipCommand::ImportAudioTrack {

@@ -21,6 +21,8 @@ pub enum ClipCommand {
     /// clip in a single candidate. Returns the new asset, never a new clip.
     ImportAudioClipReplacement {
         clip: ClipId,
+        /// A local event identity selects only that event within the clip.
+        event: Option<u64>,
         expected_asset: AssetId,
         path: PathBuf,
         source_sample_rate: u32,
@@ -32,6 +34,8 @@ pub enum ClipCommand {
     /// source interval, processing, placement or other users of either asset.
     ReplaceAudioClipAsset {
         clip: ClipId,
+        /// A local event identity selects only that event within the clip.
+        event: Option<u64>,
         expected_asset: AssetId,
         asset: AssetId,
     },
