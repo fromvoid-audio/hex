@@ -3368,7 +3368,7 @@ fn assert_cursor_keeps_clip_detail(cx: &mut TestAppContext, midi: bool) {
 }
 
 #[gpui::test]
-fn u_moves_arrangement_play_start_and_unlocks_only_on_another_press_at_the_same_position(
+fn u_moves_or_toggles_play_start_and_command_u_unlocks_from_another_position(
     cx: &mut TestAppContext,
 ) {
     cx.update(super::bind_editor_keys);
@@ -3464,6 +3464,23 @@ fn u_moves_arrangement_play_start_and_unlocks_only_on_another_press_at_the_same_
     visual.run_until_parked();
     visual.simulate_keystrokes("u");
     editor.read_with(&visual, |v, _| assert_eq!(v.playback_start_frame(), second));
+
+    let third = editor.read_with(&visual, |v, _| v.interaction.edit_cursor.unwrap().frame);
+    assert_ne!(third, second);
+    visual.simulate_keystrokes("cmd-u");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("locked-play-start-top").is_none());
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.playback_start_frame(), third);
+        assert!(v.interaction.locked_play_start.is_none());
+    });
+    visual.simulate_keystrokes("cmd-u");
+    editor.read_with(&visual, |v, _| {
+        assert!(v.interaction.locked_play_start.is_none());
+        assert_eq!(v.interaction.edit_cursor.unwrap().frame, third);
+        assert!(v.test_probes.last_transport_command.is_none());
+        assert!(v.test_probes.last_enqueued_edit.is_none());
+    });
 }
 
 #[gpui::test]

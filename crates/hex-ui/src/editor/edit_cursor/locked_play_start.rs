@@ -455,9 +455,11 @@ impl EditorView {
         window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        let unlock = event.keystroke.modifiers == Modifiers::command();
         if event.keystroke.key != "u"
-            || event.keystroke.modifiers != Modifiers::default()
-            || self.recording.computer_keyboard.enabled
+            || (!unlock
+                && (event.keystroke.modifiers != Modifiers::default()
+                    || self.recording.computer_keyboard.enabled))
             || !self.focus.is_focused(window)
             || window.context_stack().iter().any(|context| {
                 context.contains("hex_text_editing") || context.contains("hex_text_input")
@@ -471,6 +473,12 @@ impl EditorView {
             return true;
         }
         let _scope = crate::diagnostics::action_scope(cx, "hex_editor::SetArrangementPlayStart");
+        if unlock {
+            if self.interaction.locked_play_start.take().is_some() {
+                cx.notify();
+            }
+            return true;
+        }
         let frame = self.unpinned_playback_start_frame(None, None);
         let pinned_here = !self.interaction.play_start_at_beginning
             && self
