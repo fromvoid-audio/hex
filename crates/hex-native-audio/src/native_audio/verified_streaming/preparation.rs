@@ -34,13 +34,13 @@ impl NativeAudioSink {
                     return;
                 };
                 let projection = DomainSources::capture(
-                    pending.snapshot.canonical(),
+                    pending.snapshot.catalog(),
                     pending.catalog,
                 )
                 .and_then(|sources| {
                     sources
                         .prepare_for_snapshot(
-                            pending.snapshot.canonical(),
+                            pending.snapshot.catalog(),
                             policy.stream,
                             policy.granular,
                             || match edit {
@@ -185,22 +185,22 @@ impl NativeAudioSink {
                     if let Some(domain) = record {
                         domain
                             .sources
-                            .add_required_derived(pending.snapshot.canonical(), cell)?;
+                            .add_required_derived(pending.snapshot.catalog(), cell)?;
                     } else if pending
                         .snapshot
-                        .canonical()
+                        .catalog()
                         .required_plain_pitch_sources()
                         .next()
                         .is_some()
                         || pending
                             .snapshot
-                            .canonical()
+                            .catalog()
                             .required_repitch_sources()
                             .next()
                             .is_some()
                         || pending
                             .snapshot
-                            .canonical()
+                            .catalog()
                             .required_granular_roots(pending.catalog)
                             .next()
                             .is_some()

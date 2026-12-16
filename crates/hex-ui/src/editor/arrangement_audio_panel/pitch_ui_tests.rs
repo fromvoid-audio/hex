@@ -4,7 +4,28 @@ use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point};
 #[gpui::test]
 fn pitch_is_a_dial_and_cancel_keeps_canonical_audio_unchanged(cx: &mut TestAppContext) {
     cx.update(hex_widgets::bind_numeric_control_keys);
-    let (handle, editor, _, _) = super::super::super::clip_view_ui_test::audio_detail_fixture(cx);
+    use crate::editor::device_panel::tests::eq_ui_tests::graph_layout_tests::{
+        headless_status_output, status_fixture_guard,
+    };
+    let _guard = status_fixture_guard();
+    let (mut output, _callback) = headless_status_output();
+    let control = output.take_client().unwrap();
+    control
+        .status()
+        .unwrap()
+        .playing
+        .store(true, std::sync::atomic::Ordering::Release);
+    let (handle, editor, _, clip) =
+        super::super::super::clip_view_ui_test::audio_detail_fixture(cx);
+    editor.update(cx, |v, _| {
+        v.audio = Some(crate::editor_backend::EditorAudio {
+            control,
+            sample_rate: 48_000,
+            label: "pitch audition fixture".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
+    });
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let before = editor.read_with(cx, |v, _| v.state.as_ref().unwrap().project.snapshot());
@@ -34,12 +55,21 @@ fn pitch_is_a_dial_and_cancel_keeps_canonical_audio_unchanged(cx: &mut TestAppCo
     visual.simulate_mouse_move(up, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(cx, |v, cx| {
-        assert_ne!(
-            v.audio_detail.clip_controls.numbers[&Field::Pitch]
-                .entity
-                .read(cx)
-                .value(),
-            0.
+        let value = v.audio_detail.clip_controls.numbers[&Field::Pitch]
+            .entity
+            .read(cx)
+            .value();
+        assert_ne!(value, 0.);
+        let held = v
+            .service
+            .held_arrangement_gain_audition_for_test()
+            .expect("pitch audition before release");
+        assert_eq!(
+            held.edit,
+            hex_session::service::GainEdit::Pitch {
+                clip,
+                cents: value as i16
+            }
         );
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
         assert!(v.test_probes.last_enqueued_edit.is_none());
@@ -50,6 +80,11 @@ fn pitch_is_a_dial_and_cancel_keeps_canonical_audio_unchanged(cx: &mut TestAppCo
     editor.read_with(cx, |v, _| {
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
         assert!(v.test_probes.last_enqueued_edit.is_none());
+        assert!(
+            v.service
+                .held_arrangement_gain_audition_for_test()
+                .is_none()
+        );
         assert!(!v.audio_detail.clip_controls.has_pending());
     });
 }

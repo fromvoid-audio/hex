@@ -1,6 +1,45 @@
 //! Numeric slider and toggle widget builders for arrangement audio clip controls.
 use super::*;
 
+fn pitch_audition(
+    view: &EditorView,
+    window: ClipWindow,
+    value: f64,
+) -> Option<hex_session::service::GainEdit> {
+    use hex_project::{ClipCommand, ClipEdit};
+    use hex_session::service::GainEdit;
+    if view.edit_pending()
+        || !clip_window_is_current(view, window)
+        || value == f64::from(window.pitch_cents)
+    {
+        return None;
+    }
+    let command = crate::editor::musical_audio_controls::pitch_command(
+        &view.state.as_ref()?.project,
+        window.clip,
+        value,
+        view.selected_clip_count() > 1,
+    )
+    .ok()?;
+    let Request::Edit(Command::Clip(command)) = view
+        .resolve_clip_action_scope(Request::Edit(command), false)
+        .ok()?
+    else {
+        return None;
+    };
+    match *command {
+        ClipCommand::SetAudioClipPitch { clip, cents } => Some(GainEdit::Pitch { clip, cents }),
+        ClipCommand::EditClips {
+            clips,
+            edit: ClipEdit::PitchBy { cents },
+        } => Some(GainEdit::SelectionPitch {
+            clips: clips.into(),
+            cents,
+        }),
+        _ => None,
+    }
+}
+
 pub(in crate::editor::arrangement_audio_panel) fn number(
     view: &mut EditorView,
     window: ClipWindow,
@@ -55,6 +94,21 @@ pub(in crate::editor::arrangement_audio_panel) fn number(
         });
         entity.update(cx, |n, cx| n.set_tab_navigation(true, cx));
         let sub = cx.subscribe(&entity, move |view, _, e: &NumericControlEvent, cx| {
+            if field == Field::Pitch {
+                match e.phase {
+                    NumericEventPhase::Change if e.gesture.is_some() => {
+                        let edit = pitch_audition(view, window, e.value);
+                        view.audio_detail.clip_controls.pitch_preview =
+                            edit.as_ref().map(|_| window);
+                        view.set_held_gain_audition(edit);
+                    }
+                    NumericEventPhase::Cancel => {
+                        view.audio_detail.clip_controls.pitch_preview = None;
+                        view.set_held_gain_audition(None);
+                    }
+                    _ => {}
+                }
+            }
             if field == Field::Gain {
                 match e.phase {
                     NumericEventPhase::Change | NumericEventPhase::Commit
@@ -144,7 +198,7 @@ pub(in crate::editor::arrangement_audio_panel) fn number(
                         absolute_command(window, field, e.value, multiple)
                     };
                     if let Some(command) = command {
-                        if field == Field::Gain {
+                        if matches!(field, Field::Gain | Field::Pitch) {
                             view.finish_gain_audition();
                         } else if field == Field::PlayStart {
                             view.finish_held_play_start_audition();
