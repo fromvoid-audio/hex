@@ -24,6 +24,9 @@ fn running_mixed_track_reorder_undo_and_redo_keep_the_bed_and_replace_each_worke
 }
 
 fn run_mixed_track_reorder(check_history: bool) {
+    if std::env::var_os("HEX_RESTART_FIXTURE_CHILD").is_none() {
+        return state::run_restart_fixture("37");
+    }
     const RATE: u32 = 48_000;
     const FADE: usize = 240;
     const DELAY_QUANTA: usize = 6;

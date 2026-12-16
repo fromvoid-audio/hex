@@ -94,11 +94,21 @@ fn running_resident_track_vst3_effect_move_undo_redo_install_fresh_workers() {
 enum MoveCase {
     Fresh,
     FreshHistory,
+    EmptyThird,
     Confirmed,
     Cancelled,
 }
 
+#[test]
+#[ignore = "explicit original SDK helper and source fixtures required"]
+fn empty_third_track_keeps_the_direct_effect_move() {
+    run_track_effect_move(MoveCase::EmptyThird);
+}
+
 fn run_track_effect_move(case: MoveCase) {
+    if std::env::var_os("HEX_RESTART_FIXTURE_CHILD").is_none() {
+        return state::run_restart_fixture("37");
+    }
     let approve_interruption = case == MoveCase::Confirmed;
     let _native = native_fixture();
     let files = Files::new();
@@ -136,8 +146,16 @@ fn run_track_effect_move(case: MoveCase) {
     let receiver = receiver.id();
     let (pair_revision, _) = h.applied(first_revision);
     let pair_revision = if approve_interruption {
-        // An independent third row deliberately stays on the existing
-        // approved interrupted move policy.
+        // A populated bystander cannot use the empty-row direct cut.
+        let third = h.run(Request::Import(files.constant_wav(
+            "bystander.wav",
+            48_000,
+            FRAMES,
+            &[0],
+        )));
+        assert!(third.error.is_none(), "{:?}", third.error);
+        h.applied(pair_revision).0
+    } else if case == MoveCase::EmptyThird {
         h.run(Request::Edit(Command::from(
             hex_project::TrackCommand::AddTrack {
                 name: "third".into(),
