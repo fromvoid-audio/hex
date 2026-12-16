@@ -8,6 +8,7 @@ use hex_project::{
 #[ignore = "explicit source-bound signed SDK receipts required"]
 fn fresh_selected_lookup_finds_raw_zero_beyond_the_first_page_without_inventory() {
     const CHILD: &str = "HEX_DESKTOP_SELECTED_LOOKUP_CHILD";
+    const INVENTORY: u16 = 4274;
     if std::env::var_os(CHILD).is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -18,7 +19,7 @@ fn fresh_selected_lookup_finds_raw_zero_beyond_the_first_page_without_inventory(
             ])
             .env(CHILD, "1")
             .env("HEX_ORIGINAL_INSTANCE_VARIANT", "80")
-            .env("HEX_ORIGINAL_PARAMETER_INVENTORY", "9")
+            .env("HEX_ORIGINAL_PARAMETER_INVENTORY", INVENTORY.to_string())
             .output()
             .unwrap();
         assert!(
@@ -108,13 +109,17 @@ fn fresh_selected_lookup_finds_raw_zero_beyond_the_first_page_without_inventory(
             }
         }
     }
-    for hint in [None, Some(8), Some(4)] {
+    // The signed fixture puts raw ID zero last in enumeration order.
+    let page_size = u16::try_from(hex_audio::plugin_worker::PARAMETER_PAGE_SIZE).unwrap();
+    let last_page = (INVENTORY - 1) / page_size * page_size;
+    assert!(last_page > page_size, "fixture needs a stale middle page");
+    for hint in [None, Some(last_page), Some(page_size)] {
         assert_eq!(
             crate::native_audio::plugins::Plugins::lookup_authored_target_for_test(
                 control, binding, 0, hint
             )
             .unwrap(),
-            (0, 8)
+            (0, last_page)
         );
     }
     assert!(
