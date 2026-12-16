@@ -460,29 +460,76 @@ fn automated_hybrid_track_matches_static_unity_oracle_and_tempo_edit_reprepares_
         Tempo::new(60_000_000).unwrap(),
     )];
     f.editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 8).unwrap();
-    // Keep the old beat under the new map, without implicit gain smoothing.
+    // Keep the old beat under the new map, with a 5 ms blend into the remapped lane.
     let frame = f.editor.project().tempo_map().beat_to_frame(beat).unwrap();
     assert_eq!(frame, 24_000);
     let r = revision(&f);
     let mut next = SessionPlayback::new(r).unwrap();
     next.try_inherit_state_from(&mut old).unwrap();
     assert_eq!(next.arrangement_frame(), frame);
-    let mut sample = [[0.0; 2]; 1];
+    let mut sample = vec![[0.0; 2]; 2_401]; // Through the 50 ms release endpoint.
     next.render(&mut sample).unwrap();
-    // The retained shared MIDI source keeps its performance clock while the
-    // Arrangement gain follows the remapped musical cursor. Use an independent
-    // unity-gain render at that source clock and apply the beat-1/2 gain.
-    let mut unity_snapshot = f.editor.project().snapshot();
-    unity_snapshot.tracks[0].gain = 1.0;
-    unity_snapshot.tracks[0].gain_envelope.clear();
+
+    // A tempo edit releases the held gate at its old performance clock,
+    // freezing its gain at the cut. Render that note-off independently at
+    // the original tempo, without the audio clip or the edited fader.
+    let mut release = oracle.editor.project().snapshot();
+    release.tracks[0].gain = 0.5;
+    let hex_project::TrackContentSnapshot::Hybrid { audio_clips, .. } =
+        &mut release.tracks[0].content
+    else {
+        panic!("expected hybrid track")
+    };
+    audio_clips.clear();
+    let hex_project::TrackContentSnapshot::Hybrid { midi_clips, .. } =
+        &mut release.tracks[1].content
+    else {
+        panic!("expected hybrid track")
+    };
+    midi_clips[0].notes[0].duration_raw = beat.raw();
+    let tail = arrangement(&Fixture {
+        editor: Editor::new(Project::from_snapshot(release).unwrap(), 8).unwrap(),
+        ..oracle
+    });
+    assert_ne!(tail[12_000], [0.0; 2]);
+    assert_eq!(tail[14_400], [0.0; 2]);
+    for (i, frame) in sample.iter().enumerate() {
+        let target = (24_000 + i) as f32 / 48_000.0;
+        let gain = handoff_gain(11_999.0 / 24_000.0, target, i);
+        let [left, right] = tail[12_000 + i];
+        assert_eq!(
+            *frame,
+            [0.25 * gain + left, -0.5 * gain + right],
+            "frame {i}"
+        );
+    }
+}
+
+// 48 kHz fixtures blend the last applied gain into the moving target over 5 ms.
+fn handoff_gain(from: f32, target: f32, offset: usize) -> f32 {
+    if offset + 1 >= 240 {
+        return target;
+    }
+    from + (target - from) * ((offset + 1) as f32 / 240.0)
+}
+
+fn unity_effect_history(f: &Fixture) -> [[f32; 2]; 12] {
+    let mut snapshot = f.editor.project().snapshot();
+    let track = &mut snapshot.tracks[0];
+    track.gain_touch_spans.clear();
+    track.gain_envelope.clear();
+    track.gain = 1.0;
     let unity = Fixture {
-        editor: Editor::new(Project::from_snapshot(unity_snapshot).unwrap(), 8).unwrap(),
+        editor: Editor::new(Project::from_snapshot(snapshot).unwrap(), 8).unwrap(),
         track: f.track,
         asset: f.asset,
         frames: f.frames,
     };
-    let source = arrangement(&unity)[12_000];
-    assert_eq!(sample[0], [source[0] * 0.5, source[1] * 0.5]);
+    let mut oracle = playback(&unity);
+    oracle.render(&mut [[0.0; 2]; 4]).unwrap();
+    let mut output = [[0.0; 2]; 12];
+    oracle.render(&mut output).unwrap();
+    output
 }
 
 #[test]
@@ -557,9 +604,10 @@ fn detached_effect_tail_freezes_the_effective_transition_gain_and_current_gain_e
         &mut f,
         vec![point(BeatTime::ZERO, 0.75, GainInterpolation::Step)],
     );
-    let mut oracle = playback(&f);
-    oracle.render(&mut [[0.0; 2]; 4]).unwrap();
-    oracle.render(&mut expected).unwrap();
+    for (i, frame) in unity_effect_history(&f).into_iter().enumerate() {
+        let gain = handoff_gain(3.0 / 8.0, 0.75, i);
+        expected[i] = frame.map(|x| x * gain);
+    }
     let mut next = SessionPlayback::new(revision(&f)).unwrap();
     next.try_inherit_state_from(&mut old).unwrap();
     next.render(&mut actual).unwrap();
