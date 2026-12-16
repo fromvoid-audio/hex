@@ -71,11 +71,20 @@ fn adjacent(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-// Four receipts per bucket keep common large drops from repeatedly displacing
-// each other's analysis. Total private metadata stays bounded to 4096 files.
+// Probe the original four lanes first so existing receipts remain usable.
+// Independent overflow buckets spread stems that collide in the primary table
+// across 16,384 additional slots. At most eight probes and 20,480 files total.
+const RECEIPT_LANES: usize = 4;
+
 fn receipts<'a>(dir: &'a Path, id: &[u8; 32]) -> impl Iterator<Item = PathBuf> + 'a {
     let bucket = u16::from_be_bytes([id[0], id[1]]) >> 6;
-    (0..4).map(move |lane| dir.join(format!("receipt-{bucket:03x}-{lane}")))
+    let overflow = u16::from_be_bytes([id[3], id[4]]) >> 4;
+    (0..RECEIPT_LANES)
+        .map(move |lane| dir.join(format!("receipt-{bucket:03x}-{lane}")))
+        .chain(
+            (0..RECEIPT_LANES)
+                .map(move |lane| dir.join(format!("receipt-overflow-{overflow:03x}-{lane}"))),
+        )
 }
 
 fn stored_receipt(path: &Path) -> Option<[u8; 64]> {
@@ -195,7 +204,7 @@ pub fn publish(dir: &Path, source: &Path, stamp: &[u8], bytes: &[u8]) -> io::Res
         }
     }
     let slot = matched
-        .or_else(|| receipts(dir, &id).nth(usize::from(id[2]) % 4))
+        .or_else(|| receipts(dir, &id).nth(usize::from(id[2]) % (2 * RECEIPT_LANES)))
         .ok_or(io::ErrorKind::InvalidData)?;
     seal.persist(slot).map_err(|e| e.error)?;
     Ok(())
@@ -366,13 +375,13 @@ mod tests {
         let private = d.path().join("receipts");
         let volume = crate::volume_identity::for_path(d.path()).unwrap();
         let mut buckets = std::collections::BTreeMap::<u16, Vec<u32>>::new();
-        let stamps = (0..8192u32)
+        let stamps = (0..16384u32)
             .find_map(|stamp| {
                 let hash = receipt_id(&volume, &stamp.to_le_bytes());
                 let slot = u16::from_be_bytes([hash[0], hash[1]]) >> 6;
                 let hits = buckets.entry(slot).or_default();
                 hits.push(stamp);
-                (hits.len() == 4).then(|| hits.clone())
+                (hits.len() == 8).then(|| hits.clone())
             })
             .unwrap();
         let start = std::sync::Barrier::new(stamps.len());
@@ -403,7 +412,6 @@ mod tests {
         let stamp = b"new source";
         let volume = crate::volume_identity::for_path(d.path()).unwrap();
         let id = receipt_id(&volume, stamp);
-        let selected = usize::from(id[2]) % 4;
         for (i, slot) in receipts(&private, &id).enumerate() {
             fs::write(slot, [i as u8; 64]).unwrap();
         }
@@ -413,15 +421,17 @@ mod tests {
             load(&private, &wav, stamp, 5, || false).as_deref(),
             Some(&b"peaks"[..])
         );
+        let mut replacements = 0;
         for (i, slot) in receipts(&private, &id).enumerate() {
             let record = stored_receipt(&slot).unwrap();
-            if i == selected {
-                assert_eq!(record[..32], id);
+            if record[..32] == id {
+                replacements += 1;
                 fs::write(slot, b"partial").unwrap();
             } else {
                 assert_eq!(record, [i as u8; 64]);
             }
         }
+        assert_eq!(replacements, 1);
         assert!(load(&private, &wav, stamp, 5, || false).is_none());
         let again = d.path().join("again.wav");
         publish(&private, &again, stamp, b"fresh").unwrap();
@@ -429,7 +439,7 @@ mod tests {
             load(&private, &again, stamp, 5, || false).as_deref(),
             Some(&b"fresh"[..])
         );
-        assert_eq!(fs::read_dir(private).unwrap().count(), 4);
+        assert_eq!(fs::read_dir(private).unwrap().count(), 2 * RECEIPT_LANES);
     }
 
     #[test]
