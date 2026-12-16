@@ -10,6 +10,7 @@ pub enum Request {
         project_generation: u64,
         revision: u64,
         clip: hex_project::ClipId,
+        event: Option<u64>,
         expected_asset: hex_project::AssetId,
         path: PathBuf,
     },

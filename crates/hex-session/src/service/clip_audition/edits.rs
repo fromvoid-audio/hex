@@ -7,6 +7,7 @@ use super::*;
 pub struct ArrangementFileAudition {
     pub context: hex_engine::AudioSourceContext,
     pub clip: ClipId,
+    pub event: Option<u64>,
     pub expected_asset: hex_project::AssetId,
     pub path: PathBuf,
 }
@@ -17,6 +18,7 @@ impl ArrangementFileAudition {
             project_generation: self.context.project_generation,
             revision: self.context.editor_revision,
             clip: self.clip,
+            event: self.event,
             expected_asset: self.expected_asset,
             path: self.path,
         }
@@ -29,6 +31,7 @@ impl ArrangementFileAudition {
 pub struct ArrangementSampleAudition {
     pub context: hex_engine::AudioSourceContext,
     pub clip: ClipId,
+    pub event: Option<u64>,
     pub expected_asset: hex_project::AssetId,
     pub asset: hex_project::AssetId,
 }
@@ -37,6 +40,7 @@ impl ArrangementSampleAudition {
     pub fn command(self) -> Command {
         Command::from(hex_project::ClipCommand::ReplaceAudioClipAsset {
             clip: self.clip,
+            event: self.event,
             expected_asset: self.expected_asset,
             asset: self.asset,
         })

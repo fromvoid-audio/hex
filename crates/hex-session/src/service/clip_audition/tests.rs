@@ -578,6 +578,7 @@ fn replacing_a_sample_choice_cancels_preparation_and_only_matches_the_latest_com
     let first = ArrangementSampleAudition {
         context: source.context,
         clip: source.anchor,
+        event: None,
         expected_asset: asset("original.wav"),
         asset: asset("first.wav"),
     };
@@ -594,6 +595,11 @@ fn replacing_a_sample_choice_cancels_preparation_and_only_matches_the_latest_com
     assert!(mailbox.claim(Target::Sample(first)).is_none());
     assert!(!latest.matches_release(&Request::Edit(first.command())));
     assert!(latest.matches_release(&Request::Edit(second.command())));
+    let event = ArrangementSampleAudition {
+        event: Some(1),
+        ..second
+    };
+    assert!(!latest.matches_release(&Request::Edit(event.command())));
     let preparing = mailbox.claim(latest).unwrap();
     mailbox.clear(Some(Kind::Sample), false);
     assert!(preparing.load(Ordering::Acquire));

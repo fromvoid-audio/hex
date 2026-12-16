@@ -12,7 +12,7 @@ pub(crate) struct PreparedAudioClipImport<'a> {
     pub(crate) bounce: Option<hex_project::ClipId>,
 }
 
-fn new_import_asset(
+pub(crate) fn new_import_asset(
     original: &hex_project::Project,
     candidate: &hex_project::Project,
     media: &crate::audio_sources::MediaBank,
@@ -41,11 +41,13 @@ impl PreparedImport {
     pub(crate) fn replacement_command(
         &self,
         clip: hex_project::ClipId,
+        event: Option<u64>,
         expected_asset: AssetId,
     ) -> Result<Command, SessionError> {
         Ok(Command::from(
             hex_project::ClipCommand::ImportAudioClipReplacement {
                 clip,
+                event,
                 expected_asset,
                 path: self.path.clone(),
                 source_sample_rate: self.source_sample_rate,
@@ -359,6 +361,7 @@ impl Session {
         self.replace_prepared_audio_clip_with(
             prepared,
             clip,
+            None,
             expected_asset,
             previous,
             crate::import_reuse::prepare_resident_revision,
@@ -369,6 +372,7 @@ impl Session {
         &mut self,
         prepared: PreparedImport,
         clip: hex_project::ClipId,
+        event: Option<u64>,
         expected_asset: AssetId,
         previous: Option<&hex_engine::PreparedRevision>,
         prepare: impl FnOnce(import_batch::Preparation<'_>) -> Result<T, SessionError>,
@@ -381,12 +385,13 @@ impl Session {
         if let Some(asset) = self.reusable_import_asset(&prepared) {
             let command = Command::from(hex_project::ClipCommand::ReplaceAudioClipAsset {
                 clip,
+                event,
                 expected_asset,
                 asset,
             });
             return self.prepare_existing_media_edit(command, previous, prepare);
         }
-        let command = prepared.replacement_command(clip, expected_asset)?;
+        let command = prepared.replacement_command(clip, event, expected_asset)?;
         self.prepare_new_clip_media(prepared, command, previous, prepare)
     }
 

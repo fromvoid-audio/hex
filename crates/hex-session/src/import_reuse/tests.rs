@@ -434,12 +434,13 @@ fn replacement_is_prepared_before_commit_and_reuses_the_original_on_return() {
     let before = session.project().clone();
     let totals = residency(&session);
     let command = prepared(&second)
-        .replacement_command(clip, original)
+        .replacement_command(clip, None, original)
         .unwrap();
     assert!(session.validate_prepared_command(&command).is_err());
     let failed = session.replace_prepared_audio_clip_with(
         prepared(&second),
         clip,
+        None,
         original,
         None,
         |candidate| {

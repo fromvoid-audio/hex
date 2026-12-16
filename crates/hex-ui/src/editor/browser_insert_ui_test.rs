@@ -2167,3 +2167,63 @@ fn marked_sample_reuses_project_asset_until_clip_copy(cx: &mut TestAppContext) {
         assert!(view.browser.marked_sample.is_none());
     });
 }
+
+#[gpui::test]
+fn event_replacement_toolbar_previews_cancels_and_accepts_a_double_click(cx: &mut TestAppContext) {
+    let (handle, editor, dir, path) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1400.), px(900.)));
+    let track = select_sample(&editor, visual);
+    let original = dir.root().join("original.wav");
+    std::fs::write(&original, mono_pcm_wav(48000)).unwrap();
+    editor.update(visual, |view, cx| view.insert_browser_audio(original, cx));
+    receive_worker(&editor, visual, false);
+    let (clip, revision) = editor.update(visual, |view, cx| {
+        let state = view.state.as_ref().unwrap();
+        let clip = state.project.track(track).unwrap().clips()[0].clone();
+        view.selected_clip = Some(clip.id());
+        view.audio_detail.clip_view_open = true;
+        view.device_panel.active = false;
+        view.browser.open = false;
+        cx.notify();
+        (clip, state.revision)
+    });
+    visual.run_until_parked();
+    let click = |visual: &mut VisualTestContext, id: &'static str| {
+        let bounds = visual
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        visual.simulate_click(bounds.center(), Modifiers::default());
+        visual.run_until_parked();
+    };
+    let body = visual.debug_bounds("audio-event-1").unwrap();
+    visual.simulate_click(
+        gpui::point(body.center().x, body.top() + px(10.)),
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    click(visual, "audio-event-replace");
+    click(visual, "browser-entry-0");
+    editor.read_with(visual, |view, _| {
+        assert_eq!(view.browser.replacement_file.as_ref(), Some(&path));
+        assert!(view.browser.playback_output.is_none());
+    });
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    editor.read_with(visual, |view, _| {
+        assert!(view.browser.replacement_file.is_none());
+        assert_eq!(view.state.as_ref().unwrap().revision, revision);
+    });
+    click(visual, "audio-event-replace");
+    let at = visual.debug_bounds("browser-entry-0").unwrap().center();
+    super::search_selection::double_click_at(visual, at, 1);
+    receive_worker(&editor, visual, false);
+    editor.read_with(visual, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        assert_eq!(state.revision, revision + 1, "{:?}", view.error);
+        assert_eq!(state.project.track(track).unwrap().clips().len(), 1);
+        let events = state.project.clip(clip.id()).unwrap().audio_events();
+        let root = events.retained_source(events.events[0].source).unwrap();
+        assert_eq!(state.project.asset(root.clip.asset()).unwrap().path(), path);
+    });
+}

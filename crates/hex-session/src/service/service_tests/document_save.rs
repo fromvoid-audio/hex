@@ -1350,6 +1350,7 @@ fn sample_replacement_is_one_edit_and_reopens_with_the_chosen_media() {
             editor_revision: before.revision,
         },
         clip,
+        event: None,
         expected_asset: source.asset(),
         asset,
     };
@@ -1393,6 +1394,7 @@ fn replacing_from_a_file_rejects_stale_and_broken_choices_and_reopens() {
         project_generation: 0,
         revision,
         clip: clip.id(),
+        event: None,
         expected_asset: clip.asset(),
         path: other.clone(),
     };

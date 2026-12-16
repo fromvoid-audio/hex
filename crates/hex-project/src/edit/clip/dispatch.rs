@@ -69,9 +69,10 @@ impl Project {
             }
             ClipCommand::ReplaceAudioClipAsset {
                 clip,
+                event,
                 expected_asset,
                 asset,
-            } => self.replace_audio_clip_asset(clip, expected_asset, asset),
+            } => self.replace_audio_clip_asset(clip, event, expected_asset, asset),
             ClipCommand::CopyConsoleClipToArrangement {
                 source_track,
                 scene,

@@ -336,6 +336,22 @@ impl EditorView {
         ))
     }
 
+    pub(super) fn selected_sample_event(&self) -> Option<u64> {
+        let editor = &self.audio_detail.event;
+        if !self.audio_detail.clip_view_open
+            || editor.source_view
+            || editor.owner != Some((self.selected_clip?, self.project_generation))
+            || self.detail_clip_id() != self.selected_clip
+            || editor.retained_selection.is_some()
+            || !editor.retained_ancestors.is_empty()
+            || editor.pending.is_some()
+            || editor.gesture.is_some()
+        {
+            return None;
+        }
+        editor.selected
+    }
+
     fn event_context(&self) -> Option<(ClipId, AudioClipEdit, u64)> {
         let state = self.state.as_ref()?;
         let clip = self.detail_clip_id()?;
