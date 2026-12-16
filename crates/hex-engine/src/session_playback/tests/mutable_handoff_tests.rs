@@ -342,6 +342,8 @@ fn profile_mutable_occurrence_suppression_handoff() {
         TrackContentSnapshot::Audio(_) => panic!("profile fixture has MIDI content"),
     };
     let notes = &mut clips[0].notes;
+    // Start the chord at 40 so the original note does not duplicate pitch 60.
+    notes[0].pitch = 40;
     for index in 1..64_u64 {
         notes.push(MidiNoteSnapshot {
             active: true,
