@@ -11,6 +11,7 @@ pub(super) fn slider_row(
     let Some(state) = view.state.as_ref() else {
         return div();
     };
+    let target = view.processing_event(clip_id);
     let key = (clip_id, view.project_generation, state.revision);
     if view.audio_detail.warp_sliders.key != Some(key)
         && (!view.audio_detail.clip_controls.has_pending()
@@ -53,7 +54,8 @@ pub(super) fn slider_row(
                 if event.phase != NumericEventPhase::Commit {
                     return;
                 }
-                if view.project_generation != key.1
+                if view.processing_event(clip_id) != target
+                    || view.project_generation != key.1
                     || view.edit_pending()
                     || view
                         .state
@@ -75,6 +77,15 @@ pub(super) fn slider_row(
                 let multiple = view.selected_clip_count() > 1;
                 let result = if focused_source {
                     point_command(&state.project, clip_id, slider_key, event.value)
+                } else if let Some(target) = target {
+                    target
+                        .mode
+                        .ok_or(hex_project::Invalid("enable event warp first"))
+                        .and_then(|mode| {
+                            parameter_action(mode, slider_key, event.value)?
+                                .map(|action| actions::event_command(clip_id, target, action))
+                                .transpose()
+                        })
                 } else {
                     warp_param_command(&state.project, clip_id, slider_key, event.value, multiple)
                 };
@@ -160,63 +171,8 @@ pub(in crate::editor::musical_audio_controls) fn warp_param_command(
         .and_then(|edit| edit.domain.warp.as_ref())
         .ok_or(Invalid("enable warp to edit its parameters"))?
         .mode;
-    let action = match (key, mode) {
-        (SliderKey::Grain, WarpMode::Tones { grain_ms } | WarpMode::Texture { grain_ms, .. }) => {
-            if !(8.0..=200.0).contains(&value) {
-                return Err(Invalid("grain size must be within 8..=200 ms"));
-            }
-            let target = value.round() as i32;
-            let delta = target - i32::from(grain_ms);
-            if delta == 0 {
-                return Ok(None);
-            }
-            Action::Grain(delta as i16)
-        }
-        (SliderKey::Jitter, WarpMode::Texture { fluctuation, .. }) => {
-            if !(0.0..=100.0).contains(&value) {
-                return Err(Invalid("jitter must be within 0..=100%"));
-            }
-            let target = value.round() as i16;
-            let delta = target - i16::from(fluctuation);
-            if delta == 0 {
-                return Ok(None);
-            }
-            Action::Fluctuation(delta as i8)
-        }
-        (SliderKey::BeatsEnvelope, WarpMode::Beats { decay, .. }) => {
-            if !(0.0..=100.0).contains(&value) {
-                return Err(Invalid("beats envelope must be within 0..=100"));
-            }
-            let target = value.round() as i16;
-            let delta = target - i16::from(decay);
-            if delta == 0 {
-                return Ok(None);
-            }
-            Action::Decay(delta as i8)
-        }
-        (SliderKey::Formants, WarpMode::ComplexPro { formants, .. }) => {
-            if !(0.0..=100.0).contains(&value) {
-                return Err(Invalid("formants must be within 0..=100%"));
-            }
-            let target = value.round() as i16;
-            let delta = target - i16::from(formants);
-            if delta == 0 {
-                return Ok(None);
-            }
-            Action::Formants(delta as i8)
-        }
-        (SliderKey::ComplexEnvelope, WarpMode::ComplexPro { envelope, .. }) => {
-            if !(32.0..=512.0).contains(&value) {
-                return Err(Invalid("envelope must be within 32..=512"));
-            }
-            let target = value.round() as i32;
-            let delta = target - i32::from(envelope);
-            if delta == 0 {
-                return Ok(None);
-            }
-            Action::Resolution(delta as i16)
-        }
-        _ => return Err(Invalid("parameter is not active for the current warp mode")),
+    let Some(action) = parameter_action(mode, key, value)? else {
+        return Ok(None);
     };
     let command = if multiple {
         actions::selection_command(project, id, action)?
@@ -314,4 +270,71 @@ fn exact_frame(value: f64) -> Result<u64, hex_project::Invalid> {
         return Err(hex_project::Invalid("frame value is out of range"));
     }
     Ok(value.round() as u64)
+}
+
+fn parameter_action(
+    mode: WarpMode,
+    key: SliderKey,
+    value: f64,
+) -> Result<Option<Action>, hex_project::Invalid> {
+    use hex_project::Invalid;
+    let action = match (key, mode) {
+        (SliderKey::Grain, WarpMode::Tones { grain_ms } | WarpMode::Texture { grain_ms, .. }) => {
+            if !(8.0..=200.0).contains(&value) {
+                return Err(Invalid("grain size must be within 8..=200 ms"));
+            }
+            let target = value.round() as i32;
+            let delta = target - i32::from(grain_ms);
+            if delta == 0 {
+                return Ok(None);
+            }
+            Action::Grain(delta as i16)
+        }
+        (SliderKey::Jitter, WarpMode::Texture { fluctuation, .. }) => {
+            if !(0.0..=100.0).contains(&value) {
+                return Err(Invalid("jitter must be within 0..=100%"));
+            }
+            let target = value.round() as i16;
+            let delta = target - i16::from(fluctuation);
+            if delta == 0 {
+                return Ok(None);
+            }
+            Action::Fluctuation(delta as i8)
+        }
+        (SliderKey::BeatsEnvelope, WarpMode::Beats { decay, .. }) => {
+            if !(0.0..=100.0).contains(&value) {
+                return Err(Invalid("beats envelope must be within 0..=100"));
+            }
+            let target = value.round() as i16;
+            let delta = target - i16::from(decay);
+            if delta == 0 {
+                return Ok(None);
+            }
+            Action::Decay(delta as i8)
+        }
+        (SliderKey::Formants, WarpMode::ComplexPro { formants, .. }) => {
+            if !(0.0..=100.0).contains(&value) {
+                return Err(Invalid("formants must be within 0..=100%"));
+            }
+            let target = value.round() as i16;
+            let delta = target - i16::from(formants);
+            if delta == 0 {
+                return Ok(None);
+            }
+            Action::Formants(delta as i8)
+        }
+        (SliderKey::ComplexEnvelope, WarpMode::ComplexPro { envelope, .. }) => {
+            if !(32.0..=512.0).contains(&value) {
+                return Err(Invalid("envelope must be within 32..=512"));
+            }
+            let target = value.round() as i32;
+            let delta = target - i32::from(envelope);
+            if delta == 0 {
+                return Ok(None);
+            }
+            Action::Resolution(delta as i16)
+        }
+        _ => return Err(Invalid("parameter is not active for the current warp mode")),
+    };
+    Ok(Some(action))
 }

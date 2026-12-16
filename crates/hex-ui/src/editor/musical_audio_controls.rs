@@ -16,9 +16,39 @@ const PAGE: usize = 8;
 
 #[derive(Clone, Copy)]
 struct Capture {
+    event: Option<EventTarget>,
     clip: ClipId,
     revision: u64,
     generation: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct EventTarget {
+    pub id: u64,
+    pub ancestors: [u64; hex_project::MAX_RETAINED_AUDIO_DEPTH],
+    pub cents: i16,
+    pub enabled: bool,
+    pub mode: Option<WarpMode>,
+}
+
+impl EventTarget {
+    pub(super) fn path(self) -> Vec<u64> {
+        self.ancestors
+            .into_iter()
+            .take_while(|id| *id != 0)
+            .chain([self.id])
+            .collect()
+    }
+    pub(super) fn warp(self, clip: ClipId, mode: Option<WarpMode>) -> hex_project::Command {
+        hex_project::ClipCommand::EditAudioEvents {
+            clip,
+            operation: hex_project::AudioEventEdit::SetWarpMode {
+                path: self.path(),
+                mode,
+            },
+        }
+        .into()
+    }
 }
 
 pub(super) fn warp_command(
@@ -29,11 +59,25 @@ pub(super) fn warp_command(
         .state
         .as_ref()
         .ok_or(hex_project::Invalid("project unavailable"))?;
-    if view.selected_clip_count() > 1 {
+    if let Some(target) = view.processing_event(clip) {
+        Ok(target.warp(
+            clip,
+            (!target.enabled).then(|| target.mode.unwrap_or(modes()[0])),
+        ))
+    } else if view.selected_clip_count() > 1 {
         actions::selection_command(&state.project, clip, Action::Warp)
     } else {
         command(&state.project, clip, Action::Warp)
     }
+}
+
+pub(super) fn pitch_cents(value: f64) -> Result<i16, hex_project::Invalid> {
+    if !value.is_finite() || value.fract() != 0. || !(-4800.0..=4800.0).contains(&value) {
+        return Err(hex_project::Invalid(
+            "pitch must be whole cents between -4800 and 4800",
+        ));
+    }
+    Ok(value as i16)
 }
 
 /// A numeric pitch draft preserves the former relative selected-clip semantics.
@@ -45,20 +89,14 @@ pub(super) fn pitch_command(
     value: f64,
     multiple: bool,
 ) -> Result<hex_project::Command, hex_project::Invalid> {
-    if !value.is_finite() || value.fract() != 0. || !(-4800.0..=4800.0).contains(&value) {
-        return Err(hex_project::Invalid(
-            "pitch must be whole cents between -4800 and 4800",
-        ));
-    }
+    let cents = pitch_cents(value)?;
     let source = project
         .clip(clip)
         .ok_or(hex_project::Invalid("audio clip no longer exists"))?;
     let current = source.audio_edit().map_or(0, |e| e.domain.pitch_cents);
-    let delta = (value as i16)
-        .checked_sub(current)
-        .ok_or(hex_project::Invalid(
-            "pitch change is outside the supported range",
-        ))?;
+    let delta = cents.checked_sub(current).ok_or(hex_project::Invalid(
+        "pitch change is outside the supported range",
+    ))?;
     if multiple {
         actions::selection_command(project, clip, Action::Pitch(delta))
     } else {
@@ -73,16 +111,19 @@ pub(super) fn warp_header(
     cx: &mut Context<EditorView>,
 ) -> Option<Div> {
     let state = view.state.as_ref()?;
-    let domain = &state.project.clip(clip_id)?.audio_edit()?.domain;
-    if !domain.warp_enabled {
-        return None;
-    }
+    let event = view.processing_event(clip_id);
+    let mode = if let Some(target) = event {
+        target.mode.filter(|_| target.enabled)?
+    } else {
+        let domain = &state.project.clip(clip_id)?.audio_edit()?.domain;
+        domain.warp.as_ref().filter(|_| domain.warp_enabled)?.mode
+    };
     let capture = Capture {
+        event,
         clip: clip_id,
         revision: state.revision,
         generation: view.project_generation,
     };
-    let mode = domain.warp.as_ref().map_or(modes()[0], |warp| warp.mode);
     let mut controls = div().flex().flex_col().gap(px(3.0)).flex_shrink_0();
 
     // Direct 2x3 algorithm picker backed by existing worker modes.
@@ -188,6 +229,7 @@ pub(super) fn view(
         return controls;
     };
     let capture = Capture {
+        event: None,
         clip: clip_id,
         revision: state.revision,
         generation: view.project_generation,

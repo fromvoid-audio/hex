@@ -303,7 +303,7 @@ pub(crate) fn replace_sample(
     finish_candidate(project, original, edit, next)
 }
 
-fn promote_direct_frame_root(
+pub(crate) fn promote_direct_frame_root(
     project: &Project,
     original: &Clip,
     edit: &mut AudioClipEdit,
@@ -570,7 +570,7 @@ fn prepare_musical_group(
     Ok(candidate)
 }
 
-fn finish_candidate(
+pub(crate) fn finish_candidate(
     project: &Project,
     original: &Clip,
     mut edit: AudioClipEdit,
@@ -611,6 +611,85 @@ mod tests {
             panic!("fixture")
         };
         (editor, clip)
+    }
+
+    #[test]
+    fn event_processing_isolates_frame_and_warped_splits_and_retains_history() {
+        for warped in [false, true] {
+            let (mut editor, clip) = imported(96_000);
+            if warped {
+                let settings = editor
+                    .project()
+                    .audio_warp_settings_for_enable(clip)
+                    .unwrap();
+                editor
+                    .execute(
+                        ClipCommand::SetAudioClipWarp {
+                            clip,
+                            settings: Some(settings),
+                        }
+                        .into(),
+                    )
+                    .unwrap();
+            }
+            let command =
+                |operation| Command::from(ClipCommand::EditAudioEvents { clip, operation });
+            let at = if warped { BeatTime::ONE.raw() } else { 24_000 };
+            editor
+                .execute(command(AudioEventEdit::Split { at }))
+                .unwrap();
+            let before = editor.project().clone();
+            editor
+                .execute(command(AudioEventEdit::SetPitch {
+                    path: vec![1],
+                    cents: 700,
+                }))
+                .unwrap();
+            let next = editor.project().clip(clip).unwrap().audio_events();
+            let [first, second] = next.events.as_slice() else {
+                panic!("expected two events")
+            };
+            assert_eq!(
+                (first.end, second.start, second.end),
+                (24_000, 24_000, 96_000)
+            );
+            assert_ne!(first.source, second.source);
+            let sibling = next.retained_source(second.source).unwrap();
+            assert_eq!(sibling.clip.audio_event_root().domain.pitch_cents, 0);
+            let source = next.retained_source(first.source).unwrap();
+            assert_eq!(source.clip.audio_event_root().domain.pitch_cents, 700);
+            assert_eq!(source.clip.audio_event_root().domain.warp_enabled, warped);
+            assert!(editor.undo());
+            assert_eq!(editor.project(), &before);
+            assert!(editor.redo());
+            for mode in [
+                Some(WarpMode::Complex),
+                None,
+                Some(WarpMode::Tones { grain_ms: 37 }),
+            ] {
+                editor
+                    .execute(command(AudioEventEdit::SetWarpMode {
+                        path: vec![1],
+                        mode,
+                    }))
+                    .unwrap();
+                let events = editor.project().clip(clip).unwrap().audio_events();
+                assert_eq!(events.retained_source(second.source), Some(sibling));
+                let edited = events
+                    .retained_source(first.source)
+                    .unwrap()
+                    .clip
+                    .audio_event_root();
+                assert_eq!(edited.domain.warp_enabled, mode.is_some());
+                if let Some(mode) = mode {
+                    assert_eq!(edited.domain.warp.as_ref().unwrap().mode, mode);
+                }
+                assert_eq!(
+                    Project::from_snapshot(editor.project().snapshot()).unwrap(),
+                    *editor.project()
+                );
+            }
+        }
     }
 
     #[test]
@@ -695,6 +774,32 @@ mod tests {
         assert_eq!(inner_events.events.len(), 3);
         assert_eq!(inner_events.events[0].gain, ClipGain::new(-6_000).unwrap());
         assert!(inner_events.events[2].fade.is_some());
+        editor
+            .execute(
+                ClipCommand::EditAudioEvents {
+                    clip,
+                    operation: AudioEventEdit::SetPitch {
+                        path: vec![events.events[0].id, inner_events.events[0].id],
+                        cents: -300,
+                    },
+                }
+                .into(),
+            )
+            .unwrap();
+        let outer = editor.project().clip(clip).unwrap().audio_events();
+        let nested = outer.sources[0].clip.audio_events();
+        let pitch = |event: AudioEvent| {
+            nested
+                .retained_source(event.source)
+                .unwrap()
+                .clip
+                .audio_event_root()
+                .domain
+                .pitch_cents
+        };
+        assert_eq!(pitch(nested.events[0]), -300);
+        assert_eq!(pitch(nested.events[1]), 0);
+        assert!(editor.undo());
         assert_eq!(Project::from_snapshot(after.snapshot()).unwrap(), after);
         assert!(editor.undo());
         assert_eq!(editor.project(), &before);

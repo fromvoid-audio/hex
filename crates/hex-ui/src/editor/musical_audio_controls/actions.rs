@@ -146,65 +146,6 @@ pub(super) fn command(
         .ok_or(Invalid("enable warp to edit its mode or markers"))?
         .clone();
     match action {
-        Action::SelectMode(index) => {
-            let mode = *modes()
-                .get(usize::from(index))
-                .ok_or(Invalid("warp algorithm missing"))?;
-            if std::mem::discriminant(&mode) != std::mem::discriminant(&settings.mode) {
-                settings.mode = mode;
-            }
-        }
-        Action::Grain(delta) => match &mut settings.mode {
-            WarpMode::Tones { grain_ms } | WarpMode::Texture { grain_ms, .. } => {
-                *grain_ms = (*grain_ms as i32 + i32::from(delta)).clamp(8, 200) as u16
-            }
-            _ => return Err(Invalid("mode has no grain size")),
-        },
-        Action::Fluctuation(delta) => {
-            if let WarpMode::Texture { fluctuation, .. } = &mut settings.mode {
-                *fluctuation = (*fluctuation as i16 + i16::from(delta)).clamp(0, 100) as u8;
-            }
-        }
-        Action::Seed => {
-            if let WarpMode::Texture { seed, .. } = &mut settings.mode {
-                *seed = seed.wrapping_add(1);
-            }
-        }
-        Action::Preserve => {
-            if let WarpMode::Beats { preserve, .. } = &mut settings.mode {
-                *preserve = match preserve {
-                    BeatsPreserve::Transients => {
-                        BeatsPreserve::Division(BeatTime::from_raw(BeatTime::ONE.raw() / 4))
-                    }
-                    BeatsPreserve::Division(beat) if beat.raw() < BeatTime::ONE.raw() * 2 => {
-                        BeatsPreserve::Division(BeatTime::from_raw(beat.raw() * 2))
-                    }
-                    _ => BeatsPreserve::Transients,
-                };
-            }
-        }
-        Action::SelectTail(selected) => {
-            if let WarpMode::Beats { tail, .. } = &mut settings.mode {
-                *tail = selected;
-            } else {
-                return Err(Invalid("select beats to edit transient looping"));
-            }
-        }
-        Action::Decay(delta) => {
-            if let WarpMode::Beats { decay, .. } = &mut settings.mode {
-                *decay = (*decay as i16 + i16::from(delta)).clamp(0, 100) as u8;
-            }
-        }
-        Action::Formants(delta) => {
-            if let WarpMode::ComplexPro { formants, .. } = &mut settings.mode {
-                *formants = (*formants as i16 + i16::from(delta)).clamp(0, 100) as u8;
-            }
-        }
-        Action::Resolution(delta) => {
-            if let WarpMode::ComplexPro { envelope, .. } = &mut settings.mode {
-                *envelope = (*envelope as i32 + i32::from(delta)).clamp(32, 512) as u16;
-            }
-        }
         Action::MarkerAdd => {
             if settings.markers.len() >= hex_project::MAX_AUDIO_POINTS {
                 return Err(Invalid("warp is limited to 1024 markers"));
@@ -230,7 +171,7 @@ pub(super) fn command(
             }
             settings.markers.remove(index);
         }
-        _ => return Err(Invalid("unsupported musical audio control")),
+        _ => edit_mode(&mut settings.mode, action)?,
     }
     Ok(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
         clip: id,
@@ -431,4 +372,83 @@ pub(super) fn set_envelope_gain(
     Ok(Command::from(
         hex_project::ClipCommand::SetAudioClipSourceGain { clip: id, points },
     ))
+}
+
+pub(super) fn event_command(
+    clip: ClipId,
+    target: super::EventTarget,
+    action: Action,
+) -> Result<Command, hex_project::Invalid> {
+    let mut mode = target
+        .mode
+        .ok_or(hex_project::Invalid("enable event warp first"))?;
+    edit_mode(&mut mode, action)?;
+    Ok(target.warp(clip, Some(mode)))
+}
+
+fn edit_mode(mode: &mut WarpMode, action: Action) -> Result<(), hex_project::Invalid> {
+    use hex_project::Invalid;
+    match action {
+        Action::SelectMode(index) => {
+            let chosen = *modes()
+                .get(usize::from(index))
+                .ok_or(Invalid("warp algorithm missing"))?;
+            if std::mem::discriminant(&chosen) != std::mem::discriminant(mode) {
+                *mode = chosen;
+            }
+        }
+        Action::Grain(delta) => match mode {
+            WarpMode::Tones { grain_ms } | WarpMode::Texture { grain_ms, .. } => {
+                *grain_ms = (*grain_ms as i32 + i32::from(delta)).clamp(8, 200) as u16
+            }
+            _ => return Err(Invalid("mode has no grain size")),
+        },
+        Action::Fluctuation(delta) => {
+            if let WarpMode::Texture { fluctuation, .. } = mode {
+                *fluctuation = (*fluctuation as i16 + i16::from(delta)).clamp(0, 100) as u8;
+            }
+        }
+        Action::Seed => {
+            if let WarpMode::Texture { seed, .. } = mode {
+                *seed = seed.wrapping_add(1);
+            }
+        }
+        Action::Preserve => {
+            if let WarpMode::Beats { preserve, .. } = mode {
+                *preserve = match preserve {
+                    BeatsPreserve::Transients => {
+                        BeatsPreserve::Division(BeatTime::from_raw(BeatTime::ONE.raw() / 4))
+                    }
+                    BeatsPreserve::Division(beat) if beat.raw() < BeatTime::ONE.raw() * 2 => {
+                        BeatsPreserve::Division(BeatTime::from_raw(beat.raw() * 2))
+                    }
+                    _ => BeatsPreserve::Transients,
+                };
+            }
+        }
+        Action::SelectTail(selected) => {
+            if let WarpMode::Beats { tail, .. } = mode {
+                *tail = selected;
+            } else {
+                return Err(Invalid("select beats to edit transient looping"));
+            }
+        }
+        Action::Decay(delta) => {
+            if let WarpMode::Beats { decay, .. } = mode {
+                *decay = (*decay as i16 + i16::from(delta)).clamp(0, 100) as u8;
+            }
+        }
+        Action::Formants(delta) => {
+            if let WarpMode::ComplexPro { formants, .. } = mode {
+                *formants = (*formants as i16 + i16::from(delta)).clamp(0, 100) as u8;
+            }
+        }
+        Action::Resolution(delta) => {
+            if let WarpMode::ComplexPro { envelope, .. } = mode {
+                *envelope = (*envelope as i32 + i32::from(delta)).clamp(32, 512) as u16;
+            }
+        }
+        _ => return Err(Invalid("unsupported musical audio control")),
+    }
+    Ok(())
 }

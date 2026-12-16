@@ -567,6 +567,10 @@ open an arrangement clip and click **automation** in the audio editor or piano r
 
 when the second half repeats unexpectedly, compare **length** with **in** and **out** first. **play from** sets where reading begins. moving it changes the sound at the left edge without moving the clip on the timeline.
 
+to tune just one sound, click its header in **events**. check the event number beside **pitch**, then turn the dial or enable **warp** and choose a mode. other events keep their own settings. turning warp off keeps the pins for later. changing event pitch in **re-pitch** switches that event to **beats** so the dial can control pitch independently.
+
+the first independent processing change on a split clip groups its sources at the current tempo. the events keep their positions in frames when the project tempo changes. use **command+z** to undo the change and restore the original timing.
+
 hex provides six warp modes: **`beats`**, **`re-pitch`**, **`tones`**, **`texture`**, **`complex`**, and **`complex+`**.
 
 - hold `shift` and drag a clip's header edge in arrangement to time-stretch it (a freshly imported unwarped clip switches to `tones` when stretched; warped clips keep their mode).

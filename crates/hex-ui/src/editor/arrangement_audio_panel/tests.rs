@@ -198,6 +198,7 @@ fn review_placed_mode_only_change_invalidates_captured_control(cx: &mut gpui::Te
                 .and_then(|edit| edit.placement)
                 .map(|p| p.mode),
             gain: clip.gain(),
+            event: None,
             pitch_cents: clip.audio_edit().map_or(0, |e| e.domain.pitch_cents),
             asset_frames: state.project.asset(clip.asset()).unwrap().playback_frames(),
             sample_rate: state.project.sample_rate(),
@@ -382,6 +383,7 @@ pub(super) fn window() -> ClipWindow {
         source_looping: true,
         placement_mode: None,
         gain: hex_project::ClipGain::UNITY,
+        event: None,
         pitch_cents: 0,
         asset_frames: 1_000,
         sample_rate: 48_000,

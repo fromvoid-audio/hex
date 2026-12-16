@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 mod apply;
 mod edit;
+mod processing;
 #[cfg(test)]
 mod tests;
 
@@ -112,6 +113,17 @@ pub enum AudioEventEdit {
         sources: Vec<u64>,
         events: Vec<u64>,
         active: bool,
+    },
+    /// Local event IDs from the outer event down to the selected read.
+    /// Isolate shared sources along this path before changing processing.
+    SetPitch {
+        path: Vec<u64>,
+        cents: i16,
+    },
+    /// None bypasses warp without discarding the authored marker map.
+    SetWarpMode {
+        path: Vec<u64>,
+        mode: Option<crate::WarpMode>,
     },
     /// Edit markers in one event without changing its clock or sibling reads.
     SetRetainedWarp {

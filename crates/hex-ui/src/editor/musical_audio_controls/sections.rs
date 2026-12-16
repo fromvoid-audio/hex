@@ -290,7 +290,12 @@ pub(super) fn button(
                 });
                 return;
             }
-            let intent = if view.selected_clip_count() > 1 {
+            if view.processing_event(capture.clip) != capture.event {
+                return;
+            }
+            let intent = if let Some(target) = capture.event {
+                actions::event_command(capture.clip, target, action)
+            } else if view.selected_clip_count() > 1 {
                 actions::selection_command(&state.project, capture.clip, action)
             } else {
                 command(&state.project, capture.clip, action)
