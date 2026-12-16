@@ -278,7 +278,10 @@ impl Gesture {
         }
         if value != self.last {
             if self.live.is_none() && self.before.is_none() {
-                self.before = Some(input.canonical_state().clone());
+                // The prepared state identifies the worker, but its editor
+                // can change values without updating the project. Capture
+                // the Undo baseline before sending the first host point.
+                self.before = Some(self.capture(control)?);
             }
             let actual = self.sdk_value(value);
             let source = if input.requires_delivery_confirmation() {
