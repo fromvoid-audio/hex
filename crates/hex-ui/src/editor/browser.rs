@@ -16,6 +16,7 @@ mod history;
 pub(in crate::editor) mod insertion;
 mod place_icons;
 mod plugins;
+mod project_stage;
 mod project_tracks;
 pub(super) use project_tracks::SavedTrackDrag;
 mod random;

@@ -396,8 +396,10 @@ impl EditorView {
                     }
                 }),
             );
-        if matches!(entry.kind, EntryKind::WaveAudio | EntryKind::DevicePreset) {
-            let sampler_path = path.clone();
+        let project_folder =
+            click_kind == EntryKind::Directory && self.browser.section == BrowserSection::Projects;
+        if project_folder || matches!(click_kind, EntryKind::WaveAudio | EntryKind::DevicePreset) {
+            let menu_path = path.clone();
             row = row.on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |view, event: &MouseDownEvent, window, cx| {
@@ -407,30 +409,29 @@ impl EditorView {
                         return;
                     }
                     let Some(current) =
-                        view.painted_browser_file_index(index, &sampler_path, click_kind, cx)
+                        view.painted_browser_file_index(index, &menu_path, click_kind, cx)
                     else {
                         return;
                     };
                     view.browser.random_context_sample = None;
                     view.browser.selected_index = current;
                     view.browser.results_focused = true;
+                    if project_folder {
+                        view.open_project_stage_menu(menu_path.clone(), event.position, window, cx);
+                        return;
+                    }
                     if click_kind == EntryKind::WaveAudio {
-                        view.open_first_sampler_menu(
-                            sampler_path.clone(),
-                            event.position,
-                            window,
-                            cx,
-                        );
+                        view.open_first_sampler_menu(menu_path.clone(), event.position, window, cx);
                     } else {
                         view.open_sample_file_menu(
-                            sampler_path.clone(),
+                            menu_path.clone(),
                             None,
                             event.position,
                             window,
                             cx,
                         );
                     }
-                    view.append_rating_menu(sampler_path.clone(), click_kind);
+                    view.append_rating_menu(menu_path.clone(), click_kind);
                 }),
             );
         }
@@ -514,11 +515,15 @@ impl EditorView {
                 );
         }
         let error = self.browser.tree.error(&path).map(str::to_owned);
+        let badge = if entry.kind == EntryKind::Directory {
+            self.project_stage_badge(&path, index, active_theme)
+        } else {
+            None
+        };
         let hint = if entry.kind != EntryKind::Directory {
             Some("f2 to rename")
         } else {
-            (self.browser.section == BrowserSection::Projects)
-                .then_some("f2 to rename a hex project folder")
+            project_folder.then_some("right-click to set stage · f2 to rename a hex project folder")
         };
         let mut opacity = 1.0;
         let mut detail = error.or_else(|| hint.map(str::to_owned));
@@ -573,6 +578,7 @@ impl EditorView {
                 .opacity(opacity)
                 .debug_selector(move || format!("browser-entry-label-{index}")),
             )
+            .children(badge)
     }
 
     pub(in crate::editor::browser) fn browser_device_row(

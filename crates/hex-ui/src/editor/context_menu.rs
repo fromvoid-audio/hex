@@ -125,6 +125,7 @@ pub(super) enum EditorContextAction {
         hex_preferences::browser_ratings::Change,
     ),
     RevealSample(std::path::PathBuf),
+    ProjectStage(std::path::PathBuf, Option<hex_preferences::ProjectStage>),
     LoadFirstSampler(super::sampler_load::Target),
     CancelSamplerLoad {
         request_id: u64,

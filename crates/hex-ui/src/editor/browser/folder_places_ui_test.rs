@@ -1550,7 +1550,7 @@ fn projects_expand_and_drop_saved_track_without_opening_source(cx: &mut TestAppC
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[gpui::test]
-fn projects_rename_folder_preserves_version_names(cx: &mut TestAppContext) {
+fn projects_rename_folder_preserves_stage_and_version_names(cx: &mut TestAppContext) {
     let (handle, editor, environment, _) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
     let root = environment.root().join("Projects");
@@ -1567,6 +1567,18 @@ fn projects_rename_folder_preserves_version_names(cx: &mut TestAppContext) {
     let index = row_for(&editor, visual, &source);
     let row = Box::leak(format!("browser-entry-{index}").into_boxed_str());
     let start = visual.debug_bounds(row).unwrap().center();
+    let config = environment.root().join("config/browser.json");
+    visual.simulate_mouse_down(start, MouseButton::Right, Modifiers::default());
+    visual.simulate_mouse_up(start, MouseButton::Right, Modifiers::default());
+    visual.simulate_keystrokes("up enter");
+    settle(&editor, visual);
+    assert!(visual.debug_bounds("browser-project-stage-0").is_some());
+    let saved = hex_preferences::load(&config).unwrap();
+    assert_eq!(
+        saved.project_stage(&source),
+        Some(hex_preferences::ProjectStage::Archived)
+    );
+    assert_eq!(saved.project_stage(&source.join("Song_b1.hex")), None);
     visual.simulate_click(start, Modifiers::default());
     visual.run_until_parked();
     visual.simulate_keystrokes("f2");
@@ -1578,5 +1590,23 @@ fn projects_rename_folder_preserves_version_names(cx: &mut TestAppContext) {
     assert_eq!(
         std::fs::read(root.join("Remix.2/Song_b1.hex")).unwrap(),
         b"version"
+    );
+    let renamed = root.join("Remix.2");
+    let saved = hex_preferences::load(&config).unwrap();
+    assert_eq!(saved.project_stage(&source), None);
+    assert_eq!(
+        saved.project_stage(&renamed),
+        Some(hex_preferences::ProjectStage::Archived)
+    );
+    visual.simulate_mouse_down(start, MouseButton::Right, Modifiers::default());
+    visual.simulate_mouse_up(start, MouseButton::Right, Modifiers::default());
+    visual.simulate_keystrokes("down enter");
+    settle(&editor, visual);
+    assert!(visual.debug_bounds("browser-project-stage-0").is_none());
+    assert_eq!(
+        hex_preferences::load(&config)
+            .unwrap()
+            .project_stage(&renamed),
+        None
     );
 }

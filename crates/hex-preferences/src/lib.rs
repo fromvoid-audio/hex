@@ -40,7 +40,7 @@ pub use audio_import::{
 pub use browser_places::{
     BrowserBuiltin, BrowserCollectionPlugin, BrowserCollectionPreference, BrowserPlaces,
     BrowserSidebarSection, MAX_BROWSER_COLLECTIONS, MAX_COLLECTION_DEVICES,
-    MAX_COLLECTION_NAME_BYTES, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, Vst3ScanSources,
+    MAX_COLLECTION_NAME_BYTES, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, ProjectStage, Vst3ScanSources,
     browser_places_path, load, save,
 };
 pub use midi_input::{
