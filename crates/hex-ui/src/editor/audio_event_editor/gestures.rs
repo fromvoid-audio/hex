@@ -224,7 +224,7 @@ impl EditorView {
                 .event
                 .gesture
                 .as_ref()
-                .is_some_and(|gesture| matches!(gesture.kind, Kind::Gain { .. }))
+                .is_some_and(|gesture| matches!(gesture.kind, Kind::Gain { .. } | Kind::Fade(_)))
     }
 
     pub(super) fn event_update_pointer(&mut self, x: f32, modifiers: gpui::Modifiers) {

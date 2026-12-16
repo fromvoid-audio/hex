@@ -3015,3 +3015,65 @@ fn multi_selected_fade_drag_and_double_click_instance_across_tracks_through_dela
         assert_eq!(project.clip(clip_b).unwrap().retained_fade().fade_out(), 0);
     });
 }
+
+#[gpui::test]
+fn playing_fade_drag_auditions_painted_envelope_and_escape_restores(cx: &mut TestAppContext) {
+    use crate::editor::device_panel::tests::eq_ui_tests::graph_layout_tests::{
+        headless_status_output, status_fixture_guard,
+    };
+    let _guard = status_fixture_guard();
+    let (_files, editor, mut visual, clip) = real_faded_clip(cx);
+    let (mut output, _callback) = headless_status_output();
+    let control = output.take_client().unwrap();
+    control
+        .status()
+        .unwrap()
+        .playing
+        .store(true, std::sync::atomic::Ordering::Release);
+    let revision = editor.update(&mut visual, |v, cx| {
+        v.audio = Some(crate::editor_backend::EditorAudio {
+            control,
+            sample_rate: 48_000,
+            label: "fade audition fixture".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
+        cx.notify();
+        v.state.as_ref().unwrap().revision
+    });
+    key(&mut visual, true, "f");
+    let selector: &'static str =
+        Box::leak(format!("fade-in-top-{}", clip.value()).into_boxed_str());
+    let from = visual.debug_bounds(selector).unwrap().center();
+    visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    let mut previous = None;
+    for dx in [20., 40.] {
+        visual.simulate_mouse_move(
+            point(from.x + px(dx), from.y),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        editor.read_with(&visual, |v, _| {
+            let target = v.service.held_arrangement_gain_audition_for_test().unwrap();
+            let fade = v.fade_preview(clip).unwrap();
+            assert_ne!(previous, Some(fade));
+            previous = Some(fade);
+            assert_eq!(target.context.editor_revision, revision);
+            assert_eq!(target.edit, GainEdit::Fade { clip, fade });
+            assert_eq!(v.state.as_ref().unwrap().revision, revision);
+        });
+    }
+    key(&mut visual, true, "escape");
+    visual.simulate_mouse_up(from, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(
+            v.service
+                .held_arrangement_gain_audition_for_test()
+                .is_none()
+        );
+        assert_eq!(v.state.as_ref().unwrap().revision, revision);
+        assert!(v.interaction.pending_fade.is_none());
+    });
+}

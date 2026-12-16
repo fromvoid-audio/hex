@@ -291,7 +291,7 @@ impl EditorView {
                 preview_clip: None,
                 trim_frame: None,
                 snap_grid: self.timeline_nav.snap_grid,
-                targets: Vec::new(),
+                targets: Default::default(),
                 fade_edit: None,
             };
             handles.push(
@@ -377,7 +377,8 @@ impl EditorView {
                                 && view.interaction.active_fade_drag.is_none()
                                 && view.focus_fade_handle_clip(track, clip_id, window, cx)
                             {
-                                let targets = view.multi_fade_targets(clip_id);
+                                let targets: std::sync::Arc<[ClipId]> =
+                                    view.multi_fade_targets(clip_id).into();
                                 let double_click = event.click_count >= 2;
                                 let reset = double_click
                                     .then(|| double_click_fade(drag.original, handle))

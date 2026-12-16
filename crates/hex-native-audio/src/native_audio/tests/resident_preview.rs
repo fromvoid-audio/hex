@@ -1372,6 +1372,57 @@ fn held_clip_and_event_gains_reach_the_callback_without_editing_history() {
         }
     };
     assert_audio(&h, ClipGain::UNITY);
+    let long = hex_project::ClipFade::new(96_000, 0, 48_000, 0).unwrap();
+    let short = hex_project::ClipFade::new(96_000, 0, 24_000, 0)
+        .unwrap()
+        .with_endpoint_floors(250, 0)
+        .unwrap();
+    let selection = hex_project::ClipFadeEdit::FadeIn { frames: 36_000 };
+    let selected = selection
+        .apply_to_clip(
+            split.state.project.clip(clip).unwrap(),
+            split.state.project.tempo_map(),
+        )
+        .unwrap();
+    let event_shape = hex_project::ClipFade::new(48_000, 0, 20_000, 0).unwrap();
+    for (edit, fade) in [
+        (GainEdit::Fade { clip, fade: long }, long),
+        (GainEdit::Fade { clip, fade: short }, short),
+        (
+            GainEdit::SelectionFade {
+                clips: Arc::from([clip]),
+                edit: selection,
+            },
+            selected,
+        ),
+        (
+            GainEdit::EventFade {
+                clip,
+                event,
+                fade: Some(hex_project::AudioEventFade::new(0, event_shape).unwrap()),
+            },
+            event_shape,
+        ),
+    ] {
+        hold(&h, edit);
+        (applied, _) = advance(&mut h, applied);
+        let status = h.audio.as_ref().unwrap().status().unwrap();
+        let start = status.position.load(Acquire);
+        assert!(start < fade.fade_in());
+        for (i, frame) in h.render().iter().enumerate() {
+            let expected = 0.25 * fade.gain_at(start + i as u64);
+            assert!(
+                (frame[0] - expected).abs() < 1e-5,
+                "held fade at {start}+{i}: {} vs {expected}",
+                frame[0]
+            );
+        }
+        assert_eq!(status.position.load(Acquire), start + 64);
+        assert!(h.service.try_event().is_err());
+    }
+    h.service.audition_arrangement_gain(None);
+    (applied, _) = advance(&mut h, applied);
+    assert_audio(&h, ClipGain::UNITY);
     for millidb in [-6_000, -12_000] {
         let gain = ClipGain::new(millidb).unwrap();
         hold(&h, GainEdit::Clip { clip, gain });

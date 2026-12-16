@@ -541,6 +541,24 @@ impl EditorView {
         };
         let changed = gesture.moved != before_moved || gesture.operation != before_operation;
         gesture.kind = Kind::Fade(fade);
+        if changed {
+            use hex_session::service::GainEdit;
+            let edit = self.audio_detail.event.owner.and_then(|(clip, _)| {
+                match *gesture.operation.as_ref()? {
+                    AudioEventEdit::SetFade { event, fade } => {
+                        Some(GainEdit::EventFade { clip, event, fade })
+                    }
+                    AudioEventEdit::Trim { event, start, end } => Some(GainEdit::EventFadeTrim {
+                        clip,
+                        event,
+                        start,
+                        end,
+                    }),
+                    _ => None,
+                }
+            });
+            self.set_held_gain_audition(edit);
+        }
         self.audio_detail.event.gesture = Some(gesture);
         changed
     }
@@ -609,7 +627,13 @@ impl EditorView {
             .filter(|gesture| gesture.moved)
             .and_then(|gesture| gesture.operation.clone())
         {
+            self.finish_gain_audition();
             self.event_commit(operation);
+            if self.audio_detail.event.pending.is_none() {
+                self.service.retire_arrangement_gain_audition();
+            }
+        } else {
+            self.set_held_gain_audition(None);
         }
         self.audio_detail.event.gesture = None;
         cx.notify();

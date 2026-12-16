@@ -620,3 +620,45 @@ fn variation_release_requires_the_exact_note_update() {
         90
     );
 }
+
+#[test]
+fn fade_auditions_coalesce_by_target_and_match_only_their_own_release() {
+    let source = target();
+    let clip = source.anchor;
+    let edits = |value| {
+        let fade = hex_project::ClipFade::new(1_000, 0, value, 0).unwrap();
+        [
+            GainEdit::Fade { clip, fade },
+            GainEdit::SelectionFade {
+                clips: source.clips.clone(),
+                edit: hex_project::ClipFadeEdit::FadeIn { frames: value },
+            },
+            GainEdit::FadeTrim {
+                clip,
+                edge: hex_project::TrimEdge::Left,
+                frame: value,
+            },
+            GainEdit::EventFade {
+                clip,
+                event: 1,
+                fade: Some(hex_project::AudioEventFade::new(0, fade).unwrap()),
+            },
+            GainEdit::EventFadeTrim {
+                clip,
+                event: 1,
+                start: value,
+                end: 1_000,
+            },
+        ]
+    };
+    for (held, latest) in edits(10).into_iter().zip(edits(20)) {
+        assert!(held.same_gesture(&latest));
+        assert!(held.matches_release(&latest.command()));
+        for other in edits(20) {
+            if other != latest {
+                assert!(!held.same_gesture(&other));
+                assert!(!held.matches_release(&other.command()));
+            }
+        }
+    }
+}

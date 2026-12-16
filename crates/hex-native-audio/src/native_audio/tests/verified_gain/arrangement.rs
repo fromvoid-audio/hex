@@ -30,9 +30,61 @@ fn verified_arrangement_gain_auditions_cancels_commits_and_undoes() {
         AudioSourceBinding::VerifiedFile(_)
     ));
     h.applied(context);
-    let domain = h.domain(context).0;
     start_playing(&mut h);
     expect_gain(&h, ClipGain::UNITY);
+
+    let fade = hex_project::ClipFade::new(100_000, 0, 80_000, 0).unwrap();
+    let edit = GainEdit::Fade { clip, fade };
+    h.service
+        .as_ref()
+        .unwrap()
+        .audition_arrangement_gain(Some(ArrangementGainAudition {
+            context,
+            edit: edit.clone(),
+        }));
+    let expect_fade =
+        |h: &Harness| {
+            let until = Instant::now() + h.wait;
+            loop {
+                let start = h
+                    .audio
+                    .as_ref()
+                    .unwrap()
+                    .status()
+                    .unwrap()
+                    .position
+                    .load(Acquire);
+                let audio = h.render();
+                assert!(start + 64 < fade.fade_in());
+                if audio.iter().enumerate().all(|(i, frame)| {
+                    (frame[0] - 0.25 * fade.gain_at(start + i as u64)).abs() < 1e-5
+                }) {
+                    break;
+                }
+                assert!(
+                    Instant::now() < until,
+                    "missing live fade at {start}: {:?}",
+                    audio[63]
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+    expect_fade(&h);
+    h.service
+        .as_ref()
+        .unwrap()
+        .finish_arrangement_gain_audition();
+    expect_fade(&h);
+    let commit = h.run(Request::Edit(edit.command()));
+    assert_eq!(commit.state.revision, base.state.revision + 1);
+    h.applied(h.context.unwrap());
+    expect_fade(&h);
+    let undone = h.run(Request::Undo);
+    assert_eq!(undone.state.project, base.state.project);
+    h.applied(h.context.unwrap());
+    expect_gain(&h, ClipGain::UNITY);
+    let context = h.context.unwrap();
+    let domain = h.domain(context).0;
 
     let dip = ClipGain::new(-12_000).unwrap();
     audition(&h, clip, dip);

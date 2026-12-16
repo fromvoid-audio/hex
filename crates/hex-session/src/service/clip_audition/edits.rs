@@ -58,7 +58,7 @@ pub struct ArrangementPlayStartAudition {
     pub edit: PlayStartEdit,
 }
 
-/// Latest absolute gain or relative selection gain against one authored revision.
+/// Latest scalar gain or fade envelope against one authored revision.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArrangementGainAudition {
     pub context: hex_engine::AudioSourceContext,
@@ -67,6 +67,30 @@ pub struct ArrangementGainAudition {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GainEdit {
+    Fade {
+        clip: ClipId,
+        fade: hex_project::ClipFade,
+    },
+    FadeTrim {
+        clip: ClipId,
+        edge: hex_project::TrimEdge,
+        frame: u64,
+    },
+    SelectionFade {
+        clips: Arc<[ClipId]>,
+        edit: hex_project::ClipFadeEdit,
+    },
+    EventFade {
+        clip: ClipId,
+        event: u64,
+        fade: Option<hex_project::AudioEventFade>,
+    },
+    EventFadeTrim {
+        clip: ClipId,
+        event: u64,
+        start: u64,
+        end: u64,
+    },
     Clip {
         clip: ClipId,
         gain: hex_project::ClipGain,
@@ -84,8 +108,43 @@ pub enum GainEdit {
 }
 
 impl GainEdit {
-    pub(super) fn command(&self) -> Command {
+    /// The held preview and ordinary release must execute the same validated edit.
+    pub fn command(&self) -> Command {
+        use hex_project::{AudioEventEdit, ClipCommand};
         match self {
+            Self::Fade { clip, fade } => Command::from(ClipCommand::SetClipFadeEnvelope {
+                clip: *clip,
+                fade: *fade,
+            }),
+            Self::FadeTrim { clip, edge, frame } => Command::from(ClipCommand::TrimClipFadeEdge {
+                clip: *clip,
+                edge: *edge,
+                frame: *frame,
+            }),
+            Self::SelectionFade { clips, edit } => Command::from(ClipCommand::EditClips {
+                clips: clips.to_vec(),
+                edit: hex_project::ClipEdit::Fade(*edit),
+            }),
+            Self::EventFade { clip, event, fade } => Command::from(ClipCommand::EditAudioEvents {
+                clip: *clip,
+                operation: AudioEventEdit::SetFade {
+                    event: *event,
+                    fade: *fade,
+                },
+            }),
+            Self::EventFadeTrim {
+                clip,
+                event,
+                start,
+                end,
+            } => Command::from(ClipCommand::EditAudioEvents {
+                clip: *clip,
+                operation: AudioEventEdit::Trim {
+                    event: *event,
+                    start: *start,
+                    end: *end,
+                },
+            }),
             Self::Clip { clip, gain } => {
                 Command::from(hex_project::ClipCommand::SetAudioClipGain {
                     clip: *clip,
@@ -123,18 +182,48 @@ impl GainEdit {
 
     pub(in crate::service) fn valid(&self) -> bool {
         match self {
-            Self::Selection { clips, .. } => {
+            Self::Selection { clips, .. } | Self::SelectionFade { clips, .. } => {
                 !clips.is_empty() && clips.len() <= hex_project::MAX_CLIPS
             }
             Self::Event { sources, .. } => sources.len() <= hex_project::MAX_RETAINED_AUDIO_DEPTH,
-            Self::Clip { .. } => true,
+            Self::Clip { .. }
+            | Self::Fade { .. }
+            | Self::FadeTrim { .. }
+            | Self::EventFade { .. }
+            | Self::EventFadeTrim { .. } => true,
         }
     }
 
     pub(super) fn same_gesture(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Clip { clip: a, .. }, Self::Clip { clip: b, .. }) => a == b,
-            (Self::Selection { clips: a, .. }, Self::Selection { clips: b, .. }) => a == b,
+            (Self::Fade { clip: a, .. }, Self::Fade { clip: b, .. })
+            | (Self::Clip { clip: a, .. }, Self::Clip { clip: b, .. }) => a == b,
+            (
+                Self::FadeTrim {
+                    clip: a, edge: x, ..
+                },
+                Self::FadeTrim {
+                    clip: b, edge: y, ..
+                },
+            ) => (a, x) == (b, y),
+            (
+                Self::EventFade {
+                    clip: a, event: x, ..
+                },
+                Self::EventFade {
+                    clip: b, event: y, ..
+                },
+            )
+            | (
+                Self::EventFadeTrim {
+                    clip: a, event: x, ..
+                },
+                Self::EventFadeTrim {
+                    clip: b, event: y, ..
+                },
+            ) => (a, x) == (b, y),
+            (Self::SelectionFade { clips: a, .. }, Self::SelectionFade { clips: b, .. })
+            | (Self::Selection { clips: a, .. }, Self::Selection { clips: b, .. }) => a == b,
             (
                 Self::Event {
                     clip: a,
@@ -159,7 +248,41 @@ impl GainEdit {
             return false;
         };
         match (self, command) {
-            (Self::Clip { clip: a, .. }, ClipCommand::SetAudioClipGain { clip: b, .. }) => a == b,
+            (
+                Self::FadeTrim {
+                    clip: a, edge: x, ..
+                },
+                ClipCommand::TrimClipFadeEdge {
+                    clip: b, edge: y, ..
+                },
+            ) => (a, x) == (b, y),
+            (
+                Self::EventFade {
+                    clip: a, event: x, ..
+                },
+                ClipCommand::EditAudioEvents {
+                    clip: b,
+                    operation: AudioEventEdit::SetFade { event: y, .. },
+                },
+            )
+            | (
+                Self::EventFadeTrim {
+                    clip: a, event: x, ..
+                },
+                ClipCommand::EditAudioEvents {
+                    clip: b,
+                    operation: AudioEventEdit::Trim { event: y, .. },
+                },
+            ) => (a, x) == (b, y),
+            (
+                Self::SelectionFade { clips: a, .. },
+                ClipCommand::EditClips {
+                    clips: b,
+                    edit: hex_project::ClipEdit::Fade(_),
+                },
+            ) => a.as_ref() == b,
+            (Self::Fade { clip: a, .. }, ClipCommand::SetClipFadeEnvelope { clip: b, .. })
+            | (Self::Clip { clip: a, .. }, ClipCommand::SetAudioClipGain { clip: b, .. }) => a == b,
             (
                 Self::Selection { clips: a, .. },
                 ClipCommand::EditClips {
@@ -202,8 +325,14 @@ impl GainEdit {
 
     pub(super) fn retained_bytes(&self) -> usize {
         let payload = match self {
-            Self::Clip { .. } => return 0,
-            Self::Selection { clips, .. } => std::mem::size_of_val(clips.as_ref()),
+            Self::Clip { .. }
+            | Self::Fade { .. }
+            | Self::FadeTrim { .. }
+            | Self::EventFade { .. }
+            | Self::EventFadeTrim { .. } => return 0,
+            Self::Selection { clips, .. } | Self::SelectionFade { clips, .. } => {
+                std::mem::size_of_val(clips.as_ref())
+            }
             Self::Event { sources, .. } => std::mem::size_of_val(sources.as_ref()),
         };
         payload.saturating_add(2 * std::mem::size_of::<usize>())
