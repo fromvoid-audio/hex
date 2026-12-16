@@ -71,6 +71,14 @@ pub(crate) fn apply(
     if matches!(operation, AudioEventEdit::SetFade { .. }) && !original.active() {
         return Err(Invalid("fade edits are disabled for muted clips"));
     }
+    if matches!(
+        operation,
+        AudioEventEdit::SetPitch { .. } | AudioEventEdit::SetWarpMode { .. }
+    ) {
+        let candidate = super::processing::prepare(project, original, operation)?;
+        *project.clip_mut(clip)? = candidate;
+        return Ok(());
+    }
     if let AudioEventEdit::GroupRange { start, end } = operation {
         let candidate = crate::audio_event_group::prepare(project, clip, start, end)?;
         *project.clip_mut(clip)? = candidate;

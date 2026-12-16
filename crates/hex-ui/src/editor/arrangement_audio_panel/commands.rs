@@ -155,6 +155,7 @@ pub(super) fn command_for(
 pub(super) fn clip_window_is_current(view: &EditorView, captured: ClipWindow) -> bool {
     if view.mode != EditorMode::Arrangement
         || view.project_generation != captured.generation
+        || view.processing_event(captured.clip) != captured.event
         || view
             .detail_audio_clip_data()
             .is_none_or(|(track, clip, ..)| track != captured.track || clip != captured.clip)
@@ -170,7 +171,9 @@ pub(super) fn clip_window_is_current(view: &EditorView, captured: ClipWindow) ->
                     && clip.source_offset() == captured.source_start
                     && clip.source_length() == captured.source_length
                     && clip.gain() == captured.gain
-                    && clip.audio_edit().map_or(0, |e| e.domain.pitch_cents) == captured.pitch_cents
+                    && (captured.event.is_some()
+                        || clip.audio_edit().map_or(0, |e| e.domain.pitch_cents)
+                            == captured.pitch_cents)
                     && clip.looping() == captured.source_looping
                     && clip
                         .audio_edit()

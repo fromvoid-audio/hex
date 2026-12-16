@@ -8,7 +8,9 @@ fn pitch_audition(
 ) -> Option<hex_session::service::GainEdit> {
     use hex_project::{ClipCommand, ClipEdit};
     use hex_session::service::GainEdit;
-    if view.edit_pending()
+    // The live audition path only supports whole clips. Event edits commit on release.
+    if window.event.is_some()
+        || view.edit_pending()
         || !clip_window_is_current(view, window)
         || value == f64::from(window.pitch_cents)
     {
@@ -178,6 +180,20 @@ pub(in crate::editor::arrangement_audio_panel) fn number(
                     let command = if field == Field::Pitch {
                         if e.value == f64::from(window.pitch_cents) {
                             None
+                        } else if let Some(target) = window.event {
+                            crate::editor::musical_audio_controls::pitch_cents(e.value)
+                                .map_err(|error| view.error = Some(error.0.into()))
+                                .ok()
+                                .map(|cents| {
+                                    hex_project::ClipCommand::EditAudioEvents {
+                                        clip: window.clip,
+                                        operation: hex_project::AudioEventEdit::SetPitch {
+                                            path: target.path(),
+                                            cents,
+                                        },
+                                    }
+                                    .into()
+                                })
                         } else if let Some(state) = view.state.as_ref() {
                             match crate::editor::musical_audio_controls::pitch_command(
                                 &state.project,
@@ -237,18 +253,21 @@ pub(in crate::editor::arrangement_audio_panel) fn number(
         Field::SourceStart => window.source_end > 1,
         Field::SourceEnd => window.asset_frames.saturating_sub(window.source_start) > 1,
         Field::PlayStart => window.source_length > 1,
-        Field::Pitch => !view
-            .state
-            .as_ref()
-            .and_then(|s| s.project.clip(window.clip))
-            .and_then(|c| c.audio_edit())
-            .is_some_and(|e| {
-                e.domain.warp_enabled
-                    && e.domain
-                        .warp
-                        .as_ref()
-                        .is_some_and(|w| w.mode == hex_project::WarpMode::RePitch)
-            }),
+        Field::Pitch => {
+            window.event.is_some()
+                || !view
+                    .state
+                    .as_ref()
+                    .and_then(|s| s.project.clip(window.clip))
+                    .and_then(|c| c.audio_edit())
+                    .is_some_and(|e| {
+                        e.domain.warp_enabled
+                            && e.domain
+                                .warp
+                                .as_ref()
+                                .is_some_and(|w| w.mode == hex_project::WarpMode::RePitch)
+                    })
+        }
         _ => true,
     };
     binding.entity.update(cx, |n, cx| {
@@ -312,7 +331,9 @@ pub(in crate::editor::arrangement_audio_panel) fn toggle(
 ) -> Div {
     sync(view, window);
     let active_theme = theme::ActiveTheme::get(cx);
-    let checked = if warp {
+    let checked = if warp && let Some(target) = window.event {
+        target.enabled
+    } else if warp {
         view.state
             .as_ref()
             .and_then(|s| s.project.clip(window.clip))
@@ -378,7 +399,9 @@ pub(in crate::editor::arrangement_audio_panel) fn toggle(
         );
         let _ = t.set_external_style(theme::control_style(active_theme), cx);
     });
-    let tooltip = if warp {
+    let tooltip = if warp && window.event.is_some() {
+        "enable or disable warp for this event"
+    } else if warp {
         "enable or disable clip warping"
     } else {
         window.loop_tooltip()

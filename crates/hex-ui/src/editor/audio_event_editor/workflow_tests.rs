@@ -3965,6 +3965,7 @@ fn dragging_a_split_event_warp_marker_retimes_only_the_selected_half(cx: &mut Te
 
 #[gpui::test]
 fn grouped_event_warp_marker_drag_forks_only_the_selected_source(cx: &mut TestAppContext) {
+    cx.update(hex_widgets::bind_numeric_control_keys);
     let (files, mut visual, editor, first) = open(cx);
     let (track, asset, end, mut warp) = editor.read_with(&visual, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
@@ -4052,6 +4053,7 @@ fn grouped_event_warp_marker_drag_forks_only_the_selected_source(cx: &mut TestAp
     let handle = visual
         .debug_bounds("audio-event-warp-marker")
         .expect("the selected grouped event must expose its authored warp marker");
+    assert!(visual.debug_bounds("audio-clip-pitch-knob").is_some());
     let bounds = visual.debug_bounds("audio-event-1").unwrap();
     let target = point(
         handle.center().x + bounds.size.width * 0.10,
@@ -4112,6 +4114,42 @@ fn grouped_event_warp_marker_drag_forks_only_the_selected_source(cx: &mut TestAp
         pump(&editor, &mut visual);
         editor.read_with(&visual, |view, _| assert_eq!(&events(view), expected));
     }
+    editor.update(&mut visual, |view, cx| {
+        view.audio_detail.event.selected = Some(selected.id);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let value = visual
+        .debug_bounds("audio-clip-pitch-value")
+        .unwrap()
+        .center();
+    visual.simulate_click(value, Modifiers::default());
+    visual.simulate_keystrokes("cmd-a");
+    visual.simulate_input("700");
+    visual.simulate_keystrokes("enter");
+    pump(&editor, &mut visual);
+    let pitched = editor.read_with(&visual, |view, _| events(view));
+    assert_eq!(
+        source(&pitched, edited.source)
+            .clip
+            .audio_event_root()
+            .domain
+            .pitch_cents,
+        700
+    );
+    assert_eq!(source(&pitched, shared.id), shared);
+    let mode = visual
+        .debug_bounds("audio-clip-warp-mode-2")
+        .unwrap()
+        .center();
+    visual.simulate_click(mode, Modifiers::default());
+    pump(&editor, &mut visual);
+    let after = editor.read_with(&visual, |view, _| events(view));
+    let processed = source(&after, edited.source).clip.audio_event_root();
+    let settings = processed.domain.warp.as_ref().unwrap();
+    assert_eq!(settings.mode, hex_project::WarpMode::Tones { grain_ms: 40 });
+    assert_eq!(settings.markers, updated.markers);
+    assert_eq!(source(&after, shared.id), shared);
     let saved = files.root().join("grouped-event-warp-marker.hex");
     for request in [Request::SaveNew(saved.clone()), Request::Open(saved)] {
         editor.update(&mut visual, |view, _| assert!(view.enqueue(request)));

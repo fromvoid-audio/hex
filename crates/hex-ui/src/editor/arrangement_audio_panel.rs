@@ -28,6 +28,7 @@ enum Field {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ClipWindow {
+    event: Option<super::musical_audio_controls::EventTarget>,
     track: TrackId,
     clip: ClipId,
     asset: AssetId,
@@ -98,7 +99,9 @@ pub(super) fn view(
     let grouped_audio = retained_source_count > 0;
     let asset = state.project.asset(clip.asset())?;
     let source_end = source_start.checked_add(source_length)?;
+    let event = view.processing_event(clip_id);
     let window = ClipWindow {
+        event,
         track,
         clip: clip_id,
         asset: clip.asset(),
@@ -114,7 +117,10 @@ pub(super) fn view(
             .and_then(|edit| edit.placement)
             .map(|p| p.mode),
         gain: clip.gain(),
-        pitch_cents: clip.audio_edit().map_or(0, |e| e.domain.pitch_cents),
+        pitch_cents: event.map_or_else(
+            || clip.audio_edit().map_or(0, |e| e.domain.pitch_cents),
+            |target| target.cents,
+        ),
         asset_frames: asset.playback_frames(),
         sample_rate: state.project.sample_rate(),
         revision: state.revision,
@@ -204,7 +210,11 @@ pub(super) fn view(
             .child(super::clip_chrome::label(active_theme, label))
             .child(toggle)
     };
-    let warp = controls::toggle(view, window, true, cx);
+    let warp = if grouped_audio && event.is_none() {
+        super::clip_chrome::label(active_theme, "select a source event")
+    } else {
+        controls::toggle(view, window, true, cx)
+    };
     let loop_toggle = (!grouped_audio).then(|| controls::toggle(view, window, false, cx));
     let switches = div()
         .flex()
@@ -240,7 +250,28 @@ pub(super) fn view(
     };
     let rule = || div().h(px(1.)).flex_shrink_0().bg(border);
     let mut sample = column();
-    if !grouped_audio {
+    if let Some(target) = event {
+        let pitch = controls::number(view, window, Field::Pitch, "pitch", None, cx);
+        sample = sample.child(
+            div().flex().items_center().gap(px(8.)).child(pitch).child(
+                div()
+                    .text_xs()
+                    .child(theme::text(format!("event {}", target.id))),
+            ),
+        );
+        if !grouped_audio
+            && clip.audio_edit().is_some_and(|edit| {
+                matches!(edit.domain.clock, hex_project::AudioDomainClock::Beats(_))
+            })
+        {
+            sample = sample.child(div().text_xs().child(theme::text(
+                "editing fixes event timing at the current tempo",
+            )));
+        }
+        if let Some(warp) = super::musical_audio_controls::warp_header(view, clip_id, cx) {
+            sample = sample.child(warp);
+        }
+    } else if !grouped_audio {
         let pitch = controls::number(view, window, Field::Pitch, "pitch", None, cx);
         let gain = controls::number(view, window, Field::Gain, "gain", None, cx);
         let levels = column()
@@ -282,9 +313,10 @@ pub(super) fn view(
             if wide { "start" } else { "position" },
         ))
         .child(timing_field(Field::Length, "length"));
-    if grouped_audio {
-        timing = timing.child(timing_field(Field::Gain, "gain"));
-    } else {
+    if grouped_audio || event.is_some() {
+        timing = timing.child(timing_field(Field::Gain, "clip gain"));
+    }
+    if !grouped_audio {
         timing = timing
             .child(rule().my(px(1.)))
             .when(wide, |column| {
@@ -302,7 +334,7 @@ pub(super) fn view(
     }
 
     let mut body = scroll("arrangement-audio-controls-scroll").flex_1();
-    if !grouped_audio {
+    if !grouped_audio || event.is_some() {
         body = body.child(sample).child(rule());
     }
     let timing_column = if wide {
@@ -317,7 +349,7 @@ pub(super) fn view(
         body = body.child(timing);
         None
     };
-    if !grouped_audio {
+    if !grouped_audio && event.is_none() {
         body =
             body.when(!wide, |body| body.child(rule()))
                 .child(super::musical_audio_controls::view(

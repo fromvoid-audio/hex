@@ -437,6 +437,70 @@ impl EditorView {
         !std::mem::replace(recovery_attempted, true)
     }
 
+    pub(super) fn processing_event(
+        &self,
+        clip: ClipId,
+    ) -> Option<super::musical_audio_controls::EventTarget> {
+        let detail = &self.audio_detail.event;
+        let mut id = detail.selected?;
+        if detail.owner != Some((clip, self.project_generation))
+            || detail.range.is_some()
+            || detail.source_view
+            || self.selected_clip_count() > 1
+        {
+            return None;
+        }
+        let clip = self.state.as_ref()?.project.clip(clip)?;
+        let events = clip.editable_audio_events_view().ok()?;
+        let event = events.events.iter().find(|item| item.id == id)?;
+        let mut ancestors = [0; hex_project::MAX_RETAINED_AUDIO_DEPTH];
+        let mut source = if let Some(root) = events.retained_source(event.source) {
+            root.clip.clone()
+        } else if events.events.len() > 1 {
+            clip.clone()
+        } else {
+            return None;
+        };
+        if let Some((path, selected)) = &detail.retained_selection {
+            if path.first() != Some(&event.source)
+                || path.len() != detail.retained_ancestors.len() + 1
+            {
+                return None;
+            }
+            for (depth, &next) in detail
+                .retained_ancestors
+                .iter()
+                .chain([selected])
+                .enumerate()
+            {
+                *ancestors.get_mut(depth)? = id;
+                id = next;
+                let children = source.editable_audio_events_view().ok()?;
+                let child = children.events.iter().find(|item| item.id == id)?;
+                if path
+                    .get(depth + 1)
+                    .is_some_and(|expected| *expected != child.source)
+                {
+                    return None;
+                }
+                if let Some(root) = children.retained_source(child.source) {
+                    source = root.clip.clone();
+                }
+            }
+        }
+        if source.has_retained_audio_roots() {
+            return None;
+        }
+        let domain = source.audio_edit().map(|edit| &edit.domain);
+        Some(super::musical_audio_controls::EventTarget {
+            id,
+            ancestors,
+            cents: domain.map_or(0, |d| d.pitch_cents),
+            enabled: domain.is_some_and(|d| d.warp_enabled),
+            mode: domain.and_then(|d| d.warp.as_ref()).map(|w| w.mode),
+        })
+    }
+
     fn event_context_current(&self) -> bool {
         self.event_context().is_some_and(|(clip, _, revision)| {
             self.audio_detail.event.owner == Some((clip, self.project_generation))

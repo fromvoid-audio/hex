@@ -227,7 +227,19 @@ impl AudioEvents {
             return Ok(());
         }
         Arc::make_mut(&mut edit.domain).warp = Some(settings);
-        let edit = Some(Arc::new(edit));
+        let mut clip = original.clip.clone();
+        clip.edit = Some(Arc::new(edit));
+        self.install_source(index, source_index, clip)
+    }
+
+    pub(super) fn install_source(
+        &mut self,
+        index: usize,
+        source_index: usize,
+        clip: Clip,
+    ) -> Result<(), Invalid> {
+        let original = &self.sources[source_index];
+        let source_id = original.id;
         if self
             .events
             .iter()
@@ -246,11 +258,11 @@ impl AudioEvents {
                 .unwrap_or(0)
                 .checked_add(1)
                 .ok_or(Invalid("retained audio source identity exhausted"))?;
-            fork.clip.edit = edit;
+            fork.clip = clip;
             self.events[index].source = fork.id;
             self.sources.push(fork);
         } else {
-            self.sources[source_index].clip.edit = edit;
+            self.sources[source_index].clip = clip;
         }
         Ok(())
     }
@@ -340,6 +352,8 @@ impl AudioEvents {
         match operation {
             AudioEventEdit::Place { .. }
             | AudioEventEdit::PlaceRange { .. }
+            | AudioEventEdit::SetPitch { .. }
+            | AudioEventEdit::SetWarpMode { .. }
             | AudioEventEdit::GroupRange { .. } => {
                 return Err(Invalid(
                     "whole-clip audio event edit requires the clip container",

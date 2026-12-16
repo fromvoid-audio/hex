@@ -224,6 +224,16 @@ fn same_command(a: &Command, b: &Command) -> bool {
     use hex_project::ClipCommand;
     match (a, b) {
         (
+            ClipCommand::EditAudioEvents {
+                clip: a,
+                operation: av,
+            },
+            ClipCommand::EditAudioEvents {
+                clip: b,
+                operation: bv,
+            },
+        ) => (a, av) == (b, bv),
+        (
             ClipCommand::MoveClip {
                 clip: a,
                 track: at,
@@ -312,8 +322,17 @@ fn same_command(a: &Command, b: &Command) -> bool {
 }
 fn sync(view: &mut EditorView, window: ClipWindow) {
     let key = (window.clip, window.generation, window.revision);
+    let target_changed = view
+        .audio_detail
+        .clip_controls
+        .capture
+        .is_some_and(|old| old.event != window.event);
+    if target_changed {
+        view.retire_warp_sliders();
+    }
     if view.audio_detail.clip_controls.capture != Some(window)
-        && (view.audio_detail.clip_controls.pending.is_none()
+        && (target_changed
+            || view.audio_detail.clip_controls.pending.is_none()
             || view
                 .audio_detail
                 .clip_controls
