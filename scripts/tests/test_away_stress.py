@@ -14,7 +14,7 @@ with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]), *sys.p
 class AwayStressTests(unittest.TestCase):
     def test_integration_targets_require_features_and_nonempty_execution(self):
         with patch.object(away_stress, "build", side_effect=lambda pkg, name, *a, **kw: name) as build:
-            cases = away_stress.workloads()
+            cases = away_stress.workloads("scratch")
         for package, target, features in (
             ("hex-export", "compensated", "instrument-test-support"),
             ("hex-export", "prepared_mutable", "instrument-test-support"),
@@ -32,6 +32,15 @@ class AwayStressTests(unittest.TestCase):
                 check("test result: ok. 0 passed; 0 failed; 0 ignored;")
             with self.assertRaises(ValueError):
                 check("test result: ok. 1 passed; 0 failed; 1 ignored;")
+
+    def test_browser_requires_both_final_results_even_when_timings_are_present(self):
+        output = ("mode shared; 2 files; step 0 ms; output 48000 hz\n"
+                  "0.001 s  Audition #0 cancelled\n0.002 s  Waveform #1 ready\n"
+                  "0.003 s  Audition #1 ready\nlast selection time-to-audition: 0.003 s")
+        away_stress.check_browser(output)
+        for job in ("Waveform", "Audition"):
+            with self.assertRaisesRegex(ValueError, job):
+                away_stress.check_browser(output.replace(f"{job} #1 ready", f"{job} #1 cancelled"))
 
     def test_missing_workflow_is_not_green(self):
         output = "\n".join(f"test {name}::case ... ok" for name in

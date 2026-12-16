@@ -2,13 +2,15 @@
 python3 scripts/cargo-slot.py python3 scripts/away_stress.py --rounds 3
 
 Use short batches to release the build slot between runs. Capture stdout and
-stderr together for the raw benchmark reports. No external plugins or sound card.
+stderr together for the raw benchmark reports. The browser profile creates
+about 1.7 GiB of temporary WAVs once per batch. No external plugins or sound card.
 """
 import argparse
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 from playback_stress import ROOT, build, check_soak, require_tests
@@ -26,13 +28,25 @@ def check_integration(output):
         raise ValueError("expected a nonempty integration target with no ignored tests")
 
 
-def workloads():
+def check_browser(output):
+    # The profile prints a duration even if the final worker was cancelled.
+    header = re.search(r"^mode shared; ([1-9]\d*) files;", output, re.M)
+    if not header:
+        raise ValueError("missing browser selection count")
+    last = int(header[1]) - 1
+    for job in ("Waveform", "Audition"):
+        if not re.search(rf" {job} #{last} ready$", output, re.M):
+            raise ValueError(f"{job} missing for final browser selection {last}")
+
+
+def workloads(browser_dir):
     soak = build("hex-audio", "profile_endurance_soak", "allocation-probe", example=True)
     live = build("hex-engine", "session_and_live")
     handoff = build("hex-engine", "profile_session_handoff", example=True)
     edits = build("hex-project", "profile_edits", example=True)
     midi = build("hex-session", "profile_midi_edits", example=True)
     session = build("hex-session", "session_and_project")
+    browser = build("hex-session", "profile_browser_stepping", example=True)
     cases = [
         ([soak], check_soak),
         ([live, "--ignored", "--test-threads=1", "mixed_profile_oracle_100_track_soak"],
@@ -42,6 +56,12 @@ def workloads():
         ([edits], None),
         ([session, "--test-threads=1"], check_workflows),
         ([midi], None),
+        ([build("hex-session", "profile_device_gestures", example=True)], None),
+        ([build("hex-session", "profile_trivial_edits", example=True)], None),
+        ([build("hex-audio", "profile_transport_transitions", example=True)], None),
+        ([build("hex-audio", "profile_session_routes", example=True), "256"], None),
+        ([build("hex-audio", "profile_stream_callback", "allocation-probe", example=True)], None),
+        ([browser, "--dir", browser_dir, "--interval-ms", "0"], check_browser),
     ]
     for action in ("", "duplicate-", "paste-", "switch-", "time-copy-", "locator-"):
         cases.append(([midi, f"--{action}recovery"], None))
@@ -101,9 +121,10 @@ def main():
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     print(f"revision={revision} rounds={args.rounds}", flush=True)
     start = time.monotonic()
-    cases = workloads()
-    print(f"build_seconds={time.monotonic() - start:.3f}", flush=True)
-    failures = run_rounds(cases, args.rounds)
+    with tempfile.TemporaryDirectory(prefix="hex-away-") as browser_dir:
+        cases = workloads(browser_dir)
+        print(f"build_seconds={time.monotonic() - start:.3f}", flush=True)
+        failures = run_rounds(cases, args.rounds)
     print(f"failures={failures}")
     return int(bool(failures))
 
