@@ -461,6 +461,7 @@ impl SessionPlayback {
                     && (!old_track.has_gain_automation()
                         || old_track.gain_envelope != track.gain_envelope
                         || old_track.mix().channel_gain() != track.mix().channel_gain())
+                    && !previous.continues_gain_rejoin(track)
                 {
                     self.route_state.track_faders[index].begin_automation_handoff(rate);
                 }

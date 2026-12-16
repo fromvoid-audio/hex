@@ -161,7 +161,8 @@ fn check_live_replay(existing_touch: bool, moving_base: bool) {
     let mut live = Vec::new();
     let mut published = false;
     control.gain_recording.begin(target, 0.8).unwrap();
-    for block in 0..19 {
+    // Include the complete rejoin and a further 5 ms after take publication.
+    for block in 0..36 {
         if block == 1 {
             control.gain_recording.change(0.2).unwrap();
         }
@@ -281,6 +282,7 @@ fn check_live_replay(existing_touch: bool, moving_base: bool) {
         PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
             .unwrap(),
     );
+    assert_eq!(published, existing_touch);
     let mut playback = SessionPlayback::new(revision).unwrap();
     playback.apply(SessionPlaybackCommand::Play).unwrap();
     playback.render(&mut [[0.0; 2]; 16]).unwrap();

@@ -749,6 +749,22 @@ pub(super) fn detached_mix(
     }
 }
 impl SessionPlayback {
+    /// The published take already includes its release ramp. Avoid blending it
+    /// twice only if the new curve matches the last delivered touch sample.
+    pub(super) fn continues_gain_rejoin(&self, next: &crate::Track) -> bool {
+        let Some(id) = self.revision.gain_recording_track() else {
+            return false;
+        };
+        let live = &self.capture_gain.live_gain;
+        if next.canonical_track_id() != Some(id) || !matches!(live.mode, GainMode::Rejoin(_)) {
+            return false;
+        }
+        self.gain_recording_clock(id.value())
+            .and_then(|(frame, _, _)| frame.checked_sub(1))
+            .and_then(|frame| next.read_gain_at(frame))
+            == Some(live.current)
+    }
+
     pub(crate) fn gain_recording_ready(&self, track: u64) -> bool {
         self.gain_recording_clock(track).is_some()
     }
