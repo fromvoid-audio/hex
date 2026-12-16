@@ -698,19 +698,12 @@ press **`a`** (or click the toolbar **`a`** button) to toggle **arrangement auto
 
 ## console automation modes
 
-each track, return bus, and **main** has its own automation mode pill (`off`, `read`, `touch`, `latch`, or `write`) in arrangement headers and console strips. click a mode pill to switch modes; the transport also provides a global **`read all`** button whenever any channel is writing or latched so you can return every channel to `read` in one click.
+use **automation record** in the transport to write parameter moves during playback. leave normal **record** off unless you also want to record audio or midi. you do not need to arm a track. with automation record off, existing lanes play back.
 
-| mode | playback & writing behavior |
-| --- | --- |
-| **`off`** | bypasses authored automation playback and displays static base parameter values. |
-| **`read`** | plays back authored automation envelopes without writing live gestures. |
-| **`touch`** | writes while a control is held or adjusted, then smoothly rejoins the authored curve on release. |
-| **`latch`** | punches in on first touch and holds the latest value across the timeline until transport stop, seek, or mode switch, highlighting latched controls. supports concurrent multi-parameter latching across up to 32 active channels. |
-| **`write`** | punches in immediately when playback starts, overwriting existing automation across the pass. on stop, hex applies **write automation auto-drop** (default: **switch to latch**) so the next play pass does not overwrite by accident. |
+click the mode beside **automation record** to switch between two global behaviors. selecting a mode alone does not start writing.
 
-- **playback preferences**: under **settings → playback**, configure **write automation auto-drop** (**switch to latch**, **switch to touch**, or **stay in write**) and **automation requires transport record** (**off** by default so channels in `touch`/`latch`/`write` record during normal playback; turn **on** to require transport record to be active).
-- **graceful flush and atomic undo**: stopping, pausing, seeking, or switching modes flushes every active and latched automation lane before transport halts and commits the pass as a single undo step.
-- **discrete and mixer live capture**: live passes capture track **mute** and device **on/off** (host bypass) toggles alongside continuous track/return/main volume, pan, sends, host input/output trims, and device parameters.
+- **touch** writes while you move a control and returns to the authored curve when you release it.
+- **latch** holds the last value after release. stop playback, turn automation record off, or switch to touch to finish the pass.
 - **retrospective capture**: press **`command+option+a`** (**capture automation**) to write recent live parameter moves after the fact even when no writing mode was armed.
 
 ## automatable parameter coverage
@@ -1078,7 +1071,7 @@ choose **apply** or press **enter** to commit all cuts together. **escape** canc
 - **audio output** — choose the macos output device, preferred sample rate (`44.1`, `48`, `88.2`, `96`, `176.4`, or `192 khz`), and hardware buffer size (`64`, `128`, `256`, `512`, or `1024` frames). for output recovery, open the toolbar's sample-rate or **offline** pill and choose **restart audio engine**.
 - **audio input and monitoring** — select an input device or **system default** under **audio input**, refresh the device list if needed, and choose **hardware** or **software** monitoring. finish recording before changing these settings.
 - **midi input and mpe** — select a port and channel in settings or from the status-bar midi control. choose **refresh** to rediscover ports or **off** to disconnect. match the mpe zone, member channels, and pitch-bend range to your controller.
-- **vst3 and recording preferences** — configure **space controls transport in vst3 editors** and automation recording with transport record. restart hex after changing the vst3 editor preference.
+- **vst3 and recording preferences** — configure **space controls transport in vst3 editors**. restart hex after changing the vst3 editor preference.
 
 # keyboard shortcut reference
 
@@ -1189,7 +1182,7 @@ hex is active alpha software on macos apple silicon. the table below summarizes 
 | **comping & take lanes** | partial | [record separate passes](#recording-and-comping-takes) and promote whole clips or selected phrases. finish each recording before a loop wraps. |
 | **groove pool / swing** | not implemented | no global groove extraction or swing quantization engine yet. |
 | **midi learn & control surface scripts** | not implemented | hardware midi input/recording and mpe work, but there is no daw-wide midi cc learn table or hardware controller scripting framework. |
-| **automation latch / write modes** | implemented | per-track, return, and main `off` / `read` / `touch` / `latch` / `write` modes, write auto-drop, global `read all`, concurrent multi-parameter latching, graceful flush-on-stop, and full native effect, instrument, midi processor, and source-chain automation coverage. see [console automation modes](#console-automation-modes). |
+| **automation recording** | implemented | global touch and latch in the transport. see [console automation modes](#console-automation-modes). |
 | **video track** | not implemented | no video import or synchronized video playback. |
 | **factory preset library** | not implemented | user presets and save-as-default work on every native device, but no factory preset library is bundled yet. |
 | **export formats** | partial | wav (`16/24/32f`) and flac (`16/24`) supported; no mp3, aac, ogg, aiff, or `.mid` export. |

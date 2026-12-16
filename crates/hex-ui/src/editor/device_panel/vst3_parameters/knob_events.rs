@@ -259,7 +259,7 @@ pub(super) fn flush_pending_toggle_commit(view: &mut EditorView, cx: &mut Contex
         return;
     }
     if let Ok(value) = PluginParameterValue::new(pending.normalized)
-        && view.device_panel.gesture.finish_plugin(value).is_ok()
+        && view.release_vst3_parameter(value).is_ok()
     {
         view.pump_device_gesture();
         cx.notify();
@@ -316,7 +316,7 @@ pub(in crate::editor) fn knob_event(
     {
         let key = view.begin_vst3_parameter_gesture(origin)?;
         *drag = Some((None, key));
-        view.device_panel.gesture.finish_plugin(value)?;
+        view.release_vst3_parameter(value)?;
         view.pump_device_gesture();
         return Ok(());
     }
@@ -334,7 +334,7 @@ pub(in crate::editor) fn knob_event(
     }
     let result = match event.phase {
         NumericEventPhase::Change => view.device_panel.gesture.change_plugin(value).map(|_| ()),
-        NumericEventPhase::Commit => view.device_panel.gesture.finish_plugin(value),
+        NumericEventPhase::Commit => view.release_vst3_parameter(value),
         NumericEventPhase::Cancel => view.device_panel.gesture.cancel(),
         NumericEventPhase::Begin => Ok(()),
     };

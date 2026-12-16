@@ -193,21 +193,38 @@ impl EditorView {
             .and_then(|audio| audio.status())
             .is_some_and(|status| status.playing.load(Acquire));
         let desired_playing = self.audio_pub.play_intent.desired_playing(playing);
-        let automation_record_armed_track =
-            self.device_writes_live_automation(origin.device).is_some();
+        let global_record_enabled = self.device_writes_live_automation(origin.device).is_some();
         self.recording.native_automation.begin_plugin_for_mode(
             &mut self.device_panel.gesture,
             origin,
             class,
             playing,
             desired_playing,
-            automation_record_armed_track,
+            global_record_enabled,
         )
     }
 
     pub(in crate::editor) fn disarm_automation_record_idle_targets(&mut self) {
         if self.recording.native_automation.editor_take.is_none() {
             self.recording.native_automation.editor_arm = None;
+        }
+    }
+
+    /// Keep a recorded host gesture open in latch until the transport flushes it.
+    pub(in crate::editor) fn release_vst3_parameter(
+        &mut self,
+        value: hex_session::device_gesture::PluginParameterValue,
+    ) -> Result<(), &'static str> {
+        if self.automation_write_mode() == Some(hex_project::AutomationMode::Latch)
+            && self
+                .device_panel
+                .gesture
+                .snapshot()
+                .is_some_and(|active| self.owns_vst3_recording(active.key))
+        {
+            self.device_panel.gesture.change_plugin(value).map(|_| ())
+        } else {
+            self.device_panel.gesture.finish_plugin(value)
         }
     }
 
@@ -504,12 +521,13 @@ impl EditorView {
         match (kind, &completion.progress) {
             (Submission::Begin, Progress::Started) => {
                 touch.phase = Phase::Delivering;
+                let release = self.automation_release();
                 let accepted = touch.end != Some(End::Cancel)
                     && touch.pending.take().is_some_and(|value| {
                         self.audio.as_mut().is_some_and(|audio| {
                             audio
                                 .control
-                                .native_parameter_begin(touch.audio, value)
+                                .native_parameter_begin_with_release(touch.audio, value, release)
                                 .is_ok()
                         })
                     });

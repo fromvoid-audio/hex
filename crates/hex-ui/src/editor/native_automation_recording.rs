@@ -395,7 +395,7 @@ impl Recorder {
         class: Option<[u8; 16]>,
         playing: bool,
         desired_playing: bool,
-        automation_record_armed_track: bool,
+        global_record_enabled: bool,
     ) -> Result<GestureKey, &'static str> {
         let explicit_arm = self.arm.filter(|arm| {
             arm.generation == origin.context.project_generation
@@ -409,7 +409,7 @@ impl Recorder {
                 })
         });
         let arm = explicit_arm.or_else(|| {
-            if !automation_record_armed_track {
+            if !global_record_enabled {
                 return None;
             }
             let class = class?;

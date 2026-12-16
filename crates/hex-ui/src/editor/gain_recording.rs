@@ -250,10 +250,7 @@ impl EditorView {
             } => (track, MixerRecordingControl::Send(return_track.value())),
             _ => return Ok(None),
         };
-        if self
-            .owner_writes_automation(hex_project::AutomationModeOwner::Track(track_id))
-            .is_none()
-        {
+        if self.automation_write_mode().is_none() {
             return Ok(None);
         }
         if self.persistence.automation_close_preflight.frozen() {
@@ -274,6 +271,7 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return Ok(None);
         };
+        let release = self.automation_release();
         let Some(track) = state.project.track(track_id) else {
             return Ok(None);
         };
@@ -338,7 +336,9 @@ impl EditorView {
             gesture_serial: serial,
             sample_rate: state.project.sample_rate(),
         };
-        audio.control.gain_begin(target, initial)?;
+        audio
+            .control
+            .gain_begin_with_release(target, initial, release)?;
         self.recording.gain.serial = serial;
         self.recording.gain.track = Some(track_id);
         self.recording.gain.generation = self.project_generation;
@@ -348,7 +348,7 @@ impl EditorView {
         self.recording.gain.gesture_target = Some(gesture);
         self.recording.gain.mode = Mode::Touching;
         self.recording.gain.cancelled = false;
-        self.status = "recording mixer automation · release to commit".into();
+        self.status = "recording mixer automation".into();
         Ok(Some(GestureKey {
             generation: self.project_generation,
             token: serial,
@@ -375,8 +375,10 @@ impl EditorView {
         if self.recording.gain.owns_active_gesture(target) {
             return true;
         }
-        self.owner_writes_automation(hex_project::AutomationModeOwner::Track(track))
-            .is_some()
+        self.state
+            .as_ref()
+            .is_some_and(|state| state.project.track(track).is_some())
+            && self.automation_write_mode().is_some()
             && self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
             && !self.recording.gain.blocks_edits()
             && !self.recording.native_automation.busy()

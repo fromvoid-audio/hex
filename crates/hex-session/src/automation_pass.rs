@@ -221,6 +221,21 @@ impl AutomationPassCoordinator {
         let mode = project
             .automation_mode(owner)
             .ok_or("automation target owner no longer exists")?;
+        self.begin_lane_with_mode(project, provenance, key, initial, mode)
+    }
+
+    /// Start a lane using the transport selection without editing saved owner modes.
+    pub fn begin_lane_with_mode(
+        &mut self,
+        project: &Project,
+        provenance: PassProvenance,
+        key: AutomationPassLaneKey,
+        initial: AutomationPassEvent,
+        mode: AutomationMode,
+    ) -> Result<AutomationMode, &'static str> {
+        let owner = key
+            .owner_in_project(project)
+            .ok_or("automation target owner no longer exists")?;
         if !mode.is_writing() {
             return Err("automation mode does not write");
         }
@@ -1184,6 +1199,45 @@ mod tests {
             panic!("dev_main");
         };
         (session, track1, track2, ret, dev_t1, dev_ret, dev_main)
+    }
+
+    #[test]
+    fn global_latch_prepares_all_owners_and_holds_a_read_lane_without_changing_modes() {
+        let (session, track, _, _, effect, send, main) = setup_session();
+        let project = session.project();
+        let targets = hex_engine::global_native_parameter_targets(project).unwrap();
+        for device in [effect, send, main] {
+            assert!(targets.iter().any(|target| target.device() == device));
+        }
+        let mut pass = AutomationPassCoordinator::new();
+        let key = AutomationPassLaneKey::TrackMixer {
+            track,
+            target: MixerLaneTarget::Mute,
+        };
+        pass.begin_lane_with_mode(
+            project,
+            test_provenance(48_000),
+            key,
+            AutomationPassEvent {
+                sequence: 1,
+                clock: clock(100, 0),
+                value: 1.0,
+            },
+            AutomationMode::Latch,
+        )
+        .unwrap();
+        assert!(
+            pass.release_lane(project, key, clock(101, 0))
+                .unwrap()
+                .is_none()
+        );
+        assert!(pass.is_lane_latched(key));
+        let commit = pass
+            .flush_all(project, clock(500, 0), WriteEndBehavior::StayInWrite)
+            .unwrap();
+        assert_eq!(commit.automation_commands.len(), 1);
+        assert!(commit.mode_downgrade.is_none());
+        assert!(!project.has_writing_automation_modes());
     }
 
     #[test]

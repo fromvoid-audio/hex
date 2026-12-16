@@ -451,12 +451,11 @@ pub enum Request {
             hex_lattice_contract::DeviceAutomationTarget,
         )>,
     },
-    /// Synchronize the set of tracks whose native device parameters should be
-    /// prepared for callback-timed unarmed live automation capture.
-    SetAutomationRecordTracks {
+    /// Prepare global callback-timed native automation inputs independently of track arms.
+    SetAutomationRecord {
         project_generation: u64,
         revision: u64,
-        tracks: Vec<hex_project::TrackId>,
+        enabled: bool,
     },
     /// Explicit synchronization barrier to flush all active/latched console
     /// automation lanes for the current project generation and revision.

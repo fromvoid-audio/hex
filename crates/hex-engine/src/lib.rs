@@ -156,8 +156,9 @@ mod native_parameter_input;
 pub use device_automation::{
     DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED, NativeParameterInputTarget,
     armed_track_native_parameter_targets, build_live_parameter_preview_batch,
-    native_device_automation_target_supported, native_parameter_automation_supported,
-    native_parameter_input_target, project_device_automation_target_supported,
+    global_native_parameter_targets, native_device_automation_target_supported,
+    native_parameter_automation_supported, native_parameter_input_target,
+    project_device_automation_target_supported,
 };
 // Host control values cross the existing prepared native-input API.
 pub use hex_lattice::{

@@ -472,37 +472,6 @@ impl EditorView {
         self.save_playback_preferences_change(preferences, cx);
     }
 
-    pub(super) fn cycle_write_end_behavior(&mut self, cx: &mut Context<Self>) {
-        let next = match self.settings.playback.preferences.write_end_behavior {
-            hex_preferences::WriteEndBehavior::SwitchToLatch => {
-                hex_preferences::WriteEndBehavior::SwitchToTouch
-            }
-            hex_preferences::WriteEndBehavior::SwitchToTouch => {
-                hex_preferences::WriteEndBehavior::StayInWrite
-            }
-            hex_preferences::WriteEndBehavior::StayInWrite => {
-                hex_preferences::WriteEndBehavior::SwitchToLatch
-            }
-        };
-        let preferences = PlaybackPreferences {
-            write_end_behavior: next,
-            ..self.settings.playback.preferences
-        };
-        self.save_playback_preferences_change(preferences, cx);
-    }
-
-    pub(super) fn toggle_automation_follows_transport_record(&mut self, cx: &mut Context<Self>) {
-        let preferences = PlaybackPreferences {
-            automation_follows_transport_record: !self
-                .settings
-                .playback
-                .preferences
-                .automation_follows_transport_record,
-            ..self.settings.playback.preferences
-        };
-        self.save_playback_preferences_change(preferences, cx);
-    }
-
     fn save_playback_preferences_change(
         &mut self,
         preferences: PlaybackPreferences,
@@ -648,100 +617,6 @@ impl EditorView {
                     .child(theme::text(
                         "when on, enabling record starts playback automatically if stopped; \
                          turn off to arm record mode without starting playback.",
-                    )),
-            )
-    }
-
-    pub(super) fn write_end_behavior_settings_row(&self, cx: &mut Context<Self>) -> Div {
-        let state = &self.settings.playback;
-        let style = super::device_panel::control_style(&*cx);
-        let enabled = !state.loading && !state.saving && state.writable;
-        let label = if state.loading {
-            "write automation auto-drop · loading…".to_owned()
-        } else if state.saving {
-            "write automation auto-drop · saving…".to_owned()
-        } else {
-            format!(
-                "write automation auto-drop · {}",
-                state.preferences.write_end_behavior.label()
-            )
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(3.0))
-            .child(
-                div()
-                    .id("write end behavior settings")
-                    .debug_selector(|| "write end behavior settings".into())
-                    .text_xs()
-                    .px(px(4.0))
-                    .py(px(3.0))
-                    .border_1()
-                    .border_color(rgb(style.border))
-                    .opacity(if enabled { 1.0 } else { 0.45 })
-                    .when(enabled, |row| {
-                        row.cursor_pointer().on_click(
-                            cx.listener(|view, _, _, cx| view.cycle_write_end_behavior(cx)),
-                        )
-                    })
-                    .child(theme::text(label)),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(style.muted))
-                    .child(theme::text(
-                        "after a write automation pass ends on stop or loop wrap, \
-                         automatically switch to latch, switch to touch, or stay in write.",
-                    )),
-            )
-    }
-
-    pub(super) fn automation_follows_transport_record_settings_row(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let state = &self.settings.playback;
-        let style = super::device_panel::control_style(&*cx);
-        let enabled = !state.loading && !state.saving && state.writable;
-        let label = if state.loading {
-            "automation requires transport record · loading…"
-        } else if state.saving {
-            "automation requires transport record · saving…"
-        } else if state.preferences.automation_follows_transport_record {
-            "automation requires transport record · on"
-        } else {
-            "automation requires transport record · off"
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(3.0))
-            .child(
-                div()
-                    .id("automation follows transport record settings")
-                    .debug_selector(|| "automation follows transport record settings".into())
-                    .text_xs()
-                    .px(px(4.0))
-                    .py(px(3.0))
-                    .border_1()
-                    .border_color(rgb(style.border))
-                    .opacity(if enabled { 1.0 } else { 0.45 })
-                    .when(enabled, |row| {
-                        row.cursor_pointer().on_click(cx.listener(|view, _, _, cx| {
-                            view.toggle_automation_follows_transport_record(cx)
-                        }))
-                    })
-                    .child(theme::text(label)),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(style.muted))
-                    .child(theme::text(
-                        "when off, touch, latch, and write modes record during ordinary playback; \
-                         turn on to require transport record to be armed before writing.",
                     )),
             )
     }

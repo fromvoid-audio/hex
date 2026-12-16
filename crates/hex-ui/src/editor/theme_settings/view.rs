@@ -219,8 +219,6 @@ impl EditorView {
             SettingsTab::Playback => page.children([
                 self.live_mode_settings_row(cx),
                 self.start_playback_on_record_settings_row(cx),
-                self.write_end_behavior_settings_row(cx),
-                self.automation_follows_transport_record_settings_row(cx),
             ]),
             SettingsTab::Editing => page.children([
                 self.silence_removal_settings_row(cx),

@@ -960,7 +960,7 @@ fn resident_recording_prepare_helpers_preserve_sibling_recording_targets() {
 
     // 2. Re-preparing automation record tracks preserves both targets.
     let refreshed = session
-        .prepare_resident_automation_record_tracks(context, &mut sink, admission, &with_both)
+        .prepare_resident_automation_inputs(context, &mut sink, admission, &with_both)
         .unwrap();
     assert_eq!(refreshed.prepared.gain_recording_track(), Some(track));
     assert_eq!(

@@ -1,8 +1,6 @@
 //! Transport recording orchestration (normal record + persistent MIDI,
 //! automation, and overdub flags) and unified track arming.
 use super::{EditorMode, EditorView};
-#[cfg(all(test, feature = "ui-test-support"))]
-use hex_project::DeviceId;
 use hex_project::{Project, Track, TrackId};
 use std::sync::{Arc, Weak, atomic::Ordering::Acquire};
 
@@ -52,8 +50,7 @@ pub(super) struct RecordMode {
     /// Persistent MIDI record flag (defaults ON): MIDI recording is enabled only
     /// while both normal record and this flag are enabled.
     midi_record: bool,
-    /// Persistent automation record flag (defaults OFF): automation recording on
-    /// armed tracks is enabled only while both normal record and this flag are enabled.
+    /// Global write enable, independent of track arms and normal recording.
     automation_record: bool,
     /// Persistent MIDI overdub toggle: when enabled, recording over an existing
     /// MIDI clip merges new notes into it; when disabled, recording replaces the
@@ -67,11 +64,10 @@ pub(super) struct RecordMode {
     /// Prevents repeating the same failed capture-start check on every tick until
     /// arming, transport, revision, or MIDI input state changes.
     blocked_capture_attempt: Option<CaptureAttemptKey>,
-    /// Last armed-track set submitted to the resident worker for unarmed
-    /// native device automation preparation (`project_generation`, sorted tracks).
-    synced_automation_tracks: Option<(u64, Vec<TrackId>)>,
+    /// Last global preparation request for this project generation.
+    synced_automation: Option<(u64, bool)>,
     /// True when clicking Record enqueued an audio publication (such as
-    /// `SetAutomationRecordTracks`) and must wait for it to apply before
+    /// `SetAutomationRecord`) and must wait for it to apply before
     /// issuing `toggle_play()` so the play command cannot race with
     /// publication (`StreamActionBusy`).
     pending_play_for_record: bool,
@@ -88,7 +84,7 @@ impl Default for RecordMode {
             armed_project: Weak::new(),
             first_midi: None,
             blocked_capture_attempt: None,
-            synced_automation_tracks: None,
+            synced_automation: None,
             pending_play_for_record: false,
         }
     }
@@ -171,7 +167,7 @@ impl RecordMode {
             self.normal_record = false;
             self.pending_play_for_record = false;
             self.armed_tracks.clear();
-            self.synced_automation_tracks = None;
+            self.synced_automation = None;
         }
         self.blocked_capture_attempt = None;
         self.first_midi = None;
@@ -269,10 +265,11 @@ impl EditorView {
         self.recording.mode.automation_record_enabled()
     }
 
-    /// True when automation recording is actively armed: main Record is active
-    /// and the automation record flag is enabled.
     pub(super) fn automation_record_active(&self) -> bool {
-        self.normal_record_active() && self.automation_record_enabled()
+        self.automation_record_enabled()
+            && self
+                .audio_status()
+                .is_some_and(|status| status.playing.load(Acquire))
     }
 
     pub(super) fn midi_overdub_enabled(&self) -> bool {
@@ -335,7 +332,7 @@ impl EditorView {
 
     pub(super) fn automation_record_label(&self) -> &'static str {
         if self.recording.mode.automation_record_enabled() {
-            "automation record on · record automation while record is active"
+            "automation record on · write during playback"
         } else {
             "automation record off · click to enable automation recording"
         }
@@ -362,21 +359,6 @@ impl EditorView {
             .or(self.selected_track)
     }
 
-    /// True when `device` is an instrument, MIDI processor, or effect owned by
-    /// a currently armed arrangement track.
-    #[cfg(all(test, feature = "ui-test-support"))]
-    pub(super) fn device_belongs_to_armed_track(&self, device: DeviceId) -> bool {
-        let Some(state) = self.state.as_ref() else {
-            return false;
-        };
-        state.project.tracks().iter().any(|track| {
-            self.is_track_armed(track.id())
-                && (track.instrument().is_some_and(|d| d.id() == device)
-                    || track.midi_processors().iter().any(|d| d.id() == device)
-                    || track.devices().iter().any(|d| d.id() == device))
-        })
-    }
-
     pub(super) fn reconcile_record_arms(&mut self, project: &Arc<Project>, replaced: bool) {
         let audio = self
             .recording
@@ -384,45 +366,17 @@ impl EditorView {
             .reconcile(self.project_generation, project, replaced);
         self.recording.audio.reconcile_audio_arm(project, replaced);
         self.recording.audio.set_armed_track(audio);
-        self.sync_automation_record_tracks();
+        self.sync_automation_record();
     }
 
-    pub(super) fn sync_automation_record_tracks(&mut self) -> bool {
-        let mut tracks = Vec::new();
-        if self.automation_record_active() {
-            tracks.extend(
-                self.recording
-                    .mode
-                    .armed_tracks_for(self.project_generation),
-            );
-            if let Some(audio_track) = self
-                .recording
-                .audio
-                .armed_track_for(self.project_generation)
-            {
-                tracks.push(audio_track);
-            }
-            tracks.sort_unstable();
-            tracks.dedup();
-        }
-        if self.recording.mode.synced_automation_tracks.as_ref()
-            == Some(&(self.project_generation, tracks.clone()))
-        {
-            return false;
-        }
-        // Fresh sessions and project replacements already start with empty
-        // automation_record_tracks on the worker; avoid a spurious no-op sync.
-        if tracks.is_empty()
-            && self
-                .recording
-                .mode
-                .synced_automation_tracks
-                .as_ref()
-                .is_none_or(|(generation, synced)| {
-                    *generation != self.project_generation || synced.is_empty()
-                })
-        {
-            self.recording.mode.synced_automation_tracks = Some((self.project_generation, tracks));
+    pub(super) fn sync_automation_record(&mut self) -> bool {
+        let enabled = self.automation_record_enabled();
+        let previous = self
+            .recording
+            .mode
+            .synced_automation
+            .is_some_and(|(generation, active)| generation == self.project_generation && active);
+        if enabled == previous {
             return false;
         }
         let Some(state) = self.state.as_ref() else {
@@ -438,12 +392,12 @@ impl EditorView {
         {
             return false;
         }
-        if self.enqueue(hex_session::service::Request::SetAutomationRecordTracks {
+        if self.enqueue(hex_session::service::Request::SetAutomationRecord {
             project_generation: self.project_generation,
             revision: state.revision,
-            tracks: tracks.clone(),
+            enabled,
         }) {
-            self.recording.mode.synced_automation_tracks = Some((self.project_generation, tracks));
+            self.recording.mode.synced_automation = Some((self.project_generation, enabled));
             true
         } else {
             false
@@ -500,48 +454,38 @@ impl EditorView {
         let now_armed = self.recording.mode.armed_tracks.contains(&key);
         self.status = if now_armed {
             match classify_track(track_ref) {
-                TrackRecordKind::Midi => "track armed for midi and automation recording",
-                TrackRecordKind::Audio => "track armed for audio and automation recording",
+                TrackRecordKind::Midi => "track armed for midi recording",
+                TrackRecordKind::Audio => "track armed for audio recording",
             }
         } else {
             "track disarmed"
         }
         .into();
         self.error = None;
-        self.sync_automation_record_tracks();
+        self.sync_automation_record();
         self.wake_poll();
     }
 
     pub(super) fn toggle_automation_record(&mut self) {
         let next = !self.recording.mode.automation_record_enabled();
+        if !next {
+            self.finish_automation_pass_before_stop();
+        }
         self.recording.mode.set_automation_record(next);
         if next {
-            self.status = if self.normal_record_active() {
-                if self
-                    .recording
-                    .mode
-                    .has_armed_tracks(self.project_generation)
-                {
-                    "automation record enabled for armed tracks"
-                } else {
-                    "automation record enabled · arm a track to record automation"
-                }
-            } else {
-                "automation record enabled · press record to record automation"
-            }
-            .into();
+            self.status = "automation record enabled · move controls during playback".into();
         } else {
             self.disarm_automation_record_idle_targets();
             self.status = "automation record disabled".into();
         }
-        self.sync_automation_record_tracks();
+        self.sync_automation_record();
         self.wake_poll();
     }
 
     fn disarm_normal_record_and_sync(&mut self) -> bool {
         let was_enabled = self.recording.mode.disarm_normal_record();
         self.disarm_automation_record_idle_targets();
-        self.sync_automation_record_tracks();
+        self.sync_automation_record();
         was_enabled
     }
 
@@ -569,7 +513,7 @@ impl EditorView {
         // Neither MIDI record nor automation record is auto-enabled here.
         self.recording.mode.set_normal_record(true);
         self.error = None;
-        let synced_new_automation = self.sync_automation_record_tracks();
+        let synced_new_automation = self.sync_automation_record();
 
         let has_armed = self.mode == EditorMode::Session || self.has_any_armed_track();
         let playing = self
@@ -829,7 +773,7 @@ impl EditorView {
     }
 
     pub(super) fn tick_record_mode(&mut self) -> bool {
-        self.sync_automation_record_tracks();
+        self.sync_automation_record();
         let started_play = self.try_start_pending_record_playback();
         self.try_begin_normal_record_capture() || started_play
     }
@@ -1075,13 +1019,26 @@ mod tests {
             assert!(!view.midi_overdub_enabled());
         });
 
-        // Automation record flag toggles ON/OFF while stopped without activating recording.
+        let mode = visual
+            .debug_bounds("transport-automation-mode")
+            .expect("global mode");
+        visual.simulate_click(mode.center(), Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.automation_write_mode(), None)
+        });
+        // Automation recording never starts normal recording.
         visual.simulate_click(auto_flag_bounds.center(), Modifiers::default());
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             assert!(view.automation_record_enabled());
             assert!(!view.automation_record_active());
+            assert_eq!(
+                view.automation_release(),
+                hex_engine::LiveOverrideRelease::HoldLatch
+            );
             assert!(!view.normal_record_active());
+            assert!(!view.has_any_armed_track());
         });
         visual.simulate_click(auto_flag_bounds.center(), Modifiers::default());
         visual.run_until_parked();
@@ -1089,6 +1046,8 @@ mod tests {
             assert!(!view.automation_record_enabled());
         });
 
+        visual.simulate_click(mode.center(), Modifiers::default());
+        visual.run_until_parked();
         // Plain click arms exclusively; Cmd+click arms multiple tracks.
         let arm_audio = visual
             .debug_bounds(Box::leak(
@@ -1120,7 +1079,44 @@ mod tests {
     }
 
     #[gpui::test]
-    fn midi_and_automation_recording_require_both_record_and_their_flags(cx: &mut TestAppContext) {
+    fn automation_switch_during_playback_never_arms_audio_or_midi(cx: &mut TestAppContext) {
+        let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
+            cx,
+            vec![Command::from(hex_project::TrackCommand::AddTrack {
+                name: "unarmed".into(),
+            })],
+            false,
+            true,
+        );
+        let editor = fixture.editor.clone();
+        editor.update(cx, |view, _| view.toggle_play());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(750);
+        for enabled in [true, false] {
+            loop {
+                fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+                editor.update(cx, |view, cx| view.tick(cx));
+                if editor.read_with(cx, |view, _| {
+                    !view.edit_pending()
+                        && view.audio_status().is_some_and(|s| s.playing.load(Acquire))
+                }) {
+                    break;
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            editor.update(cx, |view, _| {
+                view.toggle_automation_record();
+                assert_eq!(view.automation_record_active(), enabled);
+                assert!(!view.normal_record_active());
+                assert!(!view.has_any_armed_track());
+                assert!(view.error.is_none());
+            });
+        }
+        fixture.finish(cx);
+    }
+
+    #[gpui::test]
+    fn midi_record_requires_record_while_automation_is_independent(cx: &mut TestAppContext) {
         let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
             cx,
             vec![Command::from(hex_project::TrackCommand::AddTrack {
@@ -1254,9 +1250,25 @@ mod tests {
             );
             assert!(view.is_track_armed(midi_track));
         });
-        for _ in 0..8 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(750);
+        loop {
             fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
             editor.update(cx, |view, cx| view.tick(cx));
+            if editor.read_with(cx, |view, _| {
+                !view.midi_editor.recorder.blocks_edits()
+                    && !view.audio_status().is_some_and(|s| s.playing.load(Acquire))
+            }) {
+                break;
+            }
+            editor.read_with(cx, |view, _| {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "stop pending: {} {:?}",
+                    view.status,
+                    view.error
+                )
+            });
+            std::thread::yield_now();
         }
         editor.read_with(cx, |view, _| {
             assert!(!view.normal_record_active());
@@ -1266,13 +1278,12 @@ mod tests {
         });
 
         // With start_playback_on_record disabled, enabling normal record while
-        // stopped arms record mode WITHOUT starting playback, and turns
-        // automation_record_active() ON only because the automation flag is enabled.
+        // stopped arms record mode without starting playback or writing automation.
         editor.update(cx, |view, _| {
             view.settings.playback.preferences.start_playback_on_record = false;
             view.toggle_normal_record();
             assert!(view.normal_record_active());
-            assert!(view.automation_record_active());
+            assert!(!view.automation_record_active());
             assert!(!view.midi_editor.recorder.blocks_edits());
         });
         for _ in 0..6 {
@@ -1295,7 +1306,7 @@ mod tests {
             );
             assert!(
                 !view.automation_record_active(),
-                "automation recording must deactivate when normal record turns off"
+                "automation must stay idle while stopped"
             );
             // Turning MIDI record flag OFF while idle refuses direct toggle_midi_recording.
             view.toggle_midi_record();
@@ -1314,7 +1325,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn automation_record_mode_requires_record_and_flag_for_vst3_host_parameter(
+    fn global_flag_records_host_parameter_without_normal_record_or_track_arm(
         cx: &mut TestAppContext,
     ) {
         let (project, _, midi_track, _) = hybrid_project();
@@ -1327,9 +1338,7 @@ mod tests {
         let (_, editor) =
             super::super::rendered_test_fixture::editor_window(cx, project, Arc::default());
         editor.update(cx, |view, _| {
-            assert!(!view.device_belongs_to_armed_track(instrument_id));
-            view.toggle_track_arm(midi_track, view.project_generation, false);
-            assert!(view.device_belongs_to_armed_track(instrument_id));
+            assert!(!view.is_track_armed(midi_track));
             assert!(!view.automation_record_enabled());
             assert!(!view.automation_record_active());
 
@@ -1346,28 +1355,7 @@ mod tests {
                 initial: hex_session::device_gesture::PluginParameterValue::new(0.25).unwrap(),
             };
 
-            // Automation flag ON alone (Record OFF) does not record during playback.
-            view.toggle_automation_record();
-            assert!(view.automation_record_enabled());
-            assert!(!view.automation_record_active());
-            let mut flag_only_client = hex_session::device_gesture::GestureClient::default();
-            let flag_only_key = view
-                .recording
-                .native_automation
-                .begin_plugin_for_mode(
-                    &mut flag_only_client,
-                    origin,
-                    Some([0x2a; 16]),
-                    true,
-                    true,
-                    view.automation_record_active()
-                        && view.device_belongs_to_armed_track(origin.device),
-                )
-                .unwrap();
-            assert!(!view.owns_vst3_recording(flag_only_key));
-
             // Record ON alone (automation flag OFF) does not record during playback.
-            view.toggle_automation_record();
             view.recording.mode.set_normal_record(true);
             assert!(!view.automation_record_enabled());
             assert!(!view.automation_record_active());
@@ -1381,16 +1369,19 @@ mod tests {
                     Some([0x2a; 16]),
                     true,
                     true,
-                    view.automation_record_active()
-                        && view.device_belongs_to_armed_track(origin.device),
+                    view.device_writes_live_automation(origin.device).is_some(),
                 )
                 .unwrap();
             assert!(!view.owns_vst3_recording(record_only_key));
 
-            // Both Record ON and automation flag ON: stopped does not start a take,
-            // playing starts recording without per-parameter pre-arming.
+            view.recording.mode.set_normal_record(false);
             view.toggle_automation_record();
-            assert!(view.automation_record_active());
+            assert_eq!(
+                view.device_writes_live_automation(origin.device),
+                Some(hex_project::AutomationMode::Touch)
+            );
+            assert!(!view.normal_record_active());
+            assert!(!view.is_track_armed(midi_track));
             let mut stopped_client = hex_session::device_gesture::GestureClient::default();
             let stopped_key = view
                 .recording
@@ -1401,8 +1392,7 @@ mod tests {
                     Some([0x2a; 16]),
                     false,
                     false,
-                    view.automation_record_active()
-                        && view.device_belongs_to_armed_track(origin.device),
+                    view.device_writes_live_automation(origin.device).is_some(),
                 )
                 .unwrap();
             assert!(!view.owns_vst3_recording(stopped_key));
@@ -1417,8 +1407,7 @@ mod tests {
                     Some([0x2a; 16]),
                     true,
                     true,
-                    view.automation_record_active()
-                        && view.device_belongs_to_armed_track(origin.device),
+                    view.device_writes_live_automation(origin.device).is_some(),
                 )
                 .unwrap();
             assert!(view.owns_vst3_recording(playing_key));
@@ -1552,7 +1541,7 @@ mod tests {
         }
         // Arm the track while automation record flag is ON and MIDI record flag is OFF,
         // then click Record with start_playback_on_record enabled. Record must defer
-        // toggle_play until SetAutomationRecordTracks applies so Play cannot race with
+        // toggle_play until SetAutomationRecord applies so Play cannot race with
         // publication (StreamActionBusy), without triggering MIDI or audio capture.
         editor.update(cx, |view, _| {
             view.settings.playback.preferences.start_playback_on_record = true;
@@ -1562,10 +1551,10 @@ mod tests {
             view.toggle_normal_record();
             assert!(view.recording.mode.normal_record_enabled());
             assert!(view.recording.mode.automation_record_enabled());
-            assert!(view.automation_record_active());
+            assert!(!view.automation_record_active());
             assert!(
                 view.recording.mode.pending_play_for_record(),
-                "must defer toggle_play while SetAutomationRecordTracks is pending"
+                "must defer toggle_play while SetAutomationRecord is pending"
             );
             assert!(view.error.is_none());
         });
