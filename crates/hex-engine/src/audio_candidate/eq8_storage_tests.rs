@@ -128,6 +128,7 @@ fn eq8_gain_modulation_matches_the_sample_targets_and_provider_smoother() {
     ));
     let identity = editor.project().next_identity();
     let source = ModulationSourceId::new(identity).unwrap();
+    const DEPTH: f32 = 0.03125;
     let modulation = DeviceModulation::new(
         vec![Modulator {
             id: source,
@@ -150,7 +151,7 @@ fn eq8_gain_modulation_matches_the_sample_targets_and_provider_smoother() {
                 target: DeviceAutomationTarget::Parameter(parameter::OUTPUT_GAIN),
                 vst3_class: None,
             },
-            amount: ModulationAmount::new(0.03125).unwrap(),
+            amount: ModulationAmount::new(DEPTH).unwrap(),
             range: ModulationRange::default(),
             enabled: true,
         }],
@@ -167,11 +168,16 @@ fn eq8_gain_modulation_matches_the_sample_targets_and_provider_smoother() {
     let project = editor.project();
     assert_eq!(project.device(device).unwrap().state(), &state);
     compare_native_and_sealed_pcm::<FRAMES>(project, asset, &audio, |pcm| {
+        // The top 75% of the gain dial spans -18 dB to 16x amplitude.
+        // Around unity the two LFO polarities move by equal dB amounts.
+        let depth_db = f64::from(DEPTH) * (18.0 + 20.0 * 16.0_f64.log10()) / 0.75;
+        let [high, low] =
+            [depth_db, -depth_db].map(|db| f64::from(10.0_f64.powf(db / 20.0) as f32));
         let mut gain = 1.0_f64;
         for (index, frame) in pcm.iter().enumerate() {
             // The target alternates after every two samples, restarting the
             // 256-frame smoother from its current gain on each change.
-            let target = if index % 4 < 2 { 1.5 } else { 0.5 };
+            let target = if index % 4 < 2 { high } else { low };
             gain += (target - gain) / if index % 2 == 0 { 256.0 } else { 255.0 };
             assert_eq!(*frame, dry.map(|sample| (f64::from(sample) * gain) as f32));
         }
