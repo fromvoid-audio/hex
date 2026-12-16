@@ -146,12 +146,7 @@ mod tests {
             return;
         }
         let outer = CandidateRoot::new(2).unwrap();
-        outer
-            .configure_domains(AudioCandidateDomainReservation {
-                max_retained_data_bytes: 64 * 1024 * 1024,
-                max_construction_peak_data_bytes: 64 * 1024 * 1024,
-            })
-            .unwrap();
+        outer.configure_domains(domain_for_sources(2)).unwrap();
         outer
             .configure_native_source_preparation(2, source_reservation())
             .unwrap();

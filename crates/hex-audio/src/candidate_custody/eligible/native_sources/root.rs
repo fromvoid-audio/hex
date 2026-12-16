@@ -38,6 +38,17 @@ pub(super) fn native_pool_preflight(
     Ok(())
 }
 
+crate::include_vst3_sdk_tests! {
+    impl CandidateRoot {
+        pub(crate) fn begin_native_source_preparation(
+            &self,
+            request: NativeSourcePreparationRequest<'_>,
+        ) -> Result<Binding, crate::prepared::NativeControlError> {
+            self.begin_native_source_preparation_with_canonical(request, None)
+        }
+    }
+}
+
 impl CandidateRoot {
     pub(crate) fn has_vacant_native_source_slots(&self, needed: usize) -> bool {
         self.0.eligible.bank.try_lock().is_ok_and(|bank| {
@@ -80,13 +91,6 @@ impl CandidateRoot {
     ) -> Result<(), crate::prepared::NativeControlError> {
         self.require_native_source_control_open()?;
         self.0.eligible.configure_native_sources(capacity, limits)
-    }
-    #[cfg_attr(not(all(test, feature = "vst3-sdk-tests")), allow(dead_code))]
-    pub(crate) fn begin_native_source_preparation(
-        &self,
-        request: NativeSourcePreparationRequest<'_>,
-    ) -> Result<Binding, crate::prepared::NativeControlError> {
-        self.begin_native_source_preparation_with_canonical(request, None)
     }
     pub(crate) fn begin_native_source_preparation_with_canonical(
         &self,

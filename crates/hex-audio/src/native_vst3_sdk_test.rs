@@ -14,22 +14,11 @@ macro_rules! include_vst3_sdk_tests {
 }
 pub(crate) use include_vst3_sdk_tests;
 
-pub(crate) fn retry_pending_push<T: Copy>(
-    pending: &mut Option<T>,
-    producer: &mut rtrb::Producer<T>,
-) -> bool {
-    let Some(command) = *pending else {
-        return true;
-    };
-    match producer.push(command) {
-        Ok(()) => {
-            *pending = None;
-            true
-        }
-        Err(_) => false,
-    }
-}
+mod control_helpers;
+pub(crate) use control_helpers::{WakeSignal, join_bounded, retry_pending_push};
 
+pub mod live_parameter_preview;
+pub use worker_pool::AudioWorkerPool;
 pub mod audio_diagnostics;
 pub mod callback_clock;
 pub mod cpu_meter;

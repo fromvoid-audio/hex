@@ -76,8 +76,8 @@ fn actual_native_ordinary_graph_callback_profile() {
                         let mut fault = None;
                         let mut pending = None;
                         f.data.owner_mut().unwrap().run(|callback, _| {
-                            fault = callback.native_sources.test_transport_fault(f.binding);
-                            pending = callback.native_sources.test_pending_requests(f.binding);
+                            fault = callback.plugins.native_sources().test_transport_fault(f.binding);
+                            pending = callback.plugins.native_sources().test_pending_requests(f.binding);
                         });
                         println!("ordinary native failure location={location} block={block_index} start_lateness_ns={} wall_ns={elapsed} cpu_ns={cpu_elapsed} dispatch_margin_ns={:?} published={:?} pending={pending:?} fault={fault:?}",
                             start.saturating_duration_since(target).as_nanos(),

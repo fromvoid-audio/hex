@@ -33,11 +33,13 @@ fn check_effect_data_limit_on_control() {
     for allowance in [0, diagnostic - 1, diagnostic] {
         let fits = allowance == diagnostic;
         let instance = original_instance_for_binding(binding);
-        let configuration = NativeEffect::configuration_on_control(identity, &instance).unwrap();
+        let configuration =
+            NativeEffect::configuration_on_control(identity, &instance, None).unwrap();
         let quoted = NativeEffect::preconstruction_data_bytes_on_control(
             &instance,
             configuration.prepared,
             false,
+            0,
         )
         .unwrap();
         drop(configuration);

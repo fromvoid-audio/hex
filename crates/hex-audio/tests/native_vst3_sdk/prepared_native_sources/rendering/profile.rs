@@ -61,7 +61,7 @@ fn actual_native_queued_graph_callback_profile() {
                     let published = crate::candidate_custody::native_source_test_fixture::original_worker_published_blocks(&root, binding).unwrap();
                     let mut pending = None;
                     data.owner_mut().unwrap().run(|callback, _| {
-                        pending = callback.native_sources.test_pending_requests(binding);
+                        pending = callback.plugins.native_sources().test_pending_requests(binding);
                     });
                     let pending = pending.unwrap();
                     // CPU-clock calls are outside the measured callback/allocation
@@ -83,7 +83,7 @@ fn actual_native_queued_graph_callback_profile() {
                             let prepared = Instant::now();
                             let rendered = callback.render(&mut output);
                             let rendered_at = Instant::now();
-                            let fault = callback.native_sources.test_transport_fault(binding);
+                            let fault = callback.plugins.native_sources().test_transport_fault(binding);
                             delivered = crate::device::finish_host_chunk(
                                 callback,
                                 &mut host,
