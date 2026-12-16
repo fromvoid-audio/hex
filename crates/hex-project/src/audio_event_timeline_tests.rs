@@ -634,3 +634,49 @@ fn duplicate_range_preserves_source_grows_container_and_undoes_atomically() {
     assert!(editor.redo());
     assert_eq!(editor.project(), &after);
 }
+
+#[test]
+fn content_slide_retains_both_edges_and_recovers_from_silence() {
+    for musical in [false, true] {
+        let (mut editor, clip) = imported(96000);
+        if musical {
+            editor
+                .execute(Command::from(crate::ClipCommand::SetAudioClipMusical {
+                    clip,
+                    enabled: true,
+                }))
+                .unwrap();
+        }
+        let length = editor
+            .project()
+            .clip(clip)
+            .unwrap()
+            .audio_event_root()
+            .domain
+            .clock
+            .length() as i64;
+        for (step, ticks) in [2 * length, -4 * length, 2 * length]
+            .into_iter()
+            .enumerate()
+        {
+            editor
+                .execute(Command::from(crate::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: crate::AudioViewResizeOperation::Slide { ticks },
+                }))
+                .unwrap();
+            let placed = editor.project().clip(clip).unwrap();
+            assert_eq!((placed.start(), placed.duration()), (0, 96000));
+            let projection =
+                crate::AudioViewProjection::new(placed, editor.project().tempo_map()).unwrap();
+            match step {
+                0 => assert_eq!(projection.occurrence_count(), 0),
+                1 => assert_eq!(placed.audio_events().events[0].start, 2 * length as u64),
+                _ => assert_eq!(
+                    projection.play_start_position().unwrap(),
+                    Some(placed.audio_events().events[0].start)
+                ),
+            }
+        }
+    }
+}

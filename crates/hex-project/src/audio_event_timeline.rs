@@ -96,7 +96,7 @@ pub(crate) fn prepare(
     }
     let (mut edit, mut events) = placement_timeline(project, original, edit, events)?;
     let length = edit.domain.clock.length();
-    let musical = matches!(edit.domain.clock, AudioDomainClock::Beats(_));
+
     let (old_start, span, start) = match *operation {
         AudioEventEdit::Place { event, start } | AudioEventEdit::Duplicate { event, start } => {
             let moved = events
@@ -137,6 +137,82 @@ pub(crate) fn prepare(
     } else {
         MAX_AUDIO_DOMAIN_FRAMES
     };
+    let timeline = extend_timeline(&mut edit, &mut events, lead, end, limit)?;
+    let mut next = match *operation {
+        AudioEventEdit::Place { event, .. } => events.edited(
+            AudioEventEdit::Move {
+                event,
+                start: destination,
+            },
+            timeline,
+        )?,
+        AudioEventEdit::Duplicate { event, .. } => events.edited(
+            AudioEventEdit::Duplicate {
+                event,
+                start: i64::try_from(destination)
+                    .map_err(|_| Invalid("audio event duplicate destination overflow"))?,
+            },
+            timeline,
+        )?,
+        AudioEventEdit::DuplicateRange { .. } => events.edited(
+            AudioEventEdit::DuplicateRange {
+                start: old_start + lead,
+                end: old_start + lead + span,
+                destination: i64::try_from(destination)
+                    .map_err(|_| Invalid("audio event duplicate destination overflow"))?,
+            },
+            timeline,
+        )?,
+        _ => events.place_range(
+            old_start + lead,
+            old_start + lead + span,
+            destination,
+            timeline,
+        )?,
+    };
+    if let AudioEventEdit::PlaceRange {
+        fade_ms: Some(ms), ..
+    } = *operation
+    {
+        next.fade_new_edges(&events, &edit, project.tempo_map(), ms, |at| {
+            if (destination..end).contains(&at) {
+                old_start + lead + (at - destination)
+            } else {
+                at
+            }
+        })?;
+    }
+    finish_candidate(project, original, edit, next)
+}
+
+/// Shift all retained reads together without carving the visible crop.
+pub(crate) fn prepend_slide_silence(
+    clip: &Clip,
+    edit: &mut AudioClipEdit,
+    lead: u64,
+) -> Result<(), Invalid> {
+    let mut events = clip.audio_events();
+    match edit.domain.clock {
+        AudioDomainClock::Frames(_) => check_timeline(edit)?,
+        AudioDomainClock::Beats(_) if !events.sources.is_empty() => {
+            return Err(Invalid("musical slide needs a direct source"));
+        }
+        _ => {}
+    }
+    extend_timeline(edit, &mut events, lead, 0, MAX_AUDIO_DOMAIN_FRAMES)?;
+    Arc::make_mut(&mut edit.domain).events = Some(Arc::new(events));
+    Ok(())
+}
+
+fn extend_timeline(
+    edit: &mut AudioClipEdit,
+    events: &mut AudioEvents,
+    lead: u64,
+    end: u64,
+    limit: u64,
+) -> Result<u64, Invalid> {
+    let length = edit.domain.clock.length();
+    let musical = matches!(edit.domain.clock, AudioDomainClock::Beats(_));
     let timeline = length
         .checked_add(lead)
         .map(|shifted| shifted.max(end))
@@ -185,51 +261,7 @@ pub(crate) fn prepare(
     } else {
         domain.clock = AudioDomainClock::Frames(timeline);
     }
-    let mut next = match *operation {
-        AudioEventEdit::Place { event, .. } => events.edited(
-            AudioEventEdit::Move {
-                event,
-                start: destination,
-            },
-            timeline,
-        )?,
-        AudioEventEdit::Duplicate { event, .. } => events.edited(
-            AudioEventEdit::Duplicate {
-                event,
-                start: i64::try_from(destination)
-                    .map_err(|_| Invalid("audio event duplicate destination overflow"))?,
-            },
-            timeline,
-        )?,
-        AudioEventEdit::DuplicateRange { .. } => events.edited(
-            AudioEventEdit::DuplicateRange {
-                start: old_start + lead,
-                end: old_start + lead + span,
-                destination: i64::try_from(destination)
-                    .map_err(|_| Invalid("audio event duplicate destination overflow"))?,
-            },
-            timeline,
-        )?,
-        _ => events.place_range(
-            old_start + lead,
-            old_start + lead + span,
-            destination,
-            timeline,
-        )?,
-    };
-    if let AudioEventEdit::PlaceRange {
-        fade_ms: Some(ms), ..
-    } = *operation
-    {
-        next.fade_new_edges(&events, &edit, project.tempo_map(), ms, |at| {
-            if (destination..end).contains(&at) {
-                old_start + lead + (at - destination)
-            } else {
-                at
-            }
-        })?;
-    }
-    finish_candidate(project, original, edit, next)
+    Ok(timeline)
 }
 
 fn finish_candidate(

@@ -1,13 +1,12 @@
 //! Command–Option drags move material under the pointer. The clip editor owns
-//! the play-start command, live audition and released preview.
+//! live audition and released preview. The project keeps both edges fixed.
 use super::{AudioEdit, EditorView, MidiEdit, Preview, SourceValues};
 use crate::editor::{EditorMode, track_lane_canvas::LaneHitZone, viewport::Viewport};
 use gpui::{
     Context, CursorStyle, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Window,
 };
 use hex_project::{
-    AudioViewProjection, AudioViewResizeOperation, BeatTime, ClipId, MidiViewResizeOperation,
-    Project, TrackId,
+    AudioDomainClock, AudioViewResizeOperation, ClipId, MidiViewResizeOperation, Project, TrackId,
 };
 use hex_session::service::{ArrangementPlayStartAudition, PlayStartEdit};
 
@@ -55,7 +54,7 @@ impl Press {
             && !view.is_clip_locked_by_bounce(self.clip)
     }
 
-    fn preview(self, project: &Project, x: f32) -> Option<Preview> {
+    fn preview(self, project: &Project, x: f32) -> Option<Result<Preview, hex_project::Invalid>> {
         // Pulling the material left advances the source under the fixed left edge.
         let delta = ((f64::from(self.x) - f64::from(x)) * self.viewport.length as f64
             / f64::from(self.width))
@@ -65,65 +64,45 @@ impl Press {
             return None;
         }
         let tempo = project.tempo_map();
+        let beat_delta = |anchor: u64| {
+            let later = anchor.checked_add(u64::try_from(delta.unsigned_abs()).ok()?)?;
+            let beats = tempo
+                .frame_to_beat(later)
+                .ok()?
+                .raw()
+                .checked_sub(tempo.frame_to_beat(anchor).ok()?.raw())?;
+            i64::try_from(delta.signum() * i128::from(beats))
+                .ok()
+                .filter(|n| *n != 0)
+        };
         if let Some(clip) = project.clip(self.clip) {
-            let root = clip.audio_event_root();
-            let start = AudioViewProjection::new(clip, tempo)
-                .ok()?
-                .play_start_position()
-                .ok()??;
-            let anchor = root.root_frame_at(start, tempo).ok()?;
-            let last = root
-                .root_frame_at(root.clip_end_position(), tempo)
-                .ok()?
-                .checked_sub(1)?;
-            let frame = (i128::from(anchor) + delta).clamp(0, i128::from(last)) as u64;
-            if frame == anchor {
-                return None;
-            }
-            let position = root
-                .root_position_at(frame, tempo)
-                .ok()?
-                .min(root.clip_end_position().checked_sub(1)?);
-            let operation = AudioViewResizeOperation::PlayStart { position };
-            let preview = hex_project::preview_audio_view_resize(
-                clip,
-                tempo,
-                project.asset(clip.asset())?.playback_frames(),
-                operation,
-            )
-            .ok()?;
-            return Some(Preview::Audio {
-                clip: preview,
-                edit: AudioEdit::Resize(operation),
-            });
+            let ticks = match clip.audio_edit().map(|edit| edit.domain.clock) {
+                Some(AudioDomainClock::Beats(_)) => beat_delta(clip.start())?,
+                _ => i64::try_from(delta).ok()?,
+            };
+            let operation = AudioViewResizeOperation::Slide { ticks };
+            return Some(
+                hex_project::preview_audio_view_resize(
+                    clip,
+                    tempo,
+                    project.asset(clip.asset())?.playback_frames(),
+                    operation,
+                )
+                .map(|clip| Preview::Audio {
+                    clip,
+                    edit: AudioEdit::Resize(operation),
+                }),
+            );
         }
         let clip = project.midi_clip(self.clip)?;
 
         let anchor = tempo.beat_to_frame(clip.start()).ok()?;
-        let later = anchor.checked_add(u64::try_from(delta.unsigned_abs()).ok()?)?;
-        let beats = tempo
-            .frame_to_beat(later)
-            .ok()?
-            .raw()
-            .checked_sub(tempo.frame_to_beat(anchor).ok()?.raw())?;
-        let values = SourceValues::from_clip(clip);
-        let end = if values.looping {
-            values.loop_end
-        } else {
-            values.clip_end
-        };
-        let raw = (i128::from(values.source_start) + delta.signum() * i128::from(beats))
-            .clamp(0, i128::from(end.checked_sub(1)?)) as u64;
-        if raw == values.source_start {
-            return None;
-        }
-        let source_start = BeatTime::from_raw(raw);
-        let preview = clip.with_play_start(source_start).ok()?;
-        Some(Preview::Midi {
+        let ticks = beat_delta(anchor)?;
+        Some(clip.with_content_slide(ticks).map(|preview| Preview::Midi {
             values: SourceValues::from_clip(&preview),
             clip: Some(preview),
-            edit: MidiEdit::Resize(MidiViewResizeOperation::PlayStart { source_start }),
-        })
+            edit: MidiEdit::Resize(MidiViewResizeOperation::Slide { ticks }),
+        }))
     }
 }
 
@@ -150,18 +129,18 @@ impl EditorView {
         let clip = press.clip;
         let edit = match slide.preview.as_ref()? {
             Preview::Audio {
-                edit: AudioEdit::Resize(AudioViewResizeOperation::PlayStart { position }),
+                edit: AudioEdit::Resize(AudioViewResizeOperation::Slide { ticks }),
                 ..
-            } => PlayStartEdit::Audio {
+            } => PlayStartEdit::AudioSlide {
                 clip,
-                position: *position,
+                ticks: *ticks,
             },
             Preview::Midi {
-                edit: MidiEdit::Resize(MidiViewResizeOperation::PlayStart { source_start }),
+                edit: MidiEdit::Resize(MidiViewResizeOperation::Slide { ticks }),
                 ..
-            } => PlayStartEdit::MidiRegion {
+            } => PlayStartEdit::MidiSlide {
                 clip,
-                source_start: *source_start,
+                ticks: *ticks,
             },
             _ => return None,
         };
@@ -190,7 +169,14 @@ impl EditorView {
         let preview = self
             .state
             .as_ref()
-            .and_then(|state| press.preview(&state.project, x));
+            .and_then(|state| press.preview(&state.project, x))
+            .transpose()
+            .unwrap_or_else(|error| {
+                if released {
+                    self.error = Some(error.to_string().into());
+                }
+                None
+            });
         if !released {
             self.audio_detail.clip_loop.slide = Some(Slide { press, preview });
             self.sync_held_play_start_audition();
@@ -204,7 +190,22 @@ impl EditorView {
         self.finish_held_play_start_audition();
         match preview {
             Preview::Audio { edit, .. } => self.commit_audio_loop_edit(press.clip, edit),
-            Preview::Midi { values, .. } => self.commit_midi_clip_loop(press.clip, values),
+            Preview::Midi {
+                values,
+                clip,
+                edit: MidiEdit::Resize(operation),
+            } => self.commit_midi_clip_command(
+                press.clip,
+                values,
+                clip,
+                MidiEdit::Resize(operation),
+                hex_project::MidiCommand::ResizeMidiClipView {
+                    clip: press.clip,
+                    operation,
+                }
+                .into(),
+            ),
+            Preview::Midi { .. } => self.sync_held_play_start_audition(),
         }
         self.settle_released_play_start_audition(press.clip);
     }

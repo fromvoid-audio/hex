@@ -2739,12 +2739,12 @@ fn command_option_slides_clip_content_through_release_and_undo(cx: &mut TestAppC
                     assert_eq!(displayed(v), held);
                     let project = &v.state.as_ref().unwrap().project;
                     if midi {
-                        assert!(
-                            project.midi_clip(id).unwrap().arrangement_length()
-                                < BeatTime::from_quarters(4).unwrap()
+                        assert_eq!(
+                            project.midi_clip(id).unwrap().arrangement_length(),
+                            BeatTime::from_quarters(4).unwrap()
                         );
                     } else {
-                        assert_eq!(project.clip(id).unwrap().duration() == 96_000, looping);
+                        assert_eq!(project.clip(id).unwrap().duration(), 96_000);
                     }
                 });
                 visual.simulate_mouse_down(down, MouseButton::Left, modifiers);
@@ -2754,7 +2754,14 @@ fn command_option_slides_clip_content_through_release_and_undo(cx: &mut TestAppC
                     modifiers,
                 );
                 visual.run_until_parked();
-                editor.read_with(&visual, |v, _| assert_eq!(displayed(v), 0));
+                editor.read_with(&visual, |v, _| {
+                    let cursor = displayed(v);
+                    if looping {
+                        assert!(cursor > held, "rightward slide wraps before zero");
+                    } else {
+                        assert_eq!(cursor, 0);
+                    }
+                });
                 visual.simulate_keystrokes("escape");
                 visual.simulate_mouse_up(down, MouseButton::Left, modifiers);
                 editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));

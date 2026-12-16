@@ -51,7 +51,10 @@ impl State {
                 && matches!(
                     pending.preview,
                     Preview::Audio {
-                        edit: AudioEdit::Resize(AudioViewResizeOperation::PlayStart { .. }),
+                        edit: AudioEdit::Resize(
+                            AudioViewResizeOperation::PlayStart { .. }
+                                | AudioViewResizeOperation::Slide { .. }
+                        ),
                         ..
                     }
                 )
@@ -111,7 +114,8 @@ impl EditorView {
         .flatten();
         if self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
             && let Some(target) = &target
-            && let hex_session::service::PlayStartEdit::Audio { clip, .. } = target.edit
+            && let hex_session::service::PlayStartEdit::Audio { clip, .. }
+            | hex_session::service::PlayStartEdit::AudioSlide { clip, .. } = target.edit
             && self.has_output_fault_requiring_recovery()
         {
             if self.audio_detail.clip_loop.play_start_audition_held {
@@ -483,7 +487,9 @@ impl EditorView {
     fn commit_audio_loop_edit(&mut self, clip: ClipId, edit: AudioEdit) {
         let play_start = matches!(
             edit,
-            AudioEdit::Resize(AudioViewResizeOperation::PlayStart { .. })
+            AudioEdit::Resize(
+                AudioViewResizeOperation::PlayStart { .. } | AudioViewResizeOperation::Slide { .. }
+            )
         );
         let recovering = play_start && self.recovering_clip_play_start(clip);
         if (play_start && self.audio_pub.recovery.generation().is_some() && !recovering)

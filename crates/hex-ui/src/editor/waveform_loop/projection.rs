@@ -48,19 +48,34 @@ impl LoopProjection {
                 .root_start
                 .checked_add(frame.checked_sub(occurrence.destination_start)?);
         }
-        match edit.domain.clock {
+        let clock = match edit.domain.clock {
             AudioDomainClock::Frames(_) => occurrence
                 .root_start
-                .checked_add(frame.checked_sub(occurrence.destination_start)?),
-            AudioDomainClock::Beats(_) => self.root_frame(
-                u64::try_from(
-                    edit.reference_beat_at_destination(&self.preview, frame, &self.tempo)
-                        .ok()?
-                        - occurrence.root_origin,
-                )
-                .ok()?,
-            ),
+                .checked_add(frame.checked_sub(occurrence.destination_start)?)?,
+            AudioDomainClock::Beats(_) => u64::try_from(
+                edit.reference_beat_at_destination(&self.preview, frame, &self.tempo)
+                    .ok()?
+                    - occurrence.root_origin,
+            )
+            .ok()?,
+        };
+        // A slide may prepend silence. Translate to the accepted root clock
+        // before looking up peaks, including across musical tempo changes.
+        let position = clock.saturating_sub(self.silent_prefix());
+        match edit.domain.clock {
+            AudioDomainClock::Frames(_) => Some(position),
+            AudioDomainClock::Beats(_) => self.root_frame(position),
         }
+    }
+    fn silent_prefix(&self) -> u64 {
+        if self.retimed {
+            return 0;
+        }
+        let length = |clip: &Clip| {
+            clip.audio_edit()
+                .map_or(clip.duration(), |edit| edit.domain.clock.length())
+        };
+        length(&self.preview).saturating_sub(length(&self.original))
     }
     fn peaks_for_root(
         &self,
@@ -166,7 +181,11 @@ impl LoopProjection {
             }
             covered = covered.checked_add(b - a)?;
             let a = self.at(occurrence, a)?;
-            let b = self.at(occurrence, b)?.max(a.saturating_add(1));
+            let b = self.at(occurrence, b)?;
+            if b == 0 && self.silent_prefix() > 0 {
+                continue;
+            }
+            let b = b.max(a.saturating_add(1));
             if let Some(next) = self.peaks_for_root(waveform, a..b, budget / 2) {
                 if let Some(peaks) = peaks.as_mut() {
                     for c in 0..2 {

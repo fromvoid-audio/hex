@@ -24,6 +24,8 @@ pub enum MidiViewResizeOperation {
     ///   fixed, allowing `source_start` anywhere in `[0, loop_end)` (including
     ///   a lead-in before `loop_start`).
     PlayStart { source_start: BeatTime },
+    /// Advance the source in raw beat ticks without moving either outer edge.
+    Slide { ticks: i64 },
     /// Move an unlooped forward clip's end marker without moving Arrangement
     /// `start`, `source_start`, or retained loop markers. Updates Arrangement
     /// `length` to `end - play_start`.
@@ -121,6 +123,41 @@ impl MidiSourcePlayback {
 }
 
 impl MidiClip {
+    /// Keep a finite gate even beyond either end of a one-shot. Negative
+    /// source time uses the same blank prefix as a left edge extension.
+    pub fn with_content_slide(&self, ticks: i64) -> Result<Self, Invalid> {
+        if self.content_view.is_some() {
+            return Err(Invalid("cannot slide reversed midi clips"));
+        }
+        let cursor = i128::from(self.source_start().raw())
+            + i128::from(self.playback_offset.raw())
+            + i128::from(ticks);
+        if self.looping() {
+            let start = i128::from(self.loop_start().raw());
+            let period = i128::from(self.loop_end().raw()) - start;
+            if period <= 0 {
+                return Err(Invalid("invalid midi loop length"));
+            }
+            return self.with_play_start(BeatTime::from_raw(
+                (start + (cursor - start).rem_euclid(period)) as u64,
+            ));
+        }
+        let mut next = self.clone();
+        let source = std::sync::Arc::make_mut(&mut next.source);
+        if cursor < 0 {
+            let prefix = BeatTime::from_raw((-cursor) as u64);
+            source.prepend(prefix)?;
+            next.volume = self.volume.shifted(prefix, source.source_length())?;
+        }
+        let position =
+            u64::try_from(cursor.max(0)).map_err(|_| Invalid("midi slide exceeds beat range"))?;
+        let start = position.min(source.effective_end().raw().saturating_sub(1));
+        source.source_start = BeatTime::from_raw(start);
+        next.playback_offset = BeatTime::from_raw(position - start);
+        next.source_playback()?;
+        Ok(next)
+    }
+
     /// Clip-local loop brace bounds `[loop_start, loop_end)` in source beats,
     /// retained even while looping is off.
     pub fn scope_range(&self) -> Option<(BeatTime, BeatTime)> {
@@ -302,7 +339,8 @@ impl MidiClip {
         let beat = match operation {
             MidiViewResizeOperation::RepeatOuterEnd { beat }
             | MidiViewResizeOperation::CycleEnd { beat } => beat,
-            MidiViewResizeOperation::PlayStart { .. }
+            MidiViewResizeOperation::Slide { .. }
+            | MidiViewResizeOperation::PlayStart { .. }
             | MidiViewResizeOperation::ClipEnd { .. }
             | MidiViewResizeOperation::ScopeRange { .. } => {
                 return Err(Invalid(
@@ -342,7 +380,8 @@ impl MidiClip {
                 }
                 next.length = BeatTime::from_raw(delta);
             }
-            MidiViewResizeOperation::PlayStart { .. }
+            MidiViewResizeOperation::Slide { .. }
+            | MidiViewResizeOperation::PlayStart { .. }
             | MidiViewResizeOperation::ClipEnd { .. }
             | MidiViewResizeOperation::ScopeRange { .. } => {
                 return Err(Invalid(
@@ -440,6 +479,9 @@ pub(crate) fn apply(
     let original = project
         .midi_clip(clip)
         .ok_or(Invalid("midi clip no longer exists"))?;
+    if let MidiViewResizeOperation::Slide { ticks } = operation {
+        return crate::clip_group::replace_midi(project, original.with_content_slide(ticks)?);
+    }
     if let MidiViewResizeOperation::PlayStart { source_start } = operation {
         let candidate = original.with_play_start(source_start)?;
         if candidate == *original {
@@ -528,8 +570,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn scope_range_is_independent_loop_brace_and_play_start_and_clip_end_slip_cleanly() {
+    fn slide_fixture() -> (Editor, crate::ClipId) {
         let b = |quarters: u64| BeatTime::from_quarters(quarters).unwrap();
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
@@ -561,6 +602,39 @@ mod tests {
             }))
             .unwrap();
 
+        (editor, clip_id)
+    }
+
+    #[test]
+    fn content_slide_preserves_hidden_notes_and_wraps_only_loops() {
+        let (editor, id) = slide_fixture();
+        let original = editor.project().midi_clip(id).unwrap();
+        let b = |n| BeatTime::from_quarters(n).unwrap();
+        let ticks = b(5).raw() as i64;
+        let right = original.with_content_slide(-ticks).unwrap();
+        assert_eq!(
+            right.notes()[0].start().raw(),
+            original.notes()[0].start().raw() + b(5).raw()
+        );
+        let left = right.with_content_slide(2 * ticks).unwrap();
+        assert_eq!(left.one_shot_range().unwrap().0, b(10));
+        assert_eq!(left.length(), b(4));
+        let looped = original
+            .with_scope_range(b(1), b(3), true)
+            .unwrap()
+            .with_play_start(b(1))
+            .unwrap();
+        for delta in [-ticks, ticks] {
+            let moved = looped.with_content_slide(delta).unwrap();
+            assert_eq!(moved.source_start(), b(2));
+            assert_eq!(moved.length(), b(4));
+        }
+    }
+
+    #[test]
+    fn scope_range_is_independent_loop_brace_and_play_start_and_clip_end_slip_cleanly() {
+        let b = |quarters: u64| BeatTime::from_quarters(quarters).unwrap();
+        let (mut editor, clip_id) = slide_fixture();
         // Editing the unlooped loop brace updates only loop_start/loop_end, never
         // moving Arrangement bounds or play_start.
         let before_scope = editor.project().snapshot();

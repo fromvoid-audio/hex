@@ -42,6 +42,7 @@ impl VerifiedArrangementPlayStartSource {
         if matches!(
             target.edit,
             PlayStartEdit::Audio { .. }
+                | PlayStartEdit::AudioSlide { .. }
                 | PlayStartEdit::AudioSourcePhase { .. }
                 | PlayStartEdit::AudioTrimStart { .. }
         ) {

@@ -482,6 +482,14 @@ impl ArrangementMoveAudition {
 /// Clip-local marker edits admitted to the Arrangement audition lane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlayStartEdit {
+    MidiSlide {
+        clip: ClipId,
+        ticks: i64,
+    },
+    AudioSlide {
+        clip: ClipId,
+        ticks: i64,
+    },
     Audio {
         clip: ClipId,
         position: u64,
@@ -519,6 +527,13 @@ impl PlayStartEdit {
         match command.as_clip()? {
             ClipCommand::ResizeAudioClipView {
                 clip,
+                operation: hex_project::AudioViewResizeOperation::Slide { ticks },
+            } => Some(Self::AudioSlide {
+                clip: *clip,
+                ticks: *ticks,
+            }),
+            ClipCommand::ResizeAudioClipView {
+                clip,
                 operation: hex_project::AudioViewResizeOperation::PlayStart { position },
             } => Some(Self::Audio {
                 clip: *clip,
@@ -549,6 +564,13 @@ impl PlayStartEdit {
     pub fn from_midi_command(command: &Command) -> Option<Self> {
         use hex_project::MidiCommand;
         match command.as_midi()? {
+            MidiCommand::ResizeMidiClipView {
+                clip,
+                operation: hex_project::MidiViewResizeOperation::Slide { ticks },
+            } => Some(Self::MidiSlide {
+                clip: *clip,
+                ticks: *ticks,
+            }),
             MidiCommand::ResizeMidiClipView {
                 clip,
                 operation: hex_project::MidiViewResizeOperation::PlayStart { source_start },
@@ -584,6 +606,8 @@ impl PlayStartEdit {
     pub fn clip(self) -> ClipId {
         match self {
             Self::Audio { clip, .. }
+            | Self::AudioSlide { clip, .. }
+            | Self::MidiSlide { clip, .. }
             | Self::AudioSourcePhase { clip, .. }
             | Self::AudioTrimStart { clip, .. }
             | Self::MidiRegion { clip, .. }
@@ -593,6 +617,18 @@ impl PlayStartEdit {
 
     pub(super) fn command(self) -> Command {
         match self {
+            Self::AudioSlide { clip, ticks } => {
+                Command::from(hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: hex_project::AudioViewResizeOperation::Slide { ticks },
+                })
+            }
+            Self::MidiSlide { clip, ticks } => {
+                Command::from(hex_project::MidiCommand::ResizeMidiClipView {
+                    clip,
+                    operation: hex_project::MidiViewResizeOperation::Slide { ticks },
+                })
+            }
             Self::Audio { clip, position } => {
                 Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                     clip,

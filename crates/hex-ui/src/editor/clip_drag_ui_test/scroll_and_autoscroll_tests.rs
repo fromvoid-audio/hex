@@ -469,12 +469,31 @@ fn parameter_observations_preserve_audio_and_midi_resize_custody(cx: &mut TestAp
     }
 }
 
+// Match the worker's automatic section and initial scene before deriving
+// IDs for subsequent fixture commands.
+fn audition_fixture_editor() -> Editor {
+    let mut editor = Editor::new(
+        Project::new(48_000)
+            .unwrap()
+            .with_auto_first_section()
+            .unwrap(),
+        8,
+    )
+    .unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "scene 1".into(),
+        }))
+        .unwrap();
+    editor
+}
+
 #[gpui::test]
 fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppContext) {
     use std::sync::atomic::Ordering::Acquire;
     use std::time::{Duration, Instant};
 
-    let mut project_editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let mut project_editor = audition_fixture_editor();
     let mut commands = Vec::new();
     let mut edit = |command: Command| {
         let result = project_editor.execute(command.clone()).unwrap();
@@ -734,7 +753,7 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
 
 #[gpui::test]
 fn held_group_audition_reuses_all_selected_members(cx: &mut TestAppContext) {
-    let mut project_editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let mut project_editor = audition_fixture_editor();
     let mut commands = Vec::new();
     let mut edit = |command: Command| {
         let result = project_editor.execute(command.clone()).unwrap();
@@ -854,7 +873,7 @@ fn held_clip_audition_admission_latency(cx: &mut TestAppContext) {
     use std::sync::atomic::Ordering::Acquire;
     use std::time::{Duration, Instant};
 
-    let mut model = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let mut model = audition_fixture_editor();
     let mut commands = Vec::new();
     let mut edit = |command: Command| {
         let result = model.execute(command.clone()).unwrap();
@@ -985,7 +1004,7 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
     use std::time::{Duration, Instant};
 
     for (alt, platform) in [(false, false), (true, false), (true, true)] {
-        let mut project = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let mut project = audition_fixture_editor();
         let mut commands = Vec::new();
         let mut edit = |command: Command| {
             let result = project.execute(command.clone()).unwrap();
@@ -1059,12 +1078,15 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
             platform,
             ..Modifiers::default()
         };
-        visual.simulate_mouse_down(down, MouseButton::Left, modifiers);
+        // Command–Option at press slides content. Add the modifiers to
+        // an active move to request a linked copy.
+        visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(
             point(down.x + px(12.0), down.y),
             MouseButton::Left,
-            modifiers,
+            Modifiers::default(),
         );
+        visual.simulate_modifiers_change(modifiers);
         visual.run_until_parked();
         let bounds = editor.read_with(&visual, |view, _| {
             view.timeline_caches.arrangement_bounds.unwrap()

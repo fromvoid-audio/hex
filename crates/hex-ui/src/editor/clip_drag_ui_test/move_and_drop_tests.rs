@@ -270,12 +270,15 @@ fn linked_clip_new_track_drop_captures_gain_and_retains_link(cx: &mut TestAppCon
             platform: true,
             ..Default::default()
         };
-        visual.simulate_mouse_down(down, MouseButton::Left, modifiers);
+        // Command–Option at press slides content. Add the modifiers to
+        // an active move to request a linked copy.
+        visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(
             point(down.x + px(12.0), down.y),
             MouseButton::Left,
-            modifiers,
+            Modifiers::default(),
         );
+        visual.simulate_modifiers_change(modifiers);
         visual.simulate_mouse_move(target, MouseButton::Left, modifiers);
         visual.run_until_parked();
         visual.simulate_mouse_up(target, MouseButton::Left, modifiers);

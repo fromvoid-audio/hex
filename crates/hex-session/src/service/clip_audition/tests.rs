@@ -59,6 +59,22 @@ fn newer_play_start_values_coalesce_without_cancelling_the_running_preparation()
 #[test]
 fn play_start_inspector_commands_roundtrip_and_match_release() {
     let source = target();
+    for edit in [
+        PlayStartEdit::AudioSlide {
+            clip: source.anchor,
+            ticks: -4800,
+        },
+        PlayStartEdit::MidiSlide {
+            clip: source.anchor,
+            ticks: 123,
+        },
+    ] {
+        let target = Target::PlayStart(ArrangementPlayStartAudition {
+            context: source.context,
+            edit,
+        });
+        assert!(target.matches_release(&Request::Edit(edit.command())));
+    }
     let phase_cmd = Command::from(hex_project::ClipCommand::SetClipSourcePhase {
         clip: source.anchor,
         phase: 4_800,
