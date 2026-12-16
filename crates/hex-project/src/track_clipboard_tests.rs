@@ -1202,3 +1202,58 @@ fn duplicate_tracks_assigns_unique_numbered_names_while_cut_paste_preserves_orig
     assert_eq!(e.project().track(bass).unwrap().name(), "Bass");
     Project::from_snapshot(e.project().snapshot()).unwrap();
 }
+
+#[test]
+fn foreign_track_preserves_device_banks_and_cells_without_matching_unrelated_ids() {
+    let (source, [_, track, _]) = fixture();
+    let mut editor = Editor::new(source.clone(), 8).unwrap();
+    let copy = source
+        .prepare_track_transfer(&source, track, &std::env::temp_dir())
+        .unwrap();
+    let asset = copy.imported_assets().next().unwrap().id();
+    assert!(source.asset(asset).is_none());
+    let Created::Tracks { first, .. } = editor
+        .execute(Command::from(crate::TrackCommand::PasteTracks {
+            clipboard: Arc::new(copy),
+            destination: crate::TrackDestination {
+                parent_group: None,
+                before: None,
+            },
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let imported = editor.project().track(first).unwrap();
+    assert_eq!(
+        imported.devices().len(),
+        source.track(track).unwrap().devices().len()
+    );
+    assert_eq!(imported.midi_clips()[0].notes()[0].pitch(), 64);
+    assert_eq!(
+        imported
+            .instrument()
+            .unwrap()
+            .comparison()
+            .unwrap()
+            .inactive()
+            .asset_references()[0]
+            .asset
+            .value(),
+        asset.value()
+    );
+    assert!(imported.sends().is_empty());
+    assert_eq!(editor.project().midi_routes(), source.midi_routes());
+    assert!(
+        editor
+            .project()
+            .session_cells()
+            .iter()
+            .any(|cell| cell.track() == first)
+    );
+    assert!(editor.undo());
+    assert_eq!(editor.project().tracks(), source.tracks());
+    assert!(editor.project().asset(asset).is_none());
+    assert!(editor.redo());
+    assert!(editor.project().track(first).is_some());
+}

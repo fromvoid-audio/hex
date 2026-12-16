@@ -118,6 +118,7 @@ impl EditorView {
             } | Request::TrackClipboard {
                 action: TrackClipboardAction::Cut(_)
                     | TrackClipboardAction::Duplicate { .. }
+                    | TrackClipboardAction::Import { .. }
                     | TrackClipboardAction::Paste { .. },
                 ..
             } | Request::CutClips(_)

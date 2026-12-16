@@ -3,6 +3,8 @@
 //! the editor's prepare-before-commit transaction and ordinary history boundary.
 //! All track/device/clip/note/route births receive fresh global IDs. Immutable
 //! audio processing roots remain shared; MIDI sources receive independent notes.
+mod transfer;
+
 use crate::{
     Asset, AssetId, AudioFeed, ClipId, Created, DeviceId, Invalid, MidiRoute, Project,
     RoutingOwner, SessionCell, SessionCellContent, TempoMap, Track, TrackId, TrackSelectionIds,
@@ -17,6 +19,7 @@ use std::{collections::BTreeMap, sync::Arc};
 /// ranges, and Session cells, are omitted.
 #[derive(Clone, Debug)]
 pub struct TrackClipboard {
+    transfer: Option<transfer::Transfer>,
     tempo: Arc<TempoMap>,
     tracks: Vec<Track>,
     cells: Vec<SessionCell>,
@@ -149,6 +152,7 @@ impl Project {
             }
         }
         Ok(TrackClipboard {
+            transfer: None,
             external_outputs,
             outputs,
             tempo: Arc::clone(&self.tempo_map),
@@ -239,6 +243,7 @@ pub(crate) fn paste(
     {
         return Err(Invalid("track limit reached"));
     }
+    clipboard.install_import(project)?;
     for (id, asset) in &clipboard.assets {
         if project.asset(*id) != Some(asset) {
             return Err(Invalid("copied media no longer matches the project"));

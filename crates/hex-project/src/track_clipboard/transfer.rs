@@ -1,0 +1,210 @@
+//! Prepare a destination-bound track paste. Only routes wholly inside the
+//! selection cross the project boundary. Session cells align by scene ordinal.
+//! IDs reserved here are consumed inside the same history edit as the tracks.
+use super::*;
+use crate::{Device, DeviceComparison, Scene, SceneId, TrackOutputDestination};
+use hex_lattice_contract::{DeviceAssetKey, NativeDeviceState};
+use std::collections::BTreeSet;
+use std::path::Path;
+
+#[derive(Clone, Debug)]
+pub(super) struct Transfer {
+    next_id: u64,
+    scenes: Vec<Scene>,
+}
+
+impl Project {
+    /// Capture one saved track (including a group's subtree) for this project.
+    /// The caller must prepare every returned asset before publishing the edit.
+    pub fn prepare_track_transfer(
+        &self,
+        source: &Project,
+        track: TrackId,
+        base: &Path,
+    ) -> Result<TrackClipboard, Invalid> {
+        let converted;
+        let source = if self.sample_rate() == source.sample_rate() {
+            source
+        } else {
+            converted = source.at_sample_rate(self.sample_rate())?;
+            &converted
+        };
+        let mut copy = source.capture_tracks(&TrackSelectionIds::new(&[track])?, false)?;
+        let mut ids = self.clone();
+        let mut assets = BTreeMap::new();
+        if self.assets.len().saturating_add(copy.assets.len()) > crate::MAX_ASSETS {
+            return Err(Invalid("asset limit reached"));
+        }
+        for (old, asset) in &mut copy.assets {
+            if source.asset_offline(*old) {
+                return Err(Invalid("relink missing media before importing this track"));
+            }
+            let new = AssetId(ids.allocate_id()?);
+            assets.insert(*old, new);
+            asset.path = base.join(&asset.path);
+            if !asset.path.is_absolute() {
+                return Err(Invalid("saved track requires an absolute media folder"));
+            }
+            asset.id = new;
+            *old = new;
+        }
+        let map = |id: AssetId| {
+            assets
+                .get(&id)
+                .copied()
+                .ok_or(Invalid("missing imported asset"))
+        };
+        let selected: BTreeSet<_> = copy.tracks.iter().map(Track::id).collect();
+        copy.external_outputs.clear();
+        copy.external_sidechains.clear();
+        copy.sidechains.retain(|_, key| selected.contains(key));
+        copy.audio.retain(|route| {
+            matches!(route.source(), RoutingOwner::Track(id) if selected.contains(&id))
+                && selected.contains(&route.destination())
+        });
+        copy.midi.retain(|route| {
+            selected.contains(&route.source()) && selected.contains(&route.destination())
+        });
+        copy.outputs.retain(|route| match route.destination {
+            crate::DeviceOutputDestination::Track(id) => selected.contains(&id),
+            crate::DeviceOutputDestination::Main => true,
+            crate::DeviceOutputDestination::Return(_) => false,
+        });
+        for track in &mut copy.tracks {
+            track.sends.clear();
+            track.send_lanes.clear();
+            track.focal_ranges = Default::default();
+            if matches!(
+                track.output_destination,
+                TrackOutputDestination::Return(_) | TrackOutputDestination::SendsOnly
+            ) {
+                track.output_destination = TrackOutputDestination::Default;
+            }
+            if let Some(frozen) = &mut track.frozen {
+                frozen.asset = map(frozen.asset)?;
+            }
+            for clip in &mut track.content.audio_clips {
+                rebind_clip(clip, &map)?;
+            }
+            for device in &mut track.devices {
+                rebind_device(device, &map)?;
+            }
+            for device in &mut track.midi_processors {
+                rebind_device(device, &map)?;
+            }
+            if let Some(binding) = &mut track.instrument {
+                binding.edit_detached_devices(|device| rebind_device(device, &map))?;
+            }
+        }
+        let mut scenes = Vec::new();
+        let mut mapping = BTreeMap::new();
+        let used: BTreeSet<_> = copy.cells.iter().map(SessionCell::scene).collect();
+        if let Some(last) = source
+            .scenes()
+            .iter()
+            .rposition(|scene| used.contains(&scene.id()))
+        {
+            for (index, scene) in source.scenes()[..=last].iter().enumerate() {
+                let id = if let Some(existing) = self.scenes().get(index) {
+                    existing.id()
+                } else {
+                    let id = SceneId(ids.allocate_id()?);
+                    scenes.push(Scene {
+                        id,
+                        name: scene.name().to_owned(),
+                        alternative_origin: None,
+                        follow_action: Default::default(),
+                    });
+                    id
+                };
+                mapping.insert(scene.id(), id);
+            }
+        }
+        for cell in &mut copy.cells {
+            cell.scene = *mapping
+                .get(&cell.scene)
+                .ok_or(Invalid("missing imported scene"))?;
+            if let SessionCellContent::Audio(clip) = &mut cell.content {
+                clip.asset = map(clip.asset)?;
+            }
+        }
+        copy.transfer = Some(Transfer {
+            next_id: self.next_identity(),
+            scenes,
+        });
+        Ok(copy)
+    }
+}
+
+impl TrackClipboard {
+    pub fn imported_assets(&self) -> impl Iterator<Item = &Asset> {
+        self.transfer
+            .iter()
+            .flat_map(|_| &self.assets)
+            .map(|(_, asset)| asset)
+    }
+
+    pub(super) fn install_import(&self, project: &mut Project) -> Result<(), Invalid> {
+        let Some(transfer) = &self.transfer else {
+            return Ok(());
+        };
+        if transfer.next_id != project.next_identity() {
+            return Err(Invalid("track import expired · project changed"));
+        }
+        for (id, asset) in &self.assets {
+            if project.allocate_id()? != id.value()
+                || project.assets.insert(*id, asset.clone()).is_some()
+            {
+                return Err(Invalid("track asset identity conflict"));
+            }
+        }
+        for scene in &transfer.scenes {
+            if project.allocate_id()? != scene.id().value() {
+                return Err(Invalid("track scene identity conflict"));
+            }
+            project.session.scenes.push(scene.clone());
+        }
+        Ok(())
+    }
+}
+
+fn rebind_clip(
+    clip: &mut crate::Clip,
+    map: &impl Fn(AssetId) -> Result<AssetId, Invalid>,
+) -> Result<(), Invalid> {
+    clip.asset = map(clip.asset)?;
+    if clip.has_retained_audio_roots()
+        && let Some(edit) = &mut clip.edit
+        && let Some(events) = &mut Arc::make_mut(&mut Arc::make_mut(edit).domain).events
+    {
+        for root in &mut Arc::make_mut(events).sources {
+            rebind_clip(&mut root.clip, map)?;
+        }
+    }
+    Ok(())
+}
+
+fn rebind_device(
+    device: &mut Device,
+    map: &impl Fn(AssetId) -> Result<AssetId, Invalid>,
+) -> Result<(), Invalid> {
+    let rebind = |state: &NativeDeviceState| {
+        let mut refs = state.asset_references().to_vec();
+        for reference in &mut refs {
+            reference.asset = DeviceAssetKey::new(map(AssetId(reference.asset.value()))?.value())
+                .map_err(|_| Invalid("invalid imported device asset"))?;
+        }
+        state
+            .clone()
+            .with_asset_references(refs)
+            .map_err(|_| Invalid("could not bind imported device media"))
+    };
+    device.state = rebind(&device.state)?;
+    if let Some(other) = &device.comparison {
+        device.comparison = Some(DeviceComparison::new(
+            other.active(),
+            rebind(other.inactive())?,
+        ));
+    }
+    Ok(())
+}

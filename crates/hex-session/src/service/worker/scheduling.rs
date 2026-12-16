@@ -71,6 +71,7 @@ pub(in crate::service) fn defers_behind_resident_publication(request: &Request) 
         | Request::TrackClipboard {
             action:
                 TrackClipboardAction::Cut(_)
+                | TrackClipboardAction::Import { .. }
                 | TrackClipboardAction::Paste { .. }
                 | TrackClipboardAction::Duplicate { .. },
             ..

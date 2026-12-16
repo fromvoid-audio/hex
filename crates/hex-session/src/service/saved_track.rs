@@ -1,0 +1,242 @@
+//! Read-only project browsing and transactional media preparation for track drops.
+//! Only the control worker touches the live session. Each expansion shares one
+//! validated source image, without loading its audio or instantiating devices.
+use super::*;
+use hex_project::{AssetId, TrackCommand, TrackId};
+
+struct Source {
+    path: PathBuf,
+    token: hex_storage::FileToken,
+    project: Project,
+}
+
+#[derive(Clone)]
+pub struct SavedTrack {
+    source: Arc<Source>,
+    id: TrackId,
+    name: Arc<str>,
+    depth: usize,
+}
+
+impl PartialEq for SavedTrack {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && Arc::ptr_eq(&self.source, &other.source)
+    }
+}
+impl Eq for SavedTrack {}
+impl std::fmt::Debug for SavedTrack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SavedTrack")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Read on a background executor. Does not open or replace the active song.
+pub fn saved_project_tracks(path: PathBuf) -> Result<Vec<SavedTrack>, String> {
+    let path = absolute_document_path(&path)?;
+    let (project, token) = hex_storage::load_with_token(&path).map_err(project_save::display)?;
+    let hierarchy = project.track_hierarchy().map_err(project_save::display)?;
+    let source = Arc::new(Source {
+        path,
+        token,
+        project,
+    });
+    Ok(source
+        .project
+        .tracks()
+        .iter()
+        .zip(hierarchy.rows())
+        .map(|(track, row)| SavedTrack {
+            id: track.id(),
+            name: track.name().into(),
+            depth: row.depth(),
+            source: Arc::clone(&source),
+        })
+        .collect())
+}
+
+impl SavedTrack {
+    pub fn id(&self) -> TrackId {
+        self.id
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn depth(&self) -> usize {
+        self.depth
+    }
+
+    pub(super) fn command(
+        &self,
+        destination: &Project,
+        before: Option<TrackId>,
+    ) -> Result<Command, String> {
+        self.source
+            .token
+            .check_unchanged(&self.source.path)
+            .map_err(|_| "saved project changed or moved · expand it again".to_owned())?;
+        let base = self.source.path.parent().ok_or("missing project folder")?;
+        let clipboard = destination
+            .prepare_track_transfer(&self.source.project, self.id, base)
+            .map_err(project_save::display)?;
+        Ok(Command::from(TrackCommand::PasteTracks {
+            clipboard: Arc::new(clipboard),
+            destination: destination
+                .track_destination_before(before)
+                .map_err(project_save::display)?,
+        }))
+    }
+}
+
+pub(super) fn has_import_media(command: &Command) -> bool {
+    matches!(command.as_track(), Some(TrackCommand::PasteTracks { clipboard, .. }) if clipboard.imported_assets().next().is_some())
+}
+
+type Originals = Vec<(AssetId, hex_media::DecodedAudio)>;
+
+/// Stage only fresh identities. No other request can observe the control-side
+/// bank during synchronous preparation. The ordinary graph publisher owns the
+/// commit point and native original custody. Failed publication rolls back PCM.
+pub(super) fn with_media<T>(
+    session: &mut Session,
+    command: Command,
+    mut originals: Originals,
+    publish: impl FnOnce(&mut Session, Command, Originals) -> Result<T, SessionError>,
+) -> Result<T, SessionError> {
+    let Some(TrackCommand::PasteTracks { clipboard, .. }) = command.as_track() else {
+        return publish(session, command, originals);
+    };
+    let mut remaining = session
+        .max_resident_frames
+        .saturating_sub(session.resident_frames)
+        .saturating_sub(
+            session
+                .native_assets
+                .capacity_frames()
+                .map_err(|_| SessionError::Invalid("native asset accounting failed"))?,
+        );
+    let mut staged = Vec::new();
+    let mut frames = session.resident_frames;
+    let mut bins = session.resident_waveform_bins;
+    let mut bytes = session.resident_waveform_bytes;
+    let limit = || SessionError::Invalid("saved track exceeds resident media limits");
+    for asset in clipboard.imported_assets() {
+        let id = asset.id();
+        if session.media.contains_key(&id)
+            || session.verified_sources.contains_key(&id)
+            || session.native_assets.contains(id)
+        {
+            return Err(SessionError::Invalid(
+                "imported media identity already occupied",
+            ));
+        }
+        let cancel = &session.shutdown;
+        if asset.source_frames() > remaining || cancel.load(Ordering::Acquire) {
+            return Err(limit());
+        }
+        missing_media::verify_relink_fingerprint(asset, asset.path(), || {
+            cancel.load(Ordering::Acquire)
+        })
+        .map_err(SessionError::NativeAudio)?;
+        let decoded = crate::resident_import::decode_resident_import_with_frame_limit(
+            asset.path(),
+            usize::try_from(asset.source_frames()).map_err(|_| limit())?,
+            cancel,
+        )?;
+        if decoded.sample_rate() != asset.source_sample_rate()
+            || decoded.frames() as u64 != asset.source_frames()
+        {
+            return Err(SessionError::Invalid("audio differs from saved track"));
+        }
+        if let Some(expected) = asset.original_source() {
+            let reservation = session.native_reservation.ok_or(SessionError::Invalid(
+                "device media requires native resources",
+            ))?;
+            let actual = hex_engine::native_device_resources::original_pcm_facts_on_control(
+                decoded.sample_rate(),
+                decoded.audio().frames(),
+                reservation.max_scan_frames,
+                cancel,
+            )?;
+            if actual != expected {
+                return Err(SessionError::Invalid(
+                    "instrument sample differs from saved track",
+                ));
+            }
+            remaining = remaining
+                .checked_sub(decoded.audio().pcm_capacity_frames() as u64)
+                .ok_or_else(limit)?;
+            originals.push((id, decoded));
+            continue;
+        }
+        let max_output_frames = PreparedImport::playback_frame_allowance(
+            decoded.audio(),
+            asset.conversion_version(),
+            usize::try_from(remaining).map_err(|_| limit())?,
+        );
+        let prepared = PreparedImport::for_conversion(
+            decoded,
+            session.project().sample_rate(),
+            ResampleLimits {
+                max_source_frames: IMPORT_FRAME_LIMIT,
+                max_output_frames,
+            },
+            asset.conversion_version(),
+        )?;
+        if prepared.audio.frames().len() as u64 != asset.playback_frames() {
+            return Err(SessionError::Invalid("saved track audio length changed"));
+        }
+        let cost = prepared.retained_pcm_frames()?;
+        remaining = remaining.checked_sub(cost).ok_or_else(limit)?;
+        frames = frames.checked_add(cost).ok_or_else(limit)?;
+        bins = bins
+            .checked_add(prepared.waveform.cached_bin_count())
+            .ok_or_else(limit)?;
+        bytes = bytes
+            .checked_add(prepared.waveform.summary_bytes().ok_or_else(limit)?)
+            .ok_or_else(limit)?;
+        staged.push((
+            id,
+            crate::ResidentAsset {
+                source_audio: prepared.source_audio,
+                audio: prepared.audio,
+                waveform: prepared.waveform,
+                frames: asset.playback_frames(),
+                file_identity: prepared.file_identity,
+            },
+        ));
+    }
+    if session.media.len().saturating_add(staged.len()) > hex_project::MAX_ASSETS {
+        return Err(limit());
+    }
+    session.validate_native_legacy_budget(frames)?;
+    session
+        .media
+        .try_reserve(staged.len())
+        .map_err(|_| SessionError::Allocation)?;
+    let added: Vec<_> = staged.iter().map(|(id, _)| *id).collect();
+    let old = (
+        session.resident_frames,
+        session.resident_waveform_bins,
+        session.resident_waveform_bytes,
+    );
+    session.media.extend(staged);
+    (
+        session.resident_frames,
+        session.resident_waveform_bins,
+        session.resident_waveform_bytes,
+    ) = (frames, bins, bytes);
+    let result = publish(session, command, originals);
+    if result.is_err() {
+        for id in added {
+            session.media.remove(&id);
+        }
+        (
+            session.resident_frames,
+            session.resident_waveform_bins,
+            session.resident_waveform_bytes,
+        ) = old;
+    }
+    result
+}

@@ -279,6 +279,9 @@ impl WorkerLoop {
                 } else {
                     match action {
                         TrackClipboardAction::Copy(_) => None,
+                        TrackClipboardAction::Import { source, before } => {
+                            Some(source.command(session.project(), *before))
+                        }
                         TrackClipboardAction::Cut(tracks) => Some((|| {
                             let cancellation = RequestCancellation::new(
                                 Arc::clone(&session.shutdown),
