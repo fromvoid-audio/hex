@@ -1,0 +1,39 @@
+"""Only runner behavior belongs in merge CI. Never build or launch Hex here."""
+from contextlib import redirect_stdout
+import io
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]), *sys.path]):
+    import away_stress
+
+
+class AwayStressTests(unittest.TestCase):
+    def test_missing_workflow_is_not_green(self):
+        output = "\n".join(f"test {name}::case ... ok" for name in
+                           ("scene_editing", "bounce_fidelity", "project_recovery", "service"))
+        away_stress.check_workflows(output)
+        with self.assertRaisesRegex(ValueError, "bounce_fidelity"):
+            away_stress.check_workflows(output.replace("bounce_fidelity", "other"))
+
+    def test_repeat_and_stop_after_failed_round(self):
+        ok = subprocess.CompletedProcess(["example"], 0, "ok")
+        cases = [(["example"], None), (["other"], None)]
+        for failure in (subprocess.TimeoutExpired(["example"], 25, output=b"stuck"),
+                        subprocess.CompletedProcess(["example"], 1, "panic")):
+            with self.subTest(failure=failure), patch.object(subprocess, "run") as run:
+                run.side_effect = [ok, ok, failure, ok]
+                log = io.StringIO()
+                with redirect_stdout(log):
+                    self.assertEqual(away_stress.run_rounds(cases, 3), 1)
+                self.assertEqual(run.call_count, 4)
+                self.assertIn("FAILED round=2", log.getvalue())
+                self.assertIn("stuck" if isinstance(failure, Exception) else "panic", log.getvalue())
+
+    def test_validation_failure_overrides_zero_exit(self):
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "")):
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(away_stress.run_rounds([(["soak"], away_stress.check_soak)], 1), 1)
