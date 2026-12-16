@@ -144,18 +144,50 @@ mod tests {
         let current = editor.project().clip(clip).unwrap();
         let (start, length) = (current.start(), current.duration() as usize);
         let expected = render(&before, start, length, 83);
+        assert!(expected.iter().any(|frame| *frame != [0.0; 2]));
         let destination = beat * 5 / 4;
+        let edit = |operation| {
+            Command::from(hex_project::ClipCommand::EditAudioEvents { clip, operation })
+        };
+        let place = || {
+            edit(AudioEventEdit::Place {
+                event: 1,
+                start: destination as i64,
+            })
+        };
+
+        // Narrowing the repeat scope leaves the event whole. Moving that
+        // event away empties the loop until the edit is undone.
+        editor.execute(place()).unwrap();
+        let empty = prepare(&editor, &media, &context);
+        assert!(
+            render(&empty, start, length, 83)
+                .iter()
+                .all(|frame| *frame == [0.0; 2])
+        );
+        assert!(editor.undo());
+        assert_eq!(
+            render(&prepare(&editor, &media, &context), start, length, 83),
+            expected
+        );
+
+        // Isolate only the part before the loop and move it outside the scope.
         editor
-            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
-                clip,
-                operation: AudioEventEdit::Place {
-                    event: 1,
-                    start: destination as i64,
-                },
-            }))
+            .execute(edit(AudioEventEdit::Split { at: beat / 4 }))
             .unwrap();
+        editor.execute(place()).unwrap();
         let moved = prepare(&editor, &media, &context);
-        assert_eq!(render(&moved, start, length, 83), expected);
+        // Play start precedes the loop brace. Moving the lead-in silences
+        // only its first pass and leaves every repeated frame unchanged.
+        let samples = &full_pcm[..full as usize / 4];
+        assert_eq!(&expected[..samples.len()], samples);
+        let moved_pcm = render(&moved, start, length, 83);
+        assert!(
+            moved_pcm[..samples.len()]
+                .iter()
+                .all(|frame| *frame == [0.0; 2])
+        );
+        assert_eq!(&moved_pcm[samples.len()..], &expected[samples.len()..]);
 
         editor.execute(scope(destination + beat / 4)).unwrap();
         let resized_scope = editor.project().clip(clip).unwrap();
@@ -164,9 +196,11 @@ mod tests {
             (start, length as u64)
         );
         let revealed = prepare(&editor, &media, &context);
-        let samples = &full_pcm[..full as usize / 4];
         assert!(samples.iter().any(|sample| *sample != [0.0; 2]));
-        assert_eq!(render(&revealed, start + full, samples.len(), 83), samples);
+        assert_eq!(
+            render(&revealed, start + full + full / 4, samples.len(), 83),
+            samples
+        );
     }
 
     #[test]
