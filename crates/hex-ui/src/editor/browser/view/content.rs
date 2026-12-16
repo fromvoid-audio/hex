@@ -105,7 +105,9 @@ impl EditorView {
         let plugins = self.browser_visible_plugins(cx);
         let plugin_groups =
             (section == BrowserSection::Plugins).then(|| plugins::PluginGroups::new(&plugins));
+        let children = self.saved_rows(&entries);
         let row_count = file_count
+            + children.len()
             + device_count
             + plugins.len()
             + plugin_groups
@@ -123,6 +125,14 @@ impl EditorView {
             cx.processor(move |view, range: std::ops::Range<usize>, _window, cx| {
                 range
                     .filter_map(|index| {
+                        if children.contains(&index) {
+                            return view.saved_track_row(index - children.start, cx);
+                        }
+                        let index = if index >= children.end {
+                            index - children.len()
+                        } else {
+                            index
+                        };
                         if let Some(groups) = &plugin_groups {
                             match groups.line(index)? {
                                 plugins::PluginLine::Heading(group, _) => {

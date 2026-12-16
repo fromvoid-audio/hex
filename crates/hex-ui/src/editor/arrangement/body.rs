@@ -591,6 +591,7 @@ impl EditorView {
                         .and_then(|drag| drag.insertion_line_y.get())
                 })
                 .or_else(|| self.time_range_move_insertion_line_y())
+                .or_else(|| self.browser.saved_line.upgrade()?.get())
         };
         if let Some(line_y) = insertion_line_y
             && let Some(bounds) = self.timeline_caches.arrangement_bounds

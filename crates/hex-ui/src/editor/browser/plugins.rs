@@ -453,6 +453,13 @@ impl EditorView {
     pub(super) fn browser_scroll_row(&self, index: usize, cx: &App) -> usize {
         if self.browser.section == BrowserSection::Plugins {
             PluginGroups::new(&self.browser_visible_plugins(cx)).visual_index(index)
+        } else if self.browser.expansion.is_some() {
+            let children = self.saved_rows(&self.browser_visible_entries(cx));
+            if index >= children.start {
+                index + children.len()
+            } else {
+                index
+            }
         } else {
             index
         }

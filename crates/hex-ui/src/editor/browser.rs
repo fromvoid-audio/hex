@@ -16,6 +16,8 @@ mod history;
 pub(in crate::editor) mod insertion;
 mod place_icons;
 mod plugins;
+mod project_tracks;
+pub(super) use project_tracks::SavedTrackDrag;
 mod random;
 mod replacement;
 mod resize;
@@ -339,6 +341,8 @@ pub(super) struct BrowserState {
     project_samples: RefCell<Option<Rc<ProjectSampleCache>>>,
     plugins: plugins::Plugins,
     tree: tree::Tree,
+    expansion: Option<project_tracks::Expansion>,
+    pub(super) saved_line: std::rc::Weak<Cell<Option<f32>>>,
     listing: Option<DirectoryListing>,
     loading: bool,
     pending_selection: Option<BrowserItemKey>,
@@ -465,6 +469,8 @@ impl BrowserState {
             project_samples: RefCell::new(None),
             plugins: plugins::Plugins::default(),
             tree: tree::Tree::default(),
+            expansion: None,
+            saved_line: Default::default(),
             listing: None,
             loading: false,
             pending_selection: None,

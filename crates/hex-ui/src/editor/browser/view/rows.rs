@@ -183,6 +183,8 @@ impl EditorView {
         entry: LibraryEntry,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let project =
+            entry.kind == EntryKind::Project && self.browser.section == BrowserSection::Projects;
         let (disclosure, icon) = match entry.kind {
             EntryKind::Directory => match self.browser.tree.disclosure(&entry.path) {
                 tree::Disclosure::Loading => (Some("…"), None),
@@ -195,6 +197,21 @@ impl EditorView {
             EntryKind::WaveAudio => (None, Some("icons/browser-place/samples.svg")),
             EntryKind::DevicePreset => (None, Some("icons/browser-place/preset.svg")),
             EntryKind::DevicePackage => (None, Some("icons/browser-place/package.svg")),
+            EntryKind::Project if project => {
+                let expanded = self
+                    .browser
+                    .expansion
+                    .as_ref()
+                    .is_some_and(|open| open.matches(&entry.path));
+                (
+                    None,
+                    Some(if expanded {
+                        "icons/browser-disclosure/expanded.svg"
+                    } else {
+                        "icons/browser-disclosure/collapsed.svg"
+                    }),
+                )
+            }
             EntryKind::Project => (None, Some("icons/browser-place/projects.svg")),
         };
         let path = entry.path.clone();
@@ -363,17 +380,25 @@ impl EditorView {
                         theme::PaletteRole::Muted,
                     )))
             }));
-        if icon.is_some() && entry.kind != EntryKind::Directory {
+        if icon.is_some() && entry.kind != EntryKind::Directory && !project {
             control = control.debug_selector(move || format!("browser-file-icon-{index}"));
         }
-        if entry.kind == EntryKind::Directory {
+        if entry.kind == EntryKind::Directory || project {
             let folder = path.clone();
             control = control
                 .debug_selector(move || format!("browser-disclosure-{index}"))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |view, event: &MouseDownEvent, window, cx| {
-                        view.toggle_browser_folder(folder.clone(), event.modifiers.platform, cx);
+                        if project {
+                            view.toggle_saved_tracks(index, folder.clone(), cx);
+                        } else {
+                            view.toggle_browser_folder(
+                                folder.clone(),
+                                event.modifiers.platform,
+                                cx,
+                            );
+                        }
                         view.browser.results_focus.focus(window);
                         window.prevent_default();
                         cx.stop_propagation();

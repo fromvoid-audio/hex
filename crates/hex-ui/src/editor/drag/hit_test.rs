@@ -239,6 +239,30 @@ impl crate::editor::EditorView {
         })
     }
 
+    /// Track copies always insert. A row body or header chooses its leading edge.
+    pub(in crate::editor) fn saved_track_target(
+        &self,
+        pointer: gpui::Point<gpui::Pixels>,
+    ) -> Option<(Option<TrackId>, f32)> {
+        let (x, y) = (f32::from(pointer.x), f32::from(pointer.y));
+        if let Some((before, _, line)) = self
+            .painted_track_insertion_target(x, y)
+            .or_else(|| self.painted_header_track_insertion_target(x, y))
+        {
+            return Some((before, line));
+        }
+        let x = if self
+            .painted_arrangement_header_column()
+            .is_some_and(|lane| lane_contains_pointer(x, y, lane))
+        {
+            self.painted_arrangement_timeline()?.left
+        } else {
+            x
+        };
+        let (track, lane) = self.hovered_track_drop_target(x, y)?;
+        Some((Some(track), lane.top))
+    }
+
     pub(in crate::editor) fn painted_track_insertion_target(
         &self,
         pointer_x: f32,

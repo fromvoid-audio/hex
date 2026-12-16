@@ -620,6 +620,26 @@ impl EditorView {
                     view.drop_arrangement_device(payload, window, cx);
                 },
             ))
+            .on_drag_move::<super::browser::SavedTrackDrag>(cx.listener(
+                |view, event: &gpui::DragMoveEvent<super::browser::SavedTrackDrag>, _, cx| {
+                    if let Some(drag) = event
+                        .dragged_item()
+                        .downcast_ref::<super::browser::SavedTrackDrag>()
+                    {
+                        let line = view
+                            .saved_track_target(event.event.position)
+                            .map(|(_, y)| y);
+                        if drag.line.replace(line) != line {
+                            cx.notify();
+                        }
+                    }
+                },
+            ))
+            .on_drop(
+                cx.listener(|view, drag: &super::browser::SavedTrackDrag, window, cx| {
+                    view.drop_saved_track(drag, window, cx);
+                }),
+            )
             .on_drag_move::<ExternalPaths>(cx.listener(
                 |view, event: &gpui::DragMoveEvent<ExternalPaths>, window, cx| {
                     if let Some(paths) = event.dragged_item().downcast_ref::<ExternalPaths>() {
