@@ -3,6 +3,8 @@ mod adaptive_grid_menu;
 mod dispatch;
 mod move_to_group;
 mod open;
+mod reveal_sample;
+pub(super) use reveal_sample::{reveal_sample_item, sample_path};
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
 
@@ -117,6 +119,7 @@ pub(super) enum EditorContextAction {
         command: Box<Command>,
     },
     MoveTracksToGroup(MoveTracksToGroupAction),
+    RevealSample(std::path::PathBuf),
     LoadFirstSampler(super::sampler_load::Target),
     CancelSamplerLoad {
         request_id: u64,

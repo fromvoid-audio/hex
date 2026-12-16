@@ -114,6 +114,8 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let key = BrowserItemKey::ProjectSample(list.generation, list.revision, row.asset);
+        let reveal_key = key.clone();
+        let asset_id = row.asset;
         let selected = self.project_sample_current(&key);
         let payload = self.state.as_ref().and_then(|state| {
             if !list.is_current(self.project_generation, state) {
@@ -144,32 +146,48 @@ impl EditorView {
         let active_theme = theme::ActiveTheme::get(cx);
         let marked = self.browser.marked_sample
             == Some(PendingBrowserInsertionSource::ProjectSample(row.asset));
-        let row = sample_row(active_theme, selected, marked, index)
-            .id(("browser-project-sample", row.asset.value()))
-            .debug_selector(move || format!("browser-project-sample-{index}"))
-            .cursor_pointer()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |view, _, window, cx| {
-                    view.browser.results_focus.focus(window);
-                    window.prevent_default();
-                    let Some(current) = view.browser_history_index(&key, cx) else {
-                        return;
-                    };
-                    view.checkpoint_browser_history(cx);
-                    view.browser.random_context_sample = None;
-                    view.browser.selected_index = current;
-                    view.browser.results_focused = true;
-                    view.select_project_sample(Some(key.clone()), cx);
-                    cx.notify();
-                }),
-            )
-            .child(sample_label(
-                active_theme,
-                hex_session::service::text::verbatim(&row.name),
-                selected,
-                marked,
-            ));
+        let row =
+            sample_row(active_theme, selected, marked, index)
+                .id(("browser-project-sample", row.asset.value()))
+                .debug_selector(move || format!("browser-project-sample-{index}"))
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |view, mouse: &MouseDownEvent, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        if view.browser_history_index(&reveal_key, cx).is_none() {
+                            return;
+                        }
+                        if let Some(path) = view.state.as_ref().and_then(|state| {
+                            crate::editor::context_menu::sample_path(state, asset_id)
+                        }) {
+                            view.open_sample_file_menu(path, None, mouse.position, window, cx);
+                        }
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |view, _, window, cx| {
+                        view.browser.results_focus.focus(window);
+                        window.prevent_default();
+                        let Some(current) = view.browser_history_index(&key, cx) else {
+                            return;
+                        };
+                        view.checkpoint_browser_history(cx);
+                        view.browser.random_context_sample = None;
+                        view.browser.selected_index = current;
+                        view.browser.results_focused = true;
+                        view.select_project_sample(Some(key.clone()), cx);
+                        cx.notify();
+                    }),
+                )
+                .child(sample_label(
+                    active_theme,
+                    hex_session::service::text::verbatim(&row.name),
+                    selected,
+                    marked,
+                ));
         if let Some(payload) = payload {
             Self::with_browser_audio_drag(row, payload, cx)
         } else {

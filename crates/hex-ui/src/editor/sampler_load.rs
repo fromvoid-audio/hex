@@ -212,33 +212,23 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         use super::context_menu::EditorContextAction;
-        use crate::context_menu::{MenuItem, PopupMenu};
-        let (label, action) = if let Some(pending) = self.device_panel.sampler_load.pending.as_ref()
-        {
-            (
+        let sampler = if let Some(pending) = self.device_panel.sampler_load.pending.as_ref() {
+            Some((
                 "cancel sampler load",
                 EditorContextAction::CancelSamplerLoad {
                     request_id: pending.id,
                 },
-            )
+            ))
         } else if let Some(id) = self.sampler_replacement_pending_id() {
-            (
+            Some((
                 "cancel sample replacement",
                 EditorContextAction::CancelSamplerLoad { request_id: id },
-            )
+            ))
         } else {
             if !device_panel::finalize_controls(self, cx) {
                 return;
             }
-            let target = match self.first_sampler_target(path) {
-                Ok(t) => t,
-                Err(e) => {
-                    self.error = Some(e.into());
-                    cx.notify();
-                    return;
-                }
-            };
-            (
+            self.first_sampler_target(path.clone()).ok().map(|target| (
                 if matches!(&target.slot, SamplerLoadSlot::Existing { expected_state, .. }
                         if SamplerLoadSlot::package_sample_slot(expected_state).is_some())
                 {
@@ -251,8 +241,20 @@ impl EditorView {
                     "load into sampler"
                 },
                 EditorContextAction::LoadFirstSampler(target),
-            )
+            ))
         };
+        self.open_sample_file_menu(path, sampler, position, window, cx);
+    }
+
+    pub(super) fn open_sample_file_menu(
+        &mut self,
+        path: PathBuf,
+        sampler: Option<(&'static str, super::context_menu::EditorContextAction)>,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::context_menu::{MenuItem, PopupMenu};
         let previous_focus = self
             .interaction
             .context_menu
@@ -268,12 +270,16 @@ impl EditorView {
             selected: 0,
             focus,
             previous_focus,
-            items: vec![MenuItem {
-                label,
-                swatch: None,
-                checked: false,
-                action,
-            }],
+            items: sampler
+                .into_iter()
+                .map(|(label, action)| MenuItem {
+                    label,
+                    swatch: None,
+                    checked: false,
+                    action,
+                })
+                .chain([super::context_menu::reveal_sample_item(path)])
+                .collect(),
         });
         cx.notify();
     }

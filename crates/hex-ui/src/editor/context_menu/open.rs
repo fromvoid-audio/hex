@@ -494,7 +494,10 @@ impl EditorView {
                 state.revision,
                 clip,
                 Some(event),
-            )],
+            )]
+            .into_iter()
+            .chain(reveal_sample::clip_item(state, clip, Some(event)))
+            .collect(),
         });
         cx.notify();
     }
@@ -598,6 +601,8 @@ impl EditorView {
                 && (state.project.clip(clip).is_some()
                     || state.project.session_audio_clip(clip).is_some())
             {
+                menu.items
+                    .extend(reveal_sample::clip_item(state, clip, None));
                 menu.items
                     .push(normalize_item(generation, revision, clip, None));
                 menu.items.push(MenuItem {

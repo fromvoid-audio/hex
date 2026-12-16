@@ -169,6 +169,7 @@ impl EditorView {
                 }
             }
             EditorContextAction::Section(action) => self.section_menu_action(action, window, cx),
+            EditorContextAction::RevealSample(path) => self.reveal_sample(path, cx),
             EditorContextAction::LoadFirstSampler(target) => self.load_first_sampler(target, cx),
             EditorContextAction::CancelSamplerLoad { request_id } => {
                 self.cancel_first_sampler_load(Some(request_id))
@@ -794,7 +795,9 @@ impl EditorView {
                         .is_some_and(|state| utility_device_exists(&state.project, action.device));
                     !owner_matches || !device_exists || action.generation != self.project_generation
                 }
-                EditorContextAction::RestartAudioEngine => false,
+                EditorContextAction::RevealSample(_) | EditorContextAction::RestartAudioEngine => {
+                    false
+                }
                 EditorContextAction::ProjectTargetGain { generation, .. } => {
                     *generation != self.project_generation
                 }
