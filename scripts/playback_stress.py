@@ -1,0 +1,130 @@
+"""Run via python3 scripts/cargo-slot.py python3 scripts/playback_stress.py.
+
+Build release fixtures once, then run each workload alone. The VST3 profiles
+use the same signed receipts as native_vst3_plugins and 256-frame workers.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def build(package, target, features="", example=False):
+    command = ["cargo", "build" if example else "test", "--locked", "--release",
+               "--message-format=json-render-diagnostics", "-p", package]
+    if features:
+        command.extend(["--features", features])
+    command.extend(["--example"] if example else ["--no-run", "--test"])
+    result = subprocess.run([*command, target], stdout=subprocess.PIPE, text=True, check=True)
+    paths = [item["executable"] for item in map(json.loads, result.stdout.splitlines())
+             if item["reason"] == "compiler-artifact" and item["target"]["name"] == target
+             and item["executable"]]
+    if len(paths) != 1:
+        raise ValueError(f"expected one executable for {target}, got {paths}")
+    return paths[0]
+
+
+def require_tests(output, count):
+    if not re.search(rf"^test result: ok\. {count} passed; 0 failed; 0 ignored;", output, re.M):
+        raise ValueError(f"expected {count} passing tests")
+
+
+def fields(output, marker):
+    lines = [line for line in output.splitlines() if marker in line]
+    if len(lines) != 1:
+        raise ValueError(f"expected one {marker} record, got {len(lines)}")
+    return dict(re.findall(r"(\w+)=([^\s]+)", lines[0]))
+
+
+def check_soak(output):
+    for block in (128, 256):
+        timing = fields(output, f"soak block={block} ")
+        custody = fields(output, f"soak_custody block={block} ")
+        parity = fields(output, f"parity block={block}:")
+        if (parity["serial_vs_parallel_bit_exact"] != "true"
+                or timing["callback_allocs"] != "(0,0,0,0)"
+                or custody["non_finite"] != "0" or custody["unreturned_graphs"] != "0"
+                or custody["shutdown_joined"] != "true" or int(custody["faults_recovered"]) != 3
+                or int(custody["audible_blocks"]) == 0):
+            raise ValueError(f"failed parity, recovery or resource checks at {block}")
+        for key in ("domain_a_buffers", "domain_b_buffers"):
+            returned, total = map(int, custody[key].split("/"))
+            if not returned == total > 0:
+                raise ValueError(f"stream buffers missing at {block}")
+        if int(timing["above_period"]):
+            print(f"WARNING {block} frames: {timing['above_period']} over budget, "
+                  f"{timing['playing_above_period']} while playing")
+        if not 0 < float(timing["p99_us"]) < float(timing["period_us"]):
+            raise ValueError(f"100-track p99 exceeds budget at {block}")
+
+
+def check_profile(output, block):
+    require_tests(output, 1)
+    data = fields(output, "dense_playback rate=")
+    slow = output.count("stage=slow_exchange")
+    concealed = output.count("stage=concealed_output")
+    print(f"workers: slow={slow} concealed={concealed}")
+    if (int(data["block"]) != block or data["vst3_quantum"] != "256"
+            or int(data["worker_blocks"]) == 0 or data["degraded_devices"] != "[]"
+            or concealed or "worker_failure" in output or "diagnostics_loss" in output
+            or not re.search(r"^session_finished .* failed=false .*queue_full: 0, closed: 0, "
+                             r"truncated: 0, write_failed: 0, abandoned: 0 ", output, re.M)):
+        raise ValueError("worker, diagnostics or coverage failure")
+    if int(data["misses"]) or int(data["late_starts"]) or slow:
+        print(f"WARNING {block} frames: render misses={data['misses']} "
+              f"late starts={data['late_starts']} slow exchanges={slow}")
+    if not 0 < int(data["p99_ns"]) < int(data["budget_ns"]):
+        raise ValueError(f"VST3 p99 exceeds budget at {block}")
+
+
+def main():
+    os.chdir(ROOT)
+    for name, folder in (("HEX_VST3_MACOS_RECEIPT", "controlled"),
+                         ("HEX_VST3_INSTANCE_RECEIPT", "instance")):
+        path = os.environ.setdefault(name, str(ROOT / "artifacts" / f"vst3-local-{folder}"
+                                               / "controlled-macos.json"))
+        subprocess.run([sys.executable, "crates/hex-plugin-scan/native/macos_bootstrap.py",
+                        "verify", "--receipt", path], check=True)
+    soak = build("hex-audio", "profile_endurance_soak", "allocation-probe", example=True)
+    probes = build("hex-audio", "allocation_probes", "allocation-probe")
+    session = build("hex-engine", "session_and_live")
+    native = build("hex-desktop", "native_vst3_plugins", "ui-test-support")
+    failures = []
+
+    def run(command, check, block=0):
+        print(f"\n{command} block={block}", flush=True)
+        started = time.monotonic()
+        try:
+            result = subprocess.run(command, env=dict(os.environ, HEX_PLAYBACK_PROFILE_BLOCK=str(block)),
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, timeout=25)
+            print(result.stdout, flush=True)
+            result.check_returncode()
+            check(result.stdout)
+        except (ValueError, KeyError, subprocess.SubprocessError) as error:
+            failures.append(f"{command[-1]} block={block}: {error}")
+        finally:
+            print(f"elapsed={time.monotonic() - started:.3f}s")
+
+    run([soak], check_soak)
+    run([probes, "endurance_soak_boundary"], lambda out: require_tests(out, 1))
+    run([session, "--ignored", "--test-threads=1", "mixed_profile_oracle_100_track_soak"],
+        lambda out: require_tests(out, 2))
+    cases = [(block, "dense_sixteen_vst3_deadline_profile") for block in (64, 128, 256)]
+    cases.extend([(128, "dense_twelve_vst3_resume_deadline_profile"),
+                  (128, "dense_sixteen_vst3_contended_deadline_profile")])
+    for block, scenario in cases:
+        name = f"plugins::performance_profile::{scenario}"
+        run([native, "--ignored", "--nocapture", "--exact", name],
+            lambda out: check_profile(out, block), block)
+    if failures:
+        sys.exit("\n".join(failures))
+
+
+if __name__ == "__main__":
+    main()

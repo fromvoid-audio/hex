@@ -27,7 +27,7 @@ pub(super) fn measure(
     budget: Duration,
 ) {
     let track = state.project.tracks()[0].id();
-    render_paced_fixture_blocks(harness, budget, 8);
+    render_paced_fixture_blocks(harness, budget, 8, PLUGIN_QUANTUM);
     let (send, phases) = std::sync::mpsc::sync_channel(4);
     harness
         .service
@@ -253,7 +253,7 @@ fn verify_solo_history(harness: &mut ResidentHarness, state: &ViewState, budget:
         );
         let (_, applied) = harness.applied(old.audio_revision);
         assert_eq!(applied.context.editor_revision, event.state.revision);
-        render_paced_fixture_blocks(harness, budget, 8);
+        render_paced_fixture_blocks(harness, budget, 8, PLUGIN_QUANTUM);
         let (worker, next) = live_worker(harness);
         assert_eq!(worker, original);
         assert!(next > completed, "the unchanged track must keep processing");
