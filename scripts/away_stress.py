@@ -6,6 +6,7 @@ stderr together for the raw benchmark reports. No external plugins or sound card
 """
 import argparse
 import os
+import re
 import subprocess
 import sys
 import time
@@ -18,6 +19,11 @@ def check_workflows(output):
         if not any(line.startswith(f"test {module}::") and line.endswith(" ... ok")
                    for line in output.splitlines()):
             raise ValueError(f"no passing {module} workflow")
+
+
+def check_export(output):
+    if not re.search(r"^test result: ok\. [1-9]\d* passed; 0 failed; 0 ignored;", output, re.M):
+        raise ValueError("expected active instrument export tests")
 
 
 def workloads():
@@ -39,6 +45,17 @@ def workloads():
     ]
     for action in ("", "duplicate-", "paste-", "switch-", "time-copy-", "locator-"):
         cases.append(([midi, f"--{action}recovery"], None))
+    for package, target, features, test in (
+        ("hex-project", "midi", "", "midi_note_overwrite::dense_note_move_visible_geometry_profile"),
+        ("hex-storage", "migrations", "", "decode_timing::large_current_project_decode_timing"),
+        ("hex-stream", "reference_channel", "test-support", "granular_checkpoint_cache_profile"),
+    ):
+        binary = build(package, target, features)
+        cases.append(([binary, "--ignored", "--nocapture", "--exact", test],
+                      lambda output: require_tests(output, 1)))
+    for target in ("compensated", "prepared_mutable"):
+        binary = build("hex-export", target, "instrument-test-support")
+        cases.append(([binary, "--test-threads=1"], check_export))
     return cases
 
 
