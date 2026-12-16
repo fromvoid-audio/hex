@@ -176,6 +176,16 @@ impl EditorView {
                 ) => logical,
                 None => count.saturating_sub(1),
             }
+        } else if self.browser.expansion.is_some() {
+            let children = self.saved_rows(&self.browser_visible_entries(cx));
+            let logical = if children.contains(&index) {
+                children.start.saturating_sub(1)
+            } else if index >= children.end {
+                index - children.len()
+            } else {
+                index
+            };
+            logical.min(count.saturating_sub(1))
         } else {
             index.min(count.saturating_sub(1))
         }

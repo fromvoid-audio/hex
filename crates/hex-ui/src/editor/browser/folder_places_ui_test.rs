@@ -1455,3 +1455,95 @@ fn projects_folder_picker_persists_and_projects_reopens_the_root(cx: &mut TestAp
         );
     });
 }
+
+#[gpui::test]
+fn projects_expand_and_drop_saved_track_without_opening_source(cx: &mut TestAppContext) {
+    let (handle, editor, environment, _) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    settle(&editor, visual);
+    visual.simulate_resize(gpui::size(px(1440.0), px(1100.0)));
+    let root = environment.root().join("Projects");
+    std::fs::create_dir(&root).unwrap();
+    let mut model = hex_project::Editor::new(hex_project::Project::new(48000).unwrap(), 4).unwrap();
+    for name in ["drums", "bass"] {
+        model
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack { name: name.into() },
+            ))
+            .unwrap();
+    }
+    let bytes = hex_storage::encode(model.project()).unwrap();
+    let path = root.join("song_b1.hex");
+    std::fs::write(&path, &bytes).unwrap();
+    std::fs::write(root.join("song_b2.hex"), b"invalid").unwrap();
+    editor.update(visual, |view, cx| {
+        view.set_projects_folder(Some(root), cx);
+        view.select_browser_source(BrowserSection::Projects, cx);
+    });
+    settle(&editor, visual);
+    let arrow = visual
+        .debug_bounds("browser-disclosure-0")
+        .unwrap()
+        .center();
+    visual.simulate_click(arrow, Modifiers::default());
+    visual.run_until_parked();
+    for (count, selector) in [(1, "saved-track-1"), (2, "saved-track-0")] {
+        let from = visual.debug_bounds(selector).expect("saved track").center();
+        let target = editor.read_with(visual, |view, cx| {
+            assert_eq!(view.browser_scroll_row(1, cx), 3);
+            let tracks = view.state.as_ref().unwrap().project.tracks();
+            assert_eq!(tracks.len(), count - 1);
+            let lane = if let Some(track) = tracks.first() {
+                view.painted_track_drop_lane(track.id()).unwrap()
+            } else {
+                view.painted_arrangement_timeline().unwrap()
+            };
+            point(
+                px(lane.left + lane.width / 2.0),
+                px(lane.top + lane.height / 2.0),
+            )
+        });
+        visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(
+            from + point(px(12.0), px(0.0)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        if count == 2 {
+            assert!(visual.debug_bounds("track-insert-preview").is_some());
+        }
+        visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
+        let deadline = crate::test_wait::hang_deadline();
+        loop {
+            visual.run_until_parked();
+            if editor.update(visual, |view, cx| {
+                view.tick(cx);
+                assert!(view.error.is_none(), "{:?}", view.error);
+                let state = view.state.as_ref().unwrap();
+                assert!(state.document_path.is_none());
+                if state.project.tracks().len() < count {
+                    return false;
+                }
+                assert_eq!(state.project.tracks().len(), count);
+                assert_eq!(state.project.tracks()[count - 1].name(), "bass");
+                if count == 2 {
+                    assert_eq!(state.project.tracks()[0].name(), "drums");
+                }
+                // The worker receipt precedes the frame that paints the new lane.
+                cx.notify();
+                true
+            }) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "no imported track");
+            std::thread::yield_now();
+        }
+        visual.run_until_parked();
+    }
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+    visual.simulate_click(arrow, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("saved-track-0").is_none());
+}

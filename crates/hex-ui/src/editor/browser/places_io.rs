@@ -287,6 +287,7 @@ impl EditorView {
     }
 
     pub(super) fn apply_browser_source(&mut self, source: BrowserSection, cx: &mut Context<Self>) {
+        self.browser.expansion = None;
         self.browser.scans.generation = self.browser.scans.generation.saturating_add(1);
         self.browser.scans.pending = None;
         self.browser.loading = false;
@@ -330,6 +331,7 @@ impl EditorView {
     }
 
     pub(super) fn request_browser_scan(&mut self, directory: PathBuf, cx: &mut Context<Self>) {
+        self.browser.expansion = None;
         if directory != self.browser.directory {
             self.browser.file_name = None;
             self.reset_browser_results();
