@@ -17,6 +17,7 @@ enum Target {
     },
     Rename {
         source: PathBuf,
+        kind: EntryKind,
         generation: u64,
     },
 }
@@ -87,7 +88,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if entry.kind == EntryKind::Directory
+        if (entry.kind == EntryKind::Directory && self.browser.section != BrowserSection::Projects)
             || self.browser.file_transfer_pending
             || self.browser.collecting_samples
         {
@@ -98,10 +99,14 @@ impl EditorView {
             cx.notify();
             return;
         };
-        let Some(stem) = name
+        let stem = if entry.kind == EntryKind::Directory {
+            name
+        } else if let Some(stem) = name
             .strip_suffix(".hex-device-preset.json")
             .or_else(|| name.rsplit_once('.').map(|(stem, _)| stem))
-        else {
+        {
+            stem
+        } else {
             return;
         };
         let suffix = &name[stem.len()..];
@@ -110,6 +115,7 @@ impl EditorView {
             suffix,
             Target::Rename {
                 source: entry.path.clone(),
+                kind: entry.kind,
                 generation: self.browser.scan_generation(),
             },
             window,
@@ -272,20 +278,26 @@ impl EditorView {
                 self.error = None;
             }
 
-            Target::Rename { source, generation } => {
+            Target::Rename {
+                source,
+                kind,
+                generation,
+            } => {
                 if self.browser.file_transfer_pending || self.browser.collecting_samples {
                     return Err("wait for the current file operation to finish");
                 }
-                if *generation != self.browser.scan_generation()
+                if (*kind == EntryKind::Directory
+                    && self.browser.section != BrowserSection::Projects)
+                    || *generation != self.browser.scan_generation()
                     || !self
                         .browser_visible_entries(cx)
                         .iter()
-                        .any(|entry| &entry.path == source && entry.kind != EntryKind::Directory)
+                        .any(|entry| &entry.path == source && entry.kind == *kind)
                 {
                     self.browser.tree.status = Some("file list changed · reselect the file".into());
                     return Ok(());
                 }
-                self.transfer_browser_file(source, path, cx);
+                self.transfer_browser_entry(source, path, *kind == EntryKind::Directory, cx);
             }
         }
         Ok(())
