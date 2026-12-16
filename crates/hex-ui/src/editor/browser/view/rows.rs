@@ -168,7 +168,7 @@ impl EditorView {
                 )
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |view, _, window, cx| {
+                    cx.listener(move |view, event: &MouseDownEvent, window, cx| {
                         view.browser.results_focus.focus(window);
                         window.prevent_default();
                         let Some(current) = view.browser_history_index(&key, cx) else {
@@ -179,6 +179,14 @@ impl EditorView {
                         view.browser.selected_index = current;
                         view.browser.results_focused = true;
                         view.select_project_sample(Some(key.clone()), cx);
+                        if event.click_count == 2
+                            && !event.modifiers.shift
+                            && !event.modifiers.platform
+                            && view.replacing_event()
+                        {
+                            view.commit_replacement(cx);
+                            cx.stop_propagation();
+                        }
                         cx.notify();
                     }),
                 )
@@ -302,8 +310,9 @@ impl EditorView {
                                 cx,
                             ),
                             EntryKind::WaveAudio => {
-                                // Sample double-click remains selection/audition.
-                                // Import is an explicit Enter or drag/drop action.
+                                if event.click_count == 2 && view.replacing_event() {
+                                    view.commit_replacement(cx);
+                                }
                                 cx.stop_propagation();
                             }
                             EntryKind::DevicePackage => view.drop_external_paths(

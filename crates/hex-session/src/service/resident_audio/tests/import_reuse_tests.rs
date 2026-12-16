@@ -151,6 +151,7 @@ fn resident_replacement_reuses_the_original_after_importing_a_new_file() {
         project_generation: 0,
         revision,
         clip: source.id(),
+        event: None,
         expected_asset,
         path,
     };

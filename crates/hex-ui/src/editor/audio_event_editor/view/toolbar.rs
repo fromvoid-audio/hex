@@ -145,6 +145,17 @@ fn event_edit_tools(
     let has_retained = retained_controls.is_some();
     clip_chrome::toolbar("audio-event-edit-tools", 22.)
         .gap(px(2.))
+        .children(view.event_replace_button().map(|active| {
+            waveform::toggle_button_with_style(
+                "↻",
+                "replace event sample · select to audition · double-click to apply · escape to cancel",
+                ("audio-event-replace", 0),
+                clip_chrome::mode_style(active_theme, active),
+            )
+            .w(px(24.))
+            .debug_selector(|| "audio-event-replace".into())
+            .on_click(cx.listener(|view, _, window, cx| view.toggle_event_replacement(window, cx)))
+        }))
         .children(retained_controls)
         .when(has_retained, |row| {
             row.child(clip_chrome::divider(active_theme))

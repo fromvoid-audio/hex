@@ -704,6 +704,7 @@ fn replace_clip_asset_preserves_edits_other_uses_and_history() {
     let before = editor.project().clone();
     let command = Command::from(ClipCommand::ReplaceAudioClipAsset {
         clip,
+        event: None,
         expected_asset: original,
         asset: replacement,
     });
@@ -744,6 +745,7 @@ fn replace_clip_asset_refuses_stale_short_and_linked_sources_atomically() {
     let swap = |expected_asset, asset| {
         Command::from(ClipCommand::ReplaceAudioClipAsset {
             clip,
+            event: None,
             expected_asset,
             asset,
         })
@@ -776,6 +778,7 @@ fn converted_replacement_stages_and_commits_one_asset_without_creating_a_clip() 
     let import = |frames| {
         Command::from(crate::ClipCommand::ImportAudioClipReplacement {
             clip,
+            event: None,
             expected_asset,
             path: "replacement.wav".into(),
             source_sample_rate: 24_000,
@@ -801,4 +804,70 @@ fn converted_replacement_stages_and_commits_one_asset_without_creating_a_clip() 
     assert_eq!(undone, before.snapshot());
     assert!(editor.redo());
     assert_eq!(editor.project(), preview.as_ref());
+}
+
+#[test]
+fn replace_selected_event_preserves_sibling_and_history() {
+    use crate::{AudioEventEdit, ClipCommand};
+    let (mut editor, track, original) = fixture();
+    let clip = editor.project().track(track).unwrap().clips()[0].id();
+    editor
+        .execute(
+            ClipCommand::EditAudioEvents {
+                clip,
+                operation: AudioEventEdit::Split { at: 40 },
+            }
+            .into(),
+        )
+        .unwrap();
+    let event = editor.project().clip(clip).unwrap().audio_events().events[1].id;
+    for frames in [150, 25] {
+        let before = editor.project().clone();
+        let command = Command::from(ClipCommand::ImportAudioClipReplacement {
+            clip,
+            event: Some(event),
+            expected_asset: original,
+            path: "kick.wav".into(),
+            source_sample_rate: before.sample_rate(),
+            source_frames: frames,
+            playback_frames: frames,
+            conversion_version: crate::IDENTITY_CONVERSION,
+        });
+        let preview = editor.stage_preview(command.clone()).unwrap();
+        assert_eq!(editor.project(), &before);
+        let Created::Asset(asset) = editor.execute(command).unwrap() else {
+            panic!()
+        };
+        assert_eq!(editor.project(), preview.as_ref());
+        let next = editor.project().clip(clip).unwrap().audio_events();
+        let [first, second] = next.events.as_slice() else {
+            panic!()
+        };
+        assert_eq!(
+            next.retained_source(first.source).unwrap().clip.asset(),
+            original
+        );
+        assert_eq!(
+            next.retained_source(second.source).unwrap().clip.asset(),
+            asset
+        );
+        assert_eq!(
+            (
+                first.end,
+                second.start,
+                second.source_start,
+                second.length()
+            ),
+            (40, 40, 0, frames.min(60))
+        );
+        assert_eq!(
+            Project::from_snapshot(preview.snapshot()).unwrap(),
+            *preview
+        );
+        assert!(editor.undo());
+        let mut undone = editor.project().snapshot();
+        assert_eq!(undone.next_id, preview.snapshot().next_id);
+        undone.next_id = before.snapshot().next_id;
+        assert_eq!(undone, before.snapshot());
+    }
 }

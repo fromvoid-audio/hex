@@ -982,20 +982,17 @@ fn open_restores_ids_and_relative_media_with_fresh_history() {
     assert!(copied.project_replaced);
     assert_eq!(copied.state.project.tracks()[0].id(), track_id);
     assert_eq!(copied.state.project.tracks()[0].clips()[0].id(), clip_id);
-    assert_eq!(copied.state.project.assets().count(), 2);
-    assert_eq!(copied.state.waveforms.len(), 2);
+    assert_eq!(copied.state.project.assets().count(), 1);
+    assert_eq!(copied.state.waveforms.len(), 1);
     assert_eq!(
         copied.state.project.asset(asset_id).expect("asset").path(),
         directory.path().join("Audio-MiXeD.wav")
     );
+    // Explicit saves prune unused metadata only in the saved image.
+    assert!(copied.state.project.asset(unreferenced_asset).is_none());
     assert_eq!(
-        copied
-            .state
-            .project
-            .asset(unreferenced_asset)
-            .expect("unreferenced asset")
-            .path(),
-        directory.path().join("Unused-MiXeD.wav")
+        fs::read(directory.path().join("Unused-MiXeD.wav")).expect("original unused source"),
+        wav_mono_pcm16(&[4096])
     );
 }
 
