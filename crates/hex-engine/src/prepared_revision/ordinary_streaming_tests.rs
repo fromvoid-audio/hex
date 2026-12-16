@@ -1782,7 +1782,7 @@ fn check_streamed_session_lookup_and_miss_semantics(with_resident_sessions: bool
     );
     assert!(!revision.arrangement().contains_streamed_sources());
     let samples = [[0.25, -0.125]; 32];
-    for partition in [1, 7, 17, 40] {
+    for partition in [1, 3, 7, 8, 17, 31, 32, 40] {
         let mut runtime = crate::SessionPlayback::new(Arc::clone(&revision)).unwrap();
         runtime
             .apply(SessionPlaybackCommand::LaunchClip {
@@ -1810,16 +1810,10 @@ fn check_streamed_session_lookup_and_miss_semantics(with_resident_sessions: bool
             runtime.render_with_pages(chunk, &mut pages).unwrap();
         }
         let mut expected = [[0.0; 2]; 40];
-        // When `with_resident_sessions` activates batched session-audio window
-        // preparation (#6555), the initial warmup window is capped by the 7-frame
-        // PDC horizon (`span_before_block_routing`), so the first chunk reads page 0
-        // once (missing `partition.min(7)` frames and recovering via `StreamMissFades`),
-        // whereas unbatched tracks read frame-by-frame.
-        let missed = if with_resident_sessions {
-            partition.min(7)
-        } else {
-            1
-        };
+        // A streamed Session source is read once per render window in either
+        // layout. Routing delays its output by seven frames without shortening
+        // the first missing window. The clip ends after 32 source frames.
+        let missed = partition.min(samples.len());
         let mut miss_fades = crate::stream_miss_fade::StreamMissFades::new(48_000);
         let mut voice = miss_fades.voice(key, 0);
         for (offset, frame) in expected.iter_mut().skip(7).take(32).enumerate() {
@@ -1832,15 +1826,11 @@ fn check_streamed_session_lookup_and_miss_semantics(with_resident_sessions: bool
         }
         assert_eq!(output, expected, "partition {partition}");
         assert_eq!(pages.requests, 1, "partition {partition}");
-        if partition == 1 {
-            assert_eq!(pages.reads, 32, "partition {partition}");
-        } else {
-            assert!(
-                pages.reads > 0 && pages.reads <= 32,
-                "partition {partition} reads={}",
-                pages.reads
-            );
-        }
+        assert_eq!(
+            pages.reads,
+            samples.len().div_ceil(partition),
+            "partition {partition}"
+        );
     }
 }
 
