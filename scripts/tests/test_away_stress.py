@@ -12,15 +12,26 @@ with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]), *sys.p
 
 
 class AwayStressTests(unittest.TestCase):
-    def test_export_requires_feature_and_nonempty_execution(self):
+    def test_integration_targets_require_features_and_nonempty_execution(self):
         with patch.object(away_stress, "build", side_effect=lambda pkg, name, *a, **kw: name) as build:
             cases = away_stress.workloads()
-        for target in ("compensated", "prepared_mutable"):
-            build.assert_any_call("hex-export", target, "instrument-test-support")
-            check = next(check for command, check in cases if command[0] == target)
+        for package, target, features in (
+            ("hex-export", "compensated", "instrument-test-support"),
+            ("hex-export", "prepared_mutable", "instrument-test-support"),
+            ("hex-session", "automation_take_density", ""),
+            ("hex-audio", "gain_recording_native", "allocation-probe,stream-test-support"),
+            ("hex-audio", "stream_pressure_boundary", "allocation-probe,stream-test-support"),
+            ("hex-audio", "stream_publication", "allocation-probe,stream-test-support"),
+            ("hex-stream", "read_fault_gate", "test-support,allocation-probe"),
+            ("hex-stream", "worker_runtime", "test-support,allocation-probe"),
+        ):
+            build.assert_any_call(package, target, features)
+            check = next(check for command, check in cases if command == [target, "--test-threads=1"])
             check("test result: ok. 10 passed; 0 failed; 0 ignored;")
             with self.assertRaises(ValueError):
                 check("test result: ok. 0 passed; 0 failed; 0 ignored;")
+            with self.assertRaises(ValueError):
+                check("test result: ok. 1 passed; 0 failed; 1 ignored;")
 
     def test_missing_workflow_is_not_green(self):
         output = "\n".join(f"test {name}::case ... ok" for name in
