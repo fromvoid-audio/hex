@@ -580,3 +580,52 @@ fn auto_first_section_and_ableton_time_shortcuts_create_and_edit_sections(cx: &m
         );
     });
 }
+
+#[gpui::test]
+fn duplicate_time_at_a_rounded_section_edge_does_not_split_off_a_sliver(cx: &mut TestAppContext) {
+    let (editor, mut visual, ids) = open(cx);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetTempoPoint {
+                beat: BeatTime::ZERO,
+                tempo: hex_project::Tempo::new(154_000_000).unwrap(),
+            }
+        ))));
+    });
+    acknowledge(&editor, &mut visual);
+    let edge = editor.update(&mut visual, |view, cx| {
+        let project = &view.state.as_ref().unwrap().project;
+        let edge = project.arrangement_section(ids[0]).unwrap().end();
+        let track = project.tracks()[0].id();
+        let frame = project.tempo_map().beat_to_frame(edge).unwrap();
+        assert!(project.tempo_map().frame_to_beat(frame).unwrap() < edge);
+        assert_eq!(
+            EditorView::section_beat_at_frame(project, frame - 1),
+            project.tempo_map().frame_to_beat(frame - 1).ok()
+        );
+        view.interaction.time_selection = Some(crate::editor::time_selection::TimeSelection {
+            anchor_track: Some(track),
+            end_track: Some(track),
+            anchor_frame: frame,
+            end_frame: 0,
+        });
+        cx.notify();
+        edge
+    });
+    visual.simulate_keystrokes("cmd-shift-d");
+    acknowledge(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let sections = view.state.as_ref().unwrap().project.arrangement_sections();
+        assert_eq!(sections.len(), 3);
+        assert_eq!(sections[0].end(), edge);
+        assert_eq!(sections[1].start(), edge);
+        assert_eq!(sections[1].end(), BeatTime::from_quarters(8).unwrap());
+    });
+    visual.simulate_keystrokes("cmd-z");
+    acknowledge(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let sections = view.state.as_ref().unwrap().project.arrangement_sections();
+        assert_eq!(sections.len(), 2);
+        assert_eq!(sections[0].end(), edge);
+    });
+}
