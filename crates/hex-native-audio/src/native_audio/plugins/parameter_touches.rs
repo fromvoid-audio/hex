@@ -270,19 +270,24 @@ impl Plugins {
     ) -> ReceiptProgress {
         let source = &mut self.sources[index];
         let pending_read = source.edit_recovery;
-        #[cfg(all(test, feature = "allocation-probe"))]
-        if pending_read.is_some()
-            && let Some(progress) = &self.progress
-            && let Ok(mut progress) = progress.try_lock()
-            && progress.hold_pending_read == Some(source.binding)
-        {
-            // Keep an admitted read for the actual retirement reader to take.
-            progress.held_pending_read = Some(source.binding);
-            return ReceiptProgress::Waiting;
-        }
         let recover_latency = match read {
             EditorRead::Observe { recover_latency } => recover_latency,
             EditorRead::IdleSave { .. } => true,
+        };
+        #[cfg(all(test, feature = "allocation-probe"))]
+        let recover_latency = if let Some(progress) = &self.progress
+            && let Ok(mut progress) = progress.try_lock()
+            && progress.hold_pending_read == Some(source.binding)
+        {
+            if pending_read.is_some() {
+                progress.held_pending_read = Some(source.binding);
+                return ReceiptProgress::Waiting;
+            }
+            // Ordinary reads complete synchronously on the dedicated controller.
+            // Admit a real asynchronous idle flush for the retirement probe.
+            recover_latency || !control.status.playing.load(Acquire)
+        } else {
+            recover_latency
         };
         let requested_recovery = pending_read
             .map(|read| read.recovery)

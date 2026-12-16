@@ -53,6 +53,19 @@ fn render_playing(h: &ResidentHarness) -> (usize, [hex_engine::Frame; BLOCK]) {
     (start, pcm)
 }
 
+fn cancel_submission(h: &ResidentHarness, revision: u64) {
+    let control = &h.audio.as_ref().unwrap().control;
+    wait(
+        || match control.cancel_fresh_runtime_publication(revision) {
+            FreshRuntimeCancellationResult::Busy => false,
+            result => {
+                assert_eq!(result, FreshRuntimeCancellationResult::Cancelled);
+                true
+            }
+        },
+    );
+}
+
 fn assert_dry_timing(h: &ResidentHarness, latency: usize, mix_scale: f32) {
     let (start, pcm) = render_playing(h);
     for (offset, frame) in pcm.into_iter().enumerate() {
@@ -276,21 +289,7 @@ fn verify_running_main_removal(two_tracks: bool) {
         if !cancel {
             break;
         }
-        wait(|| {
-            match h
-                .audio
-                .as_ref()
-                .unwrap()
-                .control
-                .cancel_fresh_runtime_publication(exact.audio_revision)
-            {
-                FreshRuntimeCancellationResult::Busy => false,
-                result => {
-                    assert_eq!(result, FreshRuntimeCancellationResult::Cancelled);
-                    true
-                }
-            }
-        });
+        cancel_submission(&h, exact.audio_revision);
         assert_aligned_fade(&h, false, mix_scale);
         let cancelled = h.next();
         assert_eq!(
@@ -447,6 +446,10 @@ fn verify_running_main_power_cycle(check: MainPowerCheck) {
         BRIDGE as u32
     );
     h.enable_confirmed_device_inserts();
+    // Admit the idle read on the original worker and hold it through Play.
+    // Only the retirement lease may take it after the graph is installed.
+    h.plugin_progress.lock().unwrap().hold_pending_read = Some(binding);
+    wait(|| h.plugin_progress.lock().unwrap().held_pending_read == Some(binding));
     h.audio
         .as_mut()
         .unwrap()
@@ -457,14 +460,6 @@ fn verify_running_main_power_cycle(check: MainPowerCheck) {
         assert_wet_timing(&h, 1.0);
     }
 
-    // No callback runs while the first terminal/progress event is received.
-    // Ordinary running bypass currently completes here and keeps its worker.
-    // Genuine power Off must instead wait for one exact installed graph.
-    // Hold the actual ordinary receipt reader on this original worker. The
-    // same reserved retirement lease must claim it only after installation;
-    // clearing the read or requiring an accidentally idle polling turn fails.
-    h.plugin_progress.lock().unwrap().hold_pending_read = Some(binding);
-    wait(|| h.plugin_progress.lock().unwrap().held_pending_read == Some(binding));
     let cancelled_audio = if matches!(check, MainPowerCheck::CancelOff) {
         let (submitted, resume) = h.probe_next_submitted_device_insert();
         h.service
@@ -481,21 +476,7 @@ fn verify_running_main_power_cycle(check: MainPowerCheck) {
         assert_eq!(pending.state.project, inserted.state.project);
         assert_aligned_fade(&h, true, 1.0);
         assert_eq!(status(&h).recording_source(), Some(predecessor));
-        wait(|| {
-            match h
-                .audio
-                .as_ref()
-                .unwrap()
-                .control
-                .cancel_fresh_runtime_publication(exact.audio_revision)
-            {
-                FreshRuntimeCancellationResult::Busy => false,
-                result => {
-                    assert_eq!(result, FreshRuntimeCancellationResult::Cancelled);
-                    true
-                }
-            }
-        });
+        cancel_submission(&h, exact.audio_revision);
         assert_aligned_fade(&h, false, 1.0);
         let cancelled = h.next();
         assert_eq!(
@@ -667,12 +648,13 @@ fn assert_running_main_power_on(
     h: &mut ResidentHarness,
     powered_off: &Event,
     binding: hex_audio::plugin_effects::EffectBinding,
-    cancel_restart: bool,
+    cancel_install: bool,
 ) {
     let off = &powered_off.state.project.main_devices()[0];
     let device = off.id();
     let applied = status(h).recording_source().unwrap();
     let (prepared, enqueue, _) = h.probe_next_native_publication();
+    let (submitted, resume) = h.probe_next_submitted_device_insert();
     h.service
         .submit(Request::Edit(Command::from(
             hex_project::DeviceCommand::SetDeviceBypass {
@@ -710,6 +692,10 @@ fn assert_running_main_power_on(
     assert_ne!(prepared_binding, binding);
     assert!(!accepted);
     enqueue.send(()).unwrap();
+    let exact = submitted.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(exact.output_identity, applied.output_identity);
+    assert!(exact.audio_revision > applied.audio_revision);
+    resume.send(()).unwrap();
 
     // No callback can have installed the candidate since it was enqueued.
     let pending = h.next();
@@ -727,57 +713,39 @@ fn assert_running_main_power_on(
     assert_eq!(pending.state.can_redo, powered_off.state.can_redo);
     assert_eq!(pending.state.can_undo, powered_off.state.can_undo);
 
-    let mut offered = None;
-    let mut approved = None;
+    // The existing pass already covers the new worker's latency. Power On
+    // stages a live cut, so cancel the exact queued revision before installation.
+    assert!(pending.device_insert_confirmation.is_none());
+    if cancel_install {
+        cancel_submission(h, exact.audio_revision);
+    }
     let deadline = Instant::now() + Duration::from_secs(2);
     let powered_on = 'receipt: loop {
         h.pump();
         while let Ok(event) = h.service.try_event() {
-            assert!(event.error.is_none(), "{:?}", event.error);
-            if let Some(confirmation) = &event.device_insert_confirmation {
-                assert_eq!(
-                    confirmation.operation(),
-                    hex_session::service::GraphEditOperation::PowerDevice
-                );
-                assert_eq!(event.state.project, powered_off.state.project);
-                assert_eq!(status(h).recording_source(), Some(applied));
-                assert!(offered.replace(confirmation.submission()).is_none());
-                if cancel_restart {
-                    assert!(confirmation.cancel());
-                } else {
-                    let (submitted, resume) = h.probe_next_submitted_device_insert();
-                    assert!(confirmation.proceed());
-                    let exact = submitted.recv_timeout(Duration::from_secs(1)).unwrap();
-                    assert_eq!(exact.context, confirmation.submission().context);
-                    assert_eq!(exact.output_identity, applied.output_identity);
-                    assert!(exact.audio_revision > confirmation.submission().audio_revision);
-                    assert_eq!(status(h).recording_source(), Some(applied));
-                    approved = Some(exact);
-                    resume.send(()).unwrap();
-                }
-            }
+            assert!(event.device_insert_confirmation.is_none());
             if event.request_complete {
                 break 'receipt event;
             }
+            assert!(event.error.is_none(), "{:?}", event.error);
             assert_eq!(event.state.project, powered_off.state.project);
         }
         assert!(Instant::now() < deadline, "running On receipt timed out");
         if status(h).recording_source() == Some(applied) {
-            let before = status(h).position.load(Acquire);
-            h.render_plugin_block();
-            let after = status(h).position.load(Acquire);
-            assert!(
-                (before..=before + BLOCK as u64).contains(&after),
-                "main power on changed the musical position from {before} to {after}"
-            );
+            if cancel_install {
+                assert_dry_timing(h, BRIDGE, 1.0);
+            } else {
+                render_playing(h);
+            }
         }
         std::thread::sleep(Duration::from_millis(1));
     };
     let completion = powered_on.device_insert_complete.unwrap();
-    if cancel_restart {
+    assert_eq!(completion.submission, exact);
+    if cancel_install {
         assert_eq!(
-            completion.submission,
-            offered.expect("exact Main timing consent")
+            powered_on.error.as_deref(),
+            Some("device edit cancelled before installation")
         );
         assert_eq!(completion.outcome, DeviceInsertOutcome::Cancelled);
         assert_eq!(powered_on.state.project, powered_off.state.project);
@@ -793,10 +761,7 @@ fn assert_running_main_power_on(
         });
         return;
     }
-    assert_eq!(
-        completion.submission,
-        approved.expect("exact approved restart")
-    );
+    assert!(powered_on.error.is_none(), "{:?}", powered_on.error);
     assert_eq!(completion.outcome, DeviceInsertOutcome::Installed);
     let active = status(h).recording_source().unwrap();
     assert_eq!(active.output_identity, applied.output_identity);
