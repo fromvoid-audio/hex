@@ -982,7 +982,7 @@ fn native_effect_pending_restore_document_change_does_not_strand_next_output() {
 
 #[test]
 #[ignore = "explicit original SDK helper and source fixtures required"]
-fn native_effect_history_reuses_original_after_undo_with_and_without_stop() {
+fn native_effect_history_restores_playing_and_stopped_main_effects() {
     let _native = native_fixture();
     for stop in [false, true] {
         native_effect_history_case(stop, false);
@@ -997,18 +997,67 @@ fn native_effect_history_after_observed_tail_terminal() {
     native_effect_history_case(false, true);
 }
 
+fn install_history(h: &mut ResidentHarness, request: Request, immediate: bool) -> Event {
+    if !immediate {
+        return same_source_edit(h, request);
+    }
+    h.service.submit(request).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        h.pump();
+        if let Ok(event) = h.service.try_event() {
+            assert!(event.error.is_none(), "{:?}", event.error);
+            if let Some(offer) = &event.device_insert_confirmation {
+                assert!(offer.proceed());
+            }
+            if event.request_complete {
+                let receipt = event
+                    .device_insert_complete
+                    .as_ref()
+                    .expect("confirmed history");
+                assert_eq!(
+                    receipt.outcome,
+                    hex_session::service::DeviceInsertOutcome::Installed
+                );
+                let status = h.audio.as_ref().unwrap().status().unwrap();
+                let active = status.recording_source().unwrap();
+                assert_eq!(active.audio_revision, receipt.submission.audio_revision);
+                assert_eq!(active.context, receipt.submission.context);
+                assert_eq!(active.output_identity, receipt.submission.output_identity);
+                assert_eq!(active.context.editor_revision, event.state.revision);
+                return event;
+            }
+        }
+        assert!(Instant::now() < deadline, "history install timed out");
+        h.render_worker_step();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 fn native_effect_history_case(stop_while_undone: bool, drain_tail: bool) {
-    let mut h = ResidentHarness::with_plugins(
-        host(),
-        Some(EffectPresentation {
-            input_frames: 0,
-            output_frames: 512,
-        }),
-    );
+    let files = Files::new();
+    let immediate = !stop_while_undone && !drain_tail;
+    let frames = if immediate { 131_072 } else { 4096 };
+    let presentation = Some(EffectPresentation {
+        input_frames: 0,
+        output_frames: 512,
+    });
+    let mut h = if immediate {
+        let directory = files.0.canonicalize().unwrap();
+        hex_ui::write_plugin_effect_test_catalog(&directory, &selection(), "Fx", 0).unwrap();
+        ResidentHarness::with_plugins_at_rate_and_catalog(
+            host(),
+            presentation,
+            48_000,
+            directory.join("plugin-catalog.json"),
+            u64::from(frames),
+        )
+    } else {
+        ResidentHarness::with_plugins(host(), presentation)
+    };
     assert!(h.next().error.is_none());
     let (mut applied, _) = h.applied(0);
-    let files = Files::new();
-    let original = h.run(Request::Import(files.wav(48_000, 4096))).state;
+    let original = h.run(Request::Import(files.wav(48_000, frames))).state;
     (applied, _) = h.applied(applied);
     let track = original.project.tracks()[0].id();
     h.service
@@ -1029,7 +1078,11 @@ fn native_effect_history_case(stop_while_undone: bool, drain_tail: bool) {
         .unwrap();
     h.render_plugin_block();
     wait(|| h.plugin_completed.load(Acquire) == 1);
-    let undone = same_source_edit(&mut h, Request::Undo);
+    let original_binding = h.plugin_progress.lock().unwrap().binding.unwrap();
+    if immediate {
+        h.enable_confirmed_device_inserts();
+    }
+    let undone = install_history(&mut h, Request::Undo, immediate);
     (applied, _) = h.applied(applied);
     assert!(undone.state.project.main_devices().is_empty());
     assert_eq!(
@@ -1053,19 +1106,10 @@ fn native_effect_history_case(stop_while_undone: bool, drain_tail: bool) {
             .native_effect_source()
             .is_some()
         {
-            let before = h.plugin_completed.load(Acquire);
-            h.render_plugin_block();
+            // The outgoing suffix may only drain buffered PCM. Wait for
+            // submitted work without demanding a new process call per block.
+            instruments::render_completed_block(&h);
             blocks += 1;
-            if h.audio
-                .as_ref()
-                .unwrap()
-                .status()
-                .unwrap()
-                .native_effect_source()
-                .is_some()
-            {
-                wait(|| h.plugin_completed.load(Acquire) > before);
-            }
             assert!(
                 Instant::now() < end,
                 "actual native tail terminal timed out"
@@ -1088,7 +1132,7 @@ fn native_effect_history_case(stop_while_undone: bool, drain_tail: bool) {
         assert!(restored.stopped_playback_restore_complete);
         (applied, _) = h.applied(applied);
     }
-    let redone = same_source_edit(&mut h, Request::Redo);
+    let redone = install_history(&mut h, Request::Redo, immediate);
     assert!(
         redone.error.is_none(),
         "stop_while_undone={stop_while_undone}: {:?}",
@@ -1100,6 +1144,38 @@ fn native_effect_history_case(stop_while_undone: bool, drain_tail: bool) {
     );
     assert_eq!(redone.state.revision, inserted.state.revision + 2);
     assert!(!redone.state.can_redo);
+    if immediate {
+        // A draining tail still owns the original endpoint. Confirmed history
+        // installs a fresh worker and retires the predecessor after the cut.
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while h.plugin_records.load(Acquire) != 1 {
+            h.pump();
+            h.render_worker_step();
+            assert!(Instant::now() < deadline, "previous worker did not retire");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let fresh = h.plugin_progress.lock().unwrap().binding.unwrap();
+        assert_ne!(fresh, original_binding);
+        assert!(
+            h.audio
+                .as_ref()
+                .unwrap()
+                .status()
+                .unwrap()
+                .playing
+                .load(Acquire)
+        );
+        for _ in 0..4 {
+            instruments::render_completed_block(&h);
+        }
+        let pcm = instruments::render_completed_block(&h);
+        assert!(
+            pcm.iter()
+                .flatten()
+                .all(|sample| sample.is_finite() && *sample > 0.0)
+        );
+        return;
+    }
     let end = Instant::now() + Duration::from_secs(10);
     while h
         .audio
@@ -1112,8 +1188,11 @@ fn native_effect_history_case(stop_while_undone: bool, drain_tail: bool) {
         <= applied
     {
         h.pump();
-        let before = h.plugin_completed.load(Acquire);
-        h.render_plugin_block();
+        if stop_while_undone {
+            h.render_plugin_block();
+        } else {
+            instruments::render_completed_block(&h);
+        }
         let status = h.audio.as_ref().unwrap().status().unwrap();
         assert!(
             status
@@ -1122,9 +1201,6 @@ fn native_effect_history_case(stop_while_undone: bool, drain_tail: bool) {
             "redo callback refusal: {:?}",
             status.rejected_revision()
         );
-        if status.native_effect_source().is_some() && status.playing.load(Acquire) {
-            wait(|| h.plugin_completed.load(Acquire) > before);
-        }
         assert!(Instant::now() < end, "actual history handoff timed out");
     }
     h.applied(applied);
