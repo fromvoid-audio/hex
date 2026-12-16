@@ -47,6 +47,26 @@ fn move_command(before: &Project, after: &Project, running_hosted_effect: bool) 
     if before.tracks().len() != after.tracks().len() {
         return None;
     }
+    let old = before.main_devices();
+    let new = after.main_devices();
+    if old.len() == new.len()
+        && let Some(first) = old.iter().zip(new).position(|(a, b)| a.id() != b.id())
+    {
+        // A single move either brings a later device to the first changed
+        // slot or sends the old occupant down the chain. stage() verifies
+        // the entire normalized project, including settings and routing.
+        let (device, before) = if new.get(first + 1) == old.get(first) {
+            (new[first].id(), Some(old[first].id()))
+        } else {
+            let device = old[first].id();
+            let target = new.iter().position(|d| d.id() == device)?;
+            (device, new.get(target + 1).map(Device::id))
+        };
+        return Some(Command::from(hex_project::DeviceCommand::MoveMainDevice {
+            device,
+            before,
+        }));
+    }
     let mut source = None;
     let mut destination = None;
     let mut has_utility_prefix = false;
@@ -171,6 +191,43 @@ mod tests {
             controller: None,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn main_reorder_history_stages_both_directions_before_commit() {
+        use hex_project::DeviceCommand;
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let mut ids = Vec::new();
+        for state in [hosted_state(), hosted_state(), hosted_state()] {
+            let Created::Device(id) = editor
+                .execute(Command::from(DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                }))
+                .unwrap()
+            else {
+                panic!("Main device")
+            };
+            ids.push(id);
+        }
+        assert!(stage(&mut editor, false, true).unwrap().is_none());
+        editor
+            .execute(Command::from(DeviceCommand::MoveMainDevice {
+                device: ids[0],
+                before: None,
+            }))
+            .unwrap();
+        for redo in [false, true] {
+            let original = editor.project().clone();
+            let staged = stage(&mut editor, redo, true)
+                .unwrap()
+                .expect("Main reorder history");
+            assert_eq!(editor.project(), &original);
+            let first = if redo { ids[1] } else { ids[0] };
+            assert_eq!(staged.edge.project().main_devices()[0].id(), first);
+            editor.commit_staged_history(staged.edge).unwrap();
+            assert_eq!(editor.project().main_devices()[0].id(), first);
+        }
     }
 
     #[test]
