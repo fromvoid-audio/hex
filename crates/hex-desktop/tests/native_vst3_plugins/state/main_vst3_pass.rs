@@ -851,7 +851,7 @@ fn assert_fresh_main_output(h: &ResidentHarness) {
 
 #[test]
 #[ignore = "explicit original SDK helper and source fixtures required"]
-fn confirmed_two_track_main_power_off_retires_the_original_worker() {
+fn two_track_main_power_off_retires_the_worker_and_preserves_pass_timing() {
     let _native = native_fixture();
     let files = Files::new();
     let directory = files.0.canonicalize().unwrap();
@@ -944,7 +944,7 @@ fn confirmed_two_track_main_power_off_retires_the_original_worker() {
             assert_eq!(event.state.revision, inserted.state.revision);
             assert!(
                 !event.request_complete,
-                "two-track Off completed before its required restart offer: {:?}",
+                "two-track Off completed before publication: {:?}",
                 event.error
             );
         }
@@ -955,64 +955,38 @@ fn confirmed_two_track_main_power_off_retires_the_original_worker() {
     old_wet(&h);
     enqueue.send(()).unwrap();
     let until = Instant::now() + Duration::from_secs(1);
-    let mut confirmed = None;
+    let pending = h.next();
+    assert!(pending.error.is_none(), "{:?}", pending.error);
+    assert!(!pending.request_complete);
+    assert!(pending.device_insert_confirmation.is_none());
+    assert_eq!(pending.state.project, inserted.state.project);
+    assert_eq!(pending.state.revision, inserted.state.revision);
+    assert_aligned_fade(&h, true, 2.0);
+    assert_eq!(status(&h).recording_source(), Some(predecessor));
     let installed = loop {
         h.pump();
         if let Ok(event) = h.service.try_event() {
+            assert!(event.error.is_none(), "{:?}", event.error);
+            assert!(event.device_insert_confirmation.is_none());
             if event.request_complete {
-                assert!(event.error.is_none(), "{:?}", event.error);
                 break event;
             }
-            assert!(event.error.is_none(), "{:?}", event.error);
             assert_eq!(event.state.project, inserted.state.project);
             assert_eq!(event.state.revision, inserted.state.revision);
-            if let Some(offer) = event.device_insert_confirmation {
-                assert!(confirmed.is_none(), "second restart offer for the same Off");
-                assert_eq!(
-                    offer.operation(),
-                    hex_session::service::GraphEditOperation::PowerDevice
-                );
-                assert_eq!(
-                    offer.submission().output_identity,
-                    predecessor.output_identity
-                );
-                old_wet(&h);
-                let (submitted, resume) = h.probe_next_submitted_device_insert();
-                eprintln!("two-track off offered restart: {:?}", offer.submission());
-                assert!(offer.proceed());
-                let exact = submitted.recv_timeout(Duration::from_secs(1)).unwrap();
-                assert_eq!(exact.context, offer.submission().context);
-                assert_eq!(exact.output_identity, predecessor.output_identity);
-                assert!(exact.audio_revision > offer.submission().audio_revision);
-                assert_eq!(status(&h).recording_source(), Some(predecessor));
-                assert_eq!(h.plugin_progress.lock().unwrap().binding, Some(binding));
-                confirmed = Some(exact);
-                resume.send(()).unwrap();
-            }
         }
         if status(&h).recording_source() == Some(predecessor) {
-            if confirmed.is_some() {
-                // Consent permits the existing 128-frame fade prefix and
-                // frozen remainder before restart. This is not a live pass;
-                // wait for its exact terminal before checking steady clocks.
-                h.render_plugin_block();
-                edits::workers_idle(&h);
-            } else {
-                let (start, pcm) = render_playing(&h);
-                if status(&h).recording_source() == Some(predecessor) {
-                    for (offset, frame) in pcm.into_iter().enumerate() {
-                        assert_eq!(frame, [2.0 * signed_output(start + offset).1; 2]);
-                    }
-                }
-            }
+            assert_dry_timing(&h, BRIDGE, 2.0);
         }
         assert!(Instant::now() < until, "two-track Off runtime terminal");
-        std::thread::sleep(Duration::from_millis(1));
+        std::thread::yield_now();
     };
     let completion = installed.device_insert_complete.unwrap();
     assert_eq!(completion.outcome, DeviceInsertOutcome::Installed);
-    let confirmed = confirmed.expect("two-track Off must offer and approve an exact restart");
-    assert_eq!(completion.submission, confirmed);
+    assert_eq!(
+        completion.submission.output_identity,
+        predecessor.output_identity
+    );
+    assert!(completion.submission.audio_revision > predecessor.audio_revision);
     assert_eq!(installed.state.revision, inserted.state.revision + 1);
     let off = installed.state.project.device(device_id).unwrap();
     assert!(off.bypassed());
@@ -1037,28 +1011,11 @@ fn confirmed_two_track_main_power_off_retires_the_original_worker() {
             predecessor.output_identity
         )
     );
-    let required_at_install = status(&h).native_effect_source();
-    // The approved restart resumes this exact graph with no old Main delay.
-    // Check its first full block as well as steady playback below.
-    let (start, after) = render_playing(&h);
-    h.pump();
-    eprintln!(
-        "two-track off installed: confirmed=true required_at_install={required_at_install:?} required_after={:?} frame={start} first_pcm={:?} nominal_dry={} worker={:?}",
-        status(&h).native_effect_source(),
-        &after[..4],
-        2.0 * source_sample(start),
-        h.plugin_progress.lock().unwrap()
-    );
-    assert!(
-        required_at_install.is_none(),
-        "powered-off graph retained the original required worker after restart"
-    );
-    for (offset, frame) in after.into_iter().enumerate() {
-        assert_eq!(frame, [2.0 * source_sample(start + offset); 2]);
-    }
+    assert!(status(&h).native_effect_source().is_none());
+    assert_dry_timing(&h, BRIDGE, 2.0);
     let retired_by = Instant::now() + Duration::from_secs(1);
     while h.plugin_records.load(Acquire) != 0 {
-        render_playing(&h);
+        assert_dry_timing(&h, BRIDGE, 2.0);
         h.pump();
         assert!(
             Instant::now() < retired_by,
@@ -1069,10 +1026,7 @@ fn confirmed_two_track_main_power_off_retires_the_original_worker() {
     }
     assert!(h.plugin_progress.lock().unwrap().binding.is_none());
     for _ in 0..4 {
-        let (start, pcm) = render_playing(&h);
-        for (offset, frame) in pcm.into_iter().enumerate() {
-            assert_eq!(frame, [2.0 * source_sample(start + offset); 2]);
-        }
+        assert_dry_timing(&h, BRIDGE, 2.0);
     }
     h.audio.as_ref().unwrap().control.stop();
     h.render_plugin_block();
@@ -1086,9 +1040,6 @@ fn confirmed_two_track_main_power_off_retires_the_original_worker() {
         .command(PlaybackCommand::Play)
         .unwrap();
     for _ in 0..4 {
-        let (start, pcm) = render_playing(&h);
-        for (offset, frame) in pcm.into_iter().enumerate() {
-            assert_eq!(frame, [2.0 * source_sample(start + offset); 2]);
-        }
+        assert_dry_timing(&h, 0, 2.0);
     }
 }
