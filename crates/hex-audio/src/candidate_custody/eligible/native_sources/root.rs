@@ -148,8 +148,11 @@ impl CandidateRoot {
                     .is_some_and(|signal| signal.installed.load(Ordering::Acquire)),
         ))
     }
-    pub(crate) fn native_source_endpoint_status(&self, binding: Binding) -> Option<(bool, bool)> {
-        self.with_native_source_endpoint(binding, |loaned, endpoint| {
+    pub(crate) fn try_native_source_endpoint_status(
+        &self,
+        binding: Binding,
+    ) -> Result<(bool, bool), crate::prepared::NativeControlError> {
+        self.try_with_native_source_endpoint(binding, |loaned, endpoint| {
             (loaned, endpoint.transport_is_live_on_control())
         })
     }
