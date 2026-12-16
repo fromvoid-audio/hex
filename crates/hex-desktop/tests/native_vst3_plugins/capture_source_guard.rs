@@ -292,6 +292,16 @@ fn pause_guard_case(after_install: bool, with_lane: bool, late: LateEdit) {
         .unwrap()
         .applied_revision
         .load(Acquire);
+    // The SDK editor runs on a wall clock. Pace accelerated callbacks
+    // while waiting for it so the gain checks stay inside the imported clip.
+    let advance = |h: &ResidentHarness| {
+        h.render_worker_step();
+        if late_editor && !idle {
+            std::thread::sleep(Duration::from_millis(1));
+        } else {
+            std::thread::yield_now();
+        }
+    };
     let (ready, resume) = if after_install {
         h.probe_next_parameter_confirmation()
     } else {
@@ -307,9 +317,8 @@ fn pause_guard_case(after_install: bool, with_lane: bool, late: LateEdit) {
             break;
         }
         h.pump();
-        h.render_worker_step();
+        advance(&h);
         assert!(Instant::now() < until, "publication gate not reached");
-        std::thread::yield_now();
     }
     if after_install {
         while h
@@ -322,9 +331,8 @@ fn pause_guard_case(after_install: bool, with_lane: bool, late: LateEdit) {
             .load(Acquire)
             == before_revision
         {
-            h.render_worker_step();
+            advance(&h);
             assert!(Instant::now() < until, "candidate not installed");
-            std::thread::yield_now();
         }
     }
     let old_output = h.audio.as_ref().unwrap().control.output_identity();
@@ -339,9 +347,8 @@ fn pause_guard_case(after_install: bool, with_lane: bool, late: LateEdit) {
             if observed == Some(25) {
                 break;
             }
-            h.render_worker_step();
+            advance(&h);
             assert!(Instant::now() < until, "late editor event was not emitted");
-            std::thread::yield_now();
         }
     } else {
         h.audio
@@ -382,9 +389,8 @@ fn pause_guard_case(after_install: bool, with_lane: bool, late: LateEdit) {
         {
             break event;
         }
-        h.render_worker_step();
+        advance(&h);
         assert!(Instant::now() < until, "gesture completion timed out");
-        std::thread::yield_now();
     };
     let ack = event.gesture_ack.unwrap();
     if idle {
@@ -439,7 +445,7 @@ fn pause_guard_case(after_install: bool, with_lane: bool, late: LateEdit) {
                 "late editor receipts did not arrive"
             );
             h.pump();
-            h.render_worker_step();
+            advance(&h);
         };
         use hex_audio::plugin_worker::ParameterEditKind;
         let [Some(begin), Some(perform), Some(end), ..] = receipts else {
@@ -490,7 +496,7 @@ fn pause_guard_case(after_install: bool, with_lane: bool, late: LateEdit) {
             let until = Instant::now() + Duration::from_secs(3);
             let event = loop {
                 h.pump();
-                h.render_worker_step();
+                advance(&h);
                 if let Ok(event) = h.service.try_event()
                     && event.request_complete
                 {
@@ -500,7 +506,6 @@ fn pause_guard_case(after_install: bool, with_lane: bool, late: LateEdit) {
                     Instant::now() < until,
                     "later track addition did not complete"
                 );
-                std::thread::yield_now();
             };
             assert!(event.error.is_none(), "{:?}", event.error);
             assert!(matches!(event.created, Some(Created::Track(_))));
