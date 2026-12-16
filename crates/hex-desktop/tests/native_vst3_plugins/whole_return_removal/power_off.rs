@@ -78,7 +78,7 @@ fn assert_original(event: &Event, current: &ViewState) {
     assert_eq!(event.state.can_redo, current.can_redo);
 }
 
-fn queued_without_callback(
+pub(super) fn queued_without_callback(
     h: &mut ResidentHarness,
     current: &ViewState,
     predecessor: AppliedAudioSource,
@@ -117,7 +117,7 @@ fn queued_without_callback(
     }
 }
 
-fn terminal_at_cut(
+pub(super) fn terminal_at_cut(
     h: &mut ResidentHarness,
     current: &ViewState,
     render_next: impl Fn(&ResidentHarness),

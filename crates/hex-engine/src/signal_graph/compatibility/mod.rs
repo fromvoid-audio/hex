@@ -245,29 +245,40 @@ impl SignalGraph {
             .then_some((edge, self.plan.nodes()[track.fader].output_arrival_frames))
     }
 
-    /// One fader feeds both Main and a single Return input at the same origin.
-    pub(crate) fn direct_return_send(&self, id: ReturnId, gain: f32) -> bool {
-        let ([track], [bus]) = (self.tracks.as_slice(), self.returns.as_slice()) else {
-            return false;
+    /// One direct fader feeds the sole Return. Other tracks feed only Main.
+    pub(crate) fn direct_return_send(&self, id: ReturnId) -> Option<(usize, f32)> {
+        let [bus] = self.returns.as_slice() else {
+            return None;
         };
-        let [send] = track.sends.as_slice() else {
-            return false;
-        };
-        bus.id == id
-            && send.target == 0
-            && send.gain == gain
-            && bus.feeds.is_empty()
-            && bus.audio_feeds.is_empty()
-            && track.audio_feeds.is_empty()
-            && !self.has_group_outputs
-            && self.key_stages.is_empty()
-            && self
-                .resident_main_alignment(0)
-                .is_some_and(|(_, arrival)| arrival == 0)
-            && self
-                .plan
-                .edges()
-                .get(send.edge)
-                .is_some_and(|edge| edge.delay_frames == 0)
+        if bus.id != id
+            || !bus.feeds.is_empty()
+            || !bus.audio_feeds.is_empty()
+            || self.has_group_outputs
+            || !self.key_stages.is_empty()
+        {
+            return None;
+        }
+        let mut source = None;
+        for (index, track) in self.tracks.iter().enumerate() {
+            if !track.audio_feeds.is_empty() {
+                return None;
+            }
+            if track.sends.is_empty() {
+                continue;
+            }
+            let [send] = track.sends.as_slice() else {
+                return None;
+            };
+            let edge = *self.pre_main_edges.get(send.edge)?;
+            if source.is_some()
+                || send.target != 0
+                || send.gain <= 0.0
+                || self.plan.edges().get(edge)?.delay_frames != 0
+            {
+                return None;
+            }
+            source = Some((index, send.gain));
+        }
+        source
     }
 }

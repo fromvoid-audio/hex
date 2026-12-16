@@ -253,6 +253,46 @@ impl SignalRuntime {
         true
     }
 
+    /// Restore the bypassed send from its own fader history, never from
+    /// the mixed dry bed. Multi-track sums are in chronological order.
+    pub(crate) fn write_committed_return_bypass(
+        &self,
+        source: usize,
+        send_gain: f32,
+        bus_gain: f32,
+        latency: u32,
+        out: &mut Option<hex_lattice::MainPassDelay>,
+    ) -> bool {
+        let tracks = self.graph.tracks.len();
+        let Some(edge) = self.resident_main_pass_edge(source) else {
+            return false;
+        };
+        let Some((frames, next)) = self.delays.committed_main_pass_pcm_at(edge, latency) else {
+            return false;
+        };
+        if !self.write_committed_resident_main_sum(tracks, latency, out) {
+            return false;
+        }
+        let Some(pass) = out.as_mut() else {
+            return false;
+        };
+        // A single track keeps the original ring cursor. Summed rings start
+        // at zero, with the oldest source sample at the committed cursor.
+        let mut cursor = if tracks == 1 { 0 } else { next };
+        pass.map_frames(|dry| {
+            let wet = frames[cursor];
+            cursor += 1;
+            if cursor == frames.len() {
+                cursor = 0;
+            }
+            [
+                dry[0] + (wet[0] * send_gain) * bus_gain,
+                dry[1] + (wet[1] * send_gain) * bus_gain,
+            ]
+        });
+        true
+    }
+
     pub(super) fn resident_main_pass_edge(&self, track: usize) -> Option<usize> {
         if !Arc::ptr_eq(&self.graph, &self.delay_graph) {
             return None;

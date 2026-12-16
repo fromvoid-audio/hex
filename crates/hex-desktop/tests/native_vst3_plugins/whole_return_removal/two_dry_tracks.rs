@@ -100,7 +100,9 @@ fn await_terminal(
             assert_both_dry(h, BRIDGE);
         }
         assert!(Instant::now() < deadline, "exact two-track Return terminal");
-        std::thread::yield_now();
+        // The SDK fixture increments gain every block. Pace the host while
+        // awaiting control delivery so the next fade stays at musical levels.
+        std::thread::sleep(Duration::from_millis(1));
     }
 }
 
@@ -275,7 +277,8 @@ fn running_resident_whole_vst3_return_removal_keeps_two_dry_tracks_aligned() {
             assert!(
                 frame
                     .into_iter()
-                    .all(|sample| (sample - expected).abs() < 2e-6)
+                    .all(|sample| (sample - expected).abs() < 2e-6),
+                "cancel={cancel}, start={start}, offset={offset}, wet={wet_scale}, actual={frame:?}, expected={expected}"
             );
         }
         if cancel {
@@ -348,7 +351,7 @@ fn running_resident_whole_vst3_return_removal_keeps_two_dry_tracks_aligned() {
 
 #[test]
 #[ignore = "explicit original SDK helper and source fixtures required"]
-fn running_resident_return_power_off_preserves_the_wet_source_on_unsupported_bed() {
+fn running_resident_return_power_off_keeps_both_dry_tracks_and_send_aligned() {
     let _native = native_fixture();
     let files = Files::new();
     let sibling_files = Files::new();
@@ -361,18 +364,8 @@ fn running_resident_return_power_off_preserves_the_wet_source_on_unsupported_bed
         ..
     } = rolling_two_dry_tracks(&files, &sibling_files);
     h.enable_confirmed_device_inserts();
-    let assert_original = |h: &ResidentHarness, event: &Event| {
-        assert!(event.device_insert_confirmation.is_none());
-        assert_eq!(event.state.project, original.project);
-        assert_eq!(event.state.revision, original.revision);
-        assert_eq!(event.state.can_undo, original.can_undo);
-        assert_eq!(event.state.can_redo, original.can_redo);
-        assert_eq!(status(h).recording_source(), Some(predecessor));
-        assert_eq!(worker_identity(h), original_worker);
-        assert!(status(h).playing.load(Acquire));
-    };
-
-    let (submitted, resume) = h.probe_next_submitted_device_insert();
+    let (start, pcm) = render_rolling(&h);
+    let next_wet = assert_bed_with_wet(start, &pcm) + 0.0625;
     h.service
         .submit(Request::Edit(Command::from(
             hex_project::DeviceCommand::SetDeviceBypass {
@@ -381,44 +374,56 @@ fn running_resident_return_power_off_preserves_the_wet_source_on_unsupported_bed
             },
         )))
         .unwrap();
-    let exact = await_preparation(&mut h, &submitted);
-    assert_eq!(exact.output_identity, predecessor.output_identity);
-    assert_eq!(exact.context.editor_revision, original.revision + 1);
-    resume.send(()).unwrap();
-    let pending = h.next();
-    assert!(!pending.request_complete && pending.error.is_none());
-    assert_original(&h, &pending);
-
-    let deadline = Instant::now() + Duration::from_millis(350);
-    let terminal = 'terminal: loop {
-        let (start, pcm) = render_rolling(&h);
-        assert_bed_with_wet(start, &pcm);
-        h.pump();
-        while let Ok(event) = h.service.try_event() {
-            assert_original(&h, &event);
-            if event.request_complete {
-                break 'terminal event;
-            }
-        }
+    let exact = power_off::queued_without_callback(&mut h, &original, predecessor);
+    let (start, pcm) = render_rolling(&h);
+    assert_eq!(status(&h).recording_source(), Some(predecessor));
+    assert_eq!(worker_identity(&h), original_worker);
+    for (offset, frame) in pcm.into_iter().enumerate() {
+        let at = start + offset;
+        let bypass = (offset + 1).min(FADE) as f32 / FADE as f32;
+        let gain = 0.5 * bypass + next_wet * (1.0 - bypass);
+        let expected = both_dry_at(at, BRIDGE) + dry_at(at, BRIDGE) * gain;
         assert!(
-            Instant::now() < deadline,
-            "missing typed Return power refusal"
+            frame
+                .into_iter()
+                .all(|sample| (sample - expected).abs() < 2e-6),
+            "Return power fade at {at}: {frame:?} vs {expected}"
         );
-        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    let aligned = |h: &ResidentHarness| {
+        let (start, pcm) = render_rolling(h);
+        for (offset, frame) in pcm.into_iter().enumerate() {
+            let at = start + offset;
+            let expected = both_dry_at(at, BRIDGE) + 0.5 * dry_at(at, BRIDGE);
+            assert_eq!(
+                frame,
+                [expected; 2],
+                "bypassed Return at {at}, source {:?}",
+                status(h).recording_source()
+            );
+        }
     };
+    let terminal = power_off::terminal_at_cut(&mut h, &original, aligned);
+    assert!(terminal.error.is_none(), "{:?}", terminal.error);
     let receipt = terminal.device_insert_complete.unwrap();
     assert_eq!(receipt.submission, exact);
+    assert_eq!(receipt.outcome, DeviceInsertOutcome::Installed);
+    let applied = status(&h).recording_source().unwrap();
+    assert_eq!(applied.context, exact.context);
+    assert_eq!(applied.audio_revision, exact.audio_revision);
+    assert_eq!(applied.output_identity, predecessor.output_identity);
+    assert_eq!(terminal.state.project.tracks(), original.project.tracks());
+    let off = terminal.state.project.device(device).unwrap();
+    assert!(off.bypassed());
     assert_eq!(
-        receipt.outcome,
-        DeviceInsertOutcome::Refused(
-            hex_engine::PlaybackHandoffRejection::DeviceInsertNeedsConfirmation
-        )
+        off.state(),
+        original.project.device(device).unwrap().state()
     );
-    assert_eq!(
-        terminal.error.as_deref(),
-        Some("running return power off cannot keep this route aligned")
-    );
-    assert_eq!(h.plugin_records.load(Acquire), 1);
-    let (start, pcm) = render_rolling(&h);
-    assert_bed_with_wet(start, &pcm);
+    wait(|| {
+        aligned(&h);
+        h.pump();
+        h.plugin_records.load(Acquire) == 0
+    });
+    assert!(worker_identity(&h).is_none());
 }

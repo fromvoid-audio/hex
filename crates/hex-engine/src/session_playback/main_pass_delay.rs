@@ -300,8 +300,8 @@ impl SessionPlayback {
 
     /// Build the passive `MainPassDelay` directly into `out` when a hosted
     /// Return switches to Off or a Return/Track stage retires. Preserves exact
-    /// dry+return committed ring sum on the classic single-track direct-send
-    /// topology (at any latency up to `MAX_MAIN_PASS_DELAY_FRAMES`) and uses
+    /// dry and bypassed Return history for one direct send alongside other
+    /// direct tracks (at any latency up to `MAX_MAIN_PASS_DELAY_FRAMES`) and uses
     /// the general pass latency floor for arbitrary multi-track/group/return
     /// topologies.
     pub(super) fn write_committed_return_off_main_pass(
@@ -312,33 +312,23 @@ impl SessionPlayback {
     ) -> bool {
         let arrangement = self.revision.arrangement();
         if self.device_transitions.main_pass_delay.is_none()
-            && let [track] = arrangement.tracks()
             && let [bus] = arrangement.return_buses()
-            && let [send] = track.sends()
             && owner == hex_lattice::ProcessorChainOwner::Return(bus.id.value())
             && !bus.muted
             && bus.gain > 0.0
             && bus.matrix.is_none()
-            && send.return_index == 0
-            && send.gain > 0.0
             && let Some(signal) = self.committed_return_pass_signal()
             && signal
                 .delays
                 .latest_stamp()
                 .is_some_and(|stamp| stamp.authored_clock_epoch == Some(self.clocks.authored_epoch))
-            && signal.graph.direct_return_send(bus.id, send.gain)
+            && let Some((source, gain)) = signal.graph.direct_return_send(bus.id)
             && signal
                 .graph
                 .return_latency(0)
                 .is_some_and(|info| info.default_route_delay_frames == 0)
-            && signal.write_committed_resident_main_alignment(0, latency, out)
+            && signal.write_committed_return_bypass(source, gain, bus.gain, latency, out)
         {
-            // Match the renderer's multiply/multiply/add order.
-            if let Some(pass) = out.as_mut() {
-                pass.map_frames(|frame| {
-                    frame.map(|sample| sample + (sample * send.gain) * bus.gain)
-                });
-            }
             return true;
         }
         self.write_committed_return_main_pass(latency, out)
