@@ -219,6 +219,13 @@ fn delayed_effect_origins_keep_their_clock_through_successive_tempo_edits() {
         ) -> Result<(), DeviceContractError> {
             let clock = clock.unwrap();
             for i in 0..frames.len() {
+                // The hosted effect selects one authored program at segment
+                // entry. A delayed tempo boundary must start a new segment.
+                assert_eq!(
+                    clock.authored_clock_epoch_at_offset(i),
+                    clock.authored_clock_epoch_at_offset(0),
+                    "mixed automation clocks in one effect segment at {i}"
+                );
                 if let Some(source) = clock.performance_frame_at_offset(i) {
                     self.origins.push((
                         source,
