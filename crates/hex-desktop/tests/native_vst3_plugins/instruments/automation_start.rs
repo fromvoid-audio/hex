@@ -11,7 +11,12 @@ fn play_started_during_instrument_lane_edit_keeps_the_original_worker() {
     instrument_entrypoint(InstrumentWorkflow::AuthoringAcrossPlay);
 }
 
-pub(super) fn verify(h: &mut ResidentHarness, device: DeviceId, applied: u64) {
+pub(super) fn verify(
+    h: &mut ResidentHarness,
+    device: DeviceId,
+    applied: u64,
+    note_duration: BeatTime,
+) {
     let context = h.submitted.unwrap().1.context;
     let output_identity = h.audio.as_ref().unwrap().control.output_identity().unwrap();
     let query = PluginParameterQuery {
@@ -114,6 +119,18 @@ pub(super) fn verify(h: &mut ResidentHarness, device: DeviceId, applied: u64) {
     assert_eq!(
         h.next().plugin_parameters.unwrap().source,
         Some(original_binding)
+    );
+    let gate = edited
+        .state
+        .project
+        .tempo_map()
+        .beat_to_frame(note_duration)
+        .unwrap();
+    let status = h.audio.as_ref().unwrap().status().unwrap();
+    let position = status.position.load(Acquire);
+    assert!(
+        position < gate,
+        "automation check outlasted the note: frame {position}, gate {gate}"
     );
     assert!((0..8).any(|_| {
         render_completed_block(h)
