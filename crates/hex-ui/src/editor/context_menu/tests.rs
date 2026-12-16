@@ -203,6 +203,7 @@ fn clip_right_click_toggles_flavor_without_track_insertion(cx: &mut TestAppConte
                 && matches!(
                     &item.action,
                     EditorContextAction::RemoveClipSilence { .. }
+                        | EditorContextAction::RevealSample(_)
                         | EditorContextAction::NormalizeAudio { event: None, .. }
                         | EditorContextAction::SliceSampler { .. }
                 ))));
@@ -3126,4 +3127,86 @@ fn slice_menu_creates_a_playable_pattern_and_rejects_stale_sources(cx: &mut Test
     }
     drop(visual);
     f.finish(cx);
+}
+
+#[gpui::test]
+fn reveal_sample_uses_clicked_file_without_a_sampler_and_reports_missing_media(
+    cx: &mut TestAppContext,
+) {
+    let (project, track, _, clip) = audio_project();
+    let directory = ColorTestDirectory::new();
+    let (handle, editor) = color_test_window(cx, project, &directory.0);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            let position = point(px(40.0), px(40.0));
+            view.selected_track = None;
+            let path = directory.0.join("Drum.KICK.wav");
+            view.open_first_sampler_menu(path.clone(), position, window, cx);
+            let menu = view.interaction.context_menu.as_ref().unwrap();
+            assert!(
+                matches!(&menu.items[0].action, EditorContextAction::RevealSample(p) if p == &path)
+            );
+            let action = menu.items[0].action.clone();
+            view.open_clip_context_menu(position, track, clip, window, cx);
+            let menu = view.interaction.context_menu.as_ref().unwrap();
+            let expected = std::path::Path::new("missing.wav");
+            assert!(menu.items.iter().any(|item| {
+                matches!(&item.action, EditorContextAction::RevealSample(p) if p == expected)
+            }));
+            view.select_context_item(action, window, cx);
+        });
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.error.as_deref(),
+            Some("sample file is missing or unavailable")
+        );
+    });
+}
+
+#[gpui::test]
+fn reveal_sample_follows_the_clicked_group_event(cx: &mut TestAppContext) {
+    use hex_project::{ClipCommand, Created};
+    let (project, track, _, first) = audio_project();
+    let mut model = hex_project::Editor::new(project, 8).unwrap();
+    let Created::Imported { clip: second, .. } = model
+        .execute(Command::from(ClipCommand::ImportAudioTrack {
+            name: "second".into(),
+            path: "/samples/Second.wav".into(),
+            sample_rate: 48_000,
+            frames: 48_000,
+        }))
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    model
+        .execute(Command::from(ClipCommand::MoveClip {
+            clip: second,
+            track,
+            start: 96_000,
+        }))
+        .unwrap();
+    model
+        .execute(Command::from(ClipCommand::GroupClips(vec![first, second])))
+        .unwrap();
+    let group = &model.project().track(track).unwrap().clips()[0];
+    let id = group.id();
+    let event = group.audio_events().events[1].id;
+    let (handle, editor) = editor_window(cx, model.project().clone(), Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            assert!(reveal_sample::clip_item(view.state.as_ref().unwrap(), id, None).is_none());
+            view.selected_clip = Some(id);
+            view.open_audio_event_menu(point(px(40.0), px(40.0)), event, window, cx);
+            let menu = view.interaction.context_menu.as_ref().unwrap();
+            let expected = std::path::Path::new("/samples/Second.wav");
+            assert!(menu.items.iter().any(|item| {
+                matches!(&item.action, EditorContextAction::RevealSample(p) if p == expected)
+            }));
+        });
+    });
 }
