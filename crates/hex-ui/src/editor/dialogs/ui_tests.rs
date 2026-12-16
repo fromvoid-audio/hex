@@ -92,7 +92,10 @@ fn pump(
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
-fn pump_open_preflight(editor: &gpui::Entity<EditorView>, cx: &mut TestAppContext) {
+pub(in crate::editor) fn pump_open_preflight(
+    editor: &gpui::Entity<EditorView>,
+    cx: &mut TestAppContext,
+) {
     if editor.read_with(cx, |view, _| view.persistence.project_open.waiting()) {
         pump(editor, cx, |view| !view.persistence.project_open.waiting());
     }
@@ -105,7 +108,7 @@ fn settled(view: &EditorView) -> bool {
         && !view.persistence.opening_project
         && !view.persistence.project_open.waiting()
 }
-fn add_track(editor: &gpui::Entity<EditorView>, cx: &mut TestAppContext) {
+pub(in crate::editor) fn add_track(editor: &gpui::Entity<EditorView>, cx: &mut TestAppContext) {
     pump(editor, cx, settled);
     editor.update(cx, |view, _| {
         assert!(view.enqueue(hex_session::service::Request::Edit(
