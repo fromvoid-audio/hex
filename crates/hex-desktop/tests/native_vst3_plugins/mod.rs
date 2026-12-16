@@ -1757,154 +1757,186 @@ fn native_effect_coordinator_live_bypass_and_removal_keep_original_clock_and_tai
 
 #[test]
 #[ignore = "explicit original SDK helper and source fixtures required"]
-fn native_effect_coordinator_reorder_waits_for_original_zero_input_prefix_and_undo() {
+fn native_effect_coordinator_reorder_main_playing() {
+    check_main_reorder_history(true);
+}
+
+#[test]
+#[ignore = "explicit original SDK helper and source fixtures required"]
+fn native_effect_coordinator_reorder_main_stopped() {
+    check_main_reorder_history(false);
+}
+
+fn check_main_reorder_history(playing: bool) {
+    use hex_project::{DeviceChainOwner, DeviceSelectionIds};
+    use hex_session::service::DeviceInsertOutcome;
+
+    // The default fixture writes a block counter it refuses to restore.
+    if std::env::var_os("HEX_RESTART_FIXTURE_CHILD").is_none() {
+        return state::run_restart_fixture("37");
+    }
     let _native = native_fixture();
-    let mut h = ResidentHarness::with_plugins(
+    let files = Files::new();
+    let directory = files.0.canonicalize().unwrap();
+    hex_ui::write_plugin_effect_test_catalog(&directory, &selection(), "Fx", 0).unwrap();
+    let mut h = ResidentHarness::with_plugins_at_rate_and_catalog(
         host(),
         Some(EffectPresentation {
             input_frames: 0,
             output_frames: 512,
         }),
+        48_000,
+        directory.join("plugin-catalog.json"),
+        8 * 131_072,
     );
     assert!(h.next().error.is_none());
-    let (mut applied, _) = h.applied(0);
-    let files = Files::new();
-    let original = h.run(Request::Import(files.wav(48_000, 4096))).state;
-    (applied, _) = h.applied(applied);
-    h.service
-        .submit(Request::InsertPluginEffect(request(
-            &original,
-            PluginEffectDestination::Main,
-        )))
-        .unwrap();
-    assert!(h.next().error.is_none());
-    let inserted = terminal(&mut h);
-    assert!(inserted.error.is_none(), "{:?}", inserted.error);
-    let native = inserted.state.project.main_devices()[0].id();
-    (applied, _) = h.applied(applied);
-    h.audio
-        .as_mut()
-        .unwrap()
-        .control
-        .command(PlaybackCommand::Play)
-        .unwrap();
-    h.render_plugin_block();
-    wait(|| h.plugin_completed.load(Acquire) == 1);
-    let class = hex_engine::NativeDeviceClass::Effect;
-    let utility_type = hex_engine::native_device_catalog_for_class(class)
-        .unwrap()
-        .into_iter()
-        .find(|entry| entry.type_id.as_str() == Ok("hex.utility"))
-        .unwrap()
-        .type_id;
-    let added = same_source_edit(
-        &mut h,
-        Request::Edit(Command::from(
-            hex_project::DeviceCommand::InsertMainDevice {
-                before: None,
-                state: hex_engine::default_native_device_state_for_class(class, utility_type)
-                    .unwrap(),
-            },
-        )),
-    );
+    let mut applied = h.applied(0).0;
+    let imported = h.run(Request::Import(files.wav(48_000, 131_072)));
+    applied = h.applied(applied).0;
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
+                "hex.utility",
+            ))
+            .unwrap(),
+        },
+    )));
     let Some(Created::Device(utility)) = added.created else {
         panic!("utility")
     };
-    (applied, _) = h.applied(applied);
-    let moved = same_source_edit(
-        &mut h,
-        Request::Edit(Command::from(hex_project::DeviceCommand::MoveMainDevice {
-            device: utility,
-            before: Some(native),
-        })),
-    );
-    assert_eq!(
-        moved
-            .state
-            .project
-            .main_devices()
-            .iter()
-            .map(|device| device.id())
-            .collect::<Vec<_>>(),
-        [utility, native]
-    );
-    assert_eq!(moved.state.project.tracks(), original.project.tracks());
-    let before = h.plugin_completed.load(Acquire);
-    h.render_plugin_block();
-    wait(|| h.plugin_completed.load(Acquire) > before);
-    assert_eq!(
+    applied = h.applied(applied).0;
+    h.run(Request::InsertPluginEffect(request(
+        &added.state,
+        PluginEffectDestination::Main,
+    )));
+    let inserted = terminal(&mut h);
+    assert!(inserted.error.is_none(), "{:?}", inserted.error);
+    let Some(Created::Device(native)) = inserted.created else {
+        panic!("signed Main effect")
+    };
+    h.applied(applied);
+    h.enable_confirmed_device_inserts();
+    let play = |h: &mut ResidentHarness| {
+        h.audio
+            .as_mut()
+            .unwrap()
+            .control
+            .command(PlaybackCommand::Play)
+            .unwrap();
+    };
+    let installed_source = |h: &ResidentHarness| {
         h.audio
             .as_ref()
             .unwrap()
             .status()
             .unwrap()
-            .applied_revision
-            .load(Acquire),
-        applied,
-        "one endpoint cannot be current and an outgoing tail before its real zero-input prefix"
-    );
-    let end = Instant::now() + Duration::from_secs(10);
-    while h
-        .audio
-        .as_ref()
-        .unwrap()
-        .status()
-        .unwrap()
-        .applied_revision
-        .load(Acquire)
-        <= applied
-    {
-        let before = h.plugin_completed.load(Acquire);
-        h.render_plugin_block();
-        wait(|| h.plugin_completed.load(Acquire) > before);
-        assert!(
+            .recording_source()
+            .unwrap()
+    };
+    let mut previous = inserted.state;
+    let mut source = installed_source(&h);
+    let reorder = Request::ReorderDevices {
+        project_generation: source.context.project_generation,
+        revision: previous.revision,
+        owner: DeviceChainOwner::Main,
+        selected: DeviceSelectionIds::new(&[utility]).unwrap(),
+        before: None,
+    };
+    // Give the bridge and cut fade time to settle. The signed processor
+    // increments its gain by 1/8 per quantum, unlike a dry bypass.
+    let check_processing = |h: &ResidentHarness| {
+        for _ in 0..4 {
+            instruments::render_replay_block(h);
+        }
+        let first = instruments::render_replay_block(h);
+        let second = instruments::render_replay_block(h);
+        assert_eq!(second[255][0] - first[255][0], 0.03125);
+    };
+    if playing {
+        play(&mut h);
+        check_processing(&h);
+    }
+    for (request, order) in [
+        (reorder, [native, utility]),
+        (Request::Undo, [utility, native]),
+        (Request::Redo, [native, utility]),
+    ] {
+        h.service.submit(request).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let installed = 'events: loop {
+            h.pump();
+            while let Ok(event) = h.service.try_event() {
+                assert!(
+                    event.error.is_none(),
+                    "{:?} {:?}",
+                    event.error,
+                    event.status
+                );
+                if event.request_complete {
+                    break 'events event;
+                }
+                assert_eq!(event.state.project, previous.project);
+                assert_eq!(event.state.revision, previous.revision);
+                if let Some(offer) = event.device_insert_confirmation {
+                    assert_eq!(installed_source(&h), source);
+                    assert!(offer.proceed());
+                }
+            }
+            assert!(Instant::now() < deadline);
+            instruments::render_replay_block(&h);
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        let current = installed_source(&h);
+        let receipt = installed.device_insert_complete.expect("Main move receipt");
+        assert_eq!(receipt.outcome, DeviceInsertOutcome::Installed);
+        assert_eq!(current.context, receipt.submission.context);
+        assert_eq!(current.audio_revision, receipt.submission.audio_revision);
+        assert_eq!(current.output_identity, receipt.submission.output_identity);
+        assert!(current.audio_revision > source.audio_revision);
+        assert_eq!(current.context.editor_revision, installed.state.revision);
+        assert_eq!(
+            current.context.project_generation,
+            source.context.project_generation
+        );
+        assert_eq!(current.output_identity, source.output_identity);
+        assert_eq!(current.context.editor_revision, previous.revision + 1);
+        assert_eq!(
+            installed.state.project.tracks(),
+            imported.state.project.tracks()
+        );
+        assert_eq!(
+            installed
+                .state
+                .project
+                .main_devices()
+                .iter()
+                .map(|d| d.id())
+                .collect::<Vec<_>>(),
+            order
+        );
+        assert_eq!(
             h.audio
                 .as_ref()
                 .unwrap()
                 .status()
                 .unwrap()
-                .rejected_revision()
-                .is_none(),
-            "actual reorder was refused"
+                .playing
+                .load(Acquire),
+            playing
         );
-        assert!(
-            Instant::now() < end,
-            "actual native reorder did not reach its zero-input boundary"
-        );
+        if playing {
+            check_processing(&h);
+        } else {
+            assert_eq!(instruments::render_replay_block(&h), [[0.0; 2]; 256]);
+        }
+        source = current;
+        previous = installed.state;
     }
-    (applied, _) = h.applied(applied);
-    assert!(
-        h.audio
-            .as_ref()
-            .unwrap()
-            .status()
-            .unwrap()
-            .performance_frame
-            .load(Acquire)
-            >= 4096
-    );
-    assert_eq!(h.plugin_records.load(Acquire), 1);
-    let undone = same_source_edit(&mut h, Request::Undo);
-    assert_eq!(
-        undone
-            .state
-            .project
-            .main_devices()
-            .iter()
-            .map(|device| device.id())
-            .collect::<Vec<_>>(),
-        [native, utility]
-    );
-    assert_eq!(undone.state.revision, moved.state.revision + 1);
-    h.applied(applied);
-    let before = h.plugin_completed.load(Acquire);
-    assert_eq!(h.render_plugin_block(), [[0.0; 2]; 256]);
-    wait(|| h.plugin_completed.load(Acquire) > before);
-    assert_eq!(
-        h.plugin_records.load(Acquire),
-        1,
-        "reorder/Undo replaced the original native source"
-    );
+    if !playing {
+        play(&mut h);
+        check_processing(&h);
+    }
 }
 
 #[test]
