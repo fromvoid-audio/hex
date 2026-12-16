@@ -12,6 +12,16 @@ with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1]), *sys.p
 
 
 class AwayStressTests(unittest.TestCase):
+    def test_export_requires_feature_and_nonempty_execution(self):
+        with patch.object(away_stress, "build", side_effect=lambda pkg, name, *a, **kw: name) as build:
+            cases = away_stress.workloads()
+        for target in ("compensated", "prepared_mutable"):
+            build.assert_any_call("hex-export", target, "instrument-test-support")
+            check = next(check for command, check in cases if command[0] == target)
+            check("test result: ok. 10 passed; 0 failed; 0 ignored;")
+            with self.assertRaises(ValueError):
+                check("test result: ok. 0 passed; 0 failed; 0 ignored;")
+
     def test_missing_workflow_is_not_green(self):
         output = "\n".join(f"test {name}::case ... ok" for name in
                            ("scene_editing", "bounce_fidelity", "project_recovery", "service"))
