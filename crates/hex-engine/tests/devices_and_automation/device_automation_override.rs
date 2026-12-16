@@ -175,6 +175,7 @@ fn saturator_pcm(segments: &[Segment]) -> Vec<[f32; 2]> {
     let mut out = Vec::new();
     let mut previous: Option<Box<dyn hex_lattice::NativeProcessorRuntime>> = None;
     let mut latency = 0;
+    let mut previous_output = None;
     for segment in segments {
         let values = Constant(
             segment.automated.clone(),
@@ -195,7 +196,18 @@ fn saturator_pcm(segments: &[Segment]) -> Vec<[f32; 2]> {
                 &hex_lattice::EMPTY_DEVICE_RESOURCES,
             )
             .unwrap();
-        out.extend(frames.iter().map(|f| f.map(|wet| wet * segment.output)));
+        // The input changes before saturation. Live output overrides and
+        // returns to automation ramp in linear gain over 5 ms after DSP.
+        // Each segment here lasts longer than the ramp.
+        let ramp_frames = RATE as usize / 200;
+        assert!(segment.frames >= ramp_frames);
+        let from = previous_output.unwrap_or(segment.output);
+        previous_output = Some(segment.output);
+        out.extend(frames.iter().enumerate().map(|(i, frame)| {
+            let progress = (i + 1).min(ramp_frames) as f32 / ramp_frames as f32;
+            let gain = from + (segment.output - from) * progress;
+            frame.map(|wet| wet * gain)
+        }));
         previous = Some(runtime);
     }
     assert_eq!(latency, 11);
@@ -557,7 +569,7 @@ fn typed_host_input_and_output_override_independently_around_nonlinear_dsp() {
         for prepared in [false, true] {
             close(&fresh(&f, prepared, BLOCK), &expected);
         }
-        // The live runtime keeps its history; host gains switch at the handoff.
+        // The live runtime keeps its history across gain changes.
         live_segments.push(host_segment(input, output));
         let expected = saturator_pcm(&live_segments).split_off(stage * BLOCK);
         if stage != 0 {
