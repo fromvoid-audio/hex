@@ -4,7 +4,7 @@ mod dispatch;
 mod move_to_group;
 mod open;
 mod reveal_sample;
-pub(super) use reveal_sample::{reveal_sample_item, sample_path};
+pub(super) use reveal_sample::{reveal_path_item, sample_path};
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
 
@@ -124,7 +124,7 @@ pub(super) enum EditorContextAction {
         hex_library::EntryKind,
         hex_preferences::browser_ratings::Change,
     ),
-    RevealSample(std::path::PathBuf),
+    RevealPath(std::path::PathBuf),
     ProjectStage(std::path::PathBuf, Option<hex_preferences::ProjectStage>),
     LoadFirstSampler(super::sampler_load::Target),
     CancelSamplerLoad {

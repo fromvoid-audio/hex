@@ -162,7 +162,7 @@ impl EditorView {
                         if let Some(path) = view.state.as_ref().and_then(|state| {
                             crate::editor::context_menu::sample_path(state, asset_id)
                         }) {
-                            view.open_sample_file_menu(path, None, mouse.position, window, cx);
+                            view.open_browser_path_menu(path, None, mouse.position, window, cx);
                         }
                     }),
                 )
@@ -398,43 +398,41 @@ impl EditorView {
             );
         let project_folder =
             click_kind == EntryKind::Directory && self.browser.section == BrowserSection::Projects;
-        if project_folder || matches!(click_kind, EntryKind::WaveAudio | EntryKind::DevicePreset) {
-            let menu_path = path.clone();
-            row = row.on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    if view.browser_place_unavailable() {
-                        return;
-                    }
-                    let Some(current) =
-                        view.painted_browser_file_index(index, &menu_path, click_kind, cx)
-                    else {
-                        return;
-                    };
-                    view.browser.random_context_sample = None;
-                    view.browser.selected_index = current;
-                    view.browser.results_focused = true;
-                    if project_folder {
-                        view.open_project_stage_menu(menu_path.clone(), event.position, window, cx);
-                        return;
-                    }
-                    if click_kind == EntryKind::WaveAudio {
-                        view.open_first_sampler_menu(menu_path.clone(), event.position, window, cx);
-                    } else {
-                        view.open_sample_file_menu(
-                            menu_path.clone(),
-                            None,
-                            event.position,
-                            window,
-                            cx,
-                        );
-                    }
-                    view.append_rating_menu(menu_path.clone(), click_kind);
-                }),
-            );
-        }
+        let menu_path = path.clone();
+        row = row.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+                if view.browser_place_unavailable() {
+                    return;
+                }
+                let Some(current) =
+                    view.painted_browser_file_index(index, &menu_path, click_kind, cx)
+                else {
+                    return;
+                };
+                view.browser.random_context_sample = None;
+                view.browser.selected_index = current;
+                view.browser.results_focused = true;
+                if project_folder && view.project_stages_available() {
+                    view.open_project_stage_menu(menu_path.clone(), event.position, window, cx);
+                    return;
+                }
+                if click_kind == EntryKind::WaveAudio {
+                    view.open_first_sampler_menu(menu_path.clone(), event.position, window, cx);
+                } else {
+                    view.open_browser_path_menu(
+                        menu_path.clone(),
+                        None,
+                        event.position,
+                        window,
+                        cx,
+                    );
+                }
+                view.append_rating_menu(menu_path.clone(), click_kind);
+            }),
+        );
         if let Some(payload) = drag_payload {
             let hover_path = path.clone();
             let sample_rate = self

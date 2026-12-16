@@ -203,7 +203,7 @@ fn clip_right_click_toggles_flavor_without_track_insertion(cx: &mut TestAppConte
                 && matches!(
                     &item.action,
                     EditorContextAction::RemoveClipSilence { .. }
-                        | EditorContextAction::RevealSample(_)
+                        | EditorContextAction::RevealPath(_)
                         | EditorContextAction::NormalizeAudio { event: None, .. }
                         | EditorContextAction::SliceSampler { .. }
                 ))));
@@ -3145,14 +3145,14 @@ fn reveal_sample_uses_clicked_file_without_a_sampler_and_reports_missing_media(
             view.open_first_sampler_menu(path.clone(), position, window, cx);
             let menu = view.interaction.context_menu.as_ref().unwrap();
             assert!(
-                matches!(&menu.items[0].action, EditorContextAction::RevealSample(p) if p == &path)
+                matches!(&menu.items[0].action, EditorContextAction::RevealPath(p) if p == &path)
             );
             let action = menu.items[0].action.clone();
             view.open_clip_context_menu(position, track, clip, window, cx);
             let menu = view.interaction.context_menu.as_ref().unwrap();
             let expected = std::path::Path::new("missing.wav");
             assert!(menu.items.iter().any(|item| {
-                matches!(&item.action, EditorContextAction::RevealSample(p) if p == expected)
+                matches!(&item.action, EditorContextAction::RevealPath(p) if p == expected)
             }));
             view.select_context_item(action, window, cx);
         });
@@ -3161,7 +3161,7 @@ fn reveal_sample_uses_clicked_file_without_a_sampler_and_reports_missing_media(
     editor.read_with(&visual, |view, _| {
         assert_eq!(
             view.error.as_deref(),
-            Some("sample file is missing or unavailable")
+            Some("file or folder is missing or unavailable")
         );
     });
 }
@@ -3205,7 +3205,7 @@ fn reveal_sample_follows_the_clicked_group_event(cx: &mut TestAppContext) {
             let menu = view.interaction.context_menu.as_ref().unwrap();
             let expected = std::path::Path::new("/samples/Second.wav");
             assert!(menu.items.iter().any(|item| {
-                matches!(&item.action, EditorContextAction::RevealSample(p) if p == expected)
+                matches!(&item.action, EditorContextAction::RevealPath(p) if p == expected)
             }));
         });
     });

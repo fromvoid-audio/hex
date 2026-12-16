@@ -57,11 +57,6 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.project_stages_available() {
-            self.status = "project stages unavailable · try again when the browser is ready".into();
-            cx.notify();
-            return;
-        }
         let current = self.browser.source_preferences.project_stage(&path);
         let items: Vec<_> = STAGES
             .into_iter()
@@ -73,6 +68,7 @@ impl EditorView {
                 checked: current == stage,
                 action: EditorContextAction::ProjectStage(path.clone(), stage),
             })
+            .chain([crate::editor::context_menu::reveal_path_item(path.clone())])
             .collect();
         let previous_focus = self
             .interaction
