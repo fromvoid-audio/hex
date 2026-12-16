@@ -612,7 +612,11 @@ impl DeviceOverlaysView {
 }
 
 impl Render for DeviceOverlaysView {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::diagnostics::ActionTraceContext as _;
+        use crate::editor::{Redo, Undo};
+        use hex_session::service::Request;
+
         let editor = self.editor.clone();
         // Track a non-tab-stop container focus handle so EditorView recognizes
         // focused sibling ResponseGraphs as mounted editor surfaces and routes
@@ -623,6 +627,18 @@ impl Render for DeviceOverlaysView {
             .absolute()
             .inset_0()
             .track_focus(&self.focus)
+            // Sibling graphs have no EditorView ancestor to receive history actions.
+            .key_context("hex_device_overlay")
+            .on_action(cx.trace(|overlay, _: &Undo, _, cx| {
+                let _ = overlay
+                    .editor
+                    .update(cx, |view, cx| view.history_action(Request::Undo, cx));
+            }))
+            .on_action(cx.trace(|overlay, _: &Redo, _, cx| {
+                let _ = overlay
+                    .editor
+                    .update(cx, |view, cx| view.history_action(Request::Redo, cx));
+            }))
             .capture_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
                 let handled = editor
                     .update(cx, |view, cx| {
