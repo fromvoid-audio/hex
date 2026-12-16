@@ -56,6 +56,7 @@ struct BuiltinPreference {
 /// Additional browser folders, sidebar configuration, quick collections, and pane preferences.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BrowserPlaces {
+    projects_folder: Option<PathBuf>,
     additional: Vec<PathBuf>,
     icons: BTreeMap<PathBuf, String>,
     builtins: BTreeMap<BrowserBuiltin, BuiltinPreference>,
@@ -92,6 +93,7 @@ impl BrowserPlaces {
             }
         }
         Ok(Self {
+            projects_folder: None,
             additional,
             icons: BTreeMap::new(),
             builtins: BTreeMap::new(),
@@ -103,6 +105,24 @@ impl BrowserPlaces {
             tags_visible: None,
             vst3_scan_sources: Vst3ScanSources::default(),
         })
+    }
+
+    /// Independent of bookmarked sample folders and the last save dialog.
+    pub fn projects_folder(&self) -> Option<&Path> {
+        self.projects_folder.as_deref()
+    }
+
+    pub fn set_projects_folder(&mut self, folder: Option<PathBuf>) -> Result<(), PreferencesError> {
+        if let Some(path) = &folder {
+            validate_saved_path(path)?;
+            if !path.is_absolute() {
+                return Err(PreferencesError::InvalidDocument(
+                    "projects folder must be absolute".into(),
+                ));
+            }
+        }
+        self.projects_folder = folder;
+        Ok(())
     }
 
     pub fn builtin_icon(&self, source: BrowserBuiltin) -> Option<&str> {
@@ -235,6 +255,8 @@ pub(super) fn validate_icon_id(id: &str) -> Result<(), PreferencesError> {
 struct Document {
     version: u32,
     additional_places: Vec<StoredPath>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    projects_folder: Option<StoredPath>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     place_icons: Vec<StoredPlaceIcon>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -286,6 +308,12 @@ pub fn load(path: &Path) -> Result<BrowserPlaces, PreferencesError> {
             .map(StoredPath::into_path)
             .collect::<Result<Vec<_>, _>>()?;
         let mut places = BrowserPlaces::new(paths)?;
+        places.set_projects_folder(
+            document
+                .projects_folder
+                .map(StoredPath::into_path)
+                .transpose()?,
+        )?;
         if let Some(scan) = document.vst3_scan_sources {
             places.set_vst3_scan_sources(decode_vst3_scan_sources(scan)?)?;
         }
@@ -397,6 +425,10 @@ pub fn save(path: &Path, places: &BrowserPlaces) -> Result<(), PreferencesError>
     let vst3_scan_sources = encode_vst3_scan_sources(&places.vst3_scan_sources)?;
     let document = Document {
         version: DOCUMENT_VERSION,
+        projects_folder: places
+            .projects_folder()
+            .map(StoredPath::from_path)
+            .transpose()?,
         vst3_scan_sources,
         builtin_sources: places
             .builtins

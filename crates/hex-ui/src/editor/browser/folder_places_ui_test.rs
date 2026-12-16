@@ -1422,3 +1422,36 @@ fn folder_permission_denied_renders_recovery_card_opens_settings_and_retries(
             .is_none()
     );
 }
+
+#[gpui::test]
+fn projects_folder_picker_persists_and_projects_reopens_the_root(cx: &mut TestAppContext) {
+    let (handle, editor, environment, samples) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    settle(&editor, visual);
+    let root = environment.root().join("Projects");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("Song_b1.hex"), []).unwrap();
+    editor.update(visual, |view, cx| view.choose_projects_folder(cx));
+    visual.simulate_paths_selection(Some(vec![root.clone()]));
+    settle(&editor, visual);
+    let saved = hex_preferences::load(&environment.root().join("config/browser.json")).unwrap();
+    assert_eq!(saved.projects_folder(), Some(root.as_path()));
+    editor.update(visual, |view, cx| {
+        view.choose_projects_folder(cx);
+        view.select_browser_source(BrowserSection::Place(samples), cx);
+    });
+    visual.simulate_paths_selection(None);
+    settle(&editor, visual);
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::Projects, cx)
+    });
+    settle(&editor, visual);
+    editor.read_with(visual, |view, cx| {
+        assert_eq!(view.browser.directory, root);
+        assert!(
+            view.browser_visible_entries(cx)
+                .iter()
+                .any(|entry| entry.path == root.join("Song_b1.hex"))
+        );
+    });
+}

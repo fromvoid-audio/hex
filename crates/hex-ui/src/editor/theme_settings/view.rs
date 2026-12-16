@@ -226,6 +226,7 @@ impl EditorView {
                 self.silence_removal_settings_row(cx),
                 self.audio_import_settings_row(cx),
                 self.track_defaults_row(cx),
+                self.projects_folder_settings_row(cx),
                 self.default_template_settings_row(cx),
             ]),
             SettingsTab::Midi => {
@@ -374,6 +375,48 @@ impl EditorView {
                 .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                 .child(card),
         )
+    }
+
+    fn projects_folder_settings_row(&self, cx: &mut Context<Self>) -> Div {
+        let style = theme::control_style(theme::ActiveTheme::get(cx));
+        let folder = self.projects_folder();
+        let label = folder.map_or_else(
+            || "current browser folder".to_owned(),
+            |path| path.display().to_string(),
+        );
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .text_xs()
+                    .child(theme::text("projects folder"))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_color(rgb(style.muted))
+                            .child(theme::text(label)),
+                    ),
+            )
+            .child(self.theme_button(
+                "choose…",
+                "choose projects folder",
+                |view, _, cx| view.choose_projects_folder(cx),
+                cx,
+            ))
+            .when(folder.is_some(), |row| {
+                row.child(self.theme_button(
+                    "clear",
+                    "clear projects folder",
+                    |view, _, cx| view.set_projects_folder(None, cx),
+                    cx,
+                ))
+            })
     }
 
     fn default_template_settings_row(&self, cx: &mut Context<Self>) -> Div {
