@@ -41,7 +41,9 @@ REVIEWED_MODULES = frozenset({
     # The timing extractor reads saved logs and its fixtures use synthetic records.
     "test_vst3_insertion_timings",
     # Standalone device-package builder, third-party excluded CI, and optional nightly suites.
-    "test_device_package_builder",
+    # Packaging and stress runner fixtures use temporary archives, mocked
+    # commands and synthetic logs, independent of application Rust changes.
+    "test_device_package_builder", "test_device_kit", "test_away_stress", "test_playback_stress",
     "test_nightly_schedule",
     "test_third_party_ci",
 })
