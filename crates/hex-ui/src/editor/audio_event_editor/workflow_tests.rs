@@ -2806,10 +2806,8 @@ fn event_fade_single_sample_can_author_both_ends_after_zoom(cx: &mut TestAppCont
             .events[0];
         assert_eq!(e.fade.unwrap().shape().fade_out(), 1);
     });
-    assert_ne!(
-        leading, trailing,
-        "coincident sample endpoints need distinct hit targets"
-    );
+    assert_eq!(leading.y, trailing.y);
+    assert_eq!(trailing.x - leading.x, px(8.0));
     let down = visual
         .debug_bounds("audio-event-fade-in-top-1")
         .unwrap()

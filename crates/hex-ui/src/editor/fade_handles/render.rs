@@ -95,7 +95,8 @@ impl EditorView {
             return None;
         }
         let visible_width = lane.width * ((visible.1 - visible.0) as f32 / viewport.length as f32);
-        if !active && !fade_controls_fit(visible_width, lane.height) {
+        if !visible_width.is_finite() || (!active && !fade_controls_fit(visible_width, lane.height))
+        {
             return None;
         }
         // Hover and held `f` share these local controls, so the hovered clip
@@ -124,6 +125,7 @@ impl EditorView {
             .checked_add(clip.duration().saturating_sub(1))?;
         let use_outer = outer.is_some() && fade == controls;
         let mut positions = Vec::with_capacity(6);
+        let pixel_width = visible_width.max(3.0);
         for (handle, (domain_frame, subframe), gain) in knots(controls) {
             if matches!(handle, Handle::InCurve) && controls.fade_in() < 3
                 || matches!(handle, Handle::OutCurve) && controls.fade_out() < 3
@@ -153,11 +155,6 @@ impl EditorView {
             }
             let fraction =
                 (relative / (visible.1 - visible.0).saturating_sub(1).max(1) as f64) as f32;
-            let pixel_width =
-                (lane.width * ((visible.1 - visible.0) as f32 / viewport.length as f32)).max(3.0);
-            if !pixel_width.is_finite() {
-                continue;
-            }
             let inset = (4.0_f32).min(pixel_width / 2.0);
             let knot_x = fraction * pixel_width;
             let target_x = knot_x.clamp(inset, pixel_width - inset);
@@ -181,15 +178,32 @@ impl EditorView {
             };
             positions.push((
                 handle,
-                gpui::point(target_x / pixel_width, center_y),
+                gpui::point(target_x, center_y),
                 knot_x - target_x,
                 knot_offset_y,
             ));
+        }
+        let top_knot = |side| {
+            positions.iter().find_map(|&(handle, point, offset, _)| {
+                (handle == side).then_some(point.x + offset)
+            })
+        };
+        if let (Some(left), Some(right)) = (top_knot(Handle::InTop), top_knot(Handle::OutTop)) {
+            let targets = top_targets(left, right, pixel_width, controls);
+            for (handle, point, offset, _) in &mut positions {
+                let target = match handle {
+                    Handle::InTop => targets[0],
+                    Handle::OutTop => targets[1],
+                    _ => continue,
+                };
+                (point.x, *offset) = target;
+            }
         }
         Some(FadeControls {
             lane,
             local_fade: controls,
             reanchors,
+            top_size: top_size(pixel_width),
             positions,
         })
     }
@@ -214,11 +228,8 @@ impl EditorView {
         let left = controls.lane.left
             + controls.lane.width
                 * ((visible.0 - viewport.start) as f64 / viewport.length as f64) as f32;
-        let width = (controls.lane.width
-            * ((visible.1 - visible.0) as f32 / viewport.length as f32))
-            .max(3.0);
         controls.positions.iter().any(|(_, point, _, _)| {
-            let center_x = left + point.x * width;
+            let center_x = left + point.x;
             let center_y = controls.lane.top + point.y * controls.lane.height;
             // Account for the clip's one-pixel border without reserving its body.
             (x - center_x).abs() <= 5.0 && (y - center_y).abs() <= 5.0
@@ -241,9 +252,7 @@ impl EditorView {
         let reanchors = controls.reanchors;
         let original_clip = Rc::new(clip.clone());
         let mut handles = Vec::new();
-        // Pushed ramps can share one painted top knot. Keep the captured handle
-        // above its idle peer through the same pending receipt, without moving
-        // either hit target or changing their stable element identities.
+        // Keep the captured control above nearby curve and floor controls.
         if let Some(drag) = self
             .displayed_fade_drag()
             .filter(|drag| drag.clip.id() == clip.id())
@@ -294,17 +303,21 @@ impl EditorView {
                 targets: Default::default(),
                 fade_edit: None,
             };
+            let size = match handle {
+                Handle::InTop | Handle::OutTop => controls.top_size,
+                _ => 8.0,
+            };
             handles.push(
                 div()
                     .id((handle.name(), clip_id.value()))
                     .debug_selector(move || selector.clone())
                     .absolute()
-                    .left(relative(position.x))
-                    .ml(px(-4.0))
-                    .w(px(8.0))
-                    .h(px(8.0))
+                    .left(px(position.x))
+                    .ml(px(-size / 2.0))
+                    .w(px(size))
+                    .h(px(size))
                     .top(relative(position.y))
-                    .mt(px(-4.0))
+                    .mt(px(-size / 2.0))
                     .children([handle_shape(
                         handle,
                         knot_offset_x,

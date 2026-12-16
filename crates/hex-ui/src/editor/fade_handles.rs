@@ -38,6 +38,7 @@ struct FadeControls {
     lane: LaneBounds,
     local_fade: ClipFade,
     reanchors: bool,
+    top_size: f32,
     positions: Vec<(Handle, Point<f32>, f32, f32)>,
 }
 
@@ -52,6 +53,30 @@ impl Hover {
     pub(super) fn in_track(self, generation: u64, track: TrackId) -> Option<(ClipId, Handle)> {
         (self.generation == generation && self.track == track).then_some((self.clip, self.handle))
     }
+}
+
+pub(super) fn top_size(width: f32) -> f32 {
+    (width / 2.0).min(8.0)
+}
+
+// Keep each tip centered until the hit boxes meet. Then split the pair
+// around their midpoint, with the squares facing inwards. A full-span pair
+// shares one boundary even though its sample positions differ by one frame.
+pub(super) fn top_targets(left: f32, right: f32, width: f32, fade: ClipFade) -> [(f32, f32); 2] {
+    let size = top_size(width);
+    let half = size / 2.0;
+    let center = |x: f32| x.clamp(half, width - half);
+    let gap = center(right) - center(left);
+    let touching = fade.fade_in() >= fade.span().saturating_sub(fade.fade_out());
+    if gap >= size && !touching {
+        return [
+            (center(left), left - center(left)),
+            (center(right), right - center(right)),
+        ];
+    }
+    let seam = ((left + right) / 2.0).clamp(size, width - size);
+    let offset = if touching { half } else { (size - gap) / 2.0 };
+    [(seam - half, offset), (seam + half, -offset)]
 }
 
 fn marker_vertices(

@@ -205,19 +205,31 @@ impl EditorView {
             Some((handle, x, knot_x - x, gain, adjustment))
         });
         let [in_top, _, _, out_top, _, _] = placed;
-        let top_overlap = in_top
-            .zip(out_top)
-            .is_some_and(|((_, in_x, ..), (_, out_x, ..))| (in_x - out_x).abs() < size);
+        let tops = in_top.zip(out_top).map(
+            |((_, left, left_offset, ..), (_, right, right_offset, ..))| {
+                fade_handles::top_targets(
+                    left + left_offset,
+                    right + right_offset,
+                    inner_width,
+                    controls,
+                )
+            },
+        );
         let narrow = width < 16.0 || controls.span() == 1;
         for (handle, x, knot_offset_x, gain, source_adjustment) in placed.into_iter().flatten() {
+            let ((x, knot_offset_x), size) = match (handle, tops) {
+                (Handle::InTop, Some([target, _])) | (Handle::OutTop, Some([_, target])) => {
+                    (target, fade_handles::top_size(inner_width))
+                }
+                _ => ((x, knot_offset_x), size),
+            };
+            let inset = size / 2.0;
             let bottom_body_height = (height - CONTENT_TOP - 2.0).max(8.0);
             let bottom_knot_y = CONTENT_TOP + bottom_body_height * (1.0 - gain.clamp(0.0, 1.0));
             let bottom_min_y = (CONTENT_TOP + inset).min(height - inset - 2.0);
             let bottom_max_y = height - inset - 2.0;
             let (y, knot_offset_y) = match handle {
-                Handle::InTop => (20.0, -4.0),
-                Handle::OutTop if top_overlap => (28.0, -4.0),
-                Handle::OutTop => (20.0, -4.0),
+                Handle::InTop | Handle::OutTop => (20.0, -4.0),
                 Handle::InBottom if gain > 0.0 => {
                     let target = bottom_knot_y.clamp(bottom_min_y, bottom_max_y);
                     (target, bottom_knot_y - target)
