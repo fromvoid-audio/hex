@@ -159,13 +159,15 @@ fn current_format_requires_exact_valid_arrangement_name_inventory() {
             color: hex_project::ElementColor::Gray,
         }))
         .unwrap();
-    let value: serde_json::Value =
-        serde_json::from_slice(&encode(editor.project()).unwrap()).unwrap();
-    let mut unchanged = Editor::new(editor.project().clone(), 8).unwrap();
+    let saved = encode(editor.project()).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    let reopened = decode(&saved).unwrap();
+    assert_eq!(reopened.clip_name(audio), Some("original"));
+    let mut unchanged = Editor::new(reopened, 8).unwrap();
     unchanged
         .execute(Command::from(hex_project::ClipCommand::RenameClip {
             clip: audio,
-            name: "clip".into(),
+            name: "original".into(),
         }))
         .unwrap();
     assert!(
