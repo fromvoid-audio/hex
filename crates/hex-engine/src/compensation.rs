@@ -149,9 +149,9 @@ pub struct TransportStamp {
 /// scanning the ring buffer per device stage.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct StampStreak {
-    /// Consecutive `transport_is_running` stamps at the newest end.
+    /// Newest consecutive running stamps in the current authored clock epoch.
     pub(crate) running_streak: u32,
-    /// Consecutive non-running (`!transport_is_running`) stamps at the newest end.
+    /// Newest consecutive stopped stamps in the current authored clock epoch.
     pub(crate) stopped_streak: u32,
     /// Consecutive stamps sharing `last_tempo` (clamped to ring capacity).
     pub(crate) constant_tempo_streak: u32,
@@ -477,6 +477,15 @@ impl CompensationRuntime {
             &self.stamp_history.1
         } else {
             &self.stamp_history.0
+        }
+    }
+
+    /// A hosted effect selects one automation program per segment. Keep
+    /// delayed origins, but force clock subruns until the old epoch drains.
+    pub(crate) fn begin_authored_clock_epoch(&mut self) {
+        for streak in [&mut self.stamp_streak.0, &mut self.stamp_streak.1] {
+            streak.running_streak = 0;
+            streak.stopped_streak = 0;
         }
     }
 

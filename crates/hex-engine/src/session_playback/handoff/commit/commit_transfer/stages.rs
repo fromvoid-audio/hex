@@ -539,6 +539,12 @@ impl SessionPlayback {
             self.swap_compensation_owner(previous)?;
         }
 
+        if authored_clock_epoch != previous.clocks.authored_epoch
+            && let Some(runtime) = &mut self.compensation
+        {
+            runtime.delays.begin_authored_clock_epoch();
+        }
+
         // All refusal checks precede these scalar ledger cuts. Keep each old
         // runtime/DSP owner, including tails from earlier publications; release
         // only proofs whose exact clip has become inactive in the candidate.
