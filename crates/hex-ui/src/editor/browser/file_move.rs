@@ -246,7 +246,7 @@ impl EditorView {
                         .map(|asset| base.join(asset.path()));
                     let protected = document.iter().cloned().chain(assets);
                     let result = if folder {
-                        hex_storage::project_folder::rename(&source, destination, protected)
+                        hex_session::service::rename_project_folder(&source, destination, protected)
                     } else {
                         hex_library::file_move::move_file_to(&source, destination, protected)
                     };

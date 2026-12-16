@@ -25,6 +25,7 @@ pub use hex_export::{
 use hex_media::{Limits, ResampleLimits, decode_wav_file, waveform::Waveform};
 use hex_project::{Command, Created, Project};
 mod saved_track;
+pub use hex_storage::project_folder::rename as rename_project_folder;
 /// Save As filename admission for the recovery files storage keeps beside a project.
 pub use hex_storage::project_name;
 /// Verbatim spans keep paths case-sensitive in lowercase status and error text.
