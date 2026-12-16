@@ -342,6 +342,8 @@ fn profile_mutable_occurrence_suppression_handoff() {
         TrackContentSnapshot::Audio(_) => panic!("profile fixture has MIDI content"),
     };
     let notes = &mut clips[0].notes;
+    // Start the chord at 40 so the original note does not duplicate pitch 60.
+    notes[0].pitch = 40;
     for index in 1..64_u64 {
         notes.push(MidiNoteSnapshot {
             active: true,
@@ -356,7 +358,7 @@ fn profile_mutable_occurrence_suppression_handoff() {
         });
     }
     let dense_source = legacy_project_from_snapshot(dense_snapshot).unwrap();
-    let source = with_test_instrument(&dense_source, id, 0);
+    let mut source = with_test_instrument(&dense_source, id, 0);
     let mut playback = SessionPlayback::new(revision_with_instrument_registry(
         &source,
         Arc::clone(&table),
@@ -377,16 +379,17 @@ fn profile_mutable_occurrence_suppression_handoff() {
         // Candidate preparation and destruction of the previous publication
         // stay outside the measured handoff call.
         let state = u8::try_from((sample + 1) % 2).unwrap();
-        let candidate_source = with_test_instrument(&source, id, state);
-        let revision =
-            revision_with_instrument_registry(&candidate_source, Arc::clone(&table), &registry);
+        // A replacement needs a new identity. Reconfiguring the same live
+        // feedback instrument instead requires its existing source history.
+        source = with_replaced_instrument_id(&with_test_instrument(&source, id, state));
+        let revision = revision_with_instrument_registry(&source, Arc::clone(&table), &registry);
         let mut candidate = SessionPlayback::new(revision).unwrap();
         let start = Instant::now();
         candidate
             .try_inherit_state_from(black_box(&mut playback))
             .unwrap();
         timings.push(start.elapsed().as_nanos());
-        black_box(candidate.route_state.suppressions.len());
+        assert_eq!(candidate.route_state.suppressions.len(), 64);
         playback = candidate;
     }
     timings.sort_unstable();

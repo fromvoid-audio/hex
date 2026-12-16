@@ -19,6 +19,16 @@ use route_and_suppression::RouteAndSuppressionInput;
 use tail_budget::TailBudgetInput;
 use timing_and_continuity::TimingAndContinuityInput;
 
+// Most live edits retain track order. Only reuse a slot after checking its
+// unique track ID. Insertions, removals and reorders still resolve by identity.
+fn matching_route(routes: &[TrackRoute], index: usize, id: TrackId) -> Option<usize> {
+    if routes.get(index).is_some_and(|route| route.id == id) {
+        Some(index)
+    } else {
+        routes.iter().position(|route| route.id == id)
+    }
+}
+
 pub(super) struct ChainPlanInput<'a, 'g, 'd, 'c> {
     pub(super) groups: Option<crate::audio_candidate::groups::Transfer<'g>>,
     pub(super) demand: Option<&'a mut super::super::super::stream_demand::HandoffDemand<'d>>,
