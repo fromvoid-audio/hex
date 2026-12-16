@@ -476,11 +476,6 @@ impl Plugins {
                 // moving authored envelope changed it beneath that list.
                 origin.initial = current_value;
             }
-            // Begin has already verified that the live worker matches
-            // `input.canonical_state()` (either original prepared state or an
-            // approved sequenced capture), so non-live gestures can seed
-            // `before` directly without a redundant live `getState()` round-trip.
-            let before = live.is_none().then(|| input.canonical_state().clone());
             let mut gesture = Gesture {
                 key: snapshot.key,
                 origin,
@@ -496,7 +491,7 @@ impl Plugins {
                 last_input: None,
                 last_input_idle: false,
                 sequenced_capture: None,
-                before,
+                before: None,
                 commit: None,
                 next_program: None,
                 commit_accepted: false,

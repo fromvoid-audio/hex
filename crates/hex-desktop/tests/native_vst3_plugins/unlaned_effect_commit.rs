@@ -304,7 +304,9 @@ fn verify_unlaned_effect_commit(arrangement: Arrangement) {
             break progress.editor_receipts;
         }
         assert!(Instant::now() < deadline, "editor receipts did not arrive");
-        std::thread::yield_now();
+        // The editor replies on a separate control thread. Unpaced
+        // rendering can advance past the unrelated note's release.
+        std::thread::sleep(Duration::from_millis(1));
     };
     use hex_audio::plugin_worker::ParameterEditKind;
     let [Some(begin), Some(perform), Some(end), ..] = receipts else {
@@ -350,7 +352,7 @@ fn verify_unlaned_effect_commit(arrangement: Arrangement) {
         "the original editor input must precede the host gesture"
     );
     let slope = |h: &ResidentHarness| {
-        // Variant 92 scales each successful SDK block by 0.5 + block/8.
+        // The signed effect scales each successful SDK block by 0.5 + block/8.
         // Once the pipeline is settled, consecutive PCM peaks isolate the
         // processor gain from that intentionally advancing fixture clock.
         let peak = || {
@@ -450,10 +452,14 @@ fn verify_unlaned_effect_commit(arrangement: Arrangement) {
     let mut client = eq_client;
     client.begin_plugin(origin).unwrap();
     send(&mut h, &mut client);
-    client
-        .change_plugin(PluginParameterValue::new(0.5).unwrap())
-        .unwrap();
-    send(&mut h, &mut client);
+    // Reverse direction twice. Undo must retain the editor's value from
+    // before the first host point, not the most recent preview.
+    for value in [0.375, 0.875, 0.5] {
+        client
+            .change_plugin(PluginParameterValue::new(value).unwrap())
+            .unwrap();
+        send(&mut h, &mut client);
+    }
     assert!((slope(&h) - base * (2.0 / 3.0)).abs() < 1.0e-6);
     h.audio
         .as_ref()
@@ -527,31 +533,34 @@ fn verify_unlaned_effect_commit(arrangement: Arrangement) {
         let status = h.audio.as_ref().unwrap().status().unwrap();
         assert_eq!(status.transport_epoch.load(Acquire), epoch);
     }
-    h.service.submit(Request::Undo).unwrap();
-    let until = Instant::now() + Duration::from_secs(5);
-    let undone = loop {
-        h.pump();
-        h.render_worker_step();
-        if let Ok(event) = h.service.try_event()
-            && event.request_complete
-        {
-            break event;
-        }
-        assert!(Instant::now() < until, "undo terminal timed out");
-    };
-    assert!(undone.error.is_none(), "{:?}", undone.error);
-    h.applied(commit_applied);
-    let undo = installed_edits::query(&mut h, device, None, &mut serial);
-    let row = undo
-        .rows
-        .unwrap()
-        .into_iter()
-        .find(|row| row.id == 7)
-        .unwrap();
-    assert_eq!(
-        row.normalized, 0.75,
-        "undo must restore the editor value captured before the host gesture"
-    );
+    let mut revision = commit_applied;
+    for (request, expected) in [(Request::Undo, 0.75), (Request::Redo, 0.5)] {
+        h.service.submit(request).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        let history = loop {
+            h.pump();
+            h.render_worker_step();
+            if let Ok(event) = h.service.try_event()
+                && event.request_complete
+            {
+                break event;
+            }
+            assert!(Instant::now() < until, "history terminal timed out");
+        };
+        assert!(history.error.is_none(), "{:?}", history.error);
+        revision = h.applied(revision).0;
+        let result = installed_edits::query(&mut h, device, None, &mut serial);
+        let row = result
+            .rows
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == 7)
+            .unwrap();
+        assert_eq!(
+            row.normalized, expected,
+            "history restored the wrong VST3 value"
+        );
+    }
 }
 
 fn insert_instrument_phrase(h: &mut ResidentHarness, mut applied: u64) -> (Event, u64) {
