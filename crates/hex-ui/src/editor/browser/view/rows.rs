@@ -339,6 +339,9 @@ impl EditorView {
         let selected = self.browser_row_selected(index);
         let click_path = path.clone();
         let click_kind = entry.kind;
+        let project_folder =
+            click_kind == EntryKind::Directory && self.browser.section == BrowserSection::Projects;
+
         let marked = entry.kind == EntryKind::WaveAudio
             && matches!(&self.browser.marked_sample, Some(PendingBrowserInsertionSource::AudioFile(file)) if *file == path);
         let mut row = sample_row(active_theme, selected, marked, index)
@@ -372,6 +375,11 @@ impl EditorView {
                     if event.click_count >= 2 && !event.modifiers.shift && !event.modifiers.platform
                     {
                         match click_kind {
+                            EntryKind::Directory if project_folder => {
+                                if event.click_count == 2 {
+                                    view.open_project_folder(click_path.clone(), cx);
+                                }
+                            }
                             EntryKind::Directory => view.toggle_browser_folder(
                                 click_path.clone(),
                                 event.modifiers.platform,
@@ -396,8 +404,6 @@ impl EditorView {
                     }
                 }),
             );
-        let project_folder =
-            click_kind == EntryKind::Directory && self.browser.section == BrowserSection::Projects;
         let menu_path = path.clone();
         row = row.on_mouse_down(
             MouseButton::Right,
@@ -521,7 +527,9 @@ impl EditorView {
         let hint = if entry.kind != EntryKind::Directory {
             Some("f2 to rename")
         } else {
-            project_folder.then_some("right-click to set stage · f2 to rename a hex project folder")
+            project_folder.then_some(
+                "double-click to open latest build · right-click to set stage · f2 to rename",
+            )
         };
         let mut opacity = 1.0;
         let mut detail = error.or_else(|| hint.map(str::to_owned));
