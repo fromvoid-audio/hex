@@ -11,6 +11,9 @@
 //!
 //! Run with:
 //! `cargo run --release --locked -p hex-audio --features allocation-probe --example profile_endurance_soak`
+//!
+//! Append `-- --sweep` to also measure 64, 32 and 16 frames. These are exploratory
+//! deadline measurements. All sizes enforce the same audio and custody checks.
 
 use hex_audio::{
     AudioCandidateDomainReservation, AudioWorkerPool,
@@ -733,6 +736,34 @@ fn measured_callback_render(
     Ok(elapsed_ns)
 }
 
+#[derive(Clone, Copy)]
+struct ExpectedRejection {
+    revision: u64,
+    reason: PlaybackHandoffRejection,
+    deadline: usize,
+}
+
+impl ExpectedRejection {
+    fn observed(
+        self,
+        step: usize,
+        latest: Option<(u64, PlaybackHandoffRejection)>,
+    ) -> Result<bool, Box<dyn Error>> {
+        if latest == Some((self.revision, self.reason)) {
+            return Ok(true);
+        }
+        // An inheriting publication can wait for the predecessor's pending stream window.
+        if step < self.deadline && latest.is_none_or(|(id, _)| id < self.revision) {
+            return Ok(false);
+        }
+        Err(format!(
+            "step {step}: expected rejection {} {:?}, got {latest:?}",
+            self.revision, self.reason
+        )
+        .into())
+    }
+}
+
 fn run_endurance_soak_scenario(
     block_frames: usize,
     workers: usize,
@@ -823,6 +854,8 @@ fn run_endurance_soak_scenario(
     let mut revisions_applied = 0_usize;
     let mut last_applied_id;
     let mut faults_injected_and_recovered = 0_usize;
+    let mut pending_rejection = None;
+    let mut rejection_wait_blocks = 0;
     let mut reclaim_calls_total_items = 0_usize;
 
     let initial_id = control
@@ -1249,7 +1282,11 @@ fn run_endurance_soak_scenario(
                 {
                     return Err("expected conditional publication cancellation".into());
                 }
-                faults_injected_and_recovered += 1;
+                pending_rejection = Some(ExpectedRejection {
+                    revision: cancelled_rev,
+                    reason: PlaybackHandoffRejection::FreshRuntimeCancelled,
+                    deadline: step,
+                });
             }
             // 10. Controlled Fault 3 (mismatched project generation rejected cleanly by callback)
             432 => {
@@ -1265,7 +1302,7 @@ fn run_endurance_soak_scenario(
                     .publication
                     .control()
                     .ok_or("missing publication control")?;
-                let _rejected_rev = control
+                let rejected_rev = control
                     .publish_with_admission_and_source_on_control(
                         wrong_gen_pb,
                         PublicationPolicy::InheritRuntime,
@@ -1277,7 +1314,11 @@ fn run_endurance_soak_scenario(
                     )
                     .map_err(|err| format!("mismatched-gen candidate publish: {err:?}"))?;
                 revisions_submitted += 1;
-                faults_injected_and_recovered += 1;
+                pending_rejection = Some(ExpectedRejection {
+                    revision: rejected_rev,
+                    reason: PlaybackHandoffRejection::RuntimeFenceChanged,
+                    deadline: 463, // Resolve before the next transport command.
+                });
             }
             // 11. Live Pause -> Resume -> Seek transport round-trip
             464 => {
@@ -1349,35 +1390,15 @@ fn run_endurance_soak_scenario(
             revisions_applied += 1;
         }
 
-        // Verify fault rejections match exact typed reason and never disturb active revision
-        if step == 392 {
-            match status.rejected_revision() {
-                Some((_, PlaybackHandoffRejection::FreshRuntimeCancelled)) => {}
-                other => {
-                    return Err(format!(
-                        "expected FreshRuntimeCancelled after fault 2, got {other:?}"
-                    )
-                    .into());
-                }
+        if let Some(expected) = pending_rejection {
+            if applied_now != expected_applied {
+                return Err("fault injection unexpectedly replaced active revision".into());
             }
-            if status.applied_revision.load(Acquire) != expected_applied {
-                return Err("cancelled candidate unexpectedly replaced active revision".into());
-            }
-        }
-        if step == 432 {
-            match status.rejected_revision() {
-                Some((_, PlaybackHandoffRejection::RuntimeFenceChanged)) => {}
-                other => {
-                    return Err(format!(
-                        "expected RuntimeFenceChanged after fault 3, got {other:?}"
-                    )
-                    .into());
-                }
-            }
-            if status.applied_revision.load(Acquire) != expected_applied {
-                return Err(
-                    "wrong-generation candidate unexpectedly replaced active revision".into(),
-                );
+            if expected.observed(step, status.rejected_revision())? {
+                pending_rejection = None;
+                faults_injected_and_recovered += 1;
+            } else {
+                rejection_wait_blocks += 1;
             }
         }
     }
@@ -1400,6 +1421,12 @@ fn run_endurance_soak_scenario(
                 .load(Acquire)
         )
         .into());
+    }
+    if pending_rejection.is_some() || faults_injected_and_recovered != 3 {
+        return Err("not all controlled faults resolved".into());
+    }
+    if rejection_wait_blocks > 0 {
+        println!("streamed rejection block={block_frames} waited_blocks={rejection_wait_blocks}");
     }
     if non_finite_samples != 0 {
         return Err(format!("non-finite samples observed: {non_finite_samples}").into());
@@ -1523,6 +1550,11 @@ fn run_endurance_soak_scenario(
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let blocks: &[usize] = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => &[128, 256],
+        [flag] if flag == "--sweep" => &[128, 256, 64, 32, 16],
+        _ => return Err("usage: profile_endurance_soak [--sweep]".into()),
+    };
     let cores = thread::available_parallelism()
         .map(usize::from)
         .unwrap_or(1);
@@ -1554,8 +1586,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         storage.resident_pcm_frames
     );
 
-    // 2. Bit-exact serial vs parallel (AudioWorkerPool) parity at 128 and 256 frames
-    for block_frames in [128_usize, 256_usize] {
+    // 2. Bit-exact serial vs parallel (AudioWorkerPool) parity
+    for &block_frames in blocks {
         let parity =
             verify_serial_vs_parallel_parity(&probe_workload, &sine_table, block_frames, workers)?;
         println!(
@@ -1571,8 +1603,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     drop(probe_workload);
 
-    // 3. Full integrated 100-track endurance soak at block=128 and block=256
-    for block_frames in [128_usize, 256_usize] {
+    // 3. Full integrated 100-track endurance soak
+    for &block_frames in blocks {
         let report = run_endurance_soak_scenario(block_frames, workers, &sine_table)?;
         let a_pages = report.domain_a_report.queued_pages_reclaimed
             + report.domain_a_report.held_return_pages_reclaimed
@@ -1626,4 +1658,33 @@ fn main() -> Result<(), Box<dyn Error>> {
         "note: headless prepared callback + AudioWorkerPool + hex-stream soak; no CPAL stream, physical device deadline, UI, or listening acceptance is claimed"
     );
     Ok(())
+}
+
+#[test]
+fn streamed_rejection_must_match_by_the_last_pre_transport_block() {
+    use PlaybackHandoffRejection::{FreshRuntimeCancelled, RuntimeFenceChanged};
+    let expected = ExpectedRejection {
+        revision: 10,
+        reason: RuntimeFenceChanged,
+        deadline: 463,
+    };
+    let prior = Some((9, FreshRuntimeCancelled));
+    assert!(!expected.observed(432, prior).unwrap());
+    assert!(
+        expected
+            .observed(463, Some((10, RuntimeFenceChanged)))
+            .unwrap()
+    );
+    assert!(expected.observed(463, prior).is_err());
+    assert!(expected.observed(463, None).is_err());
+    assert!(
+        expected
+            .observed(432, Some((10, FreshRuntimeCancelled)))
+            .is_err()
+    );
+    assert!(
+        expected
+            .observed(432, Some((11, RuntimeFenceChanged)))
+            .is_err()
+    );
 }
