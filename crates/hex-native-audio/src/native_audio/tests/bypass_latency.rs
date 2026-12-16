@@ -3,6 +3,14 @@ use super::resident_preview::ResidentHarness;
 use super::*;
 use hex_project::{Command, Created};
 
+// A live bypass restart has no transport fade. Preserve the fresh processor's
+// first samples here so only the device ramp enters the comparison.
+const WET_REFERENCE_START: PlaybackCommand = PlaybackCommand::PlayFromWithNoteChase {
+    frame: 4096,
+    note_chase: hex_engine::NoteChase::On,
+    fade: hex_engine::PlaybackStartFade::PreserveOnset,
+};
+
 #[test]
 fn live_zero_tail_devices_bypass_without_a_step_in_the_actual_callback() {
     let _native = native_fixture();
@@ -36,7 +44,7 @@ fn live_zero_tail_devices_bypass_without_a_step_in_the_actual_callback() {
             .as_mut()
             .unwrap()
             .control
-            .command(PlaybackCommand::PlayFrom(4096))
+            .command(WET_REFERENCE_START)
             .unwrap();
         let fresh_wet = h.render();
         for _ in 1..16 {
@@ -199,7 +207,7 @@ fn live_short_latency_bypass(kind: &'static str) {
         let output_identity = control.output_identity();
         // Use steady source PCM from inside the clip. Capture the first enabled
         // five blocks as the wet reference for a later fresh DSP restart.
-        control.command(PlaybackCommand::PlayFrom(4096)).unwrap();
+        control.command(WET_REFERENCE_START).unwrap();
         let fresh_wet: [_; 5] = std::array::from_fn(|_| h.render());
         for _ in fresh_wet.len()..16 {
             h.render();
@@ -497,7 +505,7 @@ fn check_filter_bypass(owner: usize, dc: bool, bass: bool, muted: bool, automate
         .as_mut()
         .unwrap()
         .control
-        .command(PlaybackCommand::PlayFrom(4096))
+        .command(WET_REFERENCE_START)
         .unwrap();
     let fresh_wet: [_; 5] = std::array::from_fn(|_| h.render());
     for _ in fresh_wet.len()..16 {
