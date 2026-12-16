@@ -17,10 +17,24 @@ pub fn recent_projects_path(home: &Path) -> PathBuf {
     app_support_dir_from(home).join("recent-projects.json")
 }
 
-/// Recently opened project files, most recent first.
+/// Most recently used projects first, with the highest known build of each.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RecentProjects {
     paths: Vec<PathBuf>,
+}
+
+// Match ordinary Save's terminal _b<decimal> convention. Keep the original
+// native path for display and opening, including non-Unicode directory names.
+fn project_build(path: &Path) -> (&std::ffi::OsStr, u64) {
+    let stem = path.file_stem().unwrap_or(path.as_os_str());
+    if let Some((base, digits)) = stem.to_str().and_then(|name| name.rsplit_once("_b"))
+        && !base.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && let Ok(build) = digits.parse()
+    {
+        return (base.as_ref(), build);
+    }
+    (stem, 0)
 }
 
 impl RecentProjects {
@@ -51,23 +65,40 @@ impl RecentProjects {
                 recent.push(path);
             }
         }
-        Ok(Self { paths: recent })
+        // Validate the original history before folding older preferences.
+        let mut projects = Self::default();
+        for path in recent.into_iter().rev() {
+            projects.record_opened(path)?;
+        }
+        Ok(projects)
     }
 
     pub fn paths(&self) -> &[PathBuf] {
         &self.paths
     }
 
-    /// Promote a successfully opened path to the front and evict the oldest
+    /// Promote the project without downgrading its build and evict the oldest
     /// item when the bounded menu is full.
     pub fn record_opened(&mut self, path: PathBuf) -> Result<bool, PreferencesError> {
         validate_saved_path(&path)?;
-        if self.paths.first() == Some(&path) {
-            return Ok(false);
+        let (base, build) = project_build(&path);
+        let existing = self.paths.iter().position(|item| {
+            item.parent() == path.parent()
+                && item.extension() == path.extension()
+                && project_build(item).0 == base
+        });
+        if let Some(index) = existing {
+            let current = &mut self.paths[index];
+            if *current != path && project_build(current).1 <= build {
+                *current = path;
+            } else if index == 0 {
+                return Ok(false);
+            }
+            self.paths[..=index].rotate_right(1);
+        } else {
+            self.paths.insert(0, path);
+            self.paths.truncate(MAX_RECENT_PROJECTS);
         }
-        self.paths.retain(|item| item != &path);
-        self.paths.insert(0, path);
-        self.paths.truncate(MAX_RECENT_PROJECTS);
         while total_native_path_bytes(&self.paths) > MAX_TOTAL_PATH_BYTES {
             self.paths.pop();
         }
@@ -128,6 +159,44 @@ mod tests {
     use super::*;
     use crate::storage::TestDirectory;
     use std::fs;
+
+    #[test]
+    fn recent_projects_keep_highest_build_at_most_recent_position() {
+        let mut recent = RecentProjects::new(
+            [
+                "/mix.v2_b2.hex",
+                "/other.hex",
+                "/mix.v2_b10.hex",
+                "/mix.v2.hex",
+                "/else/mix.v2_b3.hex",
+                "/mix.v2_b3x.hex",
+            ]
+            .map(PathBuf::from),
+        )
+        .unwrap();
+        assert_eq!(
+            recent.paths(),
+            [
+                "/mix.v2_b10.hex",
+                "/other.hex",
+                "/else/mix.v2_b3.hex",
+                "/mix.v2_b3x.hex"
+            ]
+            .map(PathBuf::from)
+        );
+        assert!(!recent.record_opened("/mix.v2_b1.hex".into()).unwrap());
+        recent.record_opened("/other.hex".into()).unwrap();
+        assert!(recent.record_opened("/mix.v2_b2.hex".into()).unwrap());
+        assert_eq!(recent.paths()[0], Path::new("/mix.v2_b10.hex"));
+        for build in 11..25 {
+            recent
+                .record_opened(format!("/mix.v2_b{build}.hex").into())
+                .unwrap();
+        }
+        assert_eq!(recent.paths().len(), 4);
+        assert_eq!(recent.paths()[0], Path::new("/mix.v2_b24.hex"));
+        assert_eq!(recent.paths()[1], Path::new("/other.hex"));
+    }
 
     #[test]
     fn recent_projects_promote_exact_paths_deduplicate_and_evict_oldest() {
