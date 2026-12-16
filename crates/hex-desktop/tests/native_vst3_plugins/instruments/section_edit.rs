@@ -1,12 +1,10 @@
-//! Section edits following a real refused live VST3 graph handoff.
+//! Section duplication after a live VST3 MIDI edit and refused section publication.
 use super::*;
 use crate::native_audio::tests::resident_sections::run_callback;
-use hex_engine::PlaybackHandoffRejection;
-use hex_project::ElementColor;
 
 #[test]
 #[ignore = "requires explicit source-bound SDK receipts"]
-fn duplicate_section_recovers_after_a_refused_live_midi_edit() {
+fn duplicate_section_retries_refused_publication_after_live_midi_edit() {
     const CHILD: &str = "HEX_DESKTOP_TEST_SECTION_RECOVERY_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let name = std::thread::current().name().unwrap().to_owned();
@@ -69,20 +67,12 @@ fn duplicate_section_recovers_after_a_refused_live_midi_edit() {
         panic!("midi note");
     };
     let (applied, _) = h.applied(applied);
-    let added = h.run(Request::EditArrangementSection {
-        project_generation: 0,
-        revision: added.state.revision,
-        command: Command::from(hex_project::SectionCommand::AddArrangementSection {
-            name: "intro".into(),
-            color: ElementColor::Cyan,
-            start: BeatTime::ZERO,
-            end: BeatTime::from_quarters(4).unwrap(),
-        }),
-    });
-    let Some(Created::ArrangementSection(section)) = added.created else {
-        panic!("section");
+    let [intro] = added.state.project.arrangement_sections() else {
+        panic!("placing the first clip should create one section");
     };
-    let (applied, _) = h.applied(applied);
+    assert_eq!(intro.start(), BeatTime::ZERO);
+    assert_eq!(intro.end(), BeatTime::from_quarters(4).unwrap());
+    let section = intro.id();
     h.service
         .submit(Request::InsertPluginEffect(request(
             &added.state,
@@ -110,10 +100,13 @@ fn duplicate_section_recovers_after_a_refused_live_midi_edit() {
     );
     render_completed_block(&h);
     let status = h.audio.as_ref().unwrap().status().unwrap();
-    assert_eq!(status.applied_revision.load(Acquire), applied);
-    let (rejected, reason) = status.rejected_revision().unwrap();
-    assert!(rejected > applied);
-    assert_eq!(reason, PlaybackHandoffRejection::SessionRuntime);
+    let installed_edit = status.recording_source().unwrap();
+    assert!(installed_edit.audio_revision > applied);
+    assert_eq!(
+        installed_edit.context.editor_revision,
+        edited.state.revision
+    );
+    assert!(status.rejected_revision().is_none());
 
     let duplicate = || Request::EditArrangementSection {
         project_generation: 0,
@@ -122,17 +115,30 @@ fn duplicate_section_recovers_after_a_refused_live_midi_edit() {
             section,
         )),
     };
+    // A held note can now survive a velocity edit. Refuse the next
+    // publication at final admission so the retry is deterministic.
+    h.refuse.store(true, std::sync::atomic::Ordering::Release);
     let refused = run_callback(&mut h, duplicate());
-    assert!(refused.error.is_some());
+    h.refuse.store(false, std::sync::atomic::Ordering::Release);
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("fixture final admission refusal")),
+        "{:?}",
+        refused.error
+    );
     assert_eq!(refused.state.revision, edited.state.revision);
     assert_eq!(refused.state.project, edited.state.project);
-    let refused_duplicate = h
-        .audio
-        .as_ref()
-        .unwrap()
-        .status()
-        .unwrap()
-        .rejected_revision();
+    assert_eq!(
+        h.audio
+            .as_ref()
+            .unwrap()
+            .status()
+            .unwrap()
+            .recording_source(),
+        Some(installed_edit)
+    );
 
     // Leave the old gate behind while transport keeps running. No fresh
     // project/audio revision is submitted by this transport action.
@@ -144,7 +150,6 @@ fn duplicate_section_recovers_after_a_refused_live_midi_edit() {
     };
     assert_ne!(copy, section);
     assert_eq!(duplicated.state.project.arrangement_sections().len(), 2);
-    assert!(refused_duplicate.is_some_and(|(revision, _)| revision > rejected));
     let track = duplicated.state.project.track(track).unwrap();
     assert_eq!(track.midi_clips().len(), 2);
     assert!(
@@ -156,7 +161,7 @@ fn duplicate_section_recovers_after_a_refused_live_midi_edit() {
     let status = h.audio.as_ref().unwrap().status().unwrap();
     let installed = status.recording_source().unwrap();
     assert_eq!(installed.context.editor_revision, duplicated.state.revision);
-    assert!(installed.audio_revision > refused_duplicate.unwrap().0);
+    assert!(installed.audio_revision > installed_edit.audio_revision);
     assert!(status.playing.load(Acquire));
     let undone = run_callback(&mut h, Request::Undo);
     assert!(undone.error.is_none(), "{:?}", undone.error);
