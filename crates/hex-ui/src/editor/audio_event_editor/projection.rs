@@ -68,62 +68,13 @@ impl EditorView {
             .shifted(self.event_project_frame(root, editor_bounds(root).0)?)
     }
 
-    /// Display-only project window for grid lines and ruler ticks. Follows the
-    /// held play-start drag and its pending receipt so the grid realigns live
-    /// without release flicker while play-start snapping retains the canonical
-    /// pre-drag grid.
-    pub(super) fn display_event_project_window(
-        &self,
-        root: &AudioClipEdit,
-    ) -> Option<SignedFrameViewport> {
-        let state = self.state.as_ref()?;
-        let clip = state.project.clip(self.detail_clip_id()?)?;
-        let tempo = state.project.tempo_map();
-        let origin = self.display_event_grid_origin(clip, root, tempo);
-        let grid_origin = root
-            .root_frame_at(origin, tempo)
-            .or_else(|_| root.root_frame_at(event_grid_origin(clip, root, tempo), tempo))
-            .ok()?;
-        let first = root.root_frame_at(editor_bounds(root).0, tempo).ok()?;
-        self.event_frame_window(root)
-            .shifted(i128::from(clip.start()) + i128::from(first) - i128::from(grid_origin))
-    }
-
-    fn display_event_grid_origin(
-        &self,
-        clip: &hex_project::Clip,
-        root: &AudioClipEdit,
-        tempo: &hex_project::TempoMap,
-    ) -> u64 {
-        if let Some(position) = self.held_audio_play_start_position() {
-            return position;
-        }
-        if let Some(preview) = self
-            .audio_detail
-            .clip_controls
-            .play_start_preview_clip(self, clip.id())
-        {
-            let preview_root = preview.audio_event_root();
-            return event_grid_origin(preview, &preview_root, tempo);
-        }
-        if let Some(pending) = self.pending_clip_loop_audio(clip.id()) {
-            let pending_root = pending.audio_event_root();
-            return event_grid_origin(pending, &pending_root, tempo);
-        }
-        event_grid_origin(clip, root, tempo)
-    }
-
-    /// The project frame of an event-editor grid position. The crop and
-    /// projected root clock are shared with the pointer and ruler geometry.
+    /// Root zero stays at clip.start() even when playback skips source material.
     fn event_project_frame(&self, root: &AudioClipEdit, position: u64) -> Option<i128> {
         let state = self.state.as_ref()?;
         let clip = state.project.clip(self.detail_clip_id()?)?;
         let tempo = state.project.tempo_map();
-        let grid_origin = root
-            .root_frame_at(event_grid_origin(clip, root, tempo), tempo)
-            .ok()?;
         let frame = root.root_frame_at(position, tempo).ok()?;
-        Some(i128::from(clip.start()) + i128::from(frame) - i128::from(grid_origin))
+        Some(i128::from(clip.start()) + i128::from(frame))
     }
 
     pub(in crate::editor) fn audio_editor_cursor_play_start(&self) -> Option<u64> {
@@ -134,7 +85,14 @@ impl EditorView {
             return None;
         }
         let (_, root, _) = self.event_context()?;
-        u64::try_from(self.event_project_frame(&root, self.audio_detail.event.cursor)?).ok()
+        let state = self.state.as_ref()?;
+        let clip = state.project.clip(self.detail_clip_id()?)?;
+        let tempo = state.project.tempo_map();
+        let origin = root
+            .root_frame_at(event_playback_origin(clip, &root, tempo), tempo)
+            .ok()?;
+        let frame = self.event_project_frame(&root, self.audio_detail.event.cursor)?;
+        u64::try_from(frame - i128::from(origin)).ok()
     }
 
     pub(super) fn event_pointer_position(&self, x: f32, platform: bool) -> Option<u64> {
@@ -186,15 +144,11 @@ impl EditorView {
         let state = self.state.as_ref()?;
         let tempo = state.project.tempo_map();
         let clip = state.project.clip(self.detail_clip_id()?)?;
-        let origin = root
-            .root_frame_at(event_grid_origin(clip, root, tempo), tempo)
-            .ok()?;
         let (a, b) = content_bounds(root);
         let first = root.root_frame_at(a, tempo).ok()?;
         let end = root.root_frame_at(b, tempo).ok()?;
         let root_frame = frame
             .checked_sub(i128::from(clip.start()))?
-            .checked_add(i128::from(origin))?
             .clamp(i128::from(first), i128::from(end));
         root.root_position_at(u64::try_from(root_frame).ok()?, tempo)
             .ok()

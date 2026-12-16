@@ -653,7 +653,7 @@ fn held_two_at_saved_start_selects_time_without_moving_midi_start(cx: &mut TestA
 }
 
 #[gpui::test]
-fn midi_play_start_realigns_roll_grid_and_snapping_through_delayed_ack_and_history(
+fn midi_play_start_keeps_roll_grid_and_snapping_through_delayed_ack_and_history(
     cx: &mut TestAppContext,
 ) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
@@ -698,7 +698,14 @@ fn midi_play_start_realigns_roll_grid_and_snapping_through_delayed_ack_and_histo
         lines
     };
 
-    let roll_width = f32::from(visual.debug_bounds("midi-note-roll").unwrap().size.width) - 2.0;
+    let scope = |visual: &mut VisualTestContext| {
+        ["midi-loop-start-marker", "midi-loop-end-marker"].map(|marker| {
+            let bounds = visual.debug_bounds(marker).unwrap();
+            assert!(!visual.rendered_quad_paint_layers(marker, false).is_empty());
+            bounds
+        })
+    };
+    let initial_scope = scope(&mut visual);
     let initial_lines = roll_grid(&mut visual);
     let initial_accents: Vec<f32> = initial_lines
         .iter()
@@ -722,24 +729,9 @@ fn midi_play_start_realigns_roll_grid_and_snapping_through_delayed_ack_and_histo
     visual.run_until_parked();
 
     let held_lines = roll_grid(&mut visual);
-    let expected_accent = roll_width * 0.15;
-    let held_accents: Vec<f32> = held_lines
-        .iter()
-        .filter(|(_, accent)| *accent)
-        .map(|(x, _)| *x)
-        .collect();
-    assert_eq!(
-        held_accents.len(),
-        1,
-        "one 4-beat accent visible in 4-beat span"
-    );
-    assert!(
-        (held_accents[0] - expected_accent).abs() < 1.5,
-        "held play-start drag shifts bar accent to the marker: got {}, expected {expected_accent}",
-        held_accents[0],
-    );
+    assert_eq!(held_lines, initial_lines);
 
-    // Release mouse and verify delayed-ACK repaints keep the realigned grid with zero flicker.
+    // Release mouse and verify delayed-ACK repaints keep the fixed grid with zero flicker.
     visual.simulate_mouse_up(up, MouseButton::Left, free);
     let event = editor.read_with(&visual, |v, _| next(&v.service));
     for _ in 0..2 {
@@ -756,12 +748,13 @@ fn midi_play_start_realigns_roll_grid_and_snapping_through_delayed_ack_and_histo
         }
     }
 
-    // Deliver worker ACK and verify grid + snapping both use the realigned origin.
+    // Deliver worker ACK and verify grid + snapping both use the fixed origin.
     editor.update(&mut visual, |v, cx| {
         v.receive(event);
         cx.notify();
     });
     visual.run_until_parked();
+    assert_eq!(scope(&mut visual), initial_scope);
     let acked_lines = roll_grid(&mut visual);
     assert_eq!(acked_lines.len(), held_lines.len());
     for ((ax, aa), (hx, ha)) in acked_lines.iter().zip(&held_lines) {
@@ -786,7 +779,7 @@ fn midi_play_start_realigns_roll_grid_and_snapping_through_delayed_ack_and_histo
         "play start must be strictly off the original 1/16 grid",
     );
 
-    // Double-clicking inside the piano roll snaps note creation to the realigned grid.
+    // Double-clicking inside the piano roll snaps note creation to the fixed grid.
     let roll = visual.debug_bounds("midi-note-roll").unwrap();
     let click = point(roll.left() + roll.size.width * 0.5, roll.center().y);
     visual.simulate_mouse_down(click, MouseButton::Left, Modifiers::default());
@@ -811,16 +804,7 @@ fn midi_play_start_realigns_roll_grid_and_snapping_through_delayed_ack_and_histo
             .notes();
         assert_eq!(notes.len(), 1);
         let note_start = notes[0].start().raw();
-        assert_eq!(
-            (i128::from(note_start) - i128::from(source_start)).rem_euclid(i128::from(step)),
-            0,
-            "created note start {note_start} must snap to the realigned grid anchored at {source_start}",
-        );
-        assert_ne!(
-            note_start % step,
-            0,
-            "created note must not snap to the old 0-anchored grid",
-        );
+        assert_eq!(note_start % step, 0, "note snaps to the source grid");
     });
 
     // Undo note creation, then undo play-start edit and verify grid reverts and redoes.
@@ -844,6 +828,5 @@ fn midi_play_start_realigns_roll_grid_and_snapping_through_delayed_ack_and_histo
         .filter(|(_, accent)| *accent)
         .map(|(x, _)| x)
         .collect();
-    assert_eq!(redone_accents.len(), 1);
-    assert!((redone_accents[0] - expected_accent).abs() < 1.5);
+    assert_eq!(redone_accents, initial_accents);
 }

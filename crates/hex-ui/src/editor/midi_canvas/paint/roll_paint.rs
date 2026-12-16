@@ -22,8 +22,6 @@ pub(super) fn paint_roll_content(
         beat_span,
         pitch,
         grid,
-        grid_origin,
-        canonical_grid_origin,
         canvas_scene,
         draw_overwrite,
         draw_selected,
@@ -216,22 +214,14 @@ pub(super) fn paint_roll_content(
     }
     let raw_span = beat_span.raw();
     let step = grid.step_raw().unwrap_or(BeatTime::ONE.raw()).max(1);
-    if let Some(ticks) = crate::editor::midi_viewport_grid::ticks_with_origin(
-        beat_start,
-        raw_span,
-        step,
-        256,
-        grid_origin,
-    ) {
+    if let Some(ticks) = crate::editor::midi_viewport_grid::ticks(beat_start, raw_span, step, 256) {
         let grid_step = i128::from(step);
-        let origin = i128::from(grid_origin);
         for index in 0..256_i128 {
             let beat = ticks.first + index * i128::from(ticks.stride);
             if beat > ticks.last {
                 break;
             }
-            let relative = beat.saturating_mul(grid_step);
-            let raw = origin.saturating_add(relative);
+            let raw = beat.saturating_mul(grid_step);
             let x = (raw.saturating_sub(beat_start) as f64 / raw_span as f64) as f32 * width;
             quad(
                 window,
@@ -239,8 +229,7 @@ pub(super) fn paint_roll_content(
                 0.0,
                 1.0,
                 height,
-                if relative.rem_euclid(i128::from(crate::editor::midi_viewport_grid::ACCENT_PERIOD))
-                    == 0
+                if raw.rem_euclid(i128::from(crate::editor::midi_viewport_grid::ACCENT_PERIOD)) == 0
                 {
                     active_theme.color(theme::PaletteRole::Border)
                 } else {
@@ -618,7 +607,7 @@ pub(super) fn paint_roll_content(
         minimum_gate: 1,
         grid,
         effective_grid: grid,
-        grid_origin: canonical_grid_origin,
+        grid_origin: 0,
         snap_modifier: false,
         pitch_modifier: false,
         view_start: beat_start,

@@ -297,13 +297,10 @@ impl EditorView {
         };
         let position = if trim { event.end } else { event.start };
         let tempo = state.project.tempo_map();
-        let Ok(origin) = root.root_frame_at(event_grid_origin(clip, &root, tempo), tempo) else {
-            return;
-        };
         let Ok(frame) = root.root_frame_at(position, tempo) else {
             return;
         };
-        let frame = i128::from(clip.start()) + i128::from(frame) - i128::from(origin);
+        let frame = i128::from(clip.start()) + i128::from(frame);
         let Some(window) = self.event_project_window(&root) else {
             return;
         };
@@ -327,7 +324,7 @@ impl EditorView {
                     .project
                     .audio_event_drag_bounds(clip_id, event.start, event.end)
         {
-            let frame = next - i128::from(clip.start()) + i128::from(origin);
+            let frame = next - i128::from(clip.start());
             let Ok(raw) = root.signed_root_position_at(frame, state.project.tempo_map()) else {
                 return;
             };

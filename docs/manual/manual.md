@@ -259,7 +259,7 @@ in the arrangement audio editor, click `seam` to repeat up to 200 ms on either s
 - with the computer midi keyboard off, press `w` in arrangement to frame selected clips, a time selection, or selected scenes and enable looping. press `w` again on identical bounds to toggle looping while keeping the scope in place.
 - press `command+l` or `command+w` to toggle the existing transport loop while keeping its bounds.
 - `space` starts at the time-selection start or edit cursor. starting before the scope plays into it and loops, while starting after its end plays on. moving or resizing the scope during playback follows the same rule.
-- in the audio and midi clip editors, the clip's loop brace, play start, and clip end have separate controls.
+- in the audio and midi clip editors, the two ends of the scope bar mark the loop range. drag the play-start flag to choose where playback begins. the waveform or notes, grid, scope and end marker stay in place.
 
 ## resident vs. verified-streaming audio
 
@@ -532,7 +532,7 @@ with the computer midi keyboard off, select one or more clips of one media kind 
 - in the lower audio event editor, press `g` on a selected event or non-repeating time span to extract it as its own clip while preserving material on both sides.
 - press `/` in the audio clip editor to mute or unmute the selected event or active time selection.
 - for nested grouped events, click **`src`** to step into retained source events, use the adjacent left/right arrows to switch source events, up/down arrows to traverse nested levels, and `c` or `/` to toggle activation.
-- drag the vertical **play-start marker** (arrow at top of the ruler) to slip where playback begins inside the clip without moving its arrangement bounds.
+- drag the vertical **play-start marker** (arrow at top of the ruler) to choose the first sound. the arrangement start stays fixed. with looping off, starting later shortens playback to the remaining material before the end marker.
 
 - to consolidate arrangement clips in place, select audio or midi clips or an arrangement time range and press `command+g` or `option+g`. audio consolidation renders clip processing into a flat clip before the track's device chain, leaving track effects live. use plain `g` to keep audio sources editable inside an event container.
 - new audio clips take the sample filename without its extension. select a clip and press `command+r` to rename it. the audio inspector shows the clip name. hover over it to see the source filename.
@@ -613,7 +613,7 @@ press `command+shift+t` to add a track and `command+shift+m` to create a midi cl
 - **per-note expression (mpe)**: hex stores per-note pitch, timbre, and pressure on authored notes. when routed to a hosted vst3 instrument declaring per-note tuning or brightness on that midi channel, notes transmit initial expression and live mpe pitch bend / slide (`cc74`) per member channel.
 - **computer midi keyboard (`m`)**: press `m` to toggle qwerty note playback on the selected track's instrument. while enabled, letter keys play notes instead of triggering single-letter editing shortcuts.
 
-- in the piano roll, adjust the loop brace, play-start marker, and clip-end handle independently. moving play start slips where the clip begins playing within its source.
+- in the piano roll, adjust the loop brace, play-start marker, and clip-end handle independently. moving play start leaves the notes and snap grid in place.
 
 # recording and retrospective capture
 

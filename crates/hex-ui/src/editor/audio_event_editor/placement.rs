@@ -598,13 +598,7 @@ impl EditorView {
     fn free_event_snap(&self, root: &AudioClipEdit, raw: i128, platform: bool) -> Option<i128> {
         let state = self.state.as_ref()?;
         let clip = state.project.clip(self.detail_clip_id()?)?;
-        let first = root
-            .root_frame_at(
-                event_grid_origin(clip, root, state.project.tempo_map()),
-                state.project.tempo_map(),
-            )
-            .ok()?;
-        let frame = i128::from(clip.start()) + raw - i128::from(first);
+        let frame = i128::from(clip.start()) + raw;
         let snapped = self
             .audio_detail
             .event
@@ -616,7 +610,7 @@ impl EditorView {
                 self.event_project_window(root)?,
                 f32::from(self.audio_detail.event.bounds?.size.width),
             )?;
-        Some(snapped - i128::from(clip.start()) + i128::from(first))
+        Some(snapped - i128::from(clip.start()))
     }
     pub(super) fn placement_preview(&self, operation: &AudioEventEdit) -> Option<Arc<Preview>> {
         self.placement_preview_result(operation).ok().flatten()

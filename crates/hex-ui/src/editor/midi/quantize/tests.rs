@@ -45,7 +45,7 @@ fn q_quantizes_selected_onsets_to_the_source_grid_in_one_history_step(cx: &mut T
                     note(4, 3, 60),
                     note(11, 3, 61),
                     note(14, 3, 63),
-                    note(60, 4, 62)
+                    note(59, 5, 62)
                 ],
             })))
         );
@@ -67,7 +67,7 @@ fn q_quantizes_selected_onsets_to_the_source_grid_in_one_history_step(cx: &mut T
     pump(&editor, &mut visual);
     let quantized = editor.read_with(&visual, |view, _| {
         let notes = view.midi_clip().unwrap().notes();
-        for (old, start) in original.iter().zip([5, 13, 14, 57]) {
+        for (old, start) in original.iter().zip([4, 12, 14, 56]) {
             let new = notes.iter().find(|note| note.id() == old.id()).unwrap();
             assert_eq!(new.start(), tick(start));
             assert_eq!(new.duration(), old.duration());

@@ -192,7 +192,7 @@ impl EditorView {
                 ((i128::from(values.loop_end) - start) as f64) / span.max(1) as f64,
                 values.looping,
                 bar_hovered,
-                ["midi-loop-start-marker", "midi-loop-end-marker"],
+                crate::editor::timeline_strip::ScopeMarkers::Midi,
             ))
             .track_focus(&self.midi_editor.focus)
             .key_context("hex_midi")

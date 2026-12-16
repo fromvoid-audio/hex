@@ -92,6 +92,12 @@ pub(super) fn loop_surface(theme: impl theme::ThemeSource) -> Div {
         )))
 }
 
+pub(super) enum ScopeMarkers {
+    Arrangement,
+    Audio,
+    Midi,
+}
+
 /// Filled scope extent, clipped to the viewport. Endpoint selectors preserve
 /// boundary geometry; input and resize hit targets remain with each consumer.
 pub(super) fn loop_range(
@@ -100,13 +106,27 @@ pub(super) fn loop_range(
     end: f64,
     enabled: bool,
     hovered: bool,
-    endpoints: [&'static str; 2],
+    markers: ScopeMarkers,
 ) -> Option<Div> {
     if !start.is_finite() || !end.is_finite() || start >= end || end < 0.0 || start > 1.0 {
         return None;
     }
     let first = start.clamp(0.0, 1.0);
     let last = end.clamp(0.0, 1.0);
+    let endpoints = match markers {
+        ScopeMarkers::Arrangement => [
+            "arrangement-loop-start-marker",
+            "arrangement-loop-end-marker",
+        ],
+        ScopeMarkers::Audio => ["audio-loop-start-marker", "audio-loop-end-marker"],
+        ScopeMarkers::Midi => ["midi-loop-start-marker", "midi-loop-end-marker"],
+    };
+    // Clip endpoints extend above and below the fill even when looping is off.
+    let extension = if matches!(markers, ScopeMarkers::Arrangement) {
+        0.0
+    } else {
+        2.0
+    };
     let fill = theme::scope_bar_fill(theme, enabled, hovered);
     let mut rail = div()
         .debug_selector(|| "scope-range-fill".into())
@@ -130,12 +150,12 @@ pub(super) fn loop_range(
                 div()
                     .debug_selector(move || endpoints[usize::from(!is_start)].into())
                     .absolute()
-                    .top_0()
-                    .h_full()
+                    .top(px(-extension))
+                    .h(px(9.0 + 2.0 * extension))
                     .w(px(3.0))
                     .when(align_left, |d| d.left_0())
                     .when(!align_left, |d| d.right_0())
-                    .when(first == last, |d| d.bg(rgb(fill.color))),
+                    .when(extension > 0.0 || first == last, |d| d.bg(rgb(fill.color))),
             );
         }
     }
@@ -144,7 +164,7 @@ pub(super) fn loop_range(
 
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod tests {
-    use super::{loop_range, ruler_tick};
+    use super::{ScopeMarkers, loop_range, ruler_tick};
 
     #[test]
     fn malformed_and_invisible_shared_strip_geometry_paints_no_false_boundary() {
@@ -158,7 +178,8 @@ mod tests {
         ] {
             for hovered in [false, true] {
                 assert!(
-                    loop_range(active_theme, start, end, true, hovered, ["start", "end"]).is_none()
+                    loop_range(active_theme, start, end, true, hovered, ScopeMarkers::Audio)
+                        .is_none()
                 );
             }
         }
