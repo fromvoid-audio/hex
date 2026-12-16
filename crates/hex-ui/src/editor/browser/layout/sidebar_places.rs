@@ -259,6 +259,48 @@ impl EditorView {
                 );
             }
         }
+        for (section, id, label, glyph) in [
+            (BrowserSection::Loved, "browser-loved", "loved", "♥"),
+            (BrowserSection::Trash, "browser-trash", "trash", "×"),
+        ] {
+            let active = self.browser.section == section;
+            sidebar = sidebar.child(
+                picker_row(active_theme, active, false)
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .cursor_pointer()
+                    .tooltip(move |_, cx| browser_label_tooltip(label, cx))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, _, window, cx| {
+                            view.select_browser_source(section.clone(), cx);
+                            view.browser.results_focus.focus(window);
+                            window.prevent_default();
+                            cx.notify();
+                        }),
+                    )
+                    .child(picker_icon(div().child(theme::text(glyph))))
+                    .child(picker_label(label)),
+            );
+        }
+        if self.browser.ratings.can_undo() {
+            sidebar = sidebar.child(
+                picker_row(active_theme, false, false)
+                    .id("browser-undo-rating")
+                    .debug_selector(|| "browser-undo-rating".into())
+                    .cursor_pointer()
+                    .tooltip(|_, cx| browser_label_tooltip("undo rating", cx))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|view, _, window, cx| {
+                            view.undo_browser_rating(cx);
+                            window.prevent_default();
+                        }),
+                    )
+                    .child(picker_icon(div().child(theme::text("↶"))))
+                    .child(picker_label("undo rating")),
+            );
+        }
         let mut sources = sidebar
             .child(self.browser_places(compact, cx))
             .child(picker_group_heading(active_theme, "project", compact));

@@ -71,6 +71,7 @@ impl Control {
             _ => 0,
         };
         Snapshot {
+            started: generation != 0 && self.started.load(Acquire) == generation,
             generation,
             phase,
             frame,

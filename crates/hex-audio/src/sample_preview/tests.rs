@@ -50,6 +50,7 @@ fn windows_render_contiguously_and_recover_from_underflow() {
     callback.mix(&mut tail);
     assert_eq!(tail, [[0.75, -0.75], [0.0; 2]]);
     assert_eq!(control.snapshot().phase, Phase::Finished);
+    assert!(control.snapshot().started);
     assert_eq!(control.snapshot().frame, 9);
 }
 
@@ -305,6 +306,7 @@ fn offset_renders_exact_remaining_pcm_and_finishes_without_replay() {
         }
         assert!(rendered[6 - start..].iter().all(|frame| *frame == [0.0; 2]));
         assert_eq!(control.snapshot().phase, Phase::Finished);
+        assert_eq!(control.snapshot().started, start < 6);
         assert_eq!(control.snapshot().frame, 6);
         rendered.fill([0.0; 2]);
         callback.mix(&mut rendered);
@@ -338,6 +340,7 @@ fn status_follows_actual_pcm_end_stop_and_stale_decode_without_replay() {
     assert_eq!(
         control.snapshot(),
         Snapshot {
+            started: false,
             generation: first,
             phase: Phase::Preparing,
             frame: 0,
@@ -364,6 +367,7 @@ fn status_follows_actual_pcm_end_stop_and_stale_decode_without_replay() {
     assert_eq!(
         control.snapshot(),
         Snapshot {
+            started: false,
             generation: next,
             phase: Phase::Preparing,
             frame: 0,

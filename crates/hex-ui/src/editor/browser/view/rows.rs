@@ -203,10 +203,78 @@ impl EditorView {
         }
     }
 
+    pub(super) fn accessible_file_row(
+        &mut self,
+        index: usize,
+        entry: LibraryEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let presentation = self.browser.ratings.presentation(&entry);
+        let Some(info) = presentation
+            .as_ref()
+            .filter(|_| self.browser.file_name.is_none())
+        else {
+            return self.browser_row(index, entry, presentation, cx);
+        };
+        let description = &info.description;
+        let id = gpui::SharedString::from(format!(
+            "rating-{:?}-{}",
+            entry.kind,
+            tree::row_id(&entry.path)
+        ));
+        let owner = window.use_keyed_state(id, cx, |_, _| gpui::AccessibilityLifetime::default());
+        let descriptor = gpui::AccessibilityDescriptor {
+            id: gpui::AccessibilityId(owner.entity_id().as_u64()),
+            revision: 0,
+            lifetime: owner.read(cx).weak(),
+            name: theme::text(format!(
+                "{} · {description}",
+                hex_session::service::text::verbatim(&entry.name)
+            )),
+            value: gpui::AccessibilityValue::Button,
+            enabled: true,
+            focused: self.browser.results_focus.is_focused(window)
+                && self.browser.results_focused
+                && self.browser.selected_index == index,
+            status: None,
+        };
+        let view = cx.weak_entity();
+        let path = entry.path.clone();
+        let kind = entry.kind;
+        self.browser_row(index, entry, presentation, cx)
+            .accessibility(descriptor, move |request, window, cx| {
+                if !matches!(
+                    request.action,
+                    gpui::AccessibilityAction::Focus | gpui::AccessibilityAction::Press
+                ) {
+                    return false;
+                }
+                view.update(cx, |view, cx| {
+                    let Some(current) = view.painted_browser_file_index(index, &path, kind, cx)
+                    else {
+                        return false;
+                    };
+                    view.browser.results_focus.focus(window);
+                    view.browser.random_context_sample = None;
+                    view.select_browser_row(current, gpui::Modifiers::default());
+                    if request.action == gpui::AccessibilityAction::Press
+                        && kind == EntryKind::WaveAudio
+                    {
+                        view.browser_selection_audition(Some(path.clone()), cx);
+                    }
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false)
+            })
+    }
+
     pub(in crate::editor::browser) fn browser_row(
         &mut self,
         index: usize,
         entry: LibraryEntry,
+        presentation: Option<ratings::Presentation>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let project =
@@ -328,7 +396,7 @@ impl EditorView {
                     }
                 }),
             );
-        if entry.kind == EntryKind::WaveAudio {
+        if matches!(entry.kind, EntryKind::WaveAudio | EntryKind::DevicePreset) {
             let sampler_path = path.clone();
             row = row.on_mouse_down(
                 MouseButton::Right,
@@ -338,18 +406,31 @@ impl EditorView {
                     if view.browser_place_unavailable() {
                         return;
                     }
-                    let Some(current) = view.painted_browser_file_index(
-                        index,
-                        &sampler_path,
-                        EntryKind::WaveAudio,
-                        cx,
-                    ) else {
+                    let Some(current) =
+                        view.painted_browser_file_index(index, &sampler_path, click_kind, cx)
+                    else {
                         return;
                     };
                     view.browser.random_context_sample = None;
                     view.browser.selected_index = current;
                     view.browser.results_focused = true;
-                    view.open_first_sampler_menu(sampler_path.clone(), event.position, window, cx);
+                    if click_kind == EntryKind::WaveAudio {
+                        view.open_first_sampler_menu(
+                            sampler_path.clone(),
+                            event.position,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        view.open_sample_file_menu(
+                            sampler_path.clone(),
+                            None,
+                            event.position,
+                            window,
+                            cx,
+                        );
+                    }
+                    view.append_rating_menu(sampler_path.clone(), click_kind);
                 }),
             );
         }
@@ -439,7 +520,42 @@ impl EditorView {
             (self.browser.section == BrowserSection::Projects)
                 .then_some("f2 to rename a hex project folder")
         };
-        row.tooltip(move |_, cx| file_row_tooltip(&path, error.as_deref().or(hint), cx))
+        let mut opacity = 1.0;
+        let mut detail = error.or_else(|| hint.map(str::to_owned));
+        if let Some(info) = presentation {
+            let description = info.description;
+            detail = Some(format!("{description} · + / - to vote · f2 to rename"));
+            if !selected && !marked {
+                opacity = ratings::readable_opacity(
+                    active_theme.color(theme::PaletteRole::Text),
+                    active_theme.color(theme::PaletteRole::Surface),
+                    info.opacity,
+                );
+            }
+            if info.score != 0 {
+                let loved = info.score == hex_preferences::browser_ratings::LOVED;
+                let negative = info.score < 0;
+                let role = if negative {
+                    theme::PaletteRole::Error
+                } else {
+                    theme::PaletteRole::Success
+                };
+                row = row
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .w(px(if loved { 5.0 } else { 2.0 }))
+                            .h(px(if loved { 18.0 } else { 13.0 }))
+                            .bg(rgb(active_theme.color(role))),
+                    )
+                    .child(div().flex_shrink_0().px_1().child(theme::text(if loved {
+                        "♥ loved"
+                    } else {
+                        &info.label
+                    })));
+            }
+        }
+        row.tooltip(move |_, cx| file_row_tooltip(&path, detail.as_deref(), cx))
             .child(
                 div()
                     .w(px((depth as f32 * 12.0).min(96.0)))
@@ -454,6 +570,7 @@ impl EditorView {
                     selected,
                     marked,
                 )
+                .opacity(opacity)
                 .debug_selector(move || format!("browser-entry-label-{index}")),
             )
     }

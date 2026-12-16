@@ -90,6 +90,9 @@ pub enum Phase {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Snapshot {
+    /// This generation mixed at least one frame, even if it finished between polls.
+    /// Completion alone also covers a seek straight to EOF.
+    pub started: bool,
     pub generation: u64,
     pub phase: Phase,
     /// Absolute frame within the complete decoded preview PCM.

@@ -59,6 +59,7 @@ impl EditorView {
         self.sync_held_stretch_audition();
         self.sync_held_play_start_audition();
         visible_change |= self.poll_browser_sample_playback();
+        self.flush_browser_auditions(cx);
         visible_change |= self.poll_silence_preview();
         visible_change |= self.tick_gain_recording();
         visible_change |= self.tick_native_automation_recording();

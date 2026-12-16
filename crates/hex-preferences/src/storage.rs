@@ -169,6 +169,13 @@ where
 }
 
 pub(crate) fn read_document(path: &Path) -> Result<Option<Vec<u8>>, PreferencesError> {
+    read_bounded_document(path, MAX_DOCUMENT_BYTES)
+}
+
+pub(crate) fn read_bounded_document(
+    path: &Path,
+    limit: u64,
+) -> Result<Option<Vec<u8>>, PreferencesError> {
     let mut options = File::options();
     options.read(true);
     #[cfg(unix)]
@@ -220,17 +227,13 @@ pub(crate) fn read_document(path: &Path) -> Result<Option<Vec<u8>>, PreferencesE
         .into());
     }
     let size = metadata.len();
-    if size > MAX_DOCUMENT_BYTES {
-        return Err(PreferencesError::DocumentTooLarge {
-            maximum: MAX_DOCUMENT_BYTES,
-        });
+    if size > limit {
+        return Err(PreferencesError::DocumentTooLarge { maximum: limit });
     }
     let mut bytes = Vec::with_capacity(size as usize);
-    file.take(MAX_DOCUMENT_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
-        return Err(PreferencesError::DocumentTooLarge {
-            maximum: MAX_DOCUMENT_BYTES,
-        });
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(PreferencesError::DocumentTooLarge { maximum: limit });
     }
     Ok(Some(bytes))
 }
