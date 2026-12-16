@@ -1,11 +1,10 @@
-//! Candidate value snapshot for the sole dry edge of a routed Return graph.
+//! Committed dry and bypassed send history across hosted Return cuts.
 use super::*;
 
-#[test]
-fn sole_routed_return_alignment_supplies_bounded_committed_dry_pcm() {
-    const DELAY: usize = 512;
-    let mut fixture = fixture(&[&[]], 1024);
-    let track = fixture.tracks[0];
+const DELAY: usize = 512;
+
+fn add_delayed_return(fixture: &mut Fixture, sender: usize) -> hex_project::ReturnId {
+    let track = fixture.tracks[sender];
     let Created::ReturnTrack(bus) = fixture
         .editor
         .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
@@ -33,6 +32,43 @@ fn sole_routed_return_alignment_supplies_bounded_committed_dry_pcm() {
             },
         ))
         .unwrap();
+    bus
+}
+
+#[test]
+fn bypassed_return_uses_only_the_sending_track_across_a_ring_wrap() {
+    let mut fixture = fixture(&[&[], &[]], 1024);
+    let bus = add_delayed_return(&mut fixture, 1);
+    let revision = prepare(&fixture).unwrap();
+    let graph = revision.arrangement().signal_graph.as_ref().unwrap();
+    let (source, gain) = graph.direct_return_send(bus).unwrap();
+    let mut runtime = SignalRuntime::new(Arc::clone(graph)).unwrap();
+    let signal = |frame: usize| [frame as f32 / 1024.0, -0.25];
+    runtime.delays.begin_transaction().unwrap();
+    let mut dry = [[0.125, -0.5]; DELAY + 17];
+    let mut sent = std::array::from_fn::<_, { DELAY + 17 }, _>(signal);
+    runtime
+        .edge_block(graph.resident_main_alignment(0).unwrap().0, &mut dry)
+        .unwrap();
+    runtime
+        .edge_block(graph.resident_main_alignment(1).unwrap().0, &mut sent)
+        .unwrap();
+    runtime.delays.commit_transaction().unwrap();
+    let mut pass = None;
+    assert!(runtime.write_committed_return_bypass(source, gain, 0.5, DELAY as u32, &mut pass));
+    let mut pcm = [[0.0; 2]; DELAY];
+    pass.unwrap().process(&mut pcm);
+    for (offset, frame) in pcm.into_iter().enumerate() {
+        let [left, right] = signal(offset + 17);
+        assert_eq!(frame, [0.125 + left * 1.25, -0.5 + right * 1.25]);
+    }
+}
+
+#[test]
+fn sole_routed_return_alignment_supplies_bounded_committed_dry_pcm() {
+    let mut fixture = fixture(&[&[]], 1024);
+    let track = fixture.tracks[0];
+    add_delayed_return(&mut fixture, 0);
     let revision = prepare(&fixture).unwrap();
     let graph = revision.arrangement().signal_graph.as_ref().unwrap();
     let (dry, arrival) = graph.resident_main_alignment(0).unwrap();
