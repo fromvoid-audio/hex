@@ -369,6 +369,7 @@ pub(super) fn scan_plain_reversed_verified_clip(
 pub(super) fn isolated_single_clip_project(
     project: &Project,
     clip: &Clip,
+    clip_snapshot: hex_project::ClipSnapshot,
 ) -> Result<Project, SessionError> {
     let track = project
         .tracks()
@@ -404,22 +405,6 @@ pub(super) fn isolated_single_clip_project(
         });
     }
 
-    let clip_snapshot = hex_project::ClipSnapshot {
-        active: true,
-        name: clip.name().to_owned(),
-        flavor: clip.flavor(),
-        id: clip.id().value(),
-        asset: clip.asset().value(),
-        start: clip.start(),
-        duration: clip.duration(),
-        source_offset: clip.source_offset(),
-        source_length: clip.source_length(),
-        looping: clip.looping(),
-        source_phase: clip.source_phase(),
-        edit: clip.audio_edit().cloned(),
-        fade: clip.fade(),
-        gain: clip.gain(),
-    };
     let track_snapshot = hex_project::TrackSnapshot {
         group_output_mutes: Vec::new(),
         tags: Vec::new(),

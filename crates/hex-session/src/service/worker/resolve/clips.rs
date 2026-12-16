@@ -2,7 +2,11 @@
 use super::*;
 
 impl WorkerLoop {
-    pub(super) fn resolve_clip_edit(&self, request: &Request) -> Option<Result<Command, String>> {
+    pub(super) fn resolve_clip_edit(
+        &self,
+        request: &Request,
+        exec: &RequestExecution,
+    ) -> Option<Result<Command, String>> {
         let WorkerLoopCore {
             doc:
                 CoreDocumentState {
@@ -215,6 +219,30 @@ impl WorkerLoop {
                     Ok(Command::from(hex_project::ClipCommand::GroupTimeRange(
                         range.clone(),
                     )))
+                },
+            ),
+            Request::NormalizeAudio {
+                project_generation: generation,
+                revision: captured,
+                clip,
+                event,
+            } => Some(
+                if *generation != project_generation || *captured != revision {
+                    Err("normalize cancelled · project changed".into())
+                } else if pending_sampler_parameter.is_some()
+                    || device_gesture.snapshot().is_some()
+                    || tuning_gesture.snapshot().is_some()
+                {
+                    Err("finish the active gesture before normalizing".into())
+                } else {
+                    let cancellation = RequestCancellation::new(
+                        Arc::clone(&session.shutdown),
+                        Arc::clone(&self.core.doc.document_intent),
+                        exec.meta.request_document_intent,
+                    );
+                    session
+                        .normalize_audio(*clip, *event, || cancellation.is_cancelled())
+                        .map_err(|error| error.to_string())
                 },
             ),
             Request::GroupAudioEvents {

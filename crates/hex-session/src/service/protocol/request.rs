@@ -225,6 +225,13 @@ pub enum Request {
         /// An entirely empty ordinary lane range creates blank MIDI clips.
         create_if_empty: bool,
     },
+    /// Peak-normalize one audio clip, or one local event within it.
+    NormalizeAudio {
+        project_generation: u64,
+        revision: u64,
+        clip: hex_project::ClipId,
+        event: Option<u64>,
+    },
     /// Captured range in the focused lower audio-event editor.
     GroupAudioEvents {
         project_generation: u64,

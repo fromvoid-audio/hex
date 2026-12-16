@@ -75,6 +75,12 @@ pub(super) enum EditorContextAction {
         revision: u64,
         clip: hex_project::ClipId,
     },
+    NormalizeAudio {
+        generation: u64,
+        revision: u64,
+        clip: ClipId,
+        event: Option<u64>,
+    },
     SliceSampler {
         generation: u64,
         revision: u64,

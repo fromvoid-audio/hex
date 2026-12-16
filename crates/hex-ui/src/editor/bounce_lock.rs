@@ -410,7 +410,9 @@ impl BounceLock {
                     _ => None,
                 }
             }
-            Request::ConvertClip { clip, .. } | Request::GroupAudioEvents { clip, .. } => {
+            Request::ConvertClip { clip, .. }
+            | Request::NormalizeAudio { clip, .. }
+            | Request::GroupAudioEvents { clip, .. } => {
                 self.locks_clip(*clip).then_some(BOUNCE_LOCKED_CLIP_ERROR)
             }
             Request::RemoveClipSilence { clips, .. } => clips

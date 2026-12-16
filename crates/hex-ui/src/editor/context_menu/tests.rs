@@ -203,6 +203,7 @@ fn clip_right_click_toggles_flavor_without_track_insertion(cx: &mut TestAppConte
                 && matches!(
                     &item.action,
                     EditorContextAction::RemoveClipSilence { .. }
+                        | EditorContextAction::NormalizeAudio { event: None, .. }
                         | EditorContextAction::SliceSampler { .. }
                 ))));
             assert_eq!(
@@ -211,6 +212,7 @@ fn clip_right_click_toggles_flavor_without_track_insertion(cx: &mut TestAppConte
                     .any(|i| matches!(i.action, EditorContextAction::SliceSampler { .. })),
                 !midi
             );
+            assert_eq!(menu.items.iter().any(|i| matches!(i.action, EditorContextAction::NormalizeAudio {clip: id,event: None,..} if id == clip)), !midi);
             assert_eq!(menu.items[0].label, "use accent flavor");
         });
         visual.simulate_keystrokes("enter");
