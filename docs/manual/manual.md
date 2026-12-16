@@ -230,7 +230,7 @@ the macos distribution package ships `hex.app` (signed and notarized for macos o
 shortcuts apply when the relevant workspace has focus. text fields, browser search, dialogs, and third-party plug-in windows can handle keys differently.
 
 - `space` starts playback from the beginning of the active time selection, or from the arrange edit cursor when no time selection exists. effects start with fresh tails.
-- in arrangement, press `u` with the computer midi keyboard off to lock play start at the current edit position or selection start. press it again at the same position to unlock. press it at a different position to move the lock there.
+- in arrangement, press `u` with the computer midi keyboard off to lock play start at the current edit position or selection start. press it again at the same position to unlock. press it at a different position to move the lock there. press `command+u` to unlock from any edit position, even with the computer midi keyboard on.
 - normal pause and stop apply a brief de-click fade. seeking during playback crossfades smoothly from the old position to the new one. pausing releases held arrangement and session instrument notes so resuming plays subsequent note starts cleanly without retriggering old held notes.
 - right-click the **play** button to configure playback options:
   - **note chase** (on by default, remembered across launches): when on, normal arrangement starts, live seeks, and scene launches retrigger midi notes whose gates cross the destination while preserving their original note-off times. when off, only note starts at or after the destination play. normal session clip and scene launches apply the same choice to a clip's initial source window; later loop passes always play. changing note chase applies to subsequent launches without interrupting active notes.
@@ -1138,6 +1138,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | show fade handles / create selection fades or crossfade | hold `f` / `option+f` or `command+option+f` |
 | apply default fades to selected unfaded audio clips | `option+f` |
 | lock, move, or unlock arrangement play start | `u` |
+| unlock arrangement play start from any position | `command+u` |
 | set scope and loop / toggle existing transport loop | `w` / `command+l` or `command+w` |
 | launch a scene in a loop | hold `w` and click the scene's play button |
 | add locator / navigate to previous or next locator | `i` / `command+option+left` or `command+option+right` |
