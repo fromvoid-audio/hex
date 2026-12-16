@@ -2476,3 +2476,42 @@ fn four_review_blurred_queue_cannot_readmit_a_late_old_begin(cx: &mut TestAppCon
     editor.update(cx, |v, _| assert!(v.enqueue(Request::Undo)));
     pump_until(&editor, cx, |v| settled(v) && read(v, device) == before);
 }
+
+#[gpui::test]
+fn eq_overlay_history_shortcuts_restore_the_whole_node_drag(cx: &mut TestAppContext) {
+    let directory = super::device_comparison_tests::Directory::new();
+    let (service, state, track, device) = fixture(false);
+    let (handle, editor) = directory.hosted_window(cx, service, state, track, None);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.simulate_resize(size(px(1600.0), px(800.0)));
+    visual.run_until_parked();
+    let start = plot(&mut visual, device, 0.5, 0.5);
+    eq_double_click(&mut visual, start);
+    pump_until(&editor, cx, |view| {
+        settled(view) && read(view, device).nodes.len() == 1
+    });
+    let before = editor.read_with(cx, |view, _| read(view, device));
+    let end = plot(&mut visual, device, 0.65, 0.72);
+    let modifiers = Modifiers::default();
+    visual.simulate_mouse_down(start, MouseButton::Left, modifiers);
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), modifiers);
+    visual.simulate_mouse_up(end, MouseButton::Left, modifiers);
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    let after = editor.read_with(cx, |view, _| {
+        assert!(view.uses_sibling_playback_overlay());
+        read(view, device)
+    });
+    assert_ne!(before, after);
+
+    for (shortcut, expected) in [("cmd-z", before), ("cmd-shift-z", after)] {
+        visual.simulate_keystrokes(shortcut);
+        pump_until(&editor, cx, settled);
+        assert_eq!(
+            editor.read_with(cx, |view, _| read(view, device)),
+            expected,
+            "{shortcut}"
+        );
+    }
+}
