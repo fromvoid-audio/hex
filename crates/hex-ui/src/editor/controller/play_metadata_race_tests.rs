@@ -473,3 +473,45 @@ fn toggle_play_during_inflight_publication_defers_and_starts_once_applied(
     });
     fixture.finish(cx);
 }
+
+#[gpui::test]
+fn play_after_audio_applies_before_editor_receives_edit(cx: &mut gpui::TestAppContext) {
+    let mut fixture = open_resident_fixture(cx);
+    let editor = fixture.editor.clone();
+    let applied = editor.update(cx, |view, _| {
+        let track = view.state.as_ref().unwrap().project.tracks()[0].id();
+        let applied = view.audio_status().unwrap().applied_revision.load(Acquire);
+        assert!(view.enqueue(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track,
+                name: "pending receipt".into(),
+            }
+        ))));
+        applied
+    });
+    // Render without ticking the editor so its snapshot still names the old source.
+    wait_until_applied_advances(&mut fixture, cx, applied);
+    editor.update(cx, |view, _| {
+        assert!(view.normal_start_source().is_none());
+        assert!(!view.audio_publication_pending());
+        view.toggle_play();
+        assert!(view.error.is_none(), "{:?}", view.error);
+        assert!(view.audio_pub.deferred_toggle_play.is_some());
+        view.toggle_play();
+        assert!(view.audio_pub.deferred_toggle_play.is_none());
+        view.toggle_play();
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        if editor.update(cx, |view, cx| {
+            view.tick(cx);
+            view.audio_pub.deferred_toggle_play.is_none()
+                && view.audio_status().unwrap().playing.load(Acquire)
+        }) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "play did not resume after edit");
+        std::thread::yield_now();
+    }
+}
