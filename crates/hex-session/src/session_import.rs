@@ -454,7 +454,7 @@ impl Session {
                     transforms: &self.audio_transforms,
                     waveforms: &self.audio_clip_waveforms,
                     legacy: &legacy,
-                    automation_record_tracks: &self.automation_record_tracks,
+                    automation_record_enabled: self.automation_record_enabled,
                     limits: self.native_reservation,
                     max_frames: self.max_resident_frames,
                     shutdown: &self.shutdown,

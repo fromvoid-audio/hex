@@ -450,7 +450,23 @@ pub fn armed_track_native_parameter_targets(
     project: &hex_project::Project,
     tracks: &[hex_project::TrackId],
 ) -> Result<Vec<NativeParameterInputTarget>, Invalid> {
-    if tracks.is_empty() && !project.has_writing_automation_modes() {
+    collect_parameter_targets(project, tracks, false)
+}
+
+/// Prepare global automation input across tracks, returns and main, subject to
+/// the same bounded input capacity as individually armed tracks.
+pub fn global_native_parameter_targets(
+    project: &hex_project::Project,
+) -> Result<Vec<NativeParameterInputTarget>, Invalid> {
+    collect_parameter_targets(project, &[], true)
+}
+
+fn collect_parameter_targets(
+    project: &hex_project::Project,
+    tracks: &[hex_project::TrackId],
+    global: bool,
+) -> Result<Vec<NativeParameterInputTarget>, Invalid> {
+    if !global && tracks.is_empty() && !project.has_writing_automation_modes() {
         return Ok(Vec::new());
     }
     let effect_registry =
@@ -535,7 +551,7 @@ pub fn armed_track_native_parameter_targets(
     };
     for track in project.tracks() {
         let track_id = track.id();
-        if !tracks.contains(&track_id) && !track.automation_mode().is_writing() {
+        if !global && !tracks.contains(&track_id) && !track.automation_mode().is_writing() {
             continue;
         }
         for midi_device in track.midi_processors() {
@@ -558,14 +574,14 @@ pub fn armed_track_native_parameter_targets(
         }
     }
     for bus in project.return_tracks() {
-        if !bus.automation_mode().is_writing() {
+        if !global && !bus.automation_mode().is_writing() {
             continue;
         }
         for device in bus.devices() {
             push_device_params(device, NativeDeviceClass::Effect)?;
         }
     }
-    if project.main_automation_mode().is_writing() {
+    if global || project.main_automation_mode().is_writing() {
         for device in project.main_devices() {
             push_device_params(device, NativeDeviceClass::Effect)?;
         }

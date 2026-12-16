@@ -55,7 +55,7 @@ impl Session {
         let mut publish_time = Duration::ZERO;
         let inputs = Inputs {
             native_parameter_input: None,
-            automation_record_tracks: &self.automation_record_tracks,
+            automation_record_enabled: self.automation_record_enabled,
             plugin_effect: None,
             device_insert_control: None,
             restoring_plugin_state: false,
@@ -324,7 +324,7 @@ impl Session {
         }
         let inputs = Inputs {
             native_parameter_input: None,
-            automation_record_tracks: &self.automation_record_tracks,
+            automation_record_enabled: self.automation_record_enabled,
             plugin_effect: None,
             device_insert_control: None,
             restoring_plugin_state: false,
@@ -499,7 +499,7 @@ impl Session {
         };
         let inputs = Inputs {
             native_parameter_input,
-            automation_record_tracks: &self.automation_record_tracks,
+            automation_record_enabled: self.automation_record_enabled,
             plugin_effect: plugin_control.as_deref(),
             device_insert_control: None,
             restoring_plugin_state: false,

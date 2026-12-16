@@ -316,7 +316,7 @@ impl WorkerLoop {
                 req @ (Request::AddNativeDevice { .. }
                 | Request::AppendSourceUtility { .. }
                 | Request::ArmNativeParameterRecording { .. }
-                | Request::SetAutomationRecordTracks { .. }
+                | Request::SetAutomationRecord { .. }
                 | Request::FlushAutomationPass { .. }
                 | Request::FlushOwnerAutomation { .. }
                 | Request::CommitAutomationPass { .. }

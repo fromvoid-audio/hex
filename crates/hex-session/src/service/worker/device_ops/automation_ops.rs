@@ -491,10 +491,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             }
         }
 
-        Request::SetAutomationRecordTracks {
+        Request::SetAutomationRecord {
             project_generation: expected_generation,
             revision: expected_revision,
-            tracks,
+            enabled,
         } => {
             if expected_generation != ctx.worker.doc.project_generation
                 || expected_revision != ctx.worker.doc.revision
@@ -504,10 +504,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             {
                 return ControlFlow::Continue(());
             }
-            let previous = ctx.worker.doc.session.automation_record_tracks().to_vec();
-            if !ctx.worker.doc.session.set_automation_record_tracks(tracks) {
+            let previous = ctx.worker.doc.session.automation_record_enabled;
+            if previous == enabled {
                 return ControlFlow::Continue(());
             }
+            ctx.worker.doc.session.automation_record_enabled = enabled;
             if !ctx.worker.io.events.resident_publication_enabled()
                 || !(ctx.worker.doc.session.uses_ordinary_worker_publication()
                     || ctx.worker.media.resident_snapshot.is_some())
@@ -520,28 +521,24 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             let Some(sink) = ctx.worker.io.events.resident_audio() else {
                 return ControlFlow::Continue(());
             };
-            let result = ctx
-                .worker
-                .doc
-                .session
-                .prepare_resident_automation_record_tracks(
-                    hex_engine::AudioSourceContext {
-                        project_generation: ctx.worker.doc.project_generation,
-                        editor_revision: ctx.worker.doc.revision,
-                    },
-                    sink,
-                    ctx.worker.io.export_lane.admission_with_resident_owners(
-                        ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
-                            hex_engine::native_device_resources::ControlSamplerSelection {
-                                sources: ctx.worker.media.current_sources.as_ref(),
-                                prepared: Some(prepared),
-                            }
-                        }),
-                        ctx.worker.media.resident_seek.as_ref(),
-                        ctx.worker.media.resident_preview.as_ref(),
-                    ),
-                    current,
-                );
+            let result = ctx.worker.doc.session.prepare_resident_automation_inputs(
+                hex_engine::AudioSourceContext {
+                    project_generation: ctx.worker.doc.project_generation,
+                    editor_revision: ctx.worker.doc.revision,
+                },
+                sink,
+                ctx.worker.io.export_lane.admission_with_resident_owners(
+                    ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
+                        hex_engine::native_device_resources::ControlSamplerSelection {
+                            sources: ctx.worker.media.current_sources.as_ref(),
+                            prepared: Some(prepared),
+                        }
+                    }),
+                    ctx.worker.media.resident_seek.as_ref(),
+                    ctx.worker.media.resident_preview.as_ref(),
+                ),
+                current,
+            );
             match result {
                 Ok(snapshot) => {
                     ctx.worker.media.compiled =
@@ -549,10 +546,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     ctx.worker.media.resident_snapshot = Some(snapshot);
                 }
                 Err(reason) => {
-                    ctx.worker
-                        .doc
-                        .session
-                        .set_automation_record_tracks(previous);
+                    ctx.worker.doc.session.automation_record_enabled = previous;
                     ctx.outcome.error = Some(hex_storage::text::lowercase_outside_verbatim(
                         &reason.to_string(),
                     ));

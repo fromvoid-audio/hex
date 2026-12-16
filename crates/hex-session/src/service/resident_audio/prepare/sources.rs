@@ -17,7 +17,7 @@ impl Inputs<'_> {
     ) -> Result<Option<Snapshot>, SessionError> {
         if !(offline.is_none()
             && self.native_parameter_input.is_none()
-            && self.automation_record_tracks.is_empty()
+            && !self.automation_record_enabled
             && self.plugin_effect.is_none()
             && self.device_insert_control.is_none()
             && !self.restoring_plugin_state
@@ -366,13 +366,8 @@ impl Inputs<'_> {
         let offline = options.offline;
         let is_offline = options.is_offline_bounce || offline.is_some();
         let work = resources.compiler_scan_work_on_control(project)?;
-        let external_inputs = if !is_offline
-            && (!self.automation_record_tracks.is_empty() || project.has_writing_automation_modes())
-        {
-            hex_engine::armed_track_native_parameter_targets(
-                project,
-                self.automation_record_tracks,
-            )?
+        let external_inputs = if !is_offline && self.automation_record_enabled {
+            hex_engine::global_native_parameter_targets(project)?
         } else {
             Vec::new()
         };

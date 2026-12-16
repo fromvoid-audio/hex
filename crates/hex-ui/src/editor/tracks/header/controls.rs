@@ -405,15 +405,6 @@ impl EditorView {
                     .child(activator)
                     .children([gain_lane, sends])
                     .child(processing_bypass)
-                    .child(
-                        self.automation_mode_pill(
-                            hex_project::AutomationModeOwner::Track(track_id),
-                            false,
-                            cx,
-                        )
-                        .w(px(36.0))
-                        .px_0(),
-                    )
                     .child(div().flex_1())
                     .child(self.sample_arm_button(sample_source, cx))
                     .child(solo)

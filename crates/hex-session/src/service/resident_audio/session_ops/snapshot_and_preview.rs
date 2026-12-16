@@ -55,7 +55,7 @@ impl Session {
     ) -> Result<Inputs<'a>, SessionError> {
         Ok(Inputs {
             native_parameter_input: None,
-            automation_record_tracks: &self.automation_record_tracks,
+            automation_record_enabled: self.automation_record_enabled,
             plugin_effect: None,
             device_insert_control: None,
             restoring_plugin_state: false,
@@ -92,7 +92,7 @@ impl Session {
     ) -> Result<Snapshot, SessionError> {
         let inputs = Inputs {
             native_parameter_input: None,
-            automation_record_tracks: &self.automation_record_tracks,
+            automation_record_enabled: self.automation_record_enabled,
             plugin_effect: None,
             device_insert_control: None,
             restoring_plugin_state: false,
@@ -523,7 +523,7 @@ impl Session {
         )
     }
 
-    pub(in crate::service) fn prepare_resident_automation_record_tracks(
+    pub(in crate::service) fn prepare_resident_automation_inputs(
         &self,
         context: hex_engine::AudioSourceContext,
         sink: &mut dyn WorkerAudioSink,

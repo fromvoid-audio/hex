@@ -497,12 +497,7 @@ impl EditorView {
                         .items_center()
                         .justify_center()
                         .gap(px(2.0))
-                        .child(self.return_tap_button(track, cx))
-                        .child(self.automation_mode_pill(
-                            hex_project::AutomationModeOwner::Return(id),
-                            true,
-                            cx,
-                        )),
+                        .child(self.return_tap_button(track, cx)),
                 );
             }
             col = col

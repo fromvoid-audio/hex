@@ -537,7 +537,7 @@ fn successive_native_takes_keep_the_arm_and_refusals_keep_the_recovery_file() {
 }
 
 #[test]
-fn set_automation_record_tracks_enables_unarmed_native_device_take_commit() {
+fn global_record_admits_native_device_take_without_track_arm() {
     use DeviceAutomationTakeAction as Action;
     use DeviceAutomationTakeProgress as Progress;
     use hex_lattice_contract::ParameterValue;
@@ -627,10 +627,10 @@ fn set_automation_record_tracks_enables_unarmed_native_device_take_commit() {
         .store(true, Ordering::Release);
 
     // Prepare automation record tracks — NO ArmNativeParameterRecording!
-    let prepared = submit(Request::SetAutomationRecordTracks {
+    let prepared = submit(Request::SetAutomationRecord {
         project_generation: 0,
         revision,
-        tracks: vec![armed_track],
+        enabled: true,
     });
     assert!(prepared.error.is_none(), "{:?}", prepared.error);
     assert_eq!(*observed.native_parameter_input.lock().unwrap(), None);
@@ -668,7 +668,7 @@ fn set_automation_record_tracks_enables_unarmed_native_device_take_commit() {
         (event, progress)
     };
 
-    // Unarmed track's parameter must still be refused.
+    // Both tracks are eligible, but a stale audio revision must still be refused.
     let unarmed_scope = DeviceAutomationTakeScope {
         target: unarmed_target.into(),
         stamp: DraftProvenance {
@@ -681,7 +681,9 @@ fn set_automation_record_tracks_enables_unarmed_native_device_take_commit() {
             gesture_serial: 1,
         },
     };
-    assert_eq!(send(unarmed_scope, Action::Begin).1, Progress::Refused);
+    let mut stale = unarmed_scope;
+    stale.stamp.audio_revision = audio_revision.saturating_sub(1);
+    assert_eq!(send(stale, Action::Begin).1, Progress::Refused);
 
     // Armed track's parameter starts, appends, finishes, and commits without per-parameter arm.
     let armed_scope = DeviceAutomationTakeScope {
@@ -815,8 +817,8 @@ fn commit_midi_take_reconciles_gesture_barrier_and_tuning_gesture_guards_arm_and
         Arc::new(MidiTakeBinding::capture(&with_clip.state.project, track, clip).unwrap());
 
     // 1. Begin a tuning gesture; ArmGainRecording, ArmNativeParameterRecording,
-    //    ReloadPlugin, and SetAutomationRecordTracks must all respect the active
-    //    tuning gesture without mutating automation_record_tracks.
+    //    ReloadPlugin, and SetAutomationRecord must all respect the active
+    //    tuning gesture without mutating automation_record_enabled.
     let modified_tuning = hex_tuning::ProjectTuning::new(
         true,
         hex_tuning::Scale::equal(19),
@@ -859,13 +861,13 @@ fn commit_midi_take_reconciles_gesture_barrier_and_tuning_gesture_guards_arm_and
     });
     assert!(reload.error.is_some());
 
-    // SetAutomationRecordTracks during active gesture must NOT mutate session state
+    // SetAutomationRecord during active gesture must NOT mutate session state
     // (so retrying after the gesture ends publishes cleanly instead of no-oping).
     let pub_before = observed.publications.lock().unwrap().len();
-    let _ignored_during_gesture = submit(Request::SetAutomationRecordTracks {
+    let _ignored_during_gesture = submit(Request::SetAutomationRecord {
         project_generation: 0,
         revision: rev,
-        tracks: vec![track],
+        enabled: true,
     });
     assert_eq!(observed.publications.lock().unwrap().len(), pub_before);
 
@@ -915,16 +917,16 @@ fn commit_midi_take_reconciles_gesture_barrier_and_tuning_gesture_guards_arm_and
         1
     );
 
-    // 4. Retrying SetAutomationRecordTracks after gesture finalized actually publishes!
+    // 4. Retrying SetAutomationRecord after gesture finalized actually publishes!
     let pub_after_commit = observed.publications.lock().unwrap().len();
-    let armed_after = submit(Request::SetAutomationRecordTracks {
+    let armed_after = submit(Request::SetAutomationRecord {
         project_generation: 0,
         revision: valid_midi.state.revision,
-        tracks: vec![track],
+        enabled: true,
     });
     assert!(armed_after.error.is_none(), "{:?}", armed_after.error);
     assert!(
         observed.publications.lock().unwrap().len() > pub_after_commit,
-        "retrying SetAutomationRecordTracks after active gesture must publish, not no-op"
+        "retrying SetAutomationRecord after active gesture must publish, not no-op"
     );
 }

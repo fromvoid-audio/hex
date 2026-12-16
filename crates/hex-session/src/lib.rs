@@ -354,7 +354,7 @@ pub struct Session {
     max_resident_frames: u64,
     resident_waveform_bins: usize,
     resident_waveform_bytes: usize,
-    automation_record_tracks: Vec<hex_project::TrackId>,
+    automation_record_enabled: bool,
 }
 
 /// Public and private editing paths share the same media-custody boundary.
@@ -413,25 +413,6 @@ impl Session {
 
     pub fn project(&self) -> &Project {
         self.editor.project()
-    }
-
-    pub(crate) fn automation_record_tracks(&self) -> &[hex_project::TrackId] {
-        &self.automation_record_tracks
-    }
-
-    pub(crate) fn set_automation_record_tracks(
-        &mut self,
-        mut tracks: Vec<hex_project::TrackId>,
-    ) -> bool {
-        let project = self.editor.project();
-        tracks.retain(|track| project.track(*track).is_some());
-        tracks.sort_unstable();
-        tracks.dedup();
-        if self.automation_record_tracks == tracks {
-            return false;
-        }
-        self.automation_record_tracks = tracks;
-        true
     }
 
     /// A captured import or relink commonly retains the current immutable project.
