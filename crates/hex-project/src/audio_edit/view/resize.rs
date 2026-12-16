@@ -813,9 +813,28 @@ pub fn preview_audio_view_resize(
     operation: AudioViewResizeOperation,
 ) -> Result<Clip, Invalid> {
     if let AudioViewResizeOperation::Slide { ticks } = operation {
-        let preview = slide(clip, tempo, asset_playback_frames, ticks)?;
+        let mut preview = slide(clip, tempo, asset_playback_frames, ticks)?;
         if (preview.start(), preview.duration()) != (clip.start(), clip.duration()) {
             return Err(Invalid("slide would change the audio clip bounds"));
+        }
+        // A clip-sized fade can still belong to the source clock, e.g. after
+        // enabling musical timing. Keep it at the gate across slides and wraps.
+        let fade = clip.retained_fade();
+        if !fade.is_neutral() && clip.projected_outer_fade(tempo)?.is_none() {
+            if fade.span() == clip.duration() && fade.offset() == 0 {
+                preview = preview.with_authored_outer_fade(tempo, fade)?;
+            } else if clip.audio_edit().is_none()
+                && let Some(edit) = preview.audio_edit_mut()
+            {
+                // A plain split can retain a partial frame envelope. Preserve its age.
+                let domain = Arc::make_mut(&mut edit.domain);
+                domain.fade = fade;
+                domain.fade_clock = crate::AudioClipFadeClock::Outer;
+                domain.fade_start = 0;
+            }
+        }
+        if let Some(edit) = preview.audio_edit() {
+            edit.validate(&preview, tempo, asset_playback_frames)?;
         }
         return Ok(preview);
     }
@@ -904,10 +923,6 @@ fn slide(clip: &Clip, tempo: &TempoMap, frames: u64, ticks: i64) -> Result<Clip,
     });
     result.edit = Some(Arc::new(next));
     super::commands::project_clip(&mut result, tempo)?;
-    result
-        .audio_edit()
-        .ok_or(Invalid("audio slide lost its root"))?
-        .validate(&result, tempo, frames)?;
     Ok(result)
 }
 

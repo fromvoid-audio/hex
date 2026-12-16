@@ -354,7 +354,28 @@ impl EditorView {
             ink,
         } = spec;
         let (visible_start, visible_end) = (visible.start, visible.end);
-        if self.audio_scope_preview_active(clip.id(), state)
+        // A slide changes the read positions, so the accepted output peaks
+        // can be stale or absent. Project the live placement and its fixed
+        // fades over the asset when the frame renderer supports the source.
+        let displayed = if self.displaying_audio_slide(clip.id())
+            && let Some(waveform) = state.waveforms.get(&clip.asset())
+            && let Some(projection) = crate::editor::waveform_frame::Projection::new(
+                &state.project,
+                clip,
+                waveform,
+                None,
+                None,
+                None,
+            ) {
+            Some((
+                std::sync::Arc::clone(waveform),
+                crate::editor::waveform_geometry::WaveformMapping::Frame {
+                    projection: std::sync::Arc::new(projection),
+                    clock: crate::editor::waveform_frame::Clock::Arrangement,
+                    fallback: None,
+                },
+            ))
+        } else if self.audio_scope_preview_active(clip.id(), state)
             && let Some(original) = state
                 .project
                 .clip(clip.id())
@@ -375,8 +396,9 @@ impl EditorView {
                 grid,
             )
             .unwrap_or_else(|| div().absolute().inset_0());
-        }
-        let displayed = self.resolve_audio_waveform_source(state, clip, visible_start, visible_end);
+        } else {
+            self.resolve_audio_waveform_source(state, clip, visible_start, visible_end)
+        };
         let transient_fade = self.fade_preview(clip.id()).is_some();
         let body = match displayed {
             Some((waveform, mapping)) => {

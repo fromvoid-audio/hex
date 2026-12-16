@@ -2773,3 +2773,91 @@ fn command_option_slides_clip_content_through_release_and_undo(cx: &mut TestAppC
         }
     }
 }
+
+#[gpui::test]
+fn content_slide_keeps_faded_waveform_through_repaint_and_release(cx: &mut TestAppContext) {
+    check_faded_slide(cx, false);
+}
+
+#[gpui::test]
+fn content_slide_keeps_faded_loop_waveform(cx: &mut TestAppContext) {
+    check_faded_slide(cx, true);
+}
+
+fn check_faded_slide(cx: &mut TestAppContext, looping: bool) {
+    use hex_session::service::Request;
+    let (_files, handle, editor) = upper_rail_owned_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(px(1280.0), px(800.0)));
+    visual.run_until_parked();
+    let fade = hex_project::ClipFade::new(96_000, 0, 12000, 22000).unwrap();
+    let id = editor.update(&mut visual, |v, _| {
+        let clip = v.state.as_ref().unwrap().project.tracks()[0].clips()[0].id();
+        assert!(v.enqueue(Request::Edit(
+            hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade }.into()
+        )));
+        clip
+    });
+    pump_move(&editor, &mut visual);
+    if looping {
+        editor.update(&mut visual, |v, _| {
+            assert!(v.enqueue(Request::Edit(
+                hex_project::ClipCommand::SetClipLooping { clip: id, looping }.into()
+            )));
+        });
+        pump_move(&editor, &mut visual);
+    }
+    let mods = Modifiers {
+        platform: true,
+        alt: true,
+        ..Default::default()
+    };
+    let cache = editor.read_with(&visual, |v, _| {
+        std::rc::Rc::clone(&v.timeline_caches.waveform_geometry_cache)
+    });
+    for dx in [18., -30., 16.] {
+        let bounds = visual
+            .debug_bounds(selector(format!("clip-visual-{}", id.value())))
+            .unwrap();
+        let down = visual
+            .debug_bounds(selector(format!("clip-drag-surface-{}", id.value())))
+            .unwrap()
+            .center();
+        let to = point(down.x + px(dx), down.y);
+        visual.simulate_mouse_down(down, MouseButton::Left, mods);
+        for release in [false, true] {
+            cache.borrow_mut().clear_paint_samples();
+            if release {
+                visual.simulate_mouse_up(to, MouseButton::Left, mods);
+            } else {
+                visual.simulate_mouse_move(to, MouseButton::Left, mods);
+            }
+            visual.run_until_parked();
+            editor.read_with(&visual, |v, _| {
+                let shown = v
+                    .pending_clip_loop_audio(id)
+                    .expect("held or pending slide");
+                assert!(
+                    cache
+                        .borrow()
+                        .painted_waveforms()
+                        .iter()
+                        .any(|paint| bounds.contains(&paint.bounds.center())
+                            && paint.ordinates[0].1 - paint.ordinates[0].0 > 1.),
+                    "missing waveform on slide {dx}, released={release}"
+                );
+                let tempo = v.state.as_ref().unwrap().project.tempo_map();
+                assert_eq!(
+                    shown
+                        .projected_outer_fade(tempo)
+                        .unwrap()
+                        .unwrap()
+                        .frame_playback_envelope()
+                        .unwrap(),
+                    fade
+                );
+            });
+        }
+        pump_move(&editor, &mut visual);
+    }
+}

@@ -353,6 +353,16 @@ impl EditorView {
             _ => None,
         }
     }
+    pub(super) fn displaying_audio_slide(&self, id: ClipId) -> bool {
+        matches!(
+            self.displayed_loop_preview(),
+            Some(Preview::Audio {
+                clip,
+                edit: AudioEdit::Resize(AudioViewResizeOperation::Slide { .. }),
+            }) if clip.id() == id
+        )
+    }
+
     pub(super) fn pending_clip_loop_audio(&self, clip: ClipId) -> Option<&Clip> {
         self.pending_audio_clip_loop()
             .filter(|preview| preview.id() == clip)

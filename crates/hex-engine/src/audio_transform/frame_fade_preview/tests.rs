@@ -1177,6 +1177,12 @@ fn content_slide_renders_silence_or_wraps_at_fixed_edges() {
         let (mut editor, clip, media) = fixture(1024, looping);
         let context = AudioTransformPreparation::default();
         let original = render(&prepare(&editor, &media, &context), 0, 1024, 127);
+        let fade = ClipFade::new(1024, 0, 213, 287).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+            ))
+            .unwrap();
         for ticks in [-1337, -113, 113, 1337] {
             editor
                 .execute(Command::from(
@@ -1195,7 +1201,8 @@ fn content_slide_renders_silence_or_wraps_at_fixed_edges() {
                     original.get(read as usize).copied().unwrap_or_default()
                 };
                 assert_eq!(
-                    *sample, expected,
+                    *sample,
+                    expected.map(|value| value * fade.gain_at(frame as u64)),
                     "loop={looping}, ticks={ticks}, frame={frame}"
                 );
             }

@@ -639,6 +639,13 @@ fn duplicate_range_preserves_source_grows_container_and_undoes_atomically() {
 fn content_slide_retains_both_edges_and_recovers_from_silence() {
     for musical in [false, true] {
         let (mut editor, clip) = imported(96000);
+        let fade = crate::ClipFade::new(96000, 0, 12000, 22000).unwrap();
+        editor
+            .execute(Command::from(crate::ClipCommand::SetClipFadeEnvelope {
+                clip,
+                fade,
+            }))
+            .unwrap();
         if musical {
             editor
                 .execute(Command::from(crate::ClipCommand::SetAudioClipMusical {
@@ -669,6 +676,18 @@ fn content_slide_retains_both_edges_and_recovers_from_silence() {
             assert_eq!((placed.start(), placed.duration()), (0, 96000));
             let projection =
                 crate::AudioViewProjection::new(placed, editor.project().tempo_map()).unwrap();
+            assert_eq!(
+                placed
+                    .visible_corner_fade(editor.project().tempo_map())
+                    .unwrap(),
+                fade
+            );
+            assert!(
+                placed
+                    .projected_outer_fade(editor.project().tempo_map())
+                    .unwrap()
+                    .is_some()
+            );
             match step {
                 0 => assert_eq!(projection.occurrence_count(), 0),
                 1 => assert_eq!(placed.audio_events().events[0].start, 2 * length as u64),
