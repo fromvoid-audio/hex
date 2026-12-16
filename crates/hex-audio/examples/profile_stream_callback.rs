@@ -22,6 +22,10 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 const SOURCES: usize = 100;
+// Readiness covers current and successor pages for each source. One
+// additional page stays outside the cache for worker turnover.
+const READINESS_EXTENTS: usize = SOURCES * 2;
+const MIN_POOL_PAGES: usize = READINESS_EXTENTS + 1;
 const PAGES: usize = 4;
 const RATE: u32 = 48_000;
 const BLOCK: usize = 128;
@@ -38,12 +42,12 @@ fn percentile(sorted: &[u128], percent: usize) -> u128 {
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let pool_pages = match args.as_slice() {
-        [] => SOURCES * 2 + 1,
+        [] => MIN_POOL_PAGES,
         [size] => size.parse::<usize>()?,
         _ => return Err("usage: profile_stream_callback [pool pages]".into()),
     };
-    if !(SOURCES + 1..=1024).contains(&pool_pages) {
-        return Err("pool pages must be between 101 and 1024".into());
+    if !(MIN_POOL_PAGES..=1024).contains(&pool_pages) {
+        return Err(format!("pool pages must be between {MIN_POOL_PAGES} and 1024").into());
     }
     let setup = Instant::now();
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
@@ -177,14 +181,14 @@ fn main() -> Result<(), Box<dyn Error>> {
             max_retained_data_bytes: 128 * 1024 * 1024,
             max_construction_peak_data_bytes: 128 * 1024 * 1024,
         },
-        SOURCES * 2,
+        READINESS_EXTENTS,
         2 * 1024 * 1024,
     )?;
     let token = control
         .register_audio_candidate_domain_with_readiness(
             domain,
             hex_stream::StreamReadinessReservation {
-                extents_per_role: SOURCES * 2,
+                extents_per_role: READINESS_EXTENTS,
             },
         )
         .map_err(|error| format!("domain registration: {}", error.reason))?;
