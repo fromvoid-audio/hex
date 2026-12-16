@@ -29,6 +29,7 @@ def check_export(output):
 def workloads():
     soak = build("hex-audio", "profile_endurance_soak", "allocation-probe", example=True)
     live = build("hex-engine", "session_and_live")
+    handoff = build("hex-engine", "profile_session_handoff", example=True)
     edits = build("hex-project", "profile_edits", example=True)
     midi = build("hex-session", "profile_midi_edits", example=True)
     session = build("hex-session", "session_and_project")
@@ -36,6 +37,8 @@ def workloads():
         ([soak], check_soak),
         ([live, "--ignored", "--test-threads=1", "mixed_profile_oracle_100_track_soak"],
          lambda output: require_tests(output, 2)),
+        ([handoff], None),
+        ([handoff, "--loop-tempo"], None),
         ([edits], None),
         ([session, "--test-threads=1"], check_workflows),
         ([midi], None),

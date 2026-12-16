@@ -8,6 +8,8 @@ use support::session_fixture::{self, RATE};
 
 const SAMPLES: usize = 100;
 const BLOCK: usize = 64;
+const FADE_FRAMES: usize = RATE.div_ceil(200) as usize;
+const _: () = assert!(BLOCK < FADE_FRAMES);
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut arguments = std::env::args().skip(1);
@@ -39,6 +41,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         .first()
         .ok_or("missing fixture track")?
         .id();
+    // Only track zero changes. Render its finite source at unity, then apply
+    // the live 5 ms fader transition before summing the remaining tracks.
+    let mut source = editor.project().snapshot();
+    let balance = source.tracks[0].balance;
+    let mut current =
+        hex_engine::PreparedTrackMix::new(source.tracks[0].gain, balance, false)?.channel_gain();
+    source.tracks[0].gain = 1.0;
+    source.tracks[0].balance = 0.0;
+    let oracle =
+        session_fixture::finite_oracle(&hex_project::Project::from_snapshot(source)?, loop_tempo)?;
     let mut timings = Vec::with_capacity(SAMPLES);
     let mut checksum = 0_u64;
     for sample in 0..SAMPLES {
@@ -73,18 +85,31 @@ fn main() -> Result<(), Box<dyn Error>> {
         {
             return Err("handoff changed transport cursors".into());
         }
-        let oracle = session_fixture::finite_oracle(editor.project(), loop_tempo)?;
+        let target =
+            hex_engine::PreparedTrackMix::new(editor.project().tracks()[0].gain(), balance, false)?
+                .channel_gain();
         let mut expected = [[0.0; 2]; BLOCK];
-        {
-            let mut finite = hex_engine::Renderer::new(&oracle);
-            finite.seek(cut);
-            finite.play();
-            finite.render(&mut expected)?;
+        oracle.tracks()[0].render_additive(cut, &mut expected)?;
+        // Edits arrive every 64 frames, before the previous ramp can finish.
+        for (offset, frame) in expected.iter_mut().enumerate() {
+            let remaining = FADE_FRAMES - offset;
+            for channel in 0..2 {
+                current[channel] += (target[channel] - current[channel]) / remaining as f32;
+                frame[channel] *= current[channel];
+            }
         }
+        for other in &oracle.tracks()[1..] {
+            other.render_additive(cut, &mut expected)?;
+        }
+        oracle.master_mix().apply(&mut expected);
         let mut actual = [[0.0; 2]; BLOCK];
         candidate.render(&mut actual)?;
-        if actual != expected {
-            return Err("handoff PCM differs from independent finite compiler oracle".into());
+        if let Some(offset) = actual.iter().zip(expected).position(|(a, b)| *a != b) {
+            return Err(format!(
+                "handoff {sample} at {cut} + {offset}: expected {:?}, got {:?}",
+                expected[offset], actual[offset]
+            )
+            .into());
         }
         for frame in black_box(actual) {
             checksum = checksum.wrapping_add(u64::from(frame[0].to_bits()));
