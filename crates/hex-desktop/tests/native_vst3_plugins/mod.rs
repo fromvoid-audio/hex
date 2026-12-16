@@ -3031,7 +3031,21 @@ fn held_vst3_preparation_accepts_eq_change(through_gesture: bool) {
     let binding = h.plugin_progress.lock().unwrap().binding.unwrap();
     let parameter = ParameterId::from_static(202);
     let value = ParameterValue::Float(0.5);
-    let mut applied = applied;
+    let assert_eq_gain = |h: &ResidentHarness| {
+        for _ in 0..16 {
+            h.render();
+        }
+        let settled = h.render();
+        assert!(
+            settled
+                .into_iter()
+                .flatten()
+                .all(|sample| (sample - 0.125).abs() < 1e-5),
+            "accepted EQ output gain did not settle: first={:?}, last={:?}",
+            settled[0],
+            settled[63],
+        );
+    };
     let edited = if through_gesture {
         let key = GestureKey {
             generation: request.context.project_generation,
@@ -3050,7 +3064,10 @@ fn held_vst3_preparation_accepts_eq_change(through_gesture: bool) {
         assert!(change.gesture_ack.unwrap().accepted);
         assert_eq!(change.state.project, before.state.project);
         assert!(change.plugin_effect_complete.is_empty());
-        (applied, _) = h.applied(applied);
+        // The live parameter changes PCM without publishing another graph.
+        assert_eq_gain(&h);
+        let status = h.audio.as_ref().unwrap().status().unwrap();
+        assert_eq!(status.applied_revision.load(Acquire), applied);
 
         resume.send(()).unwrap();
         let during = h.run(Request::QueryDeviceAutomationCloseSafety { request_id: 7 });
@@ -3077,19 +3094,7 @@ fn held_vst3_preparation_accepts_eq_change(through_gesture: bool) {
     assert_eq!(edited.state.revision, before.state.revision + 1);
     let (_, metadata) = h.applied(applied);
     assert_eq!(metadata.context.editor_revision, edited.state.revision);
-    for _ in 0..16 {
-        h.render();
-    }
-    let settled = h.render();
-    assert!(
-        settled
-            .into_iter()
-            .flatten()
-            .all(|sample| (sample - 0.125).abs() < 1e-5),
-        "accepted EQ output gain did not settle: first={:?}, last={:?}",
-        settled[0],
-        settled[63],
-    );
+    assert_eq_gain(&h);
 
     if !through_gesture {
         resume.send(()).unwrap();
