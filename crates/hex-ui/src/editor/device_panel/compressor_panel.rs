@@ -17,6 +17,7 @@ use hex_project::DeviceId;
 use hex_session::device_gesture::GestureTarget;
 
 pub(super) mod display;
+mod kick;
 pub(super) mod sidechain;
 
 pub(super) const FRAME_WIDTH: f32 = crate::device_composition::COMPRESSOR_FRAME_WIDTH;
@@ -120,23 +121,22 @@ pub(super) fn render_body(
 ) -> Stateful<Div> {
     let active_theme = theme::ActiveTheme::get(cx);
     let device = model.id();
+    let keyed = view.state.as_ref().is_some_and(|state| {
+        state
+            .project
+            .sidechains()
+            .iter()
+            .any(|route| route.device == device)
+    });
     let mode = view
         .device_panel
         .compressor_modes
         .get(&device)
         .copied()
-        .unwrap_or_else(|| {
-            if view.state.as_ref().is_some_and(|state| {
-                state
-                    .project
-                    .sidechains()
-                    .iter()
-                    .any(|route| route.device == device)
-            }) {
-                display::Mode::Activity
-            } else {
-                display::Mode::Curve
-            }
+        .unwrap_or(if keyed {
+            display::Mode::Activity
+        } else {
+            display::Mode::Curve
         });
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Effect,
@@ -395,23 +395,30 @@ pub(super) fn render_body(
         .child(row("detect", detector))
         .child(row("mode", mode_ctrl))
         .child(row("env", env_ctrl))
-        .child(row("auto", auto_rel))
-        .child(row("mkup", auto_makeup))
+        .child(row("auto rel", auto_rel))
+        .child(row("makeup", auto_makeup))
         .child(row("look", lookahead));
     let sc_col = crate::device_composition::rail_column()
         .w(px(90.0))
         .flex_shrink_0()
         .text_size(px(8.0))
         .child(row("gain", sc_gain))
-        .child(row("blend", sc_mix))
+        .child(row("key %", sc_mix))
         .child(row("eq", sc_eq_mode))
         .child(row("freq", sc_eq_freq))
         .child(row("q", sc_eq_q));
+    let kick_row = (sidechain.is_some()
+        && device_view
+            .parameters
+            .iter()
+            .any(|p| p.descriptor.id == RANGE))
+    .then(|| kick::row(view, cx, device, keyed));
     let extras = crate::device_composition::dense_rail(
         active_theme,
         crate::device_composition::rail_column()
             .text_size(px(8.0))
             .children(sidechain)
+            .children(kick_row)
             .child(
                 div()
                     .flex()

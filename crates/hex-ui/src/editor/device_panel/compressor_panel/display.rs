@@ -118,6 +118,13 @@ struct History {
 }
 
 impl History {
+    fn peak_reduction(&self) -> Option<f32> {
+        self.points
+            .iter()
+            .map(|(_, reading)| reading.reduction)
+            .reduce(f32::max)
+    }
+
     fn update(&mut self, now: Instant, reading: Option<Reading>) {
         let Some(mut reading) = reading else {
             self.points.clear();
@@ -1065,7 +1072,7 @@ impl CompressorDisplayView {
             ("in", style.muted),
             ("out", colors.signal),
             ("key", style.accent),
-            ("gr", colors.near_peak),
+            ("reduction", colors.near_peak),
         ];
         let now = self.now;
         let points: Vec<_> = self
@@ -1109,14 +1116,14 @@ impl CompressorDisplayView {
                     .child(
                         div()
                             .flex()
-                            .gap(px(8.0))
+                            .gap(px(5.0))
                             .children(traces.map(|(label, color)| {
                                 div().text_color(rgb(color)).child(theme::text(label))
                             })),
                     )
-                    .child(theme::text(self.history.points.back().map_or_else(
-                        || "3 s".to_owned(),
-                        |(_, peak)| format!("3 s   {:.1} db gr", peak.reduction),
+                    .child(theme::text(self.history.peak_reduction().map_or_else(
+                        || "3 s · no signal data".to_owned(),
+                        |peak| format!("3 s peak {peak:.1} db"),
                     ))),
             )
             .child(
@@ -1588,10 +1595,13 @@ mod tests {
         let (_, peak) = history.points[0];
         assert_eq!(peak.detector, 0.9);
         assert_eq!([peak.input, peak.output, peak.reduction], [0.5, 0.4, 7.0]);
-        for index in 1..200 {
+        history.update(start + SAMPLE_INTERVAL, Some(sample));
+        assert_eq!(history.peak_reduction(), Some(7.0));
+        for index in 2..200 {
             history.update(start + SAMPLE_INTERVAL * index, Some(sample));
         }
         assert_eq!(history.points.len(), 91);
+        assert_eq!(history.peak_reduction(), Some(6.0));
         let replacement = start + SAMPLE_INTERVAL * 200;
         history.update(
             replacement,
@@ -1602,7 +1612,7 @@ mod tests {
         );
         assert_eq!(history.points.len(), 1);
         history.update(replacement + SAMPLE_INTERVAL, None);
-        assert!(history.points.is_empty());
+        assert_eq!(history.peak_reduction(), None);
     }
 
     #[test]
