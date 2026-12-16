@@ -49,6 +49,18 @@ impl Deref for SourceBinding {
     }
 }
 impl SourceBinding {
+    /// Rebind devices on a detached copy without changing the source registry.
+    pub(crate) fn edit_detached_devices(
+        &mut self,
+        mut edit: impl FnMut(&mut Device) -> Result<(), Invalid>,
+    ) -> Result<(), Invalid> {
+        let definition = Arc::make_mut(&mut self.0.definition);
+        for device in std::iter::once(&mut definition.instrument).chain(&mut definition.effects) {
+            edit(device)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn source_id(&self) -> SourceId {
         self.0.id()
     }

@@ -93,6 +93,9 @@ pub(super) fn clip_edit(value: &hex_project::ClipEdit) -> Description {
 
 pub(super) fn track_clipboard(value: &crate::service::TrackClipboardAction) -> Description {
     match value {
+        crate::service::TrackClipboardAction::Import { source, before } => {
+            describe!("import_track"; ["track" => source.id().value(), "before" => before.map(|id| id.value())]; omitted="source")
+        }
         crate::service::TrackClipboardAction::Copy(value0) => {
             describe!("copy"; ["value0_count" => value0.ids().len(), "value0_first_ids" => FirstIds(value0.ids())]; omitted="")
         }

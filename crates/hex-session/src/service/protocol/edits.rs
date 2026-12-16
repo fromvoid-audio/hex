@@ -69,6 +69,11 @@ impl GainLaneEdit {
 /// control; the service owns clipboard lifetime and existing audio admission.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrackClipboardAction {
+    /// Import a saved track without replacing the worker clipboard.
+    Import {
+        source: crate::service::SavedTrack,
+        before: Option<hex_project::TrackId>,
+    },
     Copy(hex_project::TrackSelectionIds),
     Cut(hex_project::TrackSelectionIds),
     Duplicate {
