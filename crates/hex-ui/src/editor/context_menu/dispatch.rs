@@ -173,8 +173,8 @@ impl EditorView {
                 self.change_browser_rating(path, kind, change, cx)
             }
             EditorContextAction::RevealPath(path) => self.reveal_browser_path(path, cx),
-            EditorContextAction::ProjectStage(path, stage) => {
-                self.assign_project_stage(&path, stage, cx)
+            EditorContextAction::ProjectStage(paths, stage) => {
+                self.assign_project_stage(&paths, stage, cx)
             }
             EditorContextAction::LoadFirstSampler(target) => self.load_first_sampler(target, cx),
             EditorContextAction::CancelSamplerLoad { request_id } => {

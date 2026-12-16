@@ -50,6 +50,26 @@ impl EditorView {
             && self.browser.error.is_none()
     }
 
+    fn selected_project_folders<'a>(
+        &'a self,
+        files: &'a [LibraryEntry],
+    ) -> impl Iterator<Item = &'a PathBuf> {
+        // Projects has file rows only. Include the keyboard focus even when
+        // there is no explicit range or command-click selection.
+        let current = self.browser.selected_index;
+        std::iter::once(current)
+            .chain(
+                self.browser
+                    .selected_indices
+                    .iter()
+                    .copied()
+                    .filter(move |&i| i != current),
+            )
+            .filter_map(|index| files.get(index))
+            .filter(|entry| entry.kind == EntryKind::Directory)
+            .map(|entry| &entry.path)
+    }
+
     pub(super) fn open_project_stage_menu(
         &mut self,
         path: PathBuf,
@@ -57,7 +77,15 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current = self.browser.source_preferences.project_stage(&path);
+        let files = self.browser_visible_entries(cx);
+        let paths: Arc<[PathBuf]> = self.selected_project_folders(&files).cloned().collect();
+        let mut stages = paths
+            .iter()
+            .map(|path| self.browser.source_preferences.project_stage(path));
+        let Some(first) = stages.next() else {
+            return;
+        };
+        let common = stages.all(|stage| stage == first).then_some(first);
         let items: Vec<_> = STAGES
             .into_iter()
             .map(|(stage, label, color)| (Some(stage), label, Some(color)))
@@ -65,10 +93,10 @@ impl EditorView {
             .map(|(stage, label, swatch)| MenuItem {
                 label,
                 swatch,
-                checked: current == stage,
-                action: EditorContextAction::ProjectStage(path.clone(), stage),
+                checked: common == Some(stage),
+                action: EditorContextAction::ProjectStage(Arc::clone(&paths), stage),
             })
-            .chain([crate::editor::context_menu::reveal_path_item(path.clone())])
+            .chain([crate::editor::context_menu::reveal_path_item(path)])
             .collect();
         let previous_focus = self
             .interaction
@@ -95,28 +123,26 @@ impl EditorView {
 
     pub(in crate::editor) fn assign_project_stage(
         &mut self,
-        path: &Path,
+        paths: &[PathBuf],
         stage: Option<ProjectStage>,
         cx: &mut Context<Self>,
     ) {
         if !self.project_stages_available()
-            || self
-                .painted_browser_file_index(
-                    self.browser.selected_index,
-                    path,
-                    EntryKind::Directory,
-                    cx,
-                )
-                .is_none()
+            || !self
+                .selected_project_folders(&self.browser_visible_entries(cx))
+                .eq(paths)
         {
             self.status = "project unavailable · reopen the stage menu".into();
-        } else if let Err(error) = self
-            .browser
-            .source_preferences
-            .set_project_stage(path, stage)
-        {
-            self.error = Some(places_error("could not set project stage", &error).into());
         } else {
+            let mut places = self.browser.source_preferences.clone();
+            for path in paths {
+                if let Err(error) = places.set_project_stage(path, stage) {
+                    self.error = Some(places_error("could not set project stage", &error).into());
+                    cx.notify();
+                    return;
+                }
+            }
+            self.browser.source_preferences = places;
             self.queue_browser_places_save(cx);
         }
         cx.notify();
