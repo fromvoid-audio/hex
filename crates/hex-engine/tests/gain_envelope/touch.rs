@@ -582,9 +582,16 @@ fn detached_effect_tail_freezes_touch_gain_and_current_splice_preserves_history(
         1,
         span(BeatTime::ZERO, end, 2, &[(BeatTime::ZERO, 0.3)]),
     );
-    let mut oracle = playback(&f);
-    oracle.render(&mut [[0.0; 2]; 4]).unwrap();
-    oracle.render(&mut expected).unwrap();
+    let last_gain = ramp(0.0, 0.75, 4);
+    for (i, frame) in unity_effect_history(&f).into_iter().enumerate() {
+        // The replacement touch releases at frame 8, during the handoff.
+        let target = if i < 4 {
+            ramp(0.0, 0.3, i + 5)
+        } else {
+            ramp(ramp(0.0, 0.3, 8), 0.0, i - 3)
+        };
+        expected[i] = frame.map(|x| x * handoff_gain(last_gain, target, i));
+    }
     let mut next = SessionPlayback::new(revision(&f)).unwrap();
     next.try_inherit_state_from(&mut old).unwrap();
     next.render(&mut actual).unwrap();
