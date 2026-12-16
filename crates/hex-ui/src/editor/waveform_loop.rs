@@ -61,8 +61,35 @@ pub(super) fn loop_waveform_view(
                 .as_ref()
                 == Some(request.preview)
         });
+    // A one-shot slide can capture a plain root or prepend empty frames.
+    // Only borrow the old peaks after reproducing that exact transformation.
+    let captured_slide = !same_root && !captured_markers && !request.preview.repeats() && {
+        let old = request.original.audio_event_root();
+        let new = request.preview.audio_edit()?;
+        let cursor = |edit: &hex_project::AudioClipEdit| {
+            i128::from(edit.view_start) + i128::from(edit.placement.map_or(0, |p| p.cycle_phase))
+        };
+        let prefix = new
+            .domain
+            .clock
+            .length()
+            .saturating_sub(old.domain.clock.length());
+        i64::try_from(cursor(new) - cursor(&old) - i128::from(prefix))
+            .ok()
+            .and_then(|ticks| {
+                preview_audio_view_resize(
+                    request.original,
+                    request.tempo,
+                    asset_frames,
+                    AudioViewResizeOperation::Slide { ticks },
+                )
+                .ok()
+            })
+            .as_ref()
+            == Some(request.preview)
+    };
     let mut retimed = false;
-    if !same_root && !captured_markers {
+    if !same_root && !captured_markers && !captured_slide {
         let endpoint = request
             .preview
             .start()
@@ -164,6 +191,8 @@ mod marker_tests {
             .unwrap(),
         );
         for operation in [
+            AudioViewResizeOperation::Slide { ticks: -2 },
+            AudioViewResizeOperation::Slide { ticks: 2 },
             AudioViewResizeOperation::PlayStart { position: 2 },
             AudioViewResizeOperation::ClipEnd { position: 6 },
             AudioViewResizeOperation::ScopeRange {
@@ -200,6 +229,21 @@ mod marker_tests {
                 retimed: false,
             };
             match operation {
+                AudioViewResizeOperation::Slide { ticks } => {
+                    assert_eq!(preview.duration(), 8);
+                    let peaks = |frame| {
+                        projection
+                            .peaks_with_detail(&waveform, frame..frame + 1, 0)
+                            .map(|p| p[0].max)
+                    };
+                    if ticks < 0 {
+                        assert_eq!(peaks(1), None);
+                        assert_eq!(peaks(3), Some(0.1));
+                    } else {
+                        assert_eq!(peaks(0), Some(0.2));
+                        assert_eq!(peaks(6), None);
+                    }
+                }
                 AudioViewResizeOperation::PlayStart { .. } => {
                     assert_eq!(preview.duration(), 6);
                     assert_eq!(

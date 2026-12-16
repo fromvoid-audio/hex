@@ -2,6 +2,10 @@ use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioViewResizeOperation {
+    /// Advance the source by signed domain units under a fixed Arrangement gate.
+    Slide {
+        ticks: i64,
+    },
     /// Slip the first read cursor in the retained root clock while keeping the
     /// Arrangement clip start fixed.
     /// - When unlooped: moves `view_start` to `position` inside `[0, view_end)`,
@@ -566,6 +570,7 @@ pub fn preview_view_resize(
         | AudioViewResizeOperation::CycleEnd { project_frame } => project_frame,
         AudioViewResizeOperation::CycleRange { .. }
         | AudioViewResizeOperation::ScopeRange { .. }
+        | AudioViewResizeOperation::Slide { .. }
         | AudioViewResizeOperation::PlayStart { .. }
         | AudioViewResizeOperation::ClipEnd { .. } => {
             return Err(Invalid("clip-local audio operation was not resolved"));
@@ -588,6 +593,7 @@ pub fn preview_view_resize(
     match operation {
         AudioViewResizeOperation::CycleRange { .. }
         | AudioViewResizeOperation::ScopeRange { .. }
+        | AudioViewResizeOperation::Slide { .. }
         | AudioViewResizeOperation::PlayStart { .. }
         | AudioViewResizeOperation::ClipEnd { .. } => {
             return Err(Invalid("clip-local audio operation was not resolved"));
@@ -806,6 +812,13 @@ pub fn preview_audio_view_resize(
     asset_playback_frames: u64,
     operation: AudioViewResizeOperation,
 ) -> Result<Clip, Invalid> {
+    if let AudioViewResizeOperation::Slide { ticks } = operation {
+        let preview = slide(clip, tempo, asset_playback_frames, ticks)?;
+        if (preview.start(), preview.duration()) != (clip.start(), clip.duration()) {
+            return Err(Invalid("slide would change the audio clip bounds"));
+        }
+        return Ok(preview);
+    }
     let next = preview_view_resize(clip, tempo, operation)?;
     let unchanged_start = matches!(operation, AudioViewResizeOperation::PlayStart { .. })
         && if let Some(content) = next.content_override {
@@ -835,6 +848,67 @@ pub fn preview_audio_view_resize(
         }
         _ => Ok(preview),
     }
+}
+
+// A slide can create a silent prefix, so it needs the materialized preview
+// boundary rather than the allocation-free scalar marker query.
+fn slide(clip: &Clip, tempo: &TempoMap, frames: u64, ticks: i64) -> Result<Clip, Invalid> {
+    let edit = clip.audio_event_root();
+    let placement = edit.placement;
+    let phase = placement.map_or(0, |p| p.cycle_phase);
+    let lead = placement.map_or(0, |p| p.mode.leading_ticks());
+    let cursor = i128::from(edit.view_start) + i128::from(phase)
+        - i128::from(lead)
+        - i128::from(edit.repeat_lead_in.unwrap_or(0))
+        + i128::from(ticks);
+    if clip.repeats() {
+        let start = i128::from(edit.view_start);
+        let period = i128::from(edit.view_end) - start;
+        if period <= 0 {
+            return Err(Invalid("invalid audio loop length"));
+        }
+        let position = (start + (cursor - start).rem_euclid(period)) as u64;
+        return preview_audio_view_resize(
+            clip,
+            tempo,
+            frames,
+            AudioViewResizeOperation::PlayStart { position },
+        );
+    }
+    if edit.content_view.is_some() || edit.processing_projection.is_some() {
+        return Err(Invalid("cannot slide this retained audio view"));
+    }
+    let mut result = clip.clone();
+    let length = placement.map_or_else(
+        || match edit.domain.clock {
+            AudioDomainClock::Frames(_) => AudioDomainClock::Frames(clip.duration()),
+            AudioDomainClock::Beats(_) => {
+                AudioDomainClock::Beats(BeatTime::from_raw(edit.view_end - edit.view_start))
+            }
+        },
+        |p| p.outer_length,
+    );
+    let mut next = edit;
+    if cursor < 0 {
+        crate::audio_event_timeline::prepend_slide_silence(clip, &mut next, (-cursor) as u64)?;
+    }
+    let position =
+        u64::try_from(cursor.max(0)).map_err(|_| Invalid("audio slide exceeds range"))?;
+    let markers = next.loop_bounds();
+    next.view_start = next.view_start.min(position);
+    next.loop_range = (markers != (next.view_start, next.view_end)).then_some(markers);
+    next.placement = Some(AudioViewPlacement {
+        mode: AudioViewMode::Once,
+        outer_length: length,
+        cycle_phase: position - next.view_start,
+    });
+    result.edit = Some(Arc::new(next));
+    super::commands::project_clip(&mut result, tempo)?;
+    result
+        .audio_edit()
+        .ok_or(Invalid("audio slide lost its root"))?
+        .validate(&result, tempo, frames)?;
+    Ok(result)
 }
 
 fn materialize_view_resize(

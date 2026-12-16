@@ -1169,3 +1169,37 @@ fn once_and_exhausted_original_source_ranges_report_authentic_zero() {
         );
     }
 }
+
+#[test]
+fn content_slide_renders_silence_or_wraps_at_fixed_edges() {
+    use crate::audio_transform::tests::render;
+    for looping in [false, true] {
+        let (mut editor, clip, media) = fixture(1024, looping);
+        let context = AudioTransformPreparation::default();
+        let original = render(&prepare(&editor, &media, &context), 0, 1024, 127);
+        for ticks in [-1337, -113, 113, 1337] {
+            editor
+                .execute(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView {
+                        clip,
+                        operation: AudioViewResizeOperation::Slide { ticks },
+                    },
+                ))
+                .unwrap();
+            let moved = render(&prepare(&editor, &media, &context), 0, 1024, 137);
+            for (frame, sample) in moved.iter().enumerate() {
+                let read = frame as i64 + ticks;
+                let expected = if looping {
+                    original[read.rem_euclid(1024) as usize]
+                } else {
+                    original.get(read as usize).copied().unwrap_or_default()
+                };
+                assert_eq!(
+                    *sample, expected,
+                    "loop={looping}, ticks={ticks}, frame={frame}"
+                );
+            }
+            assert!(editor.undo());
+        }
+    }
+}
