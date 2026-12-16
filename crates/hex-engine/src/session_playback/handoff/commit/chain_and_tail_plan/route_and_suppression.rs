@@ -98,11 +98,8 @@ impl SessionPlayback {
         for (old_index, _) in previous.route_state.routes.iter().enumerate() {
             let old_route =
                 effective_midi_route(&previous.revision, &previous.route_state.routes, old_index)?;
-            let Some(new_index) = self
-                .route_state
-                .routes
-                .iter()
-                .position(|route| route.id == old_route.id)
+            let Some(new_index) =
+                super::matching_route(&self.route_state.routes, old_index, old_route.id)
             else {
                 if matches!(
                     old_route.owner,

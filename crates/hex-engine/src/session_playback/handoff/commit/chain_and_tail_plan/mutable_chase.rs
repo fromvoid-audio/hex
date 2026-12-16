@@ -47,11 +47,8 @@ impl SessionPlayback {
         // Keep the prior graph audible until that occurrence is quiescent.
         // Removed/replaced sources still use the detached-tail path below.
         for (new_index, new_route) in self.route_state.routes.iter().enumerate() {
-            let Some(old_index) = previous
-                .route_state
-                .routes
-                .iter()
-                .position(|route| route.id == new_route.id)
+            let Some(old_index) =
+                super::matching_route(&previous.route_state.routes, new_index, new_route.id)
             else {
                 continue;
             };
@@ -99,22 +96,21 @@ impl SessionPlayback {
 
         // Analytic candidates retain their existing no-chase rule. Mutable
         // candidates are checked against owned dispatch proofs below.
+        // The fixed tail bank is normally empty. Avoid scanning every slot per route.
+        let tails = &previous.tails.mutable_instruments;
+        let has_tails = tails.iter().any(Option::is_some);
         for (new_index, new_route) in self.route_state.routes.iter().enumerate() {
-            let old_index = previous
-                .route_state
-                .routes
-                .iter()
-                .position(|route| route.id == new_route.id);
+            let old_index =
+                super::matching_route(&previous.route_state.routes, new_index, new_route.id);
             let active_old_mutable = old_index
                 .and_then(|old_index| previous.mutable_instruments.get(old_index))
                 .and_then(Option::as_ref)
                 .is_some_and(|runtime| !runtime.committed_is_quiescent());
-            let active_old_tail = previous
-                .tails
-                .mutable_instruments
-                .iter()
-                .flatten()
-                .any(|tail| tail.track_id == new_route.id && !tail.committed_is_quiescent());
+            let active_old_tail = has_tails
+                && tails
+                    .iter()
+                    .flatten()
+                    .any(|tail| tail.track_id == new_route.id && !tail.committed_is_quiescent());
             if !active_old_mutable && !active_old_tail {
                 continue;
             }
@@ -143,18 +139,7 @@ impl SessionPlayback {
                 continue;
             }
 
-            let previous_owner = previous
-                .route_state
-                .routes
-                .iter()
-                .find(|route| route.id == new_route.id)
-                .and_then(|route| {
-                    previous
-                        .route_state
-                        .routes
-                        .iter()
-                        .position(|candidate| candidate.id == route.id)
-                })
+            let previous_owner = old_index
                 .map(|index| {
                     effective_midi_route(&previous.revision, &previous.route_state.routes, index)
                         .map(|route| route.owner)
@@ -228,29 +213,28 @@ impl SessionPlayback {
                 .source_routing()
                 .receiver_index(new_index)
                 .unwrap_or(new_index);
-            let source_carried = source_handoff.handles_new(receiver);
-            if analytic_import_new_for_old.contains(&receiver) {
-                continue;
-            }
             let runtime = self
                 .mutable_instruments
                 .get(receiver)
                 .and_then(Option::as_ref);
-            if runtime.is_none() {
+            if runtime.is_none() || analytic_import_new_for_old.contains(&receiver) {
                 continue;
             }
+            let source_carried = source_handoff.handles_new(receiver);
+            let new_route = self
+                .route_state
+                .routes
+                .get(new_index)
+                .ok_or(SessionPlaybackError::UnknownTrack)?;
+            let old_index =
+                super::matching_route(&previous.route_state.routes, new_index, new_route.id);
             // A newly bound contributor supplies future onsets only. Existing
             // contributor edits still require the canonical occurrence proof.
             if source_carried
-                && previous
-                    .route_state
-                    .routes
-                    .iter()
-                    .position(|route| route.id == self.route_state.routes[new_index].id)
-                    .is_none_or(|old| {
-                        previous.revision.source_routing().source(old)
-                            != self.revision.source_routing().source(new_index)
-                    })
+                && old_index.is_none_or(|old| {
+                    previous.revision.source_routing().source(old)
+                        != self.revision.source_routing().source(new_index)
+                })
             {
                 if previous.clocks.interactive_start_frame
                     == Some(previous.clocks.performance_frame)
@@ -261,16 +245,6 @@ impl SessionPlayback {
                 }
                 continue;
             }
-            let new_route = self
-                .route_state
-                .routes
-                .get(new_index)
-                .ok_or(SessionPlaybackError::UnknownTrack)?;
-            let old_index = previous
-                .route_state
-                .routes
-                .iter()
-                .position(|route| route.id == new_route.id);
             if !source_carried
                 && old_index.is_some_and(|old_index| {
                     mutable_continuity_new_for_old.get(old_index) == Some(&new_index)
