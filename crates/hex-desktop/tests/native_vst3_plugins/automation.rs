@@ -511,14 +511,30 @@ fn eq_creation_commits_and_cancels_after_vst3_worker_receives_the_preview() {
         (key, draft)
     };
     let render_preview = |h: &mut ResidentHarness, applied, key, sequence, draft| {
-        let event = edit_with_running_callback(
-            h,
-            Request::device_gesture(GestureRequest::ChangeEqCreation {
-                key,
-                sequence,
-                snapshot: draft,
-            }),
-        );
+        let request = Request::device_gesture(GestureRequest::ChangeEqCreation {
+            key,
+            sequence,
+            snapshot: draft,
+        });
+        let event = if key.token == 1 && sequence == 1 {
+            // Force a real busy borrow after source selection, before compilation.
+            let (attempt, resume) = h.probe_next_native_definition();
+            h.service.submit(request).unwrap();
+            let timeout = Duration::from_secs(2);
+            attempt.recv_timeout(timeout).unwrap();
+            let (held, observed) = std::sync::mpsc::sync_channel(1);
+            let (release, released) = std::sync::mpsc::sync_channel(1);
+            let holder = h.hold_native_work_on_control(held, released);
+            observed.recv_timeout(timeout).unwrap();
+            resume.send(()).unwrap();
+            let busy = attempt.recv_timeout(timeout);
+            release.send(()).unwrap();
+            holder.join().unwrap();
+            busy.expect("observed native definition contention");
+            h.next()
+        } else {
+            edit_with_running_callback(h, request)
+        };
         let ack = event.gesture_ack.unwrap();
         assert!(ack.accepted, "{ack:?}");
         let (applied, metadata) = h.applied(applied);
