@@ -182,7 +182,7 @@ for a reusable sample, drag the rendered audio clip onto a browser folder. for a
 
 ![track 28 during playback. the pale eq curve shows the filter shape. the finer traces show the signal. the selected high shelf reads 566.21 hz.](images/peak.png){width=100%}
 
-1. loop a short passage, select the track and press backtick (`` ` ``). select **eq**. check that the other comparison slot is safe to overwrite.
+1. loop a short passage, select the track and choose **open / focus device chain** from the command palette (`command+shift+p`). select **eq**. check that the other comparison slot is safe to overwrite.
 2. press `;` to copy the active setting to the other slot. press `'` to switch to that copy. enable **grab peak**, hover over the spectrum until it settles and pull a peak down for a bell cut.
 3. scroll over the node to adjust its width. press `'` on successive passes to compare. listen for the ringing to recede without losing the attack.
 
@@ -807,7 +807,7 @@ open **sidechain** to set the detector source and **advanced** for additional co
 
 # working with devices, presets and a/b compare
 
-select a track and press backtick (`` ` ``) to open its device chain in the lower detail strip.
+select a track, press `command+shift+p` and choose **open / focus device chain** to show its devices in the lower detail strip.
 
 ## inserting, organizing, and bypassing devices
 
@@ -1114,6 +1114,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | export audio / stems | `command+shift+e` |
 | undo / redo | `command+z` / `command+shift+z` |
 | play or pause / stop or cancel | `space` / `escape` |
+| toggle record | backtick (`` ` ``) |
 | toggle metronome | `§` |
 | switch workspace (arrangement ↔ console) | `tab` / `shift+tab` |
 | toggle computer midi keyboard | `m` |
@@ -1193,7 +1194,6 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | mixed-range bounce and deactivate sources / keep originals | `shift+b` / `command+shift+b` |
 | drag-drop bounce / merge bounce into destination track | hold `b` / hold `shift+b` while dropping |
 | paste arrangement clipboard as bounced audio | `shift+v` |
-| open the selected track's device chain | backtick (`` ` ``) |
 | previous / next device / select all devices | `left` / `right` / `command+a` |
 | bypass selected devices / collapse or expand device | `/` / `-` or `+` |
 | toggle device a/b / copy active slot to other slot | `'` / `;` |

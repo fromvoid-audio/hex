@@ -316,7 +316,7 @@ impl EditorView {
                 "record mode on · arm a track to record"
             };
         }
-        "record audio or midi into armed tracks"
+        "record audio or midi into armed tracks · `"
     }
 
     fn has_any_armed_track(&self) -> bool {
