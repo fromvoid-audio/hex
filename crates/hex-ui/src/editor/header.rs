@@ -25,6 +25,7 @@ pub(super) fn toolbar_height(width: f32) -> f32 {
     }
 }
 pub(super) const CONTROL_SIZE: f32 = 20.0;
+#[cfg(not(target_os = "windows"))]
 const WINDOW_CONTROL_HIT_SIZE: f32 = 18.0;
 
 pub(super) fn project_title(document_path: Option<&Path>) -> String {
@@ -540,7 +541,8 @@ mod ui_tests {
             let status = visual.debug_bounds("audio output status").unwrap();
             assert!(status.size.width > px(0.0));
             assert!(status.left() >= toolbar.left() && status.right() <= toolbar.right());
-            if cfg!(target_os = "macos") {
+            #[cfg(target_os = "macos")]
+            {
                 let mut right = toolbar.left();
                 for selector in [
                     "window-control-close",
@@ -559,7 +561,9 @@ mod ui_tests {
                     assert!(control.bottom() <= toolbar.top() + px(super::WINDOW_CONTROL_HEIGHT));
                     right = control.right();
                 }
-            } else if cfg!(target_os = "windows") {
+            }
+            #[cfg(target_os = "windows")]
+            {
                 let drag = visual.debug_bounds("window-drag-region").unwrap();
                 assert_eq!(drag.left(), toolbar.left());
                 assert_eq!(drag.right(), toolbar.right());

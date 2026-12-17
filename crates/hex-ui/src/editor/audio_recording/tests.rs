@@ -1,12 +1,11 @@
 use super::*;
 use crate::editor::clip_drag_ui_test::{audio_project, editor_window};
 use gpui::{AppContext, Modifiers, MouseButton, TestAppContext, VisualTestContext};
-use hex_audio::{
-    input_capture::{
-        CoordinatedOutcome, MonitorStream, TakeSetupJob, spawn_coordinated_take_gated,
-    },
-    input_devices::InputDevice,
+use hex_audio::input_capture::{
+    CoordinatedOutcome, MonitorStream, TakeSetupJob, spawn_coordinated_take_gated,
 };
+#[cfg(target_os = "macos")]
+use hex_audio::input_devices::InputDevice;
 use hex_session::service::Request;
 use std::sync::{
     Arc,
