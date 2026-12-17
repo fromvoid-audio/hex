@@ -391,17 +391,32 @@ impl NativeRuntimeChain {
         Ok(true)
     }
 
+    /// Release a live trim between blocks, starting at the last committed sample.
+    /// No new transient command is needed to continue the release after rollback.
+    pub fn release_transient_output_gain(&mut self, identity: ProcessorInstanceIdentity) {
+        for entry in self.live_gain_entries(identity) {
+            host_output_gain_ramp::release_transient(entry);
+        }
+    }
+
     /// Drop an armed output override and its trajectory at a lifecycle fence.
     /// Call between render transactions. Missing input during rendering does
     /// not cross this fence; a delivered Clear can settle without its request.
     pub fn invalidate_transient_output_gain(&mut self, identity: ProcessorInstanceIdentity) {
-        for entry in self.entries.iter_mut().filter(|entry| {
+        for entry in self.live_gain_entries(identity) {
+            host_output_gain_ramp::invalidate_transient(entry);
+        }
+    }
+
+    fn live_gain_entries(
+        &mut self,
+        identity: ProcessorInstanceIdentity,
+    ) -> impl Iterator<Item = &mut RuntimeEntry> {
+        self.entries.iter_mut().filter(move |entry| {
             !entry.automation_frozen
                 && entry.owner == identity.owner()
                 && entry.device_id == identity.device_id()
-        }) {
-            host_output_gain_ramp::invalidate_transient(entry);
-        }
+        })
     }
 
     /// Stage a graph segment through borrowed clocks, optional foreign endpoints,

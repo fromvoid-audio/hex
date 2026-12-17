@@ -62,6 +62,17 @@ pub(super) fn finish_release(entry: &mut RuntimeEntry) {
     }
 }
 
+pub(super) fn release_transient(entry: &mut RuntimeEntry) {
+    if matches!(
+        entry.committed_transient_output_gain,
+        TransientGain::Held(_)
+    ) {
+        entry.committed_transient_output_gain = TransientGain::Releasing;
+        entry.committed_output_gain_ramp =
+            OutputGainRamp::start(entry.committed_host_gains[1], entry.sample_rate);
+    }
+}
+
 pub(super) fn invalidate_transient(entry: &mut RuntimeEntry) {
     if entry.committed_transient_output_gain != TransientGain::Follow {
         entry.committed_transient_output_gain = TransientGain::Follow;

@@ -101,6 +101,26 @@ fn transient_output_set_reversal_clear_and_rollback_survive_missing_requests() {
     let released = render(&mut chain, 240, 64);
     assert_eq!(released[238], INPUT);
     assert_eq!(released[239], INPUT);
+
+    first.fill(INPUT);
+    chain.begin_block();
+    render_command(&mut chain, &mut first, set(-6.0));
+    chain.commit_block();
+    let held = first[72];
+    chain.release_transient_output_gain(identity);
+    chain.begin_block();
+    let mut rolled_back = [INPUT; 64];
+    chain.process_block(&mut rolled_back).unwrap();
+    chain.rollback_block();
+    let release = render(&mut chain, 64, 64);
+    assert_eq!(release, rolled_back);
+    assert!((release[0][0] - held[0]).abs() < 0.001);
+    chain.release_transient_output_gain(identity);
+    let tail = render(&mut chain, 176, 17);
+    assert_ne!(tail[174], INPUT);
+    assert_eq!(tail[175], INPUT);
+
+    first.fill(INPUT);
     chain.begin_block();
     render_command(&mut chain, &mut first, set(-6.0));
     chain.commit_block();

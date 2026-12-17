@@ -552,6 +552,11 @@ impl ClaimedAudioCandidateRuntime {
             .ok_or(crate::Invalid("candidate runtime is not current"))?
             .set_live_parameter_preview(batch)
     }
+    pub fn release_live_parameter_preview(&mut self) {
+        if let Some(runtime) = self.current_playback_mut() {
+            runtime.release_live_parameter_preview();
+        }
+    }
     pub fn clear_live_parameter_preview(&mut self) {
         if let Some(playback) = self.current_playback_mut() {
             playback.clear_live_parameter_preview();
