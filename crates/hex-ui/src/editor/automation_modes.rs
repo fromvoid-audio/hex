@@ -57,6 +57,23 @@ impl ConsoleAutomationState {
     }
 }
 
+/// A Touch toggle occupies one scheduled frame, even at the last frame of a loop.
+fn toggle_end(
+    clock: AutomationPassClock,
+    region: Option<hex_project::LoopRegion>,
+) -> Option<AutomationPassClock> {
+    let mut end = AutomationPassClock {
+        performance_frame: clock.performance_frame.checked_add(1)?,
+        content_frame: clock.content_frame.checked_add(1)?,
+        loop_pass: clock.loop_pass,
+    };
+    if let Some(region) = region.filter(|r| r.enabled() && r.end() == end.content_frame) {
+        end.content_frame = region.start();
+        end.loop_pass = end.loop_pass.checked_add(1)?;
+    }
+    Some(end)
+}
+
 impl EditorView {
     pub(super) fn automation_write_mode(&self) -> Option<AutomationMode> {
         self.automation_record_enabled()
@@ -90,16 +107,13 @@ impl EditorView {
     }
 
     fn current_pass_clock(&self) -> Option<AutomationPassClock> {
-        let status = self.audio_status()?;
-        if !status.playing.load(Acquire) {
-            return None;
-        }
-        let content_frame = status.audible_position.load(Acquire);
-        let performance_frame = status.performance_frame.load(Acquire);
-        Some(AutomationPassClock {
-            performance_frame: performance_frame.max(content_frame),
-            content_frame,
-            loop_pass: 0,
+        // The displayed cursor is latency-compensated. Automation is scheduled
+        // against the applied graph's matching arrangement and performance clocks.
+        let observation = self.capture_transport_snapshot().1?;
+        observation.playing.then_some(AutomationPassClock {
+            performance_frame: observation.performance_frame,
+            content_frame: observation.arrangement_frame,
+            loop_pass: observation.loop_state.map_or(0, |state| state.pass),
         })
     }
 
@@ -182,6 +196,10 @@ impl EditorView {
             return false;
         };
         let Some(clock) = self.current_pass_clock() else {
+            if self.audio_status().is_some_and(|s| s.playing.load(Acquire)) {
+                self.error = Some("automation clock unavailable · try again".into());
+                return true;
+            }
             return false;
         };
         let Some(provenance) = self.current_pass_provenance() else {
@@ -197,46 +215,36 @@ impl EditorView {
             clock,
             value,
         };
-        if self
-            .recording
-            .console_automation
-            .pass
-            .begin_lane_with_mode(&project, provenance, key, event, mode)
-            .is_err()
-        {
-            return false;
-        }
-        if mode.holds_after_release() {
-            let _ = self
-                .recording
-                .console_automation
-                .pass
-                .release_lane(&project, key, clock);
-            self.recording
-                .console_automation
-                .latched_values
-                .insert(key, value);
+        let end = if mode.holds_after_release() {
+            clock
+        } else if let Some(end) = toggle_end(clock, project.loop_region()) {
+            end
         } else {
-            // Touch toggle writes a brief step impulse and commits cleanly.
-            let end = AutomationPassClock {
-                performance_frame: clock.performance_frame.saturating_add(1),
-                content_frame: clock.content_frame.saturating_add(1),
-                loop_pass: clock.loop_pass,
-            };
-            if let Ok(Some(commit)) = self
-                .recording
-                .console_automation
-                .pass
-                .release_lane(&project, key, end)
-                && !commit.is_empty()
-                && let Some(state) = self.state.as_ref()
-            {
-                let _ = self.enqueue(hex_session::service::Request::CommitAutomationPass {
-                    project_generation: self.project_generation,
-                    revision: state.revision,
-                    pass: commit,
-                });
+            self.error = Some("automation clock exhausted".into());
+            return true;
+        };
+        let pass = &mut self.recording.console_automation.pass;
+        if let Err(reason) = pass.begin_lane_with_mode(&project, provenance, key, event, mode) {
+            self.error = Some(reason.into());
+            return true;
+        }
+        match pass.release_lane(&project, key, end) {
+            Ok(None) => {
+                self.recording
+                    .console_automation
+                    .latched_values
+                    .insert(key, value);
             }
+            Ok(Some(commit)) => {
+                if !commit.is_empty() {
+                    self.enqueue(hex_session::service::Request::CommitAutomationPass {
+                        project_generation: self.project_generation,
+                        revision: provenance.canonical_revision,
+                        pass: commit,
+                    });
+                }
+            }
+            Err(reason) => self.error = Some(reason.into()),
         }
         true
     }
@@ -255,20 +263,25 @@ impl EditorView {
         };
         let project = state.project.clone();
         let revision = state.revision;
-        let end = self.current_pass_clock().unwrap_or(AutomationPassClock {
-            performance_frame: 1,
-            content_frame: 1,
-            loop_pass: 0,
-        });
-
-        self.recording.console_automation.latched_values.clear();
-        let Ok(commit) = self.recording.console_automation.pass.flush_all(
+        if !self.recording.console_automation.pass.is_active() {
+            return false;
+        }
+        let Some(end) = self.current_pass_clock() else {
+            self.error = Some("automation clock unavailable · take still pending".into());
+            return false;
+        };
+        let commit = match self.recording.console_automation.pass.flush_all(
             &project,
             end,
             hex_preferences::WriteEndBehavior::StayInWrite,
-        ) else {
-            return false;
+        ) {
+            Ok(commit) => commit,
+            Err(reason) => {
+                self.error = Some(reason.into());
+                return false;
+            }
         };
+        self.recording.console_automation.latched_values.clear();
         if commit.is_empty() {
             return false;
         }
@@ -339,5 +352,130 @@ mod unit_tests {
         state.clear();
         assert!(!state.is_active());
         assert_eq!(state.latched_value(key), None);
+    }
+
+    #[test]
+    fn touch_toggle_at_the_last_frame_releases_on_the_next_pass() {
+        let clock = AutomationPassClock {
+            performance_frame: 91,
+            content_frame: 767,
+            loop_pass: 4,
+        };
+        let region = hex_project::LoopRegion::new(256, 768, true).unwrap();
+        assert_eq!(
+            toggle_end(clock, Some(region)),
+            Some(AutomationPassClock {
+                performance_frame: 92,
+                content_frame: 256,
+                loop_pass: 5,
+            })
+        );
+        assert_eq!(
+            toggle_end(clock, None),
+            Some(AutomationPassClock {
+                performance_frame: 92,
+                content_frame: 768,
+                loop_pass: 4,
+            })
+        );
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn latched_mute_and_bypass_commit_on_both_sides_of_a_loop_wrap(cx: &mut gpui::TestAppContext) {
+        use hex_lattice_contract::{DeviceAutomationTarget, NativeDeviceMetadata};
+        use hex_project::TrackCommand;
+        let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
+            cx,
+            vec![
+                Command::from(TrackCommand::AddTrack {
+                    name: "loop".into(),
+                }),
+                Command::from(hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_devices::utility::UTILITY_DEFINITION
+                        .default_state()
+                        .unwrap(),
+                }),
+                Command::from(TrackCommand::SetLoopRegion {
+                    start: 256,
+                    end: 768,
+                    enabled: true,
+                }),
+            ],
+            false,
+            true,
+        );
+        let editor = fixture.editor.clone();
+        editor.update(cx, |view, _| {
+            view.recording.console_automation.style = WriteStyle::Latch;
+            view.toggle_play();
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(750);
+        let mut started = false;
+        let mut flushed = false;
+        loop {
+            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+            let done = editor.update(cx, |view, cx| {
+                view.tick(cx);
+                assert!(view.error.is_none(), "automation error: {:?}", view.error);
+                let Some(clock) = view.audio_status().and_then(|s| s.transport_observation())
+                else {
+                    return false;
+                };
+                if !flushed && !clock.playing {
+                    return false;
+                }
+                let track = view.state.as_ref().unwrap().project.tracks()[0].id();
+                if !started && clock.arrangement_frame == 640 {
+                    view.toggle_automation_record();
+                    view.toggle_mute(track);
+                    let device = view.state.as_ref().unwrap().project.main_devices()[0].id();
+                    view.toggle_device_bypass(device);
+                    assert!(view.recording.console_automation.has_latched());
+                    started = true;
+                } else if started && !flushed && clock.arrangement_frame == 384 {
+                    view.stop();
+                    assert!(!view.recording.console_automation.has_latched());
+                    flushed = true;
+                }
+                let project = &view.state.as_ref().unwrap().project;
+                let lane = project.track(track).unwrap().mute_lane();
+                if !flushed || clock.playing || lane.is_empty() {
+                    return false;
+                }
+                let bypass = project.main_devices()[0]
+                    .automation_target(DeviceAutomationTarget::HostBypass)
+                    .unwrap();
+                for (frame, value) in [
+                    (255, 0.0),
+                    (256, 1.0),
+                    (383, 1.0),
+                    (384, 0.0),
+                    (639, 0.0),
+                    (640, 1.0),
+                    (767, 1.0),
+                    (768, 0.0),
+                ] {
+                    let beat = project.tempo_map().frame_to_beat(frame).unwrap();
+                    assert_eq!(lane.value_at(beat), Some(value), "mute at frame {frame}");
+                    assert_eq!(
+                        bypass.value_at(beat).map(|v| v.get()).unwrap_or(0.0),
+                        value,
+                        "bypass at frame {frame}"
+                    );
+                }
+                true
+            });
+            if done {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "loop recording timed out: started={started}, flushed={flushed}"
+            );
+            std::thread::yield_now();
+        }
+        fixture.finish(cx);
     }
 }
