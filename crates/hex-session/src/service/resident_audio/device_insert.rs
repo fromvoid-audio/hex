@@ -12,6 +12,7 @@ mod hosted_instrument_move;
 mod hosted_replacement_history;
 mod main_history;
 mod move_history;
+mod native_effect_history;
 mod pending;
 mod resident_session;
 mod stopped_power;

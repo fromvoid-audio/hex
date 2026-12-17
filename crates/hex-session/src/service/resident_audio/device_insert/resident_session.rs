@@ -345,6 +345,21 @@ impl Session {
                     }));
                 }
                 if running_resident
+                    && let Some((edge, operation)) =
+                        native_effect_history::stage(&mut session.editor, redo)?
+                {
+                    return Ok(Some(StagedResidentChange {
+                        edit: StagedChange::History(edge),
+                        operation: if operation == GraphEditOperation::MoveDevice {
+                            Operation::ResidentMoveHistory
+                        } else {
+                            Operation::HostedHistory(operation)
+                        },
+                        hosted_instrument_move: None,
+                        reorder_track: None,
+                    }));
+                }
+                if running_resident
                     && let Some((track, edge)) =
                         session.editor.stage_track_device_reorder_history(redo)?
                     && hosted_effect_reorder::supports_history(

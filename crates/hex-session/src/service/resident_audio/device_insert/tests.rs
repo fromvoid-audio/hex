@@ -987,6 +987,51 @@ fn native_moves_wait_for_the_exact_audio_receipt_and_preserve_noops() {
 }
 
 #[test]
+fn playing_utility_removal_history_waits_for_each_install() {
+    let (service, fixture, _) = service();
+    let run = |request| {
+        service.submit(request).unwrap();
+        receive(&service)
+    };
+    let Some(Created::Track(track)) = run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "source".into(),
+        },
+    )))
+    .created
+    else {
+        panic!("track")
+    };
+    fixture.lock().unwrap().playing = true;
+    let apply = |request| {
+        let pending = run(request);
+        assert!(
+            !pending.request_complete,
+            "premature completion {:?}",
+            pending.status
+        );
+        install_candidate(&service, &fixture)
+    };
+    let inserted = apply(Request::AddNativeDevice {
+        track,
+        class: hex_engine::NativeDeviceClass::Effect,
+        type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static(
+            "hex.utility",
+        )),
+        before: None,
+    });
+    let device = inserted.state.project.track(track).unwrap().devices()[0].id();
+    assert!(apply(Request::Undo).state.project.device(device).is_none());
+    assert_eq!(apply(Request::Redo).state.project, inserted.state.project);
+    let removed = apply(Request::Edit(Command::from(
+        hex_project::DeviceCommand::RemoveDevice(device),
+    )));
+    assert!(removed.state.project.device(device).is_none());
+    assert_eq!(apply(Request::Undo).state.project, inserted.state.project);
+    assert_eq!(apply(Request::Redo).state.project, removed.state.project);
+}
+
+#[test]
 fn native_move_history_waits_for_each_exact_install_and_can_retry_after_cancel() {
     for layout in [
         NativeMoveLayout::Delay,
@@ -1170,6 +1215,11 @@ fn assert_native_move_history(layout: NativeMoveLayout) {
     let compound_project = compound.project().clone();
     assert!(
         move_history::stage(&mut compound, false, false)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        native_effect_history::stage(&mut compound, false)
             .unwrap()
             .is_none()
     );
