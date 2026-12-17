@@ -7,8 +7,8 @@ use hex_lattice::{
     PreparedModulationSource, PreparedModulationState, TuningTable,
 };
 use hex_lattice_contract::{
-    DeviceParameterSnapshot, NativeDeviceMetadata, NativeDeviceState, ParameterValue,
-    validated_parameter_semantics,
+    DeviceParameterSnapshot, NativeDeviceMetadata, NativeDeviceState, ParameterModulation,
+    ParameterValue, validated_parameter_semantics,
 };
 use std::hint::black_box;
 
@@ -97,17 +97,21 @@ fn exercise_fm4_sample_routes(targets: Fm4Targets) {
         let metadata =
             validated_parameter_semantics(&FM4_DEFINITION, &state, descriptor.id).unwrap();
         let prepared = factory.parameter_modulation_semantics(descriptor.id);
-        assert_eq!(prepared, metadata);
-        assert_eq!(
-            prepared.is_some(),
-            matches!(
-                descriptor.id.value(),
-                2 | 3 | 5 | 6 | 8 | 9 | 11 | 12 | 29..=32
-            ) || (!matches!(targets, Fm4Targets::Carriers)
-                && descriptor.id == parameter::modulation(2, 1))
-                || (matches!(targets, Fm4Targets::Edges)
-                    && descriptor.id == parameter::modulation(3, 2))
-        );
+        let mapped = metadata.filter(|s| s.modulation == ParameterModulation::SampleRate);
+        assert_eq!(prepared, mapped, "{:?}", descriptor.id);
+        // Zero-weight edges are available unless they close a cycle through
+        // the fixture's 2 -> 1 or 3 -> 2 -> 1 routing.
+        let id = descriptor.id;
+        let cycle = (!matches!(targets, Fm4Targets::Carriers) && id == parameter::modulation(1, 2))
+            || (matches!(targets, Fm4Targets::Edges)
+                && [parameter::modulation(1, 3), parameter::modulation(2, 3)].contains(&id));
+        let supported = (1..=4).any(|op| {
+            id == parameter::oscillator_level(op)
+                || id == parameter::oscillator_phase(op)
+                || id == parameter::carrier(op)
+                || (!cycle && (1..=4).any(|to| op != to && id == parameter::modulation(op, to)))
+        });
+        assert_eq!(prepared.is_some(), supported, "{id:?}");
     }
     let declared = ids.map(|id| ModulationTarget {
         descriptor: *factory

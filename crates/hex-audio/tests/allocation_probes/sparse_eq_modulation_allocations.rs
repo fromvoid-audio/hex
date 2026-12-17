@@ -120,8 +120,11 @@ fn sparse_eq_output_gain_modulation_follows_the_exact_callback_samples_without_a
         ),
         (0, 0, 0, 0)
     );
+    // Unity sits in the upper 75% of dial travel, from -18 dB to 16x.
+    let depth_db = (18.0 + 20.0 * 16.0_f64.log10()) * 0.03125 / 0.75;
+    let gains = [depth_db, -depth_db].map(|db| 10.0_f64.powf(db / 20.0) as f32);
     for (index, frame) in output.into_iter().enumerate() {
-        let gain = if index % 4 < 2 { 1.5 } else { 0.5 };
+        let gain = gains[index % 4 / 2];
         assert_eq!(frame, dry.map(|sample| sample * gain), "frame {index}");
     }
     assert_eq!(editor.project().device(device).unwrap().state(), &state);
