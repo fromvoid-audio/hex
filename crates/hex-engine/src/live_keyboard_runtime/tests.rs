@@ -942,3 +942,56 @@ mod pitch_domain_tests {
         assert!(frames.iter().flatten().any(|sample| sample.abs() > 1e-6));
     }
 }
+
+#[test]
+fn duplicate_at_voice_limit_preserves_authored_audio_and_rejects_live_press() {
+    use hex_project::{BeatTime, ClipCommand, MidiCommand};
+
+    let (project, track) = fixture();
+    let mut editor = Editor::new(project, 16).unwrap();
+    let length = BeatTime::from_ratio(1, 16).unwrap();
+    let Created::Clip(clip) = editor
+        .execute(Command::from(MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length,
+        }))
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    // The first chord's releases overlap the duplicate's 32 onsets.
+    for pitch in 36..68 {
+        editor
+            .execute(Command::from(MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: length,
+                pitch,
+                velocity: 50,
+                channel: 0,
+            }))
+            .unwrap();
+    }
+    editor
+        .execute(Command::from(ClipCommand::DuplicateClips(vec![clip])))
+        .unwrap();
+    let project = editor.project();
+    let input = Arc::new(ComputerKeyboardInput::default());
+    let mut selected = playback(project, track, &input);
+    let mut authored = Playback::from_prepared(prepared(project));
+    input.set_key(0, Some((72, 100, 1))).unwrap();
+    for player in [&mut selected, &mut authored] {
+        player.apply(PlaybackCommand::Play);
+    }
+    // Render across the join at frame 1500 (120 bpm, 48 kHz).
+    for _ in 0..8 {
+        let mut actual = [[0.0; 2]; 256];
+        let mut expected = actual;
+        selected.render(&mut actual).unwrap();
+        authored.render(&mut expected).unwrap();
+        assert!(expected.iter().flatten().any(|sample| sample.abs() > 1e-6));
+        assert_eq!(actual, expected);
+    }
+    assert!(input.rejected());
+}

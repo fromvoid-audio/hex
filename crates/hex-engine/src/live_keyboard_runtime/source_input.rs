@@ -32,9 +32,8 @@ impl SourceInputState {
                 |next| next.checked_add(1),
             )
             .map_err(|_| Invalid("live source identity exhausted"))?;
-        if source.capacity == 0 {
-            return Err(Invalid("source has no live voice capacity"));
-        }
+        // Authored notes may reserve every voice. Keep the input attached so
+        // normal note admission rejects excess presses without blocking edits.
         Ok(Box::new(Self {
             id: LiveInputId { track, generation },
             capacity: source.capacity,
