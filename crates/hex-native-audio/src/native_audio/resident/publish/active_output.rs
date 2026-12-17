@@ -79,7 +79,6 @@ pub(super) struct ActiveOutputPublication<'a> {
     pub(super) replacing_document: bool,
     pub(super) on_replacement_output: bool,
     pub(super) section_policy: Option<hex_audio::prepared::PublicationPolicy>,
-    pub(super) inserting_device: bool,
     pub(super) hosted_insert: Option<Arc<hex_session::service::PluginEffectControl>>,
     pub(super) observation_slot: usize,
     pub(super) edit_admitted: &'a std::cell::Cell<bool>,
@@ -109,7 +108,6 @@ impl NativeAudioSink {
             replacing_document,
             on_replacement_output,
             section_policy,
-            inserting_device,
             hosted_insert,
             observation_slot,
             edit_admitted,
@@ -374,6 +372,7 @@ impl NativeAudioSink {
                 std::time::Duration::from_secs(5);
             let busy_deadline = replacement_deadline
                 .unwrap_or_else(|| std::time::Instant::now() + NATIVE_GRAPH_BUSY_TIMEOUT);
+            let insert_control = hosted_insert.as_deref().or(device_insert_control);
             let result = loop {
                 let cut = tempo_edit
                     .and_then(|edit| prepare_resident_tempo_cut(control, &retained_playback, edit));
@@ -409,8 +408,7 @@ impl NativeAudioSink {
                 }
                 let bind_insert_receipt =
                     |receipt: &hex_audio::prepared::CancellablePublicationReceipt| {
-                        if let Some(operation) = hosted_insert.as_deref().or(device_insert_control)
-                        {
+                        if let Some(operation) = insert_control {
                             operation.bind_device_insert_receipt(Box::new(InsertReceipt {
                                 submission: ResidentGraphSubmission {
                                     output_identity: receipt.output_identity(),
@@ -525,10 +523,18 @@ impl NativeAudioSink {
                 }
                 match published {
                     Err(hex_audio::prepared::AdmittedPublishError::Publication(error))
-                        if !inserting_device
-                            && error.kind
-                                == hex_audio::prepared::PublishErrorKind::GraphPreparationBusy =>
+                        if error.kind
+                            == hex_audio::prepared::PublishErrorKind::GraphPreparationBusy =>
                     {
+                        // Root checks the original device deadline and consent on
+                        // every attempt. No receipt is bound until retention wins.
+                        if insert_control.is_some_and(|operation| operation.is_cancelled()) {
+                            return Err(Box::new(ResidentPublicationRefusal {
+                                kind: hex_session::service::ResidentPublicationFailure::Other,
+                                playback: *error.playback,
+                                error: "device insertion was cancelled".into(),
+                            }));
+                        }
                         if std::time::Instant::now() >= busy_deadline {
                             break Err(hex_audio::prepared::AdmittedPublishError::Publication(
                                 error,
