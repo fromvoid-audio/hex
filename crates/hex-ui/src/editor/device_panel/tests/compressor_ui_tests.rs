@@ -73,12 +73,26 @@ fn compressor_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut Test
     );
     assert_eq!(card.size.height, px(DEVICE_FRAME_HEIGHT));
     assert!(graph.size.height >= px(50.0));
+    let mut fields = Vec::new();
     for parameter in 1..=22 {
         let control = visual
             .debug_bounds(Box::leak(
                 format!("device-{}-parameter-{parameter}", device.value()).into_boxed_str(),
             ))
             .expect("shared control");
+        for (other, bounds) in &fields {
+            assert!(
+                !control.intersects(bounds),
+                "parameters {parameter} and {other} overlap: {control:?} {bounds:?}"
+            );
+        }
+        fields.push((parameter, control));
+        if matches!(parameter, 8..=10 | 13 | 16 | 19 | 20) {
+            assert!(
+                control.size.width >= px(64.0),
+                "selector {parameter} squeezed to {control:?}"
+            );
+        }
         assert!(control.origin.y >= body.origin.y);
         assert!(control.origin.y + control.size.height <= body.origin.y + body.size.height);
         assert!(control.origin.x + control.size.width <= body.origin.x + body.size.width);
@@ -611,6 +625,12 @@ fn compressor_mode_menu_track_return_cancel_commit_preview_history_and_reopen(
             .debug_bounds(option)
             .expect("actual detector mode options");
         visual.simulate_mouse_move(option_bounds.center(), None, Modifiers::default());
+        visual.simulate_keystrokes("down");
+        visual.run_until_parked();
+        assert!(
+            visual.debug_bounds(option).is_some(),
+            "browsing must leave detector menu open"
+        );
         visual.simulate_keystrokes("escape");
         visual.run_until_parked();
         assert!(
@@ -624,7 +644,11 @@ fn compressor_mode_menu_track_return_cancel_commit_preview_history_and_reopen(
         visual.simulate_click(position, Modifiers::default());
         visual.run_until_parked();
         let position = visual.debug_bounds(option).unwrap().center();
-        visual.simulate_click(position, Modifiers::default());
+        if owner.is_some() {
+            visual.simulate_keystrokes("down enter");
+        } else {
+            visual.simulate_click(position, Modifiers::default());
+        }
         pump_until(&editor, cx, |view| {
             view.worker_requests_pending == 0 && view.pending_requests.is_empty()
         });
@@ -760,6 +784,8 @@ fn compressor_sidechain_dropdown_and_track_drop_share_one_undoable_route(cx: &mu
             .map(|route| route.source)
     };
 
+    let kick = Box::leak(format!("compressor-kick-tight-{}", device.value()).into_boxed_str());
+    assert!(visual.debug_bounds(kick).is_none());
     let anchor = visual
         .debug_bounds(field)
         .expect("sidechain field")
@@ -771,6 +797,13 @@ fn compressor_sidechain_dropdown_and_track_drop_share_one_undoable_route(cx: &mu
         visual.debug_bounds(option(3)).is_none(),
         "cyclic source must be excluded"
     );
+    visual.simulate_keystrokes("down");
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds(option(1)).is_some(),
+        "browsing must leave sidechain menu open"
+    );
+    editor.read_with(cx, |view, _| assert_eq!(source(view), None));
     let first_option = visual.debug_bounds(option(1)).unwrap().center();
     visual.simulate_click(first_option, Modifiers::default());
     pump_until(&editor, cx, |view| source(view) == Some(first));
@@ -790,10 +823,7 @@ fn compressor_sidechain_dropdown_and_track_drop_share_one_undoable_route(cx: &mu
             .state()
             .clone()
     });
-    let tight = visual
-        .debug_bounds(named("kick-tight"))
-        .expect("kick settings")
-        .center();
+    let tight = visual.debug_bounds(kick).expect("kick settings").center();
     visual.simulate_click(tight, Modifiers::default());
     pump_until(&editor, cx, |view| {
         let state = view
