@@ -438,6 +438,9 @@ impl CompensationRuntime {
     pub(crate) fn latest_stamp(&self) -> Option<TransportStamp> {
         self.stamp_at_delay(0)
     }
+    pub(crate) fn can_swap_history(&self) -> bool {
+        self.is_closed() && !self.direct_commit
+    }
     pub(crate) fn is_closed(&self) -> bool {
         !self.transaction_active
     }

@@ -10,7 +10,7 @@ impl SessionPlayback {
         comp: &CompensationPlan,
         meta: CommitTransferMeta,
         scratch: &mut HandoffScratch,
-        groups: Option<crate::audio_candidate::groups::Transfer<'_>>,
+        mut groups: Option<crate::audio_candidate::groups::Transfer<'_>>,
     ) -> Result<SessionHandoffReport, SessionPlaybackError> {
         let ends_verified_group_history = |index| comp.ends_verified_group_history(index);
         let &CompensationPlan {
@@ -531,7 +531,10 @@ impl SessionPlayback {
                     .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
             }
         } else if clock_transfer == 1 {
-            if let (Some(candidate), Some(old)) = (&mut self.compensation, &previous.compensation) {
+            if let (Some(candidate), Some(old)) =
+                (&mut self.compensation, &mut previous.compensation)
+                && (fresh_history.is_some() || !candidate.try_swap_history(old, groups.as_mut()))
+            {
                 candidate
                     .copy_from(old, fresh_history)
                     .map_err(|_| SessionPlaybackError::DeviceRuntime)?;

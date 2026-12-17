@@ -3598,3 +3598,122 @@ fn removing_isolated_return_refuses_active_detached_main_tail() {
     oracle.render(&mut expected).unwrap();
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn live_loop_toggles_and_clip_deletion_retain_delay_storage_and_pcm() {
+    use hex_project::{ClipCommand, Command, TrackCommand};
+    let mut f = crate::signal_graph::tests::fixture_at_rate(&[&[256], &[], &[]], 4096, 44_100);
+    for audio in f.media.values_mut() {
+        *audio = Audio::new(
+            44_100,
+            (0..4096).map(|i| [i as f32 / 8192.0, -0.125]).collect(),
+        )
+        .unwrap();
+    }
+    let track = f.tracks[2];
+    let clip = f.editor.project().track(track).unwrap().clips()[0].id();
+    f.editor
+        .execute(Command::from(ClipCommand::MoveClip {
+            clip,
+            track,
+            start: 4096,
+        }))
+        .unwrap();
+    f.editor
+        .execute(Command::from(TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 2048,
+            enabled: false,
+        }))
+        .unwrap();
+    let revision = prepare(&f).unwrap();
+    let mut live = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut oracle = SessionPlayback::new(revision).unwrap();
+    for runtime in [&mut live, &mut oracle] {
+        runtime.apply(SessionPlaybackCommand::Play).unwrap();
+        runtime.render(&mut [[0.0; 2]; 128]).unwrap();
+    }
+    let storage = live.compensation.as_ref().unwrap().test_input_address();
+    for command in [
+        Command::from(TrackCommand::ToggleLoopRegion),
+        Command::from(ClipCommand::RemoveClip(clip)),
+        Command::from(TrackCommand::ToggleLoopRegion),
+    ] {
+        f.editor.execute(command).unwrap();
+        let mut next = SessionPlayback::new(prepare(&f).unwrap()).unwrap();
+        next.try_inherit_state_live_from(&mut live).unwrap();
+        assert_eq!(
+            next.compensation.as_ref().unwrap().test_input_address(),
+            storage
+        );
+        let mut actual = [[0.0; 2]; 128];
+        let mut expected = actual;
+        next.render(&mut actual).unwrap();
+        oracle.render(&mut expected).unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(next.arrangement_frame(), oracle.arrangement_frame());
+        live = next;
+    }
+}
+
+#[test]
+#[ignore = "release measurement of live compensated edits"]
+fn profile_live_clip_and_loop_handoffs() {
+    use hex_project::{ClipCommand, Command, TrackCommand};
+    let mut chains: [&[u32]; 48] = [&[]; 48];
+    chains[0] = &[8192];
+    let mut f = crate::signal_graph::tests::fixture_at_rate(&chains, 32768, 44100);
+    for audio in f.media.values_mut() {
+        *audio = Audio::new(44_100, vec![[0.005, -0.003]; 32768]).unwrap();
+    }
+    let track = f.tracks[47];
+    let clip = f.editor.project().track(track).unwrap().clips()[0].id();
+    f.editor
+        .execute(Command::from(ClipCommand::MoveClip {
+            clip,
+            track,
+            start: 32768,
+        }))
+        .unwrap();
+    f.editor
+        .execute(Command::from(TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 32000,
+            enabled: false,
+        }))
+        .unwrap();
+    let before = prepare(&f).unwrap();
+    f.editor
+        .execute(Command::from(TrackCommand::ToggleLoopRegion))
+        .unwrap();
+    let looped = prepare(&f).unwrap();
+    f.editor
+        .execute(Command::from(ClipCommand::RemoveClip(clip)))
+        .unwrap();
+    let deleted = prepare(&f).unwrap();
+    let mut live = SessionPlayback::new(Arc::clone(&before)).unwrap();
+    live.apply(SessionPlaybackCommand::Play).unwrap();
+    for _ in 0..64 {
+        live.render(&mut [[0.0; 2]; 128]).unwrap();
+    }
+    let mut times = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+    for i in 0..88 {
+        let mut next =
+            SessionPlayback::new(Arc::clone([&looped, &deleted, &looped, &before][i % 4])).unwrap();
+        let start = std::time::Instant::now();
+        next.try_inherit_state_live_from(&mut live).unwrap();
+        let ns = start.elapsed().as_nanos();
+        if i >= 8 {
+            times[i % 4].push(ns);
+        }
+        next.render(&mut [[0.0; 2]; 128]).unwrap();
+        live = next;
+    }
+    for (edit, mut t) in ["enable", "delete", "restore", "disable"]
+        .into_iter()
+        .zip(times)
+    {
+        t.sort_unstable();
+        eprintln!("{edit} p50={} p95={} ns", t[9], t[18]);
+    }
+}
