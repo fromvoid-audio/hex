@@ -171,7 +171,7 @@ pub enum TrackCommand {
     },
     /// Insert an automatically named track with a validated initial linear gain.
     InsertDefaultTrackWithGain {
-        before_track: Option<TrackId>,
+        destination: crate::TrackDestination,
         gain: f32,
     },
     /// Move a complete ordinary track before a stable anchor, or to the end

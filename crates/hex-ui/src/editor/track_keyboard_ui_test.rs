@@ -84,7 +84,10 @@ fn t_uses_existing_insert_track_and_one_canonical_undo(cx: &mut TestAppContext) 
                 .as_ref()
                 .and_then(|c| c.as_track()),
             Some(hex_project::TrackCommand::InsertDefaultTrackWithGain {
-                before_track: None,
+                destination: hex_project::TrackDestination {
+                    parent_group: None,
+                    before: None
+                },
                 ..
             })
         ));

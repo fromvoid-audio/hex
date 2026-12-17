@@ -10,7 +10,7 @@ use super::{
 use crate::theme;
 use gpui::{AppContext, Context, Div, Entity, Stateful, Subscription, div, prelude::*, px, rgb};
 use hex_preferences::TrackDefaults;
-use hex_project::{Command, TrackId};
+use hex_project::{Command, TrackDestination, TrackId};
 use hex_session::service::{Event, Request};
 use hex_widgets::{
     NumericControl, NumericControlConfig, NumericControlEvent, NumericControlKind,
@@ -25,24 +25,24 @@ struct Binding {
 
 pub(super) struct PendingEmptyTrack {
     id: u64,
-    before_track: Option<TrackId>,
+    destination: TrackDestination,
     gain: f32,
     receipt: Receipt,
 }
 
 impl PendingEmptyTrack {
-    fn key(&self) -> (Option<TrackId>, u32) {
-        (self.before_track, self.gain.to_bits())
+    fn key(&self) -> (TrackDestination, u32) {
+        (self.destination, self.gain.to_bits())
     }
 }
 
-fn empty_track_key(request: &Request) -> Option<(Option<TrackId>, u32)> {
+fn empty_track_key(request: &Request) -> Option<(TrackDestination, u32)> {
     let Request::Edit(cmd) = request else {
         return None;
     };
     match cmd.unwrap_auto_group_color().as_track() {
-        Some(hex_project::TrackCommand::InsertDefaultTrackWithGain { before_track, gain }) => {
-            Some((*before_track, gain.to_bits()))
+        Some(hex_project::TrackCommand::InsertDefaultTrackWithGain { destination, gain }) => {
+            Some((*destination, gain.to_bits()))
         }
         _ => None,
     }
@@ -251,6 +251,17 @@ impl EditorView {
     }
 
     pub(super) fn insert_default_track(&mut self, before_track: Option<TrackId>) {
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        match state.project.track_destination_before(before_track) {
+            Ok(destination) => self.insert_default_track_at(destination),
+            Err(error) => self.error = Some(error.to_string().into()),
+        }
+    }
+
+    pub(super) fn insert_default_track_at(&mut self, destination: TrackDestination) {
+        let before_track = destination.before;
         let gain = match self.settings.track_defaults.captured_gain() {
             Ok(gain) => gain,
             Err(error) => {
@@ -275,7 +286,7 @@ impl EditorView {
                     .pending_empty_tracks
                     .push(PendingEmptyTrack {
                         id,
-                        before_track,
+                        destination,
                         gain,
                         receipt: Receipt::new(self.project_generation),
                     });
@@ -284,7 +295,7 @@ impl EditorView {
         let auto_color = self.settings.track_defaults.auto_color_group_tracks();
         let accepted = self.enqueue(Request::Edit(
             Command::from(hex_project::TrackCommand::InsertDefaultTrackWithGain {
-                before_track,
+                destination,
                 gain,
             })
             .with_auto_group_color(auto_color),
@@ -393,7 +404,7 @@ impl EditorView {
                 self.pending_edits
                     .pending_empty_tracks
                     .iter()
-                    .map(|pending| (pending.before_track, TrackProposal::Empty(pending.id))),
+                    .map(|pending| (pending.destination.before, TrackProposal::Empty(pending.id))),
             )
             .collect()
     }

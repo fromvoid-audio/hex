@@ -91,7 +91,10 @@ fn inserted_default_track_accepts_initial_gain_atomically_and_undoes_once() {
             editor
                 .execute(Command::from(
                     hex_project::TrackCommand::InsertDefaultTrackWithGain {
-                        before_track: Some(anchor),
+                        destination: hex_project::TrackDestination {
+                            parent_group: None,
+                            before: Some(anchor)
+                        },
                         gain
                     }
                 ))
@@ -102,7 +105,10 @@ fn inserted_default_track_accepts_initial_gain_atomically_and_undoes_once() {
     let Created::Track(inserted) = editor
         .execute(Command::from(
             hex_project::TrackCommand::InsertDefaultTrackWithGain {
-                before_track: Some(anchor),
+                destination: hex_project::TrackDestination {
+                    parent_group: None,
+                    before: Some(anchor),
+                },
                 gain: 0.251_188_64,
             },
         ))
@@ -125,7 +131,10 @@ fn inserted_default_track_accepts_initial_gain_atomically_and_undoes_once() {
         editor
             .execute(Command::from(
                 hex_project::TrackCommand::InsertDefaultTrackWithGain {
-                    before_track: Some(inserted),
+                    destination: hex_project::TrackDestination {
+                        parent_group: None,
+                        before: Some(inserted)
+                    },
                     gain: 0.25,
                 }
             ))
@@ -136,7 +145,10 @@ fn inserted_default_track_accepts_initial_gain_atomically_and_undoes_once() {
         editor
             .execute(Command::from(
                 hex_project::TrackCommand::InsertDefaultTrackWithGain {
-                    before_track: None,
+                    destination: hex_project::TrackDestination {
+                        parent_group: None,
+                        before: None
+                    },
                     gain: f32::NAN,
                 }
             ))

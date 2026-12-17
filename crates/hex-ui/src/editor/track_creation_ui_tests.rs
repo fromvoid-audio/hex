@@ -500,3 +500,39 @@ fn repeated_empty_track_requests_keep_each_preview_until_its_own_reply(cx: &mut 
         history_matches(snapshot(&editor, &visual), &before);
     }
 }
+
+#[gpui::test]
+fn t_inserts_a_sibling_after_the_selected_subtree(cx: &mut TestAppContext) {
+    let (mut visual, editor, _environment, ids) = setup(cx);
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&ids[..2]).unwrap(),
+                name: "group".into(),
+            },
+        ))));
+    });
+    pump(&editor, &mut visual);
+    let group = editor.read_with(&visual, |v, _| {
+        v.state.as_ref().unwrap().project.tracks()[0].id()
+    });
+    for (selected, parent) in [(ids[1], Some(group)), (group, None)] {
+        focus(&editor, &mut visual, Some(selected));
+        let before = snapshot(&editor, &visual);
+        visual.simulate_keystrokes("t");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            let rows = v.state.as_ref().unwrap().project.tracks();
+            let created = v.selected_track.unwrap();
+            assert_eq!(
+                rows.iter().map(|t| t.id()).collect::<Vec<_>>(),
+                [group, ids[0], ids[1], created, ids[2]]
+            );
+            assert_eq!(rows[3].parent_group(), parent);
+        });
+        editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+        pump(&editor, &mut visual);
+        history_matches(snapshot(&editor, &visual), &before);
+    }
+}

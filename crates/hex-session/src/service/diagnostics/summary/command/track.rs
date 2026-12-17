@@ -148,8 +148,8 @@ pub(super) fn track_command(value: &TrackCommand) -> Description {
         TrackCommand::InsertDefaultTrack { before_track } => {
             describe!("insert_default_track"; ["before_track" => before_track.map(|id| id.value())]; omitted="")
         }
-        TrackCommand::InsertDefaultTrackWithGain { before_track, gain } => {
-            describe!("insert_default_track_with_gain"; ["before_track" => before_track.map(|id| id.value()), "gain" => gain]; omitted="")
+        TrackCommand::InsertDefaultTrackWithGain { destination, gain } => {
+            describe!("insert_default_track_with_gain"; ["parent_group" => destination.parent_group.map(|id| id.value()), "before_track" => destination.before.map(|id| id.value()), "gain" => gain]; omitted="")
         }
         TrackCommand::AddTakeLane { target } => {
             describe!("add_take_lane"; ["target" => target.value()]; omitted="")
