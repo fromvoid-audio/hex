@@ -172,6 +172,12 @@ impl Spectrum {
             && !self.custom_active[operator]
     }
 
+    // Match the weighted accumulator's positive zero even at a negative zero crossing.
+    #[inline]
+    pub(super) fn sample_sine(sine: &SineTable, phase: u64, interpolate: bool) -> f32 {
+        (0.0_f64 + f64::from(sine.sample_phase_policy(phase, interpolate))) as f32
+    }
+
     #[inline(always)]
     pub(super) fn sample_policy(
         &self,
@@ -191,7 +197,7 @@ impl Spectrum {
             phase_table,
         } = tables;
         if self.is_operator_pure_sine(operator) {
-            return (0.0_f64 + f64::from(sine.sample_phase_policy(phase, interpolate))) as f32;
+            return Self::sample_sine(sine, phase, interpolate);
         }
         let (step, base_step) = pitch_steps();
         let mut value = 0.0;
