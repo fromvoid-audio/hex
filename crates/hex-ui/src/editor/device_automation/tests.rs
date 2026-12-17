@@ -967,6 +967,12 @@ mod native {
             let menu = view.interaction.context_menu.as_ref().unwrap();
             assert_eq!(menu.items[0].label, "show automation");
             assert_eq!(menu.items[1].label, "add new automation lane");
+            assert!(
+                !menu
+                    .items
+                    .iter()
+                    .any(|item| item.label == "delete automation")
+            );
         });
         visual.simulate_keystrokes("down enter");
         visual.run_until_parked();

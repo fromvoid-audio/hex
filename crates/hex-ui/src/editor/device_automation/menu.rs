@@ -31,22 +31,10 @@ impl EditorView {
             && kind
                 .provider_parameter()
                 .is_some_and(|parameter| matches!(parameter.value(), 3 | 10));
-        let mut actions = vec![
-            (
-                "show automation",
-                Action::Show(Box::new(entry.clone()), false),
-            ),
-            (
-                "add new automation lane",
-                Action::Show(Box::new(entry.clone()), true),
-            ),
-        ];
-        if self.device_automation_read_selection(entry.target)
-            == Some(hex_project::AutomationReadSelection::Base)
-        {
-            actions.push(("re-enable automation", Action::Reenable(entry.target)));
-        }
-        actions.extend(self.native_automation_arm_action(&entry));
+        let target = entry.target;
+        let arm = self.native_automation_arm_action(&entry);
+        let mut actions = self.parameter_automation_actions(entry);
+        actions.extend(arm);
         if let Owner::Track(track) = owner
             && kind.provider_parameter().is_some()
             && let Some(state) = &self.state
@@ -59,7 +47,7 @@ impl EditorView {
                     actions.push((
                         label,
                         Action::RecallParameter {
-                            target: entry.target,
+                            target,
                             slot,
                             revision: state.revision,
                         },
@@ -76,6 +64,26 @@ impl EditorView {
             );
         }
         true
+    }
+
+    fn parameter_automation_actions(&self, entry: Entry) -> Vec<(&'static str, Action)> {
+        let target = entry.target;
+        let has_automation = entry.end.is_some();
+        let mut actions = vec![
+            (
+                "show automation",
+                Action::Show(Box::new(entry.clone()), false),
+            ),
+            (
+                "add new automation lane",
+                Action::Show(Box::new(entry), true),
+            ),
+        ];
+        actions.extend(self.device_automation_read_action(target));
+        if has_automation {
+            actions.push(("delete automation", Action::Clear(target)));
+        }
+        actions
     }
 
     pub(super) fn native_automation_arm_action(
@@ -127,17 +135,7 @@ impl EditorView {
             return false;
         }
         let target = entry.target;
-        let mut actions = vec![
-            (
-                "show automation",
-                Action::Show(Box::new(entry.clone()), false),
-            ),
-            (
-                "add new automation lane",
-                Action::Show(Box::new(entry), true),
-            ),
-        ];
-        actions.extend(self.device_automation_read_action(target));
+        let mut actions = self.parameter_automation_actions(entry);
         if let (Some(class), DeviceAutomationTarget::Vst3 { parameter }) =
             (target.vst3_class, target.kind)
         {

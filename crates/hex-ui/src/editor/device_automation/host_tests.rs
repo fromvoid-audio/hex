@@ -2287,14 +2287,25 @@ fn clearing_a_recorded_only_lane_removes_the_take_with_one_undo(cx: &mut TestApp
     assert!(visual.debug_bounds(dotted).is_none());
     visual.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
-    editor.update(&mut visual, |view, cx| {
+    editor.read_with(&visual, |view, _| {
         assert_eq!(
             view.error.as_deref(),
             Some("clear recorded automation before editing this lane"),
         );
         assert!(!view.tracks.automation_view.devices.pointer_active());
-        view.commit_device_automation(target, Vec::new(), cx);
     });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            assert!(view.open_parameter_automation_menu(
+                point(px(300.0), px(200.0)),
+                device,
+                kind,
+                window,
+                cx,
+            ));
+        });
+    });
+    choose_label(&mut visual, &editor, "delete automation");
     pump(&mut visual, &editor);
     assert!(visual.debug_bounds(dotted).is_some());
     editor.update(&mut visual, |view, _| {
