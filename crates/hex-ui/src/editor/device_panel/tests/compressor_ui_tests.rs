@@ -893,6 +893,16 @@ fn compressor_sidechain_dropdown_and_track_drop_share_one_undoable_route(cx: &mu
             .state()
             .clone()
     });
+    // Reserve five pixels per monospace glyph plus both focus borders.
+    for preset in ["light", "tight", "pump"] {
+        let bounds = visual
+            .debug_bounds(named(&format!("kick-{preset}")))
+            .unwrap();
+        assert!(
+            bounds.size.width >= px(5.0 * preset.len() as f32 + 2.0),
+            "{preset} label does not fit in {bounds:?}"
+        );
+    }
     let tight = visual.debug_bounds(kick).expect("kick settings").center();
     visual.simulate_click(tight, Modifiers::default());
     pump_until(&editor, cx, |view| {

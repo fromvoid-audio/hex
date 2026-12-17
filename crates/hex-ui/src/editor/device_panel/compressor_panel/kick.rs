@@ -119,6 +119,7 @@ impl Kick {
 
 pub(super) fn row(view: &EditorView, cx: &mut Context<EditorView>, device: DeviceId) -> Div {
     let row = div()
+        .w_full()
         .flex()
         .items_center()
         .h(px(16.0))
