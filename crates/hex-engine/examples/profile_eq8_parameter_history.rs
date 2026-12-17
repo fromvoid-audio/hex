@@ -27,7 +27,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut handoff = Vec::with_capacity(samples);
     let mut render = Vec::with_capacity(samples);
     let mut checksum = 0_u64;
-    let mut audible = false;
     for iteration in 0..WARMUPS + samples {
         let mut state = editor
             .project()
@@ -79,8 +78,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         if iteration >= WARMUPS {
             handoff.push(handoff_ns);
             render.push(render_ns);
+            if !output[..block].iter().flatten().any(|s| s.abs() > 1.0e-6) {
+                return Err(format!("silent fixture at block {iteration}").into());
+            }
             for s in output[..block].iter().flatten() {
-                audible |= s.abs() > 1.0e-6;
                 checksum = checksum
                     .wrapping_mul(31)
                     .wrapping_add(u64::from(s.to_bits()));
@@ -89,9 +90,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         // Owner destruction and preparation remain outside timed handoff/render.
         drop(std::mem::replace(&mut playback, candidate));
         drop(std::mem::replace(&mut revision, prepared));
-    }
-    if !audible {
-        return Err("silent fixture".into());
     }
     report("handoff", block, samples, &mut handoff, checksum);
     report("following_render", block, samples, &mut render, checksum);
@@ -118,6 +116,15 @@ fn fixture() -> Result<(Editor, DeviceId), Box<dyn Error>> {
     else {
         return Err("midi track creation returned another object".into());
     };
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::InsertInstrument {
+            track,
+            state: hex_engine::default_native_device_state_for_class(
+                hex_engine::NativeDeviceClass::Instrument,
+                DeviceTypeId::from_static("hex.instrument.sine"),
+            )?,
+        },
+    ))?;
     let mut state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Effect,
         DeviceTypeId::from_static("hex.eq8"),
