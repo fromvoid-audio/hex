@@ -109,7 +109,7 @@ fn grouped_outer_fade_is_applied_after_repeat_reflection_or_sparse_packing() {
             domain.fade_clock = hex_project::AudioClipFadeClock::Outer;
             domain.fade = fade;
             context
-                .compile_group_with_outer_fade(clip, &sources, &edit, Some(fade), true)
+                .compile_group_with_outer_fade(clip, &sources, &edit, Some(fade), true, None)
                 .unwrap()
         };
         let prepared = prepare(fade);

@@ -51,15 +51,7 @@ impl AudioTransformPreparation {
         clip: &hex_project::Clip,
         sources: &[GroupSource<'_>],
     ) -> Result<Clip, Invalid> {
-        self.compile_group_playback(clip, sources, true)
-    }
-
-    pub(crate) fn compile_group(
-        &self,
-        clip: &hex_project::Clip,
-        sources: &[GroupSource<'_>],
-    ) -> Result<Clip, Invalid> {
-        self.compile_group_playback(clip, sources, false)
+        self.compile_group_playback(clip, sources, true, None)
     }
 
     fn compile_group_playback(
@@ -67,6 +59,7 @@ impl AudioTransformPreparation {
         clip: &hex_project::Clip,
         sources: &[GroupSource<'_>],
         sparse: bool,
+        shared_root: Option<Audio>,
     ) -> Result<Clip, Invalid> {
         let edit = clip
             .audio_edit()
@@ -75,7 +68,7 @@ impl AudioTransformPreparation {
             .projected_outer_fade(group_tempo(edit)?)?
             .map(|projection| projection.frame_playback_envelope())
             .transpose()?;
-        self.compile_group_with_outer_fade(clip, sources, edit, fade, sparse)
+        self.compile_group_with_outer_fade(clip, sources, edit, fade, sparse, shared_root)
     }
 
     /// The group instance fade belongs to destination playback. Even sparse
@@ -87,6 +80,7 @@ impl AudioTransformPreparation {
         edit: &AudioClipEdit,
         fade: Option<hex_project::ClipFade>,
         sparse: bool,
+        shared_root: Option<Audio>,
     ) -> Result<Clip, Invalid> {
         if fade.is_some() != (edit.domain.fade_clock == hex_project::AudioClipFadeClock::Outer) {
             return Err(Invalid("grouped fade differs from its processing clock"));
@@ -120,7 +114,10 @@ impl AudioTransformPreparation {
             && let Some(shape) =
                 super::view::root_loop(clip, edit, &AudioViewProjection::new(clip, tempo)?)?
         {
-            let root = self.prepare_group_audio(clip, sources, edit, true, None)?;
+            let root = match shared_root {
+                Some(root) => root,
+                None => self.prepare_group_audio(clip, sources, edit, true, None)?,
+            };
             return super::view::looped_clip(root, clip, shape).and_then(finish);
         }
         let audio = self.prepare_group_audio(clip, sources, edit, false, None)?;
@@ -279,14 +276,30 @@ impl AudioTransformPreparation {
             .try_reserve_exact(root_bytes / std::mem::size_of::<crate::Frame>())
             .map_err(|_| Invalid("grouped audio allocation failed"))?;
         root_pcm.resize(root_bytes / std::mem::size_of::<crate::Frame>(), [0.0; 2]);
-        for program in programs {
+        let mut previous_root = None;
+        let mut programs = programs.into_iter().peekable();
+        while let Some(program) = programs.next() {
             if self.cancelled() {
                 return Err(Invalid("audio preparation cancelled"));
             }
             let source = program.source;
             let root = source.root;
             let compiled = if root.clip.has_retained_audio_roots() {
-                Some(self.compile_group(&root.clip, program.descendants)?)
+                let compiled = self.compile_group_playback(
+                    &root.clip,
+                    program.descendants,
+                    false,
+                    previous_root.take(),
+                )?;
+                if programs.peek().is_some_and(|next| next.reuse_previous) {
+                    previous_root = Some(
+                        compiled
+                            .audio
+                            .clone()
+                            .ok_or(Invalid("nested group root missing"))?,
+                    );
+                }
+                Some(compiled)
             } else {
                 self.compile_group_leaf_clip(
                     &root.tempo,

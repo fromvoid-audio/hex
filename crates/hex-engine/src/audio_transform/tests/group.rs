@@ -963,6 +963,77 @@ fn repeated_retained_sources_fit_the_work_limit_and_keep_independent_event_reads
 }
 
 #[test]
+fn regrouping_four_crops_shares_nested_work_without_sharing_instance_gain() {
+    use hex_project::ClipCommand;
+    let (mut editor, ids, media) = group_fixture();
+    // Only 4,000 frames of this long loop are used in the original group.
+    let mut snapshot = editor.project().snapshot();
+    let long = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[1];
+    long.duration = hex_project::MAX_AUDIO_DOMAIN_FRAMES / 4;
+    long.fade = hex_project::ClipFade::neutral(long.duration).unwrap();
+    let source = Project::from_snapshot(snapshot)
+        .unwrap()
+        .clip(ids[1])
+        .unwrap()
+        .clone();
+    let Created::Clip(group) = editor
+        .execute(Command::from(ClipCommand::GroupClips(ids)))
+        .unwrap()
+    else {
+        panic!("group");
+    };
+    let mut snapshot = editor.project().snapshot();
+    let edit = snapshot.tracks[0].audio_clips_mut().unwrap()[0]
+        .edit
+        .as_mut()
+        .unwrap();
+    Arc::make_mut(Arc::make_mut(&mut edit.domain).events.as_mut().unwrap()).sources[1].clip =
+        source;
+    let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 16).unwrap();
+    let mut pieces = vec![group];
+    for frame in [12_000, 6_000, 3_000] {
+        let Created::Clip(tail) = editor
+            .execute(Command::from(ClipCommand::SplitClip { clip: group, frame }))
+            .unwrap()
+        else {
+            panic!("split");
+        };
+        pieces.push(tail);
+    }
+    for (index, &clip) in pieces.iter().enumerate() {
+        editor
+            .execute(Command::from(ClipCommand::SetAudioClipGain {
+                clip,
+                millidb: -1000 * (index as i32 + 1),
+            }))
+            .unwrap();
+    }
+    editor
+        .execute(Command::from(ClipCommand::MoveClip {
+            clip: group,
+            track: editor.project().tracks()[0].id(),
+            start: 15_000,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(ClipCommand::SetClipFades {
+            clip: group,
+            fade_in: 80,
+            fade_out: 80,
+        }))
+        .unwrap();
+    let context = isolated(16 * 1024 * 1024, 0, 0);
+    let expected = render(&prepare(&editor, &media, &context), 0, 18_000, 127);
+    editor
+        .execute(Command::from(ClipCommand::GroupClips(pieces)))
+        .unwrap();
+    assert_eq!(
+        render(&prepare(&editor, &media, &context), 0, 18_000, 311),
+        expected
+    );
+}
+
+#[test]
 fn grouped_aggregate_source_work_is_admitted_before_pcm_allocation() {
     let (mut editor, ids, media) = group_fixture();
     // Retain a finite looping source longer than the group reads. This requires

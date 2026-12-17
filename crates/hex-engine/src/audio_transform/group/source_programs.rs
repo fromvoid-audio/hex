@@ -7,6 +7,8 @@ pub(super) struct SourceProgram<'a, 'media> {
     pub source: &'a GroupSource<'media>,
     pub descendants: &'a [GroupSource<'media>],
     pub ids: Vec<u64>,
+    pub reuse_previous: bool,
+    root_index: usize,
 }
 
 fn same_media(left: &GroupSource<'_>, right: &GroupSource<'_>) -> bool {
@@ -70,6 +72,8 @@ pub(super) fn source_programs<'a, 'media>(
                 source,
                 descendants,
                 ids: vec![root.id],
+                reuse_previous: false,
+                root_index: programs.len(),
             });
         }
     }
@@ -81,7 +85,61 @@ pub(super) fn source_programs<'a, 'media>(
     for program in &mut programs {
         program.ids.sort_unstable();
     }
+    if programs.len() > 1 {
+        cluster_nested_crops(&mut programs)?;
+    }
     Ok(programs)
+}
+
+/// Keep crops of one nested composite adjacent so rendering only has to
+/// hold one root, even with the transform cache disabled. Event destinations
+/// are disjoint and the completed peak table is sorted by source ID.
+fn cluster_nested_crops(programs: &mut [SourceProgram<'_, '_>]) -> Result<(), Invalid> {
+    struct Composite<'a, 'media> {
+        index: usize,
+        processing: std::borrow::Cow<'a, hex_project::AudioClipEdit>,
+        media: &'a [GroupSource<'media>],
+    }
+    let mut roots = std::collections::BTreeMap::new();
+    for (index, program) in programs.iter_mut().enumerate() {
+        let Some(anchor) = program.descendants.first() else {
+            continue;
+        };
+        let clip = &program.source.root.clip;
+        let edit = clip
+            .audio_edit()
+            .ok_or(Invalid("grouped audio edit missing"))?;
+        let tempo = super::group_tempo(edit)?;
+        let projection = AudioViewProjection::new(clip, tempo)?;
+        if super::super::view::root_loop(clip, edit, &projection)?.is_none() {
+            continue;
+        }
+        let processing = super::super::processing_root::unfaded_outer_edit(edit, tempo)?;
+        let candidates: &mut Vec<Composite<'_, '_>> =
+            roots.entry(anchor.root.clip.id()).or_default();
+        if let Some(other) = candidates.iter().find(|other| {
+            super::same_group_program(&other.processing, &processing, true)
+                && other.media.len() == program.descendants.len()
+                && other
+                    .media
+                    .iter()
+                    .zip(program.descendants)
+                    .all(|(a, b)| same_media(a, b))
+        }) {
+            program.root_index = other.index;
+            program.reuse_previous = true;
+        } else {
+            candidates.push(Composite {
+                index,
+                processing,
+                media: program.descendants,
+            });
+        }
+    }
+    if programs.iter().any(|program| program.reuse_previous) {
+        programs.sort_unstable_by_key(|program| (program.root_index, program.reuse_previous));
+    }
+    Ok(())
 }
 
 /// Count each processing program once at its own level, including its
@@ -117,13 +175,20 @@ pub(super) fn admit_work(
         } else {
             root.duration()
         };
+        // Validate every placement, but charge a shared composite and its
+        // descendants only once. Each finite read still counts separately.
+        let root_work = if program.reuse_previous {
+            root.duration()
+        } else {
+            root_work
+        };
         work = work
             .checked_add(root_work)
             .filter(|work| *work <= MAX_AUDIO_DOMAIN_FRAMES)
             .ok_or(Invalid(
                 "grouped audio exceeds bounded aggregate source preparation work",
             ))?;
-        if !program.descendants.is_empty() {
+        if !program.reuse_previous && !program.descendants.is_empty() {
             let children = root
                 .audio_edit()
                 .and_then(|edit| edit.domain.events.as_ref())
