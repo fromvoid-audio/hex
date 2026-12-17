@@ -59,6 +59,15 @@ fn fixture() -> Result<(Arc<PreparedRevision>, u64, DeviceId), Box<dyn Error>> {
     else {
         return Err("midi track creation returned another object".into());
     };
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::InsertInstrument {
+            track,
+            state: hex_engine::default_native_device_state_for_class(
+                hex_engine::NativeDeviceClass::Instrument,
+                DeviceTypeId::from_static("hex.instrument.sine"),
+            )?,
+        },
+    ))?;
     let mut state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Effect,
         DeviceTypeId::from_static("hex.eq8"),
@@ -163,7 +172,6 @@ fn run(
     let mut expected = output;
     let mut normal_expected = output;
     let mut checksum = 0_u64;
-    let mut non_silent = false;
     let mut differs_from_normal = false;
     callback.begin_block();
     for sample in 0..WARMUPS + samples {
@@ -216,19 +224,16 @@ fn run(
             if !matches!(mode, Mode::Held) && differs {
                 return Err(format!("{} did not return exactly to normal PCM", mode.name()).into());
             }
-        }
-        for value in output[..block].iter().flatten() {
-            non_silent |= value.abs() > 1.0e-6;
-            if sample >= WARMUPS {
+            if !output[..block].iter().flatten().any(|s| s.abs() > 1.0e-6) {
+                return Err(format!("{} silent at block {sample}", mode.name()).into());
+            }
+            for value in output[..block].iter().flatten() {
                 checksum = checksum
                     .wrapping_mul(31)
                     .wrapping_add(u64::from(value.to_bits()));
             }
         }
         black_box(&output[..block]);
-    }
-    if !non_silent {
-        return Err(format!("{} produced only silence", mode.name()).into());
     }
     if matches!(mode, Mode::Held) && !differs_from_normal {
         return Err("held audition never changed actual callback PCM".into());
