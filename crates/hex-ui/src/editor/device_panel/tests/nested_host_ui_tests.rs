@@ -69,9 +69,20 @@ fn vector_to_delay_renders_full_card_meter_marker_collapse_power_and_descendant_
             .is_none(),
         "nonzero-latency hex.limiter must not appear in source nested picker"
     );
+    // Offscreen rows also have debug bounds. Filter the picker before
+    // clicking so catalog growth cannot send the click outside the list.
+    let search = visual.debug_bounds("device-picker-search").unwrap();
+    visual.simulate_click(search.center(), Modifiers::default());
+    visual.simulate_keystrokes("hex.delay");
+    visual.run_until_parked();
     let delay_row = visual
         .debug_bounds("add-nested-effect-hex.delay")
         .expect("delay picker row");
+    let list = visual.debug_bounds("device-picker-list").unwrap();
+    assert!(
+        list.contains(&delay_row.center()),
+        "{delay_row:?} in {list:?}"
+    );
     visual.simulate_click(delay_row.center(), Modifiers::default());
     pump_until(&editor, cx, |view| {
         view.state
