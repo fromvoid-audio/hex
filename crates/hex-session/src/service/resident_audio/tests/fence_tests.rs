@@ -256,7 +256,9 @@ fn stalled_fence_serves_an_unrelated_query_and_refuses_after_the_bound() {
     let later = fixture.receive();
     assert!(later.error.is_none(), "{:?}", later.error);
     assert_eq!(later.state.revision, fixture.revision + 1);
-    assert_eq!(later.state.project.scenes().len(), 1);
+    let scenes = later.state.project.scenes();
+    assert_eq!(scenes.len(), query.state.project.scenes().len() + 1);
+    assert_eq!(scenes.last().unwrap().name(), "later");
 }
 
 #[test]
@@ -359,14 +361,15 @@ fn parked_wait_is_reported_apart_from_the_dispatched_section_phases() {
     };
     let parked = field("section_parked_us");
     let worker = field("worker_us");
+    assert_eq!(field("section_view_us"), field("section_view_ns") / 1_000);
     if completed {
         assert!(
-            field("section_view_us") > 0,
+            field("section_view_ns") > 0,
             "view construction is measured: {details}"
         );
     } else {
         assert_eq!(
-            field("section_view_us"),
+            field("section_view_ns"),
             0,
             "refusal has no view: {details}"
         );
@@ -413,7 +416,7 @@ fn parked_wait_is_reported_apart_from_the_dispatched_section_phases() {
         .expect("marker outcome");
     let marker_view = marker_details
         .split_whitespace()
-        .find_map(|field| field.strip_prefix("section_view_us=")?.parse::<u64>().ok())
+        .find_map(|field| field.strip_prefix("section_view_ns=")?.parse::<u64>().ok())
         .expect("marker view timing");
     assert!(
         marker_view > 0,
@@ -444,7 +447,7 @@ fn parked_wait_is_reported_apart_from_the_dispatched_section_phases() {
     assert!(
         details
             .split_whitespace()
-            .any(|field| field == "section_view_us=0"),
+            .any(|field| field == "section_view_ns=0"),
         "{details}"
     );
 }
