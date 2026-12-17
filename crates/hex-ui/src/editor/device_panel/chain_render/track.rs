@@ -533,7 +533,7 @@ pub(in crate::editor) fn render_track(
                     )
                 }
             } else {
-                chain_window::spacer(device.id(), geometry.cards[physical_index].1)
+                chain_window::spacer(device.id(), geometry.cards[physical_index].1, is_last)
             };
             let card = if mounted {
                 let after = device_add::after_device_section(
@@ -552,7 +552,7 @@ pub(in crate::editor) fn render_track(
                     .child(after)
                     .into_any_element()
             } else {
-                card.mr(px(DEVICE_CHAIN_PADDING)).into_any_element()
+                card.into_any_element()
             };
             if let Some(mut group) = source_housing.take() {
                 group.push(card);
@@ -571,8 +571,11 @@ pub(in crate::editor) fn render_track(
         let index = local_index;
         local_index += 1;
         if !mounted {
-            let card = chain_window::spacer(device.id(), geometry.cards[physical_index].1)
-                .mr(px(DEVICE_CHAIN_PADDING));
+            let card = chain_window::spacer(
+                device.id(),
+                geometry.cards[physical_index].1,
+                is_last && class != NativeDeviceClass::MidiProcessor,
+            );
             if class == NativeDeviceClass::Instrument && track.source_id().is_some() {
                 source_housing = Some(vec![card.into_any_element()]);
             } else {
