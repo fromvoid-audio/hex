@@ -61,18 +61,64 @@ fn compressor_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut Test
     let card = visual
         .debug_bounds(selector("effect-device"))
         .expect("card");
+    let compact = card;
+    let toggle = |visual: &mut VisualTestContext, name| {
+        let button = visual
+            .debug_bounds(selector(name))
+            .expect("compressor disclosure");
+        visual.simulate_click(button.center(), Modifiers::default());
+        visual.run_until_parked();
+        visual.debug_bounds(selector("effect-device")).unwrap()
+    };
+    assert!(
+        visual
+            .debug_bounds(selector("compressor-sidechain"))
+            .is_none()
+    );
+    assert!(
+        visual
+            .debug_bounds(selector("compressor-attack-curve-preview"))
+            .is_none()
+    );
+    let keyed = toggle(&mut visual, "compressor-toggle-sidechain");
+    assert!(keyed.size.width > compact.size.width);
+    assert!(
+        visual
+            .debug_bounds(selector("compressor-sidechain"))
+            .is_some()
+    );
+    let card = toggle(&mut visual, "compressor-toggle-advanced");
+    assert!(card.size.width > keyed.size.width);
     let body = visual.debug_bounds(selector("device-body")).expect("body");
     let graph = visual
         .debug_bounds(selector("compressor-transfer"))
         .expect("transfer plot");
     assert_eq!(
         card.size.width,
-        px(compressor_panel::FRAME_WIDTH
-            + hex_widgets::DEVICE_FRAME_HEADER_WIDTH
-            + device_meter::WIDTH)
+        px(
+            editor.read_with(cx, |view, _| compressor_panel::panels(view, device).width())
+                + hex_widgets::DEVICE_FRAME_HEADER_WIDTH
+                + device_meter::WIDTH
+        )
     );
     assert_eq!(card.size.height, px(DEVICE_FRAME_HEIGHT));
     assert!(graph.size.height >= px(50.0));
+    let center = visual
+        .debug_bounds(selector("compressor-view-curve"))
+        .unwrap()
+        .center()
+        .y;
+    for name in [
+        "compressor-toggle-sidechain",
+        "compressor-view-meters",
+        "compressor-view-activity",
+        "compressor-toggle-advanced",
+    ] {
+        assert_eq!(
+            visual.debug_bounds(selector(name)).unwrap().center().y,
+            center
+        );
+    }
     let mut fields = Vec::new();
     for parameter in 1..=22 {
         let control = visual
@@ -97,6 +143,25 @@ fn compressor_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut Test
         assert!(control.origin.y + control.size.height <= body.origin.y + body.size.height);
         assert!(control.origin.x + control.size.width <= body.origin.x + body.size.width);
     }
+    let advanced = toggle(&mut visual, "compressor-toggle-sidechain");
+    assert_eq!(
+        advanced.size.width - compact.size.width,
+        card.size.width - keyed.size.width
+    );
+    assert!(
+        visual
+            .debug_bounds(selector("compressor-sidechain"))
+            .is_none()
+    );
+    assert!(
+        visual
+            .debug_bounds(selector("compressor-attack-curve-preview"))
+            .is_some()
+    );
+    assert_eq!(
+        toggle(&mut visual, "compressor-toggle-advanced").size,
+        compact.size
+    );
     editor.update(cx, |view, cx| {
         view.session_grid.focused_return = Some(return_track);
         cx.notify();
@@ -112,7 +177,7 @@ fn compressor_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut Test
             format!("compressor-transfer-{}", return_device.value()).into_boxed_str(),
         ))
         .expect("return transfer plot");
-    assert_eq!(return_card.size, card.size);
+    assert_eq!(return_card.size, compact.size);
     assert!(return_graph.size.height >= px(50.0));
     editor.update(cx, |view, cx| {
         view.session_grid.focused_return = None;
@@ -771,6 +836,11 @@ fn compressor_sidechain_dropdown_and_track_drop_share_one_undoable_route(cx: &mu
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1280.0), px(800.0)));
     visual.run_until_parked();
+    let toggle =
+        Box::leak(format!("compressor-toggle-sidechain-{}", device.value()).into_boxed_str());
+    let button = visual.debug_bounds(toggle).unwrap();
+    visual.simulate_click(button.center(), Modifiers::default());
+    visual.run_until_parked();
     let id = format!("compressor-sidechain-{}", device.value());
     let field: &'static str = Box::leak(id.clone().into_boxed_str());
     let option = |i| -> &'static str { Box::leak(format!("{id}-option-{i}").into_boxed_str()) };
@@ -976,6 +1046,11 @@ fn compressor_threshold_and_output_handles_drag_preview_commit_reset_and_undo(
         });
     };
 
+    let button = visual
+        .debug_bounds(selector("compressor-view-meters"))
+        .unwrap();
+    visual.simulate_click(button.center(), Modifiers::default());
+    visual.run_until_parked();
     // 1. Input meter Threshold handle drag down lowers threshold and commits one Undo step.
     let initial_thresh = read_param(cx, 1);
     let thresh_handle = visual
@@ -1042,6 +1117,11 @@ fn compressor_threshold_and_output_handles_drag_preview_commit_reset_and_undo(
         "double-click resets output gain to 0 dB"
     );
 
+    let button = visual
+        .debug_bounds(selector("compressor-view-curve"))
+        .unwrap();
+    visual.simulate_click(button.center(), Modifiers::default());
+    visual.run_until_parked();
     // 3. Transfer curve threshold node drags horizontally.
     let curve_handle = visual
         .debug_bounds(selector("compressor-curve-threshold-handle"))
@@ -1138,6 +1218,11 @@ fn compressor_attack_and_release_curves_select_preview_undo_redo_and_reopen(
         });
     };
 
+    let button = visual
+        .debug_bounds(selector("compressor-toggle-advanced"))
+        .unwrap();
+    visual.simulate_click(button.center(), Modifiers::default());
+    visual.run_until_parked();
     let body = visual.debug_bounds(selector("device-body")).expect("body");
     for name in [
         "compressor-attack-curve-preview",

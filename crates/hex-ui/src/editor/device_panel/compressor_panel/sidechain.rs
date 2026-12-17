@@ -18,6 +18,7 @@ pub(in crate::editor) struct Controls {
 }
 struct Control {
     selector: Entity<Selector>,
+    label: &'static str,
     _subscription: Subscription,
     sources: Arc<[Option<TrackId>]>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -149,6 +150,11 @@ pub(in crate::editor::device_panel) fn control(
             },
         );
         entry.insert(Control {
+            label: if device_type == hex_devices::compressor::COMPRESSOR_TYPE_ID {
+                "sc"
+            } else {
+                "sidechain"
+            },
             selector,
             _subscription: subscription,
             sources,
@@ -171,7 +177,7 @@ pub(in crate::editor::device_panel) fn control(
             .flex()
             .items_center()
             .gap(px(3.0))
-            .child(theme::text("sidechain"))
+            .child(theme::text(control.label))
             .child(
                 div()
                     .relative()
