@@ -6,6 +6,20 @@ use hex_project::{
 };
 use hex_session::service::preset::Owner;
 
+// Untitled bounces resolve relative to the parent of the recovery directory.
+// Keep that entire root under Files so cleanup cannot touch application media.
+fn bounce_harness(files: &Files, frames: u64) -> ResidentHarness {
+    let recovery = files.0.join("recovery");
+    fs::create_dir(&recovery).unwrap();
+    ResidentHarness::with_recovery(frames, recovery.join("untitled.hex-journal"))
+}
+
+fn assert_fixture_bounce(files: &Files, path: &std::path::Path) {
+    let directory = files.0.join("media/bounces").canonicalize().unwrap();
+    assert_eq!(path.parent(), Some(directory.as_path()));
+    assert!(path.is_file());
+}
+
 fn edit(h: &mut ResidentHarness, applied: &mut u64, command: Command) -> Event {
     let event = h.run(Request::Edit(command));
     (*applied, _) = h.applied(*applied);
@@ -30,7 +44,7 @@ fn loaded_resident_bounce_preserves_float_source_mix_single_history_and_native_p
     let source = Files::new();
     let other = Files::new();
     let inactive = Files::new();
-    let mut h = ResidentHarness::with_frame_limit(65_536);
+    let mut h = bounce_harness(&source, 65_536);
     h.next();
     let (mut applied, _) = h.applied(0);
     let added = edit(
@@ -338,11 +352,9 @@ fn loaded_resident_bounce_preserves_float_source_mix_single_history_and_native_p
         reopened.device(device).unwrap().authored_states().count(),
         2
     );
-    fs::remove_file(&session_path).unwrap();
-    fs::remove_dir(session_path.parent().unwrap()).unwrap();
-    // Only this test's newly generated media is removed, never a source or preexisting bounce.
-    fs::remove_file(&path).unwrap();
-    fs::remove_dir(path.parent().unwrap()).unwrap();
+    assert_fixture_bounce(&source, &session_path);
+    assert_fixture_bounce(&source, &path);
+    assert_ne!(session_path, path);
 }
 
 fn utility_gain_db(db: f32) -> hex_session::service::NativeDeviceState {
@@ -362,7 +374,7 @@ fn utility_gain_db(db: f32) -> hex_session::service::NativeDeviceState {
 fn track_bounce_in_place_and_its_history_apply_while_playing() {
     let _native = native_fixture();
     let files = Files::new();
-    let mut h = ResidentHarness::with_frame_limit(2_000_000);
+    let mut h = bounce_harness(&files, 2_000_000);
     h.next();
     let (mut applied, _) = h.applied(0);
     let imported = h.run(Request::ImportToNewTrack {
@@ -432,9 +444,7 @@ fn track_bounce_in_place_and_its_history_apply_while_playing() {
         (applied, _) = h.applied(applied);
         assert_mix(&h, step);
     }
-    // Only this test's generated media is removed, never its source.
-    fs::remove_file(&baked).unwrap();
-    fs::remove_dir(baked.parent().unwrap()).unwrap();
+    assert_fixture_bounce(&files, &baked);
 }
 
 /// Bounce in place on a group child track while playing: transport keeps running,
@@ -444,7 +454,7 @@ fn track_bounce_in_place_and_its_history_apply_while_playing() {
 fn grouped_child_bounce_in_place_and_its_history_apply_while_playing() {
     let _native = native_fixture();
     let files = Files::new();
-    let mut h = ResidentHarness::with_frame_limit(2_000_000);
+    let mut h = bounce_harness(&files, 2_000_000);
     h.next();
     let (mut applied, _) = h.applied(0);
     let imported = h.run(Request::ImportToNewTrack {
@@ -542,8 +552,7 @@ fn grouped_child_bounce_in_place_and_its_history_apply_while_playing() {
         (applied, _) = h.applied(applied);
         assert_mix(&h, step);
     }
-    fs::remove_file(&baked).unwrap();
-    fs::remove_dir(baked.parent().unwrap()).unwrap();
+    assert_fixture_bounce(&files, &baked);
 }
 
 /// End-to-end M24 qualification (#3252, #2756): create/edit a native synth and
@@ -561,7 +570,7 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     let original_wav_bytes = fs::read(&sampler_wav).unwrap();
     let saved_path = files.0.join("m24-retained-workflow.hex");
 
-    let mut h = ResidentHarness::with_frame_limit(2_000_000);
+    let mut h = bounce_harness(&files, 2_000_000);
     h.next();
     let (mut applied, _) = h.applied(0);
 
@@ -832,6 +841,7 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
         .unwrap()
         .path()
         .to_owned();
+    assert_fixture_bounce(&files, &baked_path);
     let undone_bounce = super::resident_sections::run_callback(&mut h, Request::Undo);
     assert!(undone_bounce.error.is_none());
     (applied, _) = h.applied(applied);
@@ -1108,8 +1118,4 @@ fn retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reus
     );
     let _ = (fresh_synth_track, applied);
     assert_eq!(fs::read(&sampler_wav).unwrap(), original_wav_bytes);
-    if baked_path.exists() {
-        fs::remove_file(&baked_path).unwrap();
-        let _ = fs::remove_dir(baked_path.parent().unwrap());
-    }
 }
