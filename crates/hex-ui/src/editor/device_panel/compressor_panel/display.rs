@@ -134,13 +134,11 @@ impl History {
         // Preserve the measured key and reduction peaks without the extra
         // visual release used by the stationary meter bars.
         [reading.detector, reading.reduction] = reading.activity;
+        // This display belongs to one compressor. Parameter edits can replace
+        // its meter endpoint while the same device continues playing.
         if self
             .last_update
             .is_some_and(|last| now.saturating_duration_since(last) > MAX_SAMPLE_GAP)
-            || self
-                .points
-                .back()
-                .is_some_and(|(_, last)| last.source != reading.source)
         {
             self.points.clear();
         }
@@ -1564,7 +1562,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn history_combines_peaks_and_retires_unavailable_or_replaced_audio() {
+    fn history_preserves_peaks_across_meter_changes_until_a_gap_or_stop() {
         let mut history = History::default();
         let start = Instant::now();
         let sample = Reading {
@@ -1598,11 +1596,16 @@ mod tests {
             replacement,
             Some(Reading {
                 source: 1,
-                ..sample
+                ..transient
             }),
         );
+        assert_eq!(history.points.len(), 91);
+        assert_eq!(history.peak_reduction(), Some(7.0));
+
+        let resumed = replacement + MAX_SAMPLE_GAP + SAMPLE_INTERVAL;
+        history.update(resumed, Some(sample));
         assert_eq!(history.points.len(), 1);
-        history.update(replacement + SAMPLE_INTERVAL, None);
+        history.update(resumed + SAMPLE_INTERVAL, None);
         assert_eq!(history.peak_reduction(), None);
     }
 
