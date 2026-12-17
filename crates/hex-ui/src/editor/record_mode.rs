@@ -1023,11 +1023,15 @@ mod tests {
         let mode = visual
             .debug_bounds("transport-automation-mode")
             .expect("global mode");
+        // Five 10 px mono glyphs need at least 25 px plus padding on both sides.
+        assert!(mode.size.width >= px(35.0), "touch label: {mode:?}");
+        assert!(auto_flag_bounds.right() < mode.left() && mode.right() < overdub_bounds.left());
         visual.simulate_click(mode.center(), Modifiers::default());
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.automation_write_mode(), None)
         });
+        assert_eq!(visual.debug_bounds("transport-automation-mode"), Some(mode));
         // Automation recording never starts normal recording.
         visual.simulate_click(auto_flag_bounds.center(), Modifiers::default());
         visual.run_until_parked();

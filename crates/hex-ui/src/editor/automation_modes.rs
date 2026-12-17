@@ -174,6 +174,7 @@ impl EditorView {
         }
         toggle_button_with_style(label, tooltip, ("transport-automation-mode", 0), style)
             .debug_selector(|| "transport-automation-mode".into())
+            .w_auto()
             .h(px(18.0))
             .px(px(5.0))
             .text_size(px(10.0))
