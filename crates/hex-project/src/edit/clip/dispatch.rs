@@ -262,12 +262,19 @@ impl Project {
             ),
             ClipCommand::DuplicateClips(clips) => crate::clip_duplicate::apply(self, clips),
             ClipCommand::GroupClips(clips) => crate::clip_consolidate::apply(self, clips),
-            ClipCommand::GroupTimeRange(range) => {
-                crate::clip_consolidate::time_range(self, &range, false)
+            ClipCommand::GroupTimeRange(range) => crate::clip_consolidate::time_range(
+                self,
+                &range,
+                crate::TimeRangeGrouping::Existing,
+            ),
+            ClipCommand::RegroupAudioLoop(range) => {
+                crate::clip_consolidate::time_range(self, &range, crate::TimeRangeGrouping::Repeat)
             }
-            ClipCommand::GroupTimeRangeOrCreate(range) => {
-                crate::clip_consolidate::time_range(self, &range, true)
-            }
+            ClipCommand::GroupTimeRangeOrCreate(range) => crate::clip_consolidate::time_range(
+                self,
+                &range,
+                crate::TimeRangeGrouping::CreateIfEmpty,
+            ),
             ClipCommand::GroupAudioEventRange { clip, start, end } => {
                 crate::clip_consolidate::event_range(self, clip, start, end)
             }

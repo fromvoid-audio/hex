@@ -15,6 +15,51 @@ use crate::{
 use std::{collections::BTreeSet, sync::Arc};
 pub(crate) mod render;
 
+/// Intent captured with an Arrangement time selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimeRangeGrouping {
+    Existing,
+    CreateIfEmpty,
+    Repeat,
+}
+
+// RepeatOuterEnd replaces overlapping placements. Only the continuation of
+// the selected loop may be consumed, never a neighbour or crossfade partner.
+fn continuation_end(project: &Project, range: &crate::TimeRange) -> Result<u64, Invalid> {
+    let [track] = range.tracks() else {
+        return Err(Invalid("select one audio lane to regroup a loop"));
+    };
+    let row = project
+        .track(*track)
+        .ok_or(Invalid("selected track no longer exists"))?;
+    let tail = row
+        .clips()
+        .iter()
+        .find(|c| {
+            c.start() < range.end()
+                && c.start().saturating_add(c.duration()) > range.end()
+                && c.repeats()
+        })
+        .ok_or(Invalid("end the selection inside a continuing audio loop"))?;
+    let end = tail
+        .start()
+        .checked_add(tail.duration())
+        .ok_or(Invalid("loop end overflow"))?;
+    let project_start = project.tempo_map().frame_to_beat(range.start())?;
+    let project_end = project.tempo_map().frame_to_beat(end)?;
+    if row.clips().iter().any(|c| {
+        c.id() != tail.id()
+            && c.start() < end
+            && c.start().saturating_add(c.duration()) > range.end()
+    }) || row.midi_clips().iter().any(|c| {
+        c.start() < project_end
+            && c.start().raw().saturating_add(c.length().raw()) > project_start.raw()
+    }) {
+        return Err(Invalid("another clip overlaps the loop"));
+    }
+    Ok(end)
+}
+
 pub(crate) fn apply(project: &mut Project, ids: Vec<ClipId>) -> Result<Created, Invalid> {
     group(project, ids, None)
 }
@@ -609,9 +654,12 @@ pub(crate) fn event_range(
 pub(crate) fn time_range(
     project: &mut Project,
     range: &crate::TimeRange,
-    create_if_empty: bool,
+    mode: TimeRangeGrouping,
 ) -> Result<Created, Invalid> {
     range.validate_canonical_subset(project)?;
+    let repeat_end = (mode == TimeRangeGrouping::Repeat)
+        .then(|| continuation_end(project, range))
+        .transpose()?;
     let left = project.tempo_map().frame_to_beat(range.start())?;
     let right = project.tempo_map().frame_to_beat(range.end())?;
     let mut candidate = project.clone();
@@ -669,22 +717,23 @@ pub(crate) fn time_range(
             [] => (),
             // An exact single-clip selection already has the requested bounds.
             // Preserve its source representation, including directed/processed groups.
-            [id] if row.clips().iter().any(|clip| {
-                clip.id() == *id
-                    && clip.start() == range.start()
-                    && clip.duration() == range.end() - range.start()
-            }) || row.midi_clips().iter().any(|clip| {
-                clip.id() == *id
-                    && clip.start() == left
-                    && clip.length().raw() == right.raw() - left.raw()
-            }) =>
+            [id] if repeat_end.is_none()
+                && (row.clips().iter().any(|clip| {
+                    clip.id() == *id
+                        && clip.start() == range.start()
+                        && clip.duration() == range.end() - range.start()
+                }) || row.midi_clips().iter().any(|clip| {
+                    clip.id() == *id
+                        && clip.start() == left
+                        && clip.length().raw() == right.raw() - left.raw()
+                })) =>
             {
                 result = Some(Created::Clip(*id));
             }
             _ => result = Some(group(&mut candidate, ids, Some(range))?),
         }
     }
-    if result.is_none() && create_if_empty {
+    if result.is_none() && mode == TimeRangeGrouping::CreateIfEmpty {
         let length = BeatTime::from_raw(right.raw() - left.raw());
         // Reuse the ordinary blank MIDI clip on hybrid lanes. Validate its
         // actual beat-to-frame projection before allowing placement to cut any
@@ -716,6 +765,16 @@ pub(crate) fn time_range(
         }
     }
     let result = result.ok_or(Invalid("selected time range contains no clips"))?;
+    if let Some(project_frame) = repeat_end {
+        let Created::Clip(clip) = result else {
+            return Err(Invalid("select audio to regroup a loop"));
+        };
+        crate::audio_edit::resize_view(
+            &mut candidate,
+            clip,
+            crate::AudioViewResizeOperation::RepeatOuterEnd { project_frame },
+        )?;
+    }
     *project = candidate;
     Ok(result)
 }
@@ -731,6 +790,40 @@ mod tests {
         assert!(apply(&mut project, Vec::new()).is_err());
         assert!(apply(&mut project, vec![ClipId(1), ClipId(1)]).is_err());
         assert!(apply(&mut project, vec![ClipId(999)]).is_err());
+    }
+
+    #[test]
+    fn regroup_requires_a_continuing_loop_and_preserves_history_on_refusal() {
+        use crate::{ClipCommand, TimeRange};
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Imported { clip, track, .. } = editor
+            .execute(Command::from(ClipCommand::ImportAudioTrack {
+                name: "test".into(),
+                path: "test.wav".into(),
+                sample_rate: 48_000,
+                frames: 48_000,
+            }))
+            .unwrap()
+        else {
+            panic!("import");
+        };
+        let regroup = |end| {
+            Command::from(ClipCommand::RegroupAudioLoop(
+                TimeRange::new(vec![track], 0, end).unwrap(),
+            ))
+        };
+        let before = editor.project().clone();
+        assert!(editor.execute(regroup(24_000)).is_err());
+        assert_eq!(editor.project(), &before);
+        editor
+            .execute(Command::from(ClipCommand::SetClipLooping {
+                clip,
+                looping: true,
+            }))
+            .unwrap();
+        assert!(editor.execute(regroup(48_000)).is_err());
+        assert!(editor.undo());
+        assert_eq!(editor.project(), &before);
     }
 
     #[test]

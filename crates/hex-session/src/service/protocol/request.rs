@@ -223,8 +223,7 @@ pub enum Request {
         project_generation: u64,
         revision: u64,
         range: hex_project::TimeRange,
-        /// An entirely empty ordinary lane range creates blank MIDI clips.
-        create_if_empty: bool,
+        mode: hex_project::TimeRangeGrouping,
     },
     /// Peak-normalize one audio clip, or one local event within it.
     NormalizeAudio {

@@ -317,6 +317,8 @@ pub enum ClipCommand {
     /// Empty tracks are skipped; returns the last populated track's resulting clip.
     /// All fragments and groups form one atomic edit; mixed media on a row refuses.
     GroupTimeRange(crate::TimeRange),
+    /// Repeat the selected audio through the end of the loop crossing its right edge.
+    RegroupAudioLoop(crate::TimeRange),
     /// Group populated lanes, or place blank MIDI clips if the entire range is empty.
     GroupTimeRangeOrCreate(crate::TimeRange),
     /// Extract a selected root-local audio span into one clip, retaining outer fragments.

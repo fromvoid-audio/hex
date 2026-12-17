@@ -129,6 +129,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         ),
         KeyBinding::new("alt-cmd-backspace", DeleteSectionMarker, Some("hex_editor")),
         KeyBinding::new("alt-cmd-delete", DeleteSectionMarker, Some("hex_editor")),
+        KeyBinding::new("shift-g", RegroupAudioLoop, Some(ARRANGEMENT_GROUP_KEY_CONTEXT)),
         KeyBinding::new("g", GroupSelection, Some(ARRANGEMENT_GROUP_KEY_CONTEXT)),
         KeyBinding::new(
             "secondary-g",

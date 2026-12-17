@@ -2290,3 +2290,46 @@ fn grouping_across_silent_repeat_gaps_preserves_every_frame() {
         assert_eq!(editor.project().tracks(), before);
     }
 }
+
+#[test]
+fn regroup_audio_loop_repeats_the_edited_pass_through_a_partial_final_cycle() {
+    use hex_project::{AudioViewResizeOperation, ClipCommand, TimeRange};
+    let (mut editor, clip, media) = fixture_at(16_000, 8_000, 0, 0, false);
+    let track = editor.project().tracks()[0].id();
+    let range = |start, end| TimeRange::new(vec![track], start, end).unwrap();
+    editor
+        .execute(Command::from(ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: AudioViewResizeOperation::RepeatOuterEnd {
+                project_frame: 19_500,
+            },
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(ClipCommand::DeleteTimeRange {
+            range: range(900, 2_100),
+        }))
+        .unwrap();
+    let context = isolated(16 * 1024 * 1024, 8 * 1024 * 1024, 16);
+    let before = render(&prepare(&editor, &media, &context), 0, 20_000, 127);
+    assert!(before[900..2100].iter().all(|frame| *frame == [0.0; 2]));
+    assert_ne!(&before[..8000], &before[8000..16000]);
+    editor
+        .execute(Command::from(ClipCommand::RegroupAudioLoop(range(0, 8000))))
+        .unwrap();
+    let after = render(&prepare(&editor, &media, &context), 0, 20_000, 257);
+    for (index, frame) in after[..19500].iter().enumerate() {
+        assert_eq!(*frame, before[index % 8000], "frame {index}");
+    }
+    assert!(after[19500..].iter().all(|frame| *frame == [0.0; 2]));
+    assert!(editor.undo());
+    assert_eq!(
+        render(&prepare(&editor, &media, &context), 0, 20_000, 127),
+        before
+    );
+    assert!(editor.redo());
+    assert_eq!(
+        render(&prepare(&editor, &media, &context), 0, 20_000, 127),
+        after
+    );
+}
