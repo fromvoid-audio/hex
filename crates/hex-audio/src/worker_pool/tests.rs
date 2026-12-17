@@ -1793,49 +1793,61 @@ fn worker_threads_enter_realtime_callback_guard_during_dsp() {
     let worker_outside_rt = Arc::new(AtomicUsize::new(0));
     let mut pool = AudioWorkerPool::new(2, 48_000).unwrap();
     let input = [[0.25_f32, -0.25_f32]; 32];
-    let mut slots = Vec::new();
-    for owner_index in 0..6usize {
-        let prepared: Arc<dyn PreparedNativeProcessor> = Arc::new(RtGuardProbePrepared {
-            coordinator_tid: thread::current().id(),
-            worker_in_rt: Arc::clone(&worker_in_rt),
-            worker_outside_rt: Arc::clone(&worker_outside_rt),
-        });
-        let instance = PreparedProcessorInstance {
-            meter: Arc::new(DeviceMeter::default()),
-            owner: ProcessorChainOwner::Track(owner_index as u64 + 1),
-            device_id: owner_index as u64 + 900,
-            device_type: DeviceTypeId::from_static("hex.test.rt_guard_probe"),
-            matrix: StereoMatrix::identity(),
-            bypassed: false,
-            sample_rate: 48_000,
-            configuration: None,
-            definition: Some(prepared),
-        };
-        let chain = NativeRuntimeChain::new(vec![instance]).unwrap();
-        let slot = pool
-            .push_task(
-                &input,
-                hex_engine::wave_executor::WaveSlotSpec {
-                    owner_index,
-                    chain,
-                    frame_offset: 0,
-                    stage_start: 0,
-                    stage_end: 1,
-                    compensated: false,
-                    stage_arrivals: &[],
-                },
-            )
-            .ok()
-            .unwrap();
-        slots.push(slot);
+    // The coordinator may legally claim every task before a worker wakes.
+    // Retry whole waves outside DSP, keeping observations from every attempt.
+    let deadline = std::time::Instant::now() + Duration::from_millis(250);
+    loop {
+        let mut slots = Vec::new();
+        for owner_index in 0..6usize {
+            let prepared: Arc<dyn PreparedNativeProcessor> = Arc::new(RtGuardProbePrepared {
+                coordinator_tid: thread::current().id(),
+                worker_in_rt: Arc::clone(&worker_in_rt),
+                worker_outside_rt: Arc::clone(&worker_outside_rt),
+            });
+            let instance = PreparedProcessorInstance {
+                meter: Arc::new(DeviceMeter::default()),
+                owner: ProcessorChainOwner::Track(owner_index as u64 + 1),
+                device_id: owner_index as u64 + 900,
+                device_type: DeviceTypeId::from_static("hex.test.rt_guard_probe"),
+                matrix: StereoMatrix::identity(),
+                bypassed: false,
+                sample_rate: 48_000,
+                configuration: None,
+                definition: Some(prepared),
+            };
+            let chain = NativeRuntimeChain::new(vec![instance]).unwrap();
+            let slot = pool
+                .push_task(
+                    &input,
+                    hex_engine::wave_executor::WaveSlotSpec {
+                        owner_index,
+                        chain,
+                        frame_offset: 0,
+                        stage_start: 0,
+                        stage_end: 1,
+                        compensated: false,
+                        stage_arrivals: &[],
+                    },
+                )
+                .ok()
+                .unwrap();
+            slots.push(slot);
+        }
+        pool.execute_staged();
+        let mut out = [[0.0_f32; 2]; 32];
+        for slot in slots {
+            let (_, _, err) = pool.reclaim_task(slot, &mut out);
+            assert!(err.is_none());
+        }
+        pool.finish_wave();
+        if worker_in_rt.load(Acquire) > 0
+            || worker_outside_rt.load(Acquire) > 0
+            || std::time::Instant::now() >= deadline
+        {
+            break;
+        }
+        thread::yield_now();
     }
-    pool.execute_staged();
-    let mut out = [[0.0_f32; 2]; 32];
-    for slot in slots {
-        let (_, _, err) = pool.reclaim_task(slot, &mut out);
-        assert!(err.is_none());
-    }
-    pool.finish_wave();
     assert_eq!(
         worker_outside_rt.load(Acquire),
         0,
