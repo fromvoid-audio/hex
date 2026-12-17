@@ -89,6 +89,15 @@ impl DeviceResources for Configuration {
     fn len(&self) -> usize {
         self.bindings.len()
     }
+    fn slot(&self, slot: DeviceAssetSlot) -> Option<DeviceResourceView<'_>> {
+        // Bindings retain NativeDeviceState's unique slot order. Resolve PCM only
+        // for the requested pad, including when several pads share one source.
+        let index = self
+            .bindings
+            .binary_search_by_key(&slot, |binding| binding.slot)
+            .ok()?;
+        self.get(index)
+    }
     fn get(&self, index: usize) -> Option<DeviceResourceView<'_>> {
         let binding = self.bindings.get(index)?;
         let fact = binding.source.catalog.sources.get(binding.source_index)?;
@@ -703,6 +712,13 @@ struct CancellableResources<'a> {
 impl DeviceResources for CancellableResources<'_> {
     fn len(&self) -> usize {
         self.configuration.len()
+    }
+    fn slot(&self, slot: DeviceAssetSlot) -> Option<DeviceResourceView<'_>> {
+        if self.cancel.load(Ordering::Relaxed) {
+            None
+        } else {
+            self.configuration.slot(slot)
+        }
     }
     fn get(&self, index: usize) -> Option<DeviceResourceView<'_>> {
         if self.cancel.load(Ordering::Relaxed) {

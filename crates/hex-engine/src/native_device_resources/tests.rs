@@ -89,6 +89,40 @@ fn state(asset: AssetId) -> NativeDeviceState {
         .unwrap()
 }
 #[test]
+fn rack_slots_resolve_only_the_requested_original_across_sparse_bindings() {
+    let ids = ids();
+    let Some(bank) = bank(&ids) else { return };
+    let catalog = DeviceResourceCatalog::prepare_on_control(
+        &bank,
+        &specs(&ids),
+        limits(),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    let slot = |n| DeviceAssetSlot::new(n).unwrap();
+    let references = (1..=128)
+        .rev()
+        .map(|n| DeviceAssetReference {
+            slot: slot(2 * n),
+            asset: DeviceAssetKey::new(ids[n as usize % 2].value()).unwrap(),
+        })
+        .collect();
+    let state = state(ids[0]).with_asset_references(references).unwrap();
+    let scope = catalog.prepare_scope_on_control(&state, 4096).unwrap();
+    let resources = catalog.resources(&bank, &scope).unwrap();
+    for n in 1..=128 {
+        assert!(resources.slot(slot(2 * n - 1)).is_none());
+        let view = resources.slot(slot(2 * n)).unwrap();
+        assert_eq!(view.slot, slot(2 * n));
+        assert_eq!(
+            view.identity,
+            catalog.identity(ids[n as usize % 2]).unwrap()
+        );
+    }
+    assert!(resources.slot(slot(257)).is_none());
+}
+
+#[test]
 fn actual_original_bank_scopes_preserve_stereo_rate_and_reused_slots() {
     let ids = ids();
     let Some(bank) = bank(&ids) else { return };
