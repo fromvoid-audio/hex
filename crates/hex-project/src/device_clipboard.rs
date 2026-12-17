@@ -4,7 +4,10 @@ use crate::{
     Asset, AssetId, Command, Created, Device, DeviceId, Invalid, Project, ReturnId, TrackDeviceRef,
     TrackId,
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// A single canonical device chain, independent of UI focus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +81,7 @@ impl Member {
 pub struct DeviceClipboard {
     sample_rate: u32,
     members: Vec<Member>,
+    sidechains: BTreeMap<DeviceId, TrackId>,
     assets: Vec<(AssetId, Asset)>,
 }
 
@@ -143,7 +147,14 @@ impl Project {
             return Err(Invalid("selected device no longer belongs to the chain"));
         }
         let mut asset_ids = BTreeSet::new();
+        let mut sidechains = BTreeMap::new();
         for device in members.iter().flat_map(Member::authored_devices) {
+            if let Ok(index) = self
+                .sidechains()
+                .binary_search_by_key(&device.id(), |route| route.device)
+            {
+                sidechains.insert(device.id(), self.sidechains()[index].source);
+            }
             asset_ids.extend(
                 device
                     .authored_states()
@@ -163,6 +174,7 @@ impl Project {
         Ok(DeviceClipboard {
             sample_rate: self.sample_rate(),
             members,
+            sidechains,
             assets,
         })
     }
@@ -294,6 +306,11 @@ pub(crate) fn paste_in_section(
                     return Err(Invalid("device insertion failed"));
                 };
                 copy_authored(project, id, device, parent)?;
+                // Keep the captured key track, but route it to the new effect.
+                // A missing or cyclic key must reject the entire paste.
+                if let Some(&source) = clipboard.sidechains.get(&device.id()) {
+                    project.set_sidechain(id, Some(source))?;
+                }
                 id
             }
             _ => return Err(Invalid("destination cannot accept an instrument")),
