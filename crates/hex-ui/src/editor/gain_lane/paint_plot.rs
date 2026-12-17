@@ -221,7 +221,7 @@ pub(super) fn plot(
                                 px(rect[1] + rect[3] * (1.0 - gain_display_position(gain))),
                             )
                         };
-                        let color = rgb(active_theme.color(theme::PaletteRole::Recording));
+                        let color = rgb(0xffffff);
                         let mut path = PathBuilder::stroke(px(1.5));
                         let mut has_segments = false;
                         let tip = view.visit_gain_recording_preview(

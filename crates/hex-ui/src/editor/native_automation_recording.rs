@@ -590,12 +590,14 @@ mod tests {
         ));
         let mark = "device-automation-indicator";
         assert!(visual.debug_bounds(mark).is_none());
+        let overlay: &'static str =
+            Box::leak(format!("automation-write-{}", track.value()).into_boxed_str());
         let shows_trace = |visual: &mut gpui::VisualTestContext| {
             assert!(visual.debug_bounds(selector).is_some());
             visual
                 .rendered_filled_quads(selector)
                 .iter()
-                .any(|(_, background)| *background == recording)
+                .any(|(_, background)| *background == gpui::Background::from(gpui::rgb(0xffffff)))
         };
         editor.update(&mut visual, |view, cx| {
             let state = view.state.as_ref().unwrap();
@@ -634,7 +636,8 @@ mod tests {
             shows_trace(&mut visual),
             "confirmed values should be visible"
         );
-        assert!(red_header(&mut visual));
+        assert!(!red_header(&mut visual));
+        assert!(visual.debug_bounds(overlay).is_some());
         assert_eq!(visual.rendered_background(mark), Some(red));
         editor.update(&mut visual, |view, cx| {
             let mut completion = super::super::arrangement_main_track_ui_test::completed_event(
@@ -663,6 +666,7 @@ mod tests {
             "append or unrelated completion retired the trace"
         );
         assert!(!red_header(&mut visual));
+        assert!(visual.debug_bounds(overlay).is_none());
         assert_eq!(visual.rendered_background(mark), Some(red));
         editor.update(&mut visual, |view, cx| {
             let state = view.state.as_ref().unwrap();

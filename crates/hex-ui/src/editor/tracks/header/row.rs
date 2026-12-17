@@ -312,6 +312,19 @@ impl EditorView {
                     view.drop_midi_trim(drag, track_id, cx);
                 },
             ));
+        if self.writing_track_automation(track_id) {
+            clip_area = clip_area.child(
+                div()
+                    .debug_selector(move || format!("automation-write-{}", track_id.value()))
+                    .absolute()
+                    .inset_0()
+                    .bg(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Recording,
+                    )))
+                    .opacity(0.22),
+            );
+        }
         if self.tracks.automation_view.enabled {
             if self.tracks.gain_lane.track == Some(track_id)
                 && !self.tracks.automation_view.devices.has_main(
