@@ -149,43 +149,30 @@ fn dense_scope(mode_grant: bool) {
     }));
     assert!(!failed);
     assert_eq!(a, b);
-    let base = Values {
-        ids: Vec::new(),
-        start: 0,
-        bad: false,
-    };
+    // With no automation lanes the host uses the base processor. Bypass
+    // must still advance the same state while returning the input unchanged.
     let mut dry = [[0.001, -0.0005]; 37];
     let mut discarded = dry;
     reference.begin_block();
-    reference
-        .process_block_with_automation(&mut discarded, None, &base, &R)
-        .unwrap();
+    reference.process_block(&mut discarded, &R);
     reference.commit_block();
     zero(allocation_counter::measure(|| {
         actual.begin_block();
-        failed = actual
-            .process_bypassed_block_with_automation(&mut dry, None, &base, &R)
-            .is_err();
+        actual.process_bypassed_block_with_clock(&mut dry, None, &R);
         actual.commit_block();
     }));
-    assert!(!failed);
     assert_eq!(dry, [[0.001, -0.0005]; 37]);
     let mut a = [[0.001, -0.0005]; 64];
     let mut b = a;
     reference.begin_block();
-    reference
-        .process_block_with_automation(&mut b, None, &base, &R)
-        .unwrap();
+    reference.process_block(&mut b, &R);
     reference.commit_block();
     zero(allocation_counter::measure(|| {
         actual.begin_block();
-        failed = actual
-            .process_block_with_automation(&mut a, None, &base, &R)
-            .is_err();
+        actual.process_block(&mut a, &R);
         actual.commit_block();
         actual.reset();
         reference.reset();
     }));
-    assert!(!failed);
     assert_eq!(a, b);
 }
