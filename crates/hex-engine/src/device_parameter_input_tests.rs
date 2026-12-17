@@ -31,6 +31,44 @@ fn fixture() -> (Editor, hex_project::TrackId, DeviceId) {
 }
 
 #[test]
+fn global_record_prepares_rattle_drive_after_more_than_256_other_targets() {
+    let (mut editor, track, _) = fixture();
+    let mut insert = |state| {
+        let Created::Device(device) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state,
+            }))
+            .unwrap()
+        else {
+            panic!("device")
+        };
+        device
+    };
+    // Each utility contributes at least gain, mute and three host controls.
+    for _ in 0..51 {
+        insert(UTILITY_DEFINITION.default_state().unwrap());
+    }
+    let rattle = insert(
+        crate::default_native_device_state(DeviceTypeId::from_static("hex.rattle")).unwrap(),
+    );
+    let project = editor.project();
+    let targets = global_native_parameter_targets(project).unwrap();
+    let drive = DeviceAutomationTarget::Parameter(ParameterId::from_static(1));
+    let input = native_parameter_input_target(project, rattle, drive).unwrap();
+    assert!(targets.contains(&input));
+    let program = prepare_with_registry_inputs_and_external(
+        project.device(rattle).unwrap(),
+        &hex_devices::native_registry().unwrap(),
+        None,
+        &targets,
+    )
+    .unwrap();
+    assert!(program.supports_transient_input(drive));
+}
+
+#[test]
 fn external_reading_union_keeps_live_arm_and_distinct_provider_and_host_slots() {
     let (editor, _, device) = fixture();
     let target = |target| native_parameter_input_target(editor.project(), device, target).unwrap();

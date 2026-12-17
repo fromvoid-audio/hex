@@ -105,6 +105,14 @@ impl EditorView {
         true
     }
 
+    pub(super) fn show_recording_automation(&mut self) {
+        self.set_mode(EditorMode::Arrangement);
+        if !self.tracks.automation_view.enabled {
+            self.enable_automation_view();
+            self.tracks.scroll.remeasure();
+        }
+    }
+
     fn enable_automation_view(&mut self) {
         self.tracks.automation_view.gain_panel_was_open = self.tracks.gain_lane.track.is_some();
         if self.tracks.gain_lane.track.is_none() {

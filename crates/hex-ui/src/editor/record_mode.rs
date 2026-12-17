@@ -473,6 +473,7 @@ impl EditorView {
         }
         self.recording.mode.set_automation_record(next);
         if next {
+            self.show_recording_automation();
             self.status = "automation record enabled · move controls during playback".into();
         } else {
             self.disarm_automation_record_idle_targets();
@@ -1107,6 +1108,7 @@ mod tests {
             editor.update(cx, |view, _| {
                 view.toggle_automation_record();
                 assert_eq!(view.automation_record_active(), enabled);
+                assert!(view.tracks.automation_view.enabled);
                 assert!(!view.normal_record_active());
                 assert!(!view.has_any_armed_track());
                 assert!(view.error.is_none());

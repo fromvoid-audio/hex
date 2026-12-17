@@ -564,7 +564,7 @@ mod tests {
     #[gpui::test]
     fn delivered_native_automation_paints_through_exact_commit(cx: &mut gpui::TestAppContext) {
         use super::super::device_automation::host_tests::{Slot, header_assign, window_with_gain};
-        let (mut visual, editor, owner, _, device) =
+        let (mut visual, editor, owner, track, device) =
             window_with_gain(cx, "hex.utility", Slot::Track, false, None);
         let kind = DeviceAutomationTarget::HostOutputGain;
         header_assign(&mut visual, &editor, owner, kind);
@@ -575,6 +575,16 @@ mod tests {
             &visual,
             crate::theme::PaletteRole::Recording,
         )));
+        let plate: &'static str =
+            Box::leak(format!("track-name-plate-{}", track.value()).into_boxed_str());
+        let red_header = |visual: &mut gpui::VisualTestContext| {
+            assert!(visual.debug_bounds(plate).is_some());
+            visual
+                .rendered_filled_quads(plate)
+                .iter()
+                .any(|(_, background)| *background == recording)
+        };
+        assert!(!red_header(&mut visual));
         let shows_trace = |visual: &mut gpui::VisualTestContext| {
             assert!(visual.debug_bounds(selector).is_some());
             visual
@@ -619,6 +629,7 @@ mod tests {
             shows_trace(&mut visual),
             "confirmed values should be visible"
         );
+        assert!(red_header(&mut visual));
         editor.update(&mut visual, |view, cx| {
             let mut completion = super::super::arrangement_main_track_ui_test::completed_event(
                 view.state.as_ref().unwrap(),
@@ -645,6 +656,7 @@ mod tests {
             shows_trace(&mut visual),
             "append or unrelated completion retired the trace"
         );
+        assert!(!red_header(&mut visual));
         editor.update(&mut visual, |view, cx| {
             let state = view.state.as_ref().unwrap();
             let tempo = state.project.tempo_map();

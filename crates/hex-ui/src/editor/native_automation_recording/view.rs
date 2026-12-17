@@ -194,14 +194,18 @@ impl EditorView {
             .is_some_and(|status| status.playing.load(Acquire));
         let desired_playing = self.audio_pub.play_intent.desired_playing(playing);
         let global_record_enabled = self.device_writes_live_automation(origin.device).is_some();
-        self.recording.native_automation.begin_plugin_for_mode(
+        let key = self.recording.native_automation.begin_plugin_for_mode(
             &mut self.device_panel.gesture,
             origin,
             class,
             playing,
             desired_playing,
             global_record_enabled,
-        )
+        )?;
+        if self.owns_vst3_recording(key) {
+            self.show_recording_automation();
+        }
+        Ok(key)
     }
 
     pub(in crate::editor) fn disarm_automation_record_idle_targets(&mut self) {
@@ -533,6 +537,11 @@ impl EditorView {
                     });
                 if accepted {
                     touch.issued_sequence = 1;
+                    self.show_recording_automation();
+                    self.remember_automation_parameter(
+                        touch.audio.input.device(),
+                        touch.audio.input.target(),
+                    );
                 } else {
                     if touch.end != Some(End::Cancel) {
                         self.error = Some("the armed audio source did not admit this touch".into());

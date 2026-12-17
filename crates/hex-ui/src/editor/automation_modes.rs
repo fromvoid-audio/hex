@@ -75,6 +75,35 @@ fn toggle_end(
 }
 
 impl EditorView {
+    pub(super) fn writing_track_automation(&self, track: TrackId) -> bool {
+        if self.recording.gain.writing_track() == Some(track) {
+            return true;
+        }
+        let Some(state) = &self.state else {
+            return false;
+        };
+        let owns = |key: AutomationPassLaneKey| {
+            key.owner_in_project(&state.project)
+                == Some(hex_project::AutomationModeOwner::Track(track))
+        };
+        self.recording
+            .native_automation
+            .writing_device()
+            .is_some_and(|device| {
+                owns(AutomationPassLaneKey::NativeDevice {
+                    device,
+                    target: hex_lattice_contract::DeviceAutomationTarget::HostBypass,
+                })
+            })
+            || self
+                .recording
+                .console_automation
+                .latched_values
+                .keys()
+                .copied()
+                .any(owns)
+    }
+
     pub(super) fn automation_write_mode(&self) -> Option<AutomationMode> {
         self.automation_record_enabled()
             .then_some(match self.recording.console_automation.style {
@@ -228,7 +257,9 @@ impl EditorView {
             self.error = Some(reason.into());
             return true;
         }
-        match pass.release_lane(&project, key, end) {
+        let released = pass.release_lane(&project, key, end);
+        self.show_recording_automation();
+        match released {
             Ok(None) => {
                 self.recording
                     .console_automation
@@ -433,10 +464,13 @@ mod unit_tests {
                     let device = view.state.as_ref().unwrap().project.main_devices()[0].id();
                     view.toggle_device_bypass(device);
                     assert!(view.recording.console_automation.has_latched());
+                    assert!(view.tracks.automation_view.enabled);
+                    assert!(view.writing_track_automation(track));
                     started = true;
                 } else if started && !flushed && clock.arrangement_frame == 384 {
                     view.stop();
                     assert!(!view.recording.console_automation.has_latched());
+                    assert!(!view.writing_track_automation(track));
                     flushed = true;
                 }
                 let project = &view.state.as_ref().unwrap().project;

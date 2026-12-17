@@ -23,8 +23,9 @@ pub(crate) use prepare::{
 };
 
 pub const DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED: &str = "device parameter automation playback is not prepared; use a compatible build or clear the envelope in a copy";
-/// Maximum recorded targets admitted into one prepared binding union.
-pub(crate) const MAX_EXTERNAL_PARAMETER_TARGETS: usize = 256;
+/// Control-side limit across the entire project. This bounds preparation work
+/// independently of the number of simultaneous live gestures in the callback.
+pub(crate) const MAX_EXTERNAL_PARAMETER_TARGETS: usize = 4096;
 
 /// Canonical control-side arm description for one supported native processor.
 /// This Copy identity grants neither publication nor a runtime/source lease.
@@ -445,7 +446,7 @@ pub fn build_live_parameter_preview_batch(
 /// Collect all automatable native device parameter targets owned by `tracks`
 /// or by any Track, Return, or Main whose console automation mode is writing
 /// (`Touch`, `Latch`, or `Write`) so live callback-timed automation capture
-/// works without per-parameter graph re-arming. Capped at `MAX_EXTERNAL_PARAMETER_TARGETS`.
+/// works without per-parameter graph re-arming. Oversized sets are rejected as a whole.
 pub fn armed_track_native_parameter_targets(
     project: &hex_project::Project,
     tracks: &[hex_project::TrackId],
@@ -479,9 +480,6 @@ fn collect_parameter_targets(
     let mut push_device_params = |device: &hex_project::Device,
                                   class: NativeDeviceClass|
      -> Result<(), Invalid> {
-        if targets.len() >= MAX_EXTERNAL_PARAMETER_TARGETS {
-            return Ok(());
-        }
         if matches!(
             device.state().type_id(),
             hex_lattice_contract::VST3_DEVICE_TYPE_ID | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
@@ -511,40 +509,28 @@ fn collect_parameter_targets(
                     .map_err(|_| Invalid("device descriptor metadata is invalid"))?
             }
         };
-        for descriptor in descriptors {
-            if targets.len() >= MAX_EXTERNAL_PARAMETER_TARGETS {
-                break;
-            }
-            let kind = DeviceAutomationTarget::Parameter(descriptor.id);
-            if let Ok(resolved) = native_parameter_input_target(project, device.id(), kind)
-                && !targets.contains(&resolved)
-            {
-                targets.push(resolved);
-            }
-        }
-        if class == NativeDeviceClass::Effect {
-            for kind in [
+        let host_targets: &[_] = if class == NativeDeviceClass::Effect {
+            &[
                 DeviceAutomationTarget::HostInputGain,
                 DeviceAutomationTarget::HostOutputGain,
                 DeviceAutomationTarget::HostBypass,
-            ] {
-                if targets.len() >= MAX_EXTERNAL_PARAMETER_TARGETS {
-                    break;
-                }
-                if let Ok(resolved) = native_parameter_input_target(project, device.id(), kind)
-                    && !targets.contains(&resolved)
-                {
-                    targets.push(resolved);
-                }
+            ]
+        } else {
+            &[DeviceAutomationTarget::HostBypass]
+        };
+        let parameters = descriptors
+            .into_iter()
+            .map(|descriptor| DeviceAutomationTarget::Parameter(descriptor.id));
+        for kind in parameters.chain(host_targets.iter().copied()) {
+            let Ok(resolved) = native_parameter_input_target(project, device.id(), kind) else {
+                continue;
+            };
+            // Validated descriptors have distinct ids and each owner visits its device once.
+            if targets.len() == MAX_EXTERNAL_PARAMETER_TARGETS {
+                return Err(Invalid(
+                    "too many automation targets · arm an individual parameter instead",
+                ));
             }
-        } else if targets.len() < MAX_EXTERNAL_PARAMETER_TARGETS
-            && let Ok(resolved) = native_parameter_input_target(
-                project,
-                device.id(),
-                DeviceAutomationTarget::HostBypass,
-            )
-            && !targets.contains(&resolved)
-        {
             targets.push(resolved);
         }
         Ok(())
