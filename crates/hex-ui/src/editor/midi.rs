@@ -109,7 +109,7 @@ impl EditorView {
         if self.edit_pending() {
             return;
         }
-        self.insert_default_track(self.new_track_insertion_anchor());
+        self.add_track();
     }
 
     pub(super) fn add_midi_clip(&mut self) {

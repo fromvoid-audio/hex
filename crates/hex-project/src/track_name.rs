@@ -132,12 +132,20 @@ pub(crate) fn unique_track_name(source: &str, used_lowercase: &mut HashSet<Strin
 
 pub(crate) fn insert_default_track(
     project: &mut Project,
-    before_track: Option<TrackId>,
+    destination: crate::TrackDestination,
 ) -> Result<TrackId, Invalid> {
+    let index = project.track_hierarchy()?.insertion(destination)?;
     let name = project.next_default_track_name(0);
-    let track = crate::edit::insert_track_before(project, name, before_track)?;
-    project.track_mut(track)?.automatic_name = true;
-    Ok(track)
+    let mut track = crate::edit::new_track(
+        project,
+        name,
+        crate::TrackKind::Ordinary,
+        destination.parent_group,
+    )?;
+    track.automatic_name = true;
+    let id = track.id();
+    project.tracks.insert(index, track);
+    Ok(id)
 }
 
 pub(crate) fn insert_default_track_with_device(

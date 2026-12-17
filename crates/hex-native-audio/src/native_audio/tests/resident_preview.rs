@@ -6026,7 +6026,10 @@ fn empty_track_creation_preserves_playing_resident_pcm() {
 
     let added = h.run(Request::Edit(Command::from(
         hex_project::TrackCommand::InsertDefaultTrackWithGain {
-            before_track: None,
+            destination: hex_project::TrackDestination {
+                parent_group: None,
+                before: None,
+            },
             gain: 0.25,
         },
     )));

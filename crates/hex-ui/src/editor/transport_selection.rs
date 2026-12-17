@@ -672,26 +672,24 @@ impl EditorView {
         }
     }
 
-    /// Ordinary creation follows the selected row; Return/Main and an absent or
-    /// stale ordinary selection append within the ordinary-track section. Drops
-    /// and context menus retain their explicitly captured insertion anchors.
-    pub(super) fn new_track_insertion_anchor(&self) -> Option<TrackId> {
-        if self.session_grid.focused_return.is_some() {
-            return None;
-        }
-        let selected = self.selected_track?;
-        self.state
-            .as_ref()?
-            .project
-            .tracks()
-            .iter()
-            .skip_while(|track| track.id() != selected)
-            .nth(1)
-            .map(|track| track.id())
-    }
-
+    /// Insert a sibling after the selected subtree. Return/Main and missing
+    /// selections append at the root. Menus and drops capture their own anchors.
     pub(super) fn add_track(&mut self) {
-        self.insert_default_track(self.new_track_insertion_anchor());
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let Some(selected) = self.selected_track.filter(|id| {
+            self.session_grid.focused_return.is_none() && state.project.track(*id).is_some()
+        }) else {
+            self.insert_default_track(None);
+            return;
+        };
+        match hex_project::TrackSelectionIds::new(&[selected])
+            .and_then(|selection| state.project.track_destination_after_selection(&selection))
+        {
+            Ok(destination) => self.insert_default_track_at(destination),
+            Err(error) => self.error = Some(error.to_string().into()),
+        }
     }
 
     pub(super) fn remove_track(&mut self, cx: &mut Context<Self>) {

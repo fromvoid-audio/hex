@@ -483,7 +483,7 @@ fn right_click_track_inserts_below_clicked_track(cx: &mut TestAppContext) {
     visual.simulate_mouse_up(click, MouseButton::Left, Modifiers::default());
     editor.read_with(cx, |view, _| {
         assert!(view.interaction.context_menu.is_none());
-        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_track()).cloned(), Some(hex_project::TrackCommand::InsertDefaultTrackWithGain { before_track: Some(anchor), .. }) if anchor == target));
+        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_track()).cloned(), Some(hex_project::TrackCommand::InsertDefaultTrackWithGain { destination: hex_project::TrackDestination { parent_group: None, before: Some(anchor) }, .. }) if anchor == target));
     });
 }
 
@@ -531,7 +531,10 @@ fn menu_escape_outside_click_and_enter_do_not_leak_to_editor(cx: &mut TestAppCon
                 .and_then(|c| c.as_track())
                 .cloned(),
             Some(hex_project::TrackCommand::InsertDefaultTrackWithGain {
-                before_track: None,
+                destination: hex_project::TrackDestination {
+                    parent_group: None,
+                    before: None
+                },
                 ..
             })
         ));

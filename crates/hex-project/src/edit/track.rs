@@ -299,14 +299,18 @@ impl Project {
                 }
                 Ok(Created::Track(track))
             }
-            TrackCommand::InsertDefaultTrack { before_track } => Ok(Created::Track(
-                crate::track_name::insert_default_track(self, before_track)?,
-            )),
-            TrackCommand::InsertDefaultTrackWithGain { before_track, gain } => {
+            TrackCommand::InsertDefaultTrack { before_track } => {
+                let destination = self.track_destination_before(before_track)?;
+                Ok(Created::Track(crate::track_name::insert_default_track(
+                    self,
+                    destination,
+                )?))
+            }
+            TrackCommand::InsertDefaultTrackWithGain { destination, gain } => {
                 if !gain.is_finite() || !(0.0..=2.0).contains(&gain) {
                     return Err(Invalid("gain must be finite and within 0..2"));
                 }
-                let track = crate::track_name::insert_default_track(self, before_track)?;
+                let track = crate::track_name::insert_default_track(self, destination)?;
                 self.track_mut(track)?.gain = gain;
                 Ok(Created::Track(track))
             }
@@ -793,7 +797,10 @@ mod tests {
         let Created::Track(t4) = editor
             .execute(
                 Command::from(TrackCommand::InsertDefaultTrackWithGain {
-                    before_track: Some(t1),
+                    destination: crate::TrackDestination {
+                        parent_group: Some(group),
+                        before: Some(t1),
+                    },
                     gain: 0.5,
                 })
                 .with_auto_group_color(true),

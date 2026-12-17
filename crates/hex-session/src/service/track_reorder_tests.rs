@@ -348,7 +348,10 @@ fn inserted_default_track_initial_gain_is_prepared_and_undoes_atomically() {
         &service,
         Request::Edit(Command::from(
             hex_project::TrackCommand::InsertDefaultTrackWithGain {
-                before_track: Some(anchor),
+                destination: hex_project::TrackDestination {
+                    parent_group: None,
+                    before: Some(anchor),
+                },
                 gain: 0.25,
             },
         )),
