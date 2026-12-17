@@ -245,10 +245,22 @@ pub fn native_parameter_input_target(
     }
     let registry =
         hex_devices::native_registry().map_err(|_| Invalid("native effect registry is invalid"))?;
+    effect_input_target(current, owner, target, &registry)
+}
+
+// The global collector already visits the unique owning chain. Repeating the
+// project-wide identity search for every knob makes take publication quadratic.
+fn effect_input_target(
+    current: &hex_project::Device,
+    owner: ProcessorChainOwner,
+    target: DeviceAutomationTarget,
+    registry: &hex_lattice::NativeDeviceRegistry<'_>,
+) -> Result<NativeParameterInputTarget, Invalid> {
+    let device = current.id();
     if matches!(
         current.state().type_id(),
         hex_lattice_contract::VST3_DEVICE_TYPE_ID | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
-    ) || !target_supported(&registry, current.state(), target)
+    ) || !target_supported(registry, current.state(), target)
     {
         return Err(Invalid("native parameter input target is unsupported"));
     }
@@ -478,7 +490,8 @@ fn collect_parameter_targets(
         .map_err(|_| Invalid("native midi processor registry is invalid"))?;
     let mut targets = Vec::new();
     let mut push_device_params = |device: &hex_project::Device,
-                                  class: NativeDeviceClass|
+                                  class: NativeDeviceClass,
+                                  direct_effect: Option<ProcessorChainOwner>|
      -> Result<(), Invalid> {
         if matches!(
             device.state().type_id(),
@@ -522,7 +535,11 @@ fn collect_parameter_targets(
             .into_iter()
             .map(|descriptor| DeviceAutomationTarget::Parameter(descriptor.id));
         for kind in parameters.chain(host_targets.iter().copied()) {
-            let Ok(resolved) = native_parameter_input_target(project, device.id(), kind) else {
+            let candidate = match direct_effect {
+                Some(owner) => effect_input_target(device, owner, kind, &effect_registry),
+                None => native_parameter_input_target(project, device.id(), kind),
+            };
+            let Ok(resolved) = candidate else {
                 continue;
             };
             // Validated descriptors have distinct ids and each owner visits its device once.
@@ -541,22 +558,26 @@ fn collect_parameter_targets(
             continue;
         }
         for midi_device in track.midi_processors() {
-            push_device_params(midi_device, NativeDeviceClass::MidiProcessor)?;
+            push_device_params(midi_device, NativeDeviceClass::MidiProcessor, None)?;
         }
         if let Some(source_id) = track.source_id()
             && let Some(source) = project.native_source(source_id)
             && source.receiver() == Some(track_id)
         {
             for prefix in source.pre_instrument_devices() {
-                push_device_params(prefix, NativeDeviceClass::MidiProcessor)?;
+                push_device_params(prefix, NativeDeviceClass::MidiProcessor, None)?;
             }
-            push_device_params(source.instrument(), NativeDeviceClass::Instrument)?;
+            push_device_params(source.instrument(), NativeDeviceClass::Instrument, None)?;
             for effect in source.post_instrument_effects() {
-                push_device_params(effect, NativeDeviceClass::Effect)?;
+                push_device_params(effect, NativeDeviceClass::Effect, None)?;
             }
         }
         for device in track.devices() {
-            push_device_params(device, NativeDeviceClass::Effect)?;
+            push_device_params(
+                device,
+                NativeDeviceClass::Effect,
+                Some(ProcessorChainOwner::Track(track_id.value())),
+            )?;
         }
     }
     for bus in project.return_tracks() {
@@ -564,12 +585,20 @@ fn collect_parameter_targets(
             continue;
         }
         for device in bus.devices() {
-            push_device_params(device, NativeDeviceClass::Effect)?;
+            push_device_params(
+                device,
+                NativeDeviceClass::Effect,
+                Some(ProcessorChainOwner::Return(bus.id().value())),
+            )?;
         }
     }
     if global || project.main_automation_mode().is_writing() {
         for device in project.main_devices() {
-            push_device_params(device, NativeDeviceClass::Effect)?;
+            push_device_params(
+                device,
+                NativeDeviceClass::Effect,
+                Some(ProcessorChainOwner::Main),
+            )?;
         }
     }
     Ok(targets)
