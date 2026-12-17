@@ -1157,8 +1157,13 @@ impl Drop for Harness {
 fn wait_for_recovery_project(path: &std::path::Path, expected: &hex_project::Project) {
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
-        if path.is_file() && hex_storage::load_journal(path).unwrap() == *expected {
-            return;
+        // Atomic replacement can invalidate a read of the previous revision.
+        match hex_storage::load_journal(path) {
+            Ok(project) if project == *expected => return,
+            Ok(_) | Err(hex_storage::StorageError::Conflict { .. }) => {}
+            Err(hex_storage::StorageError::Io(error))
+                if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => panic!("recovery journal read failed: {error}"),
         }
         assert!(
             Instant::now() < deadline,

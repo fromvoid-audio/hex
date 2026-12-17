@@ -168,10 +168,14 @@ fn held_locator_seek(case: HeldLocatorSeek) {
             assert!(!status.playing.load(Acquire));
         }
     }
-    let seek_terminal = h.next();
-    assert!(seek_terminal.request_complete);
+    // The dedicated seek result above owns completion. This worker event
+    // must not acknowledge an unrelated outstanding editor request.
+    let seek_event = h.next();
+    assert!(!seek_event.request_complete);
+    assert_eq!(seek_event.state.revision, state.revision);
+    assert!(seek_event.recovery_failure.is_none());
     assert_eq!(
-        seek_terminal.error.is_some(),
+        seek_event.error.is_some(),
         matches!(
             case,
             HeldLocatorSeek::StaleRevision | HeldLocatorSeek::Cancelled
