@@ -55,6 +55,12 @@ fn global_record_prepares_rattle_drive_after_more_than_256_other_targets() {
     );
     let project = editor.project();
     let targets = global_native_parameter_targets(project).unwrap();
+    for target in &targets {
+        assert_eq!(
+            native_parameter_input_target(project, target.device(), target.target()).unwrap(),
+            *target
+        );
+    }
     let drive = DeviceAutomationTarget::Parameter(ParameterId::from_static(1));
     let input = native_parameter_input_target(project, rattle, drive).unwrap();
     assert!(targets.contains(&input));
