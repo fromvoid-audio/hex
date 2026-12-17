@@ -203,7 +203,6 @@ impl AudioWorkerPool {
         &mut self,
         worker_dispatched: &[bool; MAX_WORKERS],
         worker_done: &mut [bool; MAX_WORKERS],
-        remaining_workers: &mut usize,
         completed_tasks: &mut usize,
         sampled_ns: &mut [u32; MAX_WAVE_TASKS],
     ) -> bool {
@@ -218,7 +217,6 @@ impl AudioWorkerPool {
                 self.workers[w].outstanding_waves =
                     self.workers[w].outstanding_waves.saturating_sub(1);
                 worker_done[w] = true;
-                *remaining_workers -= 1;
                 // Drain worker `w`'s SPSC done ring in one burst after WaveDone so
                 // worker pushes never ping-pong cache lines with coordinator polls.
                 self.drain_one_worker_done(w, completed_tasks, sampled_ns);
@@ -227,7 +225,6 @@ impl AudioWorkerPool {
                 self.drain_one_worker_done(w, completed_tasks, sampled_ns);
                 self.workers[w].outstanding_waves = 0;
                 worker_done[w] = true;
-                *remaining_workers -= 1;
                 any = true;
             }
         }
@@ -352,15 +349,21 @@ impl WaveExecutor for AudioWorkerPool {
             return;
         }
 
-        // Select workers that are alive, have no unacknowledged prior wave, and
-        // have capacity in their SPSC request channel.
+        // A late worker can still steal from any queue using its old clock.
+        // Keep every queue empty until all prior requests are acknowledged.
+        if self
+            .workers
+            .iter()
+            .any(|worker| worker.outstanding_waves != 0)
+        {
+            self.execute_inline();
+            return;
+        }
+
         let mut eligible = [0usize; MAX_WORKERS];
         let mut eligible_count = 0usize;
         for (w, worker) in self.workers.iter().enumerate() {
-            if !worker.exited.load(Acquire)
-                && worker.outstanding_waves == 0
-                && worker.tx.slots() > 0
-            {
+            if !worker.exited.load(Acquire) && worker.tx.slots() > 0 {
                 eligible[eligible_count] = w;
                 eligible_count += 1;
             }
@@ -484,24 +487,22 @@ impl WaveExecutor for AudioWorkerPool {
         // Help drain any unstarted tasks if a worker is still backed up.
         self.drain_unstarted_ready_inline(current_uniform, &mut completed_tasks);
 
-        // Wait for WaveDone framing with batched clock checks (zero `Instant::now()`
-        // calls on the normal hot path) and burst-drain each worker's SPSC done ring
-        // upon WaveDone to avoid cross-core cache-line ping-pong.
+        // The returned slots carry all DSP state and PCM. WaveDone only fences
+        // queue reuse. Usually drain each ring in a burst on acknowledgement,
+        // but also check for returned slots when an acknowledgement lags.
         let mut worker_done = [false; MAX_WORKERS];
-        let mut remaining_workers = dispatched_workers;
         let mut wait_spins = 0_u32;
         let mut wait_start: Option<Instant> = None;
         let mut stalled_wave = false;
 
-        while remaining_workers > 0 || completed_tasks < pushed_tasks {
+        while completed_tasks < pushed_tasks {
             let mut any = self.poll_dispatched_replies(
                 &worker_dispatched,
                 &mut worker_done,
-                &mut remaining_workers,
                 &mut completed_tasks,
                 &mut sampled_ns,
             );
-            if remaining_workers == 0
+            if (wait_spins & SPIN_CLOCK_CHECK_MASK) == 0
                 && completed_tasks < pushed_tasks
                 && self.drain_worker_done_queues(&mut completed_tasks, &mut sampled_ns)
             {
@@ -541,7 +542,6 @@ impl WaveExecutor for AudioWorkerPool {
             self.poll_dispatched_replies(
                 &worker_dispatched,
                 &mut worker_done,
-                &mut remaining_workers,
                 &mut completed_tasks,
                 &mut sampled_ns,
             );
@@ -572,7 +572,6 @@ impl WaveExecutor for AudioWorkerPool {
                     self.poll_dispatched_replies(
                         &worker_dispatched,
                         &mut worker_done,
-                        &mut remaining_workers,
                         &mut completed_tasks,
                         &mut sampled_ns,
                     );
@@ -581,29 +580,15 @@ impl WaveExecutor for AudioWorkerPool {
                 self.poll_dispatched_replies(
                     &worker_dispatched,
                     &mut worker_done,
-                    &mut remaining_workers,
                     &mut completed_tasks,
                     &mut sampled_ns,
                 );
-                if recovery_timed_out && (completed_tasks < pushed_tasks || remaining_workers > 0) {
+                if recovery_timed_out && completed_tasks < pushed_tasks {
                     self.shared.worker_exited.store(true, Release);
                     for w in 0..self.workers.len() {
                         if worker_dispatched[w] && !worker_done[w] {
                             self.workers[w].exited.store(true, Release);
                         }
-                    }
-                }
-                break;
-            }
-
-            // All task slots are safely reclaimed (no live worker holds a chain),
-            // yet one or more dispatched workers failed to acknowledge WaveDone
-            // within `stall_budget`. Degrade the pool cleanly to inline fallback.
-            if remaining_workers > 0 {
-                self.shared.worker_exited.store(true, Release);
-                for w in 0..self.workers.len() {
-                    if worker_dispatched[w] && !worker_done[w] {
-                        self.workers[w].exited.store(true, Release);
                     }
                 }
             }

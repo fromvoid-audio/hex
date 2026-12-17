@@ -632,65 +632,82 @@ fn heterogeneous_load_work_stealing_distributes_tasks_and_matches_serial() {
 }
 
 #[test]
-fn stalled_worker_recovers_within_bounded_budget_and_falls_back_inline() {
-    let mut pool = AudioWorkerPool::new(2, 48_000).unwrap();
+fn late_acknowledgement_does_not_hold_audio_or_expose_the_next_wave() {
+    let mut pool = AudioWorkerPool::new(2, 44_100).unwrap();
     pool.stall_budget = Duration::from_millis(5);
-    // Replace worker 0 with a live-looking but unconsumed request queue and
-    // never-populated reply queue so worker 0 accepts BeginWave and never replies.
-    let (stalled_tx, _stalled_rx) = RingBuffer::new(4);
-    let (_unused_rep_tx, empty_rep_rx) = RingBuffer::new(4);
-    let original_handle = pool.workers[0].handle.take();
-    pool.workers[0].tx = stalled_tx;
-    pool.workers[0].rx = empty_rep_rx;
-
-    let input = [[0.5_f32, -0.25_f32]; 16];
-    let clock = pool.prepare_clock().unwrap();
-    clock.history_len = 0;
-    clock.incoming_len = 0;
-    let mut slots = Vec::new();
-    for owner_index in 0..6 {
-        let chain = utility_chain(owner_index as u64 + 1, owner_index as u64 + 300, 0.5);
-        slots.push(
-            pool.push_task(
-                &input,
-                hex_engine::wave_executor::WaveSlotSpec {
-                    owner_index,
-                    chain,
-                    frame_offset: 0,
-                    stage_start: 0,
-                    stage_end: 1,
-                    compensated: false,
-                    stage_arrivals: &[],
-                },
-            )
-            .ok()
-            .unwrap(),
-        );
+    // Hold both requests so the coordinator steals every slot deterministically.
+    let mut endpoints = Vec::new();
+    for worker in &mut pool.workers {
+        let (tx, requests) = RingBuffer::new(4);
+        let (replies, rx) = RingBuffer::new(4);
+        worker.tx = tx;
+        worker.rx = rx;
+        endpoints.push((requests, replies));
     }
 
-    let start = Instant::now();
-    pool.execute_staged();
-    let elapsed = start.elapsed();
-    assert!(
-        elapsed < Duration::from_millis(200),
-        "bounded stall recovery must exit promptly, took {elapsed:?}"
-    );
+    let render = |pool: &mut AudioWorkerPool| {
+        let input = [[0.5_f32, -0.25_f32]; 128];
+        let clock = pool.prepare_clock().unwrap();
+        clock.history_len = 0;
+        clock.incoming_len = 0;
+        let mut slots = Vec::new();
+        for owner_index in 0..6 {
+            let chain = utility_chain(owner_index as u64 + 1, owner_index as u64 + 300, 0.5);
+            slots.push(
+                pool.push_task(
+                    &input,
+                    hex_engine::wave_executor::WaveSlotSpec {
+                        owner_index,
+                        chain,
+                        frame_offset: 0,
+                        stage_start: 0,
+                        stage_end: 1,
+                        compensated: false,
+                        stage_arrivals: &[],
+                    },
+                )
+                .ok()
+                .unwrap(),
+            );
+        }
+
+        pool.execute_staged();
+        for (expected_owner, slot) in slots.into_iter().enumerate() {
+            let mut out = [[0.0; 2]; 128];
+            let (owner, chain, err) = pool.reclaim_task(slot, &mut out);
+            assert_eq!(owner, expected_owner);
+            assert_eq!(chain.len(), 1);
+            assert!(err.is_none());
+            for frame in out {
+                assert!((frame[0] - 0.25).abs() < 1e-5 && (frame[1] + 0.125).abs() < 1e-5);
+            }
+        }
+        pool.finish_wave();
+    };
+    render(&mut pool);
     assert_eq!(
-        pool.worker_count(),
+        pool.shared.abort_wave_epoch.load(Acquire),
         0,
-        "stalled worker must degrade pool to safe inline fallback"
+        "waited for the stall timeout"
     );
-    for (expected_owner, slot) in slots.into_iter().enumerate() {
-        let mut out = [[0.0_f32; 2]; 16];
-        let (owner, _chain, err) = pool.reclaim_task(slot, &mut out);
-        assert_eq!(owner, expected_owner);
-        assert!(err.is_none());
+    assert_eq!(pool.worker_count(), 2);
+    for (index, (mut requests, mut replies)) in endpoints.into_iter().enumerate() {
+        let WorkerRequest::BeginWave { clock, .. } = requests.pop().unwrap();
+        replies
+            .push(WorkerReply::WaveDone {
+                clock: clock.into_general(),
+            })
+            .unwrap();
+        render(&mut pool);
+        if index == 0 {
+            assert_eq!(
+                pool.waves_executed(),
+                1,
+                "late worker could steal new tasks"
+            );
+        }
     }
-    pool.finish_wave();
-
-    // Restore handle before drop so the background thread joins cleanly.
-    pool.workers[0].handle = original_handle;
-    drop(pool);
+    assert_eq!(pool.waves_executed(), 2);
 }
 
 #[test]
