@@ -3056,24 +3056,17 @@ fn pending_replacement_case(
     let pending = control.status.publication_pending.load(Acquire);
     if !refused && rejected.is_none() {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let mut attempts = 0usize;
         while control.status.applied_revision.load(Acquire) != b_revision {
+            // Keep the first contested callback above. Then simulate 256 frames
+            // at 48 kHz so the 2 ms worker can service the next page. Racing
+            // through a loop wrap mid-fade exercises deliberate rejection.
+            std::thread::sleep(std::time::Duration::from_micros(5_333));
             render_checked(&mut control, &mut data, &mut output);
-            attempts += 1;
-            assert!(control.status.rejected_revision().is_none());
+            assert_eq!(control.status.rejected_revision(), None);
             assert!(
                 std::time::Instant::now() < deadline,
                 "replacement readiness"
             );
-            if looping && attempts <= 16 {
-                std::thread::yield_now();
-            } else {
-                // The worker polls every 2 ms. After an unpaced burst, let it
-                // run at a still-accelerated cadence; the one-shot uses the
-                // actual 256-frame/48-kHz interval. Both delays count as test time.
-                let micros = if looping { 1_000 } else { 5_333 };
-                std::thread::sleep(std::time::Duration::from_micros(micros));
-            }
         }
     }
 
@@ -3302,12 +3295,18 @@ fn seek_then_source_replacement_does_not_render_late_old_generation() {
     control.command(PlaybackCommand::Play).unwrap();
     loop {
         measured_render(&mut data, &mut output);
-        if entered.try_recv().is_ok() {
+        // Give the worker a callback interval to acknowledge lookahead.
+        // Advancing into the held page would test a buffered seek instead
+        // of a seek with a fully audible outgoing fade.
+        if entered
+            .recv_timeout(std::time::Duration::from_micros(5_333))
+            .is_ok()
+        {
             break;
         }
         assert!(std::time::Instant::now() < deadline, "old page not held");
-        std::thread::yield_now();
     }
+    assert!(!control.status.stream_buffering.load(Acquire));
     let destination = 2 * hex_engine::STREAM_PAGE_FRAMES as u64;
     control
         .command(PlaybackCommand::PlayFrom(destination))
