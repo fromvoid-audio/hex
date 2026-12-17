@@ -158,7 +158,7 @@ impl EditorView {
         let label = |text| clip_chrome::label(active_theme, text);
         let toolbar = clip_chrome::toolbar("midi-editor-toolbar", MIDI_TOOLBAR_HEIGHT)
             .px_1()
-            .children(self.pattern_available().then(|| self.pattern_switch(cx)))
+            .children(self.pattern_available().then(|| self.pattern_switch(clip_id, false, cx)))
             .children(arrangement.then(|| self.midi_button_with_id(
                 mode(self.midi_editor.references.enabled),
                 "midi-refs",

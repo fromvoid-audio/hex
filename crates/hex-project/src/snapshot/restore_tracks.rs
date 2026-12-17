@@ -237,6 +237,7 @@ pub(super) fn restore_tracks(
                         })
                     }),
                     one_shot_boundary: clip.one_shot_boundary,
+                    pattern_mode: clip.pattern_mode,
                     pattern_lengths: crate::MidiSource::validated_pattern_lengths(
                         clip.pattern_lengths,
                     )?,

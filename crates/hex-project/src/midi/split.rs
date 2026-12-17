@@ -218,6 +218,7 @@ fn split_halves(
                 expression_lanes: right_lanes,
             }),
             one_shot_boundary: crate::MidiOneShotBoundary::SourceEnd,
+            pattern_mode: left.source.pattern_mode,
             pattern_lengths: left.source.pattern_lengths.clone(),
             source_start: BeatTime::ZERO,
             loop_start: BeatTime::ZERO,

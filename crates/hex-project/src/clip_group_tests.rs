@@ -1534,6 +1534,7 @@ fn group_bounds_occurrence_enumeration_separately_from_tiny_retained_tail() {
                 expression_lanes: Vec::new(),
             }),
             one_shot_boundary: crate::MidiOneShotBoundary::SourceEnd,
+            pattern_mode: false,
             pattern_lengths: Vec::new(),
             source_start: BeatTime::ZERO,
             loop_start: BeatTime::ZERO,

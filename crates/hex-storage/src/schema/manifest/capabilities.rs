@@ -2,16 +2,27 @@
 use super::features::{SCHEMA_FEATURES, SUPPORTED_CAPABILITIES};
 use crate::{Project, StorageError};
 
-pub(crate) fn contains_midi_pattern_lengths(project: &Project) -> bool {
+fn any_midi_source(project: &Project, matches: impl Fn(&hex_project::MidiSource) -> bool) -> bool {
     project
         .tracks()
         .iter()
         .flat_map(|track| track.midi_clips())
-        .any(|clip| !clip.source().pattern_lengths().is_empty())
-        || project.session_cells().iter().any(|cell| {
-            matches!(cell.content(),
-        hex_project::SessionCellContent::Midi(clip) if !clip.source().pattern_lengths().is_empty())
-        })
+        .any(|clip| matches(clip.source()))
+        || project
+            .session_cells()
+            .iter()
+            .any(|cell| match cell.content() {
+                hex_project::SessionCellContent::Midi(clip) => matches(clip.source()),
+                _ => false,
+            })
+}
+
+pub(crate) fn contains_midi_pattern_lengths(project: &Project) -> bool {
+    any_midi_source(project, |source| !source.pattern_lengths().is_empty())
+}
+
+pub(crate) fn contains_midi_pattern_mode(project: &Project) -> bool {
+    any_midi_source(project, hex_project::MidiSource::pattern_mode)
 }
 
 /// True when `project` carries any clip MIDI CC/pitch-bend lanes or non-default
@@ -24,18 +35,7 @@ pub(crate) fn contains_midi_expression(project: &Project) -> bool {
                 .iter()
                 .any(|n| !n.expression().is_default() || !n.expression_points().is_empty())
     };
-    project
-        .tracks()
-        .iter()
-        .flat_map(|track| track.midi_clips())
-        .any(|clip| source_has_expr(clip.source()))
-        || project
-            .session_cells()
-            .iter()
-            .any(|cell| match cell.content() {
-                hex_project::SessionCellContent::Midi(clip) => source_has_expr(clip.source()),
-                _ => false,
-            })
+    any_midi_source(project, source_has_expr)
 }
 
 /// True when `project` carries curved device automation, canonical mixer

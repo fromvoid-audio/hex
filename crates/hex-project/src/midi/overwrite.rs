@@ -151,6 +151,7 @@ fn materialize_overwrite_ranges_inner(
                     expression_lanes,
                 }),
                 one_shot_boundary: crate::MidiOneShotBoundary::SourceEnd,
+                pattern_mode: original.source.pattern_mode,
                 pattern_lengths: original.source.pattern_lengths.clone(),
                 source_start: BeatTime::ZERO,
                 loop_start: BeatTime::ZERO,

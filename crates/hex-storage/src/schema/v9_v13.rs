@@ -282,6 +282,7 @@ impl DocumentV12 {
                                 name: clip.name,
                                 source: MidiSourceSnapshot {
                                     one_shot_boundary: hex_project::MidiOneShotBoundary::SourceEnd,
+                                    pattern_mode: false,
                                     pattern_lengths: Vec::new(),
                                     source_length_raw: clip.source.source_length_raw,
                                     source_start_raw: clip.source.source_start_raw,

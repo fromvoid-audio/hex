@@ -4116,6 +4116,7 @@ fn schema_164_pattern_lengths_migrate_save_reopen_and_reject_malformed_rows() {
         &[(36, 2), (42, 8)]
     );
     assert_eq!(std::fs::read(&old).unwrap(), original);
+    verify_pattern_mode_migration(&reopened, arrange, session, &new);
     let bytes = crate::encode(&reopened).unwrap();
     let mut json: Value = serde_json::from_slice(&bytes).unwrap();
     json["version"] = 163.into();
@@ -4137,4 +4138,62 @@ fn schema_164_pattern_lengths_migrate_save_reopen_and_reject_malformed_rows() {
         assert_ne!(malformed, wire);
         assert!(crate::decode(malformed.as_bytes()).is_err(), "{bad}");
     }
+}
+
+fn verify_pattern_mode_migration(
+    legacy: &Project,
+    arrange: hex_project::ClipId,
+    session: hex_project::ClipId,
+    path: &std::path::Path,
+) {
+    use hex_project::MidiCommand;
+    let original = std::fs::read(path).unwrap();
+    let (project, token) = crate::load_with_token(path).unwrap();
+    assert_eq!(&project, legacy);
+    for clip in [arrange, session] {
+        assert!(!project.midi_source(clip).unwrap().pattern_mode());
+    }
+    let mut editor = Editor::new(project, 8).unwrap();
+    for (chosen, other) in [(arrange, session), (session, arrange)] {
+        let mode = |enabled| {
+            Command::from(MidiCommand::SetMidiPatternMode {
+                clip: chosen,
+                enabled,
+            })
+        };
+        editor.execute(mode(true)).unwrap();
+        assert_eq!(crate::schema_version_for(editor.project()), 165);
+        assert!(token.requires_save_confirmation(editor.project()).unwrap());
+        let target = path.with_file_name(format!("mode-{}.hex", chosen.value()));
+        crate::save_new(&target, editor.project()).unwrap();
+        let (saved, saved_token) = crate::load_with_token(&target).unwrap();
+        assert_eq!(&saved, editor.project());
+        assert!(!saved_token.requires_save_confirmation(&saved).unwrap());
+        assert!(saved.midi_source(chosen).unwrap().pattern_mode());
+        assert!(!saved.midi_source(other).unwrap().pattern_mode());
+        let bytes = crate::encode(&saved).unwrap();
+        let mut json: Value = serde_json::from_slice(&bytes).unwrap();
+        json["version"] = 164.into();
+        json["capabilities"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|v| v != "midi_pattern_mode");
+        assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+        let wire = String::from_utf8(bytes).unwrap();
+        for bad in ["false", "null", "1"] {
+            let malformed = wire.replace(
+                r#""pattern_mode":true"#,
+                &format!(r#""pattern_mode":{bad}"#),
+            );
+            assert_ne!(malformed, wire);
+            assert!(crate::decode(malformed.as_bytes()).is_err());
+        }
+        editor.execute(mode(false)).unwrap();
+        assert_eq!(editor.project(), legacy);
+        assert!(editor.undo());
+        assert_eq!(editor.project(), &saved);
+        assert!(editor.redo());
+        assert_eq!(editor.project(), legacy);
+    }
+    assert_eq!(std::fs::read(path).unwrap(), original);
 }

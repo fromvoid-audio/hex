@@ -456,6 +456,10 @@ pub(crate) fn apply(project: &mut Project, command: MidiCommand) -> Result<Creat
             remove,
             insert,
         } => crate::midi_batch::edit_with_source_extent(project, clip, remove, insert),
+        MidiCommand::SetMidiPatternMode { clip, enabled } => {
+            project.midi_source_mut(clip)?.pattern_mode = enabled;
+            Ok(Created::None)
+        }
         MidiCommand::SetMidiPatternLength {
             clip,
             pitch,
