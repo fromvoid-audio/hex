@@ -462,10 +462,10 @@ mod unit_tests {
                 if !started && clock.arrangement_frame == 640 {
                     view.toggle_automation_record();
                     view.toggle_mute(track);
+                    assert!(view.tracks.automation_view.enabled);
                     let device = view.state.as_ref().unwrap().project.main_devices()[0].id();
                     view.toggle_device_bypass(device);
                     assert!(view.recording.console_automation.has_latched());
-                    assert!(view.tracks.automation_view.enabled);
                     assert!(view.writing_track_automation(track));
                     started = true;
                 } else if started && !flushed && clock.arrangement_frame == 384 {

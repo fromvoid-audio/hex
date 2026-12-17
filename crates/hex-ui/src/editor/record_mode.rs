@@ -473,7 +473,6 @@ impl EditorView {
         }
         self.recording.mode.set_automation_record(next);
         if next {
-            self.show_recording_automation();
             self.status = "automation record enabled · move controls during playback".into();
         } else {
             self.disarm_automation_record_idle_targets();
@@ -1038,6 +1037,7 @@ mod tests {
         editor.read_with(&visual, |view, _| {
             assert!(view.automation_record_enabled());
             assert!(!view.automation_record_active());
+            assert!(!view.tracks.automation_view.enabled);
             assert_eq!(
                 view.automation_release(),
                 hex_engine::LiveOverrideRelease::HoldLatch
@@ -1094,7 +1094,10 @@ mod tests {
             true,
         );
         let editor = fixture.editor.clone();
-        editor.update(cx, |view, _| view.toggle_play());
+        editor.update(cx, |view, _| {
+            view.set_mode(EditorMode::Session);
+            view.toggle_play();
+        });
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(750);
         for enabled in [true, false] {
             loop {
@@ -1112,7 +1115,8 @@ mod tests {
             editor.update(cx, |view, _| {
                 view.toggle_automation_record();
                 assert_eq!(view.automation_record_active(), enabled);
-                assert!(view.tracks.automation_view.enabled);
+                assert_eq!(view.mode, EditorMode::Session);
+                assert!(!view.tracks.automation_view.enabled);
                 assert!(!view.normal_record_active());
                 assert!(!view.has_any_armed_track());
                 assert!(view.error.is_none());
