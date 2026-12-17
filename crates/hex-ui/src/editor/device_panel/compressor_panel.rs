@@ -17,7 +17,6 @@ use hex_project::DeviceId;
 use hex_session::device_gesture::GestureTarget;
 
 pub(super) mod display;
-mod kick;
 mod navigation;
 pub(super) mod sidechain;
 
@@ -282,7 +281,6 @@ pub(super) fn render_body(
         .parameters
         .iter()
         .any(|p| p.descriptor.id == HOLD);
-    let kick_row = (keyed && sidechain.is_some() && has_hold).then(|| kick::row(view, cx, device));
     let curves = open.advanced.then(|| {
         (
             effective_curve(view, ATTACK_CURVE),
@@ -410,7 +408,6 @@ pub(super) fn render_body(
                     .child(control(SC_MIX, CompactDial))
                     .child(control(SC_EQ_Q, CompactDial)),
             )
-            .children(kick_row)
     });
     let advanced_panel = curves.map(|(attack_curve, release_curve)| {
         let option = |label: &'static str, menu: Div| {
