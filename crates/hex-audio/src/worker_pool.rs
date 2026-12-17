@@ -51,10 +51,10 @@ const MAX_THREADS: usize = MAX_WORKERS + 1;
 /// Bounded micro-spin duration (`<= 150 us`) workers stay hot after completing a
 /// wave before parking on the OS wakeup, keeping CPU use well within the 2 ms
 /// Mach RT computation quantum.
-const HOT_SPIN_WINDOW: Duration = Duration::from_micros(100);
+const HOT_SPIN_WINDOW: Duration = Duration::from_micros(20);
 
-/// Spin iterations before reading the monotonic clock inside worker idle and
-/// coordinator wait loops, avoiding `clock_gettime` calls on normal hot waves.
+/// Spin iterations before reading the monotonic clock inside coordinator
+/// wait loops, avoiding `clock_gettime` calls on normal hot waves.
 const SPIN_BEFORE_CLOCK_CHECK: u32 = 1024;
 
 /// Bitmask controlling how often the monotonic clock is sampled once the

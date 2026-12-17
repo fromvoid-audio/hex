@@ -149,6 +149,7 @@ pub(super) fn worker_loop(args: WorkerLoopArgs) {
         }
 
         if progressed {
+            last_active = Instant::now();
             idle_spins = 0;
             observed_epoch = shared.wave_epoch.load(Acquire);
             continue;
@@ -160,23 +161,15 @@ pub(super) fn worker_loop(args: WorkerLoopArgs) {
 
         let current_epoch = shared.wave_epoch.load(Acquire);
         if current_epoch != observed_epoch {
+            // A wave dispatched only to siblings must not renew our spin budget.
+            // Poll our queue again before parking against the new epoch.
             observed_epoch = current_epoch;
-            idle_spins = 0;
             continue;
         }
 
-        // Batch monotonic clock reads so hot back-to-back waves avoid per-spin
-        // `clock_gettime` overhead while still parking promptly after `HOT_SPIN_WINDOW`.
-        idle_spins = idle_spins.saturating_add(1);
-        if idle_spins < SPIN_BEFORE_CLOCK_CHECK {
-            std::hint::spin_loop();
-            continue;
-        }
-        if idle_spins == SPIN_BEFORE_CLOCK_CHECK {
-            last_active = Instant::now();
-            std::hint::spin_loop();
-            continue;
-        }
+        // Charge even the initial spins to the time since our last completed
+        // wave. Batch clock reads without extending the budget on each poll.
+        idle_spins = idle_spins.wrapping_add(1);
         if (idle_spins & SPIN_CLOCK_CHECK_MASK) != 0 {
             std::hint::spin_loop();
             continue;
@@ -194,7 +187,6 @@ pub(super) fn worker_loop(args: WorkerLoopArgs) {
         if recheck_epoch != observed_epoch || shared.shutdown.load(SeqCst) {
             parked.store(false, Release);
             observed_epoch = recheck_epoch;
-            idle_spins = 0;
             continue;
         }
 
