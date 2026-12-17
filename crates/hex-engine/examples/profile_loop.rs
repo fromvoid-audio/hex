@@ -100,8 +100,14 @@ fn report(label: &str, samples: &mut [u128]) {
     println!("{label}: median={p50:.2}µs p95={p95:.2}µs max={max:.2}µs");
 }
 
-fn measure(scenario: Scenario, fades: bool, phase: bool) -> Result<(), Box<dyn Error>> {
+fn measure(
+    scenario: Scenario,
+    fades: bool,
+    phase: bool,
+    metered: bool,
+) -> Result<(), Box<dyn Error>> {
     let mut playback = Playback::new(project(scenario.loop_region, fades, phase)?);
+    playback.set_device_metering(metered);
     playback.apply(PlaybackCommand::Play);
     let mut output = vec![[0.0; 2]; BLOCK_FRAMES];
 
@@ -119,7 +125,7 @@ fn measure(scenario: Scenario, fades: bool, phase: bool) -> Result<(), Box<dyn E
     }
     let output_digest = digest(black_box(&output));
     println!(
-        "{}: {TRACKS} tracks × {CLIPS_PER_TRACK} clips ({} sustained active, {} sparse), {SAMPLE_RATE} hz, {BLOCK_FRAMES}-frame blocks, {WARMUP_BLOCKS} warmup + {MEASURED_BLOCKS} measured, device=none, hardware=model not recorded",
+        "{}: {TRACKS} tracks × {CLIPS_PER_TRACK} clips ({} sustained active, {} sparse), {SAMPLE_RATE} hz, {BLOCK_FRAMES}-frame blocks, {WARMUP_BLOCKS} warmup + {MEASURED_BLOCKS} measured, device=none, metered={metered}, hardware=model not recorded",
         scenario.label,
         TRACKS,
         TRACKS * (CLIPS_PER_TRACK - 1),
@@ -146,11 +152,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     let mut fades = false;
     let mut phase = false;
+    let mut metered = false;
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
             "--fades" if !fades => fades = true,
             "--phase" if !phase => phase = true,
-            _ => return Err("usage: profile_loop [--fades] [--phase]".into()),
+            "--metered" if !metered => metered = true,
+            _ => return Err("usage: profile_loop [--fades] [--phase] [--metered]".into()),
         }
     }
     let scenarios = [
@@ -168,7 +176,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         },
     ];
     for scenario in scenarios {
-        measure(scenario, fades, phase)?;
+        measure(scenario, fades, phase, metered)?;
     }
     Ok(())
 }

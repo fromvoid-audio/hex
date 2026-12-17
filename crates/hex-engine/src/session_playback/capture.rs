@@ -148,6 +148,12 @@ impl<'a, 'observer> ProjectOutputTap<'a, 'observer> {
 }
 
 pub(super) trait CaptureSink {
+    /// Only peak meters may omit identical repetitions of a complete track
+    /// mix. Recording and observation sinks need every frame by default.
+    fn peaks_only(&self) -> bool {
+        false
+    }
+
     fn selects(&self, id: OutputCaptureId) -> bool;
     fn add(
         &mut self,

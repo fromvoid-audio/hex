@@ -2,6 +2,36 @@
 use super::*;
 
 #[test]
+fn one_frame_loop_repeats_the_resident_mix_without_callback_allocations()
+-> Result<(), Box<dyn Error>> {
+    let source = Audio::new(RATE, vec![[0.25, -0.5], [0.75, 0.125]])?;
+    let clip = hex_engine::Clip::new(source, 0, 2, false)?;
+    let track = hex_engine::Track::new(vec![clip], 0.5, false)?;
+    let region = hex_project::LoopRegion::new(0, 1, true)?;
+    let project = hex_engine::Project::with_loop_region(RATE, vec![track], Some(region))?;
+    let (mut control, mut callback) = prepared::channel(RATE)?;
+    control
+        .publish(Playback::new(project))
+        .map_err(|_| "loop publication failed")?;
+    control
+        .command(PlaybackCommand::Play)
+        .map_err(|_| "play failed")?;
+    let mut output = [[0.0; 2]; 128];
+    measured_block(&mut callback, &mut output);
+    assert_eq!(output, [[0.125, -0.25]; 128]);
+    let observation = control
+        .status
+        .transport_observation()
+        .ok_or("missing transport")?;
+    assert_eq!(observation.arrangement_frame, 0);
+    assert_eq!(observation.loop_state.map(|state| state.pass), Some(128));
+    control.request_shutdown();
+    measured_shutdown(&mut callback, &mut output);
+    control.reclaim();
+    Ok(())
+}
+
+#[test]
 fn absolute_cursor_before_and_after_loop_is_callback_allocation_free() -> Result<(), Box<dyn Error>>
 {
     let mut editor = Editor::new(Project::new(RATE)?, 8)?;
