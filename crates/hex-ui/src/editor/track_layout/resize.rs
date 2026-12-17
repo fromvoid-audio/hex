@@ -72,6 +72,20 @@ impl EditorView {
         self.tracks.layout.proposals.indices()
     }
 
+    // Filtering compresses row numbers. Compare project positions and prefer the
+    // next track on ties, since it was already below the top of the viewport.
+    fn nearest_focused_row(&self, tracks: &[hex_project::Track], hidden: TrackId) -> Option<usize> {
+        if self.tracks.layout.focus_ranges.is_empty() {
+            return None;
+        }
+        let index = tracks.iter().position(|track| track.id() == hidden)?;
+        self.arrangement_track_indices()
+            .iter()
+            .enumerate()
+            .min_by_key(|&(_, &i)| (i.abs_diff(index), i < index))
+            .map(|(row, _)| row)
+    }
+
     pub(in crate::editor) fn sync_track_layout(&mut self, tracks: &[hex_project::Track]) {
         if self.tracks.layout.generation != self.project_generation {
             self.tracks.layout.heights.clear();
@@ -81,6 +95,7 @@ impl EditorView {
             self.tracks.layout.wheel_scroll_start = None;
             self.tracks.layout.generation = self.project_generation;
             self.tracks.layout.tracks.clear();
+            self.tracks.layout.empty_focus_anchor = None;
             self.tracks.layout.proposals = ProposalRows::default();
             self.tracks.layout.proposal_anchors.clear();
             self.tracks.scroll.list.reset(0);
@@ -131,9 +146,25 @@ impl EditorView {
         if tracks_changed || self.tracks.layout.proposals != proposals {
             let mut top = self.tracks.scroll.list.logical_scroll_top();
             let old_ordinal = self.arrangement_list_ordinal(top.item_ix);
-            let anchor = old_ordinal.and_then(|row| self.tracks.layout.tracks.get(row).copied());
+            let mut anchor =
+                old_ordinal.and_then(|row| self.tracks.layout.tracks.get(row).copied());
+            if ids.is_empty() && !self.tracks.layout.focus_ranges.is_empty() {
+                if let Some(id) = anchor {
+                    self.tracks.layout.empty_focus_anchor = Some((id, top.offset_in_item));
+                }
+            } else if let Some((id, offset)) = self.tracks.layout.empty_focus_anchor.take() {
+                anchor = Some(id);
+                top.offset_in_item = offset;
+            }
             let new_ordinal = anchor
-                .and_then(|id| ids.iter().position(|item| *item == id))
+                .and_then(|id| {
+                    ids.iter().position(|item| *item == id).or_else(|| {
+                        let row = self.nearest_focused_row(tracks, id)?;
+                        // A tall hidden row's offset could scroll past its replacement.
+                        top.offset_in_item = px(0.0);
+                        Some(row)
+                    })
+                })
                 .unwrap_or(
                     old_ordinal
                         .unwrap_or(top.item_ix)
@@ -186,14 +217,6 @@ impl EditorView {
                 self.tracks.scroll.list.scroll_to_reveal_item(row);
             }
             self.tracks.layout.tracks = ids;
-        }
-        if let Some((id, offset)) = self.timeline_nav.arrangement_focus.pending_restore.take()
-            && let Some(item_ix) = self.tracks.layout.tracks.iter().position(|t| *t == id)
-        {
-            self.tracks.scroll.list.scroll_to(gpui::ListOffset {
-                item_ix: self.arrangement_list_row(item_ix),
-                offset_in_item: offset,
-            });
         }
         if let Some(id) = self.tracks.layout.pending_reveal_track.take()
             && let Some(ordinal) = self.tracks.layout.tracks.iter().position(|t| *t == id)

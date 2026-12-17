@@ -64,6 +64,8 @@ pub(super) struct TrackLayout {
     proposals: ProposalRows,
     proposal_anchors: Vec<Anchor>,
     revision: Option<u64>,
+    // Only an empty scene filter lacks a live top row to anchor the next layout.
+    empty_focus_anchor: Option<(TrackId, gpui::Pixels)>,
     focus_ranges: std::rc::Rc<[(u64, u64)]>,
     pub(super) pending_reveal_track: Option<TrackId>,
 }
