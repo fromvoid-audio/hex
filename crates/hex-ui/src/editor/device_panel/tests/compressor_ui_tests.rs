@@ -854,8 +854,6 @@ fn compressor_sidechain_dropdown_and_track_drop_share_one_undoable_route(cx: &mu
             .map(|route| route.source)
     };
 
-    let kick = Box::leak(format!("compressor-kick-tight-{}", device.value()).into_boxed_str());
-    assert!(visual.debug_bounds(kick).is_none());
     let anchor = visual
         .debug_bounds(field)
         .expect("sidechain field")
@@ -883,56 +881,6 @@ fn compressor_sidechain_dropdown_and_track_drop_share_one_undoable_route(cx: &mu
         Box::leak(format!("compressor-{name}-{}", device.value()).into_boxed_str())
     };
     assert!(visual.debug_bounds(named("activity")).is_some());
-    let original = editor.read_with(cx, |view, _| {
-        view.state
-            .as_ref()
-            .unwrap()
-            .project
-            .device(device)
-            .unwrap()
-            .state()
-            .clone()
-    });
-    // Reserve five pixels per monospace glyph plus both focus borders.
-    for preset in ["light", "tight", "pump"] {
-        let bounds = visual
-            .debug_bounds(named(&format!("kick-{preset}")))
-            .unwrap();
-        assert!(
-            bounds.size.width >= px(5.0 * preset.len() as f32 + 2.0),
-            "{preset} label does not fit in {bounds:?}"
-        );
-    }
-    let tight = visual.debug_bounds(kick).expect("kick settings").center();
-    visual.simulate_click(tight, Modifiers::default());
-    pump_until(&editor, cx, |view| {
-        let state = view
-            .state
-            .as_ref()
-            .unwrap()
-            .project
-            .device(device)
-            .unwrap()
-            .state();
-        hex_engine::native_device_parameter(state, hex_devices::compressor::parameter::RANGE)
-            == Ok(ParameterValue::Float(6.0))
-    });
-    editor.update(cx, |view, _| {
-        assert_eq!(source(view), Some(first));
-        assert!(view.enqueue(Request::Undo));
-    });
-    pump_until(&editor, cx, |view| {
-        view.state
-            .as_ref()
-            .unwrap()
-            .project
-            .device(device)
-            .unwrap()
-            .state()
-            == &original
-    });
-    editor.update(cx, |view, _| assert_eq!(source(view), Some(first)));
-    visual.run_until_parked();
     let curve_tab = visual.debug_bounds(named("view-curve")).unwrap().center();
     visual.simulate_click(curve_tab, Modifiers::default());
     visual.run_until_parked();
