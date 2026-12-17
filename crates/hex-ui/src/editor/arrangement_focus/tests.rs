@@ -197,26 +197,21 @@ fn section_focus_renders_visible_child_with_nested_group_headers(cx: &mut TestAp
         cx.notify();
     });
     visual.run_until_parked();
-    editor.update(&mut visual, |view, cx| {
-        let top = view.tracks.scroll.list.logical_scroll_top();
-        let canonical = view.arrangement_track_index(top.item_ix).unwrap();
-        assert!(
-            canonical > top.item_ix,
-            "top row must follow the collapsed subtree"
-        );
-        let expected = view.state.as_ref().unwrap().project.tracks()[canonical].id();
-        view.toggle_arrangement_focus();
-        assert_eq!(
-            view.timeline_nav
-                .arrangement_focus
-                .restore_scroll
-                .map(|(id, _)| id),
-            Some(expected)
-        );
-        view.toggle_arrangement_focus();
-        cx.notify();
-    });
+    let top_track = |visual: &VisualTestContext| {
+        editor.read_with(visual, |view, _| {
+            let top = view.tracks.scroll.list.logical_scroll_top();
+            view.arrangement_list_track_index(top.item_ix)
+        })
+    };
+    let expected = top_track(&visual).unwrap();
+    assert!(expected > 4, "top row must follow the collapsed subtree");
+    select_section(&mut visual, 1, false);
+    visual.simulate_keystrokes("q");
     visual.run_until_parked();
+    assert_eq!(top_track(&visual), None);
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    assert_eq!(top_track(&visual), Some(expected));
     editor.update(&mut visual, |view, cx| {
         view.tracks.scroll.list.scroll_to(gpui::ListOffset {
             item_ix: 0,
@@ -786,23 +781,7 @@ fn only_selected_sections_in_q_focus_receive_the_pattern(cx: &mut TestAppContext
     );
 }
 
-#[gpui::test]
-fn hidden_track_cues_ignore_folds_tags_and_clear_across_edits_scroll_and_exit(
-    cx: &mut TestAppContext,
-) {
-    let (mut visual, editor, mut f) = open(cx);
-    // Group tracks[2] so folding its parent creates a non-contiguous visible track index gap.
-    let Created::Track(group) = f
-        .model
-        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
-            tracks: hex_project::TrackSelectionIds::new(&[f.tracks[2]]).unwrap(),
-            name: "group".into(),
-        }))
-        .unwrap()
-    else {
-        panic!("group")
-    };
-    // Add extra tracks with clips in section 0 so we can scroll offscreen and back.
+fn add_matching_tracks(f: &mut Fixture) -> Vec<TrackId> {
     let mut extras = Vec::new();
     for index in 0..10 {
         let Created::Track(track) = f
@@ -823,6 +802,72 @@ fn hidden_track_cues_ignore_folds_tags_and_clear_across_edits_scroll_and_exit(
             .unwrap();
         extras.push(track);
     }
+    extras
+}
+
+#[gpui::test]
+fn q_keeps_the_live_top_track_or_its_nearest_neighbor(cx: &mut TestAppContext) {
+    let (mut visual, editor, mut f) = open(cx);
+    let extras = add_matching_tracks(&mut f);
+    replace(&mut visual, &editor, f.model.project().clone());
+    select_section(&mut visual, 0, false);
+    visual.simulate_resize(size(px(1280.0), px(420.0)));
+    visual.run_until_parked();
+    let scroll = |visual: &mut VisualTestContext, item_ix| {
+        editor.update(visual, |v, cx| {
+            v.tracks.scroll.list.scroll_to(gpui::ListOffset {
+                item_ix,
+                offset_in_item: px(7.0),
+            });
+            cx.notify();
+        });
+        visual.run_until_parked();
+    };
+    let top = |visual: &VisualTestContext| {
+        editor.read_with(visual, |v, _| {
+            let offset = v.tracks.scroll.list.logical_scroll_top();
+            let index = v.arrangement_list_track_index(offset.item_ix).unwrap();
+            (
+                v.state.as_ref().unwrap().project.tracks()[index].id(),
+                offset.offset_in_item,
+            )
+        })
+    };
+    // Track 4 lies halfway between track 3 and the first extra.
+    scroll(&mut visual, 4);
+    assert_eq!(top(&visual).0, f.tracks[4]);
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    assert_eq!(top(&visual).0, extras[0]);
+
+    scroll(&mut visual, 5);
+    let current = top(&visual);
+    assert_eq!(current.1, px(7.0));
+    for _ in 0..2 {
+        visual.simulate_keystrokes("q");
+        visual.run_until_parked();
+        assert_eq!(top(&visual), current);
+    }
+}
+
+#[gpui::test]
+fn hidden_track_cues_ignore_folds_tags_and_clear_across_edits_scroll_and_exit(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, mut f) = open(cx);
+    // Group tracks[2] so folding its parent creates a non-contiguous visible track index gap.
+    let Created::Track(group) = f
+        .model
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[f.tracks[2]]).unwrap(),
+            name: "group".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    // Add extra tracks with clips in section 0 so we can scroll offscreen and back.
+    let extras = add_matching_tracks(&mut f);
     // Put a clip in section 0 on tracks[0] and tracks[4] too, and tag tracks[1], tracks[3], extras.
     // Then fold `group` and filter by tag `keep`: tracks[0], group, tracks[2], tracks[4] are
     // excluded from console_indices by fold/tag, while tracks[1], tracks[3], and extras remain.
@@ -1083,7 +1128,6 @@ fn section_focus_lifecycle_guards_empty_state_project_replace_and_mode_switch(
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
         assert!(!v.timeline_nav.arrangement_focus.projection.enabled);
-        assert!(v.timeline_nav.arrangement_focus.pending_restore.is_none());
     });
     for &track in &f.tracks {
         assert!(

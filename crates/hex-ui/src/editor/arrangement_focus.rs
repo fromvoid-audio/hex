@@ -47,8 +47,6 @@ struct CursorFollowKey {
 #[derive(Default)]
 pub(super) struct State {
     pub(super) projection: visibility::Projection,
-    restore_scroll: Option<(TrackId, gpui::Pixels)>,
-    pub(super) pending_restore: Option<(TrackId, gpui::Pixels)>,
     peek: Option<PeekContext>,
     /// Section highlighted/prepared by the Arrangement cursor without running
     /// the track filter until the user invokes Smart Q.
@@ -68,8 +66,6 @@ pub(super) use visibility::FocusedSectionTint;
 impl State {
     pub(super) fn reset(&mut self) {
         self.projection = visibility::Projection::default();
-        self.restore_scroll = None;
-        self.pending_restore = None;
         self.peek = None;
         self.cursor_section = None;
         self.last_cursor = None;
@@ -95,8 +91,6 @@ impl State {
         armed: &[TrackId],
     ) -> bool {
         if self.projection.generation_changed(generation) {
-            self.restore_scroll = None;
-            self.pending_restore = None;
             self.peek = None;
             self.cursor_section = None;
             self.last_cursor = None;
@@ -108,18 +102,8 @@ impl State {
         {
             self.peek = None;
         }
-        let had_ranges = !self.projection.ranges.is_empty();
-        let changed = self
-            .projection
-            .rebuild(generation, revision, project, selected, armed);
-        if changed
-            && had_ranges
-            && self.projection.ranges.is_empty()
-            && self.pending_restore.is_none()
-        {
-            self.pending_restore = self.restore_scroll;
-        }
-        changed
+        self.projection
+            .rebuild(generation, revision, project, selected, armed)
     }
 }
 impl EditorView {
@@ -481,17 +465,10 @@ impl EditorView {
                     .clone(),
             });
             self.timeline_nav.arrangement_focus.projection.enabled = false;
-            self.timeline_nav.arrangement_focus.pending_restore =
-                self.timeline_nav.arrangement_focus.restore_scroll.take();
             self.sync_section_focus_cursor_checkpoint();
             self.status = "scene focus off · q focuses selected scenes".into();
         } else {
             self.promote_cursor_section();
-            let top = self.tracks.scroll.list.logical_scroll_top();
-            self.timeline_nav.arrangement_focus.restore_scroll = self
-                .arrangement_list_track_index(top.item_ix)
-                .and_then(|index| self.state.as_ref()?.project.tracks().get(index))
-                .map(|t| (t.id(), top.offset_in_item));
             let grabbed = self
                 .timeline_nav
                 .arrangement_focus
