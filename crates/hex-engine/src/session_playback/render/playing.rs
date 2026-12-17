@@ -134,7 +134,7 @@ impl SessionPlayback {
             && next_route.is_none()
             && pages.is_none()
             && observer.is_none()
-            && capture.is_none()
+            && capture.as_ref().is_none_or(|sink| sink.peaks_only())
             && live_audio.is_none()
             && scalar.is_none()
             && daw_modulation.is_none()

@@ -207,6 +207,10 @@ impl<'a, 'b> MeterCapture<'a, 'b> {
     }
 }
 impl CaptureSink for MeterCapture<'_, '_> {
+    fn peaks_only(&self) -> bool {
+        self.downstream.is_none()
+    }
+
     fn observes_timing(&self) -> bool {
         self.downstream
             .as_ref()

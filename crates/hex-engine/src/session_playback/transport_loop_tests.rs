@@ -75,16 +75,37 @@ fn one_frame_loop_keeps_passes_and_switches_to_session_inside_a_block() {
     );
     let clip = revision.session().audio_clips()[0].id;
     let source = media.values().next().unwrap().frames();
+    let observation = crate::PreparedPlaybackObservation::prepare_on_control(&revision).unwrap();
+    let meter = observation
+        .track_output_meter(project.tracks()[0].id())
+        .unwrap();
     let mut playback = SessionPlayback::new(revision).unwrap();
+    playback.set_device_metering(true);
     playback.apply(SessionPlaybackCommand::Play).unwrap();
     let mut intro = [[0.0; 2]; 17];
     playback.render(&mut intro).unwrap();
     assert_eq!(intro, source[..17]);
-    for width in [1, 37, 256, 2685] {
+    let _ = meter.take_track_output_stereo();
+    for width in [1, 256, 2685] {
         let mut block = vec![[0.0; 2]; width];
         playback.render(&mut block).unwrap();
         assert!(block.iter().all(|frame| *frame == source[17]));
+        assert_eq!(meter.take_track_output_stereo(), source[17].map(f32::abs));
     }
+    // A real downstream tap needs all identical frames, even with meters on.
+    let mut stem = [[0.0; 2]; 37];
+    let mut observe = |signal, offset: usize, frames: &[Frame]| {
+        if let crate::ProjectSignal::Track(1) = signal {
+            stem[offset..offset + frames.len()].copy_from_slice(frames);
+        }
+    };
+    let mut tap = crate::ProjectOutputTap::new(&[1], &mut observe).unwrap();
+    let mut block = [[0.0; 2]; 37];
+    playback
+        .render_with_signal_observers(&mut block, None, Some(&mut tap))
+        .unwrap();
+    assert_eq!(stem, [source[17]; 37]);
+    assert_eq!(block, stem);
     assert_eq!(playback.performance_frame(), 2996);
     assert_eq!(playback.arrangement_frame(), 17);
     assert_eq!(playback.arrangement_loop_state().pass, 2979);
