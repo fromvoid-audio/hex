@@ -237,8 +237,22 @@ pub(super) fn build_spliced_envelope<P: CapturePoint>(
     samples: &[(BeatTime, f32)],
     discrete: bool,
 ) -> Result<Vec<P>, &'static str> {
-    let span_start = samples[0].0;
-    let span_end = samples[samples.len() - 1].0;
+    let end = samples.last().ok_or("empty automation capture")?.0;
+    splice_through(tempo, existing, samples, discrete, end)
+}
+
+fn splice_through<P: CapturePoint>(
+    tempo: &hex_project::TempoMap,
+    existing: &[P],
+    samples: &[(BeatTime, f32)],
+    discrete: bool,
+    span_end: BeatTime,
+) -> Result<Vec<P>, &'static str> {
+    let span_start = samples.first().ok_or("empty automation capture")?.0;
+    // Reserve the hold separately. Thinning must retain the actual last
+    // movement even when a long take exhausts the lane's point budget.
+    let &(last, value) = samples.last().ok_or("empty automation capture")?;
+    let hold = (last < span_end).then_some((span_end, value));
     let prefix = &existing[..existing.partition_point(|p| p.raw_point().beat < span_start)];
     let (before, suffix) =
         existing.split_at(existing.partition_point(|p| p.raw_point().beat <= span_end));
@@ -305,7 +319,8 @@ pub(super) fn build_spliced_envelope<P: CapturePoint>(
             "end capture at the original curve breakpoint and value to preserve the following automation",
         );
     }
-    let reserved = prefix.len()
+    let reserved = usize::from(hold.is_some())
+        + prefix.len()
         + suffix.len()
         + usize::from(left_guard.is_some())
         + usize::from(right_guard.is_some());
@@ -325,7 +340,7 @@ pub(super) fn build_spliced_envelope<P: CapturePoint>(
     if let Some(guard) = left_guard {
         out.push(P::from_point(guard)?);
     }
-    for &(beat, value) in &thinned {
+    for (beat, value) in thinned.into_iter().chain(hold) {
         out.push(P::from_point(MixerAutomationPoint {
             beat,
             value,
@@ -371,4 +386,37 @@ pub(super) fn build_device_touch_span(
         steps.push(DeviceAutomationTouchStep { beat, value });
     }
     Ok(DeviceAutomationTouchSpan { start, end, steps })
+}
+
+/// Projected spans are half-open. Keep the final delivered value through the
+/// last covered frame so the ordinary capture splice restores at release.
+pub(crate) fn recorded_curve(
+    tempo: &hex_project::TempoMap,
+    existing: &[AutomationPoint],
+    base: AutomationValue,
+    spans: &[DeviceAutomationTouchSpan],
+) -> Result<Vec<AutomationPoint>, &'static str> {
+    let mut points = existing.to_vec();
+    if points.is_empty() {
+        points.push(AutomationPoint {
+            beat: BeatTime::ZERO,
+            value: base,
+            outgoing: AutomationInterpolation::Step,
+        });
+    }
+    for span in spans {
+        let samples: Vec<_> = span
+            .steps
+            .iter()
+            .map(|step| (step.beat, step.value.get()))
+            .collect();
+        let frame = tempo
+            .beat_to_frame(span.end)
+            .map_err(|_| CAPTURE_TIME_ERROR)?
+            .checked_sub(1)
+            .ok_or(CAPTURE_TIME_ERROR)?;
+        let end = tempo.frame_to_beat(frame).map_err(|_| CAPTURE_TIME_ERROR)?;
+        points = splice_through(tempo, &points, &samples, false, end)?;
+    }
+    Ok(points)
 }

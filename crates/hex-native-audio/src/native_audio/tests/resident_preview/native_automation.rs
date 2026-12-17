@@ -360,22 +360,18 @@ fn verify_native_fm4_take(with_source_effect: bool) {
     let recorded = committed.state.project.device(device).unwrap();
     assert_eq!(recorded.state(), instrument.state());
     let lane = recorded.automation_target(kind).unwrap();
-    let [touch] = lane.touch.as_slice() else {
-        panic!("one recorded FM4 span")
-    };
-    let map =
-        hex_engine::PreparedTempoMap::prepare(committed.state.project.tempo_map().clone(), 48_000)
-            .unwrap();
+    assert!(lane.touch.is_empty());
+    let map = committed.state.project.tempo_map();
+    let at = |frame| lane.value_at(map.frame_to_beat(frame).unwrap()).unwrap();
+    assert_eq!(at(application.arrangement_frame).get(), 0.5);
+    assert_eq!(at(restoration.arrangement_frame - 1).get(), 0.5);
     assert_eq!(
-        touch.start,
-        map.frame_to_beat(application.arrangement_frame).unwrap()
+        at(restoration.arrangement_frame),
+        at(application.arrangement_frame - 1)
     );
-    assert_eq!(
-        touch.end,
-        map.frame_to_beat(restoration.arrangement_frame).unwrap()
-    );
-    assert_eq!(lane.points.as_slice(), authored.as_slice());
-    assert_eq!(touch.steps[0].value.get(), 0.5);
+    if let Some(point) = authored {
+        assert_eq!(at(restoration.arrangement_frame), point.value);
+    }
     h.audio.as_ref().unwrap().control.stop();
     h.render();
     assert_eq!(h.run(Request::Undo).state.project, base.state.project);

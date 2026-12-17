@@ -513,14 +513,18 @@ fn successive_native_takes_keep_the_arm_and_refusals_keep_the_recovery_file() {
     finish(second_scope, 20);
     let (second, result) = wait(second_scope);
     assert_eq!(result, Progress::Committed, "{:?}", second.error);
-    assert_eq!(
-        second.state.project.main_devices()[0]
-            .automation_target(target)
-            .unwrap()
-            .touch
-            .len(),
-        2
-    );
+    let lane = second.state.project.main_devices()[0]
+        .automation_target(target)
+        .unwrap();
+    assert!(lane.touch.is_empty());
+    for (frame, expected) in [(8, 0.25), (12, 0.5), (16, 0.25), (20, 0.5)] {
+        assert_eq!(
+            lane.value_at(map.frame_to_beat(frame).unwrap())
+                .unwrap()
+                .get(),
+            expected
+        );
+    }
     assert_eq!(submit(Request::Undo).state.project, committed.state.project);
     assert_eq!(*observed.native_parameter_input.lock().unwrap(), None);
     assert_eq!(submit(Request::Undo).state.project, authored.state.project);
@@ -742,7 +746,8 @@ fn global_record_admits_native_device_take_without_track_arm() {
         .devices()[0]
         .automation_target(DeviceAutomationTarget::Parameter(gain_param))
         .unwrap();
-    assert!(!lane.touch.is_empty());
+    assert!(lane.touch.is_empty());
+    assert!(!lane.points.is_empty());
 }
 
 #[test]

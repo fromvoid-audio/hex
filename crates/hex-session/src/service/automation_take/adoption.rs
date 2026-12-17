@@ -60,6 +60,29 @@ pub fn prepare_device_take_adoption_on_control(
     let spans = collect_spans(&map, |output| {
         take.read_projected_spans_on_control(&map, &mut cursor, MAX_APPEND_EVENTS, output)
     })?;
+    let lane = project
+        .device(device)
+        .and_then(|device| device.automation_target(target));
+    // Keep class-stamped plug-in takes and existing exact overlays intact.
+    if vst3_class.is_none()
+        && lane.is_none_or(|lane| lane.touch.is_empty())
+        && let Some(base) = crate::capture_automation::continuous_base(&project, device, target)?
+    {
+        let points = crate::capture_automation::recorded_curve(
+            &map,
+            lane.map_or(&[], |lane| lane.points.as_slice()),
+            base,
+            &spans,
+        )?;
+        return Ok(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points,
+            }
+            .into(),
+        );
+    }
     Ok(hex_project::Command::from(
         hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
             vst3_class,
