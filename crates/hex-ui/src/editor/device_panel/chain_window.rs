@@ -292,13 +292,21 @@ pub(super) fn must_mount_in(
         || panel.eq8_panels.get(&device).is_some_and(|panel| panel.audition_gesture_active)
 }
 
-pub(super) fn spacer(device: DeviceId, width: f32) -> Stateful<Div> {
+/// Match the mounted card's trailing gutter. The final append bar is
+/// permanently open and adds a button and a second gutter to the rail.
+pub(super) fn spacer(device: DeviceId, width: f32, append: bool) -> Stateful<Div> {
+    let width = if append {
+        width + device_add::ADD_BAR_WIDTH + DEVICE_CHAIN_PADDING
+    } else {
+        width
+    };
     div()
         .id(ElementId::Name(
             format!("device-spacer-{}", device.value()).into(),
         ))
         .debug_selector(move || format!("device-spacer-{}", device.value()))
         .w(px(width))
+        .mr(px(DEVICE_CHAIN_PADDING))
         .h(px(DEVICE_FRAME_HEIGHT))
         .flex_shrink_0()
 }

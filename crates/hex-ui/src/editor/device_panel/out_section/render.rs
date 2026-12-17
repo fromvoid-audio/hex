@@ -251,10 +251,11 @@ pub(in crate::editor::device_panel) fn render_track_out(
             cx,
         );
         if !mounted {
-            rail = rail.child(
-                chain_window::spacer(device.id(), prepared.geometry.cards[index].1)
-                    .mr(px(DEVICE_CHAIN_PADDING)),
-            );
+            rail = rail.child(chain_window::spacer(
+                device.id(),
+                prepared.geometry.cards[index].1,
+                is_last,
+            ));
             continue;
         }
         let rendered = chain_render::render_effect(view, window, cx, track_id, device);
@@ -430,8 +431,7 @@ pub(in crate::editor::device_panel) fn render_bus_out(
                 ),
             );
         } else {
-            let card = chain_window::spacer(device.id(), prepared.geometry.cards[index].1)
-                .mr(px(DEVICE_CHAIN_PADDING));
+            let card = chain_window::spacer(device.id(), prepared.geometry.cards[index].1, is_last);
             rail = rail.child(card);
         }
     }
