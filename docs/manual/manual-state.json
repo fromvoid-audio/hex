@@ -1,10 +1,11 @@
 {
-  "last_synced_commit": "9d6a54c516353e1cf306bb80394095b3476b6259",
-  "last_synced_version": "0.1.4",
+  "last_synced_commit": "dcc9a413fe132e6b0556f64feef663aa9deb43d4",
+  "last_synced_version": "0.1.5",
   "provider": "codex",
   "schema": 1,
-  "synced_at": "2026-12-12T13:03:58.911348+00:00",
+  "synced_at": "2026-12-17T17:00:19.107917+00:00",
   "versions_documented": [
+    "0.1.5",
     "0.1.4",
     "0.1.3",
     "0.1.2",

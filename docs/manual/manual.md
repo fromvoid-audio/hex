@@ -59,6 +59,8 @@ play a rhythm into the arrangement, turn it into a pattern, then build a song ar
 
 these are edits you can keep without arming a track. use short sounds and clear space because a new placement can replace audio underneath it. if `return` does nothing, check that a sample row has focus and the cursor is out of the search field.
 
+**keep a sample ready while changing tracks.** focus a sample in the browser and press `c` to mark it. select a destination track and tap `v` during playback. switch tracks and tap `v` again to place the same sound there. the mark stays with the sample when you browse elsewhere. press `c` on the marked sample to clear it. copying an arrangement clip returns `v` to clipboard placement.
+
 ## play the clipboard with v
 
 ![a selected bass phrase in the demo. click the clip header to copy the whole phrase, or hold 2 and drag across a shorter passage.](images/clipboard-source.png){width=100%}
@@ -69,6 +71,8 @@ these are edits you can keep without arming a track. use short sounds and clear 
 4. try the same gesture with a longer phrase. leave room for it to finish between taps. change tracks between phrases to hear the same notes through another instrument.
 
 **choose the feel.** `v` and browser `enter` share the [input grid](#input-quantization). try **1/16** for tighter subdivisions or **off** to keep your timing. the neighboring launch setting controls scenes. even with a time range highlighted, plain `v` follows the playhead. use `command+v` for the range.
+
+**check the sample mark first.** when a browser sample is marked, `v` places that sample. copy an arrangement clip again to resume playing the clipboard.
 
 ## fill a time selection with a pattern
 
@@ -292,6 +296,8 @@ all native instruments, effects, and midi processors run through hex's unified l
 - hex opens supported older projects in memory. if saving would prevent an older version from reading the file, choose **save as…** and add a version to the name. cancel to wait or confirm overwrite to replace the older format.
 - choose **file → save as default template** to start future projects from this one. **reset default template** restores a blank start.
 
+to organize several projects together, select their folders in **library → projects** and choose a stage from the context menu. the stage applies to every selected project folder. use **clear stage** to remove the badges.
+
 ## quitting with work in progress
 
 quitting from the dock or **hex → quit hex** (`command+q`) prompts if there are unsaved changes, an export in progress, or an unresolved retained recording take. choose **cancel** to return and save, or **discard** to close.
@@ -329,21 +335,21 @@ press `command+option+b` to toggle the left-hand browser. press `command+f` to f
 
 ## browsing places, folders, and samples
 
-**play a sample into the song.** select a destination track before returning to the browser. while the arrangement plays, tap `return` on a sample result to insert it on the [input grid](#input-quantization). see [play samples from the browser with enter](#play-samples-from-the-browser-with-enter).
+**play a sample into the song.** select a destination track and tap `return` on a sample result during arrangement playback to insert it on the [input grid](#input-quantization). press `c` on a sample to mark it for repeated placement with `v`, even after changing tracks. press `c` again on the same sample to clear the mark.
 
-- **keyboard navigation**: `up`/`down` moves through results, `right` previews the selected audio item, `left` collapses a folder, `r` jumps to a random sample in the visible folder listing, `command+r` renames the selected file or project folder, `command+option+r` automatically expands subfolders to focus and play a random sample in the active place and filter context, `return` activates or inserts the selection, and `escape` clears or cancels.
-- **bookmarking folders**: drag any folder from the results list onto **places** to bookmark it without moving it on disk. right-click a custom place to assign a persistent icon. if a bookmarked folder moves or is renamed, it shows **missing**—right-click and choose **relocate…** to point it at the new folder while preserving its position and icon.
-- **protected apple folders**: hex skips protected apple media containers cleanly and provides folder-access recovery prompts when macos privacy permissions are needed.
-- **moving files on disk**: drag a file result onto a named place or folder row on the same volume to move it on disk (collisions leave both files untouched).
-- **background indexing and analysis**: adding a folder scans sizes, audio metadata, and content fingerprints in the background (read-only). hex may write small `.hex-analysis` sidecars beside imported `.wav` files and keep prepared audio in its local cache; both are safe to delete and regenerate automatically.
-- **try another sample on one event** — in the clip editor’s **events** tab, click the upper part of an event and turn on **↻**. play the pattern and select samples in the browser to hear them in place. double-click a sample to keep it, or press **escape** to restore the original. longer samples stop at the event boundary. shorter ones leave a gap. this works on top-level, frame-based events in unlinked arrangement clips using resident audio.
-- **replace a clip sample**: select one unlinked, ungrouped arrangement audio clip. in a project using resident audio, click **r** in the sample browser. play through the clip and use the arrow keys to try files or project samples through the track. choose a sample long enough for the existing edit. press **enter** to replace or **escape** to cancel. hex reads external files again on enter, so keep the selected file unchanged while comparing.
-- **sync a loop** with **s** in the sample preview bar. while the project plays, audition a file or project sample named like `drums_124bpm.wav`. hex repeats it at the current song position and follows tempo changes by changing speed and pitch. stop playback to end the synced preview. sync starts off. it recognises integer labels from 30 to 300 bpm and lengths within 0.01 beats of 2 to 256 whole quarter notes. other samples and waveform scrubs away from the start play normally.
-- **previewing vs. inserting**: audition samples with the preview bar and waveform scrubber before inserting. dragging `.wav` files from finder onto the arranger places them sequentially on one track, or hold `option` during the drop to place each file on its own track.
-- **sample track names**: dropping one file per new track turns `003 - Kick_Drum_01.wav` into `Kick Drum` on the track. the clip keeps the full filename stem. an existing track keeps its name, and a sequence of files on one new arrangement track gets a numbered track name.
-- **device catalog note**: the left browser currently lists **instruments** and **audio effects** (plus scanned vst3 plug-ins). native **midi effects** are currently insertable via the device panel `+` picker rather than the left browser.
-
-- **collect bounced samples**: drag selected arrangement audio clips onto a browser folder or named place to render independent wav files there. the arrangement clips remain unchanged. existing destination files are not overwritten.
+- **navigate** with `up` and `down`. `right` previews audio, `left` collapses a folder, `return` activates or inserts the selection, and `escape` clears or cancels. use `r` for a random sample in the visible folder or `command+option+r` to search through subfolders in the active place and filter context.
+- **rate samples** with `+` and `-` or use the row menu. browse **loved** to revisit favorites. **trash** hides items from ordinary results without deleting the files. choose **restore** to bring an item back. use **undo rating** to reverse a rating change. hex also keeps sample audition history.
+- **manage files** with `command+r` to rename a selected file or project folder. use the clicked row's menu to reveal a file or folder in finder. drag a file onto a named place or folder on the same volume to move it. if the name collides, both files stay untouched.
+- **normalize a sample on disk** by choosing **normalize** from its context menu. check the displayed path before confirming. **this replaces the original file at full peak, affects other projects using it and cannot be undone.** for a reversible level change, normalize an arrangement clip or event instead. silent files and files already at full peak stay unchanged.
+- **bookmark folders** by dragging a folder from the results onto **places**. right-click a custom place to assign an icon. if it shows **missing**, choose **relocate…** to reconnect it while keeping its position and icon.
+- **folder access and analysis** — hex skips protected apple media containers and offers access recovery when macos requires permission. adding a folder scans sizes, audio metadata and fingerprints in the background. hex may write `.hex-analysis` sidecars beside imported `.wav` files and keep prepared audio in its local cache. both can be regenerated.
+- **try another sample on one event** — in the clip editor's **events** tab, click the upper part of an event and turn on **↻**. play the pattern and select browser samples to hear them in place. double-click a sample to keep it or press `escape` to restore the original. longer samples stop at the event boundary. shorter ones leave a gap. this works on top-level, frame-based events in unlinked arrangement clips using resident audio.
+- **replace a clip sample** — select one unlinked, ungrouped arrangement audio clip in a project using resident audio. click **r** in the sample browser and use the arrow keys to audition files or project samples through the track. choose a sample long enough for the edit. press `enter` to replace or `escape` to cancel. keep external files unchanged while comparing because hex reads them again on confirmation.
+- **sync a loop** with **s** in the sample preview bar. while the project plays, audition a file or project sample named like `drums_124bpm.wav`. hex repeats it at the song position and follows tempo changes by changing speed and pitch. stop playback to end the synced preview. sync starts off. it recognizes integer labels from 30 to 300 bpm and lengths within 0.01 beats of 2 to 256 whole quarter notes. other samples and waveform scrubs away from the start play normally.
+- **preview and insert** using the preview bar and waveform scrubber. dragging `.wav` files from finder onto the arranger places them sequentially on one track. hold `option` during the drop for one track per file.
+- **sample track names** — dropping one file per new track turns `003 - Kick_Drum_01.wav` into `Kick Drum` on the track. the clip keeps the full filename stem. an existing track keeps its name, and a sequence of files on one new arrangement track gets a numbered track name.
+- **find devices** under **instruments**, **audio effects** and **midi effects** in the left browser. scanned vst3 plug-ins are also available. the device panel `+` picker provides another way to insert devices.
+- **collect bounced samples** by dragging selected arrangement audio clips onto a browser folder or named place. hex renders independent wav files there, leaves the arrangement intact and avoids overwriting existing files.
 
 ## collections
 
@@ -378,6 +384,8 @@ the arrangement view displays hybrid tracks vertically and musical time horizont
 - press `command+h` to toggle compact overview and restore custom heights. press `h` with the computer midi keyboard off to reset heights.
 - press `s` to isolate the selected tracks or release their existing isolated solo. use `shift+s` for additive solo, `option+s` to clear regular solos, `shift+option+s` to toggle locked solo, and `\` to toggle mute. violet locked solos persist alongside regular solos and save with the project.
 - a group header's count badge reflects scene focus. double-click it to set a visual track-count warning limit. you can still add tracks above that limit, and new tracks inherit the group color when automatic group coloring is enabled.
+
+press `option+x` to remove the active track lanes. use `command+z` to restore them. check which tracks are active before using this shortcut, especially when working with a selection across several lanes.
 
 ## clips, dragging, snap-back, and splitting
 
@@ -486,6 +494,8 @@ in a new project, adding the first arrangement audio or midi clip automatically 
 - **scene clipboard** — select one scene and press `command+c` to copy or `command+x` to cut. click the scene lane to set the destination. `command+v` inserts the scene across all tracks and moves later music along. the cursor advances for the next paste.
 - **song-wide time commands**: from any arrangement time selection or selected scene, use `command+shift+c` (copy time), `command+shift+x` (cut time and close gap), `command+shift+v` (ripple-paste time), `command+shift+d` (duplicate time), and `command+shift+backspace` (delete time and close gap).
 
+**duplicate a passage as one scene.** select the arrangement scenes that make up the passage and press `command+d`. hex copies the selected pattern into one new scene. use this when you want to repeat a sequence of shorter scenes and work with the repeat as a single passage.
+
 ## scene focus and live scene launch
 
 - [**scene focus**](#focus-on-a-scene-with-q) filters the track list by the selected passages. `q` can apply the scene under a newly placed cursor, refresh retained rows or clear a current filter. watch the status line for the next action.
@@ -553,6 +563,8 @@ with the computer midi keyboard off, select one or more clips of one media kind 
 - **clip and event gain**: hold `option` and drag vertically on an arrangement audio clip's top edge (between trim corners) or an event's top edge to adjust gain in db; hold `shift` for fine precision. when multiple audio clips are selected, gain changes apply relatively across the selection.
 - select an audio event or drag a time range, then click **random gain**. use **−** and **+** to set the range from 0 to ±24 db in 0.5 db steps. each click adjusts each touched event independently from its current gain, including the parts outside the selection. the default is ±3 db. undo restores the entire selection in one step and redo recalls the same gains.
 
+**listen while editing.** during playback, drag a clip or event fade to hear the change. the two upper handles remain independently draggable when they meet. trimming with a lower handle keeps the top of the fade anchored. sliding clip contents leaves the clip fades in place.
+
 ## clip automation
 
 open an arrangement clip and click **automation** in the audio editor or piano roll. the line controls audio source gain or midi clip volume. in audio, the line sits over the current waveform. use the same ruler, loop controls and zoom. drag the event header to move audio. switch to **source** to edit beyond the trim. in midi, the lane shows notes across the full source. a loop repeats the same source curve. grouped audio with independent processing roots has no shared source lane.
@@ -579,6 +591,8 @@ hex provides six warp modes: **`beats`**, **`re-pitch`**, **`tones`**, **`textur
 - in the **events** tab, muted ticks mark detected transients. double-click a tick (or the top edge) to pin a warp marker and enable warp; drag a pin—or drag a tick directly when warp is active—to move that source frame to a new beat while adjacent pins stay locked. double-click an interior pin to remove it.
 - **pitch**: drag the **pitch** dial beside the warp controls (`-4800` to `+4800` cents; click to type; `up`/`down` steps 100 cents; `shift+up`/`down` steps 1 cent; double-click resets to 0). in `re-pitch` mode, tempo controls pitch directly. new material uses the current anti-aliased resampling version, while older projects preserve their saved version.
 - **file-backed clips**: audio event and transform editing works on file-backed clips via bounded source windows; edits that exceed bounded source-window limits refuse cleanly before modifying the project.
+
+while the arrangement plays, drag the clip pitch control to audition the change. to find the original recording on disk, use the audio clip or event context menu to reveal its source in finder.
 
 # linked clip copies (aliases)
 
@@ -707,6 +721,8 @@ click the mode beside **automation record** to switch between two global behavio
 - **latch** holds the last value after release. stop playback, turn automation record off, or switch to touch to finish the pass.
 - **retrospective capture**: press **`command+option+a`** (**capture automation**) to write recent live parameter moves after the fact even when no writing mode was armed.
 
+when recording over an existing mixer curve, listen before and after the punched passage to check the transition back to the original automation. through repeated loop passes, hex retains the latest device moves and records mute and device bypass against the scheduled loop position. if a take cannot be completed, the existing lanes are preserved.
+
 ## automatable parameter coverage
 
 - **native effects**: all built-in audio effects across tracks, returns, main, and bound zero-latency source chains support parameter automation—including `declick`, `clipper`, `transient shaper`, and `filter` discrete choice controls—alongside host **input gain**, **output gain**, and **on/off** (bypass).
@@ -780,6 +796,8 @@ hover a track input or output to underline the connected channels in arrangement
 2. set **key mix** to 100% to trigger from the kick alone. loop a bar and watch **activity**. the key rises from the bottom and reduction dips from the top. the peak shows the largest reduction in the last three seconds.
 3. lower the threshold until the bass dips enough to make room for the kick. use **range** to limit the deepest dip.
 4. listen to the bass between kicks. increase **hold** if the bass comes back too soon, or shorten **release** if the next note loses its attack. **dry/wet** blends the processed bass with the original.
+
+open **sidechain** to set the detector source and **advanced** for additional controls. the two panels open independently. the activity graph keeps scrolling while you adjust parameters. copying compressor settings preserves the destination's sidechain routing.
 
 ## latency and performance indicators
 
@@ -862,35 +880,39 @@ project limit for snapshot state payloads is 8 mib.
 - **factory library note**: hex does not yet ship a bundled factory preset library in the app bundle.
 - **`.hexdevice` packages**: drop signed packages onto the arrangement separately from audio. compare the publisher and public key with a trusted source before choosing install. cancel skips that file. hex stores approved packages in its application support devices folder and preserves system quarantine. installation leaves tracks unchanged. compatible packages appear by display name in the browser after installation. devices with an unsupported panel use generic parameter controls. quarantined and incompatible packages remain unavailable. restart to activate a newer generation of an already loaded device.
 
+approved packages can also supply drum rack and midi rack templates, hardware profiles and named modulation presets. choose installed modulation presets from the modulation menu. approved hardware profiles insert as external devices.
+
+compatible installed devices share native editing controls, including sampler waveform gestures, eq graph editing, filter spectra and dynamics displays. compatible installed instruments and effects can also run inside drum rack pads.
+
 # modulation and modulators `[early / underdeveloped]`
 
-> [early / underdeveloped] hex's modulation framework is actively under construction. a device-local modulator strip with 16 built-in modulators is functional today on supported devices, but broad daw-wide modulation is not yet implemented. read the exact current scope and limitations below before relying on it in complex patches.
+> [early / underdeveloped] hex supports device-local modulation, routes to other devices and selected mixer controls. available destinations depend on the source and receiving device. check the mapping choices before building a patch around a particular route.
 
 ## what works today
 
-use the **dial** button for macros and the **wave** button for modulators. each open strip has a thin left border in its button’s color. click either empty `+` slot to add a macro or choose a modulator. once a source is in place, use the remaining `+` to add another.
+use the **dial** button for macros and the **wave** button for modulators. each open strip has a thin border in its button's color. click an empty `+` slot to add a macro or choose a modulator. installed source presets appear in the modulation menu.
 
-select a device, then open **project → modulators** in the browser to see its sources and destinations. drag a signed percentage up or down to preview the depth. use **map** on a free output or **remap** on an existing route, then choose a destination. **back** leaves the route unchanged. remapping keeps the depth, range and on/off state. undo restores the previous destination.
+select a device and open **project → modulators** in the browser to inspect its sources and destinations. drag a signed percentage up or down to preview the depth. use **map** on a free output or **remap** on an existing route, then choose a destination. **back** leaves the route unchanged. remapping retains the depth, range and on/off state. undo restores the previous destination.
 
-eligible devices support up to **32 modulators** and **256 modulation routes per device** (including acyclic modulator-to-modulator routing, host input/output gain modulation, click-to-arm mapping overlays, and drag-depth adjustment).
+**move more than one device with a source.** choose an eligible source such as an `lfo`, start mapping and select a supported parameter on another device. adjust the depth while listening. mixer destinations include track volume, pan and sends, return volume and pan, and main volume.
 
-hex ships **16 built-in modulators**:
+modulator banks are available on supported effects and instruments, including `vector`, loaded `sampler`, `fm4`, `subtractive`, `wavetable`, `multisample`, `drum rack`, vst3 instruments and native midi effects. hosted vst3 audio effects support up to 16 continuous plug-in parameters as local modulation targets.
 
-- **periodic & random**: `lfo`, `random`, `audio rate`, `steps`, `ramp`
-- **envelopes & followers**: `follower` (envelope follower), `adsr`, `ahd on release`
-- **performance & macros**: `macro`, `macro-4`, `button`, `buttons`, `note pressure`, `note counter`
-- **utility & combiners**: `math`, `mix`
+eligible devices support up to **32 modulators** and **256 modulation routes per device**. supported local routes include host input and output gain and modulation of another modulator where the routing does not form a cycle.
 
-on hosted **vst3 audio effects**, device-local modulators can target up to **16 continuous plug-in parameters**.
+hex ships **16 built-in modulators**.
+
+- **periodic and random** — `lfo`, `random`, `audio rate`, `steps`, `ramp`
+- **envelopes and followers** — `follower`, `adsr`, `ahd on release`
+- **performance and macros** — `macro`, `macro-4`, `button`, `buttons`, `note pressure`, `note counter`
+- **utility and combiners** — `math`, `mix`
 
 ## what is not implemented yet
 
-- **strictly device-local**: there is no track-level, project-level, or cross-device modulation. a modulator on one device cannot target a parameter on another device or on the track mixer.
-- **limited instrument support**: only `vector` (when running in global voice runtime), `sampler` (loaded resident state), and `fm4` (when bound as a receiving source) currently expose modulator banks. `subtractive`, `wavetable`, `multisample`, `sine`, `drum rack`, and **vst3 instruments** do **not** have modulator panels yet.
-- **no midi-processor modulation**: native midi effects do not support modulator banks.
-- **narrow per-note expression**: `note pressure` is currently available only on `fm4` source receivers targeting `fm4` carrier weights 1–4.
-- **no per-band parametric eq modulation**: on `eq` (`hex.eq`), individual band frequency/gain/q parameters cannot be modulated yet (only `output gain` is modulatable).
-- **no source-prefix modulation**: source-owned effect prefix modulation is unsupported.
+- audio-input and note-triggered modulators cannot target other devices or mixer controls.
+- `note pressure` modulation is limited to `fm4` source receivers targeting carrier weights 1–4.
+- the parametric `eq` (`hex.eq`) exposes output gain for modulation. individual band frequency, gain and q remain unavailable as modulation targets.
+- modulation of effects in a source's prefix chain remains unsupported.
 
 # hex instrument reference
 
@@ -929,7 +951,7 @@ standalone 4-operator phase-modulation synthesizer kernel exposing `op1`–`op4`
 
 ## subtractive
 
-bounded 2-oscillator band-limited subtractive synthesizer (mipmapped waveforms, semitones/detune/level per oscillator, 24 db/oct dual tpt svf low-pass filter with cutoff and resonance, adsr envelope, up to 64 voices). renders using generic parameter rows; supports automation and presets, but does not yet expose a modulator bank.
+two band-limited oscillators with semitone, detune and level controls feed a 24 db/octave low-pass filter with cutoff and resonance. shape the sound with the adsr envelope and play up to 64 voices. the generic parameter rows support automation and presets. open the modulator bank to map supported controls.
 
 ## sine
 
@@ -939,9 +961,13 @@ minimal zero-parameter analytic sine-wave instrument, tuning-aware for quick tes
 
 > [early / underdeveloped] `wavetable` has a complete borrowed-pcm dsp oscillator kernel (`table position`, `gain`, `attack`, `release`, `interpolation`, `voice limit`), but currently exposes only a generic 6-row parameter panel and **has no ui workflow yet to load or import custom wavetable pcm files**.
 
+open the modulator bank to map supported wavetable controls. custom wavetable pcm import remains unavailable.
+
 ## multisample `[early / underdeveloped]`
 
 > [early / underdeveloped] `multisample` implements resident key-zone and velocity-layer playback in the engine (`gain`, `overlap policy`, `voice limit`), but currently exposes only a generic 3-row parameter panel and **has no key-zone, velocity-layer editor, or sample-mapping ui yet**.
+
+open the modulator bank to map supported multisample controls. key-zone and velocity-layer editing remain unavailable.
 
 ## drum rack
 
@@ -986,21 +1012,21 @@ hex provides native audio effects through the left browser and the device panel 
 
 # hex midi effect reference
 
-hex registers **9 native midi effects** (all bounded, real-time safe, bypass-safe with proper note-off tracking, and supporting user presets and a/b compare):
+find all **9 native midi effects** in the browser under **midi effects** or use the device panel `+` picker. each has dedicated controls and supports user presets, a/b compare and modulator banks.
 
-> [early / underdeveloped] **midi effect ui and browser exposure**: all 9 midi effects currently render with generic parameter rows, do not support modulator banks, and are insertable only from the device panel `+` picker (they do not yet appear in the left browser).
+**build a chain.** insert `chord` before `arpeggiator` on a track with an instrument. hold one note and listen to the arpeggiator step through the generated chord. adjust the chord intervals and arpeggiator rate, then bypass one processor at a time to hear what each stage contributes. the processors run in chain order.
 
-| device | what it does & key controls |
+| device | what it does and key controls |
 | --- | --- |
-| **`pitch`** | transposes incoming notes by semitones (`pitch`, `lowest`, `range`, `overflow`: `clamp`/`drop`/`fold`). |
-| **`chord`** | builds up to 6 harmonic voices per note (`shift 1..6` intervals + `velocity 1..6` scalers). |
-| **`velocity`** | shapes note velocity dynamics (`mode`, `out low`, `out high`, `lowest`, `range`, `drive`). |
-| **`scale`** | constrains incoming notes to a musical scale (`base`, `transpose`, `lowest`, `range`, `overflow`). |
-| **`random`** | deterministic splitmix64 note pitch randomization (`chance`, `choices`, `scale`, `sign`, `seed`, `overflow`). |
-| **`cc control`** | generates and smooths two midi cc lanes (`a`/`b` enable, cc number, value, min, max, `channel`, `conflict`, `slew`). |
-| **`note length`** | reshapes gate durations (`trigger`, `mode`, `length` `1–10000 ms`, `sync`, `gate` `1–200%`, `retrigger`). |
-| **`arpeggiator`** | rhythmically steps held chords (`style`, `rate`, `gate`, `steps`, `distance`, `retrigger`). |
-| **`midi rack`** | bounded 2-branch midi rack (depth-2 nesting); generic ui only. |
+| **`pitch`** | transposes notes by semitones. set `lowest`, `range` and the `clamp`, `drop` or `fold` overflow behavior. |
+| **`chord`** | adds up to six harmonic voices with individual interval and velocity settings. |
+| **`velocity`** | reshapes note dynamics using mode, output limits, range, drive and companding controls. |
+| **`scale`** | constrains notes to a scale using base, transpose, range and overflow settings. |
+| **`random`** | varies note pitch using chance, choices, scale, sign, seed and overflow settings. |
+| **`cc control`** | generates and smooths two midi cc lanes with independent controller numbers, values, limits and channel settings. |
+| **`note length`** | changes note duration using trigger, mode, length, sync, gate and retrigger controls. length ranges from 1 to 10000 ms and gate from 1 to 200%. |
+| **`arpeggiator`** | steps through held notes using style, rate, gate, steps, distance and retrigger settings. |
+| **`midi rack`** | organizes midi processing into two branches with nesting up to depth two. |
 
 # third-party plug-ins (vst3, clap, au)
 
@@ -1014,6 +1040,8 @@ hex hosts vst3 instruments and audio effects out-of-process via a native helper 
 - *packaging note*: local `./release` beta builds exclude optional external vst3 helper profiles unless configured; check your package's release notes if vst3 hosting is unavailable in a given build.
 
 - editor popups stay above the floating plug-in window. automation lane edits keep vst3 effect editors open, and moving a vst3 device between chains preserves its live settings.
+
+vst3 instruments also expose modulator banks. check the available mapping targets on the selected device. vst3 processing at 256 frames is supported with smaller audio device buffers.
 
 ## clap and audio units (au) `[early / underdeveloped]`
 
@@ -1148,6 +1176,14 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | toggle mark brush / choose type / erase span | `'` / hold `'` / `option`-drag with brush active |
 | delete scene marker only | `option+command+backspace` |
 
+**additional arrangement shortcuts**
+
+| action | shortcut |
+| --- | --- |
+| remove active track lanes | `option+x` |
+| duplicate selected arrangement scenes as one scene | `command+d` with the scene selection focused |
+| slide audio or forward midi contents while keeping both clip edges fixed | `command+option`-drag |
+
 ## bouncing, devices, browser, and midi editor
 
 | action | shortcut |
@@ -1167,34 +1203,42 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | midi editor draw mode / select all / octave up or down | `b` / `command+a` / `shift+up` or `shift+down` |
 | adjust parametric eq node q / cut slope | wheel over node / `shift`-wheel over cut node |
 
+**sample browser shortcuts**
+
+| action | shortcut |
+| --- | --- |
+| mark or unmark the focused sample | `c` |
+| place the marked sample on the selected arrangement track | `v` |
+| raise or lower the selected item's rating | `+` / `-` |
+
 # development maturity, known limitations and roadmap gaps
 
-hex is active alpha software on macos apple silicon. the table below summarizes every subsystem that is currently `[early / underdeveloped]`, backend-only, or not yet implemented, so you know exactly what to expect today.
+hex is active alpha software on macos apple silicon. the table summarizes current capabilities and remaining limitations.
 
-| subsystem | current status | concrete gaps & limitations |
+| subsystem | current status | concrete gaps and limitations |
 | --- | --- | --- |
-| **modulation & modulators** | `[early / underdeveloped]` | 16 device-local modulators work on supported devices + vst3 effects, but no cross-device/track modulation, no modulator panel on `subtractive`/`wavetable`/`multisample`/`drum rack`/vst3 instruments/midi effects, narrow per-note expression (`fm4` only), no per-band `eq` modulation. |
-| **wavetable & multisample ui** | `[early / underdeveloped]` | dsp/engine kernels work, but both render with generic parameter rows. wavetable pcm import and multisample key/velocity zone editing are unavailable. |
-| **audio and instrument racks** | `[early / underdeveloped]` | rack editors are unavailable. external instrument and external audio effect are separate hardware devices. |
-| **midi effects browser & ui** | `[early / underdeveloped]` | all 9 native midi processors work in dsp and device picker, but use generic parameter rows, have no modulator banks, and are not listed in the left browser. |
-| **clap & au plug-in hosting** | `[early / underdeveloped]` | clap supports offline bundle scanning only (no hosting); audio units (au) hosting is not implemented; vst3 hosting is macos arm64 only. |
-| **track freeze / flatten** | `[early / underdeveloped]` | engine commands and storage persistence exist, but zero ui menus or shortcuts are wired yet (use bounce workflows instead). |
-| **comping & take lanes** | partial | [record separate passes](#recording-and-comping-takes) and promote whole clips or selected phrases. finish each recording before a loop wraps. |
-| **groove pool / swing** | not implemented | no global groove extraction or swing quantization engine yet. |
-| **midi learn & control surface scripts** | not implemented | hardware midi input/recording and mpe work, but there is no daw-wide midi cc learn table or hardware controller scripting framework. |
-| **automation recording** | implemented | global touch and latch in the transport. see [console automation modes](#console-automation-modes). |
+| **modulation and modulators** | `[early / underdeveloped]` | 16 built-in sources, cross-device mapping and selected mixer destinations are available. audio-input and note-triggered sources remain local. per-note pressure and per-band parametric eq modulation remain limited. see [what works today](#what-works-today). |
+| **wavetable and multisample ui** | `[early / underdeveloped]` | both instruments have parameter rows and modulator banks. custom wavetable pcm import and multisample key and velocity zone editing remain unavailable. |
+| **audio and instrument racks** | `[early / underdeveloped]` | general audio and instrument rack editors remain unavailable. drum rack and midi rack have their own workflows. external instrument and external audio effect are separate hardware devices. |
+| **midi effects browser and ui** | implemented | all nine native midi effects have browser entries, dedicated controls and modulator banks. tracks support multiple midi processing stages. see the [midi effect reference](#hex-midi-effect-reference). |
+| **clap and au plug-in hosting** | `[early / underdeveloped]` | clap supports offline bundle scanning only. audio units hosting is unavailable. vst3 hosting is macos arm64 only. |
+| **track freeze and flatten** | `[early / underdeveloped]` | engine commands and saved state exist. no menus or shortcuts expose these operations yet. use bounce workflows instead. |
+| **comping and take lanes** | partial | [record separate passes](#recording-and-comping-takes) and promote whole clips or selected phrases. finish each recording before a loop wraps. |
+| **groove pool and swing** | not implemented | global groove extraction and swing quantization are unavailable. |
+| **midi learn and control surface scripts** | not implemented | hardware midi input, recording and mpe work. global midi cc learn and controller scripting remain unavailable. |
+| **automation recording** | implemented | independent automation record with global touch and latch in the transport. see [console automation modes](#console-automation-modes). |
 | **video track** | not implemented | no video import or synchronized video playback. |
-| **factory preset library** | not implemented | user presets and save-as-default work on every native device, but no factory preset library is bundled yet. |
-| **export formats** | partial | wav (`16/24/32f`) and flac (`16/24`) supported; no mp3, aac, ogg, aiff, or `.mid` export. |
-| **platforms** | macos arm64 only | windows, linux, and intel macs are not supported. |
+| **factory preset library** | not implemented | user presets and save-as-default work on native devices. no factory preset library is bundled. |
+| **export formats** | partial | wav (`16/24/32f`) and flac (`16/24`) are supported. mp3, aac, ogg, aiff and `.mid` export are unavailable. |
+| **platforms** | macos arm64 only | windows, linux and intel macs are unsupported. |
 
 ## additional operational notes
 
-- **streamed media modified during playback**: if a file-backed sample is moved or deleted while playing, hex continues playing already-verified pages until stop or reopen (which prompts to relink). if the file's bytes change on disk, hex refuses playback rather than playing corrupted audio.
-- **performance claims**: headless benchmark measurements on one apple silicon machine do not guarantee physical device deadlines on your hardware; long 100-track live sessions have not yet completed soak qualification.
-- **native testing**: automated unit and headless checks do not substitute for human interaction, listening, and physical hardware testing.
+- **streamed media modified during playback** — if a file-backed sample moves or disappears during playback, hex continues with already-verified pages until stop or reopen prompts for relinking. if the file's bytes change on disk, hex refuses playback to protect against corrupted audio.
+- **performance claims** — headless measurements on one apple silicon machine cannot guarantee physical device deadlines on your hardware. long 100-track live sessions have not completed soak qualification.
+- **native testing** — automated unit and headless checks do not substitute for human interaction, listening and physical hardware testing.
 
-clap remains `[early / underdeveloped]`. scanned descriptors are visible in the plug-ins browser, and the hosting foundations in this release are still behind the scenes. see [third-party plug-ins](#third-party-plug-ins-vst3-clap-au).
+clap remains `[early / underdeveloped]`. scanned descriptors are visible in the plug-ins browser. see [third-party plug-ins](#third-party-plug-ins-vst3-clap-au).
 
 # diagnostics, logs and reporting issues
 
@@ -1220,6 +1264,50 @@ click the changelog icon or press `command+shift+l` to see the installed hex ver
 # what's new in hex
 
 every tagged hex release records its user-visible additions, improvements, and fixes below, newest version first. this chapter is maintained automatically during every `ship` release via `scripts/sync-manual.py`.
+
+## what's new in 0.1.5
+
+### highlights
+
+- map eligible modulators to other devices and mixer controls, including track volume, pan and sends, return volume and pan, and main volume.
+- find all nine native midi effects in the browser, edit them with dedicated controls and chain multiple processors on a track.
+- mark a browser sample with `c`, then tap `v` to place it during playback, even after switching tracks.
+- save numbered project builds automatically. hex reuses the latest build for one hour from its first save, then creates the next numbered build on the following save.
+- browse saved projects and drag tracks or groups into arrangement with their clips, devices and automation. undo removes the import in one step.
+
+### instruments and effects
+
+- open modulator banks on subtractive, wavetable, multisample, drum rack, vst3 instruments and native midi effects. installed modulation presets appear in the source menu.
+- use the compressor's hold and range controls to shape ducking. inspect detector timing and peak gain reduction on the activity graph, and open sidechain and advanced controls independently.
+- compatible installed devices share native editing panels, sampler waveform gestures, eq graphs, filter spectra and dynamics meters. drum rack pads can host compatible installed instruments and effects.
+- approved packages can supply drum rack and midi rack templates and external hardware profiles.
+
+### arrangement, editing and mixing
+
+- select an edited audio cycle on one arrangement lane and press `shift+g` to repeat its cuts and gaps through the original loop end.
+- hold `command+option` and drag an audio or forward midi clip to slide its contents while keeping both edges fixed.
+- edit pitch and warp on individual audio events. audition replacement samples in the browser and double-click to keep one, or press `escape` to restore the original.
+- hear clip pitch and clip or event fades while dragging during playback. audio clip automation now overlays the waveform.
+- normalize individual clips or events with an undoable gain change. browser normalization separately asks for confirmation before permanently replacing the sample file on disk.
+- press `command+d` with arrangement scenes selected to duplicate the passage as one scene. use `option+x` to remove active track lanes and `command+u` to release the play-start lock from anywhere in arrangement.
+- switch between global touch and latch in the transport. automation record works independently of normal recording and track arms.
+
+### browser and projects
+
+- choose a projects folder in editing settings. double-click a project folder to open its highest numbered build, or expand it to browse earlier builds and their tracks.
+- assign color-coded stages to one or more project folders. recent projects keeps the highest numbered build in your history for each project.
+- rate browser items with `+` and `-`, revisit loved samples and restore items from virtual trash without deleting files. hex also keeps sample audition history.
+- rename browser files and closed project folders with `command+r`. reveal browser files, folders, audio clips and events in finder.
+
+### fixes and stability
+
+- preserve existing mixer automation outside a recorded punch and retain the latest device automation across loop wraps. mute and device bypass follow the scheduled loop position.
+- keep looping clips editable across silent repeat gaps. prevent hidden fades from returning after reversed clip splits and keep waveforms anchored during lower fade trims.
+- keep audio and midi grids fixed when moving play start. arrangement time edits and scene duplication retain musical boundaries more accurately.
+- restore undo and redo after eq node drags and restore live vst3 editor values when undoing host parameter changes.
+- preserve compressor sidechain routing when copying settings. keep the activity graph scrolling during edits and the last device and append button reachable in long chains.
+- keep local samples linked across saved versions when renaming a project folder in hex. verified wav analysis is retained more effectively when reopening projects under cache pressure.
+- keep play cancellable while the editor catches up with audio changes. improve live device edit recovery and support 256-frame vst3 processing with smaller device buffers.
 
 ## what's new in 0.1.4
 

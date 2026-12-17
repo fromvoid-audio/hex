@@ -412,6 +412,132 @@
         ],
         "reason": ""
       }
+    },
+    {
+      "generated_at": "2026-12-17T17:00:19.169070+00:00",
+      "generator": "manual release sync",
+      "input": {
+        "base": "9d6a54c516353e1cf306bb80394095b3476b6259",
+        "format": 1,
+        "manual_path": "docs/manual/manual.md",
+        "section_sha256": "cf78cbbaca07d37a9b868f869f26b22dcc2163d38a44669a54b219b5f9b0c88b",
+        "source": "dcc9a413fe132e6b0556f64feef663aa9deb43d4",
+        "version": "0.1.5"
+      },
+      "input_sha256": "74099013c19e16e9694bf8d76b325846f2c5fcd21a3ac8639085eeb3fa95fb80",
+      "result": {
+        "entries": [
+          {
+            "category": "features",
+            "text": "map eligible modulators to other devices and mixer controls, including track volume, pan and sends, return volume and pan, and main volume."
+          },
+          {
+            "category": "features",
+            "text": "find all nine native midi effects in the browser, edit them with dedicated controls and chain multiple processors on a track."
+          },
+          {
+            "category": "features",
+            "text": "mark a browser sample with c, then tap v to place it during playback, even after switching tracks."
+          },
+          {
+            "category": "features",
+            "text": "save numbered project builds automatically. hex reuses the latest build for one hour from its first save, then creates the next numbered build on the following save."
+          },
+          {
+            "category": "features",
+            "text": "browse saved projects and drag tracks or groups into arrangement with their clips, devices and automation. undo removes the import in one step."
+          },
+          {
+            "category": "features",
+            "text": "open modulator banks on subtractive, wavetable, multisample, drum rack, vst3 instruments and native midi effects. installed modulation presets appear in the source menu."
+          },
+          {
+            "category": "features",
+            "text": "use the compressor's hold and range controls to shape ducking. inspect detector timing and peak gain reduction on the activity graph, and open sidechain and advanced controls independently."
+          },
+          {
+            "category": "features",
+            "text": "compatible installed devices share native editing panels, sampler waveform gestures, eq graphs, filter spectra and dynamics meters. drum rack pads can host compatible installed instruments and effects."
+          },
+          {
+            "category": "features",
+            "text": "approved packages can supply drum rack and midi rack templates and external hardware profiles."
+          },
+          {
+            "category": "improvements",
+            "text": "select an edited audio cycle on one arrangement lane and press shift+g to repeat its cuts and gaps through the original loop end."
+          },
+          {
+            "category": "improvements",
+            "text": "hold command+option and drag an audio or forward midi clip to slide its contents while keeping both edges fixed."
+          },
+          {
+            "category": "improvements",
+            "text": "edit pitch and warp on individual audio events. audition replacement samples in the browser and double-click to keep one, or press escape to restore the original."
+          },
+          {
+            "category": "improvements",
+            "text": "hear clip pitch and clip or event fades while dragging during playback. audio clip automation now overlays the waveform."
+          },
+          {
+            "category": "improvements",
+            "text": "normalize individual clips or events with an undoable gain change. browser normalization separately asks for confirmation before permanently replacing the sample file on disk."
+          },
+          {
+            "category": "improvements",
+            "text": "press command+d with arrangement scenes selected to duplicate the passage as one scene. use option+x to remove active track lanes and command+u to release the play-start lock from anywhere in arrangement."
+          },
+          {
+            "category": "improvements",
+            "text": "switch between global touch and latch in the transport. automation record works independently of normal recording and track arms."
+          },
+          {
+            "category": "improvements",
+            "text": "choose a projects folder in editing settings. double-click a project folder to open its highest numbered build, or expand it to browse earlier builds and their tracks."
+          },
+          {
+            "category": "improvements",
+            "text": "assign color-coded stages to one or more project folders. recent projects keeps the highest numbered build in your history for each project."
+          },
+          {
+            "category": "improvements",
+            "text": "rate browser items with + and -, revisit loved samples and restore items from virtual trash without deleting files. hex also keeps sample audition history."
+          },
+          {
+            "category": "improvements",
+            "text": "rename browser files and closed project folders with command+r. reveal browser files, folders, audio clips and events in finder."
+          },
+          {
+            "category": "fixes",
+            "text": "preserve existing mixer automation outside a recorded punch and retain the latest device automation across loop wraps. mute and device bypass follow the scheduled loop position."
+          },
+          {
+            "category": "fixes",
+            "text": "keep looping clips editable across silent repeat gaps. prevent hidden fades from returning after reversed clip splits and keep waveforms anchored during lower fade trims."
+          },
+          {
+            "category": "fixes",
+            "text": "keep audio and midi grids fixed when moving play start. arrangement time edits and scene duplication retain musical boundaries more accurately."
+          },
+          {
+            "category": "fixes",
+            "text": "restore undo and redo after eq node drags and restore live vst3 editor values when undoing host parameter changes."
+          },
+          {
+            "category": "fixes",
+            "text": "preserve compressor sidechain routing when copying settings. keep the activity graph scrolling during edits and the last device and append button reachable in long chains."
+          },
+          {
+            "category": "fixes",
+            "text": "keep local samples linked across saved versions when renaming a project folder in hex. verified wav analysis is retained more effectively when reopening projects under cache pressure."
+          },
+          {
+            "category": "fixes",
+            "text": "keep play cancellable while the editor catches up with audio changes. improve live device edit recovery and support 256-frame vst3 processing with smaller device buffers."
+          }
+        ],
+        "reason": ""
+      }
     }
   ],
   "format": 1
