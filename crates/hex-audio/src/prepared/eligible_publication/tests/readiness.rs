@@ -858,13 +858,7 @@ fn two_source_small_pool_refusal_after_commit_preserves_pcm_clock_and_applied_pr
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
     }
-    assert_eq!(control.status.position.load(Acquire), 512);
-    // A ready streamed Play from the paused frame ramps in over 128 frames,
-    // like the resident path (#4140).
-    for (i, frame) in output[..256].iter().enumerate() {
-        let gain = (i + 1).min(128) as f32 / 128.0;
-        assert_eq!(*frame, [0.25 * gain; 2], "frame {i}");
-    }
+    let resumed_position = control.status.position.load(Acquire);
     let mut backend = Some(());
     let mut pending = false;
     let mut disposed = false;
@@ -894,6 +888,14 @@ fn two_source_small_pool_refusal_after_commit_preserves_pcm_clock_and_applied_pr
     drop(ready);
     drop(control);
     finish(&mut retirement);
+
+    // Retire the shared output before checking PCM so a mismatch cannot
+    // strand the lease. Resuming inside the clip fades in over 1 ms at 48 kHz.
+    assert_eq!(resumed_position, 512);
+    for (i, frame) in output[..256].iter().enumerate() {
+        let gain = (i + 1).min(48) as f32 * (1.0 / 48.0);
+        assert_eq!(*frame, [0.25 * gain; 2], "frame {i}");
+    }
 }
 
 #[test]
