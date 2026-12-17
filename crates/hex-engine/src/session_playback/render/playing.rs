@@ -125,6 +125,21 @@ impl SessionPlayback {
             .into_iter()
             .chain(self.scratch.pending_scene_follow.map(|f| f.trigger_frame))
             .min();
+        // A one-frame loop revisits the same resident mix on every sample.
+        // Reuse only the dry pre-Main frame within this render transaction.
+        // Main DSP, clocks, loop passes and the block commit still advance.
+        let repeat_dry_frame = region
+            .is_some_and(|r| arrangement_frame == r.start() && r.end() - r.start() == 1)
+            && output.len() > 1
+            && next_route.is_none()
+            && pages.is_none()
+            && observer.is_none()
+            && capture.is_none()
+            && live_audio.is_none()
+            && scalar.is_none()
+            && daw_modulation.is_none()
+            && self.can_repeat_dry_mix(revision);
+        let mut dry_frame = None;
         let mut resident_source_index = 0;
         let mut resident_source_end = 0;
         let mut resident_source_eligible = [false; MAX_TRACKS];
@@ -609,6 +624,8 @@ impl SessionPlayback {
                 if use_resident_sources {
                     resident_source_index += 1;
                 }
+            } else if let Some(frame) = dry_frame {
+                output[output_offset] = frame;
             } else {
                 self.render_route_chunk(
                     revision,
@@ -632,6 +649,9 @@ impl SessionPlayback {
                         daw: daw_modulation.as_deref(),
                     },
                 )?;
+                if repeat_dry_frame {
+                    dry_frame = Some(output[output_offset]);
+                }
             }
             if current_first_frame {
                 for route in &mut self.scratch.routes {
@@ -814,6 +834,40 @@ impl SessionPlayback {
             daw_applied_main_gain,
         });
         Ok(())
+    }
+
+    // A dry audio track has no device meters or per-pass state beyond its last
+    // source frame, which is identical on each pass. Never reuse live inputs,
+    // fader ramps, releases, taps, or a mix with time-dependent track DSP.
+    fn can_repeat_dry_mix(&self, revision: &PreparedRevision) -> bool {
+        let project = revision.arrangement();
+        self.compensation.is_none()
+            && revision.gain_recording_track().is_none()
+            && !self.handoff_policy.current_sampler_console
+            && self.device_transitions.jump_crossfade.is_none()
+            && self.live_input.computer_keyboard.is_none()
+            && self.live_input.current_sampler_keyboards.is_empty()
+            && self.aux_routers.browser_audition.voices.is_empty()
+            && self.capture_gain.gain_recording_override.is_none()
+            && !self.scratch.mixer_recording.is_active()
+            && self.scratch.releases.is_empty()
+            && self.tails.group_limit == 0
+            && self.return_effect_tails.slots().iter().all(Option::is_none)
+            && project.return_buses().is_empty()
+            && !project.contains_streamed_sources()
+            && self.scratch.routes.iter().all(|route| {
+                matches!(route.owner, RouteOwner::Arrangement) && route.audio_release.is_none()
+            })
+            && project.tracks().iter().enumerate().all(|(index, track)| {
+                track.instrument_id.is_none()
+                    && !track.has_instrument_source()
+                    && !track.requires_ordered_processing()
+                    && !track.has_gain_automation()
+                    && track.sends().is_empty()
+                    && !self.scratch.track_faders[index].active()
+                    && !self.source_effects.has_chain(index)
+                    && !revision.source_routing().is_shared(index)
+            })
     }
 
     fn prune_expired_scratch_state(&mut self, performance_frame: u64) {

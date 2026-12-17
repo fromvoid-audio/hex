@@ -58,6 +58,50 @@ fn limiter_loop_fixture() -> (
 }
 
 #[test]
+fn one_frame_loop_keeps_passes_and_switches_to_session_inside_a_block() {
+    let (linear, _, media) = limiter_loop_fixture();
+    let mut snapshot = linear.snapshot();
+    snapshot.tracks[0].devices.clear();
+    snapshot.loop_region = Some(LoopRegion::new(17, 18, true).unwrap());
+    let project = legacy_project_from_snapshot(snapshot).unwrap();
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            &project,
+            &media,
+            Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let clip = revision.session().audio_clips()[0].id;
+    let source = media.values().next().unwrap().frames();
+    let mut playback = SessionPlayback::new(revision).unwrap();
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut intro = [[0.0; 2]; 17];
+    playback.render(&mut intro).unwrap();
+    assert_eq!(intro, source[..17]);
+    for width in [1, 37, 256, 2685] {
+        let mut block = vec![[0.0; 2]; width];
+        playback.render(&mut block).unwrap();
+        assert!(block.iter().all(|frame| *frame == source[17]));
+    }
+    assert_eq!(playback.performance_frame(), 2996);
+    assert_eq!(playback.arrangement_frame(), 17);
+    assert_eq!(playback.arrangement_loop_state().pass, 2979);
+    playback
+        .apply(SessionPlaybackCommand::LaunchClip {
+            clip,
+            quantization: LaunchQuantization::ThirtySecond,
+        })
+        .unwrap();
+    let mut transition = [[0.0; 2]; 12];
+    playback.render(&mut transition).unwrap();
+    assert_eq!(transition[..4], [source[17]; 4]);
+    assert_eq!(transition[4..], source[..8]);
+    assert_eq!(playback.arrangement_loop_state().pass, 2991);
+}
+
+#[test]
 fn audio_loop_change_with_limiter_preserves_samples_and_clock() {
     std::thread::Builder::new()
         .stack_size(16 * 1024 * 1024)
