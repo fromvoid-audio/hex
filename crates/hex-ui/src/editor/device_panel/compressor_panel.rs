@@ -179,7 +179,7 @@ pub(super) fn render_body(
                     MIX | SC_MIX => Some(NumericDisplayCodec::Percent),
                     _ => None,
                 },
-                ..ControlText::default()
+                label: matches!(id, AUTO_RELEASE | AUTO_MAKEUP).then_some("auto"),
             },
         ),
         None => div().child(theme::text("unsupported")),
@@ -201,19 +201,19 @@ pub(super) fn render_body(
     let output = control(OUTPUT, ControlPresentation::InlineValue);
     let knee = control(KNEE, ControlPresentation::InlineValue);
     let mix = control(MIX, ControlPresentation::InlineValue);
-    let detector = control(DETECTOR, ControlPresentation::CompactSelector);
-    let mode_ctrl = control(MODE, ControlPresentation::CompactSelector);
-    let env_ctrl = control(ENVELOPE, ControlPresentation::CompactSelector);
-    let auto_rel = control(AUTO_RELEASE, ControlPresentation::CompactSelector);
-    let auto_makeup = control(AUTO_MAKEUP, ControlPresentation::CompactSelector);
-    let lookahead = control(LOOKAHEAD, ControlPresentation::CompactSelector);
+    let detector = control(DETECTOR, ControlPresentation::CompactConfirmSelector);
+    let mode_ctrl = control(MODE, ControlPresentation::CompactConfirmSelector);
+    let env_ctrl = control(ENVELOPE, ControlPresentation::CompactConfirmSelector);
+    let auto_rel = control(AUTO_RELEASE, ControlPresentation::CompactButton);
+    let auto_makeup = control(AUTO_MAKEUP, ControlPresentation::CompactButton);
+    let lookahead = control(LOOKAHEAD, ControlPresentation::CompactConfirmSelector);
     let sc_gain = control(SC_GAIN, ControlPresentation::InlineValue);
     let sc_mix = control(SC_MIX, ControlPresentation::InlineValue);
-    let sc_eq_mode = control(SC_EQ_MODE, ControlPresentation::CompactSelector);
+    let sc_eq_mode = control(SC_EQ_MODE, ControlPresentation::CompactConfirmSelector);
     let sc_eq_freq = control(SC_EQ_FREQ, ControlPresentation::InlineValue);
     let sc_eq_q = control(SC_EQ_Q, ControlPresentation::InlineValue);
-    let attack_curve_ctrl = control(ATTACK_CURVE, ControlPresentation::CompactSelector);
-    let release_curve_ctrl = control(RELEASE_CURVE, ControlPresentation::CompactSelector);
+    let attack_curve_ctrl = control(ATTACK_CURVE, ControlPresentation::CompactConfirmSelector);
+    let release_curve_ctrl = control(RELEASE_CURVE, ControlPresentation::CompactConfirmSelector);
     let effective_curve = |view: &mut EditorView, id: ParameterId| -> CompressorBallisticsCurve {
         device_view
             .parameters
@@ -287,19 +287,18 @@ pub(super) fn render_body(
             .child(control)
     };
     let dial_col = crate::device_composition::rail_column()
-        .w(px(58.0))
+        .w(px(hex_widgets::COMPACT_DIAL_WIDTH))
         .flex_shrink_0()
         .child(ratio)
         .child(attack)
         .child(release);
     let curve_col = crate::device_composition::rail_column()
-        .w(px(86.0))
+        .w(px(80.0))
         .flex_shrink_0()
         .gap(px(4.0))
         .child(ballistics_curve_card(
             active_theme,
             device,
-            "atk curve",
             "attack",
             attack_curve,
             false,
@@ -308,7 +307,6 @@ pub(super) fn render_body(
         .child(ballistics_curve_card(
             active_theme,
             device,
-            "rel curve",
             "release",
             release_curve,
             true,
@@ -331,8 +329,8 @@ pub(super) fn render_body(
         .flex()
         .items_center()
         .justify_between()
-        .child(field("thresh", threshold))
-        .child(field("out", output));
+        .child(field("threshold", threshold))
+        .child(field("makeup", output));
     let footer = crate::device_composition::rail_column()
         .when(mode == display::Mode::Curve, |footer| {
             footer.child(
@@ -348,7 +346,7 @@ pub(super) fn render_body(
                         format!("compressor-{mode_name}-detector-{}", device.value())
                     })
                     .child(theme::text(format!(
-                        "{mode_name} detector -60…0 → -66…24 db"
+                        "{mode_name} · in −60…0 db · out −66…24 db"
                     ))),
             )
         })
@@ -384,51 +382,53 @@ pub(super) fn render_body(
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(2.0))
             .child(theme::text(label))
-            .child(ctrl)
+            .child(ctrl.flex_shrink_0())
     };
-    let mode_col = crate::device_composition::rail_column()
-        .w(px(88.0))
-        .flex_shrink_0()
-        .text_size(px(8.0))
-        .child(row("detect", detector))
+    let column = |title: &str, width| {
+        crate::device_composition::rail_column()
+            .w(px(width))
+            .flex_shrink_0()
+            .child(
+                div()
+                    .h(px(12.0))
+                    .text_color(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Muted,
+                    )))
+                    .child(theme::text(title)),
+            )
+    };
+    let dynamics = column("dynamics", 114.0)
         .child(row("mode", mode_ctrl))
-        .child(row("env", env_ctrl))
-        .child(row("auto rel", auto_rel))
-        .child(row("makeup", auto_makeup))
-        .child(row("look", lookahead));
-    let sc_col = crate::device_composition::rail_column()
-        .w(px(90.0))
-        .flex_shrink_0()
-        .text_size(px(8.0))
+        .child(row("detector", detector))
+        .child(row("envelope", env_ctrl))
+        .child(row("lookahead", lookahead))
+        .child(row("release", auto_rel))
+        .child(row("makeup", auto_makeup));
+    let key = column("key signal", 98.0)
         .child(row("gain", sc_gain))
         .child(row("key %", sc_mix))
-        .child(row("eq", sc_eq_mode))
-        .child(row("freq", sc_eq_freq))
+        .child(row("filter", sc_eq_mode))
+        .child(row("frequency", sc_eq_freq))
         .child(row("q", sc_eq_q));
-    let kick_row = (sidechain.is_some()
+    let kick_row = (keyed
+        && sidechain.is_some()
         && device_view
             .parameters
             .iter()
             .any(|p| p.descriptor.id == RANGE))
-    .then(|| kick::row(view, cx, device, keyed));
+    .then(|| kick::row(view, cx, device));
     let extras = crate::device_composition::dense_rail(
         active_theme,
         crate::device_composition::rail_column()
             .text_size(px(8.0))
+            .gap(px(5.0))
             .children(sidechain)
-            .children(kick_row)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(6.0))
-                    .child(mode_col)
-                    .child(sc_col),
-            ),
+            .child(div().flex().gap(px(6.0)).child(dynamics).child(key))
+            .children(kick_row),
     )
-    .w(px(192.0))
+    .w(px(224.0))
     .flex_shrink_0();
     crate::device_composition::split_body(active_theme, rail, main)
         .child(extras)
@@ -441,8 +441,7 @@ pub(super) fn render_body(
 fn ballistics_curve_card(
     active_theme: theme::ActiveTheme,
     device: DeviceId,
-    title: &'static str,
-    phase_slug: &'static str,
+    phase: &'static str,
     curve: CompressorBallisticsCurve,
     is_release: bool,
     selector: Div,
@@ -461,13 +460,10 @@ fn ballistics_curve_card(
         "attack curve"
     };
     let tooltip_desc = curve.tooltip();
-    let plot_id = format!("compressor-{phase_slug}-curve-preview-{}", device.value());
-    let illus_id = format!(
-        "compressor-{phase_slug}-curve-illustrative-{}",
-        device.value()
-    );
+    let plot_id = format!("compressor-{phase}-curve-preview-{}", device.value());
+    let illus_id = format!("compressor-{phase}-curve-illustrative-{}", device.value());
     div()
-        .id((phase_slug, device.value()))
+        .id((phase, device.value()))
         .flex()
         .flex_col()
         .flex_1()
@@ -489,7 +485,7 @@ fn ballistics_curve_card(
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_color(rgb(muted)).child(theme::text(title)))
+                .child(div().text_color(rgb(muted)).child(theme::text(phase)))
                 .when(preview.illustrative, |header| {
                     header.child(
                         div()
@@ -560,7 +556,13 @@ fn ballistics_curve_card(
                     .size_full(),
                 ),
         )
-        .child(div().h(px(16.0)).flex_shrink_0().w_full().child(selector))
+        .child(
+            div()
+                .h(px(16.0))
+                .flex_shrink_0()
+                .w_full()
+                .child(selector.w_full()),
+        )
 }
 
 fn handle_display_event(

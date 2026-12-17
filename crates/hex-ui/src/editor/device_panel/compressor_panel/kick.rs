@@ -117,21 +117,13 @@ impl Kick {
     }
 }
 
-pub(super) fn row(
-    view: &EditorView,
-    cx: &mut Context<EditorView>,
-    device: DeviceId,
-    keyed: bool,
-) -> Div {
+pub(super) fn row(view: &EditorView, cx: &mut Context<EditorView>, device: DeviceId) -> Div {
     let row = div()
         .flex()
         .items_center()
         .h(px(16.0))
         .flex_shrink_0()
         .gap(px(3.0));
-    if !keyed {
-        return row.child(theme::text("choose a sidechain for kick settings"));
-    }
     let generation = view.project_generation;
     let focus_color = theme::color_in(&*cx, theme::PaletteRole::Primary);
     let style = theme::device_segment_style(&*cx, false);

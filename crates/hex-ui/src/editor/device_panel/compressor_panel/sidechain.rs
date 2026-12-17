@@ -115,7 +115,13 @@ pub(in crate::editor::device_panel) fn control(
         .ok()?
         .with_accessibility_name(theme::text("sidechain source"))
         .with_appearance(SelectorAppearance::CompactSelector);
-        let selector = cx.new(|cx| Selector::from_config(cx, config));
+        let selector = cx.new(|cx| {
+            let mut selector = Selector::from_config(cx, config);
+            if device_type == hex_devices::compressor::COMPRESSOR_TYPE_ID {
+                selector.set_confirm_on_enter(true, cx);
+            }
+            selector
+        });
         let options = Arc::clone(&sources);
         let subscription = cx.subscribe(
             &selector,
