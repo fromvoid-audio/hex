@@ -472,16 +472,15 @@ fn cold_idle_wakeup_via_semaphore_completes_promptly_and_matches_serial() {
     let mut serial_exec = SerialWaveExecutor::default();
     let mut pool = AudioWorkerPool::new(3, 48_000).unwrap();
 
-    // Wait until all workers finish HOT_SPIN_WINDOW (<= 150 us) and park on their OS semaphore.
-    let park_deadline = Instant::now() + Duration::from_millis(200);
-    while !pool.workers.iter().all(|w| w.parked.load(Acquire)) {
-        assert!(
-            Instant::now() < park_deadline,
-            "workers must park on semaphore after bounded HOT_SPIN_WINDOW"
-        );
-        thread::sleep(Duration::from_micros(200));
-    }
+    let wait_for_idle = |pool: &AudioWorkerPool| {
+        let deadline = Instant::now() + Duration::from_millis(200);
+        while !pool.workers.iter().all(|w| w.parked.load(Acquire)) {
+            assert!(Instant::now() < deadline, "idle workers must park");
+            thread::sleep(Duration::from_micros(200));
+        }
+    };
     assert!(HOT_SPIN_WINDOW <= Duration::from_micros(150));
+    wait_for_idle(&pool);
 
     let mut expected = [[0.0_f32; 2]; 256];
     let mut actual = [[0.0_f32; 2]; 256];
@@ -501,6 +500,8 @@ fn cold_idle_wakeup_via_semaphore_completes_promptly_and_matches_serial() {
         pool.shared.worker_tasks_executed.load(Acquire) > 0,
         "parked workers must wake and execute stolen tasks"
     );
+    // Exercise the post-render idle path too, with real work behind it.
+    wait_for_idle(&pool);
     for (i, (e, a)) in expected.iter().zip(actual.iter()).enumerate() {
         assert_eq!(
             [e[0].to_bits(), e[1].to_bits()],
