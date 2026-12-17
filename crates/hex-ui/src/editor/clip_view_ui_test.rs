@@ -572,7 +572,9 @@ fn explicit_clip_and_track_focus_switch_detail_without_changing_pane_visibility(
 }
 
 #[gpui::test]
-fn backtick_opens_the_selected_track_chain_from_a_collapsed_detail_pane(cx: &mut TestAppContext) {
+fn command_palette_opens_the_selected_track_chain_from_a_collapsed_detail_pane(
+    cx: &mut TestAppContext,
+) {
     use super::device_panel::DevicePanelOwner;
 
     cx.update(super::bind_editor_keys);
@@ -593,7 +595,9 @@ fn backtick_opens_the_selected_track_chain_from_a_collapsed_detail_pane(cx: &mut
         visual.run_until_parked();
         assert!(visual.debug_bounds("device-panel").is_none());
 
-        visual.simulate_keystrokes("`");
+        visual.simulate_keystrokes("cmd-shift-p");
+        visual.simulate_input("device chain");
+        visual.simulate_keystrokes("enter");
         assert!(visual.debug_bounds("device-panel").is_some());
         editor.read_with(&visual, |view, _| {
             assert_eq!(
@@ -603,16 +607,43 @@ fn backtick_opens_the_selected_track_chain_from_a_collapsed_detail_pane(cx: &mut
             assert_eq!(view.selected_track, Some(track));
         });
     }
+}
 
-    editor.update(&mut visual, |view, cx| {
+#[gpui::test]
+fn backtick_toggles_normal_record_outside_text_fields(cx: &mut TestAppContext) {
+    cx.update(super::bind_editor_keys);
+    let (handle, editor, _, _) = audio_detail_fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let focus = editor.update(&mut visual, |view, _| {
+        view.settings.playback.preferences.start_playback_on_record = false;
         view.audio_detail.clip_view_open = false;
-        cx.notify();
+        view.focus.clone()
     });
+    visual.update(|window, _| {
+        window.activate_window();
+        focus.focus(window);
+    });
+    for mode in [EditorMode::Arrangement, EditorMode::Session] {
+        editor.update(&mut visual, |view, cx| {
+            view.mode = mode;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        for enabled in [true, false] {
+            visual.simulate_keystrokes("`");
+            editor.read_with(&visual, |view, _| {
+                assert_eq!(view.recording.mode.normal_record_enabled(), enabled);
+                assert!(!view.audio_detail.clip_view_open);
+            });
+        }
+    }
+
     visual.simulate_keystrokes("cmd-f");
     visual.simulate_keystrokes("`");
     editor.read_with(&visual, |view, cx| {
         assert!(!view.audio_detail.clip_view_open);
         assert_eq!(view.browser.search.read(cx).text(), "`");
+        assert!(!view.recording.mode.normal_record_enabled());
     });
 }
 

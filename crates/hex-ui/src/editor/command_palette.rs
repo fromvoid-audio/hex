@@ -88,6 +88,14 @@ const COMMANDS: &[CommandEntry] = &[
         TogglePlay
     ),
     action_cmd!(
+        "toggle-record",
+        Transport,
+        "toggle record",
+        "`",
+        "transport audio midi recording",
+        ToggleRecord
+    ),
+    action_cmd!(
         "stop-playback",
         Transport,
         "stop and return to start",
@@ -507,7 +515,7 @@ const COMMANDS: &[CommandEntry] = &[
         "open-device-chain",
         View,
         "open / focus device chain",
-        "`",
+        "",
         "effects rack synth instruments",
         OpenDeviceChain
     ),

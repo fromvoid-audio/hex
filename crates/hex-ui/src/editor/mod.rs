@@ -454,6 +454,7 @@ actions!(
         ToggleFullscreen,
         CloseWindow,
         TogglePlay,
+        ToggleRecord,
         ToggleMetronome,
         ToggleTrackLatency,
         ToggleBrowser,

@@ -5,7 +5,7 @@ use super::*;
 // Text drafts and TextInput fields own printable keys; modified commands retain their finalization paths.
 const EDITOR_PRINTABLE_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing && !hex_text_input";
 const TOGGLE_LOOP_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing";
-const METRONOME_KEY_CONTEXT: &str =
+const TRANSPORT_KEY_CONTEXT: &str =
     "hex_editor && !hex_text_editing && !hex_text_input && !hex_numeric_control";
 const ARRANGEMENT_BOUNCE_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection";
 const ARRANGEMENT_GROUP_KEY_CONTEXT: &str =
@@ -33,9 +33,10 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("escape", ThemeSettingsEscape, Some("hex_theme_settings")),
-        KeyBinding::new("§", ToggleMetronome, Some(METRONOME_KEY_CONTEXT)),
+        KeyBinding::new("`", ToggleRecord, Some(TRANSPORT_KEY_CONTEXT)),
+        KeyBinding::new("§", ToggleMetronome, Some(TRANSPORT_KEY_CONTEXT)),
         KeyBinding::new("§", ToggleMetronome, Some("hex_browser")),
-        KeyBinding::new("cmd-k", ToggleMetronome, Some(METRONOME_KEY_CONTEXT)),
+        KeyBinding::new("cmd-k", ToggleMetronome, Some(TRANSPORT_KEY_CONTEXT)),
         KeyBinding::new("cmd-k", ToggleMetronome, Some("hex_browser")),
         // `s` (toggle isolated solo for selected track(s)), `shift-s`
         // (additively toggle selected track(s) solo), `alt-s` (clear regular
@@ -77,7 +78,6 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("cmd-/", OpenCommandPalette, None),
         KeyBinding::new("cmd-alt-z", ToggleUndoHistory, None),
         KeyBinding::new("cmd-f", SearchBrowser, None),
-        KeyBinding::new("`", OpenDeviceChain, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
         KeyBinding::new("alt-f", ApplyClipFades, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
         KeyBinding::new("cmd-alt-f", CreateSelectionFades, None),
         KeyBinding::new("up", BrowserPrevious, Some("hex_browser")),
@@ -389,7 +389,7 @@ mod tests {
         assert_eq!(ansi.modifiers, gpui::Modifiers::command());
 
         let editor_predicate =
-            gpui::KeyBindingContextPredicate::parse(METRONOME_KEY_CONTEXT).unwrap();
+            gpui::KeyBindingContextPredicate::parse(TRANSPORT_KEY_CONTEXT).unwrap();
         let browser_predicate = gpui::KeyBindingContextPredicate::parse("hex_browser").unwrap();
         let matches = |predicate: &gpui::KeyBindingContextPredicate, stack: &[&str]| {
             let contexts: Vec<_> = stack
@@ -424,7 +424,7 @@ mod tests {
 
         for chord in ["§", "cmd-k"] {
             let editor_binding =
-                KeyBinding::new(chord, ToggleMetronome, Some(METRONOME_KEY_CONTEXT));
+                KeyBinding::new(chord, ToggleMetronome, Some(TRANSPORT_KEY_CONTEXT));
             let browser_binding = KeyBinding::new(chord, ToggleMetronome, Some("hex_browser"));
             assert_eq!(editor_binding.keystrokes().len(), 1);
             assert_eq!(browser_binding.keystrokes().len(), 1);

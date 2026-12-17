@@ -6,7 +6,7 @@ use super::super::{
     OpenStreamingProject, QuantizeArrangementClip, QuantizeMidiNotes, RecoverKeptSession,
     RecoverPreviousSave, RecoverSavedProject, RecoverUntitledProject, Redo, ResetDefaultTemplate,
     SaveAsDefaultTemplate, SaveAsProject, SaveProject, SelectAllMidiNotes, Stop, ToggleMetronome,
-    ToggleMidiDrawMode, TogglePlay, Undo,
+    ToggleMidiDrawMode, TogglePlay, ToggleRecord, Undo,
 };
 use crate::diagnostics::ActionTraceContext as _;
 use gpui::{Context, prelude::*};
@@ -307,6 +307,12 @@ impl EditorView {
         .on_action(cx.trace(|view, _: &TogglePlay, window, cx| {
             view.toggle_play_with_clip_cursor(view.focused_clip_editor_play_start(window));
             cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &ToggleRecord, _, cx| {
+            if !view.has_blocking_overlay() {
+                view.toggle_normal_record();
+                cx.notify();
+            }
         }))
         .on_action(cx.trace(|view, _: &CloseWindow, window, cx| {
             if view.request_window_close(window, cx) {
