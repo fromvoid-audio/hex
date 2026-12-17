@@ -77,6 +77,23 @@ impl Recorder {
         });
     }
 
+    pub(in crate::editor) fn writing_device(&self) -> Option<DeviceId> {
+        if let Some(touch) = &self.touch {
+            return (touch.phase == Phase::Delivering
+                && touch.terminal.is_none()
+                && touch.end != Some(End::Cancel))
+            .then_some(touch.audio.input.device());
+        }
+        if let Some((_, arm)) = self.plugin_take
+            && let ArmTarget::Vst3 { device, .. } = arm.target
+        {
+            return Some(device);
+        }
+        self.editor_take
+            .filter(|take| !take.cancelling)
+            .map(|take| take.arm.target.device())
+    }
+
     pub(in crate::editor) fn permits_original_editor_window(&self, request: &Request) -> bool {
         let Request::TogglePluginEditor {
             project_generation,
@@ -389,7 +406,8 @@ impl EditorView {
             return false;
         };
         match &completion.progress {
-            Progress::Started | Progress::Pending => {}
+            Progress::Started => self.show_recording_automation(),
+            Progress::Pending => {}
             Progress::Committed => {
                 self.recording.native_automation.editor_take = None;
                 if self.recording.native_automation.editor_arm == Some(capture.arm) {

@@ -73,6 +73,11 @@ impl Recorder {
     pub(super) fn has_deferred_takes(&self) -> bool {
         !self.deferred_takes.is_empty()
     }
+    pub(super) fn writing_track(&self) -> Option<TrackId> {
+        self.track
+            .filter(|_| matches!(self.mode, Mode::Touching | Mode::Finishing) && !self.cancelled)
+    }
+
     pub(super) fn busy(&self) -> bool {
         matches!(self.mode, Mode::Arming | Mode::Touching | Mode::Finishing)
     }
@@ -228,6 +233,7 @@ impl EditorView {
                 self.recording.gain.target = Some(target);
                 self.recording.gain.mode = Mode::Touching;
                 self.recording.gain.cancelled = false;
+                self.show_recording_automation();
                 self.status = "recording gain touch · release to return to read".into();
             }
             Err(reason) => self.error = Some(reason.into()),
@@ -348,6 +354,7 @@ impl EditorView {
         self.recording.gain.gesture_target = Some(gesture);
         self.recording.gain.mode = Mode::Touching;
         self.recording.gain.cancelled = false;
+        self.show_recording_automation();
         self.status = "recording mixer automation".into();
         Ok(Some(GestureKey {
             generation: self.project_generation,
