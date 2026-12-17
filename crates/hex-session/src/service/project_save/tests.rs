@@ -550,3 +550,33 @@ fn only_the_latest_build_is_reused_until_the_one_hour_boundary() {
     fs::write(files.0.join("Take_b4.hex"), b"reserved").unwrap();
     assert!(!reuse(1));
 }
+
+#[test]
+fn save_as_with_a_manual_build_number_starts_a_fresh_hour() {
+    let files = Files::new();
+    let service = Service::new(48_000, 16, 8_000_000).unwrap();
+    next(&service);
+    let initial = run(
+        &service,
+        Request::SaveVersion(Some(files.0.join("Song.hex"))),
+    );
+    let first = initial.state.document_path.as_ref().unwrap();
+    let original = fs::read(first).unwrap();
+    let manual = first.with_file_name("Song_b42.hex");
+    save_as(&service, &manual);
+    let saved = run(&service, Request::SaveVersion(None));
+    assert_eq!(saved.state.document_path.as_ref(), Some(&manual));
+    assert_eq!(fs::read(first).unwrap(), original);
+    assert!(!first.with_file_name("Song_b43.hex").exists());
+
+    // A confirmed overwrite must replace an expired timestamp as well.
+    #[cfg(target_os = "macos")]
+    {
+        run(&service, Request::Open(first.clone()));
+        hex_storage::project_name::record_build_start(&manual, std::time::UNIX_EPOCH);
+        save_as(&service, &manual);
+        run(&service, Request::Open(manual.clone()));
+        let reopened = run(&service, Request::SaveVersion(None));
+        assert_eq!(reopened.state.document_path.as_ref(), Some(&manual));
+    }
+}
