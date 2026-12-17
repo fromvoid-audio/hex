@@ -143,16 +143,7 @@ fn prepare_with_drum_rack(
     Ok((Arc::new(revision), resources))
 }
 
-fn build_shared_drum_project(
-    build_instrument: impl FnOnce(hex_project::AssetId) -> NativeDeviceState,
-) -> (
-    Editor,
-    ResidentDeviceAssets,
-    hex_project::AssetId,
-    SourceId,
-    TrackId,
-    TrackId,
-) {
+fn sampler_project() -> (Editor, ResidentDeviceAssets, hex_project::AssetId) {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
     let Created::Asset(asset) = editor
         .execute(Command::from(
@@ -166,6 +157,22 @@ fn build_shared_drum_project(
     else {
         panic!("expected asset");
     };
+    let mut store = ResidentDeviceAssets::default();
+    insert_asset_into_store(&mut store, asset);
+    (editor, store, asset)
+}
+
+fn build_shared_drum_project(
+    build_instrument: impl FnOnce(hex_project::AssetId) -> NativeDeviceState,
+) -> (
+    Editor,
+    ResidentDeviceAssets,
+    hex_project::AssetId,
+    SourceId,
+    TrackId,
+    TrackId,
+) {
+    let (mut editor, store, asset) = sampler_project();
     let instrument = build_instrument(asset);
     let Created::NativeSource(source) = editor
         .execute(Command::from(
@@ -222,8 +229,6 @@ fn build_shared_drum_project(
         Some(track_a)
     );
 
-    let mut store = ResidentDeviceAssets::default();
-    insert_asset_into_store(&mut store, asset);
     (editor, store, asset, source, track_a, track_b)
 }
 
@@ -1093,6 +1098,123 @@ fn pad_filter_observer_taps_both_sides_before_summing() {
                     .all(|(_, frames)| frames.iter().all(|f| *f == [0.; 2]))
             );
             assert_eq!(reference, Some(output));
+        }
+    }
+}
+
+#[test]
+fn early_sampler_notes_keep_compensated_blocks_across_keyboard_handoff() {
+    use crate::{
+        live_keyboard_runtime::ComputerKeyboardInput,
+        playback::{Playback, PlaybackCommand},
+    };
+    for rack in [false, true] {
+        for start in [beat_frac(1, 4), BeatTime::ZERO, beat_frac(5, 32)] {
+            let (mut editor, store, asset) = sampler_project();
+            let Created::Track(track) = editor
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                    name: "sampler".into(),
+                }))
+                .unwrap()
+            else {
+                panic!("track")
+            };
+            let mut state = sampler_pad_state(asset);
+            if rack {
+                let mut spec = DrumRackSpec::empty_grid(id(10), 41, 2).unwrap();
+                spec.pads[0].state = Some(state);
+                spec.pads[0].play_note = 60;
+                state = spec.encode_state().unwrap();
+            }
+            editor
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertInstrument { track, state },
+                ))
+                .unwrap();
+            editor
+                .execute(Command::from(
+                    hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                        track,
+                        start: BeatTime::ZERO,
+                        length: beat(1),
+                        notes: vec![hex_project::MidiNoteInsert {
+                            active: true,
+                            start,
+                            duration: beat_frac(1, 4),
+                            pitch: 41,
+                            channel: 0,
+                            velocity: 100,
+                        }],
+                    },
+                ))
+                .unwrap();
+            let Created::Track(other) = editor
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                    name: "other".into(),
+                }))
+                .unwrap()
+            else {
+                panic!("track")
+            };
+            editor
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                    track: other,
+                    before: None,
+                    state: crate::default_native_device_state(crate::DeviceTypeId::from_static(
+                        "hex.limiter",
+                    ))
+                    .unwrap(),
+                }))
+                .unwrap();
+            let (revision, resources) = prepare_with_drum_rack(editor.project(), &store).unwrap();
+            let make = || {
+                Playback::try_from_prepared_with_device_resources(Arc::clone(&revision), &resources)
+                    .unwrap()
+            };
+            let mut prev = make();
+            prev.apply(PlaybackCommand::Play);
+            prev.render(&mut [[0.0; 2]; 4096]).unwrap();
+            let mut playback = make();
+            playback
+                .prepare_computer_keyboard(
+                    editor.project(),
+                    track,
+                    Arc::new(ComputerKeyboardInput::default()),
+                )
+                .unwrap();
+            playback.try_inherit_runtime_from(&mut prev).unwrap();
+            // The first note may already be sounding when monitoring attaches. The
+            // unrelated limiter should receive full blocks even in that case.
+            let mut reference = make();
+            reference.apply(PlaybackCommand::Play);
+            reference.render(&mut [[0.0; 2]; 4096]).unwrap();
+            let mut expected = vec![[0.0; 2]; 8192];
+            for block in expected.chunks_mut(128) {
+                reference.render(block).unwrap();
+            }
+            assert!(expected.iter().flatten().any(|sample| sample.abs() > 0.01));
+
+            let mut actual = vec![[0.0; 2]; expected.len()];
+            // Activation itself can split the first callback to release input.
+            // Compare its audio too, then require steady-state blocks.
+            playback.render(&mut actual[..128]).unwrap();
+            let mut observed = false;
+            for block in actual[128..].chunks_mut(128) {
+                playback
+                    .render_with_node_signal_observer(
+                        block,
+                        Some(&mut |_, _, _, slice: &[Frame]| {
+                            observed = true;
+                            assert_eq!(slice.len(), 128, "rack={rack}, start={start:?}");
+                        }),
+                    )
+                    .unwrap();
+            }
+            assert!(observed);
+            assert!(
+                actual == expected,
+                "audio changed at handoff for rack={rack}, start={start:?}"
+            );
         }
     }
 }

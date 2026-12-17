@@ -98,7 +98,14 @@ impl SessionPlayback {
             || self.scratch.resident_sources.is_empty()
             || !self.live_input.current_sampler_keyboards.is_empty()
             || self.handoff_policy.current_sampler_console
-            || !self.scratch.suppressions.is_empty()
+            // Mutable instruments check each onset against its suppression
+            // deadline inside the block. A carried note must not force every
+            // unrelated effect through the per-frame renderer.
+            || self
+                .scratch
+                .suppressions
+                .iter()
+                .any(|entry| entry.mutable_signature().is_none())
             || self
                 .analytic_state
                 .analytic_continuations
