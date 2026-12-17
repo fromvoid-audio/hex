@@ -223,7 +223,8 @@ impl EditorView {
         let note = self.midi_editor.note_gesture.take().is_some();
         let group = self.midi_editor.group_gesture.take().is_some();
         let stroke = self.cancel_midi_stroke();
-        ruler
+        self.midi_editor.pattern.cancel()
+            || ruler
             || pan
             || velocity
             || pending_selection

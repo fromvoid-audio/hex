@@ -3,7 +3,7 @@ use super::*;
 
 pub(in crate::editor) struct DrumKeys {
     state: hex_lattice_contract::NativeDeviceState,
-    pads: Box<[Option<hex_devices::drum_rack_drop::DrumRackPadSummary>; 128]>,
+    pub(super) pads: Box<[Option<hex_devices::drum_rack_drop::DrumRackPadSummary>; 128]>,
 }
 
 impl EditorView {

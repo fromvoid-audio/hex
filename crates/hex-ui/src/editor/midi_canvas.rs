@@ -42,6 +42,7 @@ mod gestures;
 mod keys_bar;
 pub(super) use keys_bar::DrumKeys;
 mod paint;
+pub(super) mod pattern;
 
 #[cfg(all(test, feature = "ui-test-support"))]
 #[path = "midi_creation_ui_tests.rs"]
