@@ -3210,3 +3210,37 @@ fn reveal_sample_follows_the_clicked_group_event(cx: &mut TestAppContext) {
         });
     });
 }
+
+#[gpui::test]
+fn normalize_browser_sample_requires_confirmation_and_replaces_clicked_file(
+    cx: &mut TestAppContext,
+) {
+    use gpui::AppContext;
+    let directory = ColorTestDirectory::new();
+    let path = directory.0.join("Quiet.wav");
+    write_mono_wav(&path, 48000, &[1024, -512]);
+    let original = std::fs::read(&path).unwrap();
+    let (handle, editor) = color_test_window(cx, audio_project().0, &directory.0);
+    for button in ["cancel", "normalize"] {
+        cx.update_window(handle, |_, window, cx| {
+            editor.update(cx, |view, cx| {
+                view.open_first_sampler_menu(path.clone(), point(px(40.), px(40.)), window, cx);
+                let menu = view.interaction.context_menu.as_ref().unwrap();
+                let action = menu
+                    .items
+                    .iter()
+                    .find(|item| item.label == "normalize")
+                    .unwrap()
+                    .action
+                    .clone();
+                view.select_context_item(action, window, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        cx.simulate_prompt_answer(button);
+        cx.run_until_parked();
+    }
+    assert_eq!(&std::fs::read(path).unwrap()[44..], &[255, 127, 0, 192]);
+}

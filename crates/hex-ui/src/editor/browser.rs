@@ -14,6 +14,7 @@ mod file_name;
 mod folder_places;
 mod history;
 pub(in crate::editor) mod insertion;
+mod normalize;
 mod place_icons;
 mod plugins;
 mod project_stage;

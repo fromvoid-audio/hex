@@ -228,6 +228,7 @@ mod tests {
             sample_rate: 24_000,
             block_align: 8,
             bits_per_sample: 4,
+            valid_bits: 4,
             samples_per_block: 9,
             coefficients: [(0, 0); 32],
             coefficient_count: 0,

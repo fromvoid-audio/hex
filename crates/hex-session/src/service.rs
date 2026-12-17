@@ -22,6 +22,7 @@ pub use hex_export::{
     ExportNormalization, ExportOptions, ExportProgress, ExportSignal,
     Publication as ExportPublication, Stem,
 };
+pub use hex_media::normalize_sample_file;
 use hex_media::{Limits, ResampleLimits, decode_wav_file, waveform::Waveform};
 use hex_project::{Command, Created, Project};
 mod saved_track;
