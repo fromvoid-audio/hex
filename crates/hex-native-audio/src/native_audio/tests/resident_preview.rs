@@ -4345,7 +4345,9 @@ impl ResidentHarness {
                     .map(|(revision, reason)| (revision, reason.message())),
                 self.publication_refusals,
             );
-            std::thread::yield_now();
+            // Unpaced polling can render past the end of the source before
+            // the constructor publishes the next verified graph.
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
     pub(crate) fn release_relinquished_output(&mut self) {
