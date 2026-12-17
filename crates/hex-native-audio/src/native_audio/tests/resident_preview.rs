@@ -127,7 +127,7 @@ fn held_single_midi_move_reschedules_the_note_before_commit() {
         .command(PlaybackCommand::Play)
         .unwrap();
     assert!(h.service.audition_arrangement_move(Some(target.clone())));
-    let (preview, preview_metadata) = h.applied(applied);
+    let (preview, preview_metadata) = advance_clip_preview(&mut h, applied);
     assert_eq!(preview_metadata.clip_preview, Some(target.identity()));
     assert_eq!(
         preview_metadata.source_origin,
@@ -148,7 +148,11 @@ fn held_single_midi_move_reschedules_the_note_before_commit() {
         }
         assert!(h.render().iter().all(|frame| frame[0].abs() < 1e-5));
     }
-    assert!((24_128..48_000).contains(&position(&h)));
+    assert!(
+        (24_128..48_000).contains(&position(&h)),
+        "MIDI move at frame {}",
+        position(&h)
+    );
     assert!(h.render().iter().all(|frame| frame[0].abs() < 1e-5));
     for _ in 0..800 {
         if position(&h) >= 48_128 {
@@ -1649,7 +1653,10 @@ fn held_audio_play_start_changes_only_its_clip_during_arrangement_playback() {
     let edited_clip = committed.state.project.clip(clip).unwrap();
     assert_eq!(
         (edited_clip.start(), edited_clip.duration()),
-        (original_clip.start(), original_clip.duration())
+        (
+            original_clip.start(),
+            original_clip.duration() - u64::from(slip_frames)
+        )
     );
     let edited = committed.state.project.snapshot();
     h.service.retire_arrangement_play_start_audition();
@@ -2012,12 +2019,18 @@ fn held_midi_play_start_reschedules_notes_in_the_playing_arrangement() {
             edit: PlayStartEdit::from_midi_command(&source_edit(beat(1))).unwrap(),
         }));
     let start = position(&h);
-    let (_, held_metadata) = h.applied(applied);
+    let (_, held_metadata) = advance_clip_preview(&mut h, applied);
     assert_eq!(held_metadata.context, metadata.context);
-    assert!((start..first_note_frame).contains(&position(&h)));
+    assert!(
+        (start..first_note_frame).contains(&position(&h)),
+        "MIDI slip at {} start {start} onset {first_note_frame}",
+        position(&h)
+    );
     let frames_to_note = first_note_frame - position(&h);
     for _ in 0..frames_to_note.div_ceil(64) {
-        h.render();
+        let prefix = (first_note_frame - position(&h)).min(64) as usize;
+        let pcm = h.render();
+        assert!(pcm[..prefix].iter().all(|f| (f[0] - 0.25).abs() < 1e-5));
     }
     assert!((first_note_frame..first_note_frame + 64).contains(&position(&h)));
     let mixed = h.render();
