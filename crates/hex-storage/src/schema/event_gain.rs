@@ -286,6 +286,13 @@ mod tests {
         else {
             panic!("import");
         };
+        // Imports now use the file stem. The frozen writer named this clip "clip".
+        editor
+            .execute(Command::from(hex_project::ClipCommand::RenameClip {
+                clip,
+                name: "clip".into(),
+            }))
+            .unwrap();
         editor
             .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
                 track,
