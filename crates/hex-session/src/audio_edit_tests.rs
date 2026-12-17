@@ -308,7 +308,7 @@ fn extending_first_audio_repeat_boundary_preserves_silence_and_history() {
         .unwrap();
     let before = session.project().snapshot();
     let original_clip = session.project().clip(clip).unwrap().clone();
-    let (_, extended) = session
+    let (_, mut extended) = session
         .command_prepared_revision(
             Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
@@ -325,17 +325,17 @@ fn extending_first_audio_repeat_boundary_preserves_silence_and_history() {
     assert_eq!(edited_clip.duration(), original_clip.duration());
     assert_eq!(edited_clip.asset(), original_clip.asset());
 
-    let render = |revision: &Arc<hex_engine::PreparedRevision>, block: usize| {
+    let render = |revision: &hex_engine::PreparedRevision, block: usize, length: usize| {
         let mut renderer = hex_engine::Renderer::new(revision.arrangement());
         renderer.play();
-        let mut output = vec![[0.0; 2]; 22_000];
+        let mut output = vec![[0.0; 2]; length];
         for chunk in output.chunks_mut(block) {
             renderer.render(chunk).unwrap();
         }
         output
     };
-    let source = render(&repeated, 257);
-    let actual = render(&extended, 257);
+    let source = render(&repeated, 257, 22_000);
+    let actual = render(&extended, 257, 22_000);
     assert!(source[..8_000].iter().any(|frame| *frame != [0.0; 2]));
     for (index, frame) in actual.iter().enumerate() {
         let position = index % 10_000;
@@ -346,7 +346,7 @@ fn extending_first_audio_repeat_boundary_preserves_silence_and_history() {
         };
         assert_eq!(*frame, expected, "frame {index}");
     }
-    assert_eq!(render(&extended, 1), actual);
+    assert_eq!(render(&extended, 1, 22_000), actual);
     let bytes = hex_storage::encode(session.project()).unwrap();
     let reopened = hex_storage::decode(&bytes).unwrap();
     assert_eq!(reopened.snapshot(), saved);
@@ -359,18 +359,13 @@ fn extending_first_audio_repeat_boundary_preserves_silence_and_history() {
         )
         .unwrap(),
     );
-    assert_eq!(render(&prepared, 257), actual);
+    assert_eq!(render(&prepared, 257, 22_000), actual);
     for command in [
         Command::from(hex_project::ClipCommand::ResizeAudioClipView {
             clip,
             operation: AudioViewResizeOperation::CycleEnd {
                 project_frame: 22_000,
             },
-        }),
-        Command::from(hex_project::ClipCommand::TrimClipEdge {
-            clip,
-            edge: hex_project::TrimEdge::Left,
-            frame: 1_000,
         }),
         Command::from(hex_project::ClipCommand::TrimClip {
             clip,
@@ -388,6 +383,29 @@ fn extending_first_audio_repeat_boundary_preserves_silence_and_history() {
         );
         assert_eq!(session.project().snapshot(), saved);
     }
+    // Cutting into the source or its silent tail keeps later attacks in place.
+    for frame in [1_000, 9_000] {
+        let (_, trimmed) = session
+            .command_prepared_revision(
+                Command::from(hex_project::ClipCommand::TrimClipEdge {
+                    clip,
+                    edge: hex_project::TrimEdge::Left,
+                    frame,
+                }),
+                Some(&extended),
+            )
+            .unwrap();
+        let cut = frame as usize;
+        let pcm = render(&trimmed, 257, actual.len());
+        assert!(pcm[..cut].iter().all(|sample| *sample == [0.0; 2]));
+        assert_eq!(pcm[cut..], actual[cut..]);
+        extended = session
+            .undo_prepared_revision(Some(&trimmed))
+            .unwrap()
+            .unwrap();
+        assert_eq!(session.project().snapshot(), saved);
+        assert_eq!(render(&extended, 257, actual.len()), actual);
+    }
     let undone = session
         .undo_prepared_revision(Some(&extended))
         .unwrap()
@@ -398,7 +416,7 @@ fn extending_first_audio_repeat_boundary_preserves_silence_and_history() {
         .unwrap()
         .unwrap();
     assert_eq!(session.project().snapshot().tracks, saved.tracks);
-    assert_eq!(render(&redone, 257), actual);
+    assert_eq!(render(&redone, 257, actual.len()), actual);
     let (Created::Clip(duplicate), duplicated) = session
         .command_prepared_revision(
             Command::from(hex_project::ClipCommand::DuplicateClip(clip)),
@@ -408,16 +426,22 @@ fn extending_first_audio_repeat_boundary_preserves_silence_and_history() {
     else {
         panic!("duplicate")
     };
-    let before_group = session.project().snapshot();
-    assert!(
-        session
-            .command_prepared_revision(
-                Command::from(hex_project::ClipCommand::GroupClips(vec![clip, duplicate])),
-                Some(&duplicated)
-            )
-            .is_err()
-    );
-    assert_eq!(session.project().snapshot(), before_group);
+    let before_group = session.project().snapshot().tracks;
+    let expected = actual.repeat(2);
+    assert_eq!(render(&duplicated, 257, expected.len()), expected);
+    let (_, grouped) = session
+        .command_prepared_revision(
+            Command::from(hex_project::ClipCommand::GroupClips(vec![clip, duplicate])),
+            Some(&duplicated),
+        )
+        .unwrap();
+    assert_eq!(render(&grouped, 128, expected.len()), expected);
+    let restored = session
+        .undo_prepared_revision(Some(&grouped))
+        .unwrap()
+        .unwrap();
+    assert_eq!(session.project().snapshot().tracks, before_group);
+    assert_eq!(render(&restored, 257, expected.len()), expected);
 }
 
 #[test]
