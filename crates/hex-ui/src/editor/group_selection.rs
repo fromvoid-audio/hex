@@ -4,7 +4,7 @@ use gpui::Window;
 use hex_session::service::Request;
 
 impl EditorView {
-    pub(super) fn group_selected_clips(&mut self, window: &Window) {
+    pub(super) fn group_selected_clips(&mut self, window: &Window, repeat: bool) {
         if self.mode != EditorMode::Arrangement
             || !self.focus.is_focused(window)
             || self.midi_editor.focus.is_focused(window)
@@ -21,11 +21,15 @@ impl EditorView {
             self.error = Some("applying edit · wait before grouping clips".into());
             return;
         }
-        if self
+        let has_range = self
             .interaction
             .time_selection
-            .is_some_and(|range| range.anchor_frame != range.end_frame)
-        {
+            .is_some_and(|range| range.anchor_frame != range.end_frame);
+        if repeat && (!has_range || self.interaction.time_selection_project_scope) {
+            self.error = Some("select one cycle on an audio lane to regroup a loop".into());
+            return;
+        }
+        if has_range {
             if self.interaction.time_selection_project_scope
                 && self.create_section_in_selected_gap()
             {
@@ -43,7 +47,13 @@ impl EditorView {
                 project_generation: self.project_generation,
                 revision,
                 range,
-                create_if_empty: !self.interaction.time_selection_project_scope,
+                mode: if repeat {
+                    hex_project::TimeRangeGrouping::Repeat
+                } else if self.interaction.time_selection_project_scope {
+                    hex_project::TimeRangeGrouping::Existing
+                } else {
+                    hex_project::TimeRangeGrouping::CreateIfEmpty
+                },
             }) {
                 self.retire_group_selection();
             }
@@ -232,7 +242,7 @@ impl EditorView {
                     project_generation: self.project_generation,
                     revision,
                     range,
-                    create_if_empty: false,
+                    mode: hex_project::TimeRangeGrouping::Existing,
                 }
             };
             if !self.enqueue(request) {

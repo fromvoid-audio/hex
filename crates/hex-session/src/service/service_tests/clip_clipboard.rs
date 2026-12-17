@@ -331,7 +331,7 @@ fn grouping_requests_refuse_stale_generation_or_revision_without_history_changes
                     project_generation,
                     revision,
                     range: hex_project::TimeRange::new(vec![track], 12_000, 60_000).unwrap(),
-                    create_if_empty: false,
+                    mode: hex_project::TimeRangeGrouping::Existing,
                 }
             } else {
                 Request::GroupClips {

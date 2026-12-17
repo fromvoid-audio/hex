@@ -41,6 +41,7 @@ impl Action {
                 | Clip::DuplicateAliasClipsToNewTracks { clips: ids, .. } => {
                     return Self::Clips("link", ids.len());
                 }
+                Clip::RegroupAudioLoop(_) => "regroup audio loop",
                 Clip::GroupClips(ids) => return Self::Clips("group", ids.len()),
                 Clip::ReverseClips(ids) => return Self::Clips("reverse", ids.len()),
                 Clip::ImportAudioClipReplacement { .. } | Clip::ReplaceAudioClipAsset { .. } => {

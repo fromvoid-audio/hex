@@ -9,8 +9,8 @@ use super::super::{
     GroupSelection, InsertArrangementTime, InsertTimeSelection, IsolateSolo,
     KeepRollingAudioCapture, LoopSelection, MidiOctaveDown, MidiOctaveUp, MoveLeft, MoveRight,
     NextTrack, PanTimelineLeft, PanTimelineRight, PasteTimeSelection, PreviousTrack, Quit,
-    QuitFromMenu, RemoveTrack, SelectAllTrackClips, SetScopeEnd, SetScopeStart, SplitClip,
-    ToggleFocalPoint, ToggleLoop, ToggleMute, ToggleReferenceAudition,
+    QuitFromMenu, RegroupAudioLoop, RemoveTrack, SelectAllTrackClips, SetScopeEnd, SetScopeStart,
+    SplitClip, ToggleFocalPoint, ToggleLoop, ToggleMute, ToggleReferenceAudition,
     ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft, TrimRight, WaveformZoomIn,
     WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
 };
@@ -270,6 +270,10 @@ impl EditorView {
             }
             cx.notify();
         }))
+        .on_action(cx.trace(|view, _: &RegroupAudioLoop, window, cx| {
+            view.group_selected_clips(window, true);
+            cx.notify();
+        }))
         .on_action(cx.trace(|view, _: &GroupSelection, window, cx| {
             if crate::diagnostics::actions_enabled(cx) {
                 crate::diagnostics::record_group_selection(cx, &view.group_selection_route(window));
@@ -302,7 +306,7 @@ impl EditorView {
             } else if view.mode == super::super::EditorMode::Arrangement
                 && view.focus.is_focused(window)
             {
-                view.group_selected_clips(window);
+                view.group_selected_clips(window, false);
             } else {
                 cx.propagate();
             }

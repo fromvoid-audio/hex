@@ -524,6 +524,7 @@ actions!(
         DeleteClip,
         DeleteSectionMarker,
         GroupSelection,
+        RegroupAudioLoop,
         ConsolidateSelection,
         RenameClip,
         RenameTrack,

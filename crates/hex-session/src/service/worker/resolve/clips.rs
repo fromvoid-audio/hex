@@ -202,7 +202,7 @@ impl WorkerLoop {
                 project_generation: captured_generation,
                 revision: captured_revision,
                 range,
-                create_if_empty,
+                mode,
             } => Some(
                 if *captured_generation != project_generation || *captured_revision != revision {
                     Err("clip grouping canceled · project changed".into())
@@ -211,7 +211,11 @@ impl WorkerLoop {
                     || tuning_gesture.snapshot().is_some()
                 {
                     Err("finish or cancel the active gesture before grouping clips".into())
-                } else if *create_if_empty {
+                } else if *mode == hex_project::TimeRangeGrouping::Repeat {
+                    Ok(Command::from(hex_project::ClipCommand::RegroupAudioLoop(
+                        range.clone(),
+                    )))
+                } else if *mode == hex_project::TimeRangeGrouping::CreateIfEmpty {
                     Ok(Command::from(
                         hex_project::ClipCommand::GroupTimeRangeOrCreate(range.clone()),
                     ))

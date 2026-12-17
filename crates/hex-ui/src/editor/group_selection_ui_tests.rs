@@ -313,7 +313,7 @@ fn g_does_not_group_arrangement_selection_under_another_focus_owner(cx: &mut Tes
     visual.update(|window, cx| {
         let control_focus = cx.focus_handle();
         control_focus.focus(window);
-        editor.update(cx, |view, _| view.group_selected_clips(window));
+        editor.update(cx, |view, _| view.group_selected_clips(window, false));
     });
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
@@ -669,5 +669,45 @@ fn secondary_g_consolidates_single_audio_clip_and_midi_clips(cx: &mut TestAppCon
         assert_eq!(merged.start(), BeatTime::ZERO);
         assert_eq!(merged.length(), BeatTime::from_raw(4 << 32));
         assert_eq!(view.selected_clip, Some(merged.id()));
+    });
+}
+
+#[gpui::test]
+fn shift_g_regroups_only_through_the_continuing_loop(cx: &mut TestAppContext) {
+    let (_files, handle, editor, clips) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: clips[1],
+                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 144_000
+                },
+            }
+        ))));
+    });
+    pump(&editor, &mut visual);
+    let neighbour = editor.update(&mut visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let track = project.tracks()[0].id();
+        view.interaction.time_selection = Some(super::super::time_selection::TimeSelection {
+            anchor_track: Some(track),
+            end_track: Some(track),
+            anchor_frame: 48_000,
+            end_frame: 108_000,
+        });
+        project.clip(clips[2]).unwrap().clone()
+    });
+    visual.update(|window, cx| editor.read_with(cx, |view, _| view.focus.focus(window)));
+    visual.simulate_keystrokes("shift-g");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let project = &view.state.as_ref().unwrap().project;
+        let group = project.clip(view.selected_clip.unwrap()).unwrap();
+        assert_eq!((group.start(), group.duration()), (48_000, 96_000));
+        assert!(group.repeats());
+        assert_eq!(group.audio_events().events.len(), 2);
+        assert_eq!(project.clip(clips[2]), Some(&neighbour));
     });
 }

@@ -168,6 +168,7 @@ impl Command {
                 | ClipCommand::MoveClipsWithOverwrite { .. }
                 | ClipCommand::MoveClipsToNewTracks { .. }
                 | ClipCommand::GroupAudioEventRange { .. }
+                | ClipCommand::RegroupAudioLoop(_)
                 | ClipCommand::GroupTimeRange(_)
                 | ClipCommand::GroupTimeRangeOrCreate(_)
                 | ClipCommand::GroupClips(_)

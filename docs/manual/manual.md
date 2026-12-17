@@ -531,6 +531,7 @@ selecting an audio clip opens the lower audio clip editor with **events** and **
 with the computer midi keyboard off, select one or more clips of one media kind on a track (or make a positive time selection across tracks) and press `g`:
 
 - **audio grouping** builds a non-destructive event container retaining original files, source processing, repeats, and inactive events while leaving track effects and routing live.
+- **regroup an audio loop** by selecting one edited cycle on a single arrangement lane and pressing `shift+g`. end the selection inside the continuing loop. the selected cuts and gaps repeat up to the original clip end. undo restores the separate pieces.
 - **midi grouping** consolidates selected clips into one finite midi clip preserving notes, inactive notes, and retained volume curves.
 - in the lower audio event editor, press `g` on a selected event or non-repeating time span to extract it as its own clip while preserving material on both sides.
 - press `/` in the audio clip editor to mute or unmute the selected event or active time selection.
@@ -1125,6 +1126,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | mute or unmute selected tracks | `\` |
 | split at selection edges or cursor / split across touched tracks | `e` / vertical cursor drag with `e` |
 | select all clips on the focused arrangement clip's track | `command+a` |
+| regroup an edited audio cycle through the original loop end | `shift+g` |
 | group clips or extract an audio event / consolidate in arrangement | `g` / `command+g` or `option+g` |
 | independent duplicate / linked alias duplicate | `d` / `command+d` |
 | make linked alias unique | `shift+i` |

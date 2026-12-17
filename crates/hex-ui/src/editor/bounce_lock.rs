@@ -579,6 +579,7 @@ impl BounceLock {
                 .then_some(BOUNCE_LOCKED_CLIP_ERROR),
             ClipCommand::DeleteTimeRange { range }
             | ClipCommand::SetTimeRangeActive { range, .. }
+            | ClipCommand::RegroupAudioLoop(range)
             | ClipCommand::GroupTimeRange(range)
             | ClipCommand::GroupTimeRangeOrCreate(range)
             | ClipCommand::ReverseTimeRange { range }
