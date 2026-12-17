@@ -139,6 +139,7 @@ impl Drop for DiagnosticActionScope {
 /// time (`worker_us`). `parked` is the time the request waited parked for its
 /// stopped-arrangement fence before dispatch (#4544), so it lies outside
 /// `worker_us`. Section edits report `section_*_us` on `OutcomeReady`.
+/// `section_view_ns` retains sub-microsecond view times for lightweight edits.
 /// Observed resident track switches reuse the prepare, publish and view
 /// durations under `track_switch_*_us`. Publish measures the control-side
 /// handoff and any required confirmation; view measures construction on the worker.
@@ -375,6 +376,12 @@ impl Hooks {
             };
             for &(name, value) in fields {
                 description.field(name, format_args!("{}", value.as_micros()));
+            }
+            if matches!(kind, TimedEdit::Section) {
+                description.field(
+                    "section_view_ns",
+                    format_args!("{}", phases.view.as_nanos()),
+                );
             }
         }
         if !received && let Some((field, duration)) = recovery_timing {
