@@ -454,6 +454,34 @@ fn host_header_picker_assigns_real_lanes_for_utility_and_other_native_owners(
 }
 
 #[gpui::test]
+fn rattle_drive_marks_the_first_point_before_release_and_through_commit(cx: &mut TestAppContext) {
+    let (mut visual, editor, owner, _, device) = window(cx, "hex.rattle", Slot::Track);
+    let drive =
+        DeviceAutomationTarget::Parameter(hex_lattice_contract::ParameterId::from_static(1));
+    header_assign(&mut visual, &editor, owner, drive);
+    let at = dotted_lane_point(&mut visual, device, drive, 0.5);
+    let red = gpui::solid_background(gpui::rgb(
+        crate::theme::element_colors(&visual, hex_project::ElementColor::Red).accent,
+    ));
+    let mark = "device-automation-indicator";
+    assert!(visual.debug_bounds(mark).is_none());
+    visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(visual.rendered_background(mark), Some(red));
+    visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.tracks.automation_view.devices.pending.is_some())
+    });
+    assert_eq!(visual.rendered_background(mark), Some(red));
+    pump(&mut visual, &editor);
+    assert_eq!(visual.rendered_background(mark), Some(red));
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump(&mut visual, &editor);
+    assert!(visual.debug_bounds(mark).is_none());
+}
+
+#[gpui::test]
 fn provider_and_two_host_lanes_edit_clear_and_undo_independently(cx: &mut TestAppContext) {
     let (mut visual, editor, owner, _, device) = window(cx, "hex.utility", Slot::Track);
     let provider =

@@ -133,17 +133,39 @@ impl EditorView {
         if lane.generation != self.project_generation {
             return None;
         }
-        let recorder = &self.recording.native_automation;
-        let loop_region = project.loop_region();
         let mut tip = None;
-        for take in &recorder.deferred_takes {
-            if take.scope.stamp.project_generation == self.project_generation
-                && take.trace.matches(lane, project)
-            {
-                tip = take.trace.visit(loop_region, &mut segment);
+        for trace in self.visible_native_traces(revision) {
+            if trace.matches(lane, project) {
+                tip = trace.visit(project.loop_region(), &mut segment).or(tip);
             }
         }
-        if let Some(touch) = recorder.touch.as_ref().filter(|touch| {
+        tip
+    }
+
+    /// The control and its lane share receipt visibility, including deferred takes.
+    pub(in crate::editor) fn has_recorded_parameter_preview(
+        &self,
+        device: &hex_project::Device,
+        kind: DeviceAutomationTarget,
+    ) -> bool {
+        self.state.as_ref().is_some_and(|state| {
+            self.visible_native_traces(state.revision).any(|trace| {
+                trace.target.device() == device.id()
+                    && trace.target.target() == kind
+                    && trace.target.device_type() == device.state().type_id()
+                    && !trace.points.is_empty()
+            })
+        })
+    }
+
+    fn visible_native_traces(&self, revision: u64) -> impl Iterator<Item = &Trace> {
+        let recorder = &self.recording.native_automation;
+        let deferred = recorder
+            .deferred_takes
+            .iter()
+            .filter(|take| take.scope.stamp.project_generation == self.project_generation)
+            .map(|take| &take.trace);
+        let active = recorder.touch.as_ref().filter(|touch| {
             touch.scope.stamp.project_generation == self.project_generation
                 && touch.scope.stamp.editor_revision == revision
                 && matches!(touch.phase, Phase::Delivering | Phase::Sealing)
@@ -152,10 +174,7 @@ impl EditorView {
                     .terminal
                     .as_ref()
                     .is_none_or(|terminal| matches!(terminal, Action::Finish(_)))
-                && touch.trace.matches(lane, project)
-        }) {
-            return touch.trace.visit(loop_region, &mut segment).or(tip);
-        }
-        tip
+        });
+        deferred.chain(active.map(|touch| &touch.trace))
     }
 }
