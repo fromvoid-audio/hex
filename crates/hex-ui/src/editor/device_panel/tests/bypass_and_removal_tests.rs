@@ -131,12 +131,13 @@ fn return_track_reuses_compact_utility_panel(cx: &mut TestAppContext) {
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let panel = visual.debug_bounds("device-panel").expect("device panel");
-    assert_eq!(panel.size.height, px(229.0));
+    assert_eq!(panel.size.height, px(DEVICE_PANEL_HEIGHT));
     let frame = visual
         .debug_bounds(Box::leak(
             format!("effect-device-{}", device.value()).into_boxed_str(),
         ))
         .expect("return Utility frame");
+    assert!(frame.top() >= panel.top() && frame.bottom() <= panel.bottom());
     assert_eq!(
         frame.size.width,
         px(144.0 + hex_widgets::DEVICE_FRAME_HEADER_WIDTH + device_meter::WIDTH)
