@@ -187,7 +187,17 @@ impl ComputerKeyboardRuntime {
                     .is_some_and(Option::is_some)
             })
         });
-        if self.boundary || live || keys {
+        // Selecting a clip arms its keyboard even when no one is playing it.
+        // Only isolate the boundary if it can change a voice. Splitting an
+        // idle block forces every compensated effect through the frame path.
+        let boundary_events = self.boundary
+            && (self.desired.iter().any(|&word| word != 0)
+                || self.scratch.iter().any(Option::is_some)
+                || self
+                    .source_input
+                    .as_ref()
+                    .is_some_and(|source| source.scratch_release));
+        if boundary_events || live || keys {
             max_frames.min(1)
         } else {
             max_frames
