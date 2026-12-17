@@ -3,7 +3,8 @@ python3 scripts/cargo-slot.py python3 scripts/away_stress.py --rounds 3
 
 Use short batches to release the build slot between runs. Capture stdout and
 stderr together for the raw benchmark reports. The browser profile creates
-about 1.7 GiB of temporary WAVs once per batch. No external plugins or sound card.
+about 1.7 GiB of temporary WAVs once per batch. Turnover uses 100 sparse
+68 MB files per round. No external plugins or sound card.
 """
 import argparse
 import os
@@ -13,7 +14,19 @@ import sys
 import tempfile
 import time
 
-from playback_stress import ROOT, build, check_soak, require_tests
+from playback_stress import ROOT, build, check_soak, fields, require_tests
+
+
+def check_turnover(output):
+    workload = fields(output, "sources=")
+    shutdown = fields(output, "shutdown_joined=")
+    if (workload.get("sources") != "100" or workload.get("pages_each") != "128"
+            or workload.get("source_frames") != "17000000"
+            or workload.get("first_page") != "2048" or workload.get("full_pcm") != "exact"):
+        raise ValueError("missing sustained long-source render or PCM mismatch")
+    returned, total = map(int, shutdown.get("accounted_buffers", "").split("/"))
+    if shutdown.get("shutdown_joined") != "true" or not returned == total > 0:
+        raise ValueError("stream worker or buffers did not return")
 
 
 def check_workflows(output):
@@ -61,6 +74,8 @@ def workloads(browser_dir):
         ([build("hex-audio", "profile_transport_transitions", example=True)], None),
         ([build("hex-audio", "profile_session_routes", example=True), "256"], None),
         ([build("hex-audio", "profile_stream_callback", "allocation-probe", example=True)], None),
+        ([build("hex-stream", "profile_active_turnover", example=True), "--sustained-long"],
+         check_turnover),
         ([browser, "--dir", browser_dir, "--interval-ms", "0"], check_browser),
     ]
     for action in ("", "duplicate-", "paste-", "switch-", "time-copy-", "locator-"):
@@ -78,7 +93,8 @@ def workloads(browser_dir):
         ("hex-session", "", ("automation_take_density",)),
         ("hex-audio", "allocation-probe,stream-test-support",
          ("gain_recording_native", "stream_pressure_boundary", "stream_publication")),
-        ("hex-stream", "test-support,allocation-probe", ("read_fault_gate", "worker_runtime")),
+        ("hex-stream", "test-support,allocation-probe",
+         ("read_fault_gate", "worker_runtime", "warped_streaming", "callback_allocations")),
     ):
         for target in targets:
             binary = build(package, target, features)
