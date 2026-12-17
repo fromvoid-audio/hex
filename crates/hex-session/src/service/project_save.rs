@@ -36,14 +36,16 @@ pub(super) fn save_as(
             hex_storage::text::verbatim(name)
         ));
     }
-    publish_as(
+    let (mut handle, commit) = publish_as(
         path,
         exists,
         project,
         source_document,
         recovery_path,
         cancellation,
-    )
+    )?;
+    version::start_build(&mut handle);
+    Ok((handle, commit))
 }
 
 /// Publish a desktop project copy without permission to replace any file.

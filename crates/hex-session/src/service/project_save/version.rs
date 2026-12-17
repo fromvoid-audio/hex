@@ -20,12 +20,7 @@ pub(in crate::service) fn reuse_build(
     if age >= Duration::from_secs(3600) || handle.token.requires_format_upgrade() {
         return Ok(false);
     }
-    let Some((_, digits)) = handle
-        .path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .and_then(numbered)
-    else {
+    let Some(digits) = build_digits(&handle.path) else {
         return Ok(false);
     };
     let (_, highest) = highest_version(&handle.path, cancellation)?;
@@ -56,10 +51,24 @@ pub(in crate::service) fn save_version(
     };
     let (mut handle, commit) =
         publish_destination(destination, false, project, source, recovery, cancellation)?;
+    start_build(&mut handle);
+    Ok((handle, commit))
+}
+
+/// Start the hour only after publishing a numbered Save or Save As. A
+/// confirmed replacement may have inherited the destination's old timestamp.
+pub(super) fn start_build(handle: &mut DocumentHandle) {
+    if build_digits(&handle.path).is_none() {
+        return;
+    }
     let start = SystemTime::now();
     hex_storage::project_name::record_build_start(&handle.path, start);
     handle.build_start = Some(start);
-    Ok((handle, commit))
+}
+
+fn build_digits(path: &Path) -> Option<&str> {
+    let (_, digits) = numbered(path.file_stem()?.to_str()?)?;
+    Some(digits)
 }
 
 fn numbered(stem: &str) -> Option<(&str, &str)> {
