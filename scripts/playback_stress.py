@@ -22,8 +22,14 @@ def build(package, target, features="", example=False):
                "--message-format=json-render-diagnostics", "-p", package]
     if features:
         command.extend(["--features", features])
-    command.extend(["--example"] if example else ["--no-run", "--test"])
-    result = subprocess.run([*command, target], stdout=subprocess.PIPE, text=True, check=True)
+    if target is None:
+        command.extend(["--no-run", "--lib"])
+        target = package.replace("-", "_")
+    elif example:
+        command.extend(["--example", target])
+    else:
+        command.extend(["--no-run", "--test", target])
+    result = subprocess.run(command, stdout=subprocess.PIPE, text=True, check=True)
     paths = [item["executable"] for item in map(json.loads, result.stdout.splitlines())
              if item["reason"] == "compiler-artifact" and item["target"]["name"] == target
              and item["executable"]]

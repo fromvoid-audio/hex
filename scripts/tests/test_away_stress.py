@@ -35,6 +35,19 @@ class AwayStressTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check("test result: ok. 1 passed; 0 failed; 1 ignored;")
 
+    def test_native_groups_reject_missing_or_ignored_workloads(self):
+        with patch.object(away_stress, "build", return_value="native"):
+            groups = away_stress.native_workloads()
+        self.assertEqual(len(groups), 2)
+        for command, check in groups:
+            self.assertIn("--exact", command)
+            count = 3 if "--ignored" in command else 17
+            check(f"test result: ok. {count} passed; 0 failed; 0 ignored;")
+            with self.assertRaises(ValueError):
+                check(f"test result: ok. {count - 1} passed; 0 failed; 0 ignored;")
+            with self.assertRaises(ValueError):
+                check(f"test result: ok. {count} passed; 0 failed; 1 ignored;")
+
     def test_long_turnover_requires_sustained_pcm_and_buffer_return(self):
         with patch.object(away_stress, "build", side_effect=lambda pkg, name, *a, **kw: name):
             cases = away_stress.workloads("scratch")
