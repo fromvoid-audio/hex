@@ -93,6 +93,7 @@ impl EditorView {
         let owner = (self.project_generation, clip_id);
         let grid_height = self.piano_grid_height();
         if self.midi_editor.piano_view_clip != Some(owner) {
+            self.midi_editor.pattern = Default::default();
             self.midi_editor.piano_pitch =
                 crate::editor::PitchViewport::default_for_height(grid_height);
             self.midi_editor.piano_pitch_note_fit = false;
@@ -146,6 +147,10 @@ impl EditorView {
             .or_else(|| {
                 crate::editor::midi_source_controls::SourceValues::for_clip(&state.project, clip_id)
             })?;
+        let key_width = self.refresh_drum_keys();
+        if self.pattern_available() && self.midi_editor.pattern.enabled {
+            return Some(self.pattern_panel(clip_id, source_values, source.notes(), cx));
+        }
         let beat_start = self.midi_editor.piano_beat_start;
         let beat_span = self.midi_editor.piano_beat_span;
         let pitch = self.midi_editor.piano_pitch;
@@ -422,7 +427,7 @@ impl EditorView {
             },
             cx,
         );
-        let key_width = self.refresh_drum_keys();
+
         let roll_area = div()
             .flex_1()
             .min_h_0()

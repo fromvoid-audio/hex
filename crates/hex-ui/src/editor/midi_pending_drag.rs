@@ -47,6 +47,7 @@ impl PendingQueue {
 }
 
 pub(super) enum Frozen {
+    Pattern(super::midi_canvas::pattern::Trig),
     Single(NoteGesture),
     /// Keyboard moves retain canonical paint and use the receipt for source
     /// origin changes and audition.
@@ -448,6 +449,23 @@ impl EditorView {
                         };
                         pending.displayed(self).then_some(*note)
                     })
+            })
+    }
+
+    pub(super) fn pending_pattern(
+        &self,
+        clip: ClipId,
+    ) -> Option<super::midi_canvas::pattern::Trig> {
+        self.midi_editor
+            .pending_drag
+            .entries
+            .iter()
+            .rev()
+            .find_map(|pending| {
+                let Frozen::Pattern(trig) = &pending.preview else {
+                    return None;
+                };
+                (pending.clip == clip && pending.displayed(self)).then_some(*trig)
             })
     }
 
