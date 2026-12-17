@@ -164,10 +164,15 @@ fn verified_tempo_point_preserves_the_authored_gain_step_at_its_beat() {
     let staged = stage_tempo_point(&mut h, 90_000_000);
     assert_eq!(staged.state.project, before.state.project);
 
+    // Give the page worker the actual audio lead time. A tight render loop
+    // can consume all 1024 frames before the first page request is serviced.
+    let rate = f64::from(before.state.project.sample_rate());
     let due = old.performance_frame + TEMPO_CUT_LEAD_FRAMES;
     while status(&h).performance_frame.load(Acquire) < due - 12 {
         let frame = status(&h).performance_frame.load(Acquire);
-        render(&h, &mut out[..((due - 12 - frame).min(64) as usize)]);
+        let count = (due - 12 - frame).min(64);
+        render(&h, &mut out[..count as usize]);
+        std::thread::sleep(Duration::from_secs_f64(count as f64 / rate));
         assert_eq!(status(&h).applied_audio_source(), Some(previous));
         assert!(Instant::now() < deadline, "waiting for the tempo cut");
     }
@@ -175,6 +180,12 @@ fn verified_tempo_point_preserves_the_authored_gain_step_at_its_beat() {
     assert_pcm(&out[..16], 0.25);
     let switched = status(&h).transport_observation().unwrap();
     assert_eq!(switched.performance_frame, due + 4);
+    assert_ne!(
+        status(&h).applied_audio_source(),
+        Some(previous),
+        "tempo cut did not install at frame {due}: {:?}",
+        status(&h).rejected_revision()
+    );
     let applied = h.next();
     assert!(applied.request_complete);
     assert!(applied.error.is_none(), "{:?}", applied.error);
