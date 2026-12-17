@@ -15,6 +15,7 @@ pub(super) struct VoiceSampleParams {
     pub(super) pitch_ratio: Option<f64>,
     pub(super) timbre_boost: Option<f64>,
     pub(super) has_modulation: bool,
+    pub(super) quality_sine: bool,
     pub(super) effective_filter_rate: u32,
     pub(super) completion_frame: Option<u64>,
     pub(super) gate_held: Option<[f64; 4]>,
@@ -32,16 +33,18 @@ pub(super) fn render_voice_sample_dispatch(
     if let Some(amount) = source.sample.spectrum_amount {
         render_voice_sample_ramping_spectrum(voice, source, amount, params, voice_cached_filter)
     } else {
-        render_voice_sample(
-            voice,
-            VoiceRenderContext {
-                factory: source.factory,
-                spectrum: &source.factory.target,
-                sample: source.sample,
-            },
-            params,
-            voice_cached_filter,
-        )
+        let factory = source.factory;
+        let target = VoiceRenderContext {
+            spectrum: &factory.target,
+            ..source
+        };
+        // A spectrum ramp can mix non-sine partials even when its target is
+        // pure sine. Only the settled branch may specialize the sampler.
+        if params.quality_sine {
+            render_voice_sample::<true>(voice, target, params, voice_cached_filter)
+        } else {
+            render_voice_sample::<false>(voice, target, params, voice_cached_filter)
+        }
     }
 }
 
@@ -55,7 +58,7 @@ fn render_voice_sample_ramping_spectrum(
     voice_cached_filter: &mut VoiceCachedFilter,
 ) -> StereoFrame {
     let interpolated = Spectrum::at(*source.spectrum, source.factory.target, amount);
-    render_voice_sample(
+    render_voice_sample::<false>(
         voice,
         VoiceRenderContext {
             factory: source.factory,
@@ -68,7 +71,7 @@ fn render_voice_sample_ramping_spectrum(
 }
 
 #[inline]
-fn render_voice_sample(
+fn render_voice_sample<const QUALITY_SINE: bool>(
     voice: &mut Voice,
     render: VoiceRenderContext<'_>,
     params: VoiceSampleParams,
@@ -88,9 +91,11 @@ fn render_voice_sample(
         effective_filter_rate,
         completion_frame,
         gate_held,
+        quality_sine: _,
     } = params;
     let law = factory.settings.lfo;
-    let quality = factory.settings.global.active;
+    let quality = QUALITY_SINE || factory.settings.global.active;
+    let lfo_active = !QUALITY_SINE && law.active();
     let parameters = ctx.parameters;
     let age = if quality {
         voice.envelope_frame()
@@ -103,7 +108,7 @@ fn render_voice_sample(
     } else {
         ctx.phase
     };
-    let (lfo_signal, multiplier) = if law.active() {
+    let (lfo_signal, multiplier) = if lfo_active {
         let wave = if quality {
             factory.lfo_table.sample(
                 law.0[1],
@@ -235,7 +240,7 @@ fn render_voice_sample(
             }
         }
     }
-    let lfo_filter_oct = if law.active() && lfo_ext.dest_filter() {
+    let lfo_filter_oct = if lfo_active && lfo_ext.dest_filter() {
         lfo_signal * 4.0
     } else {
         0.0
@@ -369,6 +374,9 @@ fn render_voice_sample(
             },
             voice_filter_frame.map(|frame| (&mut voice.filters, frame)),
             |operator, phase, base_step| {
+                if QUALITY_SINE {
+                    return Spectrum::sample_sine(factory.table, phase, interpolate);
+                }
                 spectrum.sample_policy(
                     SpectrumSamplePoint {
                         operator,
@@ -377,7 +385,7 @@ fn render_voice_sample(
                     },
                     || {
                         let step = steps[operator];
-                        let render_step = match (law.active(), quality) {
+                        let render_step = match (lfo_active, quality) {
                             (true, false) => step.saturating_mul(2),
                             (false, true) => step / 2,
                             _ => step,
@@ -411,14 +419,14 @@ fn render_voice_sample(
             sample
         };
         voice.previous = previous;
-        if quality && !law.active() {
+        if quality && !lfo_active {
             for (phase, step) in voice.phases.iter_mut().zip(steps) {
                 let step = step / 2 + if subframe == 1 { step % 2 } else { 0 };
                 *phase = phase.wrapping_add(step);
             }
         } else {
             for (i, step) in steps.iter().enumerate() {
-                let step = if law.active() && law.selected(i) {
+                let step = if lfo_active && law.selected(i) {
                     (*step as f64 * multiplier).round() as u64
                 } else {
                     *step
@@ -454,7 +462,7 @@ fn render_voice_sample(
     };
     let left = rendered * pan_gains[0] * gain_scale;
     let right = rendered * pan_gains[1] * gain_scale;
-    if law.active() {
+    if lfo_active {
         let pe_lfo_mult = if pitch_env_st != 0.0 && factory.settings.pitch_env.dest_lfo() {
             (pitch_env_st / 12.0).exp2().clamp(0.0625, 16.0)
         } else {
@@ -498,4 +506,65 @@ fn render_voice_sample(
         }
     }
     [left, right]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quality_sine_preserves_feedback_and_phase_against_general_sampling() {
+        let mut settings = OperatorSettings::defaults();
+        settings.global.active = true;
+        let factory = Factory::new(
+            settings,
+            settings.prepare_configuration(48_000).unwrap(),
+            crate::shared_sine_table(),
+            48_000,
+        )
+        .unwrap();
+        let note = factory.configuration.prepare_note(60, 110).unwrap();
+        let steps = [1 << 56, (1 << 57) + 1, (1 << 58) + 3, 1 << 59];
+        let mut voice = Voice {
+            note,
+            pan_gains: [0.8, 0.6],
+            ..Voice::default()
+        };
+        let mut reference = voice;
+        let sample = SubBlockSample {
+            parameters: [
+                0.82, 0.4, 0.45, 0.5, 1.0, 0.25, 0.25, 0.25, 0.24, 0.0, 0.0, 0.0,
+            ],
+            ..SubBlockSample::default()
+        };
+        let source = VoiceRenderContext {
+            factory: &factory,
+            spectrum: &factory.target,
+            sample: &sample,
+        };
+        let params = VoiceSampleParams {
+            base_steps: steps,
+            static_steps: steps,
+            pitch_ratio: None,
+            timbre_boost: None,
+            has_modulation: factory.configuration.has_modulation(),
+            quality_sine: true,
+            effective_filter_rate: 96_000,
+            completion_frame: None,
+            gate_held: None,
+        };
+        let mut audible = false;
+        for _ in 0..512 {
+            let pcm = render_voice_sample_dispatch(&mut voice, source, params, &mut None);
+            let expected = render_voice_sample::<false>(&mut reference, source, params, &mut None);
+            audible |= pcm != [0.0; 2];
+            assert_eq!(pcm.map(f32::to_bits), expected.map(f32::to_bits));
+            assert_eq!(
+                voice.previous.map(f64::to_bits),
+                reference.previous.map(f64::to_bits)
+            );
+            assert_eq!(voice.phases, reference.phases);
+        }
+        assert!(audible);
+    }
 }

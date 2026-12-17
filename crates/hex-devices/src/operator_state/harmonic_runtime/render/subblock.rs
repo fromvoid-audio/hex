@@ -41,6 +41,9 @@ impl Runtime {
         let cc_timbre = self.cc_timbre;
         let factory = &self.factory;
         let source_spectrum = &self.source;
+        let quality_sine = quality
+            && !factory.settings.lfo.active()
+            && (0..OPERATORS).all(|op| factory.target.is_operator_pure_sine(op));
         let mut stage_mix = [[0.0_f32; 2]; SUB_BLOCK];
         let sub_frames: &mut [StereoFrame] = if output_stage_active {
             &mut stage_mix[..sub_len]
@@ -243,10 +246,8 @@ impl Runtime {
                             0.0_f32
                         } else {
                             let p0 = voice.phases[0].wrapping_add(cfg_phase0);
-                            let raw0 = f64::from(
-                                (0.0_f64 + f64::from(sine.sample_phase_policy(p0, interpolate)))
-                                    as f32,
-                            ) * level0;
+                            let raw0 =
+                                f64::from(Spectrum::sample_sine(sine, p0, interpolate)) * level0;
                             let sig0 = raw0 * amp0;
                             ((0.0_f64 + sig0 * carrier0) * note_vel) as f32
                         };
@@ -255,10 +256,8 @@ impl Runtime {
                             (0.0_f32, 0.0_f64)
                         } else {
                             let p1 = voice.phases[0].wrapping_add(half0).wrapping_add(cfg_phase0);
-                            let raw1 = f64::from(
-                                (0.0_f64 + f64::from(sine.sample_phase_policy(p1, interpolate)))
-                                    as f32,
-                            ) * level0;
+                            let raw1 =
+                                f64::from(Spectrum::sample_sine(sine, p1, interpolate)) * level0;
                             let sig1 = raw1 * amp0;
                             (((0.0_f64 + sig1 * carrier0) * note_vel) as f32, sig1)
                         };
@@ -408,6 +407,7 @@ impl Runtime {
                         pitch_ratio,
                         timbre_boost,
                         has_modulation,
+                        quality_sine,
                         effective_filter_rate,
                         completion_frame,
                         gate_held,
@@ -495,6 +495,7 @@ impl Runtime {
                             pitch_ratio,
                             timbre_boost,
                             has_modulation,
+                            quality_sine,
                             effective_filter_rate,
                             completion_frame,
                             gate_held: None,
