@@ -933,10 +933,27 @@ fn build_device_touch_spans(
     let mut event_index = 0usize;
     let mut held = AutomationValue::new(first.value).map_err(|error| error.0)?;
 
-    for _ in 0..pieces {
+    // Keep the lead-in before the loop and the last visit to each loop frame.
+    // Consume skipped events below so their held value carries into the tail.
+    let overwritten = loop_region.and_then(|region| {
+        let lead = region.start().saturating_sub(first.clock.content_frame);
+        let keep = region.end() - region.start();
+        let skip_to = duration.saturating_sub(keep);
+        (lead < skip_to).then(|| (cursor + lead)..(cursor + skip_to))
+    });
+    while cursor < end.performance_frame {
+        if let Some(skip) = &overwritten
+            && cursor == skip.start
+        {
+            cursor = skip.end;
+        }
         let (start_frame, _) = advance_pos(cursor - first.clock.performance_frame)?;
-        let until = loop_region.map_or(end.performance_frame - cursor, |region| {
-            (region.end() - start_frame).min(end.performance_frame - cursor)
+        let limit = overwritten
+            .as_ref()
+            .filter(|skip| cursor < skip.start)
+            .map_or(end.performance_frame, |skip| skip.start);
+        let until = loop_region.map_or(limit - cursor, |region| {
+            (region.end() - start_frame).min(limit - cursor)
         });
         let finish = cursor
             .checked_add(until)
@@ -984,6 +1001,7 @@ fn build_device_touch_spans(
         cursor = finish;
     }
 
+    spans.sort_unstable_by_key(|span| span.start);
     Ok(spans)
 }
 
@@ -1152,6 +1170,78 @@ mod tests {
             panic!("dev_main");
         };
         (session, track1, track2, ret, dev_t1, dev_ret, dev_main)
+    }
+
+    #[test]
+    fn looped_device_touch_keeps_the_lead_in_and_latest_visit_to_each_frame() {
+        let (mut session, _, _, _, _, _, device) = setup_session();
+        session
+            .editor
+            .execute(Command::from(TrackCommand::SetLoopRegion {
+                start: 256,
+                end: 768,
+                enabled: true,
+            }))
+            .unwrap();
+        let original = session.project().snapshot();
+        let key = AutomationPassLaneKey::NativeDevice {
+            device,
+            target: DeviceAutomationTarget::HostBypass,
+        };
+        let mut pass = AutomationPassCoordinator::new();
+        let event = |sequence, content_frame, loop_pass, value| AutomationPassEvent {
+            sequence,
+            clock: AutomationPassClock {
+                performance_frame: content_frame + 512 * loop_pass,
+                content_frame,
+                loop_pass,
+            },
+            value,
+        };
+        pass.begin_lane_with_mode(
+            session.project(),
+            test_provenance(48_000),
+            key,
+            event(1, 128, 0, 1.0),
+            AutomationMode::Latch,
+        )
+        .unwrap();
+        pass.record_event(key, event(2, 256, 1, 0.0)).unwrap();
+        pass.record_event(key, event(3, 512, 1, 1.0)).unwrap();
+        pass.record_event(key, event(4, 320, 2, 0.0)).unwrap();
+        let take = pass
+            .flush_all(
+                session.project(),
+                event(5, 384, 2, 0.0).clock,
+                WriteEndBehavior::StayInWrite,
+            )
+            .unwrap();
+        session.commit_automation_pass(take, None).unwrap();
+        let project = session.project();
+        let lane = project.main_devices()[0]
+            .automation_target(DeviceAutomationTarget::HostBypass)
+            .unwrap();
+        for (frame, expected) in [
+            (128, 1.0),
+            (255, 1.0),
+            (256, 1.0),
+            (319, 1.0),
+            (320, 0.0),
+            (383, 0.0),
+            (384, 0.0),
+            (511, 0.0),
+            (512, 1.0),
+            (767, 1.0),
+        ] {
+            let beat = project.tempo_map().frame_to_beat(frame).unwrap();
+            assert_eq!(
+                lane.value_at(beat).map(|v| v.get()),
+                Some(expected),
+                "frame {frame}"
+            );
+        }
+        assert!(session.editor.undo());
+        assert_eq!(session.project().snapshot(), original);
     }
 
     #[test]
