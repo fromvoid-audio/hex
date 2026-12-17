@@ -19,7 +19,39 @@ impl gpui::Render for FileDrag {
     }
 }
 
+/// Capture references on the UI thread, resolve paths only on the file worker.
+pub(super) struct ProtectedFiles {
+    project: Option<Arc<hex_project::Project>>,
+    document: Option<PathBuf>,
+}
+
+impl ProtectedFiles {
+    pub(super) fn paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        let base = self
+            .document
+            .as_deref()
+            .and_then(Path::parent)
+            .unwrap_or(Path::new(""));
+        self.document.iter().cloned().chain(
+            self.project
+                .iter()
+                .flat_map(|project| project.assets())
+                .map(move |asset| base.join(asset.path())),
+        )
+    }
+}
+
 impl EditorView {
+    pub(super) fn protected_browser_files(&self) -> ProtectedFiles {
+        ProtectedFiles {
+            project: self.state.as_ref().map(|state| Arc::clone(&state.project)),
+            document: self
+                .state
+                .as_ref()
+                .and_then(|state| state.document_path.clone()),
+        }
+    }
+
     pub(super) fn file_drop_target(
         row: gpui::Stateful<Div>,
         directory: PathBuf,
@@ -221,11 +253,7 @@ impl EditorView {
         folder: bool,
         cx: &mut Context<Self>,
     ) {
-        let project = self.state.as_ref().map(|state| Arc::clone(&state.project));
-        let document = self
-            .state
-            .as_ref()
-            .and_then(|state| state.document_path.clone());
+        let files = self.protected_browser_files();
         self.browser.file_transfer_pending = true;
         let source = source.to_owned();
         #[cfg(test)]
@@ -236,15 +264,7 @@ impl EditorView {
                 .spawn(async move {
                     #[cfg(test)]
                     let _environment = environment;
-                    let base = document
-                        .as_deref()
-                        .and_then(Path::parent)
-                        .unwrap_or(Path::new(""));
-                    let assets = project
-                        .iter()
-                        .flat_map(|project| project.assets())
-                        .map(|asset| base.join(asset.path()));
-                    let protected = document.iter().cloned().chain(assets);
+                    let protected = files.paths();
                     let result = if folder {
                         hex_session::service::rename_project_folder(&source, destination, protected)
                     } else {

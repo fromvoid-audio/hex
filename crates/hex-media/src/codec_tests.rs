@@ -431,6 +431,7 @@ fn simd_f32_decoders_reject_non_finite_in_every_lane_and_tail_remainder() {
         channels: 2,
         sample_rate: 48_000,
         bits_per_sample: 32,
+        valid_bits: 32,
         block_align: 8,
         samples_per_block: 0,
         coefficients: [(0, 0); 32],
@@ -478,4 +479,31 @@ fn simd_f32_decoders_reject_non_finite_in_every_lane_and_tail_remainder() {
             "AIFF f32 failed to reject non-finite at sample {bad_idx}"
         );
     }
+}
+
+#[test]
+fn normalize_aifc_float_attenuates_overs_without_changing_container() {
+    let bytes = build_aiff(
+        b"AIFC",
+        1,
+        48000,
+        32,
+        2,
+        Some(b"fl32"),
+        &[2.0_f32.to_be_bytes(), (-0.5_f32).to_be_bytes()].concat(),
+    );
+    let file = temp_file("aifc", &bytes);
+    assert!(crate::normalize_sample_file(&file).unwrap());
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        build_aiff(
+            b"AIFC",
+            1,
+            48000,
+            32,
+            2,
+            Some(b"fl32"),
+            &[1.0_f32.to_be_bytes(), (-0.25_f32).to_be_bytes()].concat()
+        )
+    );
 }

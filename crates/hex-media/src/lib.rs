@@ -23,9 +23,11 @@ mod file_identity;
 mod fingerprint;
 mod flac;
 mod media;
+mod normalize;
 pub use file_identity::SourceFileIdentity;
 pub use fingerprint::source_file_fingerprint;
 pub use media::{MediaFormat, detect_format};
+pub use normalize::normalize_sample_file;
 mod preview;
 pub use preview::{PreviewPcm, decode_audio_file_for_preview};
 mod resample;
@@ -454,6 +456,32 @@ mod tests {
             read_bounded(&mut input, 0, 0, &AtomicBool::new(true)),
             Err(ImportError::Cancelled)
         ));
+    }
+
+    #[test]
+    fn normalize_stereo_file_preserves_metadata_and_skips_full_scale() {
+        let mut bytes = wav(1, 2, 16, &[0, 16, 0, 248]);
+        push_chunk(&mut bytes, b"JUNK", b"keep me");
+        let size = (bytes.len() - 8) as u32;
+        bytes[4..8].copy_from_slice(&size.to_le_bytes());
+        let file = crate::test_temp::TestTempFile::write("normalize", ".wav", &bytes);
+        assert!(normalize_sample_file(&file).unwrap());
+        bytes[44..48].copy_from_slice(&[255, 127, 0, 192]);
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        assert!(!normalize_sample_file(&file).unwrap());
+    }
+
+    #[test]
+    fn normalize_leaves_invalid_and_silent_sources_intact() {
+        for bytes in [
+            wav(3, 1, 32, &f32::NAN.to_le_bytes()),
+            vec![1, 2, 3],
+            wav(1, 1, 8, &[128, 128]),
+        ] {
+            let file = crate::test_temp::TestTempFile::write("normalize", ".wav", &bytes);
+            assert!(!matches!(normalize_sample_file(&file), Ok(true)));
+            assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        }
     }
 
     fn wav(encoding: u16, channels: u16, bits: u16, samples: &[u8]) -> Vec<u8> {

@@ -124,6 +124,7 @@ pub(super) enum EditorContextAction {
         hex_library::EntryKind,
         hex_preferences::browser_ratings::Change,
     ),
+    NormalizeSample(std::path::PathBuf),
     RevealPath(std::path::PathBuf),
     ProjectStage(
         std::sync::Arc<[std::path::PathBuf]>,

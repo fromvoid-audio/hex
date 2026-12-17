@@ -27,19 +27,7 @@ pub fn move_file_to(
     destination: PathBuf,
     protected: impl IntoIterator<Item = PathBuf>,
 ) -> io::Result<PathBuf> {
-    if !fs::symlink_metadata(source)?.is_file() {
-        return Err(io::Error::other("source is no longer a regular file"));
-    }
-    let mut protected = protected.into_iter().peekable();
-    if protected.peek().is_some() {
-        let source_entry = fs::canonicalize(source)?;
-        if protected.any(|reference| {
-            reference == source
-                || fs::canonicalize(reference).is_ok_and(|entry| entry == source_entry)
-        }) {
-            return Err(io::Error::other("the open project uses this file"));
-        }
-    }
+    check_unreferenced_file(source, protected)?;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use rustix::fs::{CWD, RenameFlags, renameat_with};
@@ -56,6 +44,27 @@ pub fn move_file_to(
             ),
         ))
     }
+}
+
+/// Check browser mutations against the open project's file references on a worker.
+pub fn check_unreferenced_file(
+    source: &Path,
+    protected: impl IntoIterator<Item = PathBuf>,
+) -> io::Result<()> {
+    if !fs::symlink_metadata(source)?.is_file() {
+        return Err(io::Error::other("source is no longer a regular file"));
+    }
+    let mut protected = protected.into_iter().peekable();
+    if protected.peek().is_some() {
+        let source_entry = fs::canonicalize(source)?;
+        if protected.any(|reference| {
+            reference == source
+                || fs::canonicalize(reference).is_ok_and(|entry| entry == source_entry)
+        }) {
+            return Err(io::Error::other("the open project uses this file"));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]

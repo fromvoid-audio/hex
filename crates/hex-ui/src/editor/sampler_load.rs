@@ -243,7 +243,15 @@ impl EditorView {
                 EditorContextAction::LoadFirstSampler(target),
             ))
         };
-        self.open_browser_path_menu(path, sampler, position, window, cx);
+        self.open_browser_path_menu(path.clone(), sampler, position, window, cx);
+        if let Some(menu) = &mut self.interaction.context_menu {
+            menu.items.push(crate::context_menu::MenuItem {
+                label: "normalize",
+                swatch: None,
+                checked: false,
+                action: EditorContextAction::NormalizeSample(path),
+            });
+        }
     }
 
     pub(super) fn open_browser_path_menu(

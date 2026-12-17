@@ -51,6 +51,7 @@ pub(super) struct Format {
     pub(super) sample_rate: u32,
     pub(super) block_align: usize,
     pub(super) bits_per_sample: u16,
+    pub(super) valid_bits: u16,
     pub(super) samples_per_block: usize,
     pub(super) coefficients: [(i16, i16); 32],
     pub(super) coefficient_count: usize,
@@ -86,11 +87,12 @@ impl Format {
         let byte_rate = read_u32(bytes, 8)?;
         let block_align = usize::from(read_u16(bytes, 12)?);
         let bits_per_sample = read_u16(bytes, 14)?;
+        let mut valid_bits = bits_per_sample;
         if encoding == 0xfffe {
             if bytes.len() < 40 || read_u16(bytes, 16)? < 22 {
                 return Err(ImportError::Invalid("truncated extensible format"));
             }
-            let valid_bits = read_u16(bytes, 18)?;
+            valid_bits = read_u16(bytes, 18)?;
             if valid_bits == 0 || valid_bits > bits_per_sample {
                 return Err(ImportError::Invalid("invalid extensible valid bit depth"));
             }
@@ -190,6 +192,7 @@ impl Format {
             sample_rate,
             block_align,
             bits_per_sample,
+            valid_bits,
             samples_per_block,
             coefficients,
             coefficient_count,
