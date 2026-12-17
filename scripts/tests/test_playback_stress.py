@@ -26,3 +26,20 @@ class PlaybackStressTests(unittest.TestCase):
                          ("session_finished", "stage=concealed_output\nsession_finished")]:
             with self.subTest(new=new), redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
                 suite["check_profile"](PROFILE.replace(old, new), 128)
+
+    def test_stage_profiles_keep_deadlines_and_compare_audio(self):
+        stage = ("dense_cpu samples=512 cpu_p99_ns=83 cpu_max_ns=105 callback_allocations=0\n"
+                 + PROFILE.replace("block=128", "block=64 tracks=48 vst3=16 samples=512 "
+                                   "pcm=64173b95659a4640"))
+        with redirect_stdout(io.StringIO()):
+            observed = {}
+            check = suite["check_switch_profile"]
+            check(stage, "before", observed)
+            check(stage.split("\n", 1)[1], "deadline", observed)
+            check(stage, "after", observed)
+            for old, new in [("dense_cpu", "missing_cpu"), ("samples=512", "samples=0"),
+                             ("callback_allocations=0", "callback_allocations=1"),
+                             ("cpu_p99_ns=83", "cpu_p99_ns=0"), ("pcm=64", "pcm=65"),
+                             ("p99_ns=100", "p99_ns=210"), ("vst3=16", "vst3=12")]:
+                with self.subTest(old=old), self.assertRaises(ValueError):
+                    check(stage.replace(old, new, 1), "after", observed.copy())

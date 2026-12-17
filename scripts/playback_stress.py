@@ -2,6 +2,9 @@
 
 Build release fixtures once, then run each workload alone. The VST3 profiles
 use the same signed receipts as native_vst3_plugins and 256-frame workers.
+The 64-frame stage profiles bracket track switching in separate processes.
+Elapsed time includes scheduling interruptions. CPU time does not identify
+their cause. Every ordinary deadline check remains in force.
 """
 import json
 import os
@@ -82,6 +85,23 @@ def check_profile(output, block):
         raise ValueError(f"VST3 p99 exceeds budget at {block}")
 
 
+def check_switch_profile(output, phase, observed):
+    data = fields(output, "dense_playback rate=")
+    if (data["rate"], data["tracks"], data["vst3"], data["samples"]) != ("44100", "48", "16", "512"):
+        raise ValueError(f"{phase}: incomplete 64-frame workload")
+    pcm = data["pcm"]
+    if not re.fullmatch(r"[0-9a-f]{16}", pcm) or pcm != observed.setdefault("pcm", pcm):
+        raise ValueError(f"{phase}: 64-frame playback fingerprint mismatch")
+    if phase != "deadline":
+        cpu = fields(output, "dense_cpu samples=")
+        if (cpu["samples"] != data["samples"] or cpu["callback_allocations"] != "0"
+                or not 0 < int(cpu["cpu_p99_ns"]) <= int(cpu["cpu_max_ns"])):
+            raise ValueError(f"{phase}: missing CPU coverage or callback allocation")
+        print(f"64 frames {phase} track switch: wall_p99_ns={data['p99_ns']} "
+              f"cpu_p99_ns={cpu['cpu_p99_ns']} budget_ns={data['budget_ns']} pcm={pcm}")
+    check_profile(output, 64)
+
+
 def main():
     os.chdir(ROOT)
     for name, folder in (("HEX_VST3_MACOS_RECEIPT", "controlled"),
@@ -96,7 +116,7 @@ def main():
     native = build("hex-desktop", "native_vst3_plugins", "ui-test-support")
     failures = []
 
-    def run(command, check, block=0):
+    def run(command, check, block=0, *, phase=""):
         print(f"\n{command} block={block}", flush=True)
         started = time.monotonic()
         try:
@@ -107,7 +127,8 @@ def main():
             result.check_returncode()
             check(result.stdout)
         except (ValueError, KeyError, subprocess.SubprocessError) as error:
-            failures.append(f"{command[-1]} block={block}: {error}")
+            label = f" ({phase})" if phase else ""
+            failures.append(f"{command[-1]}{label} block={block}: {error}")
         finally:
             print(f"elapsed={time.monotonic() - started:.3f}s")
 
@@ -123,10 +144,21 @@ def main():
         lambda out: require_tests(out, 4))
     run([native, "--ignored", "--test-threads=1", "plugins::track_effect_move::",
          "plugins::track_effect_reorder::"], lambda out: require_tests(out, 7))
+    observed = {}
+
+    def switch_profile(phase):
+        scenario = "deadline" if phase == "deadline" else "stage"
+        name = f"plugins::performance_profile::dense_sixteen_vst3_{scenario}_profile"
+        run([native, "--ignored", "--nocapture", "--exact", name],
+            lambda out: check_switch_profile(out, phase, observed), 64, phase=phase)
+
+    switch_profile("before")
     run([native, "--ignored", "--nocapture", "--test-threads=1",
          "plugins::performance_profile::track_switch::"],
         lambda out: require_tests(out, 2), 256)
-    cases = [(block, "dense_sixteen_vst3_deadline_profile") for block in (64, 128, 256)]
+    switch_profile("deadline")
+    switch_profile("after")
+    cases = [(block, "dense_sixteen_vst3_deadline_profile") for block in (128, 256)]
     cases.extend([(128, "dense_twelve_vst3_resume_deadline_profile"),
                   (128, "dense_sixteen_vst3_contended_deadline_profile")])
     for block, scenario in cases:
