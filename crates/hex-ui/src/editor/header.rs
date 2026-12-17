@@ -25,6 +25,7 @@ pub(super) fn toolbar_height(width: f32) -> f32 {
     }
 }
 pub(super) const CONTROL_SIZE: f32 = 20.0;
+#[cfg(any(not(target_os = "windows"), all(test, feature = "ui-test-support")))]
 const WINDOW_CONTROL_HIT_SIZE: f32 = 18.0;
 
 pub(super) fn project_title(document_path: Option<&Path>) -> String {
