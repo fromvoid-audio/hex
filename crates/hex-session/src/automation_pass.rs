@@ -248,8 +248,8 @@ impl AutomationPassCoordinator {
             return Err("automation pass transport epoch changed");
         }
         if let Some(lane) = self.lanes.get_mut(&key) {
-            lane.latched = false;
             append_event(lane, initial)?;
+            lane.latched = false;
             return Ok(lane.mode);
         }
         if self.lanes.len() >= MAX_CONCURRENT_PASS_LANES {
@@ -290,8 +290,9 @@ impl AutomationPassCoordinator {
             .lanes
             .get_mut(&key)
             .ok_or("automation pass lane is not active")?;
+        append_event(lane, event)?;
         lane.latched = false;
-        append_event(lane, event)
+        Ok(())
     }
 
     /// Append a callback-delivered native device/host [`NativeParameterApplication`]
@@ -354,20 +355,43 @@ impl AutomationPassCoordinator {
             }
             return Ok(None);
         }
-        let provenance = self
-            .provenance
-            .ok_or("automation pass provenance is missing")?;
-        let Some(lane) = self.lanes.remove(&key) else {
-            return Ok(None);
-        };
+        self.seal_lanes(project, end, None, |candidate, _| candidate == key)
+            .map(Some)
+    }
+
+    /// Build the complete batch before retiring any selected lane. A rejected
+    /// clock or stale target must leave every recorded event available for retry.
+    fn seal_lanes(
+        &mut self,
+        project: &Project,
+        end: AutomationPassClock,
+        mode_downgrade: Option<Command>,
+        select: impl Fn(AutomationPassLaneKey, &ActivePassLane) -> bool,
+    ) -> Result<AutomationPassCommit, &'static str> {
+        let mut commands = Vec::new();
+        let mut sealed = Vec::new();
+        for (&key, lane) in &self.lanes {
+            if !select(key, lane) {
+                continue;
+            }
+            let provenance = self
+                .provenance
+                .ok_or("automation pass provenance is missing")?;
+            if let Some(command) = build_lane_command(project, provenance, key, lane, end)? {
+                commands.push(command);
+            }
+            sealed.push(key);
+        }
+        for key in sealed {
+            self.lanes.remove(&key);
+        }
         if self.lanes.is_empty() {
             self.provenance = None;
         }
-        let command = build_lane_command(project, provenance, key, &lane, end)?;
-        Ok(Some(AutomationPassCommit {
-            automation_commands: command.into_iter().collect(),
-            mode_downgrade: None,
-        }))
+        Ok(AutomationPassCommit {
+            automation_commands: commands,
+            mode_downgrade,
+        })
     }
 
     /// Punch in all eligible/automated controls for every Track, Return, and Main
@@ -412,36 +436,7 @@ impl AutomationPassCoordinator {
         owner: AutomationModeOwner,
         end: AutomationPassClock,
     ) -> Result<AutomationPassCommit, &'static str> {
-        let keys: Vec<AutomationPassLaneKey> = self
-            .lanes
-            .iter()
-            .filter(|(_, lane)| lane.owner == owner)
-            .map(|(key, _)| *key)
-            .collect();
-        if keys.is_empty() {
-            return Ok(AutomationPassCommit {
-                automation_commands: Vec::new(),
-                mode_downgrade: None,
-            });
-        }
-        let provenance = self
-            .provenance
-            .ok_or("automation pass provenance is missing")?;
-        let mut commands = Vec::with_capacity(keys.len());
-        for key in keys {
-            if let Some(lane) = self.lanes.remove(&key)
-                && let Some(cmd) = build_lane_command(project, provenance, key, &lane, end)?
-            {
-                commands.push(cmd);
-            }
-        }
-        if self.lanes.is_empty() {
-            self.provenance = None;
-        }
-        Ok(AutomationPassCommit {
-            automation_commands: commands,
-            mode_downgrade: None,
-        })
+        self.seal_lanes(project, end, None, |_, lane| lane.owner == owner)
     }
 
     /// Flush and seal ALL active/latched lanes across every owner at `end` (on
@@ -453,30 +448,8 @@ impl AutomationPassCoordinator {
         end: AutomationPassClock,
         write_end_behavior: WriteEndBehavior,
     ) -> Result<AutomationPassCommit, &'static str> {
-        let mode_downgrade = write_end_downgrade_command(project, write_end_behavior);
-        if self.lanes.is_empty() {
-            self.provenance = None;
-            return Ok(AutomationPassCommit {
-                automation_commands: Vec::new(),
-                mode_downgrade,
-            });
-        }
-        let provenance = self
-            .provenance
-            .ok_or("automation pass provenance is missing")?;
-        let drained: Vec<(AutomationPassLaneKey, ActivePassLane)> =
-            std::mem::take(&mut self.lanes).into_iter().collect();
-        self.provenance = None;
-        let mut commands = Vec::with_capacity(drained.len());
-        for (key, lane) in drained {
-            if let Some(cmd) = build_lane_command(project, provenance, key, &lane, end)? {
-                commands.push(cmd);
-            }
-        }
-        Ok(AutomationPassCommit {
-            automation_commands: commands,
-            mode_downgrade,
-        })
+        let downgrade = write_end_downgrade_command(project, write_end_behavior);
+        self.seal_lanes(project, end, downgrade, |_, _| true)
     }
 
     /// Handle loop-pass completion for Write-mode owners: seals Write-mode lanes
@@ -495,28 +468,8 @@ impl AutomationPassCoordinator {
                 mode_downgrade: None,
             });
         }
-        let write_keys: Vec<AutomationPassLaneKey> = self
-            .lanes
-            .iter()
-            .filter(|(_, lane)| lane.mode == AutomationMode::Write)
-            .map(|(key, _)| *key)
-            .collect();
-        let mut commands = Vec::with_capacity(write_keys.len());
-        if let Some(provenance) = self.provenance {
-            for key in write_keys {
-                if let Some(lane) = self.lanes.remove(&key)
-                    && let Some(cmd) = build_lane_command(project, provenance, key, &lane, end)?
-                {
-                    commands.push(cmd);
-                }
-            }
-        }
-        if self.lanes.is_empty() {
-            self.provenance = None;
-        }
-        Ok(AutomationPassCommit {
-            automation_commands: commands,
-            mode_downgrade,
+        self.seal_lanes(project, end, mode_downgrade, |_, lane| {
+            lane.mode == AutomationMode::Write
         })
     }
 }
@@ -1232,6 +1185,24 @@ mod tests {
                 .is_none()
         );
         assert!(pass.is_lane_latched(key));
+        let stale = AutomationPassEvent {
+            sequence: 1,
+            clock: clock(102, 0),
+            value: 0.0,
+        };
+        assert!(
+            pass.begin_lane_with_mode(
+                project,
+                test_provenance(48_000),
+                key,
+                stale,
+                AutomationMode::Latch
+            )
+            .is_err()
+        );
+        assert!(pass.is_lane_latched(key));
+        assert!(pass.record_event(key, stale).is_err());
+        assert!(pass.is_lane_latched(key));
         let commit = pass
             .flush_all(project, clock(500, 0), WriteEndBehavior::StayInWrite)
             .unwrap();
@@ -1278,6 +1249,10 @@ mod tests {
             },
         )
         .unwrap();
+        assert!(
+            pass.release_lane(session.project(), t2_gain, clock(24_000, 1))
+                .is_err()
+        );
         let touch_commit = pass
             .release_lane(session.project(), t2_gain, clock(24_000, 0))
             .unwrap()
@@ -1418,6 +1393,15 @@ mod tests {
         assert_eq!(pass.active_lane_count(), 8);
 
         // Mid-playback mode switch flush on Return only: leaves Track 1 and Main latched!
+        assert!(
+            pass.flush_owner(
+                session.project(),
+                AutomationModeOwner::Return(ret),
+                clock(48_000, 1)
+            )
+            .is_err()
+        );
+        assert_eq!(pass.active_lane_count(), 8);
         let ret_flush = pass
             .flush_owner(
                 session.project(),
@@ -1430,6 +1414,15 @@ mod tests {
         session.commit_automation_pass(ret_flush, None).unwrap();
 
         // End-of-pass flush_all commits all 7 remaining lanes in ONE atomic Batch Undo step!
+        assert!(
+            pass.flush_all(
+                session.project(),
+                clock(72_000, 1),
+                WriteEndBehavior::StayInWrite
+            )
+            .is_err()
+        );
+        assert_eq!(pass.active_lane_count(), 7);
         let all_flush = pass
             .flush_all(
                 session.project(),
@@ -1470,7 +1463,7 @@ mod tests {
                 .is_some()
         );
 
-        // ONE single Undo step cleanly reverses all 7 lanes from the Latch pass!
+        let recorded = session.project().snapshot();
         assert!(session.editor.undo());
         let t1_after_undo = session.project().track(track1).unwrap();
         assert!(t1_after_undo.gain_lane().spans().is_empty());
@@ -1487,6 +1480,8 @@ mod tests {
                 .automation_target(DeviceAutomationTarget::HostInputGain)
                 .is_none()
         );
+        assert!(session.editor.redo());
+        assert_eq!(session.project().snapshot(), recorded);
     }
 
     #[test]
@@ -1547,6 +1542,15 @@ mod tests {
             content_frame: 0,
             loop_pass: 1,
         };
+        assert!(
+            pass.on_loop_pass_completed(
+                session.project(),
+                clock(48_000, 0),
+                WriteEndBehavior::SwitchToLatch
+            )
+            .is_err()
+        );
+        assert_eq!(pass.active_lane_count(), punched.len());
         let commit = pass
             .on_loop_pass_completed(session.project(), loop_end, WriteEndBehavior::SwitchToLatch)
             .unwrap();
