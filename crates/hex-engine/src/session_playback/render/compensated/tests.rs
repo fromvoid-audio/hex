@@ -1259,7 +1259,17 @@ fn monitored_keyboard_blocks_match_scalar_press_and_release() {
     use hex_lattice_contract::NativeDeviceMetadata;
     use hex_project::Command;
 
+    let id = std::num::NonZeroU64::MIN;
+    let rack = hex_devices::drum_rack_drop::default_drum_rack_with_empty_pads(id, 60, 2).unwrap();
+    let drum = hex_devices::drum_rack_drop::build_pad_instrument_state(
+        &rack,
+        id,
+        hex_devices::subtractive::SUBTRACTIVE_TYPE_ID,
+        None,
+    )
+    .unwrap();
     for instrument in [
+        drum,
         hex_project::default_instrument_state().unwrap(),
         hex_devices::fm4::device::FM4_DEFINITION
             .default_state()
@@ -1284,6 +1294,23 @@ fn monitored_keyboard_blocks_match_scalar_press_and_release() {
                 .unwrap();
             playback.apply(PlaybackCommand::Play);
             playback.render(&mut [[0.0; 2]; 32]).unwrap();
+            // After activation, an idle selection should leave the entire
+            // callback available to effects on unrelated tracks.
+            let mut idle = [[0.0; 2]; 128];
+            let mut observed = false;
+            let block_size = if scalar { 1 } else { idle.len() };
+            for chunk in idle.chunks_mut(block_size) {
+                playback
+                    .render_with_node_signal_observer(
+                        chunk,
+                        Some(&mut |_, _, _, slice: &[Frame]| {
+                            assert_eq!(slice.len(), block_size);
+                            observed = true;
+                        }),
+                    )
+                    .unwrap();
+            }
+            assert!(observed);
             let mut pcm = [[0.0; 2]; 514];
             for (key, frames) in [Some((60, 100, 1)), None]
                 .into_iter()
@@ -1304,7 +1331,10 @@ fn monitored_keyboard_blocks_match_scalar_press_and_release() {
                 assert_eq!(max_slice > 1, !scalar);
                 assert!(frames.iter().flatten().any(|x| x.abs() > 1e-6));
             }
-            pcm.map(|frame| frame.map(f32::to_bits))
+            (
+                idle.map(|frame| frame.map(f32::to_bits)),
+                pcm.map(|frame| frame.map(f32::to_bits)),
+            )
         };
         assert_eq!(run(false), run(true));
     }
