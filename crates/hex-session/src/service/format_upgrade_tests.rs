@@ -213,21 +213,41 @@ fn retained_receiver_open_edit_and_reopen_preserves_source_and_original_bytes() 
     );
     assert!(renamed.error.is_none(), "{:?}", renamed.error);
     let changed = renamed.state.project.snapshot();
-    for command in [
-        hex_project::Command::from(hex_project::DeviceCommand::BindTrackSource {
-            track,
-            source: None,
-        }),
-        hex_project::Command::from(hex_project::DeviceCommand::SetNativeSourceReceiver {
-            source,
-            track: Some(peer),
-        }),
-        hex_project::Command::from(hex_project::TrackCommand::RemoveTrack(track)),
+    for (command, receiver) in [
+        (
+            hex_project::Command::from(hex_project::DeviceCommand::BindTrackSource {
+                track,
+                source: None,
+            }),
+            None,
+        ),
+        (
+            hex_project::Command::from(hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: Some(peer),
+            }),
+            Some(peer),
+        ),
     ] {
-        let refused = request(&service, Request::Edit(command));
-        assert!(refused.error.is_some());
-        assert_eq!(refused.state.project.snapshot(), changed);
+        let edited = request(&service, Request::Edit(command));
+        assert!(edited.error.is_none(), "{:?}", edited.error);
+        let current = &edited.state.project;
+        assert!(!current.track(track).unwrap().retained_source_path());
+        assert_eq!(current.native_source(source).unwrap().receiver(), receiver);
+        assert_eq!(current.track(peer).unwrap().source_id(), Some(source));
+        let restored = request(&service, Request::Undo);
+        assert!(restored.error.is_none(), "{:?}", restored.error);
+        assert_eq!(restored.state.project.snapshot(), changed);
     }
+    // Deletion would strand the surviving peer on a retained source.
+    let refused = request(
+        &service,
+        Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::RemoveTrack(track),
+        )),
+    );
+    assert!(refused.error.is_some());
+    assert_eq!(refused.state.project.snapshot(), changed);
     let undone = request(&service, Request::Undo);
     assert!(undone.error.is_none(), "{:?}", undone.error);
     assert_eq!(undone.state.project.snapshot(), project.snapshot());

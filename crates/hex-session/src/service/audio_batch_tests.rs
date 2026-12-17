@@ -108,6 +108,8 @@ fn recorded_take_uses_captured_project_and_survives_undo_redo_and_reopen() {
     let files = Files::new();
     let first = files.recorded_wav("first.wav", &[[0.125, 0.25]; 8]);
     let take = files.recorded_wav("take.wav", &[[0.5, 0.25]; 8]);
+    let first_bytes = fs::read(&first).unwrap();
+    let take_bytes = fs::read(&take).unwrap();
     let (s, _) = service();
     s.submit(Request::Edit(Command::from(
         hex_project::TrackCommand::InsertTrack {
@@ -119,7 +121,7 @@ fn recorded_take_uses_captured_project_and_survives_undo_redo_and_reopen() {
     let added = event(&s);
     let track = added.state.project.tracks()[0].id();
     let (request, _) =
-        Request::recorded_audio_take(first, track, 16, context(&added.state)).unwrap();
+        Request::recorded_audio_take(first.clone(), track, 16, context(&added.state)).unwrap();
     s.submit(request).unwrap();
     let before = event(&s);
     assert!(before.error.is_none(), "{:?}", before.error);
@@ -149,10 +151,8 @@ fn recorded_take_uses_captured_project_and_survives_undo_redo_and_reopen() {
     let clips = committed.state.project.track(track).unwrap().clips();
     assert_eq!(clips.len(), 1);
     assert_eq!(clips[0].start(), 16);
-    assert_ne!(
-        clips[0].asset(),
-        before.state.project.track(track).unwrap().clips()[0].asset()
-    );
+    let prior_asset = before.state.project.track(track).unwrap().clips()[0].asset();
+    assert_ne!(clips[0].asset(), prior_asset);
     let after = committed.state.project.snapshot();
     let mut playback = committed.playback.take().unwrap();
     playback.apply(PlaybackCommand::Seek(16));
@@ -187,14 +187,20 @@ fn recorded_take_uses_captured_project_and_survives_undo_redo_and_reopen() {
         "{:?}",
         reopened.error
     );
-    assert_eq!(reopened.state.project.snapshot(), after);
+    // Explicit save prunes the superseded reference while retaining both files.
+    assert!(reopened.state.project.asset(prior_asset).is_none());
+    assert_eq!(
+        *reopened.state.project,
+        (*committed.state.project).clone().without_unused_assets()
+    );
     let mut playback = reopened.playback.take().unwrap();
     playback.apply(PlaybackCommand::Seek(16));
     playback.apply(PlaybackCommand::Play);
     let mut reopened_pcm = [[0.0; 2]; 8];
     playback.render(&mut reopened_pcm).unwrap();
     assert_eq!(reopened_pcm, out);
-    assert!(take.exists());
+    assert_eq!(fs::read(first).unwrap(), first_bytes);
+    assert_eq!(fs::read(take).unwrap(), take_bytes);
 }
 
 #[test]
