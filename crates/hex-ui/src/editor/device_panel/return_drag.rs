@@ -148,8 +148,7 @@ pub(super) fn render_chain(
                 after_slot,
             ));
         } else {
-            let card = chain_window::spacer(device.id(), geometry.cards[index].1)
-                .mr(px(DEVICE_CHAIN_PADDING));
+            let card = chain_window::spacer(device.id(), geometry.cards[index].1, is_last);
             chain = chain.child(card);
         }
     }

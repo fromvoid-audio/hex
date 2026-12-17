@@ -93,6 +93,9 @@ fn device_chain_navigation_pan_overview_release_escape_and_resize(cx: &mut TestA
     editor.read_with(cx, |view, _| {
         assert_eq!(view.device_panel.navigation.scroll.offset().x, px(-275.0))
     });
+    let unmounted_max = editor.read_with(cx, |view, _| {
+        view.device_panel.navigation.scroll.max_offset().width
+    });
     let right = point(overview.right() - px(1.0), overview.center().y);
     visual.simulate_mouse_down(right, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(right, MouseButton::Left, Modifiers::default());
@@ -100,11 +103,25 @@ fn device_chain_navigation_pan_overview_release_escape_and_resize(cx: &mut TestA
     editor.read_with(cx, |view, _| {
         let scroll = &view.device_panel.navigation.scroll;
         assert_eq!(
+            scroll.max_offset().width,
+            unmounted_max,
+            "mounting the append button must not extend the chain"
+        );
+        assert_eq!(
             scroll.offset().x,
             -scroll.max_offset().width,
             "click reaches final device"
         );
     });
+    let append = visual
+        .debug_bounds(Box::leak(
+            format!("device-{}-add-after", last.value()).into_boxed_str(),
+        ))
+        .expect("final append button");
+    assert!(
+        append.right() <= rail.right(),
+        "append button fits the rail"
+    );
     assert!(
         visual
             .debug_bounds(Box::leak(
