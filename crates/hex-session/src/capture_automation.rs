@@ -27,6 +27,8 @@ use std::{
 };
 
 mod envelopes;
+pub(crate) use envelopes::recorded_curve;
+pub(crate) use normalization::continuous_base;
 mod normalization;
 mod samples;
 use envelopes::{build_device_touch_span, build_spliced_envelope, build_spliced_gain_envelope};

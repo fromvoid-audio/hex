@@ -436,10 +436,15 @@ fn a_verified_native_finished_copy_revalidates_and_adopts_exact_values_once() {
         .unwrap()
         .automation_target(target.target())
         .unwrap();
-    assert_eq!(lane.touch.len(), 1);
-    assert_eq!(lane.touch[0].steps[0].value.get(), 0.25);
+    assert!(lane.touch.is_empty());
     assert_eq!(
-        lane.touch[0].end,
+        lane.value_at(after.tempo_map().frame_to_beat(15).unwrap())
+            .unwrap()
+            .get(),
+        0.25
+    );
+    assert_eq!(
+        lane.points.last().unwrap().beat,
         after.tempo_map().frame_to_beat(16).unwrap()
     );
     assert!(session.editor.undo());

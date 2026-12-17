@@ -269,10 +269,7 @@ fn mismatched_provenance_and_current_source_refuse_without_editing_or_discarding
     assert_eq!(fs::read(&path).unwrap(), original);
 }
 
-#[test]
-fn multi_minute_native_and_raw_zero_vst3_takes_keep_every_distinct_step() {
-    let files = Files::new();
-    let (mut session, vst3, stamp) = fixture(AutomationInterpolation::Linear);
+fn insert_utility(session: &mut Session) -> DeviceId {
     let Created::Device(native) = session
         .editor
         .execute(Command::from(
@@ -288,6 +285,14 @@ fn multi_minute_native_and_raw_zero_vst3_takes_keep_every_distinct_step() {
     else {
         panic!("native effect")
     };
+    native
+}
+
+#[test]
+fn multi_minute_native_curve_and_exact_vst3_steps_round_trip() {
+    let files = Files::new();
+    let (mut session, vst3, stamp) = fixture(AutomationInterpolation::Linear);
+    let native = insert_utility(&mut session);
     let count = 1_101;
     let stride = 9_600; // 5 delivered points/second, over 3 minutes.
     let events: Vec<_> = (1..=count)
@@ -311,27 +316,47 @@ fn multi_minute_native_and_raw_zero_vst3_takes_keep_every_distinct_step() {
             .unwrap()
             .automation_target(target)
             .unwrap();
-        let [span] = lane.touch.as_slice() else {
-            panic!("one continuous take")
-        };
-        assert_eq!(span.steps.len(), events.len());
-        let timing = recorded.tempo_map();
-        for (step, event) in span.steps.iter().zip(&events) {
-            assert_eq!(
-                timing.beat_to_frame(step.beat).unwrap(),
-                event.content_frame
+        if device == native {
+            assert!(lane.touch.is_empty());
+            assert!(lane.points.len() <= hex_project::MAX_DEVICE_AUTOMATION_POINTS_PER_LANE);
+            let at = |frame| {
+                lane.value_at(recorded.tempo_map().frame_to_beat(frame).unwrap())
+                    .unwrap()
+                    .get()
+            };
+            assert_eq!(at(stride), 0.75);
+            assert_eq!(at(count * stride), 0.75);
+            assert_eq!(at(terminal - 1), 0.75);
+            assert_eq!(at(terminal), at(stride - 1));
+            assert_ne!(at(terminal), 0.75);
+            assert!(
+                lane.points
+                    .iter()
+                    .any(|point| point.outgoing == AutomationInterpolation::Linear)
             );
-            assert_eq!(step.value, event.value);
+        } else {
+            let [span] = lane.touch.as_slice() else {
+                panic!("one continuous take")
+            };
+            assert_eq!(span.steps.len(), events.len());
+            let timing = recorded.tempo_map();
+            for (step, event) in span.steps.iter().zip(&events) {
+                assert_eq!(
+                    timing.beat_to_frame(step.beat).unwrap(),
+                    event.content_frame
+                );
+                assert_eq!(step.value, event.value);
+            }
+            assert_eq!(timing.beat_to_frame(span.end).unwrap(), terminal);
+            assert_eq!(
+                lane.points.as_slice(),
+                before
+                    .device(device)
+                    .unwrap()
+                    .automation_target(target)
+                    .map_or(&[][..], |lane| lane.points.as_slice())
+            );
         }
-        assert_eq!(timing.beat_to_frame(span.end).unwrap(), terminal);
-        assert_eq!(
-            lane.points.as_slice(),
-            before
-                .device(device)
-                .unwrap()
-                .automation_target(target)
-                .map_or(&[][..], |lane| lane.points.as_slice())
-        );
         assert_eq!(fs::read(&path).unwrap(), bytes);
         assert!(session.editor.undo());
         assert_eq!(session.project(), &before);
@@ -575,4 +600,44 @@ fn complete_group_splices_independent_looped_lanes_and_undoes_together() {
     assert!(session.editor.redo());
     assert_eq!(session.project(), &recorded);
     assert_eq!(fs::read(&path).unwrap(), original);
+}
+
+#[test]
+fn continuous_take_interpolates_and_accepts_an_ordinary_curve_edit() {
+    let files = Files::new();
+    let (mut session, _, stamp) = fixture(AutomationInterpolation::Linear);
+    let device = insert_utility(&mut session);
+    let target = DeviceAutomationTarget::HostOutputGain;
+    let mut take = write_target_take(
+        &files.path(),
+        &session,
+        device,
+        target,
+        stamp,
+        &[event(100, 0.25), event(200, 0.75)],
+        300,
+    );
+    let command =
+        prepare_device_take_adoption_on_control(&session, None, &mut take, stamp).unwrap();
+    session.editor.execute(command).unwrap();
+    let project = session.project();
+    let lane = project
+        .device(device)
+        .unwrap()
+        .automation_target(target)
+        .unwrap();
+    let beat = |frame| project.tempo_map().frame_to_beat(frame).unwrap();
+    assert!((lane.value_at(beat(150)).unwrap().get() - 0.5).abs() < 0.0001);
+    let mut points = lane.points.clone();
+    points
+        .iter_mut()
+        .find(|p| p.beat == beat(100))
+        .unwrap()
+        .value = AutomationValue::new(0.125).unwrap();
+    let edit = hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+        device,
+        target,
+        points,
+    };
+    session.editor.execute(edit.into()).unwrap();
 }

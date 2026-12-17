@@ -131,3 +131,47 @@ fn resolve(
         }
     }
 }
+
+/// Return the normalized value to restore outside a recorded interval.
+/// Switches and choices require exact held values, never interpolated ramps.
+pub(crate) fn continuous_base(
+    project: &Project,
+    device: DeviceId,
+    target: DeviceAutomationTarget,
+) -> Result<Option<hex_project::AutomationValue>, &'static str> {
+    let mut view = None;
+    let law = resolve(project, device, target, &mut view).ok_or("missing recording target")?;
+    let value = match law {
+        Law::HostBypass => return Ok(None),
+        Law::HostGain => {
+            let state = project
+                .device(device)
+                .ok_or("missing recording device")?
+                .state();
+            let gain = if target == DeviceAutomationTarget::HostInputGain {
+                state.input_gain_millidb()
+            } else {
+                state.output_gain_millidb()
+            };
+            HostGain::from_millidb(gain)
+                .map_err(|_| "invalid recorded host gain")?
+                .normalized()
+        }
+        Law::Parameter(index) => {
+            let parameter = view
+                .as_ref()
+                .and_then(|view| view.parameters.get(index))
+                .ok_or("missing recording parameter")?;
+            let (value, discrete) = law
+                .normalize(view.as_ref(), parameter.value)
+                .ok_or("invalid recording parameter value")?;
+            if discrete {
+                return Ok(None);
+            }
+            value
+        }
+    };
+    hex_project::AutomationValue::new(value)
+        .map(Some)
+        .map_err(|error| error.0)
+}
