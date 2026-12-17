@@ -52,6 +52,43 @@ def check_browser(output):
             raise ValueError(f"{job} missing for final browser selection {last}")
 
 
+def native_workloads():
+    native = build("hex-native-audio", None, "allocation-probe,recording-fault-test-support")
+    # Exact names and counts keep renames or disabled features from silently
+    # dropping a scenario. Run one service at a time for latency measurements.
+    regressions = [
+        "failed_output_setup_keeps_canonical_editing_and_saving_available",
+        "manual_host_gain::resident_manual_host_output_gain_gesture_is_continuous_and_reaches_its_target",
+        "resident_bounce::grouped_child_bounce_in_place_and_its_history_apply_while_playing",
+        "resident_bounce::loaded_resident_bounce_preserves_float_source_mix_single_history_and_native_playback",
+        "resident_bounce::retained_native_synth_and_sampler_create_share_bounce_delete_save_reopen_reuse_and_explicit_delete",
+        "resident_bounce::track_bounce_in_place_and_its_history_apply_while_playing",
+        "resident_history_seek::held_locator_checkpoint_allows_actual_resident_seek_publication",
+        "resident_history_seek::held_locator_checkpoint_refuses_cancelled_seek",
+        "resident_history_seek::held_locator_checkpoint_refuses_seek_after_consumed_stop",
+        "resident_history_seek::held_locator_checkpoint_refuses_stale_revision",
+        "resident_history_seek::held_locator_checkpoint_refuses_wrong_output",
+        "resident_lifecycle::production_default_verified_gestures_rebase_barriers_and_restore_use_verified_protocol",
+        "resident_preview::held_audio_play_start_changes_only_its_clip_during_arrangement_playback",
+        "resident_preview::held_midi_play_start_reschedules_notes_in_the_playing_arrangement",
+        "resident_preview::held_single_midi_move_reschedules_the_note_before_commit",
+        "verified_gain::tempo_deadline::missed_verified_tempo_point_preserves_pcm_project_and_undo",
+        "verified_gain::tempo_deadline::verified_tempo_point_preserves_the_authored_gain_step_at_its_beat",
+    ]
+    extended = [
+        "native_audio::resident_files::tests::forty_seven_stems_join_running_playback",
+        "native_audio::tests::resident_preview::measure_held_clip_move_audition_latency_release",
+        "native_audio::tests::track_reorder::reorder_track_latency_100_tracks",
+    ]
+    names = [f"native_audio::tests::{name}" for name in regressions]
+    command = [native, "--exact", "--test-threads=1"]
+    return [
+        ([*command, *names], lambda output: require_tests(output, len(names))),
+        ([*command, "--ignored", "--nocapture", *extended],
+         lambda output: require_tests(output, len(extended))),
+    ]
+
+
 def workloads(browser_dir):
     soak = build("hex-audio", "profile_endurance_soak", "allocation-probe", example=True)
     live = build("hex-engine", "session_and_live")
@@ -78,6 +115,14 @@ def workloads(browser_dir):
          check_turnover),
         ([browser, "--dir", browser_dir, "--interval-ms", "0"], check_browser),
     ]
+    cases.extend(native_workloads())
+    for package, target, features in (
+        ("hex-audio", "profile_eq8_audition", "allocation-probe"),
+        ("hex-engine", "profile_eq8_parameter_history", "instrument-test-support"),
+    ):
+        binary = build(package, target, features, example=True)
+        for block in ("128", "256"):
+            cases.append(([binary, block, "1000"], None))
     for action in ("", "duplicate-", "paste-", "switch-", "time-copy-", "locator-"):
         cases.append(([midi, f"--{action}recovery"], None))
     for package, target, features, test in (
