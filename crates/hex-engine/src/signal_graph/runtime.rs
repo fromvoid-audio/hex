@@ -400,6 +400,42 @@ impl SignalRuntime {
             .copy_stamp_history_from(&other.delays)
             .map_err(error)
     }
+    /// During an admitted full-history transfer, reuse the running delay banks
+    /// only for identical, unmodified layouts. Rebound clocks, offline banks
+    /// and different storage reservations still use the mapped copy.
+    pub(crate) fn try_swap_history(
+        &mut self,
+        old: &mut Self,
+        groups: Option<&mut crate::audio_candidate::groups::Transfer<'_>>,
+    ) -> bool {
+        if !Arc::ptr_eq(&self.graph, &self.delay_graph)
+            || !Arc::ptr_eq(&old.graph, &old.delay_graph)
+            || !self.delays.can_swap_history()
+            || !old.delays.can_swap_history()
+            || self.graph != old.graph
+            || self
+                .storage_bytes()
+                .is_none_or(|bytes| old.storage_bytes() != Some(bytes))
+        {
+            return false;
+        }
+        // Journal the entire runtime allocation group before exchanging it.
+        // If the journal cannot admit another owner, keep the copy path.
+        if let Some(groups) = groups
+            && groups
+                .plan_compensation_swap(old, Some(self), &old.graph)
+                .is_err()
+        {
+            return false;
+        }
+        // Keep both immutable graph references bound to their own revision.
+        std::mem::swap(&mut self.delays, &mut old.delays);
+        std::mem::swap(&mut self.inputs, &mut old.inputs);
+        std::mem::swap(&mut self.main, &mut old.main);
+        std::mem::swap(&mut self.key_taps, &mut old.key_taps);
+        true
+    }
+
     pub(crate) fn copy_from(
         &mut self,
         other: &Self,
