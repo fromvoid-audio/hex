@@ -1,4 +1,4 @@
-//! Interactive Ableton-style Compressor displays (`Meters`, `Curve`, `Activity`)
+//! Interactive compressor displays (`Meters`, `Curve`, `Activity`)
 //! with draggable Threshold and Output gain handles. The audible endpoint
 //! supplies peak values; the editor owns the selected view, canonical parameter
 //! gestures, and a bounded wall-clock activity window.
@@ -47,7 +47,7 @@ pub(in crate::editor::device_panel) enum Mode {
 impl Mode {
     const ALL: [Self; 3] = [Self::Meters, Self::Curve, Self::Activity];
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Meters => "meters",
             Self::Curve => "curve",
@@ -654,14 +654,6 @@ impl gpui::Render for CompressorDisplayView {
                     ))
             }
             Mode::Curve => {
-                let [input, reduction, output] = self.render_meters(
-                    reading,
-                    threshold_db,
-                    output_db,
-                    active_target,
-                    hovered_target,
-                    cx,
-                );
                 let curve = self.render_transfer(
                     threshold_db,
                     reading.detector,
@@ -669,11 +661,7 @@ impl gpui::Render for CompressorDisplayView {
                     hovered_target == Some(HandleTarget::Threshold),
                     cx,
                 );
-                div()
-                    .flex()
-                    .size_full()
-                    .gap(px(3.0))
-                    .children([input, curve, reduction, output])
+                div().flex().size_full().child(curve)
             }
             Mode::Activity => self.render_activity(
                 threshold_db,
@@ -756,7 +744,7 @@ impl CompressorDisplayView {
                     self.ids.gr_meter.clone(),
                     reading.reduction / REDUCTION_RANGE_DB,
                     LevelMeterStyle {
-                        fill: colors.near_peak,
+                        fill: theme::color_in(&*cx, theme::PaletteRole::WarmAccent),
                         ..level_style
                     },
                 )),
@@ -943,6 +931,7 @@ impl CompressorDisplayView {
         };
         let threshold_fraction =
             threshold_db.map(|db| db_to_fraction(db, THRESHOLD_MIN_DB, THRESHOLD_MAX_DB));
+        let marker_color = theme::color_in(&*cx, theme::PaletteRole::WarmAccent);
         let knee_point = threshold_fraction.map(|x| [x, curve_y_at_fraction(curve, x)]);
         let handle_color = if active || hovered {
             style.accent
@@ -952,6 +941,7 @@ impl CompressorDisplayView {
         let bounds_for_probe = Rc::clone(&self.curve_bounds);
         let bounds_for_press = Rc::clone(&self.curve_bounds);
         let handle_selector = self.ids.curve_threshold_handle.clone();
+        let marker = detector_marker(curve, detector);
         let plot = plot
             .id(("compressor-transfer-plot", device.value()))
             .overflow_hidden()
@@ -1002,6 +992,14 @@ impl CompressorDisplayView {
                         if let Ok(path) = unity.build() {
                             window.paint_path(path, rgb(style.border));
                         }
+                        if let Some([x, y]) = marker {
+                            let mut change = PathBuilder::stroke(px(1.0));
+                            change.move_to(pos(x, (6.0 + 60.0 * x) / 90.0));
+                            change.line_to(pos(x, y));
+                            if let Ok(path) = change.build() {
+                                window.paint_path(path, rgb(marker_color));
+                            }
+                        }
                         if let Some(x) = threshold_fraction {
                             let mut guide =
                                 PathBuilder::stroke(px(if active || hovered { 1.0 } else { 0.5 }));
@@ -1016,7 +1014,7 @@ impl CompressorDisplayView {
                 .absolute()
                 .inset_0(),
             )
-            .when_some(detector_marker(curve, detector), |plot, [x, y]| {
+            .when_some(marker, |plot, [x, y]| {
                 plot.child(
                     div()
                         .debug_selector(move || {
@@ -1029,7 +1027,7 @@ impl CompressorDisplayView {
                         .mt(px(-2.5))
                         .size(px(5.0))
                         .rounded_full()
-                        .bg(rgb(colors.near_peak)),
+                        .bg(rgb(marker_color)),
                 )
             })
             .when_some(knee_point, |plot, [x, y]| {
@@ -1068,11 +1066,12 @@ impl CompressorDisplayView {
         let device = self.device;
         let colors = self.meter_colors;
         let style = self.display_style;
+        let reduction = theme::color_in(&*cx, theme::PaletteRole::WarmAccent);
         let traces = [
             ("in", style.muted),
             ("out", colors.signal),
             ("key", style.accent),
-            ("reduction", colors.near_peak),
+            ("gr", reduction),
         ];
         let now = self.now;
         let points: Vec<_> = self
@@ -1122,7 +1121,7 @@ impl CompressorDisplayView {
                             })),
                     )
                     .child(theme::text(self.history.peak_reduction().map_or_else(
-                        || "3 s · no signal data".to_owned(),
+                        || "3 s · idle".to_owned(),
                         |peak| format!("3 s peak {peak:.1} db"),
                     ))),
             )
@@ -1209,7 +1208,7 @@ impl CompressorDisplayView {
                                     && last > first
                                 {
                                     for (lane, edge, color) in
-                                        [(2, 1.0, style.accent), (3, 0.0, colors.near_peak)]
+                                        [(2, 1.0, style.accent), (3, 0.0, reduction)]
                                     {
                                         let mut area = PathBuilder::fill();
                                         area.move_to(position(*first, edge));
@@ -1443,57 +1442,49 @@ pub(super) fn mode_buttons(
     device: DeviceId,
     mode: Mode,
 ) -> Div {
-    let mut row = div().flex().gap(px(3.0)).h(px(15.0)).flex_shrink_0();
+    let mut row = div().flex().h(px(20.0)).flex_shrink_0();
     let Some(display) = view.device_panel.compressor_displays.get(&device) else {
         return row;
     };
     let active_theme = theme::ActiveTheme::get(cx);
     for (index, (target, focus)) in Mode::ALL.into_iter().zip(&display.focus).enumerate() {
-        let mut style = theme::action_style(active_theme);
-        let focus_color = theme::color_in(active_theme, theme::PaletteRole::Primary);
-        if mode == target {
-            let accent = theme::color_in(active_theme, theme::PaletteRole::Secondary);
-            style = style.with_state_colors(accent, theme::readable_text(accent, style.text));
-        }
         let click_focus = focus.clone();
         row = row.child(
-            hex_widgets::device_segment(theme::text(target.label()), style)
-                .id((target.label(), device.value()))
-                .debug_selector(move || {
-                    format!("compressor-view-{}-{}", target.label(), device.value())
-                })
-                .w_auto()
-                .h_full()
-                .px(px(6.0))
-                .border_1()
-                .border_color(rgb(style.background))
-                .focus(move |button| button.border_color(rgb(focus_color)))
-                .track_focus(focus)
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    click_focus.focus(window);
-                    view.device_panel.compressor_modes.insert(device, target);
+            super::navigation::button(
+                active_theme,
+                device,
+                super::navigation::Icon::View(target),
+                mode == target,
+            )
+            .debug_selector(move || {
+                format!("compressor-view-{}-{}", target.label(), device.value())
+            })
+            .track_focus(focus)
+            .on_click(cx.listener(move |view, _, window, cx| {
+                click_focus.focus(window);
+                view.device_panel.compressor_modes.insert(device, target);
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                if modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift {
+                    return;
+                }
+                let next = match event.keystroke.key.as_str() {
+                    "left" => (index + Mode::ALL.len() - 1) % Mode::ALL.len(),
+                    "right" => (index + 1) % Mode::ALL.len(),
+                    "enter" | "space" => index,
+                    _ => return,
+                };
+                if let Some(display) = view.device_panel.compressor_displays.get(&device) {
+                    display.focus[next].focus(window);
+                    view.device_panel
+                        .compressor_modes
+                        .insert(device, Mode::ALL[next]);
                     cx.notify();
-                }))
-                .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
-                    let modifiers = event.keystroke.modifiers;
-                    if modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift {
-                        return;
-                    }
-                    let next = match event.keystroke.key.as_str() {
-                        "left" => (index + Mode::ALL.len() - 1) % Mode::ALL.len(),
-                        "right" => (index + 1) % Mode::ALL.len(),
-                        "enter" | "space" => index,
-                        _ => return,
-                    };
-                    if let Some(display) = view.device_panel.compressor_displays.get(&device) {
-                        display.focus[next].focus(window);
-                        view.device_panel
-                            .compressor_modes
-                            .insert(device, Mode::ALL[next]);
-                        cx.notify();
-                        cx.stop_propagation();
-                    }
-                })),
+                    cx.stop_propagation();
+                }
+            })),
         );
     }
     row

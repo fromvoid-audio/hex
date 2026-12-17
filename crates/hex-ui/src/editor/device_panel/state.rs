@@ -141,6 +141,7 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) eq8_responses: HashMap<DeviceId, eq8_panel::ResponseCache>,
     pub(super) saturator_previews: HashMap<DeviceId, saturator_panel::PreviewCache>,
     pub(super) compressor_previews: HashMap<DeviceId, compressor_panel::PreviewCache>,
+    pub(super) compressor_panels: HashMap<DeviceId, compressor_panel::Panels>,
     pub(super) compressor_modes: HashMap<DeviceId, compressor_panel::display::Mode>,
     pub(super) compressor_displays: HashMap<DeviceId, compressor_panel::display::DisplayState>,
     pub(super) gate_displays: HashMap<DeviceId, gate_panel::display::GateDisplayState>,

@@ -422,6 +422,7 @@ pub(in crate::editor) fn clear_owner_state(
         display.cancel_drag(cx);
     }
     if full_reset {
+        view.device_panel.compressor_panels.clear();
         view.device_panel.compressor_modes.clear();
     }
     view.device_panel.auto_pan_previews.clear();
@@ -610,6 +611,9 @@ pub(in crate::editor) fn retire_transfer_previews(
         type_of(*device).is_some_and(|type_id| type_id.as_str() == Ok("hex.filter"))
     });
     panel.compressor_previews.retain(|device, _| {
+        type_of(*device).is_some_and(|type_id| type_id.as_str() == Ok("hex.compressor"))
+    });
+    panel.compressor_panels.retain(|device, _| {
         type_of(*device).is_some_and(|type_id| type_id.as_str() == Ok("hex.compressor"))
     });
     panel.compressor_modes.retain(|device, _| {
