@@ -46,6 +46,8 @@ fn modal_captures_workspace_gestures_shortcuts_scroll_and_context_lifecycle(
         visual.simulate_resize(size(px(dimensions.0), px(dimensions.1)));
         editor.update(&mut visual, |view, cx| {
             view.mode = crate::editor::EditorMode::Arrangement;
+            // Leave Main under the left edge of the picker at minimum width.
+            view.browser.open = dimensions.0 > 1000.0;
             view.audio_detail.clip_view_open = true;
             view.device_panel.active = true;
             view.viewport = Some(crate::editor::viewport::Viewport {
@@ -83,8 +85,12 @@ fn modal_captures_workspace_gestures_shortcuts_scroll_and_context_lifecycle(
         // Padding inside the modal overlaps an authored Main section. Its press
         // must reach neither the section-move nor Main-range capture owner.
         let main = visual.debug_bounds("main-track-lane").unwrap();
-        let padding = point(card.right() - px(2.0), main.center().y);
-        assert!(card.contains(&padding) && main.contains(&padding));
+        let overlap = card.intersect(&main);
+        let padding = [card.right() - px(2.0), card.left() + px(2.0)]
+            .map(|x| point(x, overlap.center().y))
+            .into_iter()
+            .find(|p| card.contains(p) && main.contains(p))
+            .unwrap_or_else(|| panic!("picker padding {card:?} must overlap Main {main:?}"));
         for held in [false, true] {
             editor.update(&mut visual, |view, _| {
                 view.interaction.time_selection_key_held = held
