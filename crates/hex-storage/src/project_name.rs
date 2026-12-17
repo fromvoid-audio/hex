@@ -9,6 +9,46 @@
 use crate::{journal_path, recovery_path, text::verbatim};
 use std::{fmt, path::Path};
 
+// Atomic replacement carries this attribute forward even when the file's
+// creation and modification times change. It is only a naming hint.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const BUILD_START: &str = "user.org.portalsurfer.hex.build-start-ms";
+
+/// Best-effort timestamp for a newly published numbered build. The open
+/// document also retains the time on filesystems without extended attributes.
+pub fn record_build_start(path: &Path, start: std::time::SystemTime) {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if let Ok(elapsed) = start.duration_since(std::time::UNIX_EPOCH) {
+        let _ = rustix::fs::lsetxattr(
+            path,
+            BUILD_START,
+            &elapsed.as_millis().to_le_bytes(),
+            rustix::fs::XattrFlags::empty(),
+        );
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let _ = (path, start);
+}
+
+/// Missing or malformed metadata leaves the next save free to start a new build.
+pub fn build_start(path: &Path) -> Option<std::time::SystemTime> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let mut bytes = [0; 16];
+        let count = rustix::fs::lgetxattr(path, BUILD_START, &mut bytes[..]).ok()?;
+        if count != bytes.len() {
+            return None;
+        }
+        let millis = u64::try_from(u128::from_le_bytes(bytes)).ok()?;
+        std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_millis(millis))
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// Desktop admission limit for an entire chosen or derived project path.
 pub const MAX_PROJECT_PATH_BYTES: usize = 4_096;
 

@@ -470,6 +470,7 @@ fn numbered_save_rebinds_preserves_history_and_advances_past_newer_siblings() {
     );
     assert_eq!(saved.state.document_path.as_ref(), Some(&first));
     let bytes = fs::read(&first).unwrap();
+    let start = hex_storage::project_name::build_start(&first);
     run(
         &service,
         Request::Edit(hex_project::Command::from(
@@ -479,18 +480,33 @@ fn numbered_save_rebinds_preserves_history_and_advances_past_newer_siblings() {
         )),
     );
     let second = run(&service, Request::SaveVersion(None));
-    let path = root.join("Mix.v2_b2.hex");
-    assert_eq!(second.state.document_path.as_ref(), Some(&path));
+    assert_eq!(second.state.document_path.as_ref(), Some(&first));
     assert!(second.state.can_undo && !second.state.unsaved);
-    assert_eq!(fs::read(&first).unwrap(), bytes);
-    assert_eq!(
-        run(&service, Request::Open(path)).state.project,
-        second.state.project
-    );
+    assert_ne!(fs::read(&first).unwrap(), bytes);
+    assert!(!root.join("Mix.v2_b2.hex").exists());
     assert_eq!(
         run(&service, Request::Open(first.clone())).state.project,
-        saved.state.project
+        second.state.project
     );
+    assert_eq!(hex_storage::project_name::build_start(&first), start);
+    #[cfg(target_os = "macos")]
+    assert!(start.is_some(), "local macOS build stamp was lost");
+    if let Some(start) = start {
+        let reopened = run(&service, Request::SaveVersion(None));
+        assert_eq!(reopened.state.document_path.as_ref(), Some(&first));
+        hex_storage::project_name::record_build_start(
+            &first,
+            start - std::time::Duration::from_secs(7200),
+        );
+        run(&service, Request::Open(first.clone()));
+        let advanced = run(&service, Request::SaveVersion(None));
+        assert_eq!(
+            advanced.state.document_path,
+            Some(root.join("Mix.v2_b2.hex"))
+        );
+        run(&service, Request::Open(first.clone()));
+    }
+    let bytes = fs::read(&first).unwrap();
     fs::write(root.join("Mix.v2_b10.hex"), b"reserved").unwrap();
     fs::write(root.join("Mix.v2_b99.wav"), b"unrelated").unwrap();
     let latest = run(&service, Request::SaveVersion(None));
@@ -505,4 +521,32 @@ fn numbered_save_rebinds_preserves_history_and_advances_past_newer_siblings() {
     assert!(refused.error.is_some());
     assert_eq!(refused.state.document_path, latest.state.document_path);
     assert_eq!(fs::read(first).unwrap(), bytes);
+}
+
+#[test]
+fn only_the_latest_build_is_reused_until_the_one_hour_boundary() {
+    use std::{
+        sync::{Arc, atomic::AtomicBool},
+        time::{Duration, SystemTime},
+    };
+    let files = Files::new();
+    let path = files.0.join("Take_b3.hex");
+    let project = hex_project::Project::new(48_000).unwrap();
+    let token = hex_storage::save_new_with_token(&path, &project).unwrap();
+    let mut handle = super::DocumentHandle::bound(path, token, &project);
+    let start = SystemTime::now();
+    handle.build_start = Some(start);
+    let cancel = super::RequestCancellation::new(
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicU64::new(0)),
+        0,
+    );
+    let reuse = |seconds| {
+        super::reuse_build(&handle, start + Duration::from_secs(seconds), &cancel).unwrap()
+    };
+    assert!(reuse(3599));
+    assert!(!reuse(3600));
+    assert!(!reuse(7200));
+    fs::write(files.0.join("Take_b4.hex"), b"reserved").unwrap();
+    assert!(!reuse(1));
 }

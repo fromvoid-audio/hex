@@ -6,6 +6,7 @@ use std::ops::ControlFlow;
 pub(crate) struct DocumentHandle {
     pub(crate) path: PathBuf,
     pub(crate) token: FileToken,
+    pub(crate) build_start: Option<std::time::SystemTime>,
     pub(crate) saved_quality: hex_engine::SavedOperatorQuality,
     saved_media: Vec<PathBuf>,
     pub(crate) root_identity: Option<hex_storage::project_folder::RootIdentity>,
@@ -31,6 +32,7 @@ impl DocumentHandle {
                 .ok()
                 .flatten(),
             relocated_media: Default::default(),
+            build_start: hex_storage::project_name::build_start(&path),
             path,
             token,
             saved_media,
@@ -180,6 +182,7 @@ pub(crate) fn apply_current_save_outcome(
     project: &hex_project::Project,
 ) -> SaveCurrentCommit {
     let (mut bound, commit) = bind_replaced_save(outcome, project);
+    bound.build_start = document.build_start;
     bound.relocated_media = std::mem::take(&mut document.relocated_media);
     *document = bound;
     commit
@@ -215,6 +218,30 @@ fn bind_replaced_save(
 }
 
 pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
+    // Earlier source intent may cancel the edit ahead of Save,
+    // but FIFO still saves its resulting canonical project.
+    // Only a new intent during this capture cancels this Save.
+    let save_cancellation = RequestCancellation::new(
+        Arc::clone(&ctx.worker.doc.session.shutdown),
+        Arc::clone(&ctx.worker.doc.document_intent),
+        ctx.worker.doc.document_intent.load(Ordering::Acquire),
+    );
+    let mut request = request;
+    if matches!(request, Request::SaveVersion(None))
+        && let Some(handle) = ctx.worker.doc.document.as_ref()
+    {
+        match project_save::reuse_build(handle, std::time::SystemTime::now(), &save_cancellation) {
+            Ok(true) => request = Request::SaveCurrent,
+            Ok(false) => {}
+            Err(reason) => {
+                ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::Save {
+                    confirmation_required: false,
+                });
+                ctx.outcome.error = Some(reason);
+                return ControlFlow::Continue(());
+            }
+        }
+    }
     match request {
         Request::SaveCommittedParameterCopy {
             path,
@@ -235,14 +262,6 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::Save {
                 confirmation_required: false,
             });
-            // Earlier source intent may cancel the edit ahead of Save,
-            // but FIFO still saves its resulting canonical project.
-            // Only a new intent during this capture cancels this Save.
-            let save_cancellation = RequestCancellation::new(
-                Arc::clone(&ctx.worker.doc.session.shutdown),
-                Arc::clone(&ctx.worker.doc.document_intent),
-                ctx.worker.doc.document_intent.load(Ordering::Acquire),
-            );
             let save_context = hex_engine::AudioSourceContext {
                 project_generation: ctx.worker.doc.project_generation,
                 editor_revision: ctx.worker.doc.revision,
@@ -275,7 +294,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         Request::SaveNew(ref path) | Request::SaveProjectAs { ref path, .. } => {
                             absolute_document_path(path).and_then(|path| {
                                 if source.is_some_and(|handle| is_open_document(handle, &path)) {
-                                    return Err("save as chose the open project · use save to create a new version, or choose a new name".into());
+                                    return Err("save as chose the open project · use save or choose a new name".into());
                                 }
                                 if let Request::SaveProjectAs { extension_added, .. } = request {
                                     project_save::save_as(path, extension_added, project, source, recovery, &save_cancellation)
@@ -328,14 +347,6 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::Save {
                 confirmation_required: false,
             });
-            // Earlier source intent may cancel the edit ahead of Save,
-            // but FIFO still saves its resulting canonical project.
-            // Only a new intent during this capture cancels this Save.
-            let save_cancellation = RequestCancellation::new(
-                Arc::clone(&ctx.worker.doc.session.shutdown),
-                Arc::clone(&ctx.worker.doc.document_intent),
-                ctx.worker.doc.document_intent.load(Ordering::Acquire),
-            );
             let consent = match &request {
                 Request::SaveCurrentWithFormatUpgrade {
                     project_generation: expected,
