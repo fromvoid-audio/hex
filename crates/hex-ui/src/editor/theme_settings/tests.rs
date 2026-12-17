@@ -2,8 +2,7 @@ use super::model::*;
 use super::*;
 use crate::theme;
 use gpui::{
-    AppContext, Empty, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point,
-    px, size,
+    AppContext, Empty, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size,
 };
 use hex_preferences::ThemePreferences;
 use hex_project::Project;
@@ -800,7 +799,7 @@ fn auto_warp_setting_click_persists_reloads_and_save_refusal_keeps_active_policy
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[gpui::test]
 fn vst3_space_setting_defaults_on_and_reopens_with_the_saved_choice(cx: &mut TestAppContext) {
-    fn wait_for_choice(editor: &Entity<EditorView>, cx: &mut TestAppContext, expected: bool) {
+    fn wait_for_choice(editor: &gpui::Entity<EditorView>, cx: &mut TestAppContext, expected: bool) {
         let deadline = crate::test_wait::hang_deadline();
         loop {
             cx.run_until_parked();

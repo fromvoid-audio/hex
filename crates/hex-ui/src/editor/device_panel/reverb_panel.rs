@@ -21,7 +21,12 @@ pub(super) struct PreviewCache {
     curve: Result<ReverbPreview, String>,
 }
 
-#[cfg(all(test, feature = "ui-test-support"))]
+#[cfg(all(
+    test,
+    feature = "ui-test-support",
+    target_os = "macos",
+    target_arch = "aarch64"
+))]
 impl PreviewCache {
     pub(super) fn has_preview(&self) -> bool {
         self.curve.is_ok()

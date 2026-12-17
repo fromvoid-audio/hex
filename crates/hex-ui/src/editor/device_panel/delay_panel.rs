@@ -17,7 +17,12 @@ pub(super) struct Panel {
     preview: Option<(NativeDeviceState, u32, Option<u32>)>,
 }
 
-#[cfg(all(test, feature = "ui-test-support"))]
+#[cfg(all(
+    test,
+    feature = "ui-test-support",
+    target_os = "macos",
+    target_arch = "aarch64"
+))]
 impl Panel {
     pub(super) fn has_preview(&self) -> bool {
         self.preview.is_some()
