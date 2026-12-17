@@ -6487,6 +6487,17 @@ fn install_running_device_edit(
     request: Request,
     previous: &hex_session::service::ViewState,
 ) -> Event {
+    install_running_device_edit_observing(harness, action, request, previous, |_| {})
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+fn install_running_device_edit_observing(
+    harness: &mut ResidentHarness,
+    action: &str,
+    request: Request,
+    previous: &hex_session::service::ViewState,
+    observe: impl Fn(&[hex_engine::Frame; 64]),
+) -> Event {
     use hex_session::service::DeviceInsertOutcome;
 
     fn status(harness: &ResidentHarness) -> &hex_audio::prepared::Status {
@@ -6505,7 +6516,7 @@ fn install_running_device_edit(
     assert_eq!(status(harness).recording_source(), Some(predecessor));
     let deadline = Instant::now() + Duration::from_secs(1);
     loop {
-        harness.render();
+        observe(&harness.render());
         harness.pump();
         if let Ok(event) = harness.service.try_event() {
             assert!(event.error.is_none(), "{:?}", event.error);
@@ -6870,6 +6881,129 @@ fn resident_discontiguous_reorder_history_restores_exact_order_at_each_audio_cut
     assert_eq!(undone.state.project, original.state.project);
     let redone = install_running_device_edit(&mut h, "redo reorder", Request::Redo, &undone.state);
     assert_eq!(redone.state.project, reordered.state.project);
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn live_device_churn_keeps_the_other_track_playing_through_history() {
+    use hex_project::{
+        Command, Created, DeviceChainOwner, DeviceCommand, DeviceSelectionIds, TrackCommand,
+    };
+
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = ResidentHarness::with_frame_limit(262_144);
+    assert!(h.next().error.is_none());
+    let mut applied = h.applied(0).0;
+    let imported = h.run(Request::Import(files.constant_wav(
+        "edited.wav",
+        48_000,
+        65_536,
+        &[8192, 0],
+    )));
+    let source = imported.state.project.tracks()[0].id();
+    applied = h.applied(applied).0;
+    h.run(Request::ImportToNewTrack {
+        path: files.constant_wav("bed.wav", 48_000, 65_536, &[0, 4096]),
+        before_track: None,
+        start: 0,
+    });
+    applied = h.applied(applied).0;
+    let added = h.run(Request::Edit(Command::from(TrackCommand::AddTrack {
+        name: "destination".into(),
+    })));
+    let Some(Created::Track(destination)) = added.created else {
+        panic!("destination")
+    };
+    applied = h.applied(applied).0;
+    let insert = || {
+        Request::Edit(Command::from(DeviceCommand::InsertDevice {
+            track: source,
+            before: None,
+            state: hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID)
+                .unwrap(),
+        }))
+    };
+    let mut current = h.run(insert());
+    let Some(Created::Device(anchor)) = current.created else {
+        panic!("anchor")
+    };
+    h.applied(applied);
+    h.enable_confirmed_device_inserts();
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    for _ in 0..8 {
+        h.render();
+    }
+    assert_eq!(h.render(), [[0.25, 0.125]; 64]);
+
+    let apply = |h: &mut ResidentHarness, previous: &Event, action, request| {
+        install_running_device_edit_observing(h, action, request, &previous.state, |block| {
+            assert!(
+                block
+                    .iter()
+                    .all(|[left, right]| left.is_finite() && *right == 0.125),
+                "{action} interrupted the independent track"
+            );
+        })
+    };
+    // Reuse the same output and history so the next cut sees the last retirement.
+    for _ in 0..4 {
+        let inserted = apply(&mut h, &current, "insert", insert());
+        let Some(Created::Device(device)) = inserted.created else {
+            panic!("inserted device")
+        };
+        let chain = inserted.state.project.track(source).unwrap().devices();
+        assert_eq!([chain[0].id(), chain[1].id()], [anchor, device]);
+        let reordered = apply(
+            &mut h,
+            &inserted,
+            "reorder",
+            Request::ReorderDevices {
+                project_generation: 0,
+                revision: inserted.state.revision,
+                owner: DeviceChainOwner::Track(source),
+                selected: DeviceSelectionIds::new(&[device]).unwrap(),
+                before: Some(anchor),
+            },
+        );
+        let chain = reordered.state.project.track(source).unwrap().devices();
+        assert_eq!([chain[0].id(), chain[1].id()], [device, anchor]);
+        let moved = apply(
+            &mut h,
+            &reordered,
+            "move",
+            Request::Edit(Command::from(DeviceCommand::MoveDevice {
+                device,
+                track: destination,
+                before: None,
+            })),
+        );
+        assert_eq!(
+            moved.state.project.track(destination).unwrap().devices()[0].id(),
+            device
+        );
+        let undone = apply(&mut h, &moved, "undo move", Request::Undo);
+        assert_eq!(undone.state.project, reordered.state.project);
+        let redone = apply(&mut h, &undone, "redo move", Request::Redo);
+        assert_eq!(redone.state.project, moved.state.project);
+        let removed = apply(
+            &mut h,
+            &redone,
+            "remove",
+            Request::Edit(Command::from(DeviceCommand::RemoveDevice(device))),
+        );
+        assert!(removed.state.project.device(device).is_none());
+        let restored = apply(&mut h, &removed, "undo remove", Request::Undo);
+        assert_eq!(restored.state.project, moved.state.project);
+        current = apply(&mut h, &restored, "redo remove", Request::Redo);
+        assert_eq!(current.state.project, removed.state.project);
+        assert_eq!(h.render(), [[0.25, 0.125]; 64]);
+    }
 }
 
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
