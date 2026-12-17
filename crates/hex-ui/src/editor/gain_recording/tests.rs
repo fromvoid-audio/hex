@@ -432,10 +432,7 @@ fn sealed_gain_take_waits_through_repaints_and_exact_install_then_one_undo(
     let (mut visual, editor, target, track) = draft_window(cx);
     let selector =
         Box::leak(format!("arrangement-automation-plot-{}", track.value()).into_boxed_str());
-    let recording_fill = gpui::Background::from(gpui::rgb(crate::theme::color_in(
-        &visual,
-        crate::theme::PaletteRole::Recording,
-    )));
+    let recording_fill = gpui::Background::from(gpui::rgb(0xffffff));
     let has_recording_tip = |visual: &mut VisualTestContext| {
         assert!(visual.debug_bounds(selector).is_some());
         visual

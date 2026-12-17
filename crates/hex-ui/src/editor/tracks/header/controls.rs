@@ -77,12 +77,7 @@ impl EditorView {
         let track_selected = self.tracks.selection.contains(track_id);
         let track_name = track.name().to_owned();
         let name_colors = theme::element_colors(active_theme, track.color());
-        let (name_fill, name_text) = if self.writing_track_automation(track_id) {
-            (
-                theme::color_in(active_theme, theme::PaletteRole::Recording),
-                theme::color_in(active_theme, theme::PaletteRole::Background),
-            )
-        } else if track_selected {
+        let (name_fill, name_text) = if track_selected {
             (name_colors.accent, name_colors.accent_text)
         } else {
             (name_colors.muted, name_colors.muted_text)

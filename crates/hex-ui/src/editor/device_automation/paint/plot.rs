@@ -339,7 +339,7 @@ pub(super) fn plot(
                             }
                         },
                     );
-                    let recording = rgb(active_theme.color(theme::PaletteRole::Recording));
+                    let recording = rgb(0xffffff);
                     if has_segments && let Ok(path) = trace.build() {
                         window.paint_path(path, recording);
                     }
