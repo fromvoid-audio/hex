@@ -51,12 +51,10 @@ fn absolute_cursor_before_and_after_loop_is_callback_allocation_free() -> Result
             .map(|state| (state.pass, state.active_region)),
         Some((0, None))
     );
-    assert_eq!(
-        output,
-        [
-            [13.0; 2], [14.0; 2], [15.0; 2], [16.0; 2], [0.0; 2], [0.0; 2]
-        ]
-    );
+    let ramped = |offset: usize, samples: [f32; 6]| {
+        std::array::from_fn::<_, 6, _>(|i| [samples[i] * interior_start_gain(offset + i); 2])
+    };
+    assert_eq!(output, ramped(0, [13.0, 14.0, 15.0, 16.0, 0.0, 0.0]));
     control
         .command(PlaybackCommand::Stop)
         .map_err(|_| "stop failed")?;
@@ -94,11 +92,8 @@ fn absolute_cursor_before_and_after_loop_is_callback_allocation_free() -> Result
             .map(|state| (state.pass, state.active_region)),
         Some((1, Some(region)))
     );
-    // The loop's last sample fades to zero; its next attack stays unattenuated.
-    assert_eq!(
-        output,
-        [[3.0; 2], [4.0; 2], [5.0; 2], [6.0; 2], [7.0; 2], [0.0; 2]]
-    );
+    // The seam fades to zero without restarting the transport ramp.
+    assert_eq!(output, ramped(0, [3.0, 4.0, 5.0, 6.0, 7.0, 0.0]));
     measured_block(&mut callback, &mut output);
     assert_eq!(
         control
@@ -109,10 +104,7 @@ fn absolute_cursor_before_and_after_loop_is_callback_allocation_free() -> Result
             .map(|state| (state.pass, state.active_region)),
         Some((2, Some(region)))
     );
-    assert_eq!(
-        output,
-        [[5.0; 2], [6.0; 2], [7.0; 2], [0.0; 2], [5.0; 2], [6.0; 2]]
-    );
+    assert_eq!(output, ramped(6, [5.0, 6.0, 7.0, 0.0, 5.0, 6.0]));
     let replacement = control
         .publish_with_policy(
             Playback::try_from_prepared_with_session(graph)?,
@@ -305,6 +297,7 @@ fn selection_crossfade_publication_seek_stop_and_retirement_are_callback_allocat
         } else {
             (at - 2) as f32 / 16.0
         };
+        let expected = expected * interior_start_gain(offset);
         for sample in frame {
             assert!((*sample - expected).abs() < 1e-7, "frame {at}");
         }

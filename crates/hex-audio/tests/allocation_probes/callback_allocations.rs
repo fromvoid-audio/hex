@@ -1887,6 +1887,11 @@ fn bypassed_limiter_and_delay_block_paths_are_callback_allocation_free()
     Ok(())
 }
 
+// Starting inside Arrangement audio ramps in over 1 ms at the fixture's 48 kHz.
+fn interior_start_gain(offset: usize) -> f32 {
+    (offset + 1).min(48) as f32 * (1.0 / 48.0)
+}
+
 #[test]
 fn play_from_callback_is_allocation_free_and_renders_from_requested_frame()
 -> Result<(), Box<dyn Error>> {
@@ -1903,8 +1908,11 @@ fn play_from_callback_is_allocation_free_and_renders_from_requested_frame()
         .map_err(|_| "PlayFrom command admission failed")?;
     let mut actual = [[0.0; 2]; BLOCK];
     measured_block(&mut callback, &mut actual);
-    let expected =
+    let mut expected =
         fixture::finite_arrangement_oracle(&workload.project, &workload.media, start, BLOCK)?;
+    for (offset, frame) in expected.iter_mut().enumerate() {
+        *frame = frame.map(|sample| sample * interior_start_gain(offset));
+    }
     compare_output(&actual, &expected);
     assert_eq!(
         control
