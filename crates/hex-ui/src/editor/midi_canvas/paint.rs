@@ -148,7 +148,7 @@ impl EditorView {
                 crate::editor::midi_source_controls::SourceValues::for_clip(&state.project, clip_id)
             })?;
         let key_width = self.refresh_drum_keys();
-        if self.pattern_available() && self.midi_editor.pattern.enabled {
+        if source.pattern_mode() && self.pattern_available() {
             return Some(self.pattern_panel(clip_id, source_values, source, cx));
         }
         let beat_start = self.midi_editor.piano_beat_start;

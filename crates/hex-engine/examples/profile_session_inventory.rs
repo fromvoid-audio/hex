@@ -89,6 +89,7 @@ fn fixture() -> Result<Project, Box<dyn Error>> {
                     name: format!("pattern {index:03}.{scene}"),
                     source: MidiSourceSnapshot {
                         one_shot_boundary: hex_project::MidiOneShotBoundary::SourceEnd,
+                        pattern_mode: false,
                         pattern_lengths: Vec::new(),
                         source_length_raw: 4 << 32,
                         source_start_raw: 0,

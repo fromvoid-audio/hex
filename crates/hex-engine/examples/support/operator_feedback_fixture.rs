@@ -98,6 +98,7 @@ pub fn project(
                 active: true,
                 playback_offset_raw: 0,
                 one_shot_boundary: hex_project::MidiOneShotBoundary::SourceEnd,
+                pattern_mode: false,
                 pattern_lengths: Vec::new(),
                 volume: hex_project::MidiClipVolume::default(),
                 name: "clip".into(),

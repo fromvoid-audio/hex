@@ -40,6 +40,7 @@ pub struct MidiSource {
     pub(crate) loop_end: BeatTime,
     pub(crate) looping: bool,
     pub(crate) one_shot_boundary: MidiOneShotBoundary,
+    pub(crate) pattern_mode: bool,
     pub(crate) pattern_lengths: Vec<(u8, u16)>,
 }
 
@@ -137,6 +138,11 @@ impl std::hash::Hash for MidiSourceIdentity {
 impl MidiSource {
     /// Largest supported per-pad cycle, measured in sixteenth-note trigs.
     pub const MAX_PATTERN_TRIGS: u16 = 4096;
+
+    /// The clip's saved editor choice, even when its track has no playable pads.
+    pub fn pattern_mode(&self) -> bool {
+        self.pattern_mode
+    }
 
     /// Sorted by receive pitch. These are clip-local editing settings, independent
     /// of shared note content. Missing pitches use the editor's default cycle.
@@ -263,6 +269,7 @@ impl MidiSource {
             loop_end: source_length,
             looping: false,
             one_shot_boundary: MidiOneShotBoundary::SourceEnd,
+            pattern_mode: false,
             pattern_lengths: Vec::new(),
         }
     }

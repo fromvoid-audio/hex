@@ -185,6 +185,7 @@ pub(super) fn restore_session(
                             })
                         }),
                         one_shot_boundary: clip.source.one_shot_boundary,
+                        pattern_mode: clip.source.pattern_mode,
                         pattern_lengths: crate::MidiSource::validated_pattern_lengths(
                             clip.source.pattern_lengths,
                         )?,

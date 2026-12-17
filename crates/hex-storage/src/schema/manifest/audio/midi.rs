@@ -1,5 +1,12 @@
 use super::*;
 
+pub(super) fn read_pattern_mode<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    if !bool::deserialize(d)? {
+        return Err(serde::de::Error::custom("omit piano roll mode"));
+    }
+    Ok(true)
+}
+
 pub(super) fn read_pattern_lengths<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> Result<Vec<(u8, u16)>, D::Error> {
@@ -342,6 +349,8 @@ pub(in super::super) struct MidiClipDtoSer<'a> {
     content_view: Option<ContentWindowDto>,
     active: bool,
     playback_offset_raw: u64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pattern_mode: bool,
     #[serde(skip_serializing_if = "<[(u8, u16)]>::is_empty")]
     pattern_lengths: &'a [(u8, u16)],
     one_shot_boundary: OneShotBoundaryDto,
@@ -368,6 +377,8 @@ pub(in super::super) struct MidiClipDtoDe {
     content_view: Option<ContentWindowDto>,
     active: bool,
     playback_offset_raw: u64,
+    #[serde(default, deserialize_with = "super::midi::read_pattern_mode")]
+    pattern_mode: bool,
     #[serde(default, deserialize_with = "super::midi::read_pattern_lengths")]
     pattern_lengths: Vec<(u8, u16)>,
     one_shot_boundary: OneShotBoundaryDto,
@@ -395,6 +406,7 @@ impl<'a> MidiClipDtoSer<'a> {
             content_view: clip.content_view().map(ContentWindowDto::from),
             active: clip.active(),
             playback_offset_raw: clip.playback_offset().raw(),
+            pattern_mode: source.pattern_mode(),
             pattern_lengths: source.pattern_lengths(),
             one_shot_boundary: match source.one_shot_boundary() {
                 MidiOneShotBoundary::SourceEnd => OneShotBoundaryDto::SourceEnd,
@@ -435,6 +447,7 @@ impl MidiClipDtoDe {
             content_view: self.content_view.map(ContentWindow::try_from).transpose()?,
             active: self.active,
             playback_offset_raw: self.playback_offset_raw,
+            pattern_mode: self.pattern_mode,
             pattern_lengths: self.pattern_lengths,
             one_shot_boundary: match self.one_shot_boundary {
                 OneShotBoundaryDto::SourceEnd => MidiOneShotBoundary::SourceEnd,

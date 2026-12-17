@@ -39,7 +39,11 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = MIDI_PATTERN_LENGTHS_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = MIDI_PATTERN_MODE_SCHEMA_VERSION;
+/// Schema 165 records pattern mode on individual Arrangement and Session MIDI
+/// clips. Earlier projects open in piano roll, including clips with trig counts.
+/// Only an explicit pattern choice requires the newer reader.
+pub const MIDI_PATTERN_MODE_SCHEMA_VERSION: u32 = 165;
 /// Schema 164 adds sorted (receive pitch, trig count) pairs to Arrangement
 /// and Session MIDI sources. Through 163 there is no authored cycle length.
 /// Missing fields migrate in memory to empty settings without inferring cycles

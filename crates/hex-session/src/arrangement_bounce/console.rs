@@ -33,6 +33,7 @@ pub(crate) fn console_midi_clip(
         id: clip.id().value(),
         content_view: None,
         one_shot_boundary: source.one_shot_boundary(),
+        pattern_mode: source.pattern_mode(),
         pattern_lengths: source.pattern_lengths().to_vec(),
         playback_offset_raw: clip.playback_offset().raw(),
         volume: clip.volume().clone(),

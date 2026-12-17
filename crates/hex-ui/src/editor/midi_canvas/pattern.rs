@@ -11,7 +11,6 @@ const PAGE: usize = 16;
 
 #[derive(Default)]
 pub(in crate::editor) struct State {
-    pub(super) enabled: bool,
     page: usize,
     drag: Option<Drag>,
 }
@@ -220,8 +219,12 @@ impl EditorView {
             .is_some_and(|keys| keys.pads.iter().any(Option::is_some))
     }
 
-    pub(super) fn pattern_switch(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let enabled = self.midi_editor.pattern.enabled;
+    pub(super) fn pattern_switch(
+        &self,
+        clip: ClipId,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
         self.midi_button(
             theme::action_style(theme::ActiveTheme::get(cx)),
             if enabled { "piano roll" } else { "pattern" },
@@ -231,8 +234,17 @@ impl EditorView {
                 "show drum pattern"
             },
             cx.listener(move |v, _, _, cx| {
+                if v.detail_clip_id() != Some(clip) || v.edit_pending() {
+                    return;
+                }
                 v.cancel_midi_note_gesture();
-                v.midi_editor.pattern.enabled = !enabled;
+                v.enqueue(Request::Edit(
+                    MidiCommand::SetMidiPatternMode {
+                        clip,
+                        enabled: !enabled,
+                    }
+                    .into(),
+                ));
                 cx.notify();
             }),
         )
@@ -320,7 +332,7 @@ impl EditorView {
             .items_center()
             .gap_2()
             .px_1()
-            .child(self.pattern_switch(cx))
+            .child(self.pattern_switch(clip, true, cx))
             .child(theme::text("pattern · 1/16"));
         let Some(grid) = Grid::new(values) else {
             return panel.child(header).child(theme::text(
@@ -574,6 +586,7 @@ mod tests {
             visual.run_until_parked();
         };
         click(&mut visual, "show drum pattern");
+        pump(&editor, &mut visual);
         assert!(visual.debug_bounds("pattern-37-trig-0").is_none());
         click(&mut visual, "pattern-39-trig-1");
         pump(&editor, &mut visual);
@@ -610,9 +623,13 @@ mod tests {
         });
         visual.run_until_parked();
         click(&mut visual, "show drum pattern");
+        pump(&editor, &mut visual);
         click(&mut visual, "pattern-36-4");
         pump(&editor, &mut visual);
-        editor.update(&mut visual, |v, cx| {
+        click(&mut visual, "show piano roll");
+        pump(&editor, &mut visual);
+        let other = editor.update(&mut visual, |v, cx| {
+            let other = v.detail_clip_id().unwrap();
             assert_eq!(
                 v.pattern_lane(v.detail_clip_id().unwrap(), 36)
                     .unwrap()
@@ -621,9 +638,10 @@ mod tests {
             );
             v.selected_clip = Some(clip);
             cx.notify();
+            other
         });
         visual.run_until_parked();
-        click(&mut visual, "show drum pattern");
+        assert!(visual.debug_bounds("pattern-36-trig-0").is_some());
         click(&mut visual, "pattern-36-trig-0");
         visual.run_until_parked();
         editor.read_with(&visual, |v, _| {
@@ -675,7 +693,11 @@ mod tests {
         editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
         pump(&editor, &mut visual);
         check(&visual, 80);
-        click(&mut visual, "show piano roll");
+        editor.update(&mut visual, |v, cx| {
+            v.selected_clip = Some(other);
+            cx.notify();
+        });
+        visual.run_until_parked();
         assert!(visual.debug_bounds("midi-note-roll").is_some());
     }
 }

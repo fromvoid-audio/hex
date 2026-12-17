@@ -150,6 +150,11 @@ pub enum MidiCommand {
         remove: Vec<NoteId>,
         insert: Vec<MidiExpressiveNoteInsert>,
     },
+    /// Remember the editor mode without changing any gates or lane lengths.
+    SetMidiPatternMode {
+        clip: ClipId,
+        enabled: bool,
+    },
     /// Change one pad's cycle and its expanded gates in one history step.
     /// Both note lists may be empty, including for a silent pad.
     SetMidiPatternLength {

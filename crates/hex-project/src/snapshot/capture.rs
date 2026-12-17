@@ -453,6 +453,7 @@ impl Project {
                                     active: clip.active,
                                     playback_offset_raw: clip.playback_offset.raw(),
                                     one_shot_boundary: clip.source.one_shot_boundary,
+                                    pattern_mode: clip.source.pattern_mode,
                                     pattern_lengths: clip.source.pattern_lengths.clone(),
                                     volume: clip.volume.clone(),
                                     name: clip.name().to_owned(),
@@ -535,6 +536,7 @@ impl Project {
                                     name: clip.name().to_owned(),
                                     source: MidiSourceSnapshot {
                                         one_shot_boundary: clip.source.one_shot_boundary,
+                                        pattern_mode: clip.source.pattern_mode,
                                         pattern_lengths: clip.source.pattern_lengths.clone(),
                                         source_length_raw: clip.source.source_length.raw(),
                                         source_start_raw: clip.source.source_start.raw(),

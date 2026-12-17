@@ -29,6 +29,7 @@ fn session_loop_project() -> Project {
     };
     clip.source = MidiSourceSnapshot {
         one_shot_boundary: hex_project::MidiOneShotBoundary::SourceEnd,
+        pattern_mode: false,
         pattern_lengths: Vec::new(),
         source_length_raw: 4 * Q,
         source_start_raw: Q / 2,
