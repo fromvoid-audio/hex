@@ -149,7 +149,7 @@ impl EditorView {
             })?;
         let key_width = self.refresh_drum_keys();
         if self.pattern_available() && self.midi_editor.pattern.enabled {
-            return Some(self.pattern_panel(clip_id, source_values, source.notes(), cx));
+            return Some(self.pattern_panel(clip_id, source_values, source, cx));
         }
         let beat_start = self.midi_editor.piano_beat_start;
         let beat_span = self.midi_editor.piano_beat_span;

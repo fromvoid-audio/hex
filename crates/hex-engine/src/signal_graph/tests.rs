@@ -1260,6 +1260,7 @@ fn independent_generator_five_and_audio_prefix_three_align_before_sum() {
             active: true,
             playback_offset_raw: 0,
             one_shot_boundary: hex_project::MidiOneShotBoundary::SourceEnd,
+            pattern_lengths: Vec::new(),
             volume: hex_project::MidiClipVolume::default(),
             name: "clip".into(),
             flavor: hex_project::ClipFlavor::default(),

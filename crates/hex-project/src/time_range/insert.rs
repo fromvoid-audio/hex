@@ -483,6 +483,7 @@ fn materialize_shifted_midi(
                 )?,
             }),
             one_shot_boundary: crate::MidiOneShotBoundary::SourceEnd,
+            pattern_lengths: original.source.pattern_lengths.clone(),
             source_start: BeatTime::ZERO,
             loop_start: BeatTime::ZERO,
             loop_end: length,

@@ -111,6 +111,11 @@ pub(super) fn midi_command(value: &MidiCommand) -> Description {
         MidiCommand::AddMidiNotesWithExpression { clip, notes } => {
             describe!("add_midi_notes_with_expression"; ["clip" => clip.value(), "notes_count" => notes.len()]; omitted="")
         }
+        MidiCommand::SetMidiPatternLength {
+            clip, pitch, trigs, ..
+        } => {
+            describe!("set_midi_pattern_length"; ["clip" => clip.value(), "pitch" => pitch, "trigs" => trigs]; omitted="")
+        }
         MidiCommand::EditMidiNotes {
             clip,
             remove,

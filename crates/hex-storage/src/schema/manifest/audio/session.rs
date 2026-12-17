@@ -62,6 +62,8 @@ struct SessionAudioDe {
 
 #[derive(Serialize)]
 struct MidiSourceSer<'a> {
+    #[serde(skip_serializing_if = "<[(u8, u16)]>::is_empty")]
+    pattern_lengths: &'a [(u8, u16)],
     one_shot_boundary: OneShotBoundaryDto,
     source_length_raw: u64,
     source_start_raw: u64,
@@ -76,6 +78,8 @@ struct MidiSourceSer<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MidiSourceDe {
+    #[serde(default, deserialize_with = "super::midi::read_pattern_lengths")]
+    pattern_lengths: Vec<(u8, u16)>,
     one_shot_boundary: OneShotBoundaryDto,
     source_length_raw: u64,
     source_start_raw: u64,
@@ -91,6 +95,7 @@ struct MidiSourceDe {
 impl<'a> MidiSourceSer<'a> {
     fn from_model(source: &'a MidiSource, aliased: bool) -> Self {
         Self {
+            pattern_lengths: source.pattern_lengths(),
             one_shot_boundary: match source.one_shot_boundary() {
                 MidiOneShotBoundary::SourceEnd => OneShotBoundaryDto::SourceEnd,
                 MidiOneShotBoundary::LoopEnd => OneShotBoundaryDto::LoopEnd,
@@ -276,6 +281,7 @@ impl SessionDe {
                             id: clip.id,
                             name: clip.name,
                             source: MidiSourceSnapshot {
+                                pattern_lengths: clip.source.pattern_lengths,
                                 one_shot_boundary: match clip.source.one_shot_boundary {
                                     OneShotBoundaryDto::SourceEnd => MidiOneShotBoundary::SourceEnd,
                                     OneShotBoundaryDto::LoopEnd => MidiOneShotBoundary::LoopEnd,

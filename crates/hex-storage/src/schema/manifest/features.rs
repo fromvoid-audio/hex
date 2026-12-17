@@ -542,6 +542,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         },
     ),
     SchemaFeature::manifest(
+        "midi_pattern_lengths",
+        crate::MIDI_PATTERN_LENGTHS_SCHEMA_VERSION,
+        "older schema cannot save midi pattern lengths",
+        super::capabilities::contains_midi_pattern_lengths,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 164 cannot carry midi_pattern_lengths",
+        },
+    ),
+    SchemaFeature::manifest(
         "midi_processor",
         crate::MIDI_PROCESSOR_SCHEMA_VERSION,
         "older schema cannot save track midi processors",

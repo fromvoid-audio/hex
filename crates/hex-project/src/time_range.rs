@@ -201,6 +201,7 @@ impl RangeClipboard {
 }
 #[derive(Debug, Clone)]
 struct MidiFragment {
+    pattern_lengths: Vec<(u8, u16)>,
     lanes: midi_expression::FrameLanes,
     active: bool,
     volume: midi_volume::FrameVolume,
@@ -298,6 +299,7 @@ impl MidiFragment {
                 expression_lanes: self.lanes.paste(tempo, start_frame, end_frame, start)?,
             }),
             one_shot_boundary: crate::MidiOneShotBoundary::SourceEnd,
+            pattern_lengths: self.pattern_lengths.clone(),
             source_start: BeatTime::ZERO,
             loop_start: BeatTime::ZERO,
             loop_end: length,
@@ -500,6 +502,7 @@ impl Project {
                 };
                 reserve(&mut result.midi, 1)?;
                 result.midi.push(MidiFragment {
+                    pattern_lengths: clip.source.pattern_lengths.clone(),
                     active: clip.active,
                     lanes: midi_expression::FrameLanes::capture(
                         clip,

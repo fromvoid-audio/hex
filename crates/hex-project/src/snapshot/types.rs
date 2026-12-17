@@ -119,6 +119,7 @@ pub struct SessionMidiClipSnapshot {
 pub struct MidiSourceSnapshot {
     /// Selected nonrepeating audible end; notes beyond it remain authored metadata.
     pub one_shot_boundary: crate::MidiOneShotBoundary,
+    pub pattern_lengths: Vec<(u8, u16)>,
     pub source_length_raw: u64,
     pub source_start_raw: u64,
     pub loop_start_raw: u64,
@@ -261,6 +262,7 @@ pub struct MidiClipSnapshot {
     pub playback_offset_raw: u64,
     /// Selected nonrepeating audible end; notes beyond it remain authored metadata.
     pub one_shot_boundary: crate::MidiOneShotBoundary,
+    pub pattern_lengths: Vec<(u8, u16)>,
     pub volume: crate::MidiClipVolume,
     pub name: String,
     pub flavor: crate::ClipFlavor,

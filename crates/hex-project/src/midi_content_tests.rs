@@ -120,3 +120,84 @@ fn arrangement_markers_retain_content_and_note_edits_preserve_history() {
 fn console_markers_retain_content_and_note_edits_preserve_history() {
     check_window_history(true);
 }
+
+#[test]
+fn pattern_length_and_repeated_gates_are_one_reversible_edit() {
+    use crate::{MidiCommand, MidiNoteInsert};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(MidiCommand::AddMidiTrack { name: "kit".into() }.into())
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let Created::Clip(clip) = editor
+        .execute(
+            MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    let change = |pitch, trigs, insert| {
+        Command::from(MidiCommand::SetMidiPatternLength {
+            clip,
+            pitch,
+            trigs,
+            remove: vec![],
+            insert,
+        })
+    };
+    editor.execute(change(36, 8, vec![])).unwrap();
+    let mut silent = editor.project().clone();
+    assert_eq!(
+        silent.midi_source(clip).unwrap().pattern_length(36),
+        Some(8)
+    );
+    let hit = MidiNoteInsert {
+        active: true,
+        start: BeatTime::ZERO,
+        duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
+        pitch: 36,
+        channel: 0,
+        velocity: 99,
+    };
+    for command in [
+        change(128, 2, vec![]),
+        change(36, 0, vec![]),
+        change(36, 4097, vec![]),
+        change(38, 4, vec![hit]),
+    ] {
+        assert!(editor.execute(command).is_err());
+        assert_eq!(editor.project(), &silent);
+    }
+    editor
+        .execute(change(
+            36,
+            4,
+            (0..4)
+                .map(|i| MidiNoteInsert {
+                    start: BeatTime::from_quarters(i).unwrap(),
+                    ..hit
+                })
+                .collect(),
+        ))
+        .unwrap();
+    let filled = editor.project().clone();
+    assert_eq!(
+        filled.midi_source(clip).unwrap().pattern_length(36),
+        Some(4)
+    );
+    assert_eq!(filled.midi_source(clip).unwrap().notes().len(), 4);
+    assert!(editor.undo());
+    // Undo retains the allocated note IDs to prevent reuse.
+    silent.next_id = filled.next_id;
+    assert_eq!(editor.project(), &silent);
+    assert!(editor.redo());
+    assert_eq!(editor.project(), &filled);
+}

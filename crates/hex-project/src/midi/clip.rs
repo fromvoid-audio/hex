@@ -40,6 +40,7 @@ pub struct MidiSource {
     pub(crate) loop_end: BeatTime,
     pub(crate) looping: bool,
     pub(crate) one_shot_boundary: MidiOneShotBoundary,
+    pub(crate) pattern_lengths: Vec<(u8, u16)>,
 }
 
 impl std::ops::Deref for MidiSource {
@@ -98,6 +99,12 @@ impl MidiSourceIdentity {
                     .capacity()
                     .checked_mul(std::mem::size_of::<MidiNote>())?,
             )?
+            .checked_add(
+                self.0
+                    .pattern_lengths
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<(u8, u16)>())?,
+            )?
             .checked_add(note_expr_bytes)?
             .checked_add(lane_bytes)?
             .checked_add(4usize.checked_mul(std::mem::size_of::<usize>())?)?
@@ -128,6 +135,41 @@ impl std::hash::Hash for MidiSourceIdentity {
 }
 
 impl MidiSource {
+    /// Largest supported per-pad cycle, measured in sixteenth-note trigs.
+    pub const MAX_PATTERN_TRIGS: u16 = 4096;
+
+    /// Sorted by receive pitch. These are clip-local editing settings, independent
+    /// of shared note content. Missing pitches use the editor's default cycle.
+    pub fn pattern_lengths(&self) -> &[(u8, u16)] {
+        &self.pattern_lengths
+    }
+
+    pub fn pattern_length(&self, pitch: u8) -> Option<u16> {
+        self.pattern_lengths
+            .binary_search_by_key(&pitch, |row| row.0)
+            .ok()
+            .map(|index| self.pattern_lengths[index].1)
+    }
+
+    pub(crate) fn validated_pattern_lengths(
+        lengths: Vec<(u8, u16)>,
+    ) -> Result<Vec<(u8, u16)>, Invalid> {
+        if lengths.len() > 128 || lengths.windows(2).any(|p| p[0].0 >= p[1].0) {
+            return Err(Invalid("pattern pitches must be unique and ascending"));
+        }
+        for &(pitch, trigs) in &lengths {
+            Self::validate_pattern_length(pitch, trigs)?;
+        }
+        Ok(lengths)
+    }
+
+    pub(super) fn validate_pattern_length(pitch: u8, trigs: u16) -> Result<(), Invalid> {
+        if pitch > 127 || !(1..=Self::MAX_PATTERN_TRIGS).contains(&trigs) {
+            return Err(Invalid("invalid pattern pitch or trig count"));
+        }
+        Ok(())
+    }
+
     /// Translate authored source coordinates together. The clip owner shifts
     /// its placement-local gain and can override play start for a left trim.
     pub(crate) fn prepend(&mut self, prefix: BeatTime) -> Result<(), Invalid> {
@@ -221,6 +263,7 @@ impl MidiSource {
             loop_end: source_length,
             looping: false,
             one_shot_boundary: MidiOneShotBoundary::SourceEnd,
+            pattern_lengths: Vec::new(),
         }
     }
 }

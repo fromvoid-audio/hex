@@ -11,6 +11,7 @@ pub(crate) fn fixture(oracle: bool) -> Project {
     clip.playback_offset_raw = if oracle { 0 } else { 3 * Q / 16 };
     clip.source = MidiSourceSnapshot {
         one_shot_boundary: hex_project::MidiOneShotBoundary::SourceEnd,
+        pattern_lengths: Vec::new(),
         source_length_raw: Q / 4,
         source_start_raw: if oracle { 3 * Q / 16 } else { 0 },
         loop_start_raw: Q / 16,

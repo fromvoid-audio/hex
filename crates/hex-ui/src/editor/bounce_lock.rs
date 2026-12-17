@@ -688,6 +688,7 @@ impl BounceLock {
             | MidiCommand::AddMidiNote { clip: id, .. }
             | MidiCommand::AddMidiNotes { clip: id, .. }
             | MidiCommand::AddMidiNotesWithExpression { clip: id, .. }
+            | MidiCommand::SetMidiPatternLength { clip: id, .. }
             | MidiCommand::EditMidiNotesWithExpression { clip: id, .. }
             | MidiCommand::EditMidiNotes { clip: id, .. }
             | MidiCommand::EditMidiNotesWithSourceExtent { clip: id, .. }
