@@ -81,6 +81,7 @@ pub fn project_with_tracks(
                 active: true,
                 playback_offset_raw: 0,
                 one_shot_boundary: hex_project::MidiOneShotBoundary::SourceEnd,
+                pattern_lengths: Vec::new(),
                 volume: hex_project::MidiClipVolume::default(),
                 name: "clip".into(),
                 flavor: hex_project::ClipFlavor::default(),
@@ -112,6 +113,7 @@ pub fn project_with_tracks(
                     name: format!("session {index:03}"),
                     source: MidiSourceSnapshot {
                         one_shot_boundary: hex_project::MidiOneShotBoundary::SourceEnd,
+                        pattern_lengths: Vec::new(),
                         source_length_raw: 4 << 32,
                         source_start_raw: 0,
                         loop_start_raw: 0,
@@ -218,6 +220,7 @@ pub fn finite_oracle(
                 active: true,
                 playback_offset_raw: 0,
                 one_shot_boundary: clip.source.one_shot_boundary,
+                pattern_lengths: clip.source.pattern_lengths.clone(),
                 volume: hex_project::MidiClipVolume::default(),
                 name: "clip".into(),
                 flavor: hex_project::ClipFlavor::default(),

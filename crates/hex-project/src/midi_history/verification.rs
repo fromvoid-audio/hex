@@ -34,6 +34,7 @@ pub(super) fn source_window_matches(a: &MidiSource, b: &MidiSource) -> bool {
         loop_start,
         loop_end,
         looping,
+        pattern_lengths,
         one_shot_boundary,
     } = a;
     (
@@ -41,12 +42,14 @@ pub(super) fn source_window_matches(a: &MidiSource, b: &MidiSource) -> bool {
         *loop_start,
         *loop_end,
         *looping,
+        pattern_lengths,
         *one_shot_boundary,
     ) == (
         b.source_start,
         b.loop_start,
         b.loop_end,
         b.looping,
+        &b.pattern_lengths,
         b.one_shot_boundary,
     )
 }
@@ -274,6 +277,7 @@ pub(super) fn birth_source(
         copied.is_none()
             && flavor == crate::ClipFlavor::default()
             && source.notes.is_empty()
+            && source.pattern_lengths.is_empty()
             && source.source_length == length
             && source.source_start == BeatTime::ZERO
             && source.loop_start == BeatTime::ZERO

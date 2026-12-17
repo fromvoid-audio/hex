@@ -150,6 +150,15 @@ pub enum MidiCommand {
         remove: Vec<NoteId>,
         insert: Vec<MidiExpressiveNoteInsert>,
     },
+    /// Change one pad's cycle and its expanded gates in one history step.
+    /// Both note lists may be empty, including for a silent pad.
+    SetMidiPatternLength {
+        clip: ClipId,
+        pitch: u8,
+        trigs: u16,
+        remove: Vec<NoteId>,
+        insert: Vec<MidiNoteInsert>,
+    },
     /// Atomically remove and author notes in one MIDI source as one history step.
     /// Insertions use the same destructive same-pitch rule as `AddMidiNotes`.
     EditMidiNotes {

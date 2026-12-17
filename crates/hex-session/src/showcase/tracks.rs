@@ -122,6 +122,7 @@ fn midi_clip(
         active: true,
         playback_offset_raw: 0,
         one_shot_boundary: MidiOneShotBoundary::SourceEnd,
+        pattern_lengths: Vec::new(),
         volume: MidiClipVolume::default(),
         name: name.to_owned(),
         flavor: ClipFlavor::default(),
@@ -552,6 +553,7 @@ pub(super) fn build_session(
                 name: "chorus lead".into(),
                 source: MidiSourceSnapshot {
                     one_shot_boundary: MidiOneShotBoundary::SourceEnd,
+                    pattern_lengths: Vec::new(),
                     source_length_raw: beat(8, 1)?.raw(),
                     source_start_raw: 0,
                     loop_start_raw: 0,

@@ -224,6 +224,7 @@ impl Command {
                 | MidiCommand::AddMidiNote { clip, .. }
                 | MidiCommand::AddMidiNotes { clip, .. }
                 | MidiCommand::SetMidiNotesActive { clip, .. }
+                | MidiCommand::SetMidiPatternLength { clip, .. }
                 | MidiCommand::EditMidiNotes { clip, .. }
                 | MidiCommand::EditMidiNotesWithSourceExtent { clip, .. }
                 | MidiCommand::DuplicateMidiSourceRange { clip, .. }

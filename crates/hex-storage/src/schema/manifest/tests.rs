@@ -3996,3 +3996,145 @@ fn grouped_silent_repeat_fragments_round_trip() {
         editor.project().snapshot()
     );
 }
+
+#[test]
+fn schema_164_pattern_lengths_migrate_save_reopen_and_reject_malformed_rows() {
+    use hex_project::{ClipCommand, MidiCommand};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(MidiCommand::AddMidiTrack { name: "kit".into() }.into())
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let length = BeatTime::from_quarters(4).unwrap();
+    let Created::Clip(arrange) = editor
+        .execute(
+            MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("arrangement")
+    };
+    let Created::Scene(scene) = editor
+        .execute(
+            ClipCommand::AddScene {
+                name: "verse".into(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let Created::SessionClip(session) = editor
+        .execute(
+            ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "beat".into(),
+                source_length: length,
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("session")
+    };
+    editor
+        .execute(
+            MidiCommand::AddMidiNote {
+                clip: arrange,
+                start: BeatTime::ZERO,
+                duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
+                pitch: 36,
+                channel: 0,
+                velocity: 91,
+            }
+            .into(),
+        )
+        .unwrap();
+    // Exercise the preceding wire format with a real multi-stage chain.
+    for offset in [7, 5] {
+        let state = NativeDeviceState::new(
+            DeviceTypeId::from_static("hex.midi.pitch"),
+            1,
+            vec![offset, 0, 127, 0],
+        )
+        .unwrap();
+        editor
+            .execute(hex_project::DeviceCommand::InsertMidiProcessor { track, state }.into())
+            .unwrap();
+    }
+    let dir = crate::test_temp::TempDir::new("hex-pattern-lengths");
+    let old = dir.join("old.hex");
+    assert_eq!(crate::schema_version_for(editor.project()), 163);
+    crate::save_new(&old, editor.project()).unwrap();
+    let original = std::fs::read(&old).unwrap();
+    let (legacy, token) = crate::load_with_token(&old).unwrap();
+    assert_eq!(&legacy, editor.project());
+    assert!(
+        legacy
+            .midi_source(arrange)
+            .unwrap()
+            .pattern_lengths()
+            .is_empty()
+    );
+    let mut editor = Editor::new(legacy, 16).unwrap();
+    for (clip, pitch, trigs) in [(session, 36, 7), (arrange, 42, 8), (arrange, 36, 2)] {
+        editor
+            .execute(
+                MidiCommand::SetMidiPatternLength {
+                    clip,
+                    pitch,
+                    trigs,
+                    remove: vec![],
+                    insert: vec![],
+                }
+                .into(),
+            )
+            .unwrap();
+        assert_eq!(crate::schema_version_for(editor.project()), 164);
+    }
+    assert!(token.requires_save_confirmation(editor.project()).unwrap());
+    let new = dir.join("pattern.hex");
+    crate::save_new(&new, editor.project()).unwrap();
+    let (reopened, token) = crate::load_with_token(&new).unwrap();
+    assert_eq!(&reopened, editor.project());
+    assert!(!token.requires_save_confirmation(&reopened).unwrap());
+    assert_eq!(
+        reopened.midi_source(session).unwrap().pattern_lengths(),
+        &[(36, 7)]
+    );
+    assert_eq!(
+        reopened.midi_source(arrange).unwrap().pattern_lengths(),
+        &[(36, 2), (42, 8)]
+    );
+    assert_eq!(std::fs::read(&old).unwrap(), original);
+    let bytes = crate::encode(&reopened).unwrap();
+    let mut json: Value = serde_json::from_slice(&bytes).unwrap();
+    json["version"] = 163.into();
+    json["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|v| v != "midi_pattern_lengths");
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+    let wire = String::from_utf8(bytes).unwrap();
+    for bad in [
+        "[]",
+        "[[36,0]]",
+        "[[128,4]]",
+        "[[36,4097]]",
+        "[[36,4],[36,8]]",
+        "[[42,8],[36,2]]",
+    ] {
+        let malformed = wire.replace("[[36,2],[42,8]]", bad);
+        assert_ne!(malformed, wire);
+        assert!(crate::decode(malformed.as_bytes()).is_err(), "{bad}");
+    }
+}

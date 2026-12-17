@@ -456,6 +456,37 @@ pub(crate) fn apply(project: &mut Project, command: MidiCommand) -> Result<Creat
             remove,
             insert,
         } => crate::midi_batch::edit_with_source_extent(project, clip, remove, insert),
+        MidiCommand::SetMidiPatternLength {
+            clip,
+            pitch,
+            trigs,
+            remove,
+            insert,
+        } => {
+            MidiSource::validate_pattern_length(pitch, trigs)?;
+            let source = project
+                .midi_source(clip)
+                .ok_or(Invalid("midi clip no longer exists"))?;
+            if insert.iter().any(|note| note.pitch != pitch)
+                || source
+                    .sorted_removals(&remove)?
+                    .iter()
+                    .any(|&i| source.notes()[i].pitch() != pitch)
+            {
+                return Err(Invalid("pattern edits must target one pad"));
+            }
+            let created = if remove.is_empty() && insert.is_empty() {
+                Created::None
+            } else {
+                crate::midi_batch::edit(project, clip, remove, insert)?
+            };
+            let lengths = &mut project.midi_source_mut(clip)?.pattern_lengths;
+            match lengths.binary_search_by_key(&pitch, |row| row.0) {
+                Ok(index) => lengths[index].1 = trigs,
+                Err(index) => lengths.insert(index, (pitch, trigs)),
+            }
+            Ok(created)
+        }
         MidiCommand::EditMidiNotes {
             clip,
             remove,

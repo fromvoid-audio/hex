@@ -1,4 +1,4 @@
-//! Clip-local drum programming. Only the chosen cycle lengths are view state.
+//! Clip-local drum programming. Cycle lengths belong to the clip even on silent pads.
 //! Every edit expands to ordinary notes in one history transaction. Never fold
 //! a lane that has diverged through piano-roll edits or Undo.
 use super::*;
@@ -6,13 +6,12 @@ use crate::editor::{midi_pending_drag::Frozen, midi_source_controls::SourceValue
 use hex_project::{ClipId, MidiCommand, MidiNote, MidiNoteInsert, MidiNoteUpdate};
 
 const STEP: u64 = BeatTime::ONE.raw() / 4;
-const MAX_STEPS: usize = 4096;
+const MAX_STEPS: usize = hex_project::MidiSource::MAX_PATTERN_TRIGS as usize;
 const PAGE: usize = 16;
 
 #[derive(Default)]
 pub(in crate::editor) struct State {
     pub(super) enabled: bool,
-    lengths: std::collections::BTreeMap<u8, usize>,
     page: usize,
     drag: Option<Drag>,
 }
@@ -188,7 +187,7 @@ impl<'a> Lane<'a> {
         })
     }
 
-    fn resize(&self, clip: ClipId, length: usize) -> Option<MidiCommand> {
+    fn resize(&self, clip: ClipId, length: usize) -> MidiCommand {
         let mut remove = Vec::new();
         let mut insert = Vec::new();
         for i in length..self.grid.count {
@@ -203,11 +202,13 @@ impl<'a> Lane<'a> {
                 insert.push(self.grid.insert(self.pitch, i, velocity))
             }
         }
-        (!remove.is_empty() || !insert.is_empty()).then_some(MidiCommand::EditMidiNotes {
+        MidiCommand::SetMidiPatternLength {
             clip,
+            pitch: self.pitch,
+            trigs: length as u16,
             remove,
             insert,
-        })
+        }
     }
 }
 
@@ -240,15 +241,12 @@ impl EditorView {
     fn pattern_lane(&self, clip: ClipId, pitch: u8) -> Option<Lane<'_>> {
         let project = &self.state.as_ref()?.project;
         let grid = Grid::new(SourceValues::for_clip(project, clip)?)?;
+        let source = project.midi_source(clip)?;
         Lane::read(
             grid,
             pitch,
-            project
-                .midi_source(clip)?
-                .notes()
-                .iter()
-                .filter(|n| n.pitch() == pitch),
-            self.midi_editor.pattern.lengths.get(&pitch).copied(),
+            source.notes().iter().filter(|n| n.pitch() == pitch),
+            source.pattern_length(pitch).map(usize::from),
         )
     }
 
@@ -279,7 +277,7 @@ impl EditorView {
         &self,
         clip: ClipId,
         values: SourceValues,
-        notes: &[MidiNote],
+        source: &hex_project::MidiSource,
         cx: &mut Context<Self>,
     ) -> Div {
         use theme::PaletteRole::{Background, Border, Primary, Raised, Surface, Text};
@@ -371,7 +369,7 @@ impl EditorView {
             .min_h_0()
             .overflow_y_scroll();
         let mut by_pitch: [Vec<_>; 128] = std::array::from_fn(|_| Vec::new());
-        for note in notes {
+        for note in source.notes() {
             by_pitch[usize::from(note.pitch())].push(note)
         }
         for pad in keys.pads.iter().flatten() {
@@ -388,7 +386,7 @@ impl EditorView {
                 grid,
                 pitch,
                 by_pitch[usize::from(pitch)].iter().copied(),
-                state.lengths.get(&pitch).copied(),
+                source.pattern_length(pitch).map(usize::from),
             ) else {
                 rows = rows.child(row.child(theme::text("edit complex notes in piano roll")));
                 continue;
@@ -418,12 +416,8 @@ impl EditorView {
                         if current.length != length || next > current.grid.count {
                             return;
                         }
-                        if let Some(command) = current.resize(clip, next)
-                            && !v.enqueue(Request::Edit(command.into()))
-                        {
-                            return;
-                        }
-                        v.midi_editor.pattern.lengths.insert(pitch, next);
+                        let command = current.resize(clip, next);
+                        v.enqueue(Request::Edit(command.into()));
                         cx.notify();
                     }))
             };
@@ -586,6 +580,50 @@ mod tests {
         click(&mut visual, "pattern-39-8");
         pump(&editor, &mut visual);
         click(&mut visual, "pattern-36-2");
+        pump(&editor, &mut visual);
+        editor.update(&mut visual, |v, _| {
+            assert!(
+                v.enqueue(Request::Edit(
+                    MidiCommand::PlaceMidiClip {
+                        track: v.selected_track.unwrap(),
+                        start: BeatTime::from_quarters(4).unwrap(),
+                        length: BeatTime::from_quarters(4).unwrap(),
+                    }
+                    .into()
+                ))
+            );
+        });
+        pump(&editor, &mut visual);
+        editor.update(&mut visual, |v, cx| {
+            let other = v
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(v.selected_track.unwrap())
+                .unwrap()
+                .midi_clips()[1]
+                .id();
+            assert_ne!(other, clip);
+            v.selected_clip = Some(other);
+            cx.notify();
+        });
+        visual.run_until_parked();
+        click(&mut visual, "show drum pattern");
+        click(&mut visual, "pattern-36-4");
+        pump(&editor, &mut visual);
+        editor.update(&mut visual, |v, cx| {
+            assert_eq!(
+                v.pattern_lane(v.detail_clip_id().unwrap(), 36)
+                    .unwrap()
+                    .length,
+                4
+            );
+            v.selected_clip = Some(clip);
+            cx.notify();
+        });
+        visual.run_until_parked();
+        click(&mut visual, "show drum pattern");
         click(&mut visual, "pattern-36-trig-0");
         visual.run_until_parked();
         editor.read_with(&visual, |v, _| {

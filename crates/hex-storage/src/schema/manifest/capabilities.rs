@@ -2,6 +2,18 @@
 use super::features::{SCHEMA_FEATURES, SUPPORTED_CAPABILITIES};
 use crate::{Project, StorageError};
 
+pub(crate) fn contains_midi_pattern_lengths(project: &Project) -> bool {
+    project
+        .tracks()
+        .iter()
+        .flat_map(|track| track.midi_clips())
+        .any(|clip| !clip.source().pattern_lengths().is_empty())
+        || project.session_cells().iter().any(|cell| {
+            matches!(cell.content(),
+        hex_project::SessionCellContent::Midi(clip) if !clip.source().pattern_lengths().is_empty())
+        })
+}
+
 /// True when `project` carries any clip MIDI CC/pitch-bend lanes or non-default
 /// per-note MPE expression, requiring schema 127 (`midi_expression`).
 pub(crate) fn contains_midi_expression(project: &Project) -> bool {

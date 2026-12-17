@@ -1,5 +1,15 @@
 use super::*;
 
+pub(super) fn read_pattern_lengths<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<(u8, u16)>, D::Error> {
+    let lengths = bounded(d, 128)?;
+    if lengths.is_empty() {
+        return Err(serde::de::Error::custom("omit empty midi pattern lengths"));
+    }
+    Ok(lengths)
+}
+
 // ---------------------------------------------------------------------------
 // MIDI clips, notes, volume curves
 // ---------------------------------------------------------------------------
@@ -332,6 +342,8 @@ pub(in super::super) struct MidiClipDtoSer<'a> {
     content_view: Option<ContentWindowDto>,
     active: bool,
     playback_offset_raw: u64,
+    #[serde(skip_serializing_if = "<[(u8, u16)]>::is_empty")]
+    pattern_lengths: &'a [(u8, u16)],
     one_shot_boundary: OneShotBoundaryDto,
     volume: MidiVolumeDto,
     name: &'a str,
@@ -356,6 +368,8 @@ pub(in super::super) struct MidiClipDtoDe {
     content_view: Option<ContentWindowDto>,
     active: bool,
     playback_offset_raw: u64,
+    #[serde(default, deserialize_with = "super::midi::read_pattern_lengths")]
+    pattern_lengths: Vec<(u8, u16)>,
     one_shot_boundary: OneShotBoundaryDto,
     volume: MidiVolumeDto,
     name: String,
@@ -381,6 +395,7 @@ impl<'a> MidiClipDtoSer<'a> {
             content_view: clip.content_view().map(ContentWindowDto::from),
             active: clip.active(),
             playback_offset_raw: clip.playback_offset().raw(),
+            pattern_lengths: source.pattern_lengths(),
             one_shot_boundary: match source.one_shot_boundary() {
                 MidiOneShotBoundary::SourceEnd => OneShotBoundaryDto::SourceEnd,
                 MidiOneShotBoundary::LoopEnd => OneShotBoundaryDto::LoopEnd,
@@ -420,6 +435,7 @@ impl MidiClipDtoDe {
             content_view: self.content_view.map(ContentWindow::try_from).transpose()?,
             active: self.active,
             playback_offset_raw: self.playback_offset_raw,
+            pattern_lengths: self.pattern_lengths,
             one_shot_boundary: match self.one_shot_boundary {
                 OneShotBoundaryDto::SourceEnd => MidiOneShotBoundary::SourceEnd,
                 OneShotBoundaryDto::LoopEnd => MidiOneShotBoundary::LoopEnd,
