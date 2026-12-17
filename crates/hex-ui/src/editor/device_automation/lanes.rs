@@ -443,33 +443,59 @@ impl Lanes {
         project: &'a Project,
         target: Target,
     ) -> &'a [AutomationPoint] {
-        if let Some(draft) = self.draft.as_ref().filter(|draft| draft.target == target) {
-            return &draft.points;
+        self.preview_points(|candidate| candidate == target)
+            .unwrap_or_else(|| {
+                project
+                    .device(target.device)
+                    .and_then(|device| device.automation_target(target.kind))
+                    .map_or(&[], |lane| lane.points.as_slice())
+            })
+    }
+
+    /// An empty preview means deletion. No preview leaves the canonical lane in charge.
+    pub(in crate::editor) fn parameter_preview(
+        &self,
+        generation: u64,
+        device: &Device,
+        kind: DeviceAutomationTarget,
+        vst3_class: Option<[u8; 16]>,
+    ) -> Option<&[AutomationPoint]> {
+        self.preview_points(|target| {
+            target.generation == generation
+                && target.device == device.id()
+                && target.kind == kind
+                && target.vst3_class == vst3_class
+                && target
+                    .provider
+                    .is_none_or(|provider| provider == device.state().type_id())
+        })
+    }
+
+    fn preview_points(&self, matches: impl Fn(Target) -> bool) -> Option<&[AutomationPoint]> {
+        if let Some(draft) = self.draft.as_ref().filter(|draft| matches(draft.target)) {
+            return Some(&draft.points);
         }
         if let Some(draft) = self
             .curve_draft
             .as_ref()
-            .filter(|draft| draft.target == target)
+            .filter(|draft| matches(draft.target))
         {
-            return &draft.points;
+            return Some(&draft.points);
         }
         if let Some(draft) = self
             .transform_draft
             .as_ref()
-            .filter(|draft| draft.target == target)
+            .filter(|draft| matches(draft.target))
         {
-            return &draft.points;
+            return Some(&draft.points);
         }
         if let Some(pending) = self
             .pending
             .as_ref()
-            .filter(|pending| pending.target == target)
+            .filter(|pending| matches(pending.target))
         {
-            return &pending.points;
+            return Some(&pending.points);
         }
-        project
-            .device(target.device)
-            .and_then(|device| device.automation_target(target.kind))
-            .map_or(&[], |lane| lane.points.as_slice())
+        None
     }
 }

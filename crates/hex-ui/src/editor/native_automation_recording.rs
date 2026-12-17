@@ -585,6 +585,11 @@ mod tests {
                 .any(|(_, background)| *background == recording)
         };
         assert!(!red_header(&mut visual));
+        let red = gpui::solid_background(gpui::rgb(
+            crate::theme::element_colors(&visual, hex_project::ElementColor::Red).accent,
+        ));
+        let mark = "device-automation-indicator";
+        assert!(visual.debug_bounds(mark).is_none());
         let shows_trace = |visual: &mut gpui::VisualTestContext| {
             assert!(visual.debug_bounds(selector).is_some());
             visual
@@ -630,6 +635,7 @@ mod tests {
             "confirmed values should be visible"
         );
         assert!(red_header(&mut visual));
+        assert_eq!(visual.rendered_background(mark), Some(red));
         editor.update(&mut visual, |view, cx| {
             let mut completion = super::super::arrangement_main_track_ui_test::completed_event(
                 view.state.as_ref().unwrap(),
@@ -657,6 +663,7 @@ mod tests {
             "append or unrelated completion retired the trace"
         );
         assert!(!red_header(&mut visual));
+        assert_eq!(visual.rendered_background(mark), Some(red));
         editor.update(&mut visual, |view, cx| {
             let state = view.state.as_ref().unwrap();
             let tempo = state.project.tempo_map();
@@ -710,6 +717,7 @@ mod tests {
             !shows_trace(&mut visual),
             "the red trace outlived canonical install"
         );
+        assert_eq!(visual.rendered_background(mark), Some(red));
     }
 
     #[gpui::test]

@@ -1,4 +1,4 @@
-//! Active and overridden visual accents for canonical device automation.
+//! Active and overridden visual accents for live and committed device automation.
 use super::{DeviceId, EditorView, NativeDeviceClass, theme};
 use gpui::{div, prelude::*, px, rgb};
 use hex_lattice_contract::{DeviceAutomationTarget, ParameterId};
@@ -43,10 +43,34 @@ pub(super) fn state(
     let Some(device) = device else {
         return State::None;
     };
+    if view.has_recorded_parameter_preview(device, target)
+        || (target == DeviceAutomationTarget::HostBypass
+            && view.recording.console_automation.is_lane_latched(
+                hex_session::automation_pass::AutomationPassLaneKey::NativeDevice {
+                    device: device.id(),
+                    target,
+                },
+            ))
+    {
+        return State::Active;
+    }
+    let preview = view.tracks.automation_view.devices.parameter_preview(
+        view.project_generation,
+        device,
+        target,
+        vst3_class,
+    );
+    if matches!(preview, Some([])) {
+        return State::None;
+    }
     let Some(lane) = authored(Some(device), target)
         .filter(|lane| vst3_class.is_none_or(|class| lane.vst3_class == Some(class)))
     else {
-        return State::None;
+        return if preview.is_some() {
+            State::Active
+        } else {
+            State::None
+        };
     };
     match view.pending_device_automation_read_selection(
         device.id(),

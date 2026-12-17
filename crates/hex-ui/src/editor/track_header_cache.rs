@@ -38,6 +38,7 @@ struct HeaderKey {
     processing_bypassed: bool,
     has_processing: bool,
     audio_armed: bool,
+    writing_automation: bool,
     sample_armed: bool,
     resident_layout: bool,
     show_track_latency: bool,
@@ -312,6 +313,7 @@ impl EditorView {
             processing_bypassed: track.processing_bypassed(),
             has_processing: track.has_processing_devices(),
             audio_armed: self.is_track_armed(track_id),
+            writing_automation: self.writing_track_automation(track_id),
             sample_armed: self
                 .device_panel
                 .sample_recorder
