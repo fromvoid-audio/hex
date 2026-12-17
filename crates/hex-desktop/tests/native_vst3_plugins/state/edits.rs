@@ -66,6 +66,14 @@ fn hold_graph_publication(
     let (ready, resume, busy) = h.probe_next_native_publication();
     h.service.submit(request).unwrap();
     graph_publication_ready(h, &ready);
+    hold_prepared_graph(h, resume, busy)
+}
+
+pub(in crate::plugins) fn hold_prepared_graph(
+    h: &ResidentHarness,
+    resume: mpsc::SyncSender<()>,
+    busy: mpsc::Receiver<()>,
+) -> (mpsc::SyncSender<()>, std::thread::JoinHandle<()>) {
     let (held, observed_hold) = mpsc::sync_channel(1);
     let (release, released) = mpsc::sync_channel(1);
     let holder = h.hold_native_work_on_control(held, released);

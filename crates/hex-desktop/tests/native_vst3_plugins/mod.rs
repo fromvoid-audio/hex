@@ -1991,10 +1991,22 @@ fn check_bus_reorder_history(bus: ReorderBus, playing: bool) {
         (Request::Undo, [utility, native]),
         (Request::Redo, [native, utility]),
     ] {
+        let mut contention = (playing && matches!(bus, ReorderBus::Return))
+            .then(|| h.probe_next_native_publication());
         h.service.submit(request).unwrap();
         let deadline = Instant::now() + Duration::from_secs(2);
         let installed = 'events: loop {
             h.pump();
+            if contention
+                .as_ref()
+                .is_some_and(|(ready, _, _)| ready.try_recv().is_ok())
+            {
+                let (_, resume, busy) = contention.take().unwrap();
+                let (release, holder) = state::edits::hold_prepared_graph(&h, resume, busy);
+                release.send(()).unwrap();
+                holder.join().unwrap();
+                assert_eq!(installed_source(&h), source);
+            }
             while let Ok(event) = h.service.try_event() {
                 assert!(
                     event.error.is_none(),
@@ -2017,6 +2029,7 @@ fn check_bus_reorder_history(bus: ReorderBus, playing: bool) {
             std::thread::sleep(Duration::from_millis(1));
         };
         let current = installed_source(&h);
+        assert!(contention.is_none());
         let receipt = installed.device_insert_complete.expect("bus move receipt");
         assert_eq!(receipt.outcome, DeviceInsertOutcome::Installed);
         assert_eq!(current.context, receipt.submission.context);
