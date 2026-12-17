@@ -41,6 +41,18 @@ impl Drop for Fixture {
 fn percentile(sorted: &[u128], percent: usize) -> u128 {
     sorted[(sorted.len() * percent).div_ceil(100).max(1) - 1]
 }
+
+// Only one page is demanded at a time. A failed lookahead must not become
+// direct demand and compete for the same turnover buffer on every poll.
+fn retry_demand(key: PageKey, failure: StreamFailure) -> Result<bool, Box<dyn Error>> {
+    match (failure.kind, failure.key) {
+        (StreamFailureKind::CapacityExhausted, hex_engine::StreamResourceKey::Audio(source)) => {
+            Ok(source == key.source && failure.page_index == key.page_index)
+        }
+        _ => Err(format!("unexpected worker failure: {failure:?}").into()),
+    }
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let mut arguments = std::env::args_os().skip(1);
     let (pages_count, long_source) = match arguments.next().as_deref() {
@@ -220,20 +232,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
                 runtime.pump_ready(128);
                 let count = runtime.take_failures(&mut failures);
-                for failure in &failures[..count] {
-                    match (failure.kind, failure.key) {
-                        (
-                            StreamFailureKind::CapacityExhausted,
-                            hex_engine::StreamResourceKey::Audio(source),
-                        ) => {
-                            runtime.request_page(source, failure.page_index);
-                            capacity_retries += 1;
-                        }
-                        _ => return Err(format!("unexpected worker failure: {failure:?}").into()),
+                for &failure in &failures[..count] {
+                    if retry_demand(*key, failure)? {
+                        runtime.request_page(key.source, key.page_index);
+                        runtime.wake_worker();
+                        capacity_retries += 1;
                     }
-                }
-                if count > 0 {
-                    runtime.wake_worker();
                 }
                 thread::sleep(Duration::from_micros(100));
             }
@@ -310,5 +314,37 @@ fn main() -> Result<(), Box<dyn Error>> {
             + report.worker_pages_reclaimed,
         report.page_buffers
     );
+    Ok(())
+}
+
+#[test]
+fn retry_only_the_current_page_on_pool_pressure() -> Result<(), Box<dyn Error>> {
+    let mut editor = Editor::new(Project::new(RATE)?, 1)?;
+    let Created::Asset(asset) =
+        editor.execute(Command::from(hex_project::ClipCommand::AddAsset {
+            path: "turnover.wav".into(),
+            sample_rate: RATE,
+            frames: 8192,
+        }))?
+    else {
+        panic!("expected an asset")
+    };
+    let key = PageKey {
+        source: StreamSourceKey::new(1, asset),
+        page_index: 0,
+    };
+    let mut failure = StreamFailure {
+        key: key.source.into(),
+        page_index: 0,
+        kind: StreamFailureKind::CapacityExhausted,
+    };
+    assert!(retry_demand(key, failure)?);
+    failure.page_index = 1;
+    assert!(!retry_demand(key, failure)?);
+    failure.page_index = 0;
+    failure.key = StreamSourceKey::new(2, asset).into();
+    assert!(!retry_demand(key, failure)?);
+    failure.kind = StreamFailureKind::DecodeFailed;
+    assert!(retry_demand(key, failure).is_err());
     Ok(())
 }

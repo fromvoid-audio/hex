@@ -24,6 +24,8 @@ class AwayStressTests(unittest.TestCase):
             ("hex-audio", "stream_publication", "allocation-probe,stream-test-support"),
             ("hex-stream", "read_fault_gate", "test-support,allocation-probe"),
             ("hex-stream", "worker_runtime", "test-support,allocation-probe"),
+            ("hex-stream", "warped_streaming", "test-support,allocation-probe"),
+            ("hex-stream", "callback_allocations", "test-support,allocation-probe"),
         ):
             build.assert_any_call(package, target, features)
             check = next(check for command, check in cases if command == [target, "--test-threads=1"])
@@ -32,6 +34,22 @@ class AwayStressTests(unittest.TestCase):
                 check("test result: ok. 0 passed; 0 failed; 0 ignored;")
             with self.assertRaises(ValueError):
                 check("test result: ok. 1 passed; 0 failed; 1 ignored;")
+
+    def test_long_turnover_requires_sustained_pcm_and_buffer_return(self):
+        with patch.object(away_stress, "build", side_effect=lambda pkg, name, *a, **kw: name):
+            cases = away_stress.workloads("scratch")
+        check = next(check for command, check in cases
+                     if command == ["profile_active_turnover", "--sustained-long"])
+        report = ("sources=100 source_frames=17000000 first_page=2048 pages_each=128 full_pcm=exact\n"
+                  "shutdown_joined=true accounted_buffers=201/201")
+        check(report)
+        for field in ("sources=100", "source_frames=17000000", "first_page=2048",
+                      "pages_each=128", "full_pcm=exact",
+                      "shutdown_joined=true", "accounted_buffers=201/201"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                check(report.replace(field, field.split("=")[0] + "=0"))
+        with self.assertRaises(ValueError):
+            check(report.replace("201/201", "200/201"))
 
     def test_browser_requires_both_final_results_even_when_timings_are_present(self):
         output = ("mode shared; 2 files; step 0 ms; output 48000 hz\n"
