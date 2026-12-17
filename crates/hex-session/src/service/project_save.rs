@@ -11,7 +11,7 @@ use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 mod version;
-pub(super) use version::save_version;
+pub(super) use version::{reuse_build, save_version};
 
 pub(super) fn save_as(
     path: PathBuf,

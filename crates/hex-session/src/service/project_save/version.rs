@@ -1,7 +1,36 @@
-//! Ordinary Save advances the active document only after exclusive publication.
+//! Ordinary Save reuses the latest build for one hour after publication.
 //! The sibling scan selects a candidate. It never grants overwrite permission.
 
 use super::*;
+use std::time::SystemTime;
+
+/// Only the bound, latest numbered file can use the normal guarded Save Current
+/// path. A clock rollback, missing stamp or newer sibling starts a new build.
+pub(in crate::service) fn reuse_build(
+    handle: &DocumentHandle,
+    now: SystemTime,
+    cancellation: &RequestCancellation,
+) -> Result<bool, String> {
+    let Some(age) = handle
+        .build_start
+        .and_then(|start| now.duration_since(start).ok())
+    else {
+        return Ok(false);
+    };
+    if age >= Duration::from_secs(3600) || handle.token.requires_format_upgrade() {
+        return Ok(false);
+    }
+    let Some((_, digits)) = handle
+        .path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .and_then(numbered)
+    else {
+        return Ok(false);
+    };
+    let (_, highest) = highest_version(&handle.path, cancellation)?;
+    Ok(digits.parse::<u64>() == Ok(highest))
+}
 
 pub(in crate::service) fn save_version(
     chosen: Option<PathBuf>,
@@ -25,7 +54,12 @@ pub(in crate::service) fn save_version(
         }
         _ => return Err("project changed · retry saving".into()),
     };
-    publish_destination(destination, false, project, source, recovery, cancellation)
+    let (mut handle, commit) =
+        publish_destination(destination, false, project, source, recovery, cancellation)?;
+    let start = SystemTime::now();
+    hex_storage::project_name::record_build_start(&handle.path, start);
+    handle.build_start = Some(start);
+    Ok((handle, commit))
 }
 
 fn numbered(stem: &str) -> Option<(&str, &str)> {
@@ -34,14 +68,18 @@ fn numbered(stem: &str) -> Option<(&str, &str)> {
         .then_some((base, digits))
 }
 
-fn next_version(path: &Path, cancellation: &RequestCancellation) -> Result<PathBuf, String> {
+const OVERFLOW: &str = "project version number too large · choose a new name with save as";
+
+fn highest_version<'a>(
+    path: &'a Path,
+    cancellation: &RequestCancellation,
+) -> Result<(&'a str, u64), String> {
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
         .ok_or("choose a valid project name with save as")?;
     let (base, digits) = numbered(stem).unwrap_or((stem, "0"));
-    let overflow = "project version number too large · choose a new name with save as";
-    let mut highest = digits.parse::<u64>().map_err(|_| overflow)?;
+    let mut highest = digits.parse::<u64>().map_err(|_| OVERFLOW)?;
     let parent = path.parent().ok_or("project needs a parent folder")?;
     for entry in std::fs::read_dir(parent).map_err(display)? {
         if cancellation.is_cancelled() {
@@ -56,10 +94,15 @@ fn next_version(path: &Path, cancellation: &RequestCancellation) -> Result<PathB
                 .and_then(numbered)
             && other == base
         {
-            highest = highest.max(digits.parse().map_err(|_| overflow)?);
+            highest = highest.max(digits.parse().map_err(|_| OVERFLOW)?);
         }
     }
-    let next = highest.checked_add(1).ok_or(overflow)?;
+    Ok((base, highest))
+}
+
+fn next_version(path: &Path, cancellation: &RequestCancellation) -> Result<PathBuf, String> {
+    let (base, highest) = highest_version(path, cancellation)?;
+    let next = highest.checked_add(1).ok_or(OVERFLOW)?;
     let mut name = std::ffi::OsString::from(format!("{base}_b{next}"));
     if let Some(extension) = path.extension() {
         name.push(".");

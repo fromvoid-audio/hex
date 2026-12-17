@@ -749,7 +749,7 @@ pub enum Request {
     Redo,
     SaveNew(PathBuf),
     /// Ordinary desktop Save. Supply the chosen base only for an untitled
-    /// document. Subsequent saves advance the worker's bound version.
+    /// document. Reuse the latest build for one hour, then advance once.
     SaveVersion(Option<PathBuf>),
     /// Desktop Save As with project-folder placement and managed samples.
     SaveProjectAs {
