@@ -84,7 +84,9 @@ pub(crate) enum Action {
         sequence: u64,
         batch: NativeTransientBatch,
     },
-    Clear,
+    // Only an explicit clear on a valid output may ramp back to authored gain.
+    Release,
+    Invalidate,
     None,
 }
 
@@ -358,7 +360,7 @@ impl Callback {
                         }
                         if self.active == Some(target) {
                             self.active = None;
-                            action = Action::Clear;
+                            action = Action::Invalidate;
                         }
                     } else {
                         self.active = Some(target);
@@ -372,7 +374,11 @@ impl Callback {
                 Command::Clear { target } => {
                     if self.active.is_none() || self.active == Some(target) {
                         self.active = None;
-                        action = Action::Clear;
+                        action = if validate(target).is_ok() {
+                            Action::Release
+                        } else {
+                            Action::Invalidate
+                        };
                     }
                     let receipt = Receipt::Cleared { target };
                     if last_terminal != Some(receipt) {
@@ -396,7 +402,7 @@ impl Callback {
             if last_terminal != Some(receipt) {
                 self.emit(receipt);
             }
-            action = Action::Clear;
+            action = Action::Invalidate;
         }
         action
     }

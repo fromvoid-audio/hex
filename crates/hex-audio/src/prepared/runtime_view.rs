@@ -424,6 +424,12 @@ impl RuntimeMut<'_> {
             Self::Eligible(p) => p.set_live_parameter_preview(batch),
         }
     }
+    pub(super) fn release_live_parameter_preview(&mut self) {
+        match self {
+            Self::Ordinary(p) => p.release_live_parameter_preview(),
+            Self::Eligible(p) => p.release_live_parameter_preview(),
+        }
+    }
     pub(super) fn clear_live_parameter_preview(&mut self) {
         match self {
             Self::Ordinary(p) => p.clear_live_parameter_preview(),

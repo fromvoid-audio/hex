@@ -267,6 +267,11 @@ impl Playback {
             .ok_or(Invalid("live parameter preview requires session playback"))?
             .set_live_parameter_preview(batch)
     }
+    pub fn release_live_parameter_preview(&mut self) {
+        if let Some(runtime) = self.runtime.session_mut() {
+            runtime.release_live_parameter_preview();
+        }
+    }
     pub fn clear_live_parameter_preview(&mut self) {
         if let Some(runtime) = self.runtime.session_mut() {
             runtime.clear_live_parameter_preview();

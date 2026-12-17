@@ -559,7 +559,12 @@ impl Callback {
                         .reject_active(target, RejectReason::SourceChanged);
                 }
             }
-            Action::Clear => {
+            Action::Release => {
+                if let Some(active) = active.as_mut() {
+                    active.playback.release_live_parameter_preview();
+                }
+            }
+            Action::Invalidate => {
                 if let Some(active) = active.as_mut() {
                     active.playback.clear_live_parameter_preview();
                 }

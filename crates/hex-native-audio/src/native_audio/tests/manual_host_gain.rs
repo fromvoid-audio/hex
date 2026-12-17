@@ -57,8 +57,9 @@ fn resident_manual_host_output_gain_gesture_is_continuous_and_reaches_its_target
             sequence,
             value: ParameterValue::Float(db),
         }));
-        assert!(changed.gesture_ack.as_ref().is_some_and(|ack| ack.accepted));
-        applied = wait_gain(&mut h, applied, &mut last, db);
+        let ack = changed.gesture_ack.unwrap();
+        assert!(ack.accepted && ack.key == key && ack.sequence == sequence);
+        assert_live_gain(&mut h, applied, &mut last, db);
     }
     let committed = h.run(Request::device_gesture(GestureRequest::Commit {
         key,
@@ -105,18 +106,38 @@ fn resident_manual_host_output_gain_gesture_is_continuous_and_reaches_its_target
             parameter: hex_engine::DEVICE_OUTPUT_GAIN.id,
         },
     }));
-    h.run(Request::device_gesture(GestureRequest::Change {
+    let changed = h.run(Request::device_gesture(GestureRequest::Change {
         key: cancel_key,
         sequence: 1,
         value: ParameterValue::Float(-6.0),
     }));
-    applied = wait_gain(&mut h, applied, &mut last, -6.0);
+    let ack = changed.gesture_ack.unwrap();
+    assert!(ack.accepted && ack.key == cancel_key && ack.sequence == 1);
+    assert_live_gain(&mut h, applied, &mut last, -6.0);
     let cancelled = h.run(Request::device_gesture(GestureRequest::Cancel {
         key: cancel_key,
     }));
     assert!(cancelled.gesture_ack.as_ref().is_some_and(|a| a.accepted));
     assert_eq!(cancelled.state.project, before_undo);
-    wait_gain(&mut h, applied, &mut last, -12.0);
+    assert_live_gain(&mut h, applied, &mut last, -12.0);
+}
+
+// Changes and cancellation update the live parameter on the installed graph.
+// Only commit and history operations publish a successor.
+fn assert_live_gain(h: &mut ResidentHarness, applied: u64, last: &mut hex_engine::Frame, db: f32) {
+    assert_gain(h, last, db, Vec::new());
+    h.pump();
+    assert_eq!(h.submitted.unwrap().0, applied);
+    assert_eq!(
+        h.audio
+            .as_ref()
+            .unwrap()
+            .status()
+            .unwrap()
+            .applied_revision
+            .load(Acquire),
+        applied
+    );
 }
 
 fn wait_gain(h: &mut ResidentHarness, after: u64, last: &mut hex_engine::Frame, db: f32) -> u64 {
@@ -140,9 +161,10 @@ fn wait_gain(h: &mut ResidentHarness, after: u64, last: &mut hex_engine::Frame, 
         }
         assert!(
             pcm.len() < 60000 && Instant::now() < deadline,
-            "preview publication"
+            "preview publication for {db} dB after revision {after}"
         );
-        std::thread::yield_now();
+        // Pace the 64-frame callback while the control worker prepares the gain.
+        std::thread::sleep(Duration::from_millis(1));
     }
     let applied = h
         .audio
@@ -152,6 +174,16 @@ fn wait_gain(h: &mut ResidentHarness, after: u64, last: &mut hex_engine::Frame, 
         .unwrap()
         .applied_revision
         .load(Acquire);
+    assert_gain(h, last, db, pcm);
+    applied
+}
+
+fn assert_gain(
+    h: &ResidentHarness,
+    last: &mut hex_engine::Frame,
+    db: f32,
+    mut pcm: Vec<hex_engine::Frame>,
+) {
     for _ in 0..8 {
         pcm.extend_from_slice(&h.render());
     }
@@ -171,5 +203,4 @@ fn wait_gain(h: &mut ResidentHarness, after: u64, last: &mut hex_engine::Frame, 
         maximum < 0.005,
         "manual host output{db}dB callback step{maximum}"
     );
-    applied
 }

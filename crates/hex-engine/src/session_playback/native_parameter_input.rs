@@ -793,16 +793,31 @@ impl crate::SessionPlayback {
         Ok(())
     }
 
-    /// Clear any active live-preview batch so subsequent blocks smoothly
-    /// restore canonical authored/automated parameter values.
+    /// Cancel a live preview on the same output, preserving the trim release.
+    pub fn release_live_parameter_preview(&mut self) {
+        self.end_live_parameter_preview(
+            hex_lattice::NativeRuntimeChain::release_transient_output_gain,
+        );
+    }
+
+    /// A lifecycle fence invalidates the override immediately.
     pub fn clear_live_parameter_preview(&mut self) {
+        self.end_live_parameter_preview(
+            hex_lattice::NativeRuntimeChain::invalidate_transient_output_gain,
+        );
+    }
+
+    fn end_live_parameter_preview(
+        &mut self,
+        end: impl FnOnce(&mut hex_lattice::NativeRuntimeChain, hex_lattice::ProcessorInstanceIdentity),
+    ) {
         if let Some(batch) = self.native_input.live_native_input.live_preview.take()
             && batch
                 .operation_for(hex_lattice_contract::DeviceAutomationTarget::HostOutputGain)
                 .is_some()
             && let Some(chain) = self.effect_chain_for_owner_mut(batch.identity.owner())
         {
-            chain.invalidate_transient_output_gain(batch.identity);
+            end(chain, batch.identity);
         }
         self.native_input.live_native_input.live_preview_processing = None;
     }
