@@ -268,7 +268,6 @@ impl NativeAudioSink {
         {
             playback.defer_hosted_paused_source_monitor_on_control();
         }
-        let inserting_device = matches!(policy, ResidentPublicationPolicy::DeviceInsert { .. });
         let hosted_insert = if matches!(
             policy,
             ResidentPublicationPolicy::DeviceInsert { hosted: true, .. }
@@ -375,7 +374,6 @@ impl NativeAudioSink {
                     replacing_document,
                     on_replacement_output,
                     section_policy,
-                    inserting_device,
                     hosted_insert,
                     observation_slot,
                     edit_admitted: &edit_admitted,
