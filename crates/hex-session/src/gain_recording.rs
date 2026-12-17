@@ -202,10 +202,11 @@ pub fn finish_take(
     Ok(spans)
 }
 
-/// Normalize successful sink receipts for a Balance or Return Send live touch
+/// Normalize successful sink receipts for a balance, mute or return send touch
 /// into a validated, sorted breakpoint list spliced over the existing lane.
-/// Existing points outside the recorded span(s) are preserved, and a rejoin
-/// breakpoint restores the pre-take lane/static value at the release boundary.
+/// Anchor the preceding sample when a new point would change the lead-in.
+/// Rejoin the underlying lane at release. Splitting a curve preserves its
+/// shape to the nearest representable tension (one thousandth).
 pub fn finish_mixer_take(
     project: &Project,
     track: TrackId,
@@ -338,13 +339,8 @@ pub fn finish_mixer_take(
             }
         }
     };
-    let eval_at = |points: &[MixerAutomationPoint], beat: hex_project::BeatTime| -> f32 {
-        hex_project::MixerAutomationLane::new(target, points.to_vec())
-            .ok()
-            .and_then(|lane| lane.value_at(beat))
-            .unwrap_or(static_base)
-    };
-    let mut current = existing.to_vec();
+    let mut current = hex_project::MixerAutomationLane::new(target, existing.to_vec())
+        .map_err(|error| error.0)?;
     let mut cursor = first.performance_frame;
     let mut event_index = 0;
     let mut held = first.gain;
@@ -365,13 +361,34 @@ pub fn finish_mixer_take(
         }
         let start_beat = frame_to_beat(start_frame)?;
         let end_beat = frame_to_beat(end_frame)?;
-        let rejoin_value = eval_at(&current, end_beat);
+        let points = current.points();
+        let rejoin_value = current.value_at(end_beat).unwrap_or(static_base);
+        let (_, rejoin_shape) = split_mixer_shape(points, end_beat)?;
         let remaining =
             events[event_index..].partition_point(|event| event.performance_frame < finish);
-        let mut next_points = Vec::with_capacity(current.len() + remaining + 2);
-        for &pt in &current {
+        let mut next_points = Vec::with_capacity(points.len() + remaining + 3);
+        for &pt in points {
             if pt.beat < start_beat {
                 next_points.push(pt);
+            }
+        }
+        // Mixer lanes extend their first value backwards. Keep the pre-take
+        // value through the last sample before punch-in, including a wrap.
+        if let Some(previous) = start_frame.checked_sub(1)
+            && next_points
+                .last()
+                .is_none_or(|pt| pt.outgoing != AutomationInterpolation::Step)
+        {
+            let guard = frame_to_beat(previous)?;
+            if next_points.last().is_none_or(|pt| pt.beat < guard) {
+                if let Some(left) = next_points.last_mut() {
+                    (left.outgoing, _) = split_mixer_shape(points, guard)?;
+                }
+                next_points.push(MixerAutomationPoint {
+                    beat: guard,
+                    value: current.value_at(guard).unwrap_or(static_base),
+                    outgoing: AutomationInterpolation::Step,
+                });
             }
         }
         let mut push_dedup = |beat: hex_project::BeatTime, value: f32| {
@@ -397,9 +414,13 @@ pub fn finish_mixer_take(
         }
         event_index += remaining;
         if end_beat > start_beat {
-            push_dedup(end_beat, rejoin_value);
+            next_points.push(MixerAutomationPoint {
+                beat: end_beat,
+                value: rejoin_value,
+                outgoing: rejoin_shape,
+            });
         }
-        for &pt in &current {
+        for &pt in points {
             if pt.beat > end_beat {
                 next_points.push(pt);
             }
@@ -407,11 +428,52 @@ pub fn finish_mixer_take(
         if next_points.len() > MAX_MIXER_AUTOMATION_POINTS_PER_LANE {
             return Err("mixer take exceeds its bounded lane point capacity");
         }
-        current = next_points;
+        current =
+            hex_project::MixerAutomationLane::new(target, next_points).map_err(|error| error.0)?;
         cursor = finish;
     }
-    hex_project::MixerAutomationLane::new(target, current.clone()).map_err(|error| error.0)?;
-    Ok(current)
+    Ok(current.points().to_vec())
+}
+
+/// Outgoing interpolation on each side of a cut in a validated mixer lane.
+fn split_mixer_shape(
+    points: &[hex_project::MixerAutomationPoint],
+    beat: hex_project::BeatTime,
+) -> Result<
+    (
+        hex_project::AutomationInterpolation,
+        hex_project::AutomationInterpolation,
+    ),
+    &'static str,
+> {
+    use hex_project::{
+        AutomationInterpolation::{Curve, Step},
+        CurveTension,
+    };
+    let index = points.partition_point(|point| point.beat <= beat);
+    let Some(left) = points[..index].last() else {
+        return Ok((Step, Step));
+    };
+    let Some(right) = points.get(index) else {
+        return Ok((Step, Step));
+    };
+    let Curve(tension) = left.outgoing else {
+        return Ok((left.outgoing, left.outgoing));
+    };
+    // Restrict CurveTension::shape's rational function to [0,t] and [t,1],
+    // normalizing both axes. MAX_BOW < 1 keeps both denominators positive.
+    let t = (beat.raw() - left.beat.raw()) as f64 / (right.beat.raw() - left.beat.raw()) as f64;
+    let u = tension.as_f64();
+    let c = u * CurveTension::MAX_BOW;
+    let curve = |value: f64| {
+        CurveTension::from_f32(value as f32)
+            .map(Curve)
+            .map_err(|error| error.0)
+    };
+    Ok((
+        curve(u * t / (1.0 + c * (1.0 - t)))?,
+        curve(u * (1.0 - t) / (1.0 - c * t))?,
+    ))
 }
 
 fn advance(
@@ -528,15 +590,55 @@ mod mixer_take_tests {
             end,
         )
         .unwrap();
-        assert_eq!(points.len(), 5);
-        assert_eq!(points[0].beat, b0);
-        assert_eq!(points[0].value, -0.25);
-        assert_eq!(points[1].value, -0.8);
-        assert_eq!(points[2].value, 0.9);
-        // Rejoin point at beat 2 restores the pre-take interpolated balance (midpoint of -0.25 and 0.75 = 0.25).
-        assert!((points[3].value - 0.25).abs() < 1e-5, "got {:?}", points[3]);
-        assert_eq!(points[4].beat, b4);
-        assert_eq!(points[4].value, 0.75);
+        let beat = |frame| editor.project().tempo_map().frame_to_beat(frame).unwrap();
+        let balance =
+            hex_project::MixerAutomationLane::new(MixerLaneTarget::Balance, points).unwrap();
+        let before = editor.project().track(track).unwrap().balance_lane();
+        for frame in [0, 12_000, 23_999, 48_000, 72_000, 96_000] {
+            let at = beat(frame);
+            assert!(
+                (balance.value_at(at).unwrap() - before.value_at(at).unwrap()).abs() < 1e-6,
+                "balance changed outside the take at frame {frame}"
+            );
+        }
+        assert_eq!(balance.value_at(beat(24_000)), Some(-0.8));
+        assert_eq!(balance.value_at(beat(36_000)), Some(0.9));
+
+        // A shorter segment needs a different tension to follow the same curve.
+        let mut curved = before.points().to_vec();
+        curved[0].outgoing =
+            AutomationInterpolation::Curve(hex_project::CurveTension::from_millis(800).unwrap());
+        let mut curved_editor = Editor::new(editor.project().clone(), 4).unwrap();
+        curved_editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::SetTrackMixerAutomation {
+                    track,
+                    target: MixerLaneTarget::Balance,
+                    points: curved,
+                },
+            ))
+            .unwrap();
+        let original = curved_editor.project().track(track).unwrap().balance_lane();
+        let punched = hex_project::MixerAutomationLane::new(
+            MixerLaneTarget::Balance,
+            finish_mixer_take(
+                curved_editor.project(),
+                track,
+                MixerLaneTarget::Balance,
+                48_000,
+                &events,
+                end,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        for frame in [6000, 12000, 18000, 48_000, 60_000, 72_000, 84_000] {
+            let at = beat(frame);
+            assert!(
+                (punched.value_at(at).unwrap() - original.value_at(at).unwrap()).abs() < 0.0005,
+                "curve changed outside the take at frame {frame}"
+            );
+        }
 
         // Out-of-range Balance rejected.
         let bad = [AppliedGain {
@@ -572,9 +674,11 @@ mod mixer_take_tests {
             end,
         )
         .unwrap();
-        assert_eq!(send_points.len(), 2);
-        assert_eq!(send_points[0].value, 1.25);
-        assert_eq!(send_points[1].value, 0.0);
+        let send =
+            hex_project::MixerAutomationLane::new(MixerLaneTarget::Send(ret), send_points).unwrap();
+        assert_eq!(send.value_at(beat(23_999)), Some(0.0));
+        assert_eq!(send.value_at(beat(24_000)), Some(1.25));
+        assert_eq!(send.value_at(beat(48_000)), Some(0.0));
     }
 
     #[test]
@@ -695,15 +799,101 @@ mod mixer_take_tests {
             end,
         )
         .unwrap();
-        assert_eq!(mute_points.len(), 4);
+        let mute =
+            hex_project::MixerAutomationLane::new(MixerLaneTarget::Mute, mute_points).unwrap();
+        for (frame, value) in [
+            (0, 0.0),
+            (23_999, 0.0),
+            (24_000, 1.0),
+            (47_999, 1.0),
+            (48_000, 0.0),
+            (72_000, 1.0),
+            (95_999, 1.0),
+            (96_000, 0.0),
+        ] {
+            let beat = editor.project().tempo_map().frame_to_beat(frame).unwrap();
+            assert_eq!(mute.value_at(beat), Some(value), "mute at frame {frame}");
+        }
         assert!(
-            mute_points
+            mute.points()
                 .iter()
-                .all(|pt| pt.outgoing == hex_project::AutomationInterpolation::Step)
+                .all(|pt| pt.outgoing == AutomationInterpolation::Step)
         );
-        assert_eq!(mute_points[0].value, 1.0);
-        assert_eq!(mute_points[1].value, 0.0);
-        assert_eq!(mute_points[2].value, 1.0);
-        assert_eq!(mute_points[3].value, 0.0);
+    }
+    #[test]
+    fn looped_mute_take_only_silences_the_punched_frames() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Imported { track, asset, .. } = editor
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+                name: "tone".into(),
+                path: "tone.wav".into(),
+                sample_rate: 48_000,
+                frames: 4096,
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
+                start: 1024,
+                end: 3072,
+                enabled: true,
+            }))
+            .unwrap();
+        let points = finish_mixer_take(
+            editor.project(),
+            track,
+            MixerLaneTarget::Mute,
+            48_000,
+            &[AppliedGain {
+                sequence: 1,
+                performance_frame: 0,
+                content_frame: 2560,
+                loop_pass: 0,
+                gain: 1.0,
+            }],
+            GainTakeEnd {
+                performance_frame: 1024,
+                content_frame: 1536,
+                loop_pass: 1,
+            },
+        )
+        .unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::SetTrackMixerAutomation {
+                    track,
+                    target: MixerLaneTarget::Mute,
+                    points,
+                },
+            ))
+            .unwrap();
+        let media = std::collections::BTreeMap::from([(
+            asset,
+            hex_engine::Audio::new(48_000, vec![[0.25; 2]; 4096]).unwrap(),
+        )]);
+        let graph = hex_engine::compile::project(editor.project(), &media).unwrap();
+        let mut renderer = hex_engine::Renderer::new(&graph);
+        renderer.play();
+        let mut output = [[0.0; 2]; 3072];
+        renderer.render(&mut output).unwrap();
+        for (frame, sample) in output.iter().enumerate() {
+            let muted = (1024..1536).contains(&frame) || frame >= 2560;
+            assert_eq!(
+                *sample,
+                if muted { [0.0; 2] } else { [0.25; 2] },
+                "frame {frame}"
+            );
+        }
+        assert!(editor.undo());
+        assert!(
+            editor
+                .project()
+                .track(track)
+                .unwrap()
+                .mute_lane()
+                .is_empty()
+        );
     }
 }
