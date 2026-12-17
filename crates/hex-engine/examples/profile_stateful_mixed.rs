@@ -1,5 +1,6 @@
 //! Sustained mixed Arrangement playback with stateful effects and identical-revision
 //! handoffs. The mixed-tail modes also exercise bypass and detached effects.
+//! `--handoff-sweep` compares repeated fresh graph installs against uninterrupted PCM.
 //! This is a headless timing fixture, not a physical device deadline.
 //! `--companion` gives each Operator a looping, shaped envelope.
 //! `--asymmetric` also gives the fourth operator a different sustain level.
@@ -610,9 +611,76 @@ fn run(
     );
     Ok(())
 }
+
+// Keep preparation and retirement outside both timers. Measure the first render
+// on the new graph before dropping its predecessor, as in a live callback.
+fn handoff_sweep(tracks: usize, profile: CompanionProfile, samples: usize) -> Result<()> {
+    const BLOCK: usize = 128;
+    const WARMUP: usize = 4;
+    let (project, media) = fixture_with_companion(tracks, 1, profile)?;
+    let table = Arc::new(SineTable::new());
+    let mut current = revision(&project, &media, &table, None)?;
+    let mut actual = playback(Arc::clone(&current))?;
+    let mut reference = playback(Arc::clone(&current))?;
+    let mut a = [[0.0; 2]; BLOCK];
+    let mut b = a;
+    if samples == 0 {
+        return Err("handoff sweep requires measured blocks".into());
+    }
+    let mut times = Vec::with_capacity(samples);
+    let mut combined_times = Vec::with_capacity(samples);
+    let mut misses = 0;
+    let mut hash = 0xcbf29ce484222325;
+    for index in 0..WARMUP + samples {
+        for _ in 0..4 {
+            actual.render(&mut a)?;
+            reference.render(&mut b)?;
+            if a != b {
+                return Err(format!("continuous PCM mismatch before handoff {index}").into());
+            }
+        }
+        let next = revision(&project, &media, &table, Some(current.session()))?;
+        let mut candidate = SessionPlayback::new(Arc::clone(&next))?;
+        let start = Instant::now();
+        candidate.try_inherit_state_from(&mut actual)?;
+        let handoff = start.elapsed().as_nanos();
+        candidate.render(&mut a)?;
+        let combined = start.elapsed().as_nanos();
+        reference.render(&mut b)?;
+        if a != b || !a.iter().flatten().any(|s| s.abs() > 1.0e-6) {
+            return Err(format!("mismatched or silent first block at handoff {index}").into());
+        }
+        digest(&mut hash, &a);
+        if index >= WARMUP {
+            times.push(handoff);
+            combined_times.push(combined);
+            misses += usize::from(combined * u128::from(RATE) > BLOCK as u128 * 1_000_000_000);
+        }
+        actual = candidate;
+        current = next;
+    }
+    times.sort_unstable();
+    combined_times.sort_unstable();
+    println!(
+        "handoff_sweep tracks={tracks} profile={profile:?} rate={RATE} block={BLOCK} warmup={WARMUP} samples={samples} handoff_p50_ns={} handoff_p95_ns={} handoff_max_ns={} combined_p50_ns={} combined_p95_ns={} combined_misses={misses} digest={hash:016x}",
+        times[samples / 2],
+        times[samples * 95 / 100],
+        times[samples - 1],
+        combined_times[samples / 2],
+        combined_times[samples * 95 / 100]
+    );
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    const USAGE: &str = "usage: profile_stateful_mixed <devices:1|4|16> <block:128|512> <seconds:1..60> [--composition] [--companion|--asymmetric|--distinct], or --mixed-tail|--mixed-detached-tail <block:128|512> [--companion|--asymmetric|--distinct]";
+    const USAGE: &str = "usage: profile_stateful_mixed --handoff-sweep or <devices:1|4|16> <block:128|512> <seconds:1..60> [--composition] [--companion|--asymmetric|--distinct], or --mixed-tail|--mixed-detached-tail <block:128|512> [--companion|--asymmetric|--distinct]";
+    if args == ["--handoff-sweep"] {
+        for tracks in [4, 16, 50, 100] {
+            handoff_sweep(tracks, CompanionProfile::Distinct, 32)?;
+        }
+        return Ok(());
+    }
     if args
         .first()
         .is_some_and(|arg| arg == "--mixed-tail" || arg == "--mixed-detached-tail")
@@ -754,28 +822,8 @@ mod tests {
 
     #[test]
     fn mixed_fixture_handoff_preserves_continuous_pcm() -> Result<()> {
-        let (project, media) = fixture(2, 1)?;
-        let table = Arc::new(SineTable::new());
-        let initial = revision(&project, &media, &table, None)?;
-        let mut original = playback(Arc::clone(&initial))?;
-        let mut reference = playback(Arc::clone(&initial))?;
-        let mut a = [[0.0; 2]; 128];
-        let mut b = a;
-        for _ in 0..4 {
-            original.render(&mut a)?;
-            reference.render(&mut b)?;
-            assert_eq!(a, b);
-        }
-        let prepared = revision(&project, &media, &table, Some(initial.session()))?;
-        let mut candidate = SessionPlayback::new(prepared)?;
-        candidate.try_inherit_state_from(&mut original)?;
-        for _ in 0..4 {
-            candidate.render(&mut a)?;
-            reference.render(&mut b)?;
-            assert_eq!(a, b);
-        }
-        assert!(a.iter().flatten().any(|sample| sample.abs() > 1.0e-6));
-        Ok(())
+        handoff_sweep(2, CompanionProfile::Default, 2)?;
+        handoff_sweep(2, CompanionProfile::Distinct, 2)
     }
 
     #[test]
