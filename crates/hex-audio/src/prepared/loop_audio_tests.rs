@@ -1953,8 +1953,14 @@ fn faded_kicks_keep_inner_and_scope_wrap_samples_without_allocations() {
                 ),
                 (0, 0, 0, 0)
             );
-            for (i, actual) in output.iter().enumerate() {
-                let i = first + i;
+            for (offset, actual) in output.iter().enumerate() {
+                // Only the single-frame partition starts inside the last kick.
+                let attack = if first == 0 {
+                    1.0
+                } else {
+                    (offset + 1).min(16) as f32 / 16.0
+                };
+                let i = first + offset;
                 let at = i % end;
                 let remaining = end - at;
                 let seam_frames = 43; // round(16000 * 128 / 48000)
@@ -1963,7 +1969,7 @@ fn faded_kicks_keep_inner_and_scope_wrap_samples_without_allocations() {
                 } else {
                     1.0
                 };
-                let oracle = expected[i % KICK].map(|s| s * gain);
+                let oracle = expected[i % KICK].map(|s| s * gain * attack);
                 assert!(
                     (actual[0] - oracle[0]).abs() < 1e-6 && (actual[1] - oracle[1]).abs() < 1e-6,
                     "bars={scope_bars} block={block} frame={i}: {actual:?} != {oracle:?}"
