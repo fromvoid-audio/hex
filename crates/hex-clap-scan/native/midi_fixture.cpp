@@ -53,7 +53,12 @@ struct Instance   {
     x.thread(false);
     std::fputs("instance init\n",stderr);
     auto* notes=static_cast<const clap_host_note_ports_t*>(x.host->get_extension(x.host,CLAP_EXT_NOTE_PORTS));
-    check(notes&&notes->supported_dialects(x.host)==CLAP_NOTE_DIALECT_MIDI,"host MIDI dialect");
+#ifdef HEX_PERSISTENT_HOST
+    constexpr uint32_t expected = CLAP_NOTE_DIALECT_MIDI | CLAP_NOTE_DIALECT_CLAP;
+#else
+    constexpr uint32_t expected = CLAP_NOTE_DIALECT_MIDI;
+#endif
+    check(notes&&notes->supported_dialects(x.host)==expected,"host MIDI dialect");
     if(FIXTURE_MODE==6)notes->rescan(x.host,CLAP_NOTE_PORTS_RESCAN_ALL);
     x.initialized=true;
     x.host->request_callback(x.host);

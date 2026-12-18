@@ -50,9 +50,12 @@ impl PersistentClapSession {
         let helper_path = root.helper_path()?;
         let allowed_root = root.root().to_path_buf();
         let policy = MacosContainmentPolicy::new(vec![allowed_root.clone()]);
-        let (profile, canonical_helper) = policy
+        let (mut profile, canonical_helper) = policy
             .render_profile_for_canonical(&helper_path, &[allowed_root])
             .map_err(PersistentError::Containment)?;
+        // The helper redirects stray plug-in stdout to the null device before
+        // loading a module. No regular file may be opened for writing.
+        profile.push_str("(allow file-write-data (literal \"/dev/null\"))\n");
         let profile_sha256 = hash(profile.as_bytes());
         let instance_gen = NEXT_INSTANCE_GEN.fetch_add(1, Ordering::Relaxed);
 

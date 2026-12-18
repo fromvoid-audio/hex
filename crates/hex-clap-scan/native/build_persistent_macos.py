@@ -249,7 +249,8 @@ def main() -> None:
         digest = build(
             'midi_fixture.cpp',
             name + '.clap',
-            ['-dynamiclib', '-Wl,-undefined,error', '-pthread', f'-DFIXTURE_MODE={mode}'],
+            ['-dynamiclib', '-Wl,-undefined,error', '-pthread', f'-DFIXTURE_MODE={mode}',
+             '-DHEX_PERSISTENT_HOST'],
         )
         modules.append({'name': name, 'binary': name + '.clap', 'sha256': digest})
 
