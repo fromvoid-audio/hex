@@ -257,6 +257,16 @@ impl EditorView {
                     .identity_current(&state.project, self.project_generation)
                     .is_none()
             }),
+            Action::Simplify { range, revision } => {
+                self.tracks.automation_view.devices.range != Some(*range)
+                    || self.state.as_ref().is_none_or(|state| {
+                        state.revision != *revision
+                            || range
+                                .target
+                                .current(&state.project, self.project_generation)
+                                .is_none()
+                    })
+            }
             Action::Hide(target)
             | Action::HidePreview(target)
             | Action::Clear(target)
@@ -596,6 +606,13 @@ impl EditorView {
             }
             Action::Clear(target) => {
                 self.commit_device_automation(target, Vec::new(), cx);
+            }
+            Action::Simplify { range, .. } => {
+                if let Err(reason) =
+                    self.apply_automation_range_edit(RangeEdit::Simplify, range, cx)
+                {
+                    self.error = Some(reason.into());
+                }
             }
             Action::Shape(target, shape) => {
                 let Some(selected) = self.tracks.automation_view.devices.selected.clone() else {

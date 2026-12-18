@@ -1384,3 +1384,27 @@ fn dense_bowed_sweep_and_return_keep_detail_with_few_editable_points() {
         assert!((eval_envelope(&points, beat).unwrap() - value).abs() <= 0.00501);
     }
 }
+
+#[test]
+fn simplify_refits_curves_before_removing_peaks_and_preserves_steps() {
+    let point = |beat, value| AutomationPoint {
+        beat: BeatTime::from_raw(beat),
+        value: AutomationValue::new(value).unwrap(),
+        outgoing: AutomationInterpolation::Linear,
+    };
+    let mut points = [point(0, 0.0), point(1, 0.15), point(2, 0.5), point(3, 0.0)];
+    points[3].outgoing = AutomationInterpolation::Step;
+    let reduced = simplify(&points).unwrap();
+    assert_eq!(reduced.len(), 3);
+    assert!(matches!(
+        reduced[0].outgoing,
+        AutomationInterpolation::Curve(_)
+    ));
+    assert_eq!(&reduced[1..], &points[2..]);
+    points[1].outgoing = AutomationInterpolation::Step;
+    assert!(!can_simplify(&points));
+    assert!(simplify(&points).is_none());
+    points[1].outgoing = AutomationInterpolation::Linear;
+    points[1].beat = points[2].beat;
+    assert!(simplify(&points).is_none());
+}

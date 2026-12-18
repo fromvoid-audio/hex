@@ -15,24 +15,33 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let mut actions = Vec::new();
-        if self
-            .state
-            .as_ref()
-            .is_some_and(|state| recorded_spans(&state.project, target).is_empty())
-            && self
-                .tracks
-                .automation_view
-                .devices
+        let lanes = &self.tracks.automation_view.devices;
+        if let Some(state) = &self.state
+            && recorded_spans(&state.project, target).is_empty()
+            && lanes
                 .selected
                 .as_ref()
                 .is_some_and(|selected| selected.target == target)
-            && self
-                .tracks
-                .automation_view
-                .devices
+            && lanes
                 .entry(target)
                 .is_some_and(|entry| !entry.is_discrete())
         {
+            if let Some(range) = lanes.range.filter(|range| range.target == target)
+                && !lanes.pointer_active()
+                && lanes.pending.is_none()
+                && lanes.read_pending.is_none()
+            {
+                let points = lanes.points_ref(&state.project, target);
+                if hex_session::capture_automation::can_simplify(&points[range.indices(points)]) {
+                    actions.push((
+                        "simplify",
+                        Action::Simplify {
+                            range,
+                            revision: state.revision,
+                        },
+                    ));
+                }
+            }
             actions.push((
                 "linear segment",
                 Action::Shape(target, AutomationInterpolation::Linear),
