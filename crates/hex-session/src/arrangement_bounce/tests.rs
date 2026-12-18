@@ -3584,9 +3584,24 @@ fn sidechained_track_bounces_with_ducking_zero_key_bleed_and_undo() {
         }))
         .unwrap();
 
-    let sample_at = |session: &Session, track: TrackId, index: usize| -> f32 {
+    fn samples(session: &Session, track: TrackId) -> Vec<[f32; 2]> {
         let asset = session.project().track(track).unwrap().clips()[0].asset();
-        session.media_bank().resident.get(&asset).unwrap().frames()[index][0]
+        session
+            .media_bank()
+            .resident
+            .get(&asset)
+            .unwrap()
+            .frames()
+            .to_vec()
+    }
+    let new_track = |session: &Session| {
+        session
+            .project()
+            .tracks()
+            .iter()
+            .find(|track| ![kick, bass, silent_pad].contains(&track.id()))
+            .expect("bounced track")
+            .id()
     };
 
     // 1. Silent track with loud kick sidechain prints digital silence (zero key bleed into Main).
@@ -3599,14 +3614,8 @@ fn sidechained_track_bounces_with_ducking_zero_key_bleed_and_undo() {
             None,
         )
         .expect("bouncing sidechained track must not fail with routing owner no longer exists");
-    let silent_asset = session.project().track(silent_pad).unwrap().clips()[0].asset();
     assert!(
-        session
-            .media_bank()
-            .resident
-            .get(&silent_asset)
-            .unwrap()
-            .frames()
+        samples(&session, silent_pad)
             .iter()
             .flatten()
             .all(|&s| s == 0.0),
@@ -3624,20 +3633,70 @@ fn sidechained_track_bounces_with_ducking_zero_key_bleed_and_undo() {
             None,
         )
         .expect("clip bounce of sidechained track must succeed");
-    let bounced_clip_track = session
-        .project()
-        .tracks()
-        .iter()
-        .find(|track| ![kick, bass, silent_pad].contains(&track.id()))
-        .expect("bounced clip track")
-        .id();
-    let ducked_clip_sample = sample_at(&session, bounced_clip_track, 400);
+    let reference = samples(&session, new_track(&session));
+    let ducked_clip_sample = reference[400][0];
     assert!(
         ducked_clip_sample > 0.001 && ducked_clip_sample < 0.04,
         "clip bounce must print sidechain ducking below unkeyed 0.0625, got {ducked_clip_sample}"
     );
     assert_eq!(session.project().sidechains().len(), 2);
     assert!(session.undo());
+
+    // Range merges must print the same compressor response without copying
+    // the soloed kick into the mix or muting it in the arrangement.
+    let range = hex_project::TimeRange::new(vec![bass], 0, 512).unwrap();
+    session
+        .command(Command::from(hex_project::RoutingCommand::SetTrackOutput {
+            track: kick,
+            destination: hex_project::TrackOutputDestination::Main,
+        }))
+        .unwrap();
+    let kick_before = session.project().track(kick).unwrap().clone();
+    for target in [
+        BounceTarget::MergedRange {
+            range: range.clone(),
+            expand_groups: false,
+        },
+        BounceTarget::MergeInto {
+            source: hex_project::BounceMergeSource::Range {
+                range,
+                expand_groups: false,
+                start: 0,
+            },
+            target: silent_pad,
+        },
+    ] {
+        let in_place = target.is_merge_into();
+        session
+            .bounce_arrangement(
+                target,
+                in_place,
+                &folder.0,
+                &hex_export::ExportControl::default(),
+                None,
+            )
+            .unwrap();
+        let printed = if in_place {
+            silent_pad
+        } else {
+            new_track(&session)
+        };
+        let merged = samples(&session, printed);
+        assert_eq!(merged.len(), 512);
+        for (frame, (actual, expected)) in merged.iter().zip(&reference[..512]).enumerate() {
+            for channel in 0..2 {
+                assert!(
+                    (actual[channel] - expected[channel]).abs() < 1e-5,
+                    "unexpected mix at frame {frame}, channel {channel}: {actual:?} vs {expected:?}"
+                );
+            }
+        }
+        assert_eq!(session.project().track(kick), Some(&kick_before));
+        assert!(session.undo());
+        assert_eq!(session.project().sidechains().len(), 2);
+    }
+
+    assert!(session.undo(), "restore the kick’s default group routing");
 
     // 3. Multi-track in-place bounce ([kick, bass]) succeeds, prints ducking on bass,
     //    retires bass's deleted compressor sidechain, and restores it cleanly on Undo.
@@ -3651,7 +3710,7 @@ fn sidechained_track_bounces_with_ducking_zero_key_bleed_and_undo() {
             None,
         )
         .expect("multi-track in-place bounce with sidechain must succeed");
-    let ducked_in_place = sample_at(&session, bass, 400);
+    let ducked_in_place = samples(&session, bass)[400][0];
     assert!(
         ducked_in_place > 0.001 && ducked_in_place < 0.04,
         "in-place bounce must print sidechain ducking below unkeyed 0.0625, got {ducked_in_place}"
@@ -3692,7 +3751,7 @@ fn sidechained_track_bounces_with_ducking_zero_key_bleed_and_undo() {
             None,
         )
         .expect("bouncing track keyed by a group must retain group children as SendsOnly");
-    let group_ducked = sample_at(&session, bass, 400);
+    let group_ducked = samples(&session, bass)[400][0];
     assert!(
         group_ducked > 0.001 && group_ducked < 0.04,
         "group-keyed sidechain bounce must print ducking below unkeyed 0.0625, got {group_ducked}"
