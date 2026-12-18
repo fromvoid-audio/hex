@@ -251,7 +251,8 @@ impl Directory {
         track: TrackId,
         bus: Option<hex_project::ReturnId>,
     ) -> (gpui::AnyWindowHandle, Entity<EditorView>) {
-        self.open_window(cx, service, state, track, bus, false)
+        cx.update(crate::editor::bind_editor_keys);
+        self.open_bound_window(cx, service, state, track, bus, false)
     }
 
     pub(super) fn hosted_window(
@@ -262,10 +263,11 @@ impl Directory {
         track: TrackId,
         bus: Option<hex_project::ReturnId>,
     ) -> (gpui::AnyWindowHandle, Entity<EditorView>) {
-        self.open_window(cx, service, state, track, bus, true)
+        cx.update(crate::editor::bind_editor_keys);
+        self.open_bound_window(cx, service, state, track, bus, true)
     }
 
-    fn open_window(
+    fn open_bound_window(
         &self,
         cx: &mut TestAppContext,
         service: Service,
@@ -274,7 +276,6 @@ impl Directory {
         bus: Option<hex_project::ReturnId>,
         hosted: bool,
     ) -> (gpui::AnyWindowHandle, Entity<EditorView>) {
-        cx.update(crate::editor::bind_editor_keys);
         let handle = *cx.add_window(|_, _| gpui::Empty);
         let editor = cx
             .update_window(handle, |_, window, cx| {
@@ -651,57 +652,53 @@ fn catalog_fixture(
 }
 
 #[gpui::test]
-fn device_comparison_every_available_catalog_header_and_return_selects_b(cx: &mut TestAppContext) {
-    let mut expected = 0;
-    let mut observed = 0;
-    for class in [NativeDeviceClass::Instrument, NativeDeviceClass::Effect] {
-        let catalog = hex_engine::native_device_catalog_for_class(class).unwrap();
-        assert!(!catalog.is_empty());
-        expected += catalog.len()
-            * if class == NativeDeviceClass::Effect {
-                2
-            } else {
-                1
-            };
-        for entry in catalog {
-            for on_return in if class == NativeDeviceClass::Effect {
-                &[false, true][..]
-            } else {
-                &[false][..]
-            } {
-                let directory = Directory::new();
-                let (service, state, track, bus, device) =
-                    catalog_fixture(class, entry.type_id, *on_return);
-                let original = state.project.clone();
-                let (handle, editor) = directory.window(cx, service, state, track, bus);
-                let mut visual = VisualTestContext::from_window(handle, cx);
-                visual.simulate_resize(size(px(1600.0), px(800.0)));
-                visual.run_until_parked();
-                point_for(&mut visual, "device-comparison", device);
-                title(&mut visual, device);
-                visual.simulate_keystrokes("'");
-                pump_until(&editor, cx, settled);
-                assert_eq!(
-                    slot(&editor, cx, device),
-                    DeviceVariant::B,
-                    "provider {:?}, return={on_return}",
-                    entry.type_id
-                );
-                visual.run_until_parked();
-                menu(&mut visual, device);
-                labels(&editor, cx, &["switch to a", "copy b to a"]);
-                visual.simulate_keystrokes("escape cmd-z");
-                pump_until(&editor, cx, settled);
-                editor.read_with(cx, |view, _| {
-                    assert_eq!(view.state.as_ref().unwrap().project, original)
-                });
-                observed += 1;
-                visual.update(|window, _| window.remove_window());
-            }
-        }
+fn device_comparison_every_available_catalog_instrument_selects_b(cx: &mut TestAppContext) {
+    exercise_catalog_role(cx, NativeDeviceClass::Instrument, false);
+}
+
+#[gpui::test]
+fn device_comparison_every_available_catalog_track_effect_selects_b(cx: &mut TestAppContext) {
+    exercise_catalog_role(cx, NativeDeviceClass::Effect, false);
+}
+
+#[gpui::test]
+fn device_comparison_every_available_catalog_return_effect_selects_b(cx: &mut TestAppContext) {
+    exercise_catalog_role(cx, NativeDeviceClass::Effect, true);
+}
+
+fn exercise_catalog_role(cx: &mut TestAppContext, class: NativeDeviceClass, on_return: bool) {
+    let catalog = hex_engine::native_device_catalog_for_class(class).unwrap();
+    assert!(!catalog.is_empty());
+    let directory = Directory::new();
+    cx.update(crate::editor::bind_editor_keys);
+    for entry in &catalog {
+        let (service, state, track, bus, device) = catalog_fixture(class, entry.type_id, on_return);
+        let original = state.project.clone();
+        let (handle, editor) = directory.open_bound_window(cx, service, state, track, bus, false);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_resize(size(px(1600.0), px(800.0)));
+        visual.run_until_parked();
+        point_for(&mut visual, "device-comparison", device);
+        title(&mut visual, device);
+        visual.simulate_keystrokes("'");
+        pump_until(&editor, cx, settled);
+        assert_eq!(
+            slot(&editor, cx, device),
+            DeviceVariant::B,
+            "provider {:?}, return={on_return}",
+            entry.type_id
+        );
+        visual.run_until_parked();
+        menu(&mut visual, device);
+        labels(&editor, cx, &["switch to a", "copy b to a"]);
+        visual.simulate_keystrokes("escape cmd-z");
+        pump_until(&editor, cx, settled);
+        editor.read_with(cx, |view, _| {
+            assert_eq!(view.state.as_ref().unwrap().project, original)
+        });
+        visual.update(|window, _| window.remove_window());
     }
-    assert_eq!(observed, expected);
-    eprintln!("actual rendered A/B catalog role cases: {observed}");
+    eprintln!("actual rendered A/B catalog role cases: {}", catalog.len());
 }
 
 fn balance(editor: &Entity<EditorView>, cx: &TestAppContext, device: DeviceId) -> f64 {
