@@ -1404,3 +1404,34 @@ mod note_chase {
         );
     }
 }
+
+#[test]
+fn warm_section_jump_chases_held_notes_at_the_running_performance_clock() {
+    let revision = start_fixture(0, 1 << 32, None);
+    let region = hex_project::LoopRegion::new(12_000, 396_000, true).unwrap();
+    for policy in [crate::NoteChase::Off, crate::NoteChase::On] {
+        let mut previous = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+        previous
+            .play_from_with_note_chase(region.start(), crate::NoteChase::Off)
+            .unwrap();
+        let silent = render_checkpoint_partitioned(&mut previous, &[64], 512);
+        assert!(silent.iter().flatten().all(|sample| *sample == 0.0));
+        let mut next = SessionPlayback::prepare_section_arrangement_preroll_with_note_chase(
+            Arc::clone(&revision),
+            None,
+            region,
+            0,
+            policy,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(next.adopt_warm_state_for_quantized_jump(&mut previous));
+        assert_eq!(next.performance_frame(), 12_512);
+        let output = render_checkpoint_partitioned(&mut next, &[1, 63, 64], 512);
+        assert_eq!(
+            output.iter().flatten().any(|sample| sample.abs() > 1e-6),
+            policy == crate::NoteChase::On,
+            "{policy:?}"
+        );
+    }
+}
