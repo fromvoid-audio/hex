@@ -920,6 +920,8 @@ fn preparation_cancellation_and_failed_take_do_not_submit_a_clip(cx: &mut TestAp
         sender.send(Err("canceled".into())).unwrap();
         assert!(view.tick_audio_recording());
         assert!(!view.recording.audio.blocks_edits());
+        view.recording.mode.set_normal_record(true);
+        view.recording.mode.set_automation_record(true);
         view.finish_audio_take(
             binding,
             CoordinatedOutcome::Failed {
@@ -929,6 +931,11 @@ fn preparation_cancellation_and_failed_take_do_not_submit_a_clip(cx: &mut TestAp
             },
             false,
         );
+        assert!(
+            !view.recording.mode.normal_record_enabled(),
+            "a failed take must not restart on the next poll"
+        );
+        assert!(view.recording.mode.automation_record_enabled());
         assert!(
             view.error
                 .as_ref()
