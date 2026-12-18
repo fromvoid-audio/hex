@@ -488,13 +488,15 @@ fn shutdown_retains_every_pending_page_and_honors_only_exact_disposition() {
                 "vst3 editor receipts need project disposition after shutdown"
             }
         };
-        assert!(matches!(
-            cell.cleanup_error,
-            Some(hex_plugin_host::Error::Protocol(reason)) if reason == expected
-        ) || matches!(
-            cell.cleanup_error,
-            Some(hex_plugin_host::Error::Source(ref reason)) if reason == expected
-        ));
+        assert!(
+            matches!(
+                cell.cleanup_error,
+                Some(hex_plugin_host::Error::Protocol(reason)) if reason == expected
+            ) || matches!(
+                cell.cleanup_error,
+                Some(hex_plugin_host::Error::Source(ref reason)) if reason == expected
+            )
+        );
         assert!(root.cleanup_failed());
     }
 }
@@ -962,10 +964,13 @@ fn retirement_case(
                 assert!(Instant::now() < until, "gesture did not end");
             }
         }
+        // A live control-channel read can complete synchronously. Drain
+        // through the first pending result before returning the endpoint.
+        // The separate prior-read case covers an outstanding mailbox read.
         loop {
             match root.poll_retiring_edits(binding) {
-                Ok(Progress::Pending)
-                | Err(
+                Ok(Progress::Pending) => break,
+                Err(
                     NativeControlError::PreparationBusy | NativeControlError::EditObservationBusy,
                 ) => {}
                 Ok(Progress::Batch(receipt, batch)) => {
@@ -979,16 +984,7 @@ fn retirement_case(
                 }
                 _ => panic!("live source lost custody before endpoint return"),
             }
-            let pending = root.work.try_lock().ok().and_then(|work| {
-                match work.sources.cells[0].owner.as_ref()? {
-                    Owner::Loaned(owner) => owner.edit_read_mode().ok().flatten(),
-                    _ => None,
-                }
-            });
-            if pending == Some(true) {
-                break;
-            }
-            assert!(Instant::now() < until, "live read was not admitted");
+            assert!(Instant::now() < until, "live read did not drain");
             std::thread::yield_now();
         }
     }
@@ -1058,9 +1054,7 @@ fn retirement_case(
                 root.acknowledge_retiring_edits(binding, receipt).unwrap();
             }
             Ok(Progress::Complete) => break,
-            Err(NativeControlError::Failed(ref reason))
-                if active_gesture && reason == "native editor gesture remains active" =>
-            {
+            Err(NativeControlError::EditorGestureActive) if active_gesture => {
                 refused_active_gesture = true;
                 std::fs::write(
                     std::env::var_os("HEX_ORIGINAL_EDITOR_END_RELEASE").unwrap(),
