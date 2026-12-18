@@ -31,7 +31,7 @@ fn fixture() -> (Editor, hex_project::TrackId, DeviceId) {
 }
 
 #[test]
-fn global_record_prepares_rattle_drive_after_more_than_256_other_targets() {
+fn global_record_prepares_rattle_drive_after_more_than_4096_other_targets() {
     let (mut editor, track, _) = fixture();
     // The sampler's compatible saved state must not prevent arming other tracks.
     let Created::Track(midi) = editor
@@ -50,26 +50,52 @@ fn global_record_prepares_rattle_drive_after_more_than_256_other_targets() {
             },
         ))
         .unwrap();
-    let mut insert = |state| {
-        let Created::Device(device) = editor
-            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
-                track,
-                before: None,
-                state,
-            }))
-            .unwrap()
-        else {
-            panic!("device")
-        };
-        device
-    };
-    // Each utility contributes at least gain, mute and three host controls.
-    for _ in 0..51 {
-        insert(UTILITY_DEFINITION.default_state().unwrap());
+    // Fill four chains with 17 controls per utility, leaving the final
+    // slot for Drive. Insert as batches so fixture setup stays cheap.
+    let mut owner = track;
+    for chain in 0..4 {
+        if chain > 0 {
+            let Created::Track(next) = editor
+                .execute(
+                    hex_project::TrackCommand::AddTrack {
+                        name: format!("chain {chain}"),
+                    }
+                    .into(),
+                )
+                .unwrap()
+            else {
+                panic!("track")
+            };
+            owner = next;
+        }
+        let commands = (0..62)
+            .map(|_| {
+                hex_project::DeviceCommand::InsertDevice {
+                    track: owner,
+                    before: None,
+                    state: UTILITY_DEFINITION.default_state().unwrap(),
+                }
+                .into()
+            })
+            .collect();
+        editor
+            .execute_many_prepared(commands, |_, _| Ok::<_, hex_project::Invalid>(()))
+            .unwrap();
     }
-    let rattle = insert(
-        crate::default_native_device_state(DeviceTypeId::from_static("hex.rattle")).unwrap(),
-    );
+    let Created::Device(rattle) = editor
+        .execute(
+            hex_project::DeviceCommand::InsertDevice {
+                track: owner,
+                before: None,
+                state: crate::default_native_device_state(DeviceTypeId::from_static("hex.rattle"))
+                    .unwrap(),
+            }
+            .into(),
+        )
+        .unwrap()
+    else {
+        panic!("rattle")
+    };
     let project = editor.project();
     let targets = global_native_parameter_targets(project).unwrap();
     for target in &targets {
@@ -80,7 +106,8 @@ fn global_record_prepares_rattle_drive_after_more_than_256_other_targets() {
     }
     let drive = DeviceAutomationTarget::Parameter(ParameterId::from_static(1));
     let input = native_parameter_input_target(project, rattle, drive).unwrap();
-    assert!(targets.contains(&input));
+    assert!(targets.iter().skip(4096).any(|target| *target == input));
+    quote_with_inputs_and_external(project.device(rattle).unwrap(), None, &targets).unwrap();
     let program = prepare_with_registry_inputs_and_external(
         project.device(rattle).unwrap(),
         &hex_devices::native_registry().unwrap(),
@@ -129,7 +156,7 @@ fn external_reading_union_keeps_live_arm_and_distinct_provider_and_host_slots() 
         prepare_with_registry_inputs_and_external(current, &registry, None, &[gain, gain]).is_err()
     );
     assert!(quote_with_inputs_and_external(current, None, &[gain, gain]).is_err());
-    let over_limit = vec![gain; MAX_EXTERNAL_PARAMETER_TARGETS + 1];
+    let over_limit = vec![gain; prepare::MAX_DEVICE_TARGETS + 1];
     assert!(
         prepare_with_registry_inputs_and_external(current, &registry, None, &over_limit).is_err()
     );

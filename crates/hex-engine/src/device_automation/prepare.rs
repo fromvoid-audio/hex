@@ -66,30 +66,61 @@ pub(crate) fn input_and_external_growth_overlap(
         .ok_or(crate::AudioStorageError::Overflow)
 }
 
+// A native device can expose its provider descriptors and three host controls.
+// Check only its own keys, without allocating or scanning the whole project's
+// preceding targets for every parameter. Preserve input order for preparation.
+pub(super) const MAX_DEVICE_TARGETS: usize = hex_lattice_contract::MAX_PARAMETERS_PER_DEVICE + 3;
+
+fn device_targets(
+    device: hex_project::DeviceId,
+    external: &[NativeParameterInputTarget],
+) -> Result<impl Iterator<Item = &NativeParameterInputTarget>, crate::AudioStorageError> {
+    let matching = external
+        .iter()
+        .filter(move |target| target.device == device);
+    if external.is_empty() {
+        return Ok(matching);
+    }
+    let mut keys = [DeviceAutomationTarget::HostBypass; MAX_DEVICE_TARGETS];
+    let mut count = 0;
+    for target in matching.clone() {
+        let slot = keys
+            .get_mut(count)
+            .ok_or(crate::AudioStorageError::Capacity)?;
+        *slot = target.target;
+        count += 1;
+    }
+    let keys = &mut keys[..count];
+    keys.sort_unstable();
+    if keys.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(crate::AudioStorageError::SourceMismatch);
+    }
+    Ok(matching)
+}
+
+fn recorded_targets(
+    device: hex_project::DeviceId,
+    external: &[NativeParameterInputTarget],
+) -> Result<impl Iterator<Item = &NativeParameterInputTarget>, Invalid> {
+    device_targets(device, external).map_err(|error| match error {
+        crate::AudioStorageError::Capacity => Invalid("recorded parameter target limit exceeded"),
+        _ => Invalid("duplicate recorded automation target"),
+    })
+}
+
 fn counts_with_external(
     device: &hex_project::Device,
     input: Option<NativeParameterInputTarget>,
     external: &[NativeParameterInputTarget],
 ) -> Result<(usize, usize, usize, bool), crate::AudioStorageError> {
-    if external.len() > MAX_EXTERNAL_PARAMETER_TARGETS {
-        return Err(crate::AudioStorageError::Capacity);
-    }
     let (mut provider, mut host, points) = prepared_counts(device)?;
     let live_fallback = input_needs_provider_fallback(device, input)?;
     provider = provider
         .checked_add(usize::from(live_fallback))
         .ok_or(crate::AudioStorageError::Overflow)?;
     let mut added_external = false;
-    for (index, target) in external
-        .iter()
-        .enumerate()
-        .filter(|(_, target)| target.device == device.id())
-    {
-        if target.device_type != device.state().type_id()
-            || external[..index]
-                .iter()
-                .any(|old| old.device == target.device && old.target == target.target)
-        {
+    for target in device_targets(device.id(), external)? {
+        if target.device_type != device.state().type_id() {
             return Err(crate::AudioStorageError::SourceMismatch);
         }
         if device
@@ -233,21 +264,8 @@ pub(crate) fn prepare_external_only(
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     external: &[NativeParameterInputTarget],
 ) -> Result<hex_lattice::PreparedParameterAutomation, Invalid> {
-    if external.len() > MAX_EXTERNAL_PARAMETER_TARGETS {
-        return Err(Invalid("recorded parameter target limit exceeded"));
-    }
     let mut program = hex_lattice::PreparedParameterAutomation::default();
-    for (index, target) in external
-        .iter()
-        .enumerate()
-        .filter(|(_, target)| target.device == device.id())
-    {
-        if external[..index]
-            .iter()
-            .any(|previous| previous.device == target.device && previous.target == target.target)
-        {
-            return Err(Invalid("duplicate recorded automation target"));
-        }
+    for target in recorded_targets(device.id(), external)? {
         if target.device_type != device.state().type_id()
             || !target_supported(registry, device.state(), target.target)
         {
@@ -278,9 +296,6 @@ fn prepare_with_reading_routes(
     foreign_preflighted: bool,
     bypass_override: &crate::serial_effect_power::EffectiveBypassAutomation,
 ) -> Result<hex_lattice::PreparedParameterAutomation, Invalid> {
-    if external.len() > MAX_EXTERNAL_PARAMETER_TARGETS {
-        return Err(Invalid("recorded parameter target limit exceeded"));
-    }
     let mut program =
         prepare_envelopes_with_registry(device, registry, foreign_preflighted, bypass_override)?;
     // Reading selects values; retained targets keep the same prepared family,
@@ -337,17 +352,7 @@ fn prepare_with_reading_routes(
                 .map_err(|_| Invalid("native host gain input target is invalid"))?,
         }
     }
-    for (index, target) in external
-        .iter()
-        .enumerate()
-        .filter(|(_, target)| target.device == device.id())
-    {
-        if external[..index]
-            .iter()
-            .any(|previous| previous.device == target.device && previous.target == target.target)
-        {
-            return Err(Invalid("duplicate recorded automation target"));
-        }
+    for target in recorded_targets(device.id(), external)? {
         if target.device_type != device.state().type_id()
             || !target_supported(registry, device.state(), target.target)
         {
@@ -407,9 +412,6 @@ pub(crate) fn prepare_midi_processor(
     input: Option<NativeParameterInputTarget>,
     external: &[NativeParameterInputTarget],
 ) -> Result<Option<hex_lattice::PreparedParameterAutomation>, Invalid> {
-    if external.len() > MAX_EXTERNAL_PARAMETER_TARGETS {
-        return Err(Invalid("recorded parameter target limit exceeded"));
-    }
     let has_reading = device.reading_automation().next().is_some();
     let matching_input = input.filter(|candidate| candidate.device == device.id());
     let has_external = external
@@ -564,17 +566,7 @@ pub(crate) fn prepare_midi_processor(
             _ => return Err(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED)),
         }
     }
-    for (index, target) in external
-        .iter()
-        .enumerate()
-        .filter(|(_, candidate)| candidate.device == device.id())
-    {
-        if external[..index]
-            .iter()
-            .any(|previous| previous.device == target.device && previous.target == target.target)
-        {
-            return Err(Invalid("duplicate recorded automation target"));
-        }
+    for target in recorded_targets(device.id(), external)? {
         if target.device_type != device.state().type_id() {
             return Err(Invalid(
                 "recorded midi processor parameter target changed or is unsupported",

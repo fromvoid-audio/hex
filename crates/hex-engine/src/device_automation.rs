@@ -23,9 +23,6 @@ pub(crate) use prepare::{
 };
 
 pub const DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED: &str = "device parameter automation playback is not prepared; use a compatible build or clear the envelope in a copy";
-/// Control-side limit across the entire project. This bounds preparation work
-/// independently of the number of simultaneous live gestures in the callback.
-pub(crate) const MAX_EXTERNAL_PARAMETER_TARGETS: usize = 4096;
 
 /// Canonical control-side arm description for one supported native processor.
 /// This Copy identity grants neither publication nor a runtime/source lease.
@@ -565,12 +562,11 @@ fn collect_parameter_targets(
             let Ok(resolved) = candidate else {
                 continue;
             };
-            // Validated descriptors have distinct ids and each owner visits its device once.
-            if targets.len() == MAX_EXTERNAL_PARAMETER_TARGETS {
-                return Err(Invalid(
-                    "too many automation targets · arm an individual parameter instead",
-                ));
-            }
+            // The project bounds device count and each validated descriptor
+            // list is bounded independently. Grow only for eligible controls.
+            targets
+                .try_reserve(1)
+                .map_err(|_| Invalid("automation target storage unavailable"))?;
             targets.push(resolved);
         }
         Ok(())
