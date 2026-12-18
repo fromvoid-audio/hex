@@ -395,3 +395,24 @@ fn future_quantized_audition_keeps_sounding_voice_playing_until_launch_and_suppr
         }
     }
 }
+
+#[test]
+fn replacement_onset_is_found_after_both_overwrite_fragments() {
+    let source = Audio::new(48_000, vec![[0.25; 2]; 1024]).unwrap();
+    let replacement = Audio::new(48_000, vec![[0.5; 2]; 128]).unwrap();
+    let track = Track::new(
+        vec![
+            Clip::new(source.clone(), 64, 64, false).unwrap(),
+            Clip::new(source, 256, 832, false).unwrap(),
+            Clip::new(replacement, 128, 128, false).unwrap(),
+        ],
+        1.0,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        clip_at(&track, 128).map(Clip::index_bounds),
+        Some((128, 256))
+    );
+    assert!(clip_at(&track, 129).is_none());
+}

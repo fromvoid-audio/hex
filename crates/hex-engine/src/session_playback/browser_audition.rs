@@ -485,11 +485,21 @@ fn retained_clip<'a>(
 }
 
 fn clip_at(track: &Track, start: u64) -> Option<&Clip> {
-    let index = track
-        .clips
-        .binary_search_by_key(&start, |clip| clip.start)
-        .ok()?;
-    track.clips.get(index)
+    // Overwrite can append the replacement after both retained fragments.
+    // Only the prepared overlap clusters are ordered by time.
+    let mut onset = None;
+    crate::clip_index::visit(
+        &track.clip_index,
+        &track.clips,
+        start,
+        start.checked_add(1)?,
+        |clip| {
+            if clip.start == start {
+                onset = Some(clip);
+            }
+        },
+    );
+    onset
 }
 
 #[cfg(test)]
