@@ -23,8 +23,7 @@ pub(super) fn exercise(
     let start_selector =
         Box::leak(format!("sampler-start-{}-value", device.value()).into_boxed_str());
     let end_selector = Box::leak(format!("sampler-end-{}-value", device.value()).into_boxed_str());
-    let loop_selector =
-        Box::leak(format!("sampler-loop-{}-value", device.value()).into_boxed_str());
+    let loop_selector = control_selector(device, LoopEnabled);
     let loop_start_selector =
         Box::leak(format!("sampler-loop-start-{}-value", device.value()).into_boxed_str());
     let loop_end_selector =
@@ -101,7 +100,6 @@ pub(super) fn exercise(
         (pitch_selector, "nan"),
         (start_selector, "0.5"),
         (end_selector, "5"),
-        (loop_selector, "maybe"),
         (loop_start_selector, "0.5"),
         (loop_end_selector, "5"),
     ] {
@@ -203,7 +201,7 @@ pub(super) fn exercise(
             .unwrap();
         let bounds = visual
             .debug_bounds(selector)
-            .expect("actual sampler numeric gain field");
+            .expect("actual sampler control");
         visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
         if parameter == StartFrame && value == 1.0 {
             // Whole-frame scrub must accumulate small moves on the actual field.
@@ -224,18 +222,11 @@ pub(super) fn exercise(
             );
         } else {
             visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
-            visual.simulate_keystrokes("cmd-a");
-            let text = if parameter == LoopEnabled {
-                if value == 1.0 {
-                    "on".into()
-                } else {
-                    "off".into()
-                }
-            } else {
-                value.to_string()
-            };
-            visual.simulate_input(&text);
-            visual.simulate_keystrokes("enter");
+            if parameter != LoopEnabled {
+                visual.simulate_keystrokes("cmd-a");
+                visual.simulate_input(&control_input(parameter, value));
+                visual.simulate_keystrokes("enter");
+            }
         }
         loop {
             pulse(visual);
@@ -264,71 +255,59 @@ pub(super) fn exercise(
             pulse(visual);
         }
         end = Instant::now() + step;
-        visual.simulate_keystrokes("cmd-s");
-        loop {
-            pulse(visual);
+        save_current(cx, visual, window, end, pulse);
+        {
             let project = hex_storage::load(saved).unwrap();
             let state = project.device(device).unwrap().state();
-            let ready = cx
-                .update(|cx| hex_ui::sampler_midi_test_ready(window, cx))
-                .unwrap();
-            if hex_engine::sampler_parameter_value_on_control(parameter, state).unwrap() == value
-                && ready
-            {
-                assert_eq!(
-                    state.asset_references(),
-                    original.state().asset_references()
-                );
-                assert_eq!(state.input_gain_db(), original.state().input_gain_db());
-                assert_eq!(state.output_gain_db(), original.state().output_gain_db());
-                assert_eq!(
-                    hex_engine::sampler_parameter_value_on_control(LoopEnabled, state).unwrap(),
-                    if loop_enabled { 1.0 } else { 0.0 }
-                );
-                assert_eq!(
-                    hex_engine::sampler_parameter_value_on_control(LoopStartFrame, state).unwrap(),
-                    loop_start
-                );
-                assert_eq!(
-                    hex_engine::sampler_parameter_value_on_control(LoopEndFrame, state).unwrap(),
-                    loop_end
-                );
-                let disabled =
-                    hex_engine::patch_sampler_parameter_on_control(LoopEnabled, state, 0.0)
-                        .unwrap();
-                let reset_loop_end =
-                    hex_engine::patch_sampler_parameter_on_control(LoopEndFrame, &disabled, 4.0)
-                        .unwrap();
-                let reset_loop = hex_engine::patch_sampler_parameter_on_control(
-                    LoopStartFrame,
-                    &reset_loop_end,
-                    0.0,
-                )
-                .unwrap();
-                let restored_gain =
-                    hex_engine::patch_sampler_parameter_on_control(Gain, &reset_loop, 1.0).unwrap();
-                let restored =
-                    hex_engine::patch_sampler_parameter_on_control(Transpose, &restored_gain, 0.0)
-                        .unwrap();
-                let restored =
-                    hex_engine::patch_sampler_parameter_on_control(EndFrame, &restored, 4.0)
-                        .unwrap();
-                let restored =
-                    hex_engine::patch_sampler_parameter_on_control(StartFrame, &restored, 0.0)
-                        .unwrap();
-                assert_eq!(
-                    restored,
-                    *original.state(),
-                    "all other authored and host/source state must survive"
-                );
-                assert_eq!(project.tuning(), tuning(880.0));
-                break;
-            }
-            assert!(
-                Instant::now() < end,
-                "actual SaveCurrent did not persist gain: {:?}",
-                cx.update(|cx| hex_ui::sampler_keyboard_test_status(window, cx))
+            assert_eq!(
+                hex_engine::sampler_parameter_value_on_control(parameter, state).unwrap(),
+                value,
+                "{parameter:?}"
             );
+            assert_eq!(
+                state.asset_references(),
+                original.state().asset_references()
+            );
+            assert_eq!(state.input_gain_db(), original.state().input_gain_db());
+            assert_eq!(state.output_gain_db(), original.state().output_gain_db());
+            assert_eq!(
+                hex_engine::sampler_parameter_value_on_control(LoopEnabled, state).unwrap(),
+                if loop_enabled { 1.0 } else { 0.0 }
+            );
+            assert_eq!(
+                hex_engine::sampler_parameter_value_on_control(LoopStartFrame, state).unwrap(),
+                loop_start
+            );
+            assert_eq!(
+                hex_engine::sampler_parameter_value_on_control(LoopEndFrame, state).unwrap(),
+                loop_end
+            );
+            let disabled =
+                hex_engine::patch_sampler_parameter_on_control(LoopEnabled, state, 0.0).unwrap();
+            let reset_loop_end =
+                hex_engine::patch_sampler_parameter_on_control(LoopEndFrame, &disabled, 4.0)
+                    .unwrap();
+            let reset_loop = hex_engine::patch_sampler_parameter_on_control(
+                LoopStartFrame,
+                &reset_loop_end,
+                0.0,
+            )
+            .unwrap();
+            let restored_gain =
+                hex_engine::patch_sampler_parameter_on_control(Gain, &reset_loop, 1.0).unwrap();
+            let restored =
+                hex_engine::patch_sampler_parameter_on_control(Transpose, &restored_gain, 0.0)
+                    .unwrap();
+            let restored =
+                hex_engine::patch_sampler_parameter_on_control(EndFrame, &restored, 4.0).unwrap();
+            let restored =
+                hex_engine::patch_sampler_parameter_on_control(StartFrame, &restored, 0.0).unwrap();
+            assert_eq!(
+                restored,
+                *original.state(),
+                "all other authored and host/source state must survive"
+            );
+            assert_eq!(project.tuning(), tuning(880.0));
         }
         if index <= 1
             || (parameter == Transpose && value == 0.5)
@@ -388,9 +367,9 @@ pub(super) fn exercise(
             visual.simulate_click(bounds.center(), Modifiers::default());
         }
         let invalid = if parameter == StartFrame && value == 2.0 {
-            Some((loop_selector as &str, "on")) // Dormant1..3 is outside trimmed2..4.
+            Some((loop_selector, None)) // Dormant1..3 is outside trimmed2..4.
         } else if parameter == LoopEnabled && loop_enabled && loop_start == 2.0 {
-            Some((loop_start_selector as &str, "1")) // Active range cannot leave current region.
+            Some((loop_start_selector as &str, Some("1"))) // Active range cannot leave current region.
         } else {
             None
         };
@@ -408,9 +387,11 @@ pub(super) fn exercise(
             let bounds = visual.debug_bounds(selector).unwrap();
             visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
             visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
-            visual.simulate_keystrokes("cmd-a");
-            visual.simulate_input(text);
-            visual.simulate_keystrokes("enter");
+            if let Some(text) = text {
+                visual.simulate_keystrokes("cmd-a");
+                visual.simulate_input(text);
+                visual.simulate_keystrokes("enter");
+            }
             loop {
                 pulse(visual);
                 let status = cx

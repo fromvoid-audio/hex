@@ -429,9 +429,7 @@ fn bounds(
         hex_engine::SamplerParameter::SustainPercent,
         hex_engine::SamplerParameter::ReleaseMs,
     ] {
-        let selector = Box::leak(
-            format!("sampler-{}-{}-value", parameter.key(), device.value()).into_boxed_str(),
-        );
+        let selector = control_selector(device, parameter);
         let field = visual
             .debug_bounds(selector)
             .expect("all original-source controls must exist before Save/Open");

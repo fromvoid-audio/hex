@@ -18,9 +18,7 @@ pub(super) fn exercise(
     let initial = hex_storage::load(saved).unwrap();
     let original = initial.track(track).unwrap().instrument().unwrap();
     let device = original.id();
-    let selector = |parameter: SamplerParameter| -> &'static str {
-        Box::leak(format!("sampler-{}-{}-value", parameter.key(), device.value()).into_boxed_str())
-    };
+    let selector = |parameter| control_selector(device, parameter);
     let track_selector = Box::leak(format!("track-name-{}", track.value()).into_boxed_str());
     let track_center = visual.debug_bounds(track_selector).unwrap().center();
     visual.simulate_click(track_center, Modifiers::default());
@@ -72,6 +70,9 @@ pub(super) fn exercise(
         let center = visible_control_center(visual, selector(parameter));
         visual.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+        if parameter == LoopEnabled {
+            return;
+        }
         visual.simulate_keystrokes("cmd-a");
         visual.simulate_input(text);
         visual.simulate_keystrokes("enter");
@@ -138,7 +139,7 @@ pub(super) fn exercise(
             .unwrap()
             .rendered_current(h)
             .unwrap();
-        input(visual, parameter, &value.to_string());
+        input(visual, parameter, &control_input(parameter, value));
         loop {
             pulse(visual);
             if h.backend
@@ -167,24 +168,19 @@ pub(super) fn exercise(
         }
         expected =
             hex_engine::patch_sampler_parameter_on_control(parameter, &expected, value).unwrap();
-        visual.simulate_keystrokes("cmd-s");
-        loop {
-            pulse(visual);
+        save_current(cx, visual, window, end, pulse);
+        {
             let stored = hex_storage::load(saved).unwrap();
-            // Disk publication precedes the worker's completion event. Await
-            // that acknowledgment before attempting the next control gesture.
-            let ready = cx
-                .update(|cx| hex_ui::sampler_midi_test_ready(window, cx))
-                .unwrap();
-            if stored.device(device).unwrap().state() == &expected && ready {
-                assert_eq!(stored.tuning(), tuning(880.0));
-                assert_eq!(
-                    stored.device(device).unwrap().state().asset_references(),
-                    original.state().asset_references()
-                );
-                break;
-            }
-            assert!(Instant::now() < end, "ADSR actual save did not finish");
+            assert_eq!(
+                stored.device(device).unwrap().state(),
+                &expected,
+                "{parameter:?}"
+            );
+            assert_eq!(stored.tuning(), tuning(880.0));
+            assert_eq!(
+                stored.device(device).unwrap().state().asset_references(),
+                original.state().asset_references()
+            );
         }
         if !parameter.is_envelope() {
             continue;
