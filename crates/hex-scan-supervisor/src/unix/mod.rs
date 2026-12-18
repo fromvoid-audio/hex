@@ -83,7 +83,7 @@ pub(crate) fn wait_for_exit_or_grace(pid: Pid, grace: Duration) -> bool {
         ) {
             Ok(Some(_)) => return true,
             Err(rustix::io::Errno::INTR) => continue,
-            Err(_) => return true,
+            Err(_) => return false,
             Ok(None) => {}
         }
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
@@ -575,6 +575,8 @@ mod direct;
 pub use direct::{
     DirectCleanup, DirectOutput, DirectPending, run_direct_child, run_direct_child_with_options,
 };
+#[cfg(target_os = "linux")]
+pub(crate) use direct::{TerminationScope, terminate_process_group_before_reap};
 
 #[cfg(test)]
 mod tests {
@@ -826,6 +828,26 @@ mod tests {
     }
 
     #[test]
+    fn cancellation_survives_direct_exit_during_term_grace() {
+        let child = Command::new("/bin/sleep")
+            .arg("30")
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = Pid::from_raw(i32::try_from(child.id()).unwrap()).unwrap();
+        let mut cause = Some("cancelled".to_owned());
+        let mut pending = DirectChildStrategy.terminate_and_pending(child, pid, false, &mut cause);
+        assert!(wait_for_exit_or_grace(pid, Duration::from_millis(500)));
+        assert!(pending.poll().unwrap());
+        let cleanup = pending.cleanup();
+        assert!(cleanup.direct_reaped && cleanup.group_signals_scoped && !cleanup.pending);
+        assert_eq!(cause.as_deref(), Some("cancelled"));
+    }
+
+    #[test]
     fn direct_pending_latches_custody_lost_and_skips_kill_on_drop() {
         let mut child = Command::new("/usr/bin/true")
             .process_group(0)
@@ -837,6 +859,7 @@ mod tests {
         let pid = Pid::from_raw(i32::try_from(child.id()).unwrap()).unwrap();
         let _ = child.wait().expect("reap externally to force ECHILD");
 
+        assert!(!wait_for_exit_or_grace(pid, Duration::ZERO));
         let mut pending = DirectPending {
             child,
             pid: Some(pid),
@@ -891,7 +914,14 @@ mod tests {
         // terminate_process_group_before_reap must STILL send SIGKILL to the process group
         // even though the direct child already exited, killing the SIGTERM-ignoring grandchild.
         let mut cause = None;
-        let scoped = terminate_process_group_before_reap(&mut child, pid, false, &mut cause);
+        let scoped = terminate_process_group_before_reap(
+            &mut child,
+            pid,
+            direct::TerminationScope::ProcessGroup {
+                leader_exited: true,
+            },
+            &mut cause,
+        );
         assert!(scoped);
         assert_eq!(cause, None);
 
