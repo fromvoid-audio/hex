@@ -148,13 +148,14 @@ impl<'a> DrumRackDefinition<'a> {
                     .prepare_instrument(child_state, &pad_context)?,
             };
             let latency = prepared_inst.algorithmic_latency_frames().unwrap_or(0);
-            let factory = match prepared_inst.prepare_mutable_runtime()? {
+            let mut factory = match prepared_inst.prepare_mutable_runtime()? {
                 Some(factory) => factory,
                 None => Box::new(super::analytic::Bank::prepare(
                     prepared_inst.as_ref(),
                     pad.play_note,
                 )?),
             };
+            factory.bind_fixed_pitch(pad.play_note);
             let child_latency = factory.algorithmic_latency_frames().unwrap_or(latency);
             if child_latency > DRUM_RACK_MAX_COMPENSATION_DELAY_FRAMES {
                 return Err(DeviceContractError::RuntimeBudgetExceeded);

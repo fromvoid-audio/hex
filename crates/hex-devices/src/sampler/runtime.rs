@@ -642,6 +642,28 @@ impl PreparedMutableInstrumentRuntime for PreparedSamplerRuntime {
     fn max_release_tail_frames(&self) -> u64 {
         self.tail
     }
+    fn bind_fixed_pitch(&mut self, pitch: u8) {
+        if pitch > 127 || self.shared.gate != GateMode::Trigger {
+            return;
+        }
+        // A rack pad never plays the rest of the keyboard. Reserve at least
+        // two octaves for downward expression, or the full configured wheel
+        // and LFO excursion if larger. As for keyboard triggers, the same
+        // deadline bounds both admission and playback after note-off.
+        if let Some(mut note) = self.note_coefficients(pitch) {
+            let excursion =
+                f64::from(self.v4.pitch_bend_range) + f64::from(self.v4.lfo_pitch_semitones).abs();
+            note.step = MidiState::default().effective_step_with_extra(
+                note.step,
+                0,
+                0,
+                -excursion.max(24.0),
+            );
+            if let Some(frames) = note.natural_frames() {
+                self.tail = self.tail.min(frames);
+            }
+        }
+    }
     fn steals_releasing_voices(&self) -> bool {
         true
     }

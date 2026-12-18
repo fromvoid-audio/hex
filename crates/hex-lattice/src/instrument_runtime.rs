@@ -327,6 +327,10 @@ pub trait PreparedMutableInstrumentRuntime: Send + Sync {
     fn max_events_per_block(&self) -> usize;
     fn max_active_occurrences(&self) -> usize;
     fn max_release_tail_frames(&self) -> u64;
+    /// Called once on a fresh factory before admission when every NoteOn will
+    /// use this pitch. Any tighter tail declaration must also be enforced by
+    /// the created runtimes, including under subsequent pitch expression.
+    fn bind_fixed_pitch(&mut self, _pitch: u8) {}
     fn create_runtime(&self) -> Box<dyn MutableInstrumentRuntime>;
     /// Control-side construction after budget admission. Both twins borrow the
     /// exact track inventory. A factory may derive bounded state or refuse a
