@@ -652,8 +652,11 @@ impl InstrumentParameterRuntime for SamplerRuntime {
         let fade = self.prepared.steal_fade_frames();
         let unity = |_| 1.0;
         let mut next = 0;
+        let constant = FrameModulation::constant(&self.prepared, values, mask, frames);
         for offset in 0..frames {
-            let fm = FrameModulation::sample(&self.prepared, Some(values), mask, offset);
+            let fm = constant.unwrap_or_else(|| {
+                FrameModulation::sample(&self.prepared, Some(values), mask, offset)
+            });
             while events
                 .get(next)
                 .is_some_and(|event| event.frame_offset() == offset)

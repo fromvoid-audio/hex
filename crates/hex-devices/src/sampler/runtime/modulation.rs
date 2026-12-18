@@ -35,6 +35,25 @@ pub(super) struct FrameModulation {
 }
 
 impl FrameModulation {
+    /// Share the derived coefficients only when the provider proves all
+    /// offsets equivalent. Live inputs and changing lanes keep frame timing.
+    pub(super) fn constant(
+        prepared: &PreparedSamplerRuntime,
+        values: &dyn NativeParameterAutomation,
+        mask: u32,
+        frames: usize,
+    ) -> Option<Self> {
+        if frames < 2 {
+            return None;
+        }
+        let mut scratch = [None; PARAMETER_COUNT];
+        let slots = scratch.get_mut(..values.parameter_ids().len())?;
+        values
+            .constant_block_values(frames, slots)
+            .ok()?
+            .then(|| Self::sample(prepared, Some(values), mask, 0))
+    }
+
     pub(super) fn sample(
         prepared: &PreparedSamplerRuntime,
         values: Option<&dyn NativeParameterAutomation>,
@@ -729,9 +748,14 @@ impl SamplerRuntime {
             let inv_output_rate = 1.0 / f64::from(self.prepared.v4.output_rate);
             let use_v4_mix =
                 self.prepared.v4.needs_per_sample_v4() || (mask & (FILTER_MASK | LFO_MASK)) != 0;
+            let constant = values.and_then(|values| {
+                FrameModulation::constant(&self.prepared, values, mask, frames.len())
+            });
             for (offset, frame) in frames.iter_mut().enumerate() {
                 let fm = if MODULATED {
-                    FrameModulation::sample(&self.prepared, values, mask, offset)
+                    constant.unwrap_or_else(|| {
+                        FrameModulation::sample(&self.prepared, values, mask, offset)
+                    })
                 } else {
                     FrameModulation::default()
                 };

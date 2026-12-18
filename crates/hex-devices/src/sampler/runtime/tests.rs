@@ -2472,13 +2472,31 @@ fn reverse_classic_loop_modulation_mirrors_loop_offsets_in_reversed_coordinates(
 fn trigger_mode_voice_retires_within_max_release_tail_under_downward_pitch_bend_and_transpose() {
     use super::super::catalog::TRANSPOSE;
 
-    struct ConstTranspose(f32);
+    struct ConstTranspose(AtomicU64);
     impl NativeParameterAutomation for ConstTranspose {
         fn parameter_ids(&self) -> &[ParameterId] {
             &[TRANSPOSE]
         }
         fn value_at(&self, id: ParameterId, _offset: usize) -> Option<ParameterValue> {
-            (id == TRANSPOSE).then_some(ParameterValue::Float(self.0))
+            self.0.fetch_add(1, Ordering::Relaxed);
+            (id == TRANSPOSE).then_some(ParameterValue::Float(-12.0))
+        }
+        // The host still validates every frame through the bulk interface.
+        fn values_at(
+            &self,
+            _: usize,
+            output: &mut [Option<ParameterValue>],
+        ) -> Result<(), DeviceContractError> {
+            output[0] = Some(ParameterValue::Float(-12.0));
+            Ok(())
+        }
+        fn constant_block_values(
+            &self,
+            _: usize,
+            output: &mut [Option<ParameterValue>],
+        ) -> Result<bool, DeviceContractError> {
+            self.values_at(0, output)?;
+            Ok(true)
         }
     }
 
@@ -2517,6 +2535,7 @@ fn trigger_mode_voice_retires_within_max_release_tail_under_downward_pitch_bend_
     // 2. Modulated path with downward TRANSPOSE (-12 semitones on pitch 0 -> 1/64x speed,
     //    which would need 1024 frames > tail=512).
     let mut mod_pair = pair(&prepared);
+    let transpose = ConstTranspose(AtomicU64::new(0));
     let mod_events = [on(0, 1, 0), off(0, 1)];
     let mut mod_out = vec![[0.0_f32; 2]; tail];
     mod_pair.begin_block();
@@ -2526,11 +2545,15 @@ fn trigger_mode_voice_retires_within_max_release_tail_under_downward_pitch_bend_
             &mut mod_out,
             None,
             &[],
-            &ConstTranspose(-12.0),
+            &transpose,
             &resources,
         )
         .unwrap();
     mod_pair.commit_block();
+    assert!(
+        transpose.0.load(Ordering::Relaxed) <= 3,
+        "steady transpose should be read per block"
+    );
     assert!(
         mod_pair.committed_is_quiescent(),
         "Trigger voice under downward TRANSPOSE modulation must retire within max_release_tail_frames ({tail})"
