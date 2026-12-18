@@ -235,6 +235,11 @@ impl SessionPlayback {
             return false;
         }
         let due = previous.clocks.performance_frame;
+        // A pending first-block chase follows the performance clock across
+        // the cut. The note admission floor stays in arrangement time.
+        if self.clocks.interactive_start_frame == Some(self.clocks.performance_frame) {
+            self.clocks.interactive_start_frame = Some(due);
+        }
         self.clocks.performance_frame = due;
         self.clocks.anchor = previous.clocks.anchor;
         self.clocks.authored_epoch = previous.clocks.authored_epoch;
