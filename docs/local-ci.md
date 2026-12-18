@@ -857,6 +857,32 @@ fingerprints only within the same workload and block size. Measure aggregate
 process CPU and physical output/monitoring latency separately. The paced
 headless callback does not verify device deadlines or listening quality.
 
+## Watch affected tests while editing
+
+From the active worktree, use Bacon 3 and cargo-nextest. Choose the owning
+package first after `--`, followed by its target, required features and test
+filter. For example, on macOS run one low-priority watcher per active change.
+
+```sh
+mkdir -p artifacts
+screen -dmS hex-tests sh -c 'exec nice -n 10 bacon --headless affected -- hex-native-audio --lib --features allocation-probe utility_width:: >artifacts/bacon.log 2>&1'
+screen -ls
+tail -f artifacts/bacon.log
+```
+
+Ctrl-C stops following the log. Stop the watcher with
+`screen -S hex-tests -X quit` before switching worktrees, changing scope or
+merging. Restart it with the new selection. For interactive use, run
+`bacon affected -- hex-engine --lib session_playback::midi_processor_tests::`.
+
+The job runs immediately and repeats on source edits. It limits builds and
+test execution to two workers each. The filter stays fixed. Include affected
+consumers separately. Check the latest completed Nextest summary, scope and
+source before relying on a pass. If the screen session is absent, a run is
+unfinished, edits are newer than the result or no tests matched, get a fresh
+result. Investigate failures immediately. Bacon reports failures and does
+not edit code. Complete all remaining merge checks separately.
+
 ## Focused commands
 
 For partial edit feedback, optionally select the owning library or named
