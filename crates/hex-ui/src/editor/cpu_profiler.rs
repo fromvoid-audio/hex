@@ -19,6 +19,7 @@ use hex_ui_model::cpu_profiler::{
 use std::sync::atomic::Ordering::{Acquire, Relaxed};
 use std::time::{Duration, Instant};
 
+mod miss_report;
 mod overlay;
 #[cfg(all(test, feature = "ui-test-support"))]
 #[path = "cpu_profiler/tests.rs"]
@@ -32,6 +33,7 @@ const MAX_DEVICE_ROWS: usize = 10;
 
 pub(super) struct State {
     open: bool,
+    report: Option<miss_report::Report>,
     focus: FocusHandle,
     scroll: gpui::ScrollHandle,
     identity: Option<(u64, u64, u64)>,
@@ -45,6 +47,7 @@ impl State {
     pub(super) fn new(cx: &mut Context<EditorView>) -> Self {
         Self {
             open: false,
+            report: None,
             focus: cx.focus_handle(),
             scroll: gpui::ScrollHandle::new(),
             identity: None,
@@ -169,6 +172,15 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_profiler_dialog(None, window, cx);
+    }
+
+    fn open_profiler_dialog(
+        &mut self,
+        report: Option<miss_report::Report>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.has_strict_blocking_modal() {
             return;
         }
@@ -177,6 +189,7 @@ impl EditorView {
             return;
         }
         self.close_non_strict_overlays(window, cx);
+        self.diagnostics.cpu_profiler.report = report;
         self.diagnostics.cpu_profiler.open = true;
         self.diagnostics.cpu_profiler.updated = None;
         self.diagnostics.cpu_profiler.identity = None;
@@ -194,6 +207,7 @@ impl EditorView {
         if !self.diagnostics.cpu_profiler.open {
             return;
         }
+        self.diagnostics.cpu_profiler.report = None;
         self.diagnostics.cpu_profiler.open = false;
         self.diagnostics.cpu_profiler.identity = None;
         self.diagnostics.cpu_profiler.updated = None;
@@ -232,7 +246,7 @@ impl EditorView {
     }
 
     pub(super) fn tick_cpu_profiler(&mut self, now: Instant) -> bool {
-        if !self.diagnostics.cpu_profiler.open {
+        if !self.diagnostics.cpu_profiler.open || self.diagnostics.cpu_profiler.report.is_some() {
             return false;
         }
         let Some(audio) = self.audio.as_ref() else {

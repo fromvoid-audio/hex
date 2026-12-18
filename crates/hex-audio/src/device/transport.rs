@@ -260,7 +260,24 @@ pub(super) fn record_callback_timing(
     if let Some(deadline) = deadline
         && elapsed > deadline
     {
-        status.deadline_misses.fetch_add(1, Relaxed);
+        // The output callback is the sole writer. Publish the count last.
+        let number = status.deadline_misses.load(Relaxed).wrapping_add(1);
+        status
+            .cpu_meter
+            .record_miss(crate::cpu_meter::DeadlineMiss {
+                number,
+                elapsed_ns: elapsed,
+                deadline_ns: deadline,
+                frames,
+                rate,
+                arrangement_frame: status.position.load(Relaxed),
+                performance_frame: status.performance_frame.load(Relaxed),
+                revision: status.applied_revision.load(Relaxed),
+                playing: status.playing.load(Relaxed),
+            });
+        status
+            .deadline_misses
+            .store(number, std::sync::atomic::Ordering::Release);
     }
     deadline
 }

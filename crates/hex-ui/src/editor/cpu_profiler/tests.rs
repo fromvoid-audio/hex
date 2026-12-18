@@ -510,3 +510,94 @@ fn profiler_modal_blocks_arrangement_click_through_and_preserves_reset_and_close
         assert!(view.selected_clip.is_none());
     });
 }
+
+#[gpui::test]
+fn miss_badge_copies_a_frozen_report_without_resetting_or_exposing_names(cx: &mut TestAppContext) {
+    use crate::editor::device_panel::tests::eq_ui_tests::graph_layout_tests::{
+        headless_status_output, status_fixture_guard,
+    };
+    let _guard = status_fixture_guard();
+    cx.update(crate::editor::bind_editor_keys);
+    let (handle, editor) = super::super::clip_drag_ui_test::editor_window(
+        cx,
+        Project::new(48_000).unwrap(),
+        Arc::default(),
+    );
+    let (mut output, _callback) = headless_status_output();
+    let control = output.take_client().unwrap();
+    let status = control.status().unwrap();
+    status.deadline_misses.store(12, Relaxed);
+    status.callback_max_ns.store(5_123_456, Relaxed);
+    status.stream_starved_callbacks.store(3, Relaxed);
+    editor.update(cx, |view, cx| {
+        view.audio = Some(crate::EditorAudio {
+            control,
+            sample_rate: 48_000,
+            label: "private interface".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
+        cx.notify();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    click_selector(&mut visual, "editor-audio-diagnostics");
+    assert!(
+        visual
+            .debug_bounds("miss-report-details")
+            .unwrap()
+            .size
+            .height
+            > px(80.0)
+    );
+    editor.read_with(&visual, |view, _| {
+        view.audio_status()
+            .unwrap()
+            .deadline_misses
+            .store(13, Relaxed);
+    });
+    click_selector(&mut visual, "miss-report-copy");
+    let report = cx.read_from_clipboard().unwrap().text().unwrap();
+    assert!(report.contains("deadline misses since reset 12"));
+    assert!(report.contains("5123456 ns"));
+    assert!(report.contains("starved callbacks 3"));
+    assert!(!report.contains("private interface"));
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("miss-report-details").is_none());
+    click_selector(&mut visual, "editor-audio-diagnostics");
+    click_selector(&mut visual, "miss-report-copy");
+    assert!(
+        cx.read_from_clipboard()
+            .unwrap()
+            .text()
+            .unwrap()
+            .contains("deadline misses since reset 13")
+    );
+    click_selector(&mut visual, "miss-report-close");
+    click_selector(&mut visual, "editor-cpu-meter");
+    assert!(visual.debug_bounds("cpu-profiler-reset").is_some());
+    assert!(visual.debug_bounds("miss-report-copy").is_none());
+}
+
+#[test]
+fn report_distinguishes_the_missed_block_from_current_transport() {
+    let status = hex_audio::prepared::Status::default();
+    status.position.store(9000, Relaxed);
+    let miss = hex_audio::cpu_meter::DeadlineMiss {
+        number: 42,
+        elapsed_ns: 3_000_001,
+        deadline_ns: 2_666_666,
+        frames: 128,
+        rate: 48_000,
+        revision: 7,
+        arrangement_frame: 1200,
+        performance_frame: 8000,
+        playing: true,
+    };
+    let report = miss_report::report_text(&status, 42, 1, 0, &[miss]);
+    assert!(report.contains("frame 9000 · playing false"));
+    assert!(report.contains("#42 · 3.000001 ms / 2.666666 ms budget · +333335 ns"));
+    assert!(report.contains("128 frames at 48000 hz · rev 7 · playing"));
+    assert!(report.contains("end frame 1200 · performance frame 8000"));
+}

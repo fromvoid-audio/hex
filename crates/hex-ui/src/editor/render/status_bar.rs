@@ -411,12 +411,18 @@ impl EditorView {
             if let Some((alert_label, diagnostic)) =
                 format_audio_alert(applied_audio, misses, callback_us, render_fault)
             {
-                bar = bar.child(status_badge(
-                    "editor-audio-diagnostics",
-                    active_theme.color(audio_alert_role(render_fault)),
-                    alert_label,
-                    diagnostic,
-                ));
+                bar = bar.child(
+                    status_badge(
+                        "editor-audio-diagnostics",
+                        active_theme.color(audio_alert_role(render_fault)),
+                        alert_label,
+                        format!("{diagnostic} · click to view and copy the audio report"),
+                    )
+                    .cursor_pointer()
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.open_miss_report(window, cx);
+                    })),
+                );
             }
         }
         if let Some(disk_alert) = disk_overload_slot(
