@@ -319,10 +319,12 @@ pub(in crate::editor) fn bottom_bar(
                         if entity.read(cx).has_blocking_overlay() {
                             return;
                         }
-                        let delta = event.delta.pixel_delta(px(24.0));
+                        let delta = event.delta.pixel_delta(px(24.0)).x;
+                        if delta == px(0.0) {
+                            return;
+                        }
                         wheel_entity.update(cx, |view, _| {
                             let navigation = &view.device_panel.navigation;
-                            let delta = if delta.x != px(0.0) { delta.x } else { delta.y };
                             navigation.set_offset(f32::from(navigation.scroll.offset().x + delta));
                         });
                         cx.stop_propagation();
