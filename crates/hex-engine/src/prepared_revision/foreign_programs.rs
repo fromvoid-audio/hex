@@ -203,10 +203,24 @@ impl PreparedRevision {
     /// authority. Failure consumes
     /// only this unpublished candidate.
     pub fn with_foreign_program_history_from(
+        self,
+        previous: &Self,
+        received: impl FnMut(Binding) -> ForeignProgramFrontier,
+    ) -> Result<Self, Invalid> {
+        self.try_with_foreign_program_history_from(previous, received)?
+            .ok_or(Invalid("foreign program chain is already shared"))
+    }
+
+    /// Apply the same history checks as [`Self::with_foreign_program_history_from`].
+    /// An incremental candidate may share immutable chains with the canonical
+    /// graph while a newer preview owns the worker history. Return `None` if
+    /// a chain needs rewriting so the caller can prepare a fresh candidate
+    /// against that same predecessor. Invalid source or history remains an error.
+    pub fn try_with_foreign_program_history_from(
         mut self,
         previous: &Self,
         mut received: impl FnMut(Binding) -> ForeignProgramFrontier,
-    ) -> Result<Self, Invalid> {
+    ) -> Result<Option<Self>, Invalid> {
         if !self.foreign_automation.is_empty() || !previous.foreign_automation.is_empty() {
             return Err(Invalid("legacy foreign program history is unsupported"));
         }
@@ -222,14 +236,16 @@ impl PreparedRevision {
                 .checked_add(1)
                 .ok_or(Invalid("authored arrangement clock exhausted"))?
         };
-        if self.has_arrangement_foreign_programs() {
-            self.arrangement.retain_foreign_programs(
+        if self.has_arrangement_foreign_programs()
+            && !self.arrangement.retain_foreign_programs(
                 &previous.arrangement,
                 [previous.authored_clock_epoch, self.authored_clock_epoch],
                 &mut received,
-            )?;
+            )?
+        {
+            return Ok(None);
         }
-        Ok(self)
+        Ok(Some(self))
     }
 }
 
@@ -407,7 +423,7 @@ pub(crate) fn retain_project(
     previous: &PlaybackProject,
     clocks: [NonZeroU64; 2],
     received: &mut dyn FnMut(Binding) -> ForeignProgramFrontier,
-) -> Result<(), Invalid> {
+) -> Result<bool, Invalid> {
     if project.sample_rate != previous.sample_rate {
         return Err(Invalid("foreign program predecessor sample rate differs"));
     }
@@ -443,13 +459,14 @@ pub(crate) fn retain_project(
         if all_shared_unchanged {
             continue;
         }
-        let nodes =
-            Arc::get_mut(chain).ok_or(Invalid("foreign program chain is already shared"))?;
+        let Some(nodes) = Arc::get_mut(chain) else {
+            return Ok(false);
+        };
         for node in nodes {
             retain_node(node, previous, clocks, received)?;
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

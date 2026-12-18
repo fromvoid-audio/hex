@@ -545,3 +545,27 @@ fn shared_incremental_chain_preserves_foreign_program_history_at_same_clock_and_
             .is_err()
     );
 }
+
+#[test]
+fn shared_mixer_edit_retries_with_fresh_chains_when_the_predecessor_has_newer_programs() {
+    let current = revision(1, 1)
+        .with_foreign_program_history_from(&empty_revision(), |_| ForeignProgramFrontier::Empty)
+        .unwrap();
+    let preview = revision(2, 1)
+        .with_foreign_program_history_from(&current, |_| ForeignProgramFrontier::Unknown)
+        .unwrap();
+    // A mixer edit shares the current effect chains. Keep the instrument at
+    // the preview revision to isolate the effect history handoff.
+    let mut mixer = current.arrangement().as_ref().clone();
+    mixer.tracks[0].foreign_instrument = preview.arrangement().tracks[0].foreign_instrument.clone();
+    let incremental = wrap(mixer)
+        .try_with_foreign_program_history_from(&preview, |_| ForeignProgramFrontier::Unknown)
+        .unwrap();
+    assert!(incremental.is_none());
+    let rebuilt = revision(3, 1)
+        .with_foreign_program_history_from(&preview, |_| ForeignProgramFrontier::Unknown)
+        .unwrap();
+    keys(&rebuilt, &[1, 2, 3], &[]);
+    keys(&preview, &[1, 2], &[3]);
+    keys(&current, &[1], &[2, 3]);
+}

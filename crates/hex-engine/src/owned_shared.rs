@@ -74,7 +74,7 @@ impl OwnedShared<crate::Project> {
         received: &mut dyn FnMut(
             hex_lattice_contract::ForeignProcessorBinding,
         ) -> crate::ForeignProgramFrontier,
-    ) -> Result<(), crate::Invalid> {
+    ) -> Result<bool, crate::Invalid> {
         if self.parts().is_none() || previous.parts().is_none() {
             return Err(crate::Invalid(
                 "foreign program graph constructor is unknown",
