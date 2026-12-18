@@ -14,10 +14,10 @@ fn begin_extension(
         match owner.begin_authored_parameter_extension_on_control(class, 7, steps, q) {
             Ok(token) => return token,
             Err(
-                NativeControlError::ControllerMailboxBusy | NativeControlError::PreparationBusy,
+                NativeControlError::ControllerMailboxBusy
+                | NativeControlError::PreparationBusy
+                | NativeControlError::ControllerQueryPending,
             ) => {}
-            Err(NativeControlError::Failed(ref reason))
-                if reason == "native controller query is already pending" => {}
             Err(reason) => panic!("extension admission: {reason}"),
         }
         assert!(Instant::now() < until);
