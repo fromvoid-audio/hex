@@ -171,7 +171,8 @@ pub(in crate::editor) fn controls(
                 });
             }
         }
-        let enabled = matches!(view.recording.gain.mode, Mode::Ready | Mode::Touching);
+        let enabled = view.recording.gain.mode == Mode::Touching
+            || (view.recording.gain.mode == Mode::Ready && view.automation_record_armed());
         binding
             .entity
             .update(cx, |numeric, cx| numeric.set_enabled(enabled, cx));

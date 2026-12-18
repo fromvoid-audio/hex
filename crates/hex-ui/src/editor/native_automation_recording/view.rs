@@ -182,6 +182,9 @@ impl EditorView {
         if self.recording.native_automation.busy() || self.recording.take_recovery.unresolved() {
             return Err("finish or recover the current automation take first");
         }
+        if !self.automation_record_armed() {
+            return self.device_panel.gesture.begin_plugin(origin);
+        }
         let class = self
             .state
             .as_ref()
@@ -304,6 +307,9 @@ impl EditorView {
         let GestureTarget::DeviceParameter { device, parameter } = gesture else {
             return Ok(None);
         };
+        if !self.automation_record_armed() {
+            return Ok(None);
+        }
         let kind = automation_target(parameter);
         let explicit_arm = self.recording.native_automation.arm.filter(|arm| {
             arm.target == (ArmTarget::Native { device, kind })

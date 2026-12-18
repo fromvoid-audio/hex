@@ -105,7 +105,7 @@ impl EditorView {
     }
 
     pub(super) fn automation_write_mode(&self) -> Option<AutomationMode> {
-        self.automation_record_enabled()
+        self.automation_record_armed()
             .then_some(match self.recording.console_automation.style {
                 WriteStyle::Touch => AutomationMode::Touch,
                 WriteStyle::Latch => AutomationMode::Latch,
@@ -460,6 +460,7 @@ mod unit_tests {
                 }
                 let track = view.state.as_ref().unwrap().project.tracks()[0].id();
                 if !started && clock.arrangement_frame == 640 {
+                    view.recording.mode.set_normal_record(true);
                     view.toggle_automation_record();
                     view.toggle_mute(track);
                     assert!(view.tracks.automation_view.enabled);
@@ -469,8 +470,11 @@ mod unit_tests {
                     assert!(view.writing_track_automation(track));
                     started = true;
                 } else if started && !flushed && clock.arrangement_frame == 384 {
-                    view.stop();
+                    view.toggle_normal_record();
+                    assert!(view.automation_record_enabled());
+                    assert!(!view.automation_record_active());
                     assert!(!view.recording.console_automation.has_latched());
+                    view.stop();
                     assert!(!view.writing_track_automation(track));
                     flushed = true;
                 }

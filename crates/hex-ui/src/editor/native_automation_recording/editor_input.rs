@@ -312,7 +312,11 @@ impl EditorView {
     }
 
     pub(super) fn tick_plugin_editor_recording(&mut self) -> bool {
-        let selected = self.recording.native_automation.editor_arm;
+        let selected = self
+            .recording
+            .native_automation
+            .editor_arm
+            .filter(|_| self.automation_record_armed());
         if let Some(capture) = self.recording.native_automation.editor_take.as_mut() {
             if selected.is_none() && !capture.cancelling {
                 capture.cancelling = true;

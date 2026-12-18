@@ -167,7 +167,7 @@ impl EditorView {
         cx.notify();
     }
     fn begin_gain_touch(&mut self, gain: f32) {
-        if self.recording.gain.mode != Mode::Ready {
+        if !self.automation_record_armed() || self.recording.gain.mode != Mode::Ready {
             return;
         }
         let Some(state) = self.state.as_ref() else {
