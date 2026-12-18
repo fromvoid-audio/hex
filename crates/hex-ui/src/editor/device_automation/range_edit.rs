@@ -1,4 +1,4 @@
-//! Time-range keyboard edits for one Arrangement device automation lane.
+//! Time-range edits for one Arrangement device automation lane.
 //! Points are copied at beat offsets from the selection start. Replacing or
 //! inserting time always submits one validated lane edit.
 
@@ -11,6 +11,7 @@ pub(in crate::editor) enum RangeEdit {
     Paste,
     Insert,
     Duplicate,
+    Simplify,
 }
 
 pub(super) struct Clipboard {
@@ -20,6 +21,11 @@ pub(super) struct Clipboard {
 }
 
 impl RangeSelection {
+    pub(super) fn indices(self, points: &[AutomationPoint]) -> std::ops::Range<usize> {
+        points.partition_point(|p| p.beat < self.start)
+            ..points.partition_point(|p| p.beat < self.end)
+    }
+
     pub(super) fn contains(self, beat: BeatTime) -> bool {
         self.start <= beat && beat < self.end
     }
@@ -123,7 +129,7 @@ impl EditorView {
         true
     }
 
-    fn apply_automation_range_edit(
+    pub(super) fn apply_automation_range_edit(
         &mut self,
         edit: RangeEdit,
         range: RangeSelection,
@@ -145,9 +151,9 @@ impl EditorView {
             .target
             .current(&state.project, self.project_generation)
             .ok_or("automation lane has changed")?;
-        if lanes.entry(range.target).is_none() {
-            return Err("automation lane is no longer visible");
-        }
+        let entry = lanes
+            .entry(range.target)
+            .ok_or("automation lane is no longer visible")?;
         let lane = device.automation_target(range.target.kind);
         if lane.is_some_and(|lane| !lane.touch.is_empty()) {
             return Err("clear recorded automation before editing this lane");
@@ -169,6 +175,20 @@ impl EditorView {
                 } else {
                     self.tracks.automation_view.devices.clipboard = Some(copy);
                 }
+            }
+            RangeEdit::Simplify => {
+                let indices = range.indices(points);
+                if entry.is_discrete() {
+                    return Err("only continuous automation can be simplified");
+                }
+                let Some(reduced) =
+                    hex_session::capture_automation::simplify(&points[indices.clone()])
+                else {
+                    return Ok(());
+                };
+                let mut candidate = points.to_vec();
+                candidate.splice(indices, reduced);
+                self.commit_automation_range(range, candidate, cx);
             }
             RangeEdit::Duplicate => {
                 let (destination, candidate) =

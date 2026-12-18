@@ -2588,6 +2588,8 @@ fn vst3_first_lane_menu_arms_and_disarms_the_raw_zero_knob(cx: &mut TestAppConte
             .unwrap()
             .playing
             .store(true, Release);
+        view.recording.mode.set_normal_record(true);
+        view.recording.mode.set_automation_record(true);
         let key = view.begin_vst3_parameter_gesture(origin).unwrap();
         assert_eq!(
             view.device_panel.gesture.next_request(),
@@ -3700,4 +3702,56 @@ fn switching_before_first_point_receipt_keeps_the_curve_below_the_new_preview(
         assert_eq!(lanes.extra[0].end, Some(BeatTime::ZERO));
     });
     assert!(plot(&mut visual, device, first).size.height > px(0.0));
+}
+
+#[gpui::test]
+fn simplify_selected_lane_range_repeats_and_undo_restores_each_pass(cx: &mut TestAppContext) {
+    let (mut visual, editor, device, target, original) = three_point_lane(cx);
+    for x in [0.3, 0.5, 0.65] {
+        let at = lane_value_point(
+            &mut visual,
+            &editor,
+            device,
+            target,
+            x,
+            original[0].value.get(),
+        );
+        visual.simulate_click(at, CMD);
+        pump(&mut visual, &editor);
+    }
+    let before = lane_points(&visual, &editor, device, target);
+    assert_eq!(before.len(), 6);
+    let from = lane_point(&mut visual, device, target, [0.25, 0.78]);
+    let to = lane_point(&mut visual, device, target, [0.72, 0.78]);
+    lane_drag(&mut visual, from, to, CMD);
+    assert_eq!(selected_beats(&visual, &editor).len(), 4);
+    let open_menu = |visual: &mut VisualTestContext| {
+        let at = lane_point(visual, device, target, [0.47, 0.78]);
+        visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+    };
+    let mut history = Vec::new();
+    for remaining in [3, 2] {
+        history.push(lane_points(&visual, &editor, device, target));
+        open_menu(&mut visual);
+        choose_label(&mut visual, &editor, "simplify");
+        pump(&mut visual, &editor);
+        let points = lane_points(&visual, &editor, device, target);
+        assert_eq!(points.len(), remaining + 2);
+        assert_eq!(points.first(), before.first());
+        assert_eq!(points.last(), before.last());
+        assert_eq!(selected_beats(&visual, &editor).len(), remaining);
+    }
+    open_menu(&mut visual);
+    editor.read_with(&visual, |view, _| {
+        let menu = view.interaction.context_menu.as_ref().unwrap();
+        assert!(!menu.items.iter().any(|item| item.label == "simplify"));
+    });
+    visual.simulate_keystrokes("escape");
+    for expected in history.iter().rev() {
+        visual.simulate_keystrokes("cmd-z");
+        pump(&mut visual, &editor);
+        assert_eq!(lane_points(&visual, &editor, device, target), *expected);
+    }
 }

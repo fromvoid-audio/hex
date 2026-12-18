@@ -27,6 +27,7 @@ use std::{
 };
 
 pub(crate) mod curves;
+pub use curves::{can_simplify, simplify};
 mod envelopes;
 pub(crate) use envelopes::recorded_curve;
 pub(crate) use normalization::continuous_base;

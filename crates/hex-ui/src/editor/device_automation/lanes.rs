@@ -50,6 +50,10 @@ pub(in crate::editor) enum Action {
         revision: u64,
     },
     Shape(Target, AutomationInterpolation),
+    Simplify {
+        range: RangeSelection,
+        revision: u64,
+    },
 }
 
 /// A point's time and its order among the at most two nodes at that time.
@@ -132,7 +136,7 @@ pub(in crate::editor) struct Draft {
 
 /// A time range is lane-local and retains its bounds even if it contains no points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct RangeSelection {
+pub(in crate::editor) struct RangeSelection {
     pub(super) target: Target,
     pub(super) start: BeatTime,
     pub(super) end: BeatTime,
@@ -140,11 +144,9 @@ pub(super) struct RangeSelection {
 
 impl RangeSelection {
     pub(super) fn selection(self, points: &[AutomationPoint]) -> Option<Selection> {
-        let first = points.partition_point(|point| point.beat < self.start);
-        let last = points.partition_point(|point| point.beat < self.end);
         Selection::new(
             self.target,
-            (first..last)
+            self.indices(points)
                 .map(|index| PointKey::at(points, index))
                 .collect(),
         )
