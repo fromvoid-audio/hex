@@ -1,4 +1,4 @@
-//! The graph uses a single reversible pair preview. Sample both axes on the
+//! Filter and EQ graph drags use a single reversible pair preview. Sample both axes on the
 //! applied transport clock, then replace that preview with one automation edit.
 use super::*;
 use hex_devices::filter::parameter::{CUTOFF, RESONANCE};
@@ -6,7 +6,7 @@ use hex_lattice_contract::DeviceAutomationTarget;
 use hex_session::capture_automation::DeviceCaptureNormalizer;
 use hex_session::device_gesture::{GestureKey, GestureTarget, ParameterPairValue};
 
-pub(in crate::editor) struct FilterTake {
+pub(in crate::editor) struct GraphPairTake {
     key: GestureKey,
     provenance: PassProvenance,
     pass: AutomationPassCoordinator,
@@ -16,15 +16,23 @@ pub(in crate::editor) struct FilterTake {
 }
 
 impl EditorView {
-    pub(in crate::editor) fn recording_filter_handle(&self, key: GestureKey) -> bool {
+    pub(in crate::editor) fn recording_graph_pair(&self, key: GestureKey) -> bool {
         self.recording
             .console_automation
-            .filter
+            .graph_pair
             .as_ref()
             .is_some_and(|take| take.key == key)
     }
 
-    pub(in crate::editor) fn record_filter_handle(
+    pub(in crate::editor) fn latched_graph_pair(&self, key: GestureKey) -> bool {
+        self.recording
+            .console_automation
+            .graph_pair
+            .as_ref()
+            .is_some_and(|take| take.key == key && take.latched)
+    }
+
+    pub(in crate::editor) fn record_graph_pair(
         &mut self,
         pair: ParameterPairValue,
         release: bool,
@@ -37,8 +45,8 @@ impl EditorView {
         };
         let GestureTarget::DeviceParameterPair {
             device,
-            first: CUTOFF,
-            second: RESONANCE,
+            first,
+            second,
         } = snapshot.target
         else {
             return Ok(false);
@@ -46,30 +54,42 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return Ok(false);
         };
-        if state
-            .project
-            .device(device)
-            .is_none_or(|d| d.state().type_id() != hex_devices::filter::TYPE_ID)
-        {
+        let Some(entry) = state.project.device(device) else {
+            return Ok(false);
+        };
+        // EQ supplies the stable node's frequency and gain or Q. Other
+        // paired controls (e.g. envelope handles) keep their normal edit.
+        let kind = hex_devices::effect_panel_type(entry.state().type_id());
+        let filter = kind == hex_devices::filter::TYPE_ID && (first, second) == (CUTOFF, RESONANCE);
+        if !filter && kind != hex_devices::eq::EQ_TYPE_ID && kind != hex_devices::eq8::EQ8_TYPE_ID {
             return Ok(false);
         }
-        let Some(clock) = self.current_pass_clock() else {
+        // A preview publication can briefly outrun the matching transport
+        // observation. Never turn an in-progress take into a base edit on release.
+        let Some(clock) = self.current_pass_clock().or_else(|| {
+            self.recording
+                .console_automation
+                .graph_pair
+                .as_ref()
+                .filter(|take| release && take.key == snapshot.key && take.pass.is_active())
+                .map(|take| take.last)
+        }) else {
             return Ok(false);
         };
         let provenance = self
             .current_pass_provenance()
-            .ok_or("filter recording source unavailable")?;
+            .ok_or("graph recording source unavailable")?;
         let project = state.project.clone();
         let recording = &mut self.recording.console_automation;
         if recording
-            .filter
+            .graph_pair
             .as_ref()
             .is_some_and(|take| take.key != snapshot.key)
         {
-            recording.filter = None;
+            recording.graph_pair = None;
         }
         let sequence = recording.next_seq();
-        let take = recording.filter.get_or_insert_with(|| FilterTake {
+        let take = recording.graph_pair.get_or_insert_with(|| GraphPairTake {
             key: snapshot.key,
             provenance,
             pass: AutomationPassCoordinator::new(),
@@ -80,12 +100,12 @@ impl EditorView {
         if take.provenance.transport_epoch != provenance.transport_epoch
             || take.provenance.canonical_revision != provenance.canonical_revision
         {
-            return Err("filter recording source changed");
+            return Err("graph recording source changed");
         }
         let mut focus = None;
         for (parameter, previous, value) in [
-            (CUTOFF, Some(snapshot.value), pair.first),
-            (RESONANCE, snapshot.secondary_value, pair.second),
+            (first, Some(snapshot.value), pair.first),
+            (second, snapshot.secondary_value, pair.second),
         ] {
             if Some(value) == previous {
                 continue;
@@ -94,9 +114,9 @@ impl EditorView {
             let (value, false) = take
                 .normalizer
                 .normalize(&project, device, target, value)
-                .ok_or("invalid filter automation value")?
+                .ok_or("invalid graph automation value")?
             else {
-                return Err("filter handle requires continuous parameters");
+                return Err("graph handle requires continuous parameters");
             };
             let key = AutomationPassLaneKey::NativeDevice { device, target };
             take.pass.begin_lane_with_mode(
@@ -124,19 +144,19 @@ impl EditorView {
                 self.device_panel.gesture.change_pair(pair)?;
                 self.pump_device_gesture();
             } else {
-                self.finish_filter_handle()?;
+                self.finish_graph_pair()?;
             }
             return Ok(true);
         }
         if release {
-            self.recording.console_automation.filter = None;
+            self.recording.console_automation.graph_pair = None;
         }
         Ok(false)
     }
 
-    pub(super) fn finish_filter_handle(&mut self) -> Result<(), &'static str> {
+    pub(super) fn finish_graph_pair(&mut self) -> Result<(), &'static str> {
         let clock = self.current_pass_clock();
-        let Some(take) = self.recording.console_automation.filter.as_mut() else {
+        let Some(take) = self.recording.console_automation.graph_pair.as_mut() else {
             return Ok(());
         };
         if self.device_panel.gesture.has_pending_terminal()
@@ -146,18 +166,18 @@ impl EditorView {
                 .snapshot()
                 .is_none_or(|s| s.key != take.key)
         {
-            self.recording.console_automation.filter = None;
+            self.recording.console_automation.graph_pair = None;
             return Ok(());
         }
         let project = &self
             .state
             .as_ref()
-            .ok_or("filter recording source unavailable")?
+            .ok_or("graph recording source unavailable")?
             .project;
         let end = clock
             .filter(|c| c.performance_frame > take.last.performance_frame)
             .or_else(|| toggle_end(take.last, project.loop_region()))
-            .ok_or("filter automation clock exhausted")?;
+            .ok_or("graph automation clock exhausted")?;
         let pass =
             take.pass
                 .flush_all(project, end, hex_preferences::WriteEndBehavior::StayInWrite)?;
@@ -170,7 +190,7 @@ impl EditorView {
                 pass,
             })
         {
-            return Err("could not submit filter automation");
+            return Err("could not submit graph automation");
         }
         Ok(())
     }

@@ -1,5 +1,5 @@
 //! Global transport automation write style and live pass coordination.
-mod filter;
+mod graph_pair;
 use super::EditorView;
 use super::waveform::toggle_button_with_style;
 use crate::theme;
@@ -26,18 +26,18 @@ pub(in crate::editor) struct ConsoleAutomationState {
     /// Last live/latched display value per lane so controls remain highlighted
     /// at their latched value after mouse-up until Stop or mode switch.
     pub(in crate::editor) latched_values: BTreeMap<AutomationPassLaneKey, f32>,
-    pub(super) filter: Option<filter::FilterTake>,
+    pub(super) graph_pair: Option<graph_pair::GraphPairTake>,
     style: WriteStyle,
     next_sequence: u64,
 }
 
 impl ConsoleAutomationState {
     pub(in crate::editor) fn is_active(&self) -> bool {
-        self.filter.is_some() || self.pass.is_active() || !self.latched_values.is_empty()
+        self.graph_pair.is_some() || self.pass.is_active() || !self.latched_values.is_empty()
     }
 
     pub(in crate::editor) fn has_latched(&self) -> bool {
-        self.filter.as_ref().is_some_and(|t| t.latched)
+        self.graph_pair.as_ref().is_some_and(|t| t.latched)
             || self.pass.has_latched_lanes()
             || !self.latched_values.is_empty()
     }
@@ -51,7 +51,7 @@ impl ConsoleAutomationState {
     }
 
     pub(in crate::editor) fn clear(&mut self) {
-        self.filter = None;
+        self.graph_pair = None;
         self.pass.clear();
         self.latched_values.clear();
     }
@@ -333,7 +333,7 @@ impl EditorView {
     /// flushes any active Touch/Latch console pass cleanly before transport
     /// teardown so recorded moves commit instead of being cancelled/discarded.
     pub(in crate::editor) fn finish_automation_pass_before_stop(&mut self) -> bool {
-        if let Err(reason) = self.finish_filter_handle() {
+        if let Err(reason) = self.finish_graph_pair() {
             self.error = Some(reason.into());
         }
         if let Some(active) = self.device_panel.gesture.snapshot()

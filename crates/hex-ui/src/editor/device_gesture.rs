@@ -186,6 +186,20 @@ impl EditorView {
         initial: ParameterPairValue,
     ) -> Result<(), &'static str> {
         self.check_device_gesture_admission()?;
+        // A latched graph still owns the worker preview. Only another
+        // drag of the exact same axes may continue that take.
+        if let Some(snapshot) = self.device_panel.gesture.snapshot()
+            && snapshot.target
+                == (GestureTarget::DeviceParameterPair {
+                    device,
+                    first,
+                    second,
+                })
+            && !self.device_panel.gesture.has_pending_terminal()
+            && self.latched_graph_pair(snapshot.key)
+        {
+            return Ok(());
+        }
         self.device_panel.gesture.begin_pair(
             self.project_generation,
             device,
@@ -250,7 +264,7 @@ impl EditorView {
         &mut self,
         value: ParameterPairValue,
     ) -> Result<(), &'static str> {
-        self.record_filter_handle(value, false)?;
+        self.record_graph_pair(value, false)?;
         self.device_panel.gesture.change_pair(value)?;
         self.pump_device_gesture();
         Ok(())
@@ -269,7 +283,7 @@ impl EditorView {
         &mut self,
         value: ParameterPairValue,
     ) -> Result<(), &'static str> {
-        if self.record_filter_handle(value, true)? {
+        if self.record_graph_pair(value, true)? {
             return Ok(());
         }
         self.device_panel.gesture.finish_pair(value)?;
@@ -279,7 +293,7 @@ impl EditorView {
 
     pub fn cancel_device_gesture(&mut self) -> Result<(), &'static str> {
         self.device_panel.gesture.cancel()?;
-        self.recording.console_automation.filter = None;
+        self.recording.console_automation.graph_pair = None;
         self.pump_device_gesture();
         Ok(())
     }
@@ -406,11 +420,11 @@ impl EditorView {
             );
             return false;
         }
-        if self.recording_filter_handle(ack.key)
+        if self.recording_graph_pair(ack.key)
             && (terminal || !ack.accepted)
             && !ack.preview_retained
         {
-            self.recording.console_automation.filter = None;
+            self.recording.console_automation.graph_pair = None;
         }
         self.settle_capture_gesture(ack);
         if let Some(snapshot) = committed_plugin {

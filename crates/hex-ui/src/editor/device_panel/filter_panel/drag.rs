@@ -74,7 +74,7 @@ impl Handle {
         // A latched preview still owns the same pair until transport flush.
         if let Some(snapshot) = view.device_panel.gesture.snapshot()
             && matches!(snapshot.target, GestureTarget::DeviceParameterPair {device, ..} if device==self.device)
-            && view.recording_filter_handle(snapshot.key)
+            && view.latched_graph_pair(snapshot.key)
             && active(view, snapshot.key)
         {
             return Some(snapshot.key);
@@ -196,7 +196,7 @@ impl Handle {
                                 let pair = drag.pair(position);
                                 let result = if release {
                                     if pair == drag.pair(drag.start)
-                                        && !view.recording_filter_handle(key)
+                                        && !view.recording_graph_pair(key)
                                     {
                                         view.cancel_device_gesture()
                                     } else {
