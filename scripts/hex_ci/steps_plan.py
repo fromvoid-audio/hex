@@ -231,7 +231,21 @@ def boundary_steps(plan: dict) -> tuple[Step, ...]:
         sandbox_theme = (step.step_id == "sandbox-unit-tests" and
                          ("hex-sandbox" not in module_filters or
                           any(name.startswith("theme::") for name in module_filters["hex-sandbox"])))
-        steps.append(Step(step.step_id, scoped(tuple(argv)), requires_tests=sandbox_theme))
+        command = scoped(tuple(argv))
+        steps.append(Step(step.step_id, command, requires_tests=sandbox_theme))
+        # Module filters build only the library. Callback integration probes
+        # and their calibration live in separate binaries with no such paths.
+        if (step.step_id == "audio-allocation-probe" and "hex-audio" in selected
+                and module_scoped(command)):
+            callbacks = ("prepared::callback::", "prepared::ordinary_advance::",
+                         "prepared::eligible_publication::")
+            if any(name.startswith(prefix) or prefix.startswith(name)
+                   for name in module_filters["hex-audio"] for prefix in callbacks):
+                for target in ("allocation_probes", "allocation_probe_calibration"):
+                    steps.append(Step(f"audio-{target.replace('_', '-')}",
+                                      ("cargo", "test", "-p", "hex-audio", "--features",
+                                       "allocation-probe", "--test", target, "--locked"),
+                                      requires_tests=True))
     single = boundary.get("single_run", {}) if boundary["kind"] == "packages" else {}
     for package in inventory:
         name = package["name"]

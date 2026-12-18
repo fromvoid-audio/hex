@@ -299,6 +299,12 @@ with "changed modules ran no tests". Example targets (the device gallery) are
 skipped for module-scoped owners. Smaller, self-tested modules therefore mean
 faster merges; an untested module inherits its parent's often-large suite.
 
+Scoped changes to the `hex-audio` prepared callback, ordinary publication
+(`ordinary_advance`) or eligible publication also run `allocation_probes` and
+`allocation_probe_calibration` with the `allocation-probe` feature. These
+integration binaries exercise live edits, playback continuity and allocation
+accounting through the callback. Whole-package feature runs already include both.
+
 Standalone `scripts/test_shards.py` refuses an empty combined selection, including
 filter typos and skips removing every case. The runner passes `--allow-empty` only
 for module-scoped configurations whose coverage it checks together. That option
