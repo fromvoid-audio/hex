@@ -3225,6 +3225,40 @@ fn schema151_large_drum_rack_is_gated_and_roundtrips() {
 }
 
 #[test]
+fn schema166_review_markers_migrate_round_trip_and_reject_invalid_frames() {
+    let original = build_rich_multi_feature_project();
+    let mut prior: Value = serde_json::from_slice(&crate::encode(&original).unwrap()).unwrap();
+    prior["version"] = 165.into();
+    let decode = |doc: &Value| crate::decode(&serde_json::to_vec(doc).unwrap());
+    let migrated = decode(&prior).unwrap();
+    assert_eq!(migrated, original);
+    assert!(migrated.review_markers().is_empty());
+    let mut editor = Editor::new(migrated, 8).unwrap();
+    editor
+        .execute(hex_project::SectionCommand::SetReviewMarkers(vec![0, 24000, 96000]).into())
+        .unwrap();
+    let bytes = crate::encode(editor.project()).unwrap();
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], 166);
+    assert_eq!(
+        decode(&doc).unwrap().snapshot(),
+        editor.project().snapshot()
+    );
+    for markers in [
+        vec![1, 1],
+        vec![2, 1],
+        vec![u64::MAX],
+        vec![0; hex_project::MAX_ARRANGEMENT_LOCATORS + 1],
+    ] {
+        let mut bad = doc.clone();
+        bad["project"]["review_markers"] = serde_json::json!(markers);
+        assert!(decode(&bad).is_err());
+    }
+    doc["version"] = 165.into();
+    assert!(decode(&doc).is_err());
+}
+
+#[test]
 fn schema154_preserves_locator_names_and_gates_review_content() {
     let original = build_rich_multi_feature_project();
     let mut prior: Value = serde_json::from_slice(&crate::encode(&original).unwrap()).unwrap();

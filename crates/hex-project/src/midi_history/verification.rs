@@ -482,6 +482,7 @@ pub(super) fn same_shell(
         arrangement_sections,
         auto_first_section,
         track_sounds,
+        review_markers,
         arrangement_locators,
         mark_types,
         tuning,
@@ -565,6 +566,7 @@ pub(super) fn same_shell(
         || native_sources != &b.native_sources
         || !auto_sections_match
         || track_sounds != &b.track_sounds
+        || review_markers != &b.review_markers
         || arrangement_locators != &b.arrangement_locators
         || mark_types != &b.mark_types
         || tuning != &b.tuning

@@ -260,7 +260,8 @@ impl Command {
                 | MidiCommand::PlaceMidiClipWithSourceWindow { .. } => ClipCommandScope::Unrelated,
             },
             Self::Section(c) => match c.as_ref() {
-                SectionCommand::AddArrangementLocator { .. }
+                SectionCommand::SetReviewMarkers(_)
+                | SectionCommand::AddArrangementLocator { .. }
                 | SectionCommand::MoveArrangementLocator { .. }
                 | SectionCommand::SetLocatorReview { .. }
                 | SectionCommand::RenameArrangementLocator { .. }

@@ -70,6 +70,7 @@ impl Project {
             arrangement_sections,
             auto_first_section,
             track_sounds,
+            review_markers,
             arrangement_locators,
             mark_types,
             tuning,
@@ -105,6 +106,7 @@ impl Project {
             || arrangement_sections != &target.arrangement_sections
             || auto_first_section != &target.auto_first_section
             || track_sounds != &target.track_sounds
+            || review_markers != &target.review_markers
             || arrangement_locators != &target.arrangement_locators
             || mark_types != &target.mark_types
             || tuning != &target.tuning

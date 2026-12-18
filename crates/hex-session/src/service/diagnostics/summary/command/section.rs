@@ -5,6 +5,9 @@ use hex_project::SectionCommand;
 
 pub(super) fn section_command(value: &SectionCommand) -> Description {
     match value {
+        SectionCommand::SetReviewMarkers(frames) => {
+            describe!("set_review_markers"; ["count" => frames.len()]; omitted="frames")
+        }
         SectionCommand::AddArrangementLocator { frame } => {
             describe!("add_arrangement_locator"; ["frame" => frame]; omitted="")
         }

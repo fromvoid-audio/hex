@@ -28,6 +28,9 @@ pub(super) struct SoundDto {
 fn read_sounds<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<SoundDto>, D::Error> {
     bounded(d, 2 * MAX_TRACKS)
 }
+fn read_review_markers<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u64>, D::Error> {
+    bounded(d, hex_project::MAX_ARRANGEMENT_LOCATORS)
+}
 fn read_sound_ids<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u64>, D::Error> {
     bounded(d, hex_project::MAX_PORTABLE_DEVICE_UNIT_NODES)
 }
@@ -118,6 +121,8 @@ pub(super) struct ProjectSer<'a> {
     pub(super) arrangement_sections: SliceSeq<'a, hex_project::ArrangementSection, SectionSer<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) track_sounds: Vec<SoundDto>,
+    #[serde(skip_serializing_if = "<[u64]>::is_empty")]
+    pub(super) review_markers: &'a [u64],
     pub(super) arrangement_locators: SliceSeq<'a, hex_project::ArrangementLocator, LocatorSer<'a>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) mixer_automation: Vec<TrackMixerAutomationDto>,
@@ -502,6 +507,8 @@ pub(super) struct ProjectDe<'a> {
     pub(super) arrangement_sections: Vec<SectionDe<'a>>,
     #[serde(default, deserialize_with = "read_sounds")]
     pub(super) track_sounds: Vec<SoundDto>,
+    #[serde(default, deserialize_with = "read_review_markers")]
+    pub(super) review_markers: Vec<u64>,
     #[serde(borrow, deserialize_with = "read_locators")]
     pub(super) arrangement_locators: Vec<LocatorDe<'a>>,
     #[serde(default, deserialize_with = "read_mixer_automation")]

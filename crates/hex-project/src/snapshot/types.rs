@@ -11,6 +11,7 @@ pub struct Snapshot {
     pub native_sources: Vec<crate::NativeSourceSnapshot>,
     pub arrangement_sections: Vec<crate::ArrangementSectionSnapshot>,
     pub auto_first_section: crate::AutoFirstSectionSnapshot,
+    pub review_markers: Vec<u64>,
     pub arrangement_locators: Vec<crate::ArrangementLocatorSnapshot>,
     pub tuning: hex_tuning::ProjectTuning,
     pub return_feeds: Vec<crate::ReturnFeedSnapshot>,

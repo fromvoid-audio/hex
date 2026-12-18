@@ -242,6 +242,7 @@ fn split_refuses_project_clip_limit_and_note_duplication_limit() {
         auto_first_section: Default::default(),
         target_gain_db: None,
         track_sounds: Vec::new(),
+        review_markers: Default::default(),
         arrangement_locators: Vec::new(),
         main_devices: Vec::new(),
         tuning: Default::default(),

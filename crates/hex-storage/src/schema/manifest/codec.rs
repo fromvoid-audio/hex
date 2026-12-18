@@ -86,6 +86,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             .iter()
             .map(super::dto::SoundDto::from_model)
             .collect::<Result<_, _>>()?,
+        review_markers: project.review_markers(),
         arrangement_locators: SliceSeq(project.arrangement_locators(), LocatorSer::from),
         mixer_automation: {
             let mut entries: Vec<_> = project
@@ -414,6 +415,7 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
             .into_iter()
             .map(super::dto::SoundDto::into_model)
             .collect::<Result<_, _>>()?,
+        review_markers: body.review_markers,
         arrangement_locators: body
             .arrangement_locators
             .into_iter()

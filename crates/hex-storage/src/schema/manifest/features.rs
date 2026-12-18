@@ -174,6 +174,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         "older schema cannot save arrangement locators",
         has_arrangement_locators,
     ),
+    SchemaFeature::manifest(
+        "arrangement_review_markers",
+        crate::REVIEW_MARKERS_SCHEMA_VERSION,
+        "older schema cannot save review markers",
+        |project| !project.review_markers().is_empty(),
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 166 cannot carry review markers",
+        },
+    ),
     SchemaFeature::legacy(
         "arrangement_steps",
         crate::ARRANGEMENT_STEPS_SCHEMA_VERSION,
