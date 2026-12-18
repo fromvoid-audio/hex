@@ -211,22 +211,7 @@ fn profile(config: Config, name: &str, states: &[NativeDeviceState]) -> Fallible
     config.validate()?;
     let processors = config.tracks * states.len();
     let preparation = Instant::now();
-    let (project, samples) = match fixture(config, states) {
-        Ok(fixture) => fixture,
-        // Only the existing specific dense-count refusal is an expected result.
-        // Configuration, asset, schema, provider and lower-count failures stay errors.
-        Err(error)
-            if processors > 256
-                && error.to_string() == "stateful device runtime exceeds its bounded budget" =>
-        {
-            println!(
-                "case={name} processors={processors} admission=refused fixture_compile_ms={:.3} error={error}",
-                preparation.elapsed().as_secs_f64() * 1000.0
-            );
-            return Ok(());
-        }
-        Err(error) => return Err(error),
-    };
+    let (project, samples) = fixture(config, states)?;
     let fixture_compile_ms = preparation.elapsed().as_secs_f64() * 1000.0;
     let (max_error, oracle_digest, oracle_activity) = oracle(config, &project, &samples, states)?;
     let mut renderer = Renderer::new(&project);

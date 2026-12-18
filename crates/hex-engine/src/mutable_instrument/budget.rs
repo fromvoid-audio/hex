@@ -127,24 +127,16 @@ pub(super) fn has_mutable_suppression(
         .is_some_and(|entry| entry.until_frame > onset_frame)
 }
 
-/// Checked complete active-pair budget. The already-prepared effect graph
-/// admits at most 256 stateful instances. Effects retain their separate 256 KiB
-/// per-twin bound; variable-size instruments consume the same aggregate pool.
+/// Effects, mutable instruments and MIDI processors share the DSP storage budget.
+/// Project topology and individual runtime banks already bound processor counts.
 pub(crate) fn validate_mutable_graph_budget(
-    existing_count: usize,
     existing_bytes: usize,
-    pair_count: usize,
     pair_bytes: usize,
 ) -> Result<(), MutableInstrumentRuntimeError> {
-    let total_count = existing_count
-        .checked_add(pair_count)
-        .ok_or(MutableInstrumentRuntimeError::Budget)?;
     let total_bytes = existing_bytes
         .checked_add(pair_bytes)
         .ok_or(MutableInstrumentRuntimeError::Budget)?;
-    if total_count > hex_lattice::MAX_STATEFUL_PROCESSORS
-        || total_bytes > MAX_GRAPH_RUNTIME_PAIR_BYTES
-    {
+    if total_bytes > MAX_GRAPH_RUNTIME_PAIR_BYTES {
         return Err(MutableInstrumentRuntimeError::Budget);
     }
     Ok(())
@@ -156,7 +148,6 @@ pub(crate) fn validate_prepared_graph_budget(
     arrangement: &crate::Project,
     session: &crate::PreparedSessionInventory,
 ) -> Result<(), MutableInstrumentRuntimeError> {
-    let mut midi_count = 0_usize;
     let mut midi_bytes = 0_usize;
     for track in arrangement.tracks() {
         let Some(track_id) = track.canonical_track_id() else {
@@ -166,9 +157,6 @@ pub(crate) fn validate_prepared_graph_budget(
             .mutable_midi_processors(track_id)
             .chain(session.mutable_source_midi_processors(track_id))
         {
-            midi_count = midi_count
-                .checked_add(1)
-                .ok_or(MutableInstrumentRuntimeError::Budget)?;
             midi_bytes = midi_bytes
                 .checked_add(
                     prepared
@@ -191,13 +179,12 @@ pub(crate) fn validate_prepared_graph_budget(
             }
         }
     }
-    validate_prepared_graph_with_midi_processors(arrangement, session, midi_count, midi_bytes)
+    validate_prepared_graph_with_midi_processors(arrangement, session, midi_bytes)
 }
 
 pub(crate) fn validate_prepared_graph_with_midi_processors(
     arrangement: &crate::Project,
     session: &crate::PreparedSessionInventory,
-    midi_count: usize,
     midi_pair_bytes: usize,
 ) -> Result<(), MutableInstrumentRuntimeError> {
     let max_retarget_bytes = hex_project::MAX_TRACKS
@@ -206,12 +193,8 @@ pub(crate) fn validate_prepared_graph_with_midi_processors(
     if session.mutable_history_retarget_storage_bytes() > max_retarget_bytes {
         return Err(MutableInstrumentRuntimeError::Budget);
     }
-    let mut effect_count = 0_usize;
     let mut effect_bytes = 0_usize;
     for track in arrangement.tracks() {
-        effect_count = effect_count
-            .checked_add(track.stateful_device_count())
-            .ok_or(MutableInstrumentRuntimeError::Budget)?;
         effect_bytes = effect_bytes
             .checked_add(
                 track
@@ -229,9 +212,6 @@ pub(crate) fn validate_prepared_graph_with_midi_processors(
         let Some(definition) = &device.definition else {
             continue;
         };
-        effect_count = effect_count
-            .checked_add(1)
-            .ok_or(MutableInstrumentRuntimeError::Budget)?;
         effect_bytes = effect_bytes
             .checked_add(
                 definition
@@ -241,16 +221,12 @@ pub(crate) fn validate_prepared_graph_with_midi_processors(
             .ok_or(MutableInstrumentRuntimeError::Budget)?;
     }
 
-    let mut mutable_count = midi_count;
     let mut mutable_bytes = midi_pair_bytes;
     for track in arrangement.tracks() {
         let Some(track_id) = track.canonical_track_id() else {
             return Err(MutableInstrumentRuntimeError::Budget);
         };
         if let Some(factory) = session.mutable_instrument_factory(track_id) {
-            mutable_count = mutable_count
-                .checked_add(1)
-                .ok_or(MutableInstrumentRuntimeError::Budget)?;
             mutable_bytes = mutable_bytes
                 .checked_add(
                     factory
@@ -274,7 +250,7 @@ pub(crate) fn validate_prepared_graph_with_midi_processors(
         }
     }
 
-    validate_mutable_graph_budget(effect_count, effect_bytes, mutable_count, mutable_bytes)
+    validate_mutable_graph_budget(effect_bytes, mutable_bytes)
 }
 
 #[cfg(test)]
@@ -362,31 +338,18 @@ mod live_expression_capacity_tests {
     #[test]
     fn operator_feedback_64_voice_aggregate_budget_enforces_unchanged_pool_ceilings() {
         const PAIR_BYTES: usize = 24_272;
-        assert_eq!(
-            validate_mutable_graph_budget(0, 0, 25, 25 * PAIR_BYTES),
-            Ok(())
-        );
+        assert_eq!(validate_mutable_graph_budget(0, 25 * PAIR_BYTES), Ok(()));
         // Independent effect/Return capacity remains intact alongside 25x64 tracks.
         assert_eq!(
-            validate_mutable_graph_budget(32, 32 * 8_192, 25, 25 * PAIR_BYTES),
+            validate_mutable_graph_budget(32 * 8_192, 25 * PAIR_BYTES),
             Ok(())
         );
-        // 100x64 feedback pairs (2.31 MiB) fit unchanged 128 MiB / 256-processor ceilings.
-        assert_eq!(
-            validate_mutable_graph_budget(0, 0, 100, 100 * PAIR_BYTES),
-            Ok(())
-        );
-        // Exceeding MAX_STATEFUL_PROCESSORS (256) or MAX_GRAPH_RUNTIME_PAIR_BYTES refuses.
-        assert_eq!(
-            validate_mutable_graph_budget(hex_lattice::MAX_STATEFUL_PROCESSORS, 0, 1, PAIR_BYTES,),
-            Err(MutableInstrumentRuntimeError::Budget)
-        );
+        // 100x64 feedback pairs (2.31 MiB) fit the 128 MiB pool.
+        assert_eq!(validate_mutable_graph_budget(0, 100 * PAIR_BYTES), Ok(()));
         assert_eq!(
             validate_mutable_graph_budget(
-                0,
                 MAX_GRAPH_RUNTIME_PAIR_BYTES - PAIR_BYTES + 1,
-                1,
-                PAIR_BYTES,
+                PAIR_BYTES
             ),
             Err(MutableInstrumentRuntimeError::Budget)
         );

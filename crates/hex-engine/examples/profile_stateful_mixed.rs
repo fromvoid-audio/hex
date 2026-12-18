@@ -471,21 +471,7 @@ fn run(
 ) -> Result<()> {
     let (project, media) = fixture_with_companion(tracks, devices, profile)?;
     let table = Arc::new(SineTable::new());
-    let initial = match revision(&project, &media, &table, None) {
-        Ok(value) => value,
-        Err(error)
-            if devices * tracks > 256
-                && error.to_string() == "stateful device runtime exceeds its bounded budget" =>
-        {
-            println!(
-                "tracks={tracks} devices_per_track={devices} profile={profile:?} requested_effects={} requested_mutable_instruments={} admission=refused error={error}",
-                tracks * devices,
-                tracks / 2
-            );
-            return Ok(());
-        }
-        Err(error) => return Err(error),
-    };
+    let initial = revision(&project, &media, &table, None)?;
     let total = seconds * RATE as usize;
     let composed = if composition {
         Some(composition_oracle(&project, &media, &table, block, total)?)
@@ -883,17 +869,26 @@ mod tests {
     }
 
     #[test]
-    fn dense_fixture_refuses_the_existing_effect_budget() -> Result<()> {
-        let (project, media) = fixture(100, 4)?;
+    fn dense_fixture_accepts_a_main_insert_and_renders_with_instruments() -> Result<()> {
+        let (project, media) = fixture(200, 4)?;
         let table = Arc::new(SineTable::new());
-        let error = match revision(&project, &media, &table, None) {
-            Ok(_) => return Err("400 stateful effects unexpectedly admitted".into()),
-            Err(error) => error,
-        };
-        assert_eq!(
-            error.to_string(),
-            "stateful device runtime exceeds its bounded budget"
-        );
+        let before = revision(&project, &media, &table, None)?;
+        let mut editor = hex_project::Editor::new(project, 1)?;
+        editor.execute(hex_project::Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: saturator::SATURATOR_DEFINITION.default_state()?,
+            },
+        ))?;
+        let mut player = playback(revision(
+            editor.project(),
+            &media,
+            &table,
+            Some(before.session()),
+        )?)?;
+        let mut output = [[0.0; 2]; 128];
+        player.render(&mut output)?;
+        assert!(output.iter().flatten().any(|sample| sample.abs() > 1e-6));
         Ok(())
     }
 }

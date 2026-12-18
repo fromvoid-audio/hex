@@ -95,20 +95,7 @@ fn started(revision: Arc<PreparedRevision>) -> Result<SessionPlayback> {
 fn run(tracks: usize, effects: usize, block: usize, repetitions: usize) -> Result<()> {
     let (old, candidate, media) = fixture(tracks, effects)?;
     let table = Arc::new(SineTable::new());
-    let old_revision = match prepare(&old, &media, &table, None) {
-        Ok(value) => value,
-        Err(error)
-            if tracks * effects > 256
-                && error.to_string() == "stateful device runtime exceeds its bounded budget" =>
-        {
-            println!(
-                "tracks={tracks} effects_per_track={effects} processors={} admission=refused error={error}",
-                tracks * effects
-            );
-            return Ok(());
-        }
-        Err(error) => return Err(error),
-    };
+    let old_revision = prepare(&old, &media, &table, None)?;
     let next_revision = prepare(&candidate, &media, &table, Some(old_revision.session()))?;
     let mut reference = started(Arc::clone(&old_revision))?;
     let mut expected = vec![[0.0; 2]; TAIL_FRAMES];

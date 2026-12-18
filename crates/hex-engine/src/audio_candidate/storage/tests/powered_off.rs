@@ -259,14 +259,14 @@ fn verify_typed_off(on_return: bool) {
 }
 
 #[test]
-fn ordinary_main_off_does_not_consume_the_full_stateful_budget() {
+fn large_project_admits_an_active_main_effect_beside_a_powered_off_device() {
     let definition = Definition(true);
     let native = &hex_devices::overdrive::OVERDRIVE_DEFINITION;
     let definitions: [&dyn NativeDeviceDefinition; 2] = [&definition, native];
     let registry = NativeDeviceRegistry::new(&definitions).unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
     let state = native.default_state().unwrap();
-    for _ in 0..hex_lattice::MAX_STATEFUL_PROCESSORS / hex_project::MAX_DEVICES_PER_TRACK {
+    for _ in 0..128 {
         let Created::Track(track) = editor
             .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "budget".into(),
@@ -275,7 +275,7 @@ fn ordinary_main_off_does_not_consume_the_full_stateful_budget() {
         else {
             panic!("track")
         };
-        for _ in 0..hex_project::MAX_DEVICES_PER_TRACK {
+        for _ in 0..4 {
             editor
                 .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
@@ -299,7 +299,7 @@ fn ordinary_main_off_does_not_consume_the_full_stateful_budget() {
             .iter()
             .map(|track| track.device_chain.len())
             .sum::<usize>(),
-        hex_lattice::MAX_STATEFUL_PROCESSORS
+        512
     );
     let Created::Device(device) = editor
         .execute(Command::from(
@@ -326,26 +326,21 @@ fn ordinary_main_off_does_not_consume_the_full_stateful_budget() {
             .unwrap()
             .is_powered_off()
     );
-    // A genuine additional runtime still exceeds the same global limit.
-    let Created::Track(track) = editor
-        .execute(Command::from(hex_project::TrackCommand::AddTrack {
-            name: "overflow".into(),
-        }))
-        .unwrap()
-    else {
-        panic!("track")
-    };
     editor
-        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
-            track,
-            before: None,
-            state,
-        }))
-        .unwrap();
-    assert_eq!(
-        compile(editor.project()).err(),
-        Some(crate::Invalid(
-            "stateful device runtime exceeds its bounded budget"
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
         ))
+        .unwrap();
+    let active = compile(editor.project()).unwrap();
+    assert_eq!(active.main_device_chain.len(), 2);
+    assert!(
+        !active.main_device_chain[1]
+            .definition
+            .as_ref()
+            .unwrap()
+            .is_powered_off()
     );
 }

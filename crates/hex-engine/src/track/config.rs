@@ -341,13 +341,6 @@ impl Track {
         !self.device_chain.is_empty()
     }
 
-    pub(crate) fn stateful_device_count(&self) -> usize {
-        self.device_chain
-            .iter()
-            .filter(|device| device.definition.is_some())
-            .count()
-    }
-
     pub(crate) fn stateful_device_declared_bytes(&self) -> Option<usize> {
         self.device_chain
             .iter()

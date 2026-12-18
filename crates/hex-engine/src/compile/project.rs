@@ -132,7 +132,6 @@ pub(super) fn compile_project_inner<'a>(
     tracks
         .try_reserve_exact(snapshot.tracks().len())
         .map_err(|_| Invalid("could not reserve compiled tracks"))?;
-    let mut stateful_count = 0_usize;
     let mut stateful_bytes = 0_usize;
     let mut midi_bank_bytes = 0_usize;
     let mut midi_bank_references = 0_usize;
@@ -306,9 +305,6 @@ pub(super) fn compile_project_inner<'a>(
         let device_chain = effect_plan.device_chain;
         for device in &device_chain {
             if let Some(definition) = &device.definition {
-                stateful_count = stateful_count
-                    .checked_add(1)
-                    .ok_or(Invalid("stateful device count overflow"))?;
                 stateful_bytes = stateful_bytes
                     .checked_add(
                         definition
@@ -316,12 +312,8 @@ pub(super) fn compile_project_inner<'a>(
                             .ok_or(Invalid("stateful pair byte count overflow"))?,
                     )
                     .ok_or(Invalid("stateful device runtime budget overflow"))?;
-                if stateful_count > hex_lattice::MAX_STATEFUL_PROCESSORS
-                    || stateful_bytes > hex_lattice::MAX_PROCESSOR_BANK_RUNTIME_BYTES * 2
-                {
-                    return Err(Invalid(
-                        "stateful device runtime exceeds its bounded budget",
-                    ));
+                if stateful_bytes > hex_lattice::MAX_PROCESSOR_BANK_RUNTIME_BYTES * 2 {
+                    return Err(Invalid("effect runtime memory exceeds 128 mib"));
                 }
             }
         }
@@ -536,9 +528,6 @@ pub(super) fn compile_project_inner<'a>(
             if let Some(definition) = &device.definition
                 && !definition.is_powered_off()
             {
-                stateful_count = stateful_count
-                    .checked_add(1)
-                    .ok_or(Invalid("stateful device count overflow"))?;
                 stateful_bytes = stateful_bytes
                     .checked_add(
                         definition
@@ -546,12 +535,8 @@ pub(super) fn compile_project_inner<'a>(
                             .ok_or(Invalid("stateful pair byte count overflow"))?,
                     )
                     .ok_or(Invalid("stateful device runtime budget overflow"))?;
-                if stateful_count > hex_lattice::MAX_STATEFUL_PROCESSORS
-                    || stateful_bytes > hex_lattice::MAX_PROCESSOR_BANK_RUNTIME_BYTES * 2
-                {
-                    return Err(Invalid(
-                        "stateful device runtime exceeds its bounded budget",
-                    ));
+                if stateful_bytes > hex_lattice::MAX_PROCESSOR_BANK_RUNTIME_BYTES * 2 {
+                    return Err(Invalid("effect runtime memory exceeds 128 mib"));
                 }
             }
         }
@@ -577,11 +562,6 @@ pub(super) fn compile_project_inner<'a>(
     )?;
     for device in &main_plan.device_chain {
         if let Some(definition) = &device.definition {
-            if !definition.is_powered_off() {
-                stateful_count = stateful_count
-                    .checked_add(1)
-                    .ok_or(Invalid("stateful device count overflow"))?;
-            }
             stateful_bytes = stateful_bytes
                 .checked_add(
                     definition
@@ -589,12 +569,8 @@ pub(super) fn compile_project_inner<'a>(
                         .ok_or(Invalid("stateful pair byte count overflow"))?,
                 )
                 .ok_or(Invalid("stateful device runtime budget overflow"))?;
-            if stateful_count > hex_lattice::MAX_STATEFUL_PROCESSORS
-                || stateful_bytes > hex_lattice::MAX_PROCESSOR_BANK_RUNTIME_BYTES * 2
-            {
-                return Err(Invalid(
-                    "stateful device runtime exceeds its bounded budget",
-                ));
+            if stateful_bytes > hex_lattice::MAX_PROCESSOR_BANK_RUNTIME_BYTES * 2 {
+                return Err(Invalid("effect runtime memory exceeds 128 mib"));
             }
         }
     }
