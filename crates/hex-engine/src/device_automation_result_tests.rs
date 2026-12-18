@@ -1200,7 +1200,13 @@ fn midi_source_prefix_binds_automates_renders_and_supports_live_overrides() {
     );
     assert!(revision.supports_native_parameter_input(prefix_input));
 
+    let allowance = crate::SessionPlayback::interactive_runtime_allowance(&revision).unwrap();
     let mut playback = crate::SessionPlayback::new(revision).unwrap();
+    let retained = playback.resident_storage_bytes().unwrap();
+    assert!(
+        retained <= allowance,
+        "source Pitch retained {retained} bytes, quoted {allowance}"
+    );
     assert!(playback.supports_native_parameter_input(prefix_input));
     playback.apply(crate::SessionPlaybackCommand::Play).unwrap();
 

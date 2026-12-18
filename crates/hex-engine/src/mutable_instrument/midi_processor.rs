@@ -103,6 +103,26 @@ impl MidiProcessorStage {
         self.pending_transient = value;
     }
 
+    /// Reserve the inline event buffers, both runtime twins and the optional
+    /// control state measured by `storage_bytes` before constructing a stage.
+    pub(crate) fn preflight_storage_bytes(
+        prepared: &dyn PreparedNativeMidiProcessor,
+        bypass_automation: Option<&PreparedParameterAutomation>,
+        modulation: Option<&hex_lattice::PreparedModulationState>,
+    ) -> Option<usize> {
+        let mut bytes = std::mem::size_of::<Self>()
+            .checked_add(prepared.declared_twin_bytes().checked_mul(2)?)?;
+        if let Some(automation) = bypass_automation {
+            bytes = bytes.checked_add(automation.storage_bytes()?)?;
+        }
+        if let Some(modulation) = modulation {
+            bytes = bytes
+                .checked_add(std::mem::size_of::<hex_lattice::ModulationRuntime>())?
+                .checked_add(modulation.quoted_runtime_heap_bytes()?)?;
+        }
+        Some(bytes)
+    }
+
     pub(crate) fn storage_bytes(&self) -> Option<usize> {
         let automation_bytes = match self.bypass_automation.as_ref() {
             Some(automation) => automation.storage_bytes()?,
