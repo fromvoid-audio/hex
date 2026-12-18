@@ -6,19 +6,32 @@ use std::collections::BTreeSet;
 #[test]
 fn browser_place_vectors_are_embedded_distinct_and_render_at_one_and_two_times() {
     let assets = HexAssets;
-    let mut unique = BTreeSet::new();
-    for id in [
+    let ids = [
         "folder",
         "samples",
+        "preset",
+        "package",
         "devices",
         "projects",
         "collection",
         "waveform",
         "search",
-    ] {
-        let path = format!("icons/browser-place/{id}.svg");
+    ];
+    let mut expected =
+        ids.map(|id| gpui::SharedString::from(format!("icons/browser-place/{id}.svg")));
+    expected.sort_unstable();
+    let mut listed = assets.list("icons/browser-place/").unwrap();
+    listed.sort_unstable();
+    assert_eq!(listed, expected);
+
+    let mut unique = BTreeSet::new();
+    let mut rendered = BTreeSet::new();
+    for path in expected {
         let bytes = assets.load(&path).unwrap().expect("known icon");
-        assert!(unique.insert(bytes.to_vec()), "duplicate artwork for {id}");
+        assert!(
+            unique.insert(bytes.to_vec()),
+            "duplicate artwork for {path}"
+        );
         let tree = usvg::Tree::from_data(&bytes, &usvg::Options::default()).unwrap();
         assert_eq!((tree.size().width(), tree.size().height()), (16.0, 16.0));
         for scale in [1, 2] {
@@ -30,11 +43,15 @@ fn browser_place_vectors_are_embedded_distinct_and_render_at_one_and_two_times()
             );
             assert!(
                 pixmap.data().chunks_exact(4).any(|pixel| pixel[3] > 128),
-                "empty {id} at {scale}x"
+                "empty {path} at {scale}x"
             );
             assert!(
                 pixmap.data().chunks_exact(4).any(|pixel| pixel[3] == 0),
-                "opaque background for {id}"
+                "opaque background for {path}"
+            );
+            assert!(
+                rendered.insert(pixmap.take()),
+                "duplicate rendering of {path} at {scale}x"
             );
         }
     }
@@ -44,5 +61,4 @@ fn browser_place_vectors_are_embedded_distinct_and_render_at_one_and_two_times()
             .unwrap()
             .is_none()
     );
-    assert_eq!(assets.list("icons/browser-place/").unwrap().len(), 7);
 }
