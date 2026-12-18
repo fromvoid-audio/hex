@@ -1,5 +1,6 @@
 //! Exercise the production-default consumer, with only native output creation
 //! substituted. Session transactions, prospective admission, publication and callback stay real.
+use super::limiter::RESERVED_FRAMES_48K;
 use super::*;
 mod native_automation;
 mod native_source_effect;
@@ -352,6 +353,22 @@ fn held_sample_replacement_is_private_cancellable_and_commits_once() {
     assert_loop_pcm(&h, 0.375);
 }
 
+// The installation callback has consumed the first 64 frames of the
+// 5 ms route fade. Check every remaining sample including the plateau.
+#[track_caller]
+fn check_preview_fade(h: &ResidentHarness, unchanged: f32, changed: f32) {
+    for index in 1..4 {
+        for (offset, frame) in h.render().into_iter().enumerate() {
+            let elapsed = index * 64 + offset + 1;
+            let expected = unchanged + changed * elapsed.min(240) as f32 / 240.0;
+            assert!(
+                frame.iter().all(|v| (*v - expected).abs() < 1e-5),
+                "fade frame {elapsed}: {frame:?}, expected {expected}"
+            );
+        }
+    }
+}
+
 #[test]
 fn held_single_audio_move_uses_single_commit_and_restores_on_cancel() {
     use hex_project::{ClipGroupPosition, Command};
@@ -425,6 +442,7 @@ fn held_single_audio_move_uses_single_commit_and_restores_on_cancel() {
     assert!(h.render().iter().all(|f| *f == [0.0; 2]));
     assert!(!h.service.audition_arrangement_move(None));
     let (restored, restored_metadata) = h.applied(preview);
+    check_preview_fade(&h, 0.0, 0.25);
     assert!(restored_metadata.clip_preview.is_none());
     assert_loop_pcm(&h, 0.25);
     assert!(h.service.audition_arrangement_move(Some(target.clone())));
@@ -446,6 +464,7 @@ fn held_single_audio_move_uses_single_commit_and_restores_on_cancel() {
     assert!(h.render().iter().all(|f| *f == [0.0; 2]));
     assert_eq!(h.run(Request::Undo).state.project.snapshot(), original);
     h.applied(committed_audio);
+    check_preview_fade(&h, 0.0, 0.25);
     assert_loop_pcm(&h, 0.25);
 }
 
@@ -621,6 +640,7 @@ fn held_group_move_auditions_both_clips_and_commits_once() {
     assert!(h.service.try_event().is_err());
     assert!(!h.service.audition_arrangement_move(None));
     let restored = advance(&mut h, preview);
+    check_preview_fade(&h, 0.0, 0.5);
     assert!(h.render().iter().all(|f| (f[0] - 0.5).abs() < 1e-5));
     assert!(h.service.audition_arrangement_move(Some(target.clone())));
     let preview = advance(&mut h, restored);
@@ -644,6 +664,7 @@ fn held_group_move_auditions_both_clips_and_commits_once() {
     assert!(h.render().iter().all(|f| *f == [0.0; 2]));
     assert_eq!(h.run(Request::Undo).state.project.snapshot(), original);
     let undone_audio = advance(&mut h, committed_audio);
+    check_preview_fade(&h, 0.0, 0.5);
     assert!(h.render().iter().all(|f| (f[0] - 0.5).abs() < 1e-5));
     assert_eq!(
         h.run(Request::Redo).state.project.snapshot(),
@@ -655,6 +676,7 @@ fn held_group_move_auditions_both_clips_and_commits_once() {
     let undone = h.run(Request::Undo);
     assert_eq!(undone.state.project.snapshot(), original);
     let restored_audio = advance(&mut h, redone_audio);
+    check_preview_fade(&h, 0.0, 0.5);
     let copy = ArrangementMoveAudition {
         context: hex_engine::AudioSourceContext {
             project_generation: target.context.project_generation,
@@ -732,6 +754,7 @@ fn held_group_move_auditions_both_clips_and_commits_once() {
     };
     assert!(h.service.audition_arrangement_move(Some(alias.clone())));
     let alias_preview = advance(&mut h, restored_audio);
+    check_preview_fade(&h, 0.0, 0.5);
     assert!(h.render().iter().all(|f| (f[0] - 0.5).abs() < 1e-5));
     h.service.finish_arrangement_move_audition();
     let aliased = h.run(Request::MoveExistingClips {
@@ -1258,8 +1281,15 @@ fn held_stretch_audition_reaches_playing_callback_and_releases_once() {
         applied
     );
     h.service.audition_arrangement_stretch(None);
+    let check_restore = |h: &ResidentHarness, pcm: [hex_engine::Frame; 64]| {
+        for (i, frame) in pcm.into_iter().enumerate() {
+            let expected = 0.25 * (i + 1) as f32 / 240.0;
+            assert!(frame.iter().all(|v| (*v - expected).abs() < 1e-5));
+        }
+        check_preview_fade(h, 0.0, 0.25);
+    };
     let (restored, pcm) = advance(&mut h, applied);
-    assert!(pcm.iter().all(|f| (f[0] - 0.25).abs() < 1e-5));
+    check_restore(&h, pcm);
 
     h.service.audition_arrangement_stretch(Some(target));
     let (held, _) = advance(&mut h, restored);
@@ -1283,7 +1313,7 @@ fn held_stretch_audition_reaches_playing_callback_and_releases_once() {
     let undone = h.run(Request::Undo);
     assert_eq!(undone.state.project.snapshot(), before);
     let (undone_audio, pcm) = advance(&mut h, committed_audio);
-    assert!(pcm.iter().all(|f| (f[0] - 0.25).abs() < 1e-5));
+    check_restore(&h, pcm);
     let redone = h.run(Request::Redo);
     assert_eq!(
         redone.state.project.snapshot(),
@@ -1782,6 +1812,7 @@ fn held_audio_play_start_changes_only_its_clip_during_arrangement_playback() {
         hex_session::service::ResidentSourceOrigin::ClipPlayStartPreview
     );
     let slipped_mix = 0.125 + 0.25;
+    check_preview_fade(&h, 0.25, 0.125);
     render(&h, slipped_mix);
     assert!(
         h.service.try_event().is_err(),
@@ -1790,10 +1821,12 @@ fn held_audio_play_start_changes_only_its_clip_during_arrangement_playback() {
 
     h.service.audition_arrangement_play_start(None);
     let restored = advance(&mut h, preview);
+    check_preview_fade(&h, 0.25, 0.25);
     render(&h, 0.5);
 
     h.service.audition_arrangement_play_start(Some(target));
     let preview = advance(&mut h, restored);
+    check_preview_fade(&h, 0.25, 0.125);
     h.service.finish_arrangement_play_start_audition();
     render(&h, slipped_mix);
     let committed = h.run(Request::Edit(Command::from(
@@ -1819,12 +1852,15 @@ fn held_audio_play_start_changes_only_its_clip_during_arrangement_playback() {
     render(&h, slipped_mix);
     assert_eq!(h.run(Request::Undo).state.project.snapshot(), original);
     let (undone, _) = h.applied(committed);
+    check_preview_fade(&h, 0.25, 0.25);
     render(&h, 0.5);
     assert_eq!(h.run(Request::Redo).state.project.snapshot(), edited);
     let (redone, _) = h.applied(undone);
+    check_preview_fade(&h, 0.25, 0.125);
     render(&h, slipped_mix);
     assert_eq!(h.run(Request::Undo).state.project.snapshot(), original);
     let (undone, metadata) = h.applied(redone);
+    check_preview_fade(&h, 0.25, 0.25);
     render(&h, 0.5);
 
     h.service
@@ -1847,6 +1883,7 @@ fn held_audio_play_start_changes_only_its_clip_during_arrangement_playback() {
     assert_eq!(refused.state.project.snapshot(), original);
     h.service.retire_arrangement_play_start_audition();
     advance(&mut h, preview);
+    check_preview_fade(&h, 0.25, 0.25);
     render(&h, 0.5);
 }
 
@@ -2020,12 +2057,15 @@ fn continuous_play_start_slip_coalesces_looped_phase_and_unlooped_trim_without_e
     render_level(&h, 0.0625, "after trim commit");
     assert_eq!(h.run(Request::Undo).state.project.snapshot(), original);
     let (undone_rev, _) = h.applied(committed_rev);
+    check_preview_fade(&h, 0.0, 0.25);
     render_level(&h, 0.25, "after trim undo");
     assert_eq!(h.run(Request::Redo).state.project.snapshot(), edited);
     let (redone_rev, _) = h.applied(undone_rev);
+    check_preview_fade(&h, 0.0, 0.0625);
     render_level(&h, 0.0625, "after trim redo");
     assert_eq!(h.run(Request::Undo).state.project.snapshot(), original);
     let (back_rev, _) = h.applied(redone_rev);
+    check_preview_fade(&h, 0.0, 0.25);
     render_level(&h, 0.25, "after trim second undo");
 
     // 2. Looped AudioSourcePhase continuous slip.
@@ -6546,7 +6586,6 @@ fn confirmed_limiter_resumes_file_backed_audio_on_the_same_output() {
 fn removing_longer_main_limiter_retains_the_running_pass_delay_without_consent() {
     use hex_project::Command;
     const MARKER_START: u64 = 8192;
-    const LOOKAHEAD_FRAMES: u64 = 144; // 3 ms at 48 kHz
     let _native = native_fixture();
     let files = Files::new();
     let mut h = ResidentHarness::with_frame_limit(262_144);
@@ -6590,8 +6629,16 @@ fn removing_longer_main_limiter_retains_the_running_pass_delay_without_consent()
         .control
         .command(PlaybackCommand::Play)
         .unwrap();
-    for _ in 0..4 {
-        h.render();
+    for block in 0..RESERVED_FRAMES_48K.div_ceil(64) {
+        for (offset, frame) in h.render().into_iter().enumerate() {
+            let index = block * 64 + offset;
+            let expected = if index < RESERVED_FRAMES_48K {
+                0.0
+            } else {
+                0.25
+            };
+            assert_eq!(frame, [expected; 2], "initial frame {index}");
+        }
     }
     assert_eq!(h.render(), [[0.25; 2]; 64]);
     h.enable_confirmed_device_inserts();
@@ -6606,7 +6653,7 @@ fn removing_longer_main_limiter_retains_the_running_pass_delay_without_consent()
     assert!(installed.state.project.main_devices().is_empty());
     let status = h.audio.as_ref().unwrap().status().unwrap();
     assert!(status.playing.load(Acquire));
-    let expected_edge = MARKER_START + LOOKAHEAD_FRAMES;
+    let expected_edge = MARKER_START + RESERVED_FRAMES_48K as u64;
     let mut frame = status.position.load(Acquire);
     assert!(
         frame < MARKER_START,
@@ -7273,8 +7320,8 @@ fn ordinary_zero_latency_track_and_device_edits_keep_compensated_playback_runnin
         assert_eq!(active.audio_revision, receipt.submission.audio_revision);
         assert_eq!(active.context, receipt.submission.context);
         assert_eq!(installed.state.revision, previous.revision + 1);
-        // Render past the Main limiter lookahead and the 240-frame route fade-in.
-        for _ in 0..8 {
+        // Include the full compensated cut and the 240-frame route fade-in.
+        for _ in 0..(RESERVED_FRAMES_48K + 240).div_ceil(64) {
             rendered.extend(h.render());
         }
         assert!(
@@ -7348,9 +7395,8 @@ fn ordinary_zero_latency_track_and_device_edits_keep_compensated_playback_runnin
     );
     assert!(removed.state.project.track(track).is_none());
 
-    // The right-only clip ends at its authored frame plus the default limiter's
-    // 1.5 ms lookahead. A shifted or restarted output moves this edge.
-    let right_end = u64::from(REFERENCE_FRAMES) + 72;
+    // A shifted or restarted output moves the compensated right-only clip edge.
+    let right_end = u64::from(REFERENCE_FRAMES) + RESERVED_FRAMES_48K as u64;
     let mut frame = h
         .audio
         .as_ref()

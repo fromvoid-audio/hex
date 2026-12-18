@@ -1321,8 +1321,12 @@ fn adding_a_latency_device_while_a_sampler_plays_applies_without_refusal() {
     let status = h.audio.as_ref().unwrap().status().unwrap();
     assert!(status.playing.load(Acquire), "the transport keeps running");
     assert!(
-        (0..4).any(|_| h.render().iter().flatten().any(|sample| *sample != 0.0)),
-        "the sampler sounds after the restart"
+        (0..=super::limiter::RESERVED_FRAMES_48K / 64).any(|_| h
+            .render()
+            .iter()
+            .flatten()
+            .any(|sample| *sample != 0.0)),
+        "the sampler sounds by the first block spanning the reserved delay"
     );
 }
 
