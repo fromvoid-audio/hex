@@ -379,7 +379,10 @@ impl EditorView {
     }
 
     pub(super) fn sync_automation_record(&mut self) -> bool {
-        let enabled = self.automation_record_armed();
+        // This request prepares graph inputs only. Keep them resident across
+        // Record punches so sounding devices keep their DSP state. Gesture
+        // admission still requires both switches via automation_record_armed.
+        let enabled = self.automation_record_enabled();
         let previous = self
             .recording
             .mode
@@ -1610,6 +1613,40 @@ mod tests {
             assert!(!view.recording.mode.pending_play_for_record());
             assert!(view.error.is_none());
         });
+
+        // Punching out and back in must leave the sounding graph intact.
+        let revision = fixture
+            .backend
+            .status()
+            .unwrap()
+            .applied_revision
+            .load(Acquire);
+        for armed in [false, true] {
+            editor.update(cx, |view, _| {
+                view.toggle_normal_record();
+                assert_eq!(view.automation_record_active(), armed);
+            });
+            loop {
+                fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+                editor.update(cx, |view, cx| view.tick(cx));
+                if editor.read_with(cx, |view, _| {
+                    view.worker_requests_pending == 0 && !view.edit_pending()
+                }) {
+                    break;
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            assert_eq!(
+                fixture
+                    .backend
+                    .status()
+                    .unwrap()
+                    .applied_revision
+                    .load(Acquire),
+                revision
+            );
+        }
         fixture.finish(cx);
     }
 }
