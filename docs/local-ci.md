@@ -857,31 +857,103 @@ fingerprints only within the same workload and block size. Measure aggregate
 process CPU and physical output/monitoring latency separately. The paced
 headless callback does not verify device deadlines or listening quality.
 
-## Watch affected tests while editing
+## Agent development loop
 
-From the active worktree, use Bacon 3 and cargo-nextest. Choose the owning
-package first after `--`, followed by its target, required features and test
-filter. For example, on macOS run one low-priority watcher per active change.
+Use the executable `./dev` on macOS or Linux with Python 3.9+, Cargo, Bacon 3
+and cargo-nextest. Run from the worktree root. The same file can be installed
+as `rust-dev` on the user PATH. No shell aliases or global Cargo changes are
+needed. The launcher supplies its own Bacon job even outside Hex.
+
+### Fast feedback
 
 ```sh
-mkdir -p artifacts
-screen -dmS hex-tests sh -c 'exec nice -n 10 bacon --headless affected -- hex-native-audio --lib --features allocation-probe utility_width:: >artifacts/bacon.log 2>&1'
-screen -ls
-tail -f artifacts/bacon.log
+./dev doctor
+./dev start hex-engine
+./dev status
+./dev errors
+./dev test hex-engine session_playback::midi_processor_tests::
+./dev stop
+./dev start hex-native-audio --job test --features allocation-probe --filter utility_width::
+./dev diagnostics
+./dev stop
 ```
 
-Ctrl-C stops following the log. Stop the watcher with
-`screen -S hex-tests -X quit` before switching worktrees, changing scope or
-merging. Restart it with the new selection. For interactive use, run
-`bacon affected -- hex-engine --lib session_playback::midi_processor_tests::`.
+Start reuses a matching watcher. A bare start reuses any active selection or
+picks the current package, Hex desktop at the workspace root, or the first
+member of another virtual workspace. Prefer an explicit owner. Jobs are
+`check` (default), `tests` (compile tests), `clippy`, `unit` (run library tests),
+`test` (run Nextest) and `workspace` (opt-in compilation). Keep one selection
+per worktree. Coordinate before stopping another agent's job. The watcher
+uses two build jobs, at most two test workers and reduced priority. It exits
+after six idle hours. Start it again after a crash or a configuration change.
 
-The job runs immediately and repeats on source edits. It limits builds and
-test execution to two workers each. The filter stays fixed. Include affected
-consumers separately. Check the latest completed Nextest summary, scope and
-source before relying on a pass. If the screen session is absent, a run is
-unfinished, edits are newer than the result or no tests matched, get a fresh
-result. Investigate failures immediately. Bacon reports failures and does
-not edit code. Complete all remaining merge checks separately.
+Status prints JSON with the active selection, state, last completion and log
+paths. Only `errors` or `diagnostics` returning zero indicates a completed,
+current background pass. Read the log for non-compiler errors. Bacon exports
+native locations alongside the log. The wrapper also writes structured
+compiler diagnostics. Freshness uses Rust and TOML file sizes and modification
+times plus Cargo.lock and rust-toolchain. Changes outside this set, including
+external inputs or environment changes, need foreground verification.
+Interactive Bacon jobs in `bacon.toml` export to ignored `.bacon-locations`.
+Do not run a separate interactive watcher alongside a managed one.
+
+### Standard and full verification
+
+```sh
+./dev check hex-dsp
+./dev lint hex-dsp
+./dev fmt-check
+./dev test-crate hex-dsp
+./dev test-affected --base origin/main
+./dev verify --base origin/main
+./dev benchmark-build hex-desktop
+./dev test-all
+./dev verify-all
+```
+
+Use a package and substring for a single test or module. A lone argument
+to `test` is a filter. Use `-p PACKAGE` to specify a package. Pass `--features`
+for feature-gated targets and `--cargo` for standard libtest instead of
+Nextest. Cargo runs doctests separately for crate and broader checks.
+A zero-match test filter fails. The fast profile uses two workers. The ci
+profile runs the full default selection without fail-fast. Signed native
+plug-in binaries share a serial Nextest group. Keep physical devices, signed
+fixtures and manual acceptance separate. Use the existing allocation and
+UI feature selections below when those consumers are affected.
+
+`verify PACKAGE` runs formatting, all-target checks, Clippy, tests and applicable
+doctests for the named package. Without a package, Git changes relative to
+the base (default HEAD) and untracked files select owners and transitive Cargo
+consumers. Unowned files select the workspace. Check the printed plan for
+runtime consumers and missing feature combinations. Empty changes require a
+base or explicit package. Use the existing merge policy for final qualification.
+`test-all` covers the default workspace plus doctests. `verify-all` delegates
+to Hex's full local CI below with its existing target admission requirements.
+Other projects use workspace formatting, checks, Clippy, tests and doctests.
+
+Use separate worktrees for independent edits. Pick one integration owner.
+Runtime files are keyed by absolute worktree path under the user temporary
+directory or XDG_CACHE_HOME. Commands sharing an explicit CARGO_TARGET_DIR
+coordinate with a lock. Stop a costly watcher before foreground testing.
+Avoid copying large targets. Use separate internal SSD targets when disk
+space permits and parallel builds justify the cost. Cargo still controls
+its own locks. A completed watcher never substitutes for final verification.
+
+### Audio regression examples
+
+Use fixed input and compare against an independent expectation. For filter
+response see `hex-dsp/src/biquad.rs` under `crates/` and its impulse DFT.
+Verify silence, finite output, gain, phase and latency. Reject nonfinite
+parameters. For smoothing, reuse `hex-devices/src/utility/width_ramp_tests.rs`
+and check the largest adjacent step and final target at multiple rates and
+block partitions. Justify tolerances in sample, frame or dB units.
+Use the prepared callback probes below with sensitivity calibration for
+allocations and frees. Review synchronization and bounded work separately.
+Check MIDI offset, transport cuts and delay compensation across block edges.
+For routing, automation and editing, assert canonical state, Undo/Redo and
+save/reopen with prior-schema fixtures. Test commands without GPUI first,
+then cover focus, pointer and repaint behavior with deterministic UI fixtures.
+Keep visual and listening acceptance distinct from automated evidence.
 
 ## Focused commands
 

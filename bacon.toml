@@ -1,3 +1,5 @@
+default_job = "check"
+
 # Pass the affected package, target, features and test filter after --.
 [jobs.affected]
 command = ["cargo", "nextest", "run", "--locked", "--no-tests", "fail", "--test-threads", "2", "--package"]
@@ -6,3 +8,31 @@ need_stdout = true
 analyzer = "nextest"
 watch = ["Cargo.lock", "crates"]
 on_change_strategy = "wait_then_restart"
+
+[jobs.check]
+command = ["cargo", "check", "--locked", "-p", "hex-desktop"]
+watch = ["Cargo.lock", "crates"]
+
+[jobs.check-tests]
+command = ["cargo", "check", "--locked", "--tests"]
+
+[jobs.workspace]
+command = ["cargo", "check", "--locked", "--workspace"]
+
+[jobs.clippy]
+command = ["cargo", "clippy", "--locked", "--all-targets"]
+
+[jobs.unit]
+command = ["cargo", "nextest", "run", "--locked", "--profile", "unit", "--lib", "--no-tests", "fail"]
+analyzer = "nextest"
+need_stdout = true
+
+[jobs.nextest]
+command = ["cargo", "nextest", "run", "--locked", "--profile", "fast", "--no-tests", "fail"]
+analyzer = "nextest"
+need_stdout = true
+
+[exports.locations]
+auto = true
+path = ".bacon-locations"
+line_format = "{kind}@{job} {path}:{line}:{column} {message}"
