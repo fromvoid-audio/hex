@@ -637,6 +637,7 @@ impl Plugins {
 
     fn quiescent(&self, handoff_admitted_reads: bool) -> bool {
         self.pending.is_none()
+            && self.parameter_poll.editor_inputs.is_empty()
             && self.editor_ops.is_empty()
             && self.editor_visibility.is_empty()
             && self.queued_editor_toggles.is_empty()

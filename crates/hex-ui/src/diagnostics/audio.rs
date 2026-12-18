@@ -163,7 +163,7 @@ fn record_audio_backend_event_with_handle(
         | E::Publication {
             state: P::Fault(_), ..
         } => Level::Error,
-        E::PluginParameterTouched { .. } => Level::Debug,
+        E::PluginEditorInput(_) | E::PluginParameterTouched { .. } => Level::Debug,
         E::DegradedPlugins { devices, .. } => {
             if devices.is_empty() {
                 Level::Info
@@ -228,6 +228,9 @@ fn record_audio_backend_event_with_handle(
         } => format!(
             "stage=plugin_editor_retirement_issue generation={project_generation} device={device} issue={issue:?}"
         ),
+        E::PluginEditorInput(input) => {
+            format!("stage=plugin_editor_input overflow={}", input.is_none())
+        }
         E::PluginParameterTouched {
             source,
             binding,

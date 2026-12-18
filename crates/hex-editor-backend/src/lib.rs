@@ -49,8 +49,23 @@ pub enum PluginEditorRetirementIssue {
     TailLatencyPending,
 }
 
+/// Control-side observation of an SDK editor gesture, independent of the
+/// coalesced last-touch indicator. A release can arrive without a value.
+pub struct PluginEditorInput {
+    pub source: hex_audio::prepared::AppliedAudioSource,
+    pub binding: hex_lattice_contract::ForeignProcessorBinding,
+    pub query: hex_session::service::PluginParameterQuery,
+    pub row: hex_session::service::PluginParameterRow,
+    pub clock: hex_session::automation_pass::AutomationPassClock,
+    pub sequence: u64,
+    pub value: Option<hex_session::device_gesture::PluginParameterValue>,
+    pub released: bool,
+}
+
 /// Readiness and publication observations delivered to the UI.
 pub enum EditorAudioEvent {
+    /// None signals overflow of the bounded controller observation queue.
+    PluginEditorInput(Option<Box<PluginEditorInput>>),
     /// Close only the named old UI endpoint for a preflighted fresh-output
     /// handoff. This is neither native drain proof nor a project edit.
     RelinquishClient {

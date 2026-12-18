@@ -317,6 +317,9 @@ impl EditorView {
                         self.device_panel.plugin_editor_windows = devices;
                     }
                 }
+                crate::EditorAudioEvent::PluginEditorInput(input) => {
+                    changed |= self.observe_plugin_editor_input(input.as_deref());
+                }
                 crate::EditorAudioEvent::PluginParameterTouched {
                     source,
                     binding,

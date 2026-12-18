@@ -1726,3 +1726,86 @@ fn failed_writer_ready_waits_for_ended_or_deadline_after_single_restore() {
     state.active.as_mut().unwrap().deadline = Some(Instant::now() - Duration::from_millis(1));
     assert!(state.ready().is_some());
 }
+
+#[test]
+fn editor_pass_preserves_stepped_controls_and_existing_overlay_history() {
+    use crate::automation_pass::{
+        AutomationPassClock, AutomationPassEvent, Vst3EditorEdit, vst3_editor_edit,
+    };
+    use hex_project::{
+        AutomationCommand, AutomationInterpolation, AutomationValue, DeviceAutomationTarget,
+    };
+    let (_files, mut session, scope, _) = fixture();
+    let DeviceCaptureTarget::Vst3(target) = scope.target else {
+        panic!("vst3")
+    };
+    let clock = |frame| AutomationPassClock {
+        performance_frame: frame,
+        content_frame: frame,
+        loop_pass: 0,
+    };
+    let events = [100, 200].map(|frame| AutomationPassEvent {
+        sequence: frame,
+        clock: clock(frame),
+        value: if frame == 100 { 1.0 } else { 0.0 },
+    });
+    let edit = |session: &Session| {
+        vst3_editor_edit(
+            session.project(),
+            target.device,
+            target.parameter,
+            AutomationValue::new(0.0).unwrap(),
+            true,
+            &events,
+            clock(300),
+        )
+        .unwrap()
+    };
+    let Vst3EditorEdit::Curve(points) = edit(&session) else {
+        panic!("fresh curve")
+    };
+    assert!(
+        points
+            .iter()
+            .all(|point| point.outgoing == AutomationInterpolation::Step)
+    );
+    let kind = DeviceAutomationTarget::Vst3 {
+        parameter: target.parameter,
+    };
+    let beat = |frame| session.project().tempo_map().frame_to_beat(frame).unwrap();
+    let span = hex_project::DeviceAutomationTouchSpan {
+        start: beat(10),
+        end: beat(20),
+        steps: vec![hex_project::DeviceAutomationTouchStep {
+            beat: beat(10),
+            value: AutomationValue::new(1.0).unwrap(),
+        }],
+    };
+    session
+        .editor
+        .execute(
+            AutomationCommand::SpliceDeviceAutomationTouch {
+                device: target.device,
+                target: kind,
+                vst3_class: Some(target.class),
+                spans: vec![span.clone()],
+            }
+            .into(),
+        )
+        .unwrap();
+    let before = session.project().clone();
+    let Vst3EditorEdit::Overlay(command) = edit(&session) else {
+        panic!("overlay")
+    };
+    session.editor.execute(command).unwrap();
+    let lane = session
+        .project()
+        .device(target.device)
+        .unwrap()
+        .automation_target(kind)
+        .unwrap();
+    assert_eq!(lane.touch.len(), 2);
+    assert_eq!(lane.touch[0], span);
+    assert!(session.editor.undo());
+    assert_eq!(session.project(), &before);
+}

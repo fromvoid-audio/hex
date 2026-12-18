@@ -853,6 +853,59 @@ fn build_lane_command(
     }
 }
 
+/// A live controller pass normally publishes editable points. An existing
+/// exact overlay must keep its untouched portions and underlying envelope.
+pub enum Vst3EditorEdit {
+    Curve(Vec<hex_project::AutomationPoint>),
+    Overlay(Command),
+}
+
+/// Use the same loop and exclusive release rules as other transport passes.
+pub fn vst3_editor_edit(
+    project: &Project,
+    device: DeviceId,
+    parameter: u32,
+    base: AutomationValue,
+    discrete: bool,
+    events: &[AutomationPassEvent],
+    end: AutomationPassClock,
+) -> Result<Vst3EditorEdit, &'static str> {
+    if events.is_empty()
+        || events.len() > MAX_EVENTS_PER_PASS_LANE
+        || events
+            .windows(2)
+            .any(|pair| pair[0].clock.performance_frame >= pair[1].clock.performance_frame)
+    {
+        return Err("invalid vst3 editor recording interval");
+    }
+    let target = DeviceAutomationTarget::Vst3 { parameter };
+    let owner = project.device(device).ok_or("vst3 device changed")?;
+    let vst3_class = owner
+        .automation_target_class(target)
+        .map_err(|error| error.0)?;
+    let lane = owner.automation_target(target);
+    let spans = build_device_touch_spans(project, events, end)?;
+    if lane.is_some_and(|lane| !lane.touch.is_empty()) {
+        return Ok(Vst3EditorEdit::Overlay(
+            AutomationCommand::SpliceDeviceAutomationTouch {
+                device,
+                target,
+                vst3_class,
+                spans,
+            }
+            .into(),
+        ));
+    }
+    crate::capture_automation::recorded_points(
+        project.tempo_map(),
+        lane.map_or(&[], |lane| &lane.points),
+        base,
+        &spans,
+        discrete,
+    )
+    .map(Vst3EditorEdit::Curve)
+}
+
 fn build_device_touch_spans(
     project: &Project,
     events: &[AutomationPassEvent],

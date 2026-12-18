@@ -354,6 +354,15 @@ impl EditorView {
         points: Vec<AutomationPoint>,
         cx: &mut Context<Self>,
     ) {
+        self.submit_device_automation(target, points);
+        cx.notify();
+    }
+
+    pub(super) fn submit_device_automation(
+        &mut self,
+        target: Target,
+        points: Vec<AutomationPoint>,
+    ) {
         if self.edit_pending()
             || self.tracks.automation_view.devices.pending.is_some()
             || self.tracks.automation_view.devices.read_pending.is_some()
@@ -399,6 +408,5 @@ impl EditorView {
         }) {
             self.retire_pending_device_automation();
         }
-        cx.notify();
     }
 }

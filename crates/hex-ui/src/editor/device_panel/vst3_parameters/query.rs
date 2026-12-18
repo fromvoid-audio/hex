@@ -84,6 +84,7 @@ pub(in crate::editor) fn ensure_panel(
             cache_needs_save: false,
             cache_error: None,
             query,
+            complete_inventory: None,
             source: None,
             descriptor_signature: None,
             total: None,

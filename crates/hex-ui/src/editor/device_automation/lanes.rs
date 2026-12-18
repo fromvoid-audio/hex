@@ -195,6 +195,7 @@ pub(super) struct Pending {
 
 #[derive(Default)]
 pub(in crate::editor) struct Lanes {
+    pub(super) editor_take: Option<super::vst3_input::EditorTake>,
     pub(super) main: Vec<Entry>,
     // A native editor touch may need an asynchronous page before it can
     // select its lane. A newer explicit selection supersedes that request.
