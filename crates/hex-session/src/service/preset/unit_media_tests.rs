@@ -227,8 +227,8 @@ fn two_project_media_unit_preset_and_default_roundtrip_remaps_identities_and_kee
     let next_id = compared_ev.state.project.next_identity();
     let mod_source1 = ModulationSourceId::new(next_id).unwrap();
     let mod_route1 = ModulationRouteId::new(next_id + 1).unwrap();
-    project1
-        .submit(Request::Edit(Command::from(
+    let modulation = |parameter| {
+        Request::Edit(Command::from(
             hex_project::DeviceCommand::ReplaceDeviceModulation {
                 device: root1,
                 modulation: DeviceModulation::new(
@@ -246,7 +246,7 @@ fn two_project_media_unit_preset_and_default_roundtrip_remaps_identities_and_kee
                         output: ModulationOutputId::MAIN,
                         destination: ModulationDestination::Device {
                             device_type: state_a.type_id(),
-                            target: DeviceAutomationTarget::Parameter(ParameterId::from_static(1)),
+                            target: DeviceAutomationTarget::Parameter(parameter),
                             vst3_class: None,
                         },
                         amount: ModulationAmount::new(0.2).unwrap(),
@@ -256,7 +256,23 @@ fn two_project_media_unit_preset_and_default_roundtrip_remaps_identities_and_kee
                 )
                 .unwrap(),
             },
-        )))
+        ))
+    };
+
+    // An ungranted parameter must not consume the identities needed by the valid edit.
+    project1
+        .submit(modulation(ParameterId::from_static(999)))
+        .unwrap();
+    let refused = event(&project1);
+    assert_eq!(
+        refused.error.as_deref(),
+        Some("playback compile failed: provider does not grant this sample-rate parameter")
+    );
+    assert_eq!(refused.state.revision, compared_ev.state.revision);
+    assert_eq!(refused.state.project, compared_ev.state.project);
+
+    project1
+        .submit(modulation(hex_devices::sampler::catalog::GAIN))
         .unwrap();
     let authored1 = event(&project1);
     assert!(authored1.error.is_none(), "{:?}", authored1.error);
