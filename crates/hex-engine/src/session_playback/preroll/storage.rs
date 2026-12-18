@@ -1,6 +1,7 @@
 //! Preroll page driver and runtime storage accounting for `SessionPlayback`.
 
 use super::*;
+use crate::mutable_instrument::midi_processor::MidiProcessorStage;
 
 impl SessionPlayback {
     /// Publication retains both graphs, even while only one renders.
@@ -455,6 +456,16 @@ fn runtime_storage_preflight_bytes(
                 &mut total,
                 std::mem::size_of::<MutableInstrumentTrackRuntime>(),
             )?;
+            for (_, _, bypass, modulation, prepared) in revision
+                .session()
+                .mutable_midi_processors(id)
+                .chain(revision.session().mutable_source_midi_processors(id))
+            {
+                checked_add(
+                    &mut total,
+                    MidiProcessorStage::preflight_storage_bytes(prepared, bypass, modulation)?,
+                )?;
+            }
             if let Some(modulation) = revision.session().instrument_modulation(id) {
                 checked_add(
                     &mut total,

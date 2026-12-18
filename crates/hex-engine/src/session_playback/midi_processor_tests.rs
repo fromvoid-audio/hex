@@ -548,6 +548,12 @@ fn canonical_pitch_device_renders_exact_shifted_pcm_and_handles_mid_note_changes
     oracle.render(&mut expected_7).unwrap();
 
     let mut playback_7 = SessionPlayback::new(Arc::clone(&rev_7)).unwrap();
+    let allowance = SessionPlayback::interactive_runtime_allowance(&rev_7).unwrap();
+    let retained = playback_7.resident_storage_bytes().unwrap();
+    assert!(
+        retained <= allowance,
+        "Pitch retained {retained} bytes, quoted {allowance}"
+    );
     playback_7.apply(SessionPlaybackCommand::Play).unwrap();
     let mut actual_7 = vec![[0.0_f32; 2]; total_frames];
     for chunk in actual_7.chunks_mut(128) {
