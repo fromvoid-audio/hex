@@ -361,6 +361,7 @@ impl EditorView {
                     if setup.is_canceled() {
                         self.status = "audio recording canceled".into();
                     } else {
+                        self.disarm_failed_audio_take(binding);
                         self.error = Some(format!("audio recording failed · {error}").into());
                     }
                     true
@@ -394,6 +395,7 @@ impl EditorView {
                         audio.control.stop_sample_recording();
                         audio.control.reclaim_sample_recording();
                     }
+                    self.disarm_failed_audio_take(binding);
                     self.error = Some("audio recording setup ended unexpectedly".into());
                     true
                 }
@@ -527,6 +529,7 @@ impl EditorView {
                         if std::mem::take(&mut self.recording.audio.stop_transport_after) {
                             self.stop();
                         }
+                        self.disarm_failed_audio_take(binding);
                         self.error = Some(
                             format!(
                                 "audio recording ended without a result · take path {}",
@@ -559,6 +562,16 @@ impl EditorView {
                 == Some(binding.source)
     }
 
+    // A terminal failure must not turn the next transport poll into another
+    // take. Leave the user's track arm and automation preference intact.
+    fn disarm_failed_audio_take(&mut self, binding: Binding) {
+        if binding.context.project_generation == self.project_generation
+            && self.recording.mode.normal_record_enabled()
+        {
+            self.disarm_normal_record_and_sync();
+        }
+    }
+
     pub(super) fn finish_audio_take(
         &mut self,
         binding: Binding,
@@ -570,6 +583,7 @@ impl EditorView {
                 CoordinatedOutcome::Completed { path, .. }
                 | CoordinatedOutcome::Failed { path, .. } => path,
             };
+            self.disarm_failed_audio_take(binding);
             self.error = Some(
                 format!(
                     "audio recording canceled or project changed · take path {}",
@@ -580,6 +594,7 @@ impl EditorView {
             return;
         }
         if let CoordinatedOutcome::Failed { path, reason, .. } = &outcome {
+            self.disarm_failed_audio_take(binding);
             self.error = Some(
                 format!(
                     "audio recording failed · {reason} · take path {}",
@@ -596,6 +611,7 @@ impl EditorView {
                     CoordinatedOutcome::Completed { path, .. }
                     | CoordinatedOutcome::Failed { path, .. } => path,
                 };
+                self.disarm_failed_audio_take(binding);
                 self.error = Some(
                     format!(
                         "audio recording failed · {error} · take path {}",

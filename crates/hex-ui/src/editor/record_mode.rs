@@ -499,7 +499,7 @@ impl EditorView {
         self.wake_poll();
     }
 
-    fn disarm_normal_record_and_sync(&mut self) {
+    pub(super) fn disarm_normal_record_and_sync(&mut self) {
         if self.automation_record_armed() {
             self.finish_automation_pass_before_stop();
         }
