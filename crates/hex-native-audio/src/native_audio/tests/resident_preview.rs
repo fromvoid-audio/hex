@@ -1,5 +1,6 @@
 //! Exercise the production-default consumer, with only native output creation
 //! substituted. Session transactions, prospective admission, publication and callback stay real.
+use super::limiter::RESERVED_FRAMES_48K;
 use super::*;
 mod native_automation;
 mod native_source_effect;
@@ -6546,7 +6547,6 @@ fn confirmed_limiter_resumes_file_backed_audio_on_the_same_output() {
 fn removing_longer_main_limiter_retains_the_running_pass_delay_without_consent() {
     use hex_project::Command;
     const MARKER_START: u64 = 8192;
-    const LOOKAHEAD_FRAMES: u64 = 144; // 3 ms at 48 kHz
     let _native = native_fixture();
     let files = Files::new();
     let mut h = ResidentHarness::with_frame_limit(262_144);
@@ -6590,8 +6590,16 @@ fn removing_longer_main_limiter_retains_the_running_pass_delay_without_consent()
         .control
         .command(PlaybackCommand::Play)
         .unwrap();
-    for _ in 0..4 {
-        h.render();
+    for block in 0..RESERVED_FRAMES_48K.div_ceil(64) {
+        for (offset, frame) in h.render().into_iter().enumerate() {
+            let index = block * 64 + offset;
+            let expected = if index < RESERVED_FRAMES_48K {
+                0.0
+            } else {
+                0.25
+            };
+            assert_eq!(frame, [expected; 2], "initial frame {index}");
+        }
     }
     assert_eq!(h.render(), [[0.25; 2]; 64]);
     h.enable_confirmed_device_inserts();
@@ -6606,7 +6614,7 @@ fn removing_longer_main_limiter_retains_the_running_pass_delay_without_consent()
     assert!(installed.state.project.main_devices().is_empty());
     let status = h.audio.as_ref().unwrap().status().unwrap();
     assert!(status.playing.load(Acquire));
-    let expected_edge = MARKER_START + LOOKAHEAD_FRAMES;
+    let expected_edge = MARKER_START + RESERVED_FRAMES_48K as u64;
     let mut frame = status.position.load(Acquire);
     assert!(
         frame < MARKER_START,
@@ -7273,8 +7281,8 @@ fn ordinary_zero_latency_track_and_device_edits_keep_compensated_playback_runnin
         assert_eq!(active.audio_revision, receipt.submission.audio_revision);
         assert_eq!(active.context, receipt.submission.context);
         assert_eq!(installed.state.revision, previous.revision + 1);
-        // Render past the Main limiter lookahead and the 240-frame route fade-in.
-        for _ in 0..8 {
+        // Include the full compensated cut and the 240-frame route fade-in.
+        for _ in 0..(RESERVED_FRAMES_48K + 240).div_ceil(64) {
             rendered.extend(h.render());
         }
         assert!(
@@ -7348,9 +7356,8 @@ fn ordinary_zero_latency_track_and_device_edits_keep_compensated_playback_runnin
     );
     assert!(removed.state.project.track(track).is_none());
 
-    // The right-only clip ends at its authored frame plus the default limiter's
-    // 1.5 ms lookahead. A shifted or restarted output moves this edge.
-    let right_end = u64::from(REFERENCE_FRAMES) + 72;
+    // A shifted or restarted output moves the compensated right-only clip edge.
+    let right_end = u64::from(REFERENCE_FRAMES) + RESERVED_FRAMES_48K as u64;
     let mut frame = h
         .audio
         .as_ref()

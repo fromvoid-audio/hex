@@ -6,6 +6,10 @@ use hex_session::{
     service::EffectBusDestination,
 };
 
+// At 48 kHz the live structural controls reserve both mid/side stages,
+// each with 6 ms lookahead and 31 reconstruction frames, plus one guard.
+pub(super) const RESERVED_FRAMES_48K: usize = 2 * (288 + 31) + 11;
+
 #[test]
 fn loop_edit_after_pausing_a_track_limiter_publishes_current_audio() {
     let _native = native_fixture();
@@ -228,9 +232,7 @@ fn main_limiter_quiet_timing_changes_publish_and_render_the_new_delay() {
         .command(PlaybackCommand::Play)
         .unwrap();
     let frames: Vec<_> = (0..12).flat_map(|_| h.render()).collect();
-    // Each mid/side stage holds 6 ms lookahead and 31 reconstruction
-    // frames. The final true-peak output guard adds 11 frames once.
-    let latency = 2 * (288 + 31) + 11;
+    let latency = RESERVED_FRAMES_48K;
     assert!(frames[..latency].iter().flatten().all(|v| *v == 0.0));
     assert!(
         frames[latency..]
@@ -353,7 +355,7 @@ fn first_track_limiter_after_transport_state(paused: bool) {
         .control
         .command(PlaybackCommand::Play)
         .unwrap();
-    for _ in 0..8 {
+    for _ in 0..RESERVED_FRAMES_48K.div_ceil(64) {
         h.render();
     }
     let ceiling = 10.0_f32.powf(-18.0 / 20.0);
