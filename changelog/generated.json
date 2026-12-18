@@ -214,17 +214,17 @@
       }
     },
     {
-      "generated_at": "2026-12-11T11:19:53.799690+00:00",
+      "generated_at": "2026-12-11T11:16:31+00:00",
       "generator": "manual release sync",
       "input": {
         "base": "5fc9f2110f21aa3323cba8fb9c3cfe5b2ed7ad0c",
         "format": 1,
         "manual_path": "docs/manual/manual.md",
-        "section_sha256": "f03a5e210ad07693848e0b67e1291bdc29b4d1eedda4082b958d49f1d5f64a40",
+        "section_sha256": "b98c77daa801b5767c957299af756c5867790a7f3c19b2bc95e26045a9f494ee",
         "source": "73d5c1a2f9a4ed8a009e067eef1d97d5885b6cea",
         "version": "0.1.3"
       },
-      "input_sha256": "d8a526082e318efb1e89276d8c462ee8f91c92a483fb9bde828ea37ece1301d5",
+      "input_sha256": "b50993a466c5b310fade4db87f412f9be9014c9fd3d5d55e57bc7902cf9353e0",
       "result": {
         "entries": [
           {
@@ -233,7 +233,7 @@
           },
           {
             "category": "features",
-            "text": "tap l to place a temporary review bookmark at the play point. click to jump to it, or hold l and click to remove it. use w to loop the selection and hold w while clicking a section's play button to loop that section."
+            "text": "tap l to place a review bookmark at the play point. click to jump to it. hold l briefly, then drag to move it or click to remove it. use w to loop the selection and hold w while clicking a section's play button to loop that section."
           },
           {
             "category": "features",
@@ -414,17 +414,17 @@
       }
     },
     {
-      "generated_at": "2026-12-17T17:00:19.169070+00:00",
+      "generated_at": "2026-12-17T16:57:46+00:00",
       "generator": "manual release sync",
       "input": {
         "base": "9d6a54c516353e1cf306bb80394095b3476b6259",
         "format": 1,
         "manual_path": "docs/manual/manual.md",
-        "section_sha256": "cf78cbbaca07d37a9b868f869f26b22dcc2163d38a44669a54b219b5f9b0c88b",
+        "section_sha256": "267ceb5202a6884753102fbe556c6c4d087639faeffdbc64cf3462b2bc80abed",
         "source": "dcc9a413fe132e6b0556f64feef663aa9deb43d4",
         "version": "0.1.5"
       },
-      "input_sha256": "74099013c19e16e9694bf8d76b325846f2c5fcd21a3ac8639085eeb3fa95fb80",
+      "input_sha256": "f59558ad54d6987b659d94d938ea591f4aee8c0750a7301591d842243026665e",
       "result": {
         "entries": [
           {
@@ -489,7 +489,7 @@
           },
           {
             "category": "improvements",
-            "text": "switch between global touch and latch in the transport. automation record works independently of normal recording and track arms."
+            "text": "switch between global touch and latch in the transport. enable both record and automation record to write without arming tracks."
           },
           {
             "category": "improvements",
