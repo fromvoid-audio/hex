@@ -799,6 +799,27 @@ fn build_lane_command(
             let spans = build_device_touch_spans(project, &lane.events, end)?;
             if spans.is_empty() {
                 Ok(None)
+            } else if matches!(target, DeviceAutomationTarget::Parameter(_))
+                && let Some(owner) = project.device(device)
+                && let lane = owner.automation_target(target)
+                && lane.is_none_or(|l| l.touch.is_empty())
+                && let Some(base) =
+                    crate::capture_automation::continuous_base(project, device, target)?
+            {
+                let points = crate::capture_automation::recorded_curve(
+                    project.tempo_map(),
+                    lane.map_or(&[], |l| l.points.as_slice()),
+                    base,
+                    &spans,
+                )?;
+                Ok(Some(
+                    AutomationCommand::ReplaceDeviceAutomationTarget {
+                        device,
+                        target,
+                        points,
+                    }
+                    .into(),
+                ))
             } else {
                 Ok(Some(Command::from(
                     AutomationCommand::SpliceDeviceAutomationTouch {
