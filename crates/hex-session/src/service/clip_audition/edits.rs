@@ -762,3 +762,14 @@ impl ArrangementVariationAudition {
         }
     }
 }
+
+/// A held Arrangement envelope. The worker validates the target against
+/// this exact source context before preparing an ephemeral graph.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArrangementAutomationAudition {
+    pub context: hex_engine::AudioSourceContext,
+    pub device: hex_project::DeviceId,
+    pub target: hex_lattice_contract::DeviceAutomationTarget,
+    pub vst3_class: Option<[u8; 16]>,
+    pub points: Arc<[hex_project::AutomationPoint]>,
+}

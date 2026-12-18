@@ -271,6 +271,9 @@ impl EditorView {
             .take()
             .is_some();
         let points = self.tracks.automation_view.devices.pending.take().is_some();
+        if points {
+            self.service.retire_arrangement_automation_audition();
+        }
         self.tracks
             .automation_view
             .devices
@@ -309,8 +312,11 @@ impl EditorView {
             event.project_replaced,
             event.request_complete,
         );
-        if disposition != Disposition::Waiting
-            && let Some(pending) = lanes.pending.take()
+        if disposition == Disposition::Waiting {
+            return;
+        }
+        self.service.retire_arrangement_automation_audition();
+        if let Some(pending) = lanes.pending.take()
             && disposition == Disposition::Terminal
             && (pending.cut_clipboard.is_some() || pending.select_range.is_some() || pending.displaced.is_some())
             // Recovery can report a warning on the same terminal as a committed edit.
@@ -445,6 +451,7 @@ impl EditorView {
             cut_clipboard: None,
             displaced: None,
         });
+        self.service.finish_arrangement_automation_audition();
         if !self.enqueue(Request::DeviceAutomation {
             project_generation: target.generation,
             revision,

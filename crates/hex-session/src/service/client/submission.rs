@@ -160,6 +160,30 @@ impl Service {
             .clear(Some(clip_audition::Kind::PlayStart), false);
     }
 
+    /// Coalesce held edits. The existing DeviceAutomation request owns commit.
+    pub fn audition_arrangement_automation(&self, target: Option<ArrangementAutomationAudition>) {
+        match target {
+            Some(target)
+                if target.points.len() <= hex_project::MAX_DEVICE_AUTOMATION_POINTS_PER_LANE =>
+            {
+                self.clip_audition
+                    .set(clip_audition::Target::Automation(target));
+            }
+            _ => self
+                .clip_audition
+                .clear(Some(clip_audition::Kind::Automation), true),
+        }
+    }
+
+    pub fn finish_arrangement_automation_audition(&self) {
+        self.clip_audition.release(clip_audition::Kind::Automation);
+    }
+
+    pub fn retire_arrangement_automation_audition(&self) {
+        self.clip_audition
+            .clear(Some(clip_audition::Kind::Automation), false);
+    }
+
     /// Replace only the latest held gain target. The worker coalesces pointer
     /// values before preparation, and the preview does not enter history.
     pub fn audition_arrangement_gain(&self, target: Option<ArrangementGainAudition>) {

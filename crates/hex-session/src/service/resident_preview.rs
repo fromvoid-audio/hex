@@ -71,7 +71,9 @@ impl Preview {
 impl Identity {
     pub(super) fn source_origin(&self) -> ResidentSourceOrigin {
         match self {
-            Self::Device(_) => ResidentSourceOrigin::DevicePreview,
+            Self::Device(_) | Self::Clip(clip_audition::Target::Automation(_)) => {
+                ResidentSourceOrigin::DevicePreview
+            }
             Self::Tuning(_) => ResidentSourceOrigin::TuningPreview,
             Self::Clip(clip_audition::Target::Move(_)) => ResidentSourceOrigin::ClipMovePreview,
             Self::Clip(clip_audition::Target::Stretch(_)) => {
@@ -349,6 +351,18 @@ pub(super) fn clip_audition(
     preview_target: PreviewTarget<'_, '_>,
     cancel: &Arc<AtomicBool>,
 ) -> crate::device_gesture::PreparedGesture {
+    if let clip_audition::Target::Automation(lane) = &target
+        && !device_automation_control::accepts_lane_target(
+            session,
+            lane.device,
+            lane.target,
+            lane.vst3_class,
+        )
+    {
+        return Err(SessionError::Invalid(
+            "automation preview target unavailable",
+        ));
+    }
     if session.audio_mode() == DocumentAudioMode::VerifiedStreaming
         && let clip_audition::Target::Move(move_target) = &target
     {
