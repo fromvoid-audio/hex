@@ -409,7 +409,14 @@ fn actual_root_epoch_completion_refusal_and_late_close_retain_disposal() {
 fn actual_root_stopped_parameters_require_original_return_and_keep_failure_or_resume_custody() {
     if std::env::var_os("HEX_ROOT_PARAMETER_DRIVER").is_none() {
         let name = std::thread::current().name().unwrap().to_owned();
-        for (mode, variant) in [("apply", "37"), ("refuse", "76"), ("cancel", "37")] {
+        // Variant 72 refuses processor updates. Variant 76 declines only the
+        // controller setter, so its readback stays unchanged after processing.
+        for (mode, variant) in [
+            ("apply", "37"),
+            ("refuse", "72"),
+            ("setter", "76"),
+            ("cancel", "37"),
+        ] {
             let result = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
@@ -485,7 +492,7 @@ fn actual_root_stopped_parameters_require_original_return_and_keep_failure_or_re
     let result = root
         .flush_native_parameters(next, &points, &mut || mode == "cancel")
         .unwrap();
-    if mode != "apply" {
+    if matches!(mode.as_str(), "refuse" | "cancel") {
         assert!(
             result.is_none(),
             "failure cannot publish a readback or resume"
@@ -496,7 +503,7 @@ fn actual_root_stopped_parameters_require_original_return_and_keep_failure_or_re
         if mode == "refuse" {
             assert!(matches!(
                 returned.error,
-                Some(hex_plugin_host::Error::Worker(11))
+                Some(hex_plugin_host::Error::Worker(7))
             ))
         } else {
             assert!(matches!(
@@ -518,7 +525,7 @@ fn actual_root_stopped_parameters_require_original_return_and_keep_failure_or_re
         values.as_slice(),
         &[hex_plugin_host::protocol::FlushedParameter {
             id: 7,
-            normalized: 0.75
+            normalized: if mode == "setter" { 0.25 } else { 0.75 }
         }]
     );
     assert!(

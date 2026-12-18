@@ -344,11 +344,7 @@ fn actual_root_controller_query_requires_original_worker_and_suppresses_late_clo
             Ok(result)
         });
         match result {
-            Err(NativeControlError::Failed(ref reason))
-                if reason == "native capture source is closing" =>
-            {
-                break;
-            }
+            Err(NativeControlError::CaptureSourceClosing) => break,
             Ok(NativeWorkerControllerProgress::Pending) => {}
             _ => panic!("close must suppress actual controller data"),
         }
@@ -418,11 +414,7 @@ fn actual_root_live_capture_refuses_pending_stale_and_close_after_result() {
             Ok(result)
         });
         match result {
-            Err(NativeControlError::Failed(ref reason))
-                if reason == "native capture source is closing" =>
-            {
-                break;
-            }
+            Err(NativeControlError::CaptureSourceClosing) => break,
             Ok(NativeWorkerCaptureProgress::Pending) => {
                 assert!(Instant::now() < until);
                 std::thread::yield_now();
@@ -478,8 +470,7 @@ fn actual_root_live_capture_sdk_refusal_retains_confirmed_state_and_disposal() {
     loop {
         match root.poll_live_native_capture(binding, &request) {
             Ok(NativeWorkerCaptureProgress::Failed) => break,
-            Ok(NativeWorkerCaptureProgress::Pending)
-            | Err(NativeControlError::PreparationBusy) => {
+            Ok(NativeWorkerCaptureProgress::Pending) | Err(NativeControlError::PreparationBusy) => {
                 assert!(Instant::now() < until);
                 std::thread::yield_now();
             }
