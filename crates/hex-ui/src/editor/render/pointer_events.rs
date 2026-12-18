@@ -543,6 +543,9 @@ impl EditorView {
                     cx.notify();
                 }
                 view.refresh_drag_modifiers(event.modifiers, window, cx);
+                if view.refresh_review_snap(event.modifiers) {
+                    cx.notify();
+                }
                 if view
                     .refresh_time_gesture_modifiers(event.modifiers.platform, event.modifiers.alt)
                 {

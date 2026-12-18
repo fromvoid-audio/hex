@@ -12,11 +12,16 @@ impl EditorView {
         if !shift || drag.snap_grid.is_off() || group.landmarks.targets.is_some() {
             return changed;
         }
-        let Some(state) = self.state.as_ref() else {
-            return changed;
-        };
-        let project = &state.project;
-        let moving = group.ids.iter().copied().collect::<HashSet<_>>();
+        group.landmarks.targets = self.alignment_targets(&group.ids);
+        changed
+    }
+
+    pub(in crate::editor) fn alignment_targets(
+        &self,
+        excluded: &[hex_project::ClipId],
+    ) -> Option<Vec<(u64, &'static str)>> {
+        let project = &self.state.as_ref()?.project;
+        let moving = excluded.iter().copied().collect::<HashSet<_>>();
         let mut targets = project
             .arrangement_locators()
             .iter()
@@ -48,7 +53,6 @@ impl EditorView {
         // Keep locators first when a clip shares their position.
         targets.sort_by_key(|target| target.0);
         targets.dedup_by_key(|target| target.0);
-        group.landmarks.targets = Some(targets);
-        changed
+        Some(targets)
     }
 }
