@@ -611,6 +611,9 @@ impl SessionPlayback {
             return Ok(false);
         }
         let frame = previous.clocks.arrangement_frame;
+        // A live paste launches from its onset. A placement fade would
+        // delay the launch and attenuate the transient on the new voice.
+        let audition_track = self.aux_routers.browser_audition.pending_track();
         let mut mask = MuteFadeMask::default();
         for (index, (old_track, new_track)) in old.tracks().iter().zip(new.tracks()).enumerate() {
             if old_track.mix().muted()
@@ -622,6 +625,7 @@ impl SessionPlayback {
                 old_track.source_id.is_none() && new_track.source_id.is_none()
             } else {
                 previous.route_state.routes[index].owner == RouteOwner::Arrangement
+                    && Some(previous.route_state.routes[index].id) != audition_track
                     && old_track.source_id == new_track.source_id
                     && !previous.revision.source_routing().is_shared(index)
                     && !self.revision.source_routing().is_shared(index)

@@ -64,6 +64,18 @@ pub(super) struct BrowserAudition {
 }
 
 impl BrowserAudition {
+    fn matching_pending(&self) -> Option<&Pending> {
+        self.pending.as_ref().filter(|pending| {
+            pending
+                .timing
+                .matches_transport(self.output_identity, self.output_epoch)
+        })
+    }
+
+    pub(super) fn pending_track(&self) -> Option<TrackId> {
+        self.matching_pending().map(|pending| pending.track)
+    }
+
     pub(super) fn retained_bytes(&self) -> Option<usize> {
         self.pending
             .as_ref()
@@ -120,11 +132,7 @@ impl SessionPlayback {
         }
         let project = self.revision.arrangement();
         let audition = &self.aux_routers.browser_audition;
-        let pending = audition.pending.as_ref().filter(|pending| {
-            pending
-                .timing
-                .matches_transport(audition.output_identity, audition.output_epoch)
-        });
+        let pending = audition.matching_pending();
         if let Some(midi) = pending
             && let Some(clip) = midi.midi_clip
             && self.clocks.arrangement_frame > midi.start

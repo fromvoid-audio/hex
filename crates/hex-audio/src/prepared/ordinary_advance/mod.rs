@@ -177,6 +177,25 @@ impl Callback {
 
             let inserting = matches!(next.policy, PublicationPolicy::DeviceInsert { .. });
             let tempo_cut = matches!(next.policy, PublicationPolicy::InheritAtTempoCut(_));
+            // Only a handoff within the same known project can inherit a
+            // live audition. Revalidate on each attempt before planning fades.
+            let audition_epoch = if next.explicit_control_context
+                && self
+                    .custody
+                    .active()
+                    .and_then(ActivePublication::ordinary)
+                    .is_some_and(|active| {
+                        active.explicit_control_context
+                            && active.control_context_generation == next.control_context_generation
+                    }) {
+                self.transport.status().transport_epoch.load(Acquire)
+            } else {
+                0
+            };
+            next.playback.bind_browser_audition_transport(
+                self.custody.candidate_root().root_id(),
+                audition_epoch,
+            );
             match self.advance_ordinary_pre_stream_fades(
                 &mut next,
                 PreStreamFadeContext {
@@ -225,7 +244,6 @@ impl Callback {
                     return;
                 }
             };
-            let root_id = self.custody.candidate_root().root_id();
             let transport_fade_active = self.custody.transport_fade().is_some();
             let stream_pending_play = self.custody.stream_pending_play().is_some();
             let (active_slot, domain_pages) = self.custody.active_slot_and_domain_pages_mut();
@@ -258,10 +276,6 @@ impl Callback {
                 None => None,
             };
 
-            next.playback.bind_browser_audition_transport(
-                root_id,
-                self.transport.status().transport_epoch.load(Acquire),
-            );
             let fenced_refusal = handoff::evaluate_ordinary_fenced_refusal(
                 FencedRefusalContext {
                     confirmed_insert,
