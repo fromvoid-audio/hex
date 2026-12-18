@@ -3,6 +3,53 @@
 use super::*;
 
 impl EditorView {
+    pub(in crate::editor) fn toggle_node_hold(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(selected) = &self.tracks.automation_view.devices.selected else {
+            return false;
+        };
+        self.set_node_shape(selected.target, None, cx);
+        true
+    }
+
+    fn set_node_shape(
+        &mut self,
+        target: Target,
+        shape: Option<AutomationInterpolation>,
+        cx: &mut Context<Self>,
+    ) {
+        let lanes = &self.tracks.automation_view.devices;
+        let Some(selected) = lanes.selected.as_ref().filter(|s| s.target == target) else {
+            return;
+        };
+        let Some(state) = &self.state else { return };
+        if lanes.pointer_active()
+            || lanes.pending.is_some()
+            || lanes.read_pending.is_some()
+            || lanes.entry(target).is_none_or(|entry| entry.is_discrete())
+            || !paint::recorded_spans(&state.project, target).is_empty()
+        {
+            return;
+        }
+        let mut points = lanes.points(state, target);
+        let indices: Vec<_> = (0..points.len())
+            .filter(|&i| selected.contains(target, PointKey::at(&points, i)))
+            .collect();
+        let shape = shape.unwrap_or_else(|| {
+            if indices
+                .iter()
+                .all(|&i| points[i].outgoing == AutomationInterpolation::Step)
+            {
+                AutomationInterpolation::Linear
+            } else {
+                AutomationInterpolation::Step
+            }
+        });
+        for i in indices {
+            points[i].outgoing = shape;
+        }
+        self.commit_device_automation(target, points, cx);
+    }
+
     pub(in crate::editor) fn open_parameter_automation_menu(
         &mut self,
         position: Point<Pixels>,
@@ -615,19 +662,7 @@ impl EditorView {
                 }
             }
             Action::Shape(target, shape) => {
-                let Some(selected) = self.tracks.automation_view.devices.selected.clone() else {
-                    return;
-                };
-                let Some(state) = &self.state else {
-                    return;
-                };
-                let mut points = self.tracks.automation_view.devices.points(state, target);
-                for index in 0..points.len() {
-                    if selected.contains(target, PointKey::at(&points, index)) {
-                        points[index].outgoing = shape;
-                    }
-                }
-                self.commit_device_automation(target, points, cx);
+                self.set_node_shape(target, Some(shape), cx);
             }
         }
         cx.notify();

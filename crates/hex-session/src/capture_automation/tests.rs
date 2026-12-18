@@ -1392,6 +1392,12 @@ fn simplify_refits_curves_before_removing_peaks_and_preserves_steps() {
         value: AutomationValue::new(value).unwrap(),
         outgoing: AutomationInterpolation::Linear,
     };
+    let dense: Vec<_> = (0..20).map(|i| point(i, i as f32 / 20.)).collect();
+    let reduced = simplify(&dense).unwrap();
+    assert!(reduced.len() <= 11);
+    assert_eq!(reduced.first().unwrap().beat, dense[0].beat);
+    assert_eq!(reduced.last(), dense.last());
+    assert!(simplify(&reduced).unwrap().len() < reduced.len());
     let mut points = [point(0, 0.0), point(1, 0.15), point(2, 0.5), point(3, 0.0)];
     points[3].outgoing = AutomationInterpolation::Step;
     let reduced = simplify(&points).unwrap();

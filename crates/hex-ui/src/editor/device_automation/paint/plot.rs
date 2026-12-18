@@ -657,6 +657,31 @@ pub(super) fn plot(
                         }
                         if event.button == MouseButton::Right {
                             owner.update(cx, |view, cx| {
+                                let Some(state) = view.state.as_ref().filter(|state| {
+                                    state.revision == revision && generation == view.project_generation
+                                }) else {
+                                    return;
+                                };
+                                let lanes = &mut view.tracks.automation_view.devices;
+                                if lanes.pointer_active()
+                                    || lanes.pending.is_some()
+                                    || lanes.read_pending.is_some()
+                                {
+                                    return;
+                                }
+                                let points = lanes.points_ref(&state.project, target);
+                                let pos = [f32::from(event.position.x), f32::from(event.position.y)];
+                                if let Some(index) = super::geometry::node_hit(
+                                    &state.project, &entry, points, viewport, rect, pos,
+                                ) {
+                                    let key = PointKey::at(points, index);
+                                    if !lanes.selected.as_ref().is_some_and(|s| s.contains(target, key))
+                                    {
+                                        lanes.selected = Some(Selection::one(target, key));
+                                        lanes.range = None;
+                                    }
+                                    view.focus.focus(window);
+                                }
                                 view.open_lane_options(target, event.position, main, window, cx)
                             });
                             cx.stop_propagation();

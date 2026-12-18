@@ -191,6 +191,18 @@ pub fn can_simplify(points: &[AutomationPoint]) -> bool {
 /// Rank independent merges by maximum sampled deviation from the existing arcs.
 /// Repeating the operation refits the new curve, with no hidden tolerance state.
 pub fn simplify(points: &[AutomationPoint]) -> Option<Vec<AutomationPoint>> {
+    // Refit a second time on dense ranges so adjacent low-error merges can
+    // be considered together. Leave a small selection editable one node at a time.
+    let first = simplify_pass(points)?;
+    if first.len() > 4
+        && let Some(second) = simplify_pass(&first)
+    {
+        return Some(second);
+    }
+    Some(first)
+}
+
+fn simplify_pass(points: &[AutomationPoint]) -> Option<Vec<AutomationPoint>> {
     if points.len() > hex_project::MAX_DEVICE_AUTOMATION_POINTS_PER_LANE {
         return None;
     }

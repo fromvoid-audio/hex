@@ -305,6 +305,25 @@ impl EditorView {
         if event.is_held {
             return false;
         }
+        if matches!(key, "h" | "0")
+            && modifiers == Modifiers::default()
+            && !self.recording.computer_keyboard.enabled
+            && self.mode == super::EditorMode::Arrangement
+            && self.tracks.automation_view.enabled
+            && self.focus.is_focused(window)
+            && self.arrangement_view_change_available(cx)
+        {
+            if key == "0" && self.has_automation_range() {
+                return self.edit_automation_range(
+                    super::device_automation::RangeEdit::Simplify,
+                    window,
+                    cx,
+                );
+            }
+            if key == "h" && self.toggle_node_hold(cx) {
+                return true;
+            }
+        }
         if toggle_automation || reveal_automation {
             if !self.automation_shortcut_focused(window, cx)
                 || !self.automation_view_change_available(cx)
