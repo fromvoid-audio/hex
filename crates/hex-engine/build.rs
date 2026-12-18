@@ -117,9 +117,9 @@ fn main() {
     let cargo_rustc_wrapper = env::var_os("CARGO_BUILD_RUSTC_WRAPPER").filter(|s| !s.is_empty());
     let mismatched_cargo_wrapper =
         cargo_rustc_wrapper.is_some() && cargo_rustc_wrapper != rustc_wrapper;
+    let encoded_flags = env::var_os("CARGO_ENCODED_RUSTFLAGS");
     let unsupported = [
         "RUSTFLAGS",
-        "CARGO_ENCODED_RUSTFLAGS",
         "CARGO_BUILD_RUSTFLAGS",
         "RUSTC_BOOTSTRAP",
         "RUST_SYSROOT",
@@ -133,6 +133,7 @@ fn main() {
     .into_iter()
     .chain(std::iter::once(target_flags.as_str()))
     .any(nonempty)
+        || !pcm_gate::supported_codegen_flags(encoded_flags.as_deref())
         || mismatched_cargo_wrapper
         || !pcm_clippy::benign_args(env::var_os("CLIPPY_ARGS").as_deref());
     let compiler = env::var_os("RUSTC").map(PathBuf::from);

@@ -63,6 +63,13 @@ class PcmBuildGateTests(unittest.TestCase):
             else:
                 self.assertIn("cargo:warning=PCM declared Arc layout Unknown:", output)
 
+    def test_coverage_instrumentation_keeps_the_native_decision_and_wrapper_checks(self):
+        flags = {"CARGO_ENCODED_RUSTFLAGS": "-Cinstrument-coverage"}
+        output, _ = self.run_gate(flags)
+        self.assertIn("HEX_PCM_ARC_LAYOUT_KNOWN=" + str(int(self.supported)), output)
+        output, _ = self.run_gate({**flags, "RUSTC_WORKSPACE_WRAPPER": str(self.compiler)})
+        self.assertIn("HEX_PCM_ARC_LAYOUT_KNOWN=0", output)
+
     def test_every_unsupported_input_still_refuses_even_with_official_driver(self):
         target_flags="CARGO_TARGET_" + self.host.replace("-", "_").upper() + "_RUSTFLAGS"
         for name in (*UNSUPPORTED, target_flags):
