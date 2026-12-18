@@ -224,18 +224,11 @@ def boundary_steps(plan: dict) -> tuple[Step, ...]:
         for owner in set(owners) - set(selected):
             index = argv.index(owner)
             del argv[index - 1:index + 1]
-        if step.step_id == "desktop-ui-tests" and "hex-desktop" in module_filters:
-            split = argv.index("--")
-            ui_filters = argv[split + 1:]
-            overlapping = sorted({
-                max(ui_filter, name, key=len)
-                for ui_filter in ui_filters
-                for name in module_filters["hex-desktop"]
-                if ui_filter.startswith(name) or name.startswith(ui_filter)
-            })
-            if not overlapping:
-                continue
-            steps.append(Step(step.step_id, (*argv[:split], "--", *overlapping)))
+        if step.step_id == "desktop-ui-tests":
+            # Integration modules are separate from desktop's src/lib.rs.
+            # Their paths already select a whole-package plan.
+            if "hex-desktop" not in module_filters:
+                steps.append(step)
             continue
         if step.step_id == "sandbox-unit-tests" and "hex-sandbox" in module_filters:
             # Scoped changes use the owning module filters in place of the

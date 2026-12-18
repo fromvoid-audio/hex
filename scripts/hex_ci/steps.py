@@ -171,10 +171,11 @@ FULL_STEPS = (
     # disjoint test processes each own one, so their chains run concurrently.
     Step("desktop-allocation-probe", ("python3", "scripts/test_shards.py", "--shards", "4", "--",
                                       "cargo", "test", "-p", "hex-desktop", "--features", "allocation-probe", "--locked")),
-    Step("desktop-ui-tests", ("cargo", "test", "-p", "hex-desktop", "--lib", "--features", "ui-test-support",
-                              "--locked", "--",
-                              "native_audio::tests::resident_preview::browser_limiter_insertion",
-                              "native_audio::tests::sampler::")),
+    # The integration binary includes the native harness by path. Libtest's
+    # substring filters would otherwise replay its sampler and preview cases.
+    Step("desktop-ui-tests", ("cargo", "test", "-p", "hex-desktop", "--test", "rendered_audio_ui",
+                              "--features", "ui-test-support", "--locked", "--",
+                              "resident_preview::", "sampler::", "--skip", "native_audio::"), requires_tests=True),
     Step("audio-stream-pressure", ("cargo", "test", "-p", "hex-audio", "--features",
                                     "allocation-probe,stream-test-support", "--test",
                                     "stream_pressure_boundary", "--locked"), requires_tests=True),

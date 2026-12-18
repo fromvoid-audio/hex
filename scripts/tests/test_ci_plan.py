@@ -2065,7 +2065,22 @@ class SingleRunFeatureTests(unittest.TestCase):
         ui_steps = {s.step_id: s for s in ci.planned_steps({
             "scope": "rust", "affected_packages": ui_affected, "boundary": ui_boundary,
             "cargo_inventory": inventory, "paths": [ui_mod]})}
-        self.assertIn("desktop-ui-tests", ui_steps)
+        rendered = ui_steps["desktop-ui-tests"]
+        self.assertTrue(rendered.requires_tests)
+        self.assertIn("--no-tests=fail", ci.nextest_argv(rendered.argv, requires_tests=rendered.requires_tests))
+        argv = rendered.argv
+        self.assertEqual(argv[argv.index("--test") + 1], "rendered_audio_ui")
+        self.assertNotIn("--lib", argv)
+        # Libtest matches substrings, including inside the embedded native modules.
+        args = argv[argv.index("--") + 1:]
+        sampler = "sampler::rendered_browser_first_load_reaches_real_service_and_native_current_without_retargeting"
+        limiter = "resident_preview::browser_limiter_insertion_waits_for_consent_and_installs_on_the_same_output"
+        names = (sampler, limiter, "native_audio::tests::sampler::sample_load",
+                 "native_audio::tests::resident_preview::browser_limiter_insertion")
+        filters = args[:args.index("--skip")]
+        skip = args[args.index("--skip") + 1]
+        self.assertEqual([name for name in names if any(f in name for f in filters) and skip not in name],
+                         [sampler, limiter])
 
     def test_audio_and_plugin_host_vst3_sdk_tests_are_opt_in_and_decoupled(self):
         root, inventory = self.live()
