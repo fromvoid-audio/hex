@@ -1,0 +1,272 @@
+//! The graph uses a single reversible pair preview. Sample both axes on the
+//! applied transport clock, then replace that preview with one automation edit.
+use super::*;
+use hex_devices::filter::parameter::{CUTOFF, RESONANCE};
+use hex_lattice_contract::DeviceAutomationTarget;
+use hex_session::capture_automation::DeviceCaptureNormalizer;
+use hex_session::device_gesture::{GestureKey, GestureTarget, ParameterPairValue};
+
+pub(in crate::editor) struct FilterTake {
+    key: GestureKey,
+    provenance: PassProvenance,
+    pass: AutomationPassCoordinator,
+    normalizer: DeviceCaptureNormalizer,
+    last: AutomationPassClock,
+    pub(super) latched: bool,
+}
+
+impl EditorView {
+    pub(in crate::editor) fn recording_filter_handle(&self, key: GestureKey) -> bool {
+        self.recording
+            .console_automation
+            .filter
+            .as_ref()
+            .is_some_and(|take| take.key == key)
+    }
+
+    pub(in crate::editor) fn record_filter_handle(
+        &mut self,
+        pair: ParameterPairValue,
+        release: bool,
+    ) -> Result<bool, &'static str> {
+        let Some(mode) = self.automation_write_mode() else {
+            return Ok(false);
+        };
+        let Some(snapshot) = self.device_panel.gesture.snapshot() else {
+            return Ok(false);
+        };
+        let GestureTarget::DeviceParameterPair {
+            device,
+            first: CUTOFF,
+            second: RESONANCE,
+        } = snapshot.target
+        else {
+            return Ok(false);
+        };
+        let Some(state) = self.state.as_ref() else {
+            return Ok(false);
+        };
+        if state
+            .project
+            .device(device)
+            .is_none_or(|d| d.state().type_id() != hex_devices::filter::TYPE_ID)
+        {
+            return Ok(false);
+        }
+        let Some(clock) = self.current_pass_clock() else {
+            return Ok(false);
+        };
+        let provenance = self
+            .current_pass_provenance()
+            .ok_or("filter recording source unavailable")?;
+        let project = state.project.clone();
+        let recording = &mut self.recording.console_automation;
+        if recording
+            .filter
+            .as_ref()
+            .is_some_and(|take| take.key != snapshot.key)
+        {
+            recording.filter = None;
+        }
+        let sequence = recording.next_seq();
+        let take = recording.filter.get_or_insert_with(|| FilterTake {
+            key: snapshot.key,
+            provenance,
+            pass: AutomationPassCoordinator::new(),
+            normalizer: DeviceCaptureNormalizer::default(),
+            last: clock,
+            latched: false,
+        });
+        if take.provenance.transport_epoch != provenance.transport_epoch
+            || take.provenance.canonical_revision != provenance.canonical_revision
+        {
+            return Err("filter recording source changed");
+        }
+        let mut focus = None;
+        for (parameter, previous, value) in [
+            (CUTOFF, Some(snapshot.value), pair.first),
+            (RESONANCE, snapshot.secondary_value, pair.second),
+        ] {
+            if Some(value) == previous {
+                continue;
+            }
+            let target = DeviceAutomationTarget::Parameter(parameter);
+            let (value, false) = take
+                .normalizer
+                .normalize(&project, device, target, value)
+                .ok_or("invalid filter automation value")?
+            else {
+                return Err("filter handle requires continuous parameters");
+            };
+            let key = AutomationPassLaneKey::NativeDevice { device, target };
+            take.pass.begin_lane_with_mode(
+                &project,
+                provenance,
+                key,
+                AutomationPassEvent {
+                    sequence,
+                    clock,
+                    value,
+                },
+                mode,
+            )?;
+            take.last = clock;
+            focus.get_or_insert(target);
+        }
+        let writing = take.pass.is_active();
+        take.latched = release && mode.holds_after_release() && writing;
+        if let Some(target) = focus {
+            self.remember_automation_parameter(device, target);
+            self.show_recording_automation();
+        }
+        if release && writing {
+            if mode.holds_after_release() {
+                self.device_panel.gesture.change_pair(pair)?;
+                self.pump_device_gesture();
+            } else {
+                self.finish_filter_handle()?;
+            }
+            return Ok(true);
+        }
+        if release {
+            self.recording.console_automation.filter = None;
+        }
+        Ok(false)
+    }
+
+    pub(super) fn finish_filter_handle(&mut self) -> Result<(), &'static str> {
+        let clock = self.current_pass_clock();
+        let Some(take) = self.recording.console_automation.filter.as_mut() else {
+            return Ok(());
+        };
+        if self.device_panel.gesture.has_pending_terminal()
+            || self
+                .device_panel
+                .gesture
+                .snapshot()
+                .is_none_or(|s| s.key != take.key)
+        {
+            self.recording.console_automation.filter = None;
+            return Ok(());
+        }
+        let project = &self
+            .state
+            .as_ref()
+            .ok_or("filter recording source unavailable")?
+            .project;
+        let end = clock
+            .filter(|c| c.performance_frame > take.last.performance_frame)
+            .or_else(|| toggle_end(take.last, project.loop_region()))
+            .ok_or("filter automation clock exhausted")?;
+        let pass =
+            take.pass
+                .flush_all(project, end, hex_preferences::WriteEndBehavior::StayInWrite)?;
+        let provenance = take.provenance;
+        self.cancel_device_gesture()?;
+        if !pass.is_empty()
+            && !self.enqueue(hex_session::service::Request::CommitAutomationPass {
+                project_generation: provenance.project_generation,
+                revision: provenance.canonical_revision,
+                pass,
+            })
+        {
+            return Err("could not submit filter automation");
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[gpui::test]
+fn filter_handle_records_both_axes_without_changing_the_base(cx: &mut gpui::TestAppContext) {
+    use hex_devices::filter::parameter::{CUTOFF, RESONANCE};
+    use hex_lattice_contract::{
+        DeviceAutomationTarget, NativeDeviceMetadata, ParameterValue::Float,
+    };
+    use hex_session::device_gesture::ParameterPairValue;
+    let original = hex_devices::filter::DEFINITION.default_state().unwrap();
+    let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
+        cx,
+        vec![
+            hex_project::Command::from(hex_project::TrackCommand::AddTrack {
+                name: "filter".into(),
+            }),
+            hex_project::Command::from(hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: original.clone(),
+            }),
+        ],
+        false,
+        true,
+    );
+    let editor = fixture.editor.clone();
+    let device = editor.update(cx, |v, _| {
+        v.settings.playback.preferences.start_playback_on_record = false;
+        v.toggle_automation_record();
+        v.toggle_normal_record();
+        v.state.as_ref().unwrap().project.main_devices()[0].id()
+    });
+    let mut settle = |cx: &mut gpui::TestAppContext, playing: bool| {
+        let deadline = crate::test_wait::hang_deadline();
+        loop {
+            fixture.backend.render(&mut [[0.; 2]; 64]).unwrap();
+            if editor.update(cx, |v, cx| {
+                v.tick(cx);
+                assert!(v.error.is_none(), "{:?}", v.error);
+                !v.edit_pending()
+                    && v.worker_requests_pending == 0
+                    && !v.device_gesture_pending()
+                    && v.current_pass_clock().is_some() == playing
+            }) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    };
+    settle(cx, false);
+    editor.update(cx, |v, _| v.toggle_play());
+    settle(cx, true);
+    editor.update(cx, |v, _| {
+        let initial = ParameterPairValue {
+            first: hex_engine::native_device_parameter(&original, CUTOFF).unwrap(),
+            second: hex_engine::native_device_parameter(&original, RESONANCE).unwrap(),
+        };
+        v.begin_device_pair_gesture(device, CUTOFF, RESONANCE, initial)
+            .unwrap();
+        v.change_device_pair_gesture(ParameterPairValue {
+            first: Float(312.),
+            second: Float(23.),
+        })
+        .unwrap();
+        v.finish_device_pair_gesture(ParameterPairValue {
+            first: Float(951.),
+            second: Float(57.),
+        })
+        .unwrap();
+    });
+    settle(cx, true);
+    editor.update(cx, |v, _| {
+        let filter = v.state.as_ref().unwrap().project.device(device).unwrap();
+        for parameter in [CUTOFF, RESONANCE] {
+            let lane = filter
+                .automation_target(DeviceAutomationTarget::Parameter(parameter))
+                .expect("recorded handle axis");
+            assert!(!lane.points.is_empty() && lane.touch.is_empty());
+        }
+        assert_eq!(filter.state(), &original);
+        assert!(v.enqueue(hex_session::service::Request::Undo));
+    });
+    settle(cx, true);
+    editor.read_with(cx, |v, _| {
+        let filter = v.state.as_ref().unwrap().project.device(device).unwrap();
+        for parameter in [CUTOFF, RESONANCE] {
+            assert!(
+                filter
+                    .automation_target(DeviceAutomationTarget::Parameter(parameter))
+                    .is_none()
+            );
+        }
+    });
+    fixture.finish(cx);
+}

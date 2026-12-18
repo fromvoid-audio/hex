@@ -250,6 +250,7 @@ impl EditorView {
         &mut self,
         value: ParameterPairValue,
     ) -> Result<(), &'static str> {
+        self.record_filter_handle(value, false)?;
         self.device_panel.gesture.change_pair(value)?;
         self.pump_device_gesture();
         Ok(())
@@ -268,6 +269,9 @@ impl EditorView {
         &mut self,
         value: ParameterPairValue,
     ) -> Result<(), &'static str> {
+        if self.record_filter_handle(value, true)? {
+            return Ok(());
+        }
         self.device_panel.gesture.finish_pair(value)?;
         self.pump_device_gesture();
         Ok(())
@@ -275,6 +279,7 @@ impl EditorView {
 
     pub fn cancel_device_gesture(&mut self) -> Result<(), &'static str> {
         self.device_panel.gesture.cancel()?;
+        self.recording.console_automation.filter = None;
         self.pump_device_gesture();
         Ok(())
     }
@@ -400,6 +405,12 @@ impl EditorView {
                 "device load canceled · device acknowledgment did not match",
             );
             return false;
+        }
+        if self.recording_filter_handle(ack.key)
+            && (terminal || !ack.accepted)
+            && !ack.preview_retained
+        {
+            self.recording.console_automation.filter = None;
         }
         self.settle_capture_gesture(ack);
         if let Some(snapshot) = committed_plugin {
