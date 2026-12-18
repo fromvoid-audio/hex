@@ -86,6 +86,7 @@ pub(super) struct Locators {
     review_frames: std::collections::BTreeSet<u64>,
     review_handle_bounds: Vec<gpui::Bounds<gpui::Pixels>>,
     review_key: review_markers::ReviewMarkerKey,
+    review_hover: Option<(u64, &'static str)>,
     cache: Option<(Weak<Project>, Vec<ArrangementLocatorAppearance>)>,
     drag: Option<Drag>,
     pending: Option<Pending>,
@@ -104,6 +105,7 @@ impl Locators {
             review_frames: Default::default(),
             review_handle_bounds: Vec::new(),
             review_key: review_markers::ReviewMarkerKey::default(),
+            review_hover: None,
             cache: None,
             drag: None,
             pending: None,
@@ -116,9 +118,7 @@ impl Locators {
     }
 
     pub(in crate::editor) fn clear_review_key(&mut self) -> bool {
-        let was_active = self.review_key != review_markers::ReviewMarkerKey::Up;
-        self.review_key = review_markers::ReviewMarkerKey::Up;
-        was_active
+        !matches!(self.take_review_key(), review_markers::ReviewMarkerKey::Up)
     }
 
     pub(super) fn cancel_drag(&mut self) -> bool {
@@ -254,6 +254,7 @@ impl Locators {
         if event.project_replaced {
             self.review_frames.clear();
             self.review_handle_bounds.clear();
+            self.review_hover = None;
             self.review_key = review_markers::ReviewMarkerKey::Up;
             self.selected = None;
             self.drag = None;

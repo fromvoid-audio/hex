@@ -210,7 +210,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         ),
         // `l` is handled directly in `capture_key_down`/`capture_key_up`
         // (`arrangement_locators::review_markers`) for temporary review bookmarks:
-        // tap `l` to bookmark the play point, hold `l` + click a bookmark to remove it.
+        // tap `l` to bookmark the play point, hold `l` to drag or remove bookmarks.
         // `w` is intercepted by `section_loop_key_down` when `hex_arrangement_sections`
         // is active (hold `w` + click section loops it; tap `w` loops the selection),
         // and fires here directly in clip/MIDI editors or when no sections exist.

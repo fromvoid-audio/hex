@@ -1953,6 +1953,15 @@ fn review_markers_follow_the_play_point_jump_on_click_and_remove_on_hold_l_click
     // Second tap captures the key-down playhead (48_000) and commits on release,
     // even if playback advances before release.
     test_review_marker_key(&mut visual, true);
+    visual.run_until_parked();
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(80));
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("review-marker-line-24000").is_none(),
+        "a tap must not flash edit mode"
+    );
     editor.read_with(&visual, |view, _| {
         view.audio_status()
             .unwrap()
@@ -2023,26 +2032,102 @@ fn review_markers_follow_the_play_point_jump_on_click_and_remove_on_hold_l_click
         );
     });
 
-    // Holding L enters remove mode: clicking top handle, bottom handle, or vertical line
-    // removes only the clicked bookmarks, and releasing L does NOT place a new bookmark.
+    // A hold without a click switches modes without inserting at 72_000.
     editor.update(&mut visual, |view, cx| {
         view.place_locator_play_start(72_000);
         cx.notify();
     });
     visual.run_until_parked();
-    test_review_marker_key(&mut visual, true);
+    let hold = |visual: &mut VisualTestContext| {
+        test_review_marker_key(visual, true);
+        visual.run_until_parked();
+        visual
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(250));
+        visual.run_until_parked();
+    };
+    hold(&mut visual);
+    test_review_marker_key(&mut visual, false);
     visual.run_until_parked();
+    assert!(visual.debug_bounds("review-marker-top-72000").is_none());
+    hold(&mut visual);
     let top_24 = visual.debug_bounds("review-marker-top-24000").unwrap();
     let line_48 = visual
         .debug_bounds("review-marker-line-48000")
         .expect("vertical line remove strip must be active while holding L");
     let bottom_60 = visual.debug_bounds("review-marker-bottom-60000").unwrap();
+    let red = rgb(theme::color_in(&visual, theme::PaletteRole::Error)).into();
+    let warm = rgb(theme::color_in(&visual, theme::PaletteRole::WarmAccent)).into();
+    let background = rgb(theme::color_in(&visual, theme::PaletteRole::Background)).into();
+    assert_eq!(
+        visual.rendered_background("review-marker-top-fill-24000"),
+        Some(warm)
+    );
+    visual.simulate_mouse_move(line_48.center(), None, Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(
+        visual.rendered_background("review-marker-top-fill-48000"),
+        Some(red)
+    );
+    assert_eq!(
+        visual.rendered_background("review-marker-bottom-fill-48000"),
+        Some(red)
+    );
+    assert_eq!(
+        visual.rendered_background("review-marker-top-fill-24000"),
+        Some(background)
+    );
+    // Crossing the threshold disqualifies deletion even after returning to the origin.
+    let start = line_48.center();
+    let moved = point(start.x + px(42.), start.y);
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(moved, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(
+        (visual
+            .debug_bounds("review-marker-top-48000")
+            .unwrap()
+            .center()
+            .x
+            - moved.x)
+            .abs()
+            <= px(1.)
+    );
+    visual.simulate_mouse_up(start, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("review-marker-top-48000").is_some());
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(moved, MouseButton::Left, Modifiers::default());
+    visual.simulate_keystrokes("escape");
+    visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+    test_review_marker_key(&mut visual, false);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("review-marker-top-48000").is_some());
+    hold(&mut visual);
+    // A real move from the handle is committed locally, without seeking.
+    let handle = visual
+        .debug_bounds("review-marker-top-48000")
+        .unwrap()
+        .center();
+    let end = point(moved.x, handle.y);
+    visual.simulate_mouse_down(handle, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let moved_frame = editor.read_with(&visual, |v, _| {
+        let frames = &v.timeline_nav.locators.review_frames;
+        assert_eq!(frames.len(), 3);
+        assert!(!frames.contains(&48_000));
+        *frames.range(48_001..60_000).next().unwrap()
+    });
     visual.simulate_click(top_24.center(), Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("review-marker-bottom-24000").is_none());
-    visual.simulate_click(line_48.center(), Modifiers::default());
+    visual.simulate_click(moved, Modifiers::default());
     visual.run_until_parked();
-    assert!(visual.debug_bounds("review-marker-top-48000").is_none());
+    assert!(!editor.read_with(&visual, |v, _| {
+        v.timeline_nav.locators.review_frames.contains(&moved_frame)
+    }));
     visual.simulate_click(bottom_60.center(), Modifiers::default());
     visual.run_until_parked();
     test_review_marker_key(&mut visual, false);
