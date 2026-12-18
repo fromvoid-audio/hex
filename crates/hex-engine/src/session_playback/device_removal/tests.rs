@@ -404,3 +404,95 @@ fn live_mute_unmute_solo_cancel_and_compensated_fade_smoothly() {
     assert!((final_frame[0] - 0.15).abs() < 1e-3);
     assert!((final_frame[1] - 0.15).abs() < 1e-3);
 }
+
+#[test]
+fn held_clip_only_needs_a_placement_fade_when_moved() {
+    use hex_project::{BeatTime, DeviceCommand, MidiCommand, MidiNoteInsert};
+
+    let mut editor = Editor::new(Project::new(44_100).unwrap(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "held".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let beat = BeatTime::from_quarters(1).unwrap();
+    let Created::Clip(clip) = editor
+        .execute(Command::from(MidiCommand::PlaceMidiClipWithNotes {
+            track,
+            start: BeatTime::ZERO,
+            length: beat,
+            notes: vec![MidiNoteInsert {
+                active: true,
+                start: BeatTime::ZERO,
+                duration: beat,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            }],
+        }))
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    let project = editor.project();
+    let device = project.track(track).unwrap().instrument().unwrap().id();
+    let note = project.midi_clip(clip).unwrap().notes()[0].id();
+    let table = Arc::new(crate::SineTable::new());
+    let prepare = |p: &Project| {
+        SessionPlayback::new(Arc::new(
+            PreparedRevision::prepare(p, &BTreeMap::new(), Arc::clone(&table), None).unwrap(),
+        ))
+        .unwrap()
+    };
+    let mut old = prepare(project);
+    old.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut block = [[0.0; 2]; 128];
+    old.render(&mut block).unwrap();
+    assert!(block.iter().flatten().any(|sample| sample.abs() > 0.001));
+    for (edit, expected) in [
+        (
+            Command::from(DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed: true,
+            }),
+            NativeRemovalProgress::NotApplicable,
+        ),
+        (
+            Command::from(MidiCommand::SetMidiNotesActive {
+                clip,
+                notes: vec![note],
+                active: false,
+            }),
+            NativeRemovalProgress::NotApplicable,
+        ),
+        (
+            Command::from(MidiCommand::RemoveMidiClip(clip)),
+            NativeRemovalProgress::NotApplicable,
+        ),
+        (
+            Command::from(MidiCommand::MoveMidiClipWithOverwrite {
+                clip,
+                track,
+                start: beat,
+            }),
+            NativeRemovalProgress::Fading,
+        ),
+    ] {
+        let mut edited = Editor::new(project.clone(), 1).unwrap();
+        edited.execute(edit).unwrap();
+        assert_eq!(
+            prepare(edited.project())
+                .advance_mute_fade_from(&mut old)
+                .unwrap(),
+            expected
+        );
+    }
+}

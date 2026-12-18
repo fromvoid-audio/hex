@@ -1331,10 +1331,18 @@ fn disabling_held_midi_note_handoff_allocates_and_frees_nothing_in_callback()
         &registry,
     )?);
     let playback = Playback::try_from_prepared_with_session(muted)?;
-    control
+    let revision = control
         .publish(playback)
         .map_err(|_| "note activation publication failed")?;
     measured_block(&mut callback, &mut output);
+    assert_eq!(
+        control
+            .status
+            .applied_revision
+            .load(std::sync::atomic::Ordering::Acquire),
+        revision
+    );
+    assert!(output[8..].iter().flatten().all(|sample| *sample == 0.0));
     assert!(control.status.rejected_revision().is_none());
     measured_block(&mut callback, &mut output);
     assert!(output.iter().flatten().all(|sample| *sample == 0.0));
@@ -1664,11 +1672,20 @@ fn reverb_parameter_publication(with_modulation: bool) -> Result<(), Box<dyn Err
         table,
         Some(first.session()),
     )?);
-    let mut oracle = Renderer::new(second.arrangement());
-    oracle.play();
+    // The dry first block seeds the smoothing ramp and delay network.
+    // Playing the edited graph from frame zero gives it a different history.
+    let mut previous = Playback::try_from_prepared_with_session(first)?;
+    previous.apply(PlaybackCommand::Play);
     let mut expected = [[0.0; 2]; BLOCK];
+    previous.render(&mut expected)?;
+    let mut oracle = Playback::try_from_prepared_with_session(Arc::clone(&second))?;
+    oracle
+        .try_inherit_runtime_from(&mut previous)
+        .map_err(|_| "reverb handoff failed")?;
     oracle.render(&mut expected)?;
-    oracle.render(&mut expected)?;
+    assert!(expected[0][0] > dry[0] * 0.99 && expected[0][0] < dry[0]);
+    assert!(expected[4][0] < expected[0][0]);
+    assert_eq!(expected[5], dry);
     control
         .publish(Playback::try_from_prepared_with_session(second)?)
         .map_err(|_| "automation publication failed")?;

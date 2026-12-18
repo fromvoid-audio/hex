@@ -2,7 +2,7 @@ use super::*;
 
 // Inspect only the active Arrangement placement. A drop elsewhere on the
 // timeline must not dip a playing track.
-fn audio_placement(track: &crate::Track, frame: u64) -> Option<(u64, usize)> {
+fn audio_placement(track: &crate::Track, frame: u64) -> Option<&crate::Clip> {
     let mut placement = None;
     crate::clip_index::visit(
         &track.clip_index,
@@ -11,11 +11,27 @@ fn audio_placement(track: &crate::Track, frame: u64) -> Option<(u64, usize)> {
         frame.saturating_add(1),
         |clip| {
             if clip.active && clip.start <= frame && frame < clip.end {
-                placement = Some((clip.start, clip.source_offset));
+                placement = Some(clip);
             }
         },
     );
     placement
+}
+
+// A left trim can expose a silent prefix across the cursor while keeping
+// the original material anchored. Check the later edge in both revisions.
+fn audio_moved(old: &crate::Track, new: &crate::Track, frame: u64) -> bool {
+    let has_no_matching_end = |clip: &crate::Clip, other: &crate::Track| {
+        // An intersecting clip always has a nonzero exclusive end.
+        audio_placement(other, clip.end - 1).is_none_or(|peer| peer.end != clip.end)
+    };
+    match (audio_placement(old, frame), audio_placement(new, frame)) {
+        (Some(a), Some(b)) if a.start == b.start => a.source_offset != b.source_offset,
+        (Some(a), Some(b)) => a.end != b.end,
+        (None, Some(b)) => has_no_matching_end(b, old),
+        (Some(a), None) => has_no_matching_end(a, new),
+        (None, None) => false,
+    }
 }
 
 // The interval tree includes release tails. Ignore tails past the clip's
@@ -36,6 +52,37 @@ fn midi_placement(
         }
     });
     placement
+}
+
+// Playable spans disappear on bypass or note deactivation. Confirm a
+// placement change against authored clip positions before fading a track.
+// Deleted clips use the normal note-release path.
+fn midi_moved(
+    old: &crate::PreparedRevision,
+    new: &crate::PreparedRevision,
+    old_track: &crate::Track,
+    new_track: &crate::Track,
+    frame: u64,
+) -> bool {
+    let before = midi_placement(old, old_track, frame);
+    let after = midi_placement(new, new_track, frame);
+    if before == after {
+        return false;
+    }
+    // Powering down can remove the mutable descriptor itself. Its absence
+    // only proves a track move when both tracks still own descriptors.
+    let mutable_track = old_track
+        .canonical_track_id()
+        .filter(|_| old_track.has_mutable_instrument() && new_track.has_mutable_instrument());
+    let moved = |(id, start), other: &crate::PreparedRevision, added| {
+        other.midi_preview().get(id).map_or(added, |clip| {
+            clip.frame_start != start
+                || mutable_track
+                    .is_some_and(|track| other.arrangement_midi_start(track, id).is_none())
+        })
+    };
+    before.is_some_and(|place| moved(place, new, false))
+        || after.is_some_and(|place| moved(place, old, true))
 }
 
 impl SessionPlayback {
@@ -629,9 +676,14 @@ impl SessionPlayback {
                     && old_track.source_id == new_track.source_id
                     && !previous.revision.source_routing().is_shared(index)
                     && !self.revision.source_routing().is_shared(index)
-                    && (audio_placement(old_track, frame) != audio_placement(new_track, frame)
-                        || midi_placement(&previous.revision, old_track, frame)
-                            != midi_placement(&self.revision, new_track, frame))
+                    && (audio_moved(old_track, new_track, frame)
+                        || midi_moved(
+                            &previous.revision,
+                            &self.revision,
+                            old_track,
+                            new_track,
+                            frame,
+                        ))
             };
             if fade {
                 mask.set(index);
