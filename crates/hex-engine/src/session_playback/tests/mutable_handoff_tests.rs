@@ -1082,6 +1082,10 @@ fn note_activation_cuts_the_held_mutable_gate() {
             &registry,
         ))
         .unwrap();
+        assert_eq!(
+            candidate.advance_mute_fade_from(&mut old).unwrap(),
+            crate::session_playback::NativeRemovalProgress::NotApplicable
+        );
         candidate.try_inherit_state_from(&mut old).unwrap();
         let source = candidate.mutable_instruments[0].as_ref().unwrap();
         assert!(source.proofs().all(|proof| proof.gate_end_frame == 16));
