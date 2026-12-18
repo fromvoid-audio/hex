@@ -225,15 +225,16 @@ fn verify_source_effect_take(interruption: Option<Interruption>) {
         }
         pcm
     };
-    // Structural automation reserves two 6 ms stages at 48 kHz, their
-    // reconstruction filters and the final true-peak guard.
-    const MAIN_DELAY: usize = 2 * (288 + 31) + 11;
-    let warm = render_playing(&h, MAIN_DELAY + 128);
-    assert!(warm[..MAIN_DELAY].iter().all(|frame| *frame == [0.0; 2]));
+    let warm = render_playing(&h, RESERVED_FRAMES_48K + 128);
     assert!(
-        warm[MAIN_DELAY..].iter().any(heard_instrument),
+        warm[..RESERVED_FRAMES_48K]
+            .iter()
+            .all(|frame| *frame == [0.0; 2])
+    );
+    assert!(
+        warm[RESERVED_FRAMES_48K..].iter().any(heard_instrument),
         "expected shared instrument over the receiver clip: {:?}",
-        &warm[MAIN_DELAY..MAIN_DELAY + 8]
+        &warm[RESERVED_FRAMES_48K..RESERVED_FRAMES_48K + 8]
     );
     let status = h.audio.as_ref().unwrap().status().unwrap();
     let source = status.recording_source().unwrap();

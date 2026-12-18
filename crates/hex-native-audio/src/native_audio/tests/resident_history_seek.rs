@@ -667,9 +667,7 @@ fn history_case() {
     );
 }
 
-// At 48 kHz structural automation reserves two 6 ms mid/side stages,
-// 31 reconstruction frames per stage and one true-peak guard.
-const MAIN_DELAY: u64 = 2 * (288 + 31) + 11;
+const MAIN_DELAY: u64 = super::limiter::RESERVED_FRAMES_48K as u64;
 
 #[test]
 fn streamed_section_launch_tracks_audible_clock_with_main_latency() {
