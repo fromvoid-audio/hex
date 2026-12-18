@@ -220,6 +220,25 @@ int main(int argc,char** argv) { @autoreleasepool {
         assert(controls.synchronize_parameter_feedback(&unchanged));
         assert(unchanged.value==0.5 && unchanged.setter_calls==1);
     }
+    if(argc==1 || !std::strcmp(argv[1],"advancing-native-value")) {
+        Controller moving;
+        Host controls;
+        assert(controls.refresh_on_control(&moving).disposition==HostDisposition::Refreshed);
+        assert(controls.beginEdit(7)==kResultOk && controls.performEdit(7,0.5)==kResultOk);
+        ParameterFeedback pending;
+        assert(pending.put(7,0.5,controls.editor_frontier_on_worker(),true));
+        assert(controls.publish_parameter_feedback(pending));
+        // The controller has moved ahead of its last delivered performEdit.
+        moving.value=0.625;
+        assert(controls.synchronize_parameter_feedback(&moving));
+        assert(moving.value==0.625 && moving.setter_calls==0);
+        assert(controls.snapshot()->parameters[0].value==0.625);
+        assert(controls.performEdit(7,0.625)==kResultOk && controls.endEdit(7)==kResultOk);
+        assert(pending.put(7,0.375,controls.editor_frontier_on_worker()));
+        assert(controls.publish_parameter_feedback(pending));
+        assert(controls.synchronize_parameter_feedback(&moving));
+        assert(moving.value==0.375 && moving.setter_calls==1);
+    }
     if(argc==1 || !std::strcmp(argv[1],"held-native-value")) {
         Controller delayed;
         Host controls;
