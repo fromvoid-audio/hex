@@ -222,6 +222,14 @@ class SelectionTests(unittest.TestCase):
         self.assertTrue(all(len({name.split(".")[0] for name in batch}) == 1 for batch, _ in groups))
         self.assertTrue(all(len(batch) == 1 for batch, _ in shards.batches(cases, size=1)))
 
+    def test_readonly_module_scans_share_batches_without_absorbing_mutable_fixtures(self):
+        scans = [f"test_ci_plan.ModuleScopeTests.test_{i}" for i in range(41)]
+        mutable = "test_ci_plan.CacheIdentityTests.test_mutation"
+        cases = [(name, False, False) for name in [mutable, *scans]]
+        self.assertEqual(shards.scheduled_batches(cases), [
+            ((mutable,), False), (tuple(scans[:40]), False), ((scans[-1],), False),
+        ])
+
     def test_batches_keep_nested_modules_separate(self):
         cases = [
             ("nested.one.test_cases.Cases.test_first", False, False),
@@ -294,6 +302,7 @@ class SelectionTests(unittest.TestCase):
         self.assertIn("test_hex_auto_stage", modules)
         self.assertIn("test_device_package_builder", modules)
         self.assertIn("test_nightly_schedule", modules)
+        self.assertIn("test_rust_dev", modules)
         self.assertEqual(selection(["scripts/check-ui-style.py"], modules=modules)["mode"], "comprehensive")
         for path in ("crates/hex-ui/src/editor.rs", "crates/hex-engine/src/lib.rs"):
             with self.subTest(path=path):
@@ -303,6 +312,8 @@ class SelectionTests(unittest.TestCase):
         # Tooling owner boundary: a script with its own test module selects that
         # module plus shared invariants, never unrelated tooling suites.
         for path, owner in (
+            ("dev", "test_rust_dev"),
+            ("scripts/tests/test_rust_dev.py", "test_rust_dev"),
             ("scripts/sync-manual.py", "test_sync_manual"),
             ("scripts/tests/test_sync_manual.py", "test_sync_manual"),
             ("scripts/cargo-slot.py", "test_cargo_slot"),

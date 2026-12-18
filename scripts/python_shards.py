@@ -91,6 +91,21 @@ def batches(cases: list[tuple[str, bool, bool]], size: int) -> list[tuple[tuple[
     return jobs
 
 
+def scheduled_batches(cases: list[tuple[str, bool, bool]]) -> list[tuple[tuple[str, ...], bool]]:
+    """Amortize test_ci_plan's process-local source scan across inventory checks."""
+    ordinary = []
+    scans = []
+    for case in cases:
+        name, bounded, early = case
+        if not (bounded or early) and name.startswith("test_ci_plan.ModuleScopeTests."):
+            scans.append(case)
+        else:
+            ordinary.append(case)
+    # Keep mutable Git/Cargo fixtures on the ordinary schedule. Forty cases
+    # per process leaves four independent scans for the current inventory.
+    return batches(ordinary, size=8) + batches(scans, size=40)
+
+
 @contextmanager
 def shard_environment():
     """Resolve Apple's Git launcher once for subprocess-heavy test fixtures."""
@@ -143,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
         return label, result.returncode, result.stdout
 
     failed = False
-    jobs = batches(cases, size=8)
+    jobs = scheduled_batches(cases)
     with shard_environment() as env:
         for test, code, output in run_cases(jobs, workers, run):
             # unittest reports on stderr; keep that stream for callers and logs.
