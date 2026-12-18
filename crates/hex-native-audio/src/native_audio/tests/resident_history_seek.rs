@@ -667,6 +667,10 @@ fn history_case() {
     );
 }
 
+// At 48 kHz structural automation reserves two 6 ms mid/side stages,
+// 31 reconstruction frames per stage and one true-peak guard.
+const MAIN_DELAY: u64 = 2 * (288 + 31) + 11;
+
 #[test]
 fn streamed_section_launch_tracks_audible_clock_with_main_latency() {
     std::thread::Builder::new()
@@ -735,7 +739,7 @@ fn streamed_section_launch_tracks_audible_clock_with_main_latency() {
                 h.pump();
                 h.render();
                 let status = h.audio.as_ref().unwrap().status().unwrap();
-                if status.position.load(Acquire) >= 512 {
+                if status.position.load(Acquire) >= MAIN_DELAY + 64 {
                     break;
                 }
                 assert!(Instant::now() < deadline, "initial playback did not start");
@@ -782,26 +786,26 @@ fn streamed_section_launch_tracks_audible_clock_with_main_latency() {
             };
             let status = h.audio.as_ref().unwrap().status().unwrap();
             assert_eq!(status.position.load(Acquire), 16_064);
-            // Warm Main limiter keeps draining Section A's buffered 288-frame
+            // Warm Main limiter keeps draining Section A's buffered
             // tail without a cold reset or silence dropout.
             assert_eq!(
                 status.audible_position.load(Acquire),
-                old_pos_before_cut + 64 - 288
+                old_pos_before_cut + 64 - MAIN_DELAY
             );
             assert!(first.iter().flatten().all(|sample| sample.is_finite()));
             let mut heard = false;
             for block in 2..=12 {
                 let pcm = h.render();
                 assert!(pcm.iter().flatten().all(|sample| sample.is_finite()));
-                if block >= 7 {
+                if block * 64 > MAIN_DELAY {
                     heard |= pcm.iter().flatten().any(|sample| sample.abs() > 0.001);
                 }
                 let elapsed = block * 64;
                 assert_eq!(status.position.load(Acquire), 16_000 + elapsed % 384);
-                let expected_audible = if elapsed < 288 {
-                    old_pos_before_cut + elapsed - 288
+                let expected_audible = if elapsed < MAIN_DELAY {
+                    old_pos_before_cut + elapsed - MAIN_DELAY
                 } else {
-                    16_000 + (elapsed - 288) % 384
+                    16_000 + (elapsed - MAIN_DELAY) % 384
                 };
                 assert_eq!(status.audible_position.load(Acquire), expected_audible);
             }
@@ -870,7 +874,7 @@ fn playing_quantized_streamed_section_launch_preserves_warm_main_latency_without
             assert!(edited.error.is_none(), "{:?}", edited.error);
             applied = h.applied(applied).0;
 
-            // Start playback and let page 0 load + fill the 288-frame Main limiter.
+            // Start playback and let page 0 load + fill the Main limiter.
             h.audio
                 .as_mut()
                 .unwrap()
@@ -917,9 +921,9 @@ fn playing_quantized_streamed_section_launch_preserves_warm_main_latency_without
                 panic!("section publication must be submitted")
             };
 
-            // Render across the 3_000-frame quantized boundary and 10 blocks after.
+            // Render across the 3_000-frame quantized boundary and past the full delay.
             let mut switched_audible = None;
-            let mut post_switch_blocks = 0usize;
+            let mut post_switch_blocks = 0u64;
             let mut all_post_blocks_loud = true;
             loop {
                 h.pump();
@@ -934,7 +938,7 @@ fn playing_quantized_streamed_section_launch_preserves_warm_main_latency_without
                     if switched_audible.is_none() {
                         switched_audible = Some(status.audible_position.load(Acquire));
                     }
-                    // Every block across the cut and the 288-frame Main limiter
+                    // Every block across the cut and the Main limiter
                     // window must remain continuously audible with zero silence cut.
                     let peak = pcm
                         .iter()
@@ -945,7 +949,7 @@ fn playing_quantized_streamed_section_launch_preserves_warm_main_latency_without
                         all_post_blocks_loud = false;
                     }
                     post_switch_blocks += 1;
-                    if post_switch_blocks >= 10 {
+                    if post_switch_blocks > MAIN_DELAY.div_ceil(64) {
                         break;
                     }
                 } else {
@@ -961,15 +965,8 @@ fn playing_quantized_streamed_section_launch_preserves_warm_main_latency_without
                 all_post_blocks_loud,
                 "warm quantized section launch must have zero silence dropout across Main limiter latency"
             );
-            // At the first post-cut block, Main limiter is still smoothly draining
-            // Section A's final 288 buffered frames (around 2_700..3_000), NOT
-            // reset cold to 16_000.
-            let audible_at_cut = switched_audible.unwrap();
-            assert!(
-                (2_500..16_000).contains(&audible_at_cut),
-                "audible playhead must drain warm Section A tail through Main latency before 16_000 (got {audible_at_cut})"
-            );
-            // After 10 * 64 = 640 > 288 frames, audible playhead is cleanly in Section B.
+            // The block straddling frame 3,000 ends at 3,008 on the old clock.
+            assert_eq!(switched_audible, Some(3_008 - MAIN_DELAY));
             let final_audible = h
                 .audio
                 .as_ref()

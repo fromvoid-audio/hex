@@ -667,6 +667,19 @@ fn live_section_moves_duplicates_and_history_keep_advancing_audio_and_atomic_ref
         oracle.apply(PlaybackCommand::Seek(cursor));
         oracle.apply(PlaybackCommand::Play);
         let mut expected = [[0.0; 2]; 64];
+        // Follow the same cursor through the 5 ms route fade. The positive
+        // fixture must keep sounding and never exceed the unfaded arrangement.
+        for _ in 0..240_usize.div_ceil(64) {
+            oracle.render(&mut expected).unwrap();
+            for (actual, full) in h
+                .render()
+                .into_iter()
+                .flatten()
+                .zip(expected.into_iter().flatten())
+            {
+                assert!(actual > 0.0 && actual <= full, "fade {actual}, full {full}");
+            }
+        }
         oracle.render(&mut expected).unwrap();
         assert_eq!(
             h.render(),
