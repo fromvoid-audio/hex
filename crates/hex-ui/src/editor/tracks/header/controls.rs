@@ -505,7 +505,7 @@ impl EditorView {
                 .absolute()
                 .inset_0()
                 .debug_selector(move || format!("selected-track-header-wash-{}", track_id.value()))
-                .bg(gpui::Hsla::from(rgb(theme::track_selection_fill(active_theme))).alpha(0.32))
+                .bg(gpui::Hsla::from(rgb(theme::track_selection_fill(active_theme))).alpha(0.46))
         }))
         .track_focus(&header_focus)
         .key_context("hex_track_header")
