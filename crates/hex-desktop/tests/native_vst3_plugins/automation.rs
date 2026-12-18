@@ -409,7 +409,42 @@ fn signed_vst3_rows_admit_only_matching_arrangement_lane_edits() {
         let redone = edit_with_running_callback(&mut h, Request::Redo);
         assert!(redone.error.is_none(), "{:?}", redone.error);
         assert_eq!(redone.state.project, restored.state.project);
-        h.applied(applied);
+        let (applied, source) = h.applied(applied);
+
+        // A held edit must reach the running worker before the canonical
+        // request, then commit exactly once without replacing that worker.
+        let mut changed = points.clone();
+        changed[0].value = AutomationValue::new(0.75).unwrap();
+        h.service.audition_arrangement_automation(Some(
+            hex_session::service::ArrangementAutomationAudition {
+                context: source.context,
+                device,
+                target,
+                vst3_class: Some(exact_class),
+                points: changed.clone().into(),
+            },
+        ));
+        let (preview, held) = h.applied(applied);
+        assert_eq!(held.context, source.context);
+        h.service.finish_arrangement_automation_audition();
+        let committed = edit_with_running_callback(
+            &mut h,
+            edit(redone.state.revision, Some(exact_class), changed),
+        );
+        assert!(committed.error.is_none(), "{:?}", committed.error);
+        assert_eq!(committed.state.revision, redone.state.revision + 1);
+        let (_, updated) = h.applied(preview);
+        h.run(Request::QueryPluginParameters(
+            hex_session::service::PluginParameterQuery {
+                context: updated.context,
+                request_id: 3,
+                ..query
+            },
+        ));
+        assert_eq!(
+            h.next().plugin_parameters.unwrap().source,
+            Some(original_binding)
+        );
     }
 }
 

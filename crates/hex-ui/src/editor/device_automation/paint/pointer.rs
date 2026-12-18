@@ -413,6 +413,11 @@ impl EditorView {
                         released.is_some(),
                         cx,
                     ) {
+                        if released.is_none()
+                            && view.tracks.automation_view.devices.point_draft_active()
+                        {
+                            view.audition_automation_drag(target);
+                        }
                         cx.notify();
                         window.refresh();
                     }
@@ -466,6 +471,41 @@ impl EditorView {
             },
             cx,
         )
+    }
+
+    fn audition_automation_drag(&mut self, target: Target) {
+        let held = self.state.as_ref().and_then(|state| {
+            if !self
+                .audio_status()?
+                .playing
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                return None;
+            }
+            let lanes = &self.tracks.automation_view.devices;
+            let points = lanes.points_ref(&state.project, target);
+            let accepted = target
+                .identity_current(&state.project, self.project_generation)?
+                .automation_target(target.kind)
+                .map_or(&[][..], |lane| lane.points.as_slice());
+            if points == accepted
+                || points.len() > hex_project::MAX_DEVICE_AUTOMATION_POINTS_PER_LANE
+            {
+                return None;
+            }
+            Some(hex_session::service::ArrangementAutomationAudition {
+                context: hex_engine::AudioSourceContext {
+                    project_generation: target.generation,
+                    editor_revision: state.revision,
+                },
+                device: target.device,
+                target: target.kind,
+                vst3_class: target.vst3_class,
+                points: points.into(),
+            })
+        });
+        self.tracks.automation_view.devices.audition_held = held.is_some();
+        self.service.audition_arrangement_automation(held);
     }
 
     /// Routes one captured move/release to the held point, curve, transform-box,

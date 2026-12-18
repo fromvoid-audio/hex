@@ -84,11 +84,11 @@ mod streamed_export;
 pub use streamed_export::{StreamedExportRequest, StreamedExporter};
 mod clip_audition;
 pub use clip_audition::{
-    ArrangementFileAudition, ArrangementGainAudition, ArrangementMoveAudition,
-    ArrangementMoveDestination, ArrangementMoveMode, ArrangementPlayStartAudition,
-    ArrangementSampleAudition, ArrangementStretchAudition, ArrangementVariationAudition,
-    ClipMovePreviewDestination, ClipMovePreviewIdentity, ClipVariation, GainEdit,
-    NewTrackMoveDestination, PlayStartEdit, VerifiedArrangementGainSource,
+    ArrangementAutomationAudition, ArrangementFileAudition, ArrangementGainAudition,
+    ArrangementMoveAudition, ArrangementMoveDestination, ArrangementMoveMode,
+    ArrangementPlayStartAudition, ArrangementSampleAudition, ArrangementStretchAudition,
+    ArrangementVariationAudition, ClipMovePreviewDestination, ClipMovePreviewIdentity,
+    ClipVariation, GainEdit, NewTrackMoveDestination, PlayStartEdit, VerifiedArrangementGainSource,
     VerifiedArrangementGainUpdate, VerifiedArrangementPlayStartSource,
     VerifiedArrangementPlayStartUpdate, VerifiedClipMoveUpdate,
 };

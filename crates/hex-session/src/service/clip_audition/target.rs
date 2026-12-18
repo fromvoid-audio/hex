@@ -11,6 +11,7 @@ pub(in crate::service) enum Target {
     PlayStart(ArrangementPlayStartAudition),
     Move(ArrangementMoveAudition),
     Gain(ArrangementGainAudition),
+    Automation(ArrangementAutomationAudition),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -21,6 +22,7 @@ pub(in crate::service) enum Kind {
     PlayStart,
     Move,
     Gain,
+    Automation,
 }
 
 impl Target {
@@ -32,6 +34,7 @@ impl Target {
             Self::PlayStart(_) => Kind::PlayStart,
             Self::Move(_) => Kind::Move,
             Self::Gain(_) => Kind::Gain,
+            Self::Automation(_) => Kind::Automation,
         }
     }
 
@@ -44,6 +47,7 @@ impl Target {
             Self::PlayStart(target) => target.context,
             Self::Move(target) => target.context,
             Self::Gain(target) => target.context,
+            Self::Automation(target) => target.context,
         }
     }
 
@@ -68,6 +72,13 @@ impl Target {
             }
             Self::PlayStart(target) => target.edit.command(),
             Self::Gain(target) => target.edit.command(),
+            Self::Automation(lane) => Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: lane.device,
+                    target: lane.target,
+                    points: lane.points.to_vec(),
+                },
+            ),
             Self::Move(target) => target.command(),
         })
     }
@@ -84,6 +95,9 @@ impl Target {
             (Self::PlayStart(a), Self::PlayStart(b)) => a.edit.clip() == b.edit.clip(),
             (Self::Move(a), Self::Move(b)) => {
                 a.gesture == b.gesture && a.anchor == b.anchor && a.clips == b.clips
+            }
+            (Self::Automation(a), Self::Automation(b)) => {
+                a.device == b.device && a.target == b.target && a.vst3_class == b.vst3_class
             }
             (Self::Gain(a), Self::Gain(b)) => a.edit.same_gesture(&b.edit),
             _ => false,
@@ -150,6 +164,19 @@ impl Target {
                     _ => false,
                 };
         }
+        if let Self::Automation(lane) = self {
+            // The final pointer position may differ from the last preview.
+            return matches!(
+                request,
+                Request::DeviceAutomation {
+                    project_generation, revision, device, target, vst3_class, ..
+                } if *project_generation == lane.context.project_generation
+                    && *revision == lane.context.editor_revision
+                    && *device == lane.device
+                    && *target == lane.target
+                    && *vst3_class == lane.vst3_class
+            );
+        }
         if let Self::File(file) = self {
             return matches!(request, Request::ReplaceClipSampleFile {project_generation,revision,clip,event,expected_asset,path}
                 if *project_generation == file.context.project_generation && *revision == file.context.editor_revision && *clip == file.clip && *event == file.event && *expected_asset == file.expected_asset && *path == file.path);
@@ -173,7 +200,7 @@ impl Target {
             ),
             Self::PlayStart(target) => PlayStartEdit::from_command(command)
                 .is_some_and(|edit| edit.clip() == target.edit.clip()),
-            Self::Move(_) | Self::File(_) => false,
+            Self::Move(_) | Self::File(_) | Self::Automation(_) => false,
             Self::Gain(target) => target.edit.matches_release(command),
         }
     }
@@ -187,6 +214,8 @@ impl Target {
             },
             Self::File(file) => file.path.capacity(),
             Self::Gain(target) => target.edit.retained_bytes(),
+            Self::Automation(lane) => std::mem::size_of_val(lane.points.as_ref())
+                .saturating_add(2 * std::mem::size_of::<usize>()),
             Self::Move(target) => target
                 .clips
                 .len()

@@ -75,12 +75,15 @@ impl Mailbox {
 
     fn replace(state: &mut State, intent: Intent) {
         if state.intent != intent {
-            // A continuous gain or play-start drag must not starve the audio
+            // A continuous automation, gain or play-start drag must not starve the audio
             // preview by cancelling every in-progress value. Keep at most that
             // one preparation and the latest requested value.
             let continues_coalesced = matches!(
                 (&state.intent, &intent),
                 (
+                    Intent::Held(a @ Target::Automation(_)),
+                    Intent::Held(b @ Target::Automation(_)),
+                ) | (
                     Intent::Held(a @ Target::Gain(_)),
                     Intent::Held(b @ Target::Gain(_)),
                 ) | (
@@ -106,14 +109,14 @@ impl Mailbox {
     }
 }
 
-// Successful move and play-start preparations are capped at one attempt per
+// Move, automation and play-start preparations are capped at one attempt per
 // 16 ms (at most 63 starts per second). Refusal, restoration and heavier clip
 // auditions retain the original slower interval to avoid repeated failures.
 pub(super) const MOVE_PREVIEW_INTERVAL: Duration = Duration::from_millis(16);
 pub(super) const RETRY_INTERVAL: Duration = Duration::from_millis(32);
 
 pub(super) fn attempt_interval(kind: Kind, failed: bool, cancelled: bool) -> Duration {
-    if matches!(kind, Kind::Move | Kind::PlayStart) && (!failed || cancelled) {
+    if matches!(kind, Kind::Move | Kind::PlayStart | Kind::Automation) && (!failed || cancelled) {
         MOVE_PREVIEW_INTERVAL
     } else {
         RETRY_INTERVAL

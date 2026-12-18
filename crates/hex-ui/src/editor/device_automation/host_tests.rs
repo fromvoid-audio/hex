@@ -3956,3 +3956,79 @@ fn status_value_edits_selected_nodes_in_display_units(cx: &mut TestAppContext) {
     pump(&mut visual, &editor);
     assert_eq!(lane_points(&visual, &editor, device, target), single);
 }
+
+#[gpui::test]
+fn dragging_a_new_lane_publishes_before_mouse_up_without_editing_history(cx: &mut TestAppContext) {
+    use std::sync::atomic::Ordering::{Acquire, Release};
+    cx.update(super::super::bind_editor_keys);
+    let parameter = hex_lattice_contract::ParameterId::from_static(1);
+    let mut fixture = super::super::worker_ui_fixture::open_with_audition_readiness(
+        cx,
+        vec![
+            Command::from(hex_project::TrackCommand::AddTrack {
+                name: "automation".into(),
+            }),
+            Command::from(hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                    "hex.utility",
+                ))
+                .unwrap(),
+            }),
+        ],
+        true,
+    );
+    let editor = &fixture.editor;
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    visual.simulate_resize(size(px(1100.), px(800.)));
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            super::super::device_panel::select_main(view, window, cx);
+            view.focus.focus(window);
+            cx.notify();
+        })
+    });
+    visual.run_until_parked();
+    let device = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .main_devices()
+            .last()
+            .unwrap()
+            .id()
+    });
+    let target = DeviceAutomationTarget::Parameter(parameter);
+    header_assign(&mut visual, editor, Owner::Main, target);
+    let from = dotted_lane_point(&mut visual, device, target, 0.2);
+    let to = lane_point(&mut visual, device, target, [0.2, 0.8]);
+    let before = editor.read_with(&visual, |view, _| {
+        let status = view.audio_status().unwrap();
+        status.playing.store(true, Release);
+        status.applied_revision.load(Acquire)
+    });
+    visual.simulate_mouse_down(from, MouseButton::Left, CMD);
+    visual.simulate_mouse_move(to, Some(MouseButton::Left), CMD);
+    visual.run_until_parked();
+    let deadline = Instant::now() + std::time::Duration::from_millis(500);
+    loop {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        if editor.read_with(&visual, |view, _| {
+            view.audio_status().unwrap().applied_revision.load(Acquire) > before
+        }) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no held automation reached playback"
+        );
+        std::thread::yield_now();
+    }
+    assert!(lane_points(&visual, editor, device, target).is_empty());
+    visual.simulate_mouse_up(to, MouseButton::Left, CMD);
+    pump(&mut visual, editor);
+    assert_eq!(lane_points(&visual, editor, device, target).len(), 1);
+    drop(visual);
+    fixture.finish(cx);
+}

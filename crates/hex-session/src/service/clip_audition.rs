@@ -1,5 +1,5 @@
-//! The latest held Arrangement clip edit. Scalar targets and bounded shared
-//! group selections stay on control/worker threads. Prepared PCM and publication
+//! The latest held Arrangement clip or automation edit. Bounded shared
+//! selections and curves stay on control/worker threads. Prepared PCM and publication
 //! stay with the corresponding playback owner; preview and cancellation never
 //! edit history.
 
@@ -21,11 +21,11 @@ mod verified_lane_tests;
 mod verified_play_start;
 
 pub use edits::{
-    ArrangementFileAudition, ArrangementGainAudition, ArrangementMoveAudition,
-    ArrangementMoveDestination, ArrangementMoveMode, ArrangementPlayStartAudition,
-    ArrangementSampleAudition, ArrangementStretchAudition, ArrangementVariationAudition,
-    ClipMovePreviewDestination, ClipMovePreviewIdentity, ClipVariation, GainEdit,
-    NewTrackMoveDestination, PlayStartEdit, VerifiedClipMoveUpdate,
+    ArrangementAutomationAudition, ArrangementFileAudition, ArrangementGainAudition,
+    ArrangementMoveAudition, ArrangementMoveDestination, ArrangementMoveMode,
+    ArrangementPlayStartAudition, ArrangementSampleAudition, ArrangementStretchAudition,
+    ArrangementVariationAudition, ClipMovePreviewDestination, ClipMovePreviewIdentity,
+    ClipVariation, GainEdit, NewTrackMoveDestination, PlayStartEdit, VerifiedClipMoveUpdate,
 };
 #[cfg(test)]
 use lane::MOVE_PREVIEW_INTERVAL;

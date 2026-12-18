@@ -1341,6 +1341,161 @@ fn advance_clip_preview(h: &mut ResidentHarness, after: u64) -> (u64, ResidentPu
 }
 
 #[test]
+fn held_automation_reaches_callback_for_filter_cutoff() {
+    check_held_automation("hex.filter", 3, 524_288);
+}
+
+#[test]
+fn held_automation_reaches_callback_for_utility_gain() {
+    check_held_automation("hex.utility", 1, 524_288);
+}
+
+#[test]
+fn held_automation_reaches_callback_for_streamed_filter_cutoff() {
+    check_held_automation("hex.filter", 3, 8192);
+}
+
+fn check_held_automation(kind: &'static str, parameter: u32, frame_limit: u64) {
+    use hex_project::{
+        AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime, Command, Created,
+        DeviceAutomationTarget,
+    };
+    use hex_session::service::ArrangementAutomationAudition;
+    let _native = native_fixture();
+    let files = Files::new();
+    let mut h = ResidentHarness::with_frame_limit(frame_limit);
+    h.next();
+    let (initial, _) = h.applied(0);
+    let imported = h.run(Request::Import(files.pitch_tone()));
+    let streamed = imported
+        .state
+        .canonical_audio_source
+        .as_ref()
+        .unwrap()
+        .required_sources()
+        .any(|(_, binding)| matches!(binding, hex_session::AudioSourceBinding::VerifiedFile(_)));
+    assert_eq!(streamed, frame_limit < 96_000);
+    let track = imported.state.project.tracks()[0].id();
+    let (applied, _) = h.applied(initial);
+    let inserted = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
+                kind,
+            ))
+            .unwrap(),
+        },
+    )));
+    let Some(Created::Device(device)) = inserted.created else {
+        panic!("missing {kind}")
+    };
+    let (applied, metadata) = h.applied(applied);
+    let target = DeviceAutomationTarget::Parameter(
+        hex_session::device_gesture::ParameterId::from_static(parameter),
+    );
+    let points = |value| {
+        vec![AutomationPoint {
+            beat: BeatTime::ZERO,
+            value: AutomationValue::new(value).unwrap(),
+            outgoing: AutomationInterpolation::Linear,
+        }]
+    };
+    let request = |context: hex_engine::AudioSourceContext, value| Request::DeviceAutomation {
+        project_generation: context.project_generation,
+        revision: context.editor_revision,
+        device,
+        target,
+        vst3_class: None,
+        points: points(value),
+    };
+    let authored = h.run(request(metadata.context, 0.65));
+
+    let (base, metadata) = h.applied(applied);
+    h.audio
+        .as_mut()
+        .unwrap()
+        .control
+        .command(PlaybackCommand::Play)
+        .unwrap();
+    let steady = |h: &ResidentHarness| {
+        for _ in 0..48 {
+            // Allow the file worker to supply pages at playback speed.
+            if streamed {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            h.render();
+        }
+        h.render()
+    };
+    // Exactly one 750 Hz period per callback. Compare the entire waveform
+    // including the block which installs the authored graph.
+    let difference = |a: [hex_engine::Frame; 64], b: [hex_engine::Frame; 64]| {
+        a.iter()
+            .flatten()
+            .zip(b.iter().flatten())
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0_f32, f32::max)
+    };
+    let initial = steady(&h);
+    let hold = |h: &ResidentHarness| {
+        h.service
+            .audition_arrangement_automation(Some(ArrangementAutomationAudition {
+                context: metadata.context,
+                device,
+                target,
+                vst3_class: None,
+                points: points(0.35).into(),
+            }))
+    };
+    hold(&h);
+    let (preview, _) = advance_clip_preview(&mut h, base);
+    let held = steady(&h);
+    assert!(difference(initial, held) > 1e-4);
+    h.service.audition_arrangement_automation(None);
+    let (restored, _) = advance_clip_preview(&mut h, preview);
+    let after = steady(&h);
+    assert!(
+        difference(after, initial) < 1e-5,
+        "base {:?} held {:?} restored {:?}",
+        initial[0],
+        held[0],
+        after[0]
+    );
+    hold(&h);
+    let (preview, _) = advance_clip_preview(&mut h, restored);
+    assert!(difference(steady(&h), held) < 1e-5);
+    h.service.finish_arrangement_automation_audition();
+    let commit = h.run(request(metadata.context, 0.35));
+    assert_eq!(commit.state.revision, authored.state.revision + 1);
+    let deadline = Instant::now() + Duration::from_millis(750);
+    loop {
+        h.pump();
+        let delta = difference(h.render(), held);
+        assert!(delta < 1e-5, "{kind} release changed audio by {delta}");
+        let applied = h
+            .audio
+            .as_ref()
+            .unwrap()
+            .status()
+            .unwrap()
+            .applied_revision
+            .load(Acquire);
+        if applied > preview && h.submitted.is_some_and(|(revision, _)| revision == applied) {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(difference(steady(&h), held) < 1e-5);
+    let undone = h.run(Request::Undo);
+    assert_eq!(
+        undone.state.project.snapshot(),
+        authored.state.project.snapshot()
+    );
+}
+
+#[test]
 fn held_pitch_changes_rendered_frequency_and_cancel_restores_it() {
     use hex_session::service::{ArrangementGainAudition, GainEdit};
     let _native = native_fixture();

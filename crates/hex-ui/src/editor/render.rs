@@ -93,6 +93,12 @@ impl Render for EditorView {
         self.reconcile_fade_gesture();
         self.reconcile_clip_gain();
         self.reconcile_gain_audition();
+        if self.tracks.automation_view.devices.audition_held
+            && !self.tracks.automation_view.devices.point_draft_active()
+        {
+            self.tracks.automation_view.devices.audition_held = false;
+            self.service.audition_arrangement_automation(None);
+        }
         self.reconcile_replacement(window, cx);
         if self.audio_detail.clip_view_open
             && self.tracks.gain_lane.track.is_some()
