@@ -1,6 +1,6 @@
 use crate::*;
 
-fn adjacent_looping_clips() -> (Editor, TrackId, [ClipId; 2]) {
+fn source_clip() -> (Editor, TrackId, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Imported {
         track, clip: left, ..
@@ -15,6 +15,11 @@ fn adjacent_looping_clips() -> (Editor, TrackId, [ClipId; 2]) {
     else {
         panic!("fixture import")
     };
+    (editor, track, left)
+}
+
+fn adjacent_looping_clips() -> (Editor, TrackId, [ClipId; 2]) {
+    let (mut editor, track, left) = source_clip();
     editor
         .execute(Command::from(crate::ClipCommand::SetClipLooping {
             clip: left,
@@ -406,7 +411,7 @@ fn warped_edge_fade_uses_current_time_without_requantizing_the_other_ramp() {
 
 #[test]
 fn event_selection_fade_retains_source_domain_and_other_authored_knots() {
-    let (mut editor, _, [clip, _]) = adjacent_looping_clips();
+    let (mut editor, _, clip) = source_clip();
     let shape = ClipFade::new(96_000, 0, 64_000, 32_000)
         .unwrap()
         .with_shape(0, 0, 200, -200)
@@ -420,16 +425,17 @@ fn event_selection_fade_retains_source_domain_and_other_authored_knots() {
             },
         }))
         .unwrap();
-    editor
-        .execute(Command::from(crate::ClipCommand::ResizeAudioClipView {
-            clip,
-            operation: AudioViewResizeOperation::CycleRange {
-                start: 24_000,
-                end: 72_000,
-                looping: false,
-            },
-        }))
-        .unwrap();
+    // Playback cycle markers leave the full event editable. Trim the
+    // unlooped source to expose virtual edges without splitting its fade.
+    for (edge, frame) in [(TrimEdge::Left, 24_000), (TrimEdge::Right, 72_000)] {
+        editor
+            .execute(Command::from(crate::ClipCommand::TrimClipEdge {
+                clip,
+                edge,
+                frame,
+            }))
+            .unwrap();
+    }
     let before = editor.project().snapshot();
     editor
         .execute(Command::from(crate::ClipCommand::CreateAudioEventFades {
