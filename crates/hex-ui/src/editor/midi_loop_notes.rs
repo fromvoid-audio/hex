@@ -10,7 +10,7 @@
 //! occurrence by binary search over the constant-time plan, then walks only
 //! the visible repeats. `MAX_VISIBLE_OCCURRENCES` matches the project-wide
 //! occurrence admission limit, so an admitted clip is never truncated. Notes
-//! of one pitch that touch within one display pixel are merged, which bounds
+//! of one pitch and activity that touch within one display pixel are merged, which bounds
 //! painted quads by visible pixels and pitches rather than by repeats.
 //! `VisibleNotesCache` reuses a clip's result while its project snapshot and
 //! visible window are unchanged, so resting repaints skip the walk.
@@ -46,10 +46,51 @@ const TILE_BYTE_BUDGET: usize = 64 << 20;
 /// device pixels, so sprites scale with visible pixels rather than repeats.
 const MIN_TILE_SPAN_PIXELS: f64 = 256.0;
 
+/// Activity is part of the merge key. Paint muted notes first so they
+/// cannot cover active notes that project to the same pixel.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub(super) struct NoteRow {
+    pub(super) active: bool,
+    pub(super) pitch: u8,
+}
+
+impl NoteRow {
+    pub(super) fn shape(
+        self,
+        start: u64,
+        end: u64,
+        from: u64,
+        to: u64,
+    ) -> Option<(f32, f32, Self)> {
+        super::midi_thumbnail::note_shape(start, end, self.pitch, from, to)
+            .map(|(x, w, _)| (x, w, self))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct NoteInks {
+    active: (u32, f32),
+    muted: (u32, f32),
+}
+
+impl NoteInks {
+    pub(super) fn new(theme: crate::theme::ActiveTheme, fill: u32, active: bool) -> Self {
+        Self {
+            active: crate::theme::clip_note_preview_ink(theme, fill, active),
+            muted: crate::theme::clip_note_preview_ink(theme, fill, false),
+        }
+    }
+
+    pub(super) fn color(self, active: bool) -> gpui::Hsla {
+        let (rgb, opacity) = if active { self.active } else { self.muted };
+        gpui::Hsla::from(gpui::rgb(rgb)).opacity(opacity)
+    }
+}
+
 pub(super) struct VisibleNotes {
-    /// `(frame_start, frame_gate_end, pitch)`, sorted by pitch then onset.
+    /// `(frame_start, frame_gate_end, row)`, sorted by activity, pitch and onset.
     /// With `tiles`, only the occurrences outside the repeated loop.
-    pub(super) intervals: Vec<(u64, u64, u8)>,
+    pub(super) intervals: Vec<(u64, u64, NoteRow)>,
     /// Row fit over every pitch that sounds anywhere in the clip, so the
     /// vertical zoom does not change while scrolling.
     pub(super) fit: PitchFit,
@@ -59,8 +100,8 @@ pub(super) struct VisibleNotes {
 
 /// One tile of `repeats` consecutive loop periods and the visible tiles.
 pub(super) struct LoopTiles {
-    /// `(start, gate_end, pitch)` in frames from a tile's start.
-    pub(super) notes: Vec<(f64, f64, u8)>,
+    /// `(start, gate_end, row)` in frames from a tile's start.
+    pub(super) notes: Vec<(f64, f64, NoteRow)>,
     /// One repeat's length in frames.
     pub(super) period: f64,
     /// Repeats per tile.
@@ -154,14 +195,17 @@ fn walk(
     for note in clip.notes() {
         plans.push((
             source.note_occurrences(note.start(), note.duration())?,
-            note.pitch(),
+            NoteRow {
+                active: note.active(),
+                pitch: note.pitch(),
+            },
         ));
     }
     let fit = PitchFit::from_pitches(
         plans
             .iter()
             .filter(|(plan, _)| plan.count() > 0)
-            .map(|&(_, pitch)| pitch),
+            .map(|&(_, row)| row.pitch),
     );
     Ok(VisibleNotes {
         intervals: visible_occurrences(
@@ -179,19 +223,19 @@ fn walk(
     })
 }
 
-/// Visible `(frame_start, frame_gate_end, pitch)` intervals of `plans`, whose
-/// occurrences are relative to `timeline_start`, sorted by pitch then onset.
+/// Visible `(frame_start, frame_gate_end, row)` intervals of `plans`, whose
+/// occurrences are relative to `timeline_start`, sorted by activity, pitch and onset.
 /// Refuses rather than truncates past `MAX_VISIBLE_OCCURRENCES`. With
 /// `first_pass_only`, only each plan's first-pass (iteration 0) occurrence.
 pub(super) fn visible_occurrences(
     tempo: &TempoMap,
     timeline_start: BeatTime,
-    plans: impl IntoIterator<Item = (MidiNoteOccurrencePlan, u8)>,
+    plans: impl IntoIterator<Item = (MidiNoteOccurrencePlan, NoteRow)>,
     visible_start: u64,
     visible_end: u64,
     merge_frames: u64,
     first_pass_only: bool,
-) -> Result<Vec<(u64, u64, u8)>, Invalid> {
+) -> Result<Vec<(u64, u64, NoteRow)>, Invalid> {
     let clip_start = timeline_start.raw();
     // Clip-local beat window, widened by one raw beat for frame rounding; the
     // exact frame cull below decides membership.
@@ -257,7 +301,7 @@ pub(super) fn visible_occurrences(
     }
     intervals.sort_unstable_by_key(|&(start, end, pitch)| (pitch, start, end));
     if merge_frames > 0 {
-        let mut merged: Vec<(u64, u64, u8)> = Vec::with_capacity(intervals.len());
+        let mut merged: Vec<(u64, u64, NoteRow)> = Vec::with_capacity(intervals.len());
         for (start, end, pitch) in intervals {
             match merged.last_mut() {
                 Some(last) if last.2 == pitch && start < last.1.saturating_add(merge_frames) => {
@@ -340,7 +384,7 @@ fn loop_tiles(
             index += repeats;
         }
     }
-    let one: Vec<_> = clip
+    let mut one: Vec<_> = clip
         .notes()
         .iter()
         .filter(|note| (loop_start..loop_end).contains(&note.start().raw()))
@@ -350,10 +394,14 @@ fn loop_tiles(
             (
                 delta * frames_per_beat,
                 (delta + gate) * frames_per_beat,
-                note.pitch(),
+                NoteRow {
+                    active: note.active(),
+                    pitch: note.pitch(),
+                },
             )
         })
         .collect();
+    one.sort_unstable_by_key(|note| note.2.active);
     // At most `MIN_TILE_SPAN_PIXELS / MIN_TILE_PIXELS` repeats per tile.
     let repeats = repeats as u32;
     let notes = (0..repeats)
@@ -492,7 +540,7 @@ impl super::EditorView {
         start: u64,
         end: u64,
         merge_frames: u64,
-    ) -> (Vec<(f32, f32, u8)>, PitchFit) {
+    ) -> (Vec<(f32, f32, NoteRow)>, PitchFit) {
         let visible = match self.midi_editor.visible_notes.try_borrow_mut() {
             Ok(mut cache) => cache.get(project, clip, start, end, merge_frames),
             Err(_) => visible_notes(project, clip, start, end, merge_frames)
@@ -506,7 +554,7 @@ impl super::EditorView {
             .intervals
             .iter()
             .filter_map(|&(note_start, note_end, pitch)| {
-                super::midi_thumbnail::note_shape(note_start, note_end, pitch, start, end)
+                pitch.shape(note_start, note_end, start, end)
             })
             .collect();
         (shapes, visible.fit)
@@ -519,6 +567,7 @@ struct TileImage {
     size: (u32, u32),
     scale: u32,
     pixel: [u8; 4],
+    muted_pixel: [u8; 4],
     image: Arc<gpui::RenderImage>,
 }
 
@@ -575,20 +624,20 @@ fn tile_rects(
     span: f64,
     body: (f64, f32),
     scale: f32,
-) -> Vec<(i64, i64, i64, i64)> {
+) -> Vec<(i64, i64, i64, i64, bool)> {
     let (width, height) = body;
     let per_frame = width / span;
     tiles
         .notes
         .iter()
-        .filter_map(|&(start, end, pitch)| {
-            let (top, rows) = note_rows(fit, pitch, height)?;
+        .filter_map(|&(start, end, row)| {
+            let (top, rows) = note_rows(fit, row.pitch, height)?;
             let left = start * per_frame;
             let right = left + ((end - start) / span).max(0.005) * width;
             let (left, right) = (left.round() as i64, right.round() as i64);
             let y = (f64::from(top) * f64::from(scale)).round() as i64;
             let bottom = ((f64::from(top + rows) * f64::from(scale)).round() as i64).max(y + 1);
-            (right > left).then_some((left, y, right, bottom))
+            (right > left).then_some((left, y, right, bottom, row.active))
         })
         .collect()
 }
@@ -605,7 +654,7 @@ pub(super) fn paint_tiles(
     notes: &Rc<VisibleNotes>,
     bounds: gpui::Bounds<gpui::Pixels>,
     visible: (u64, u64),
-    note_ink: (u32, f32),
+    note_ink: NoteInks,
 ) {
     let Some(tiles) = notes.tiles.as_ref() else {
         return;
@@ -637,13 +686,15 @@ pub(super) fn paint_tiles(
     let per_frame = body_width / span;
     let width = (tiles.period * f64::from(tiles.repeats) * per_frame).ceil() as u32 + 1;
     let height = (body_height * scale).ceil() as u32;
-    let pixel = tile_bgra(note_ink.0, note_ink.1);
+    let pixel = tile_bgra(note_ink.active.0, note_ink.active.1);
+    let muted_pixel = tile_bgra(note_ink.muted.0, note_ink.muted.1);
     let rects = tile_rects(tiles, notes.fit, span, (body_width, body_height), scale);
     let reusable = images.entries.get(&clip).is_some_and(|tile| {
         Rc::ptr_eq(&tile.notes, notes)
             && tile.size == (width, height)
             && tile.scale == scale.to_bits()
             && tile.pixel == pixel
+            && tile.muted_pixel == muted_pixel
     });
     if !reusable {
         if let Some(old) = images.entries.remove(&clip) {
@@ -652,7 +703,8 @@ pub(super) fn paint_tiles(
         let bytes = width as usize * height as usize * 4;
         if width <= 2 * MAX_TILE_PIXELS as u32 && images.bytes + bytes <= TILE_BYTE_BUDGET {
             let mut buffer = image::RgbaImage::new(width, height);
-            for &(left, top, right, bottom) in &rects {
+            for &(left, top, right, bottom, active) in &rects {
+                let pixel = if active { pixel } else { muted_pixel };
                 for y in top.max(0)..bottom.min(i64::from(height)) {
                     for x in left.max(0)..right.min(i64::from(width)) {
                         buffer.put_pixel(x as u32, y as u32, image::Rgba(pixel));
@@ -668,6 +720,7 @@ pub(super) fn paint_tiles(
                     size: (width, height),
                     scale: scale.to_bits(),
                     pixel,
+                    muted_pixel,
                     image,
                 },
             );
@@ -702,7 +755,7 @@ pub(super) fn paint_tiles(
                     }
                 }
                 None => {
-                    for &(x0, y0, x1, y1) in &rects {
+                    for &(x0, y0, x1, y1, active) in &rects {
                         let rect = gpui::Bounds::new(
                             gpui::point(
                                 gpui::px((origin + x0 as f64) as f32 / scale),
@@ -713,10 +766,7 @@ pub(super) fn paint_tiles(
                                 gpui::px((y1 - y0) as f32 / scale),
                             ),
                         );
-                        window.paint_quad(gpui::fill(
-                            rect,
-                            gpui::Hsla::from(gpui::rgb(note_ink.0)).opacity(note_ink.1),
-                        ));
+                        window.paint_quad(gpui::fill(rect, note_ink.color(active)));
                     }
                 }
             }
@@ -790,7 +840,7 @@ mod tests {
     }
 
     /// Exactly what playback compiles: every occurrence of every note.
-    fn playback(project: &Project, clip: &MidiClip) -> Vec<(u64, u64, u8)> {
+    fn playback(project: &Project, clip: &MidiClip) -> Vec<(u64, u64, NoteRow)> {
         let source = clip.source_playback().unwrap();
         let tempo = project.tempo_map();
         let frame = |beat: u64| {
@@ -811,7 +861,10 @@ mod tests {
                         (
                             frame(start),
                             frame(start + hit.gate_duration().raw()),
-                            note.pitch(),
+                            NoteRow {
+                                active: note.active(),
+                                pitch: note.pitch(),
+                            },
                         )
                     })
                     .collect::<Vec<_>>()
@@ -1105,8 +1158,8 @@ mod tests {
         (editor, clip)
     }
 
-    /// `(frame_start, frame_gate_end, pitch)`.
-    type Interval = (u64, u64, u8);
+    /// `(frame_start, frame_gate_end, row)`.
+    type Interval = (u64, u64, NoteRow);
 
     /// Playback occurrences split into the first pass and the repeats.
     fn playback_passes(project: &Project, clip: &MidiClip) -> (Vec<Interval>, Vec<Interval>) {
@@ -1127,7 +1180,10 @@ mod tests {
                 let interval = (
                     frame(start),
                     frame(start + hit.gate_duration().raw()),
-                    note.pitch(),
+                    NoteRow {
+                        active: note.active(),
+                        pitch: note.pitch(),
+                    },
                 );
                 if hit.iteration() == 0 {
                     first.push(interval);
@@ -1148,7 +1204,7 @@ mod tests {
         tiles: &LoopTiles,
         clip: (u64, u64),
         window: (u64, u64),
-    ) -> Vec<(f64, f64, u8)> {
+    ) -> Vec<(f64, f64, NoteRow)> {
         let (from, to) = (clip.0.max(window.0) as f64, clip.1.min(window.1) as f64);
         let mut all: Vec<_> = tiles
             .blocks
@@ -1171,8 +1227,8 @@ mod tests {
 
     #[cfg(all(test, not(feature = "ui-test-support")))]
     fn assert_tiles_match(
-        tiled: &[(f64, f64, u8)],
-        expected: &[(u64, u64, u8)],
+        tiled: &[(f64, f64, NoteRow)],
+        expected: &[(u64, u64, NoteRow)],
         window: (u64, u64),
     ) {
         let expected: Vec<_> = expected
@@ -1425,6 +1481,33 @@ mod tests {
     }
 
     #[test]
+    fn same_pitch_merge_keeps_muted_and_playing_notes_separate() {
+        let (editor, id) = tiled_clip();
+        let project = editor.project();
+        let clip = project.midi_clip(id).unwrap();
+        let source = clip.source_playback().unwrap();
+        let plans = [(1, false), (2, true)].map(|(beat, active)| {
+            (
+                source.note_occurrences(beats(beat), beats(1)).unwrap(),
+                NoteRow { active, pitch: 64 },
+            )
+        });
+        let spans = visible_occurrences(
+            project.tempo_map(),
+            clip.start(),
+            plans,
+            0,
+            240_000,
+            100,
+            true,
+        )
+        .unwrap();
+        assert_eq!(spans.len(), 2);
+        assert!(!spans[0].2.active && spans[1].2.active);
+        assert_eq!(spans[0].1, spans[1].0);
+    }
+
+    #[test]
     fn tile_bgra_encodes_straight_alpha_bgra_for_active_and_muted_notes() {
         assert_eq!(tile_bgra(0x000000, 1.0), [0, 0, 0, 255]);
         assert_eq!(tile_bgra(0x112233, 0.5), [0x33, 0x22, 0x11, 128]);
@@ -1458,6 +1541,36 @@ mod tests {
             })
             .expect("active looped MIDI clip must rasterize a tile");
         assert_eq!(active_pixel, [0, 0, 0, 255]);
+
+        let note = clip.notes().iter().find(|note| note.pitch() == 64).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::MidiCommand::SetMidiNotesActive {
+                    clip: id,
+                    notes: vec![note.id()],
+                    active: false,
+                },
+            ))
+            .unwrap();
+        publish(
+            &mut visual,
+            &view,
+            Some(editor.project().clone()),
+            start,
+            end - start,
+        );
+        view.read_with(&visual, |view, _| {
+            let cache = view.midi_editor.tile_images.borrow();
+            let pixels = cache.entries[&id].image.as_bytes(0).unwrap();
+            assert!(pixels.chunks_exact(4).any(|p| p == active_pixel));
+            assert!(
+                pixels
+                    .chunks_exact(4)
+                    .any(|p| p[0] == p[1] && p[1] == p[2] && (1..128).contains(&p[3])),
+                "muted note should be translucent gray beside its active neighbor"
+            );
+        });
+        assert!(editor.undo());
 
         // Mute the looped MIDI clip and republish; cached tile must rebuild with muted gray ink.
         editor

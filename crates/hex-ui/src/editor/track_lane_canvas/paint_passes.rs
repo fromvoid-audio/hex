@@ -265,9 +265,12 @@ impl TrackLaneCanvas {
                     .map(Rc::new),
                 };
                 if let Some(visible_notes) = visible_notes {
-                    let note_ink =
-                        theme::clip_note_preview_ink(active_theme, clip.body_fill, clip.active);
-                    let note_color = Hsla::from(rgb(note_ink.0)).opacity(note_ink.1);
+                    let note_ink = crate::editor::midi_loop_notes::NoteInks::new(
+                        active_theme,
+                        clip.body_fill,
+                        clip.active,
+                    );
+
                     let fit = visible_notes.fit;
                     let clipped_body = body_bounds.intersect(&window.content_mask().bounds);
                     if !clipped_body.is_empty() {
@@ -278,12 +281,12 @@ impl TrackLaneCanvas {
                             |window| {
                                 if !visible_notes.intervals.is_empty() {
                                     with_lane_layer(body_bounds, window, |window| {
-                                        for &(n_start, n_end, pitch) in &visible_notes.intervals {
+                                        for &(n_start, n_end, row) in &visible_notes.intervals {
                                             if let Some((x, w, pitch)) =
                                                 super::super::midi_thumbnail::note_shape(
                                                     n_start,
                                                     n_end,
-                                                    pitch,
+                                                    row.pitch,
                                                     clip.visible_start,
                                                     clip.visible_end,
                                                 )
@@ -297,7 +300,10 @@ impl TrackLaneCanvas {
                                                         scale,
                                                     )
                                             {
-                                                window.paint_quad(fill(rect, note_color));
+                                                window.paint_quad(fill(
+                                                    rect,
+                                                    note_ink.color(row.active),
+                                                ));
                                             }
                                         }
                                     });

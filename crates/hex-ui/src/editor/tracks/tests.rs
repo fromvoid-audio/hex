@@ -70,7 +70,7 @@ fn audio_and_midi_grid_paint_stays_below_titles_on_shared_lane_columns(
 
 struct ThumbnailOracle(hex_project::ClipId);
 impl gpui::Render for ThumbnailOracle {
-    fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A five-row fitted range: thick rows, top and bottom at the body edges.
         let shapes = [
             (0.0, 0.1, 64),
@@ -103,7 +103,27 @@ impl gpui::Render for ThumbnailOracle {
                 .overflow_hidden()
                 .children([
                     legacy,
-                    midi_note_body(self.0, shapes, fit, gpui::Hsla::from(rgb(0x000000)), false).0,
+                    midi_note_body(
+                        self.0,
+                        shapes.map(|(x, w, pitch)| {
+                            (
+                                x,
+                                w,
+                                crate::editor::midi_loop_notes::NoteRow {
+                                    active: true,
+                                    pitch,
+                                },
+                            )
+                        }),
+                        fit,
+                        crate::editor::midi_loop_notes::NoteInks::new(
+                            crate::theme::ActiveTheme::get(cx),
+                            0xffffff,
+                            true,
+                        ),
+                        false,
+                    )
+                    .0,
                 ]),
         )
     }
