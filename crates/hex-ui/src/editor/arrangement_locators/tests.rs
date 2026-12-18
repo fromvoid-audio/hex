@@ -1881,6 +1881,30 @@ fn rendered_locator_add_play_move_rename_delete_and_cull(cx: &mut TestAppContext
     });
 }
 
+fn settle_markers(
+    backend: &mut hex_audio::worker_fixture::HeadlessBackend,
+    editor: &gpui::Entity<EditorView>,
+    visual: &mut VisualTestContext,
+) {
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        let done = editor.update(visual, |v, cx| {
+            if v.tick(cx) {
+                cx.notify();
+            }
+            assert!(v.error.is_none(), "{:?}", v.error);
+            !v.edit_pending() && !v.audio_publication_pending()
+        });
+        visual.run_until_parked();
+        if done && backend.ordinary_publication_idle_on_control() == Some(true) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+}
+
 #[gpui::test]
 fn review_markers_follow_the_play_point_jump_on_click_and_remove_on_hold_l_click(
     cx: &mut TestAppContext,
@@ -1889,7 +1913,7 @@ fn review_markers_follow_the_play_point_jump_on_click_and_remove_on_hold_l_click
     use std::sync::atomic::Ordering::Relaxed;
 
     cx.update(super::super::bind_editor_keys);
-    let fixture = super::super::worker_ui_fixture::open(
+    let mut fixture = super::super::worker_ui_fixture::open_with_audition_readiness(
         cx,
         vec![
             Command::from(hex_project::TrackCommand::AddTrack {
@@ -1897,6 +1921,7 @@ fn review_markers_follow_the_play_point_jump_on_click_and_remove_on_hold_l_click
             }),
             Command::from(hex_project::SectionCommand::AddArrangementLocator { frame: 24_000 }),
         ],
+        true,
     );
     let editor = &fixture.editor;
     let mut visual = VisualTestContext::from_window(fixture.handle, cx);
@@ -1920,7 +1945,7 @@ fn review_markers_follow_the_play_point_jump_on_click_and_remove_on_hold_l_click
     let original = editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().clone());
 
     // First tap places immediately at the audible playhead; repeated tap at the same
-    // position is a no-op without project edits or interrupting playback.
+    // position is a no-op without a second edit or interrupting playback.
     test_tap_review_marker_key(&mut visual);
     test_tap_review_marker_key(&mut visual);
     editor.read_with(&visual, |view, _| {
@@ -1983,6 +2008,13 @@ fn review_markers_follow_the_play_point_jump_on_click_and_remove_on_hold_l_click
         );
     });
 
+    settle_markers(&mut fixture.backend, editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(
+            v.state.as_ref().unwrap().project.review_markers(),
+            &[24_000, 48_000]
+        );
+    });
     let top = visual.debug_bounds("review-marker-top-24000").unwrap();
     let bottom = visual.debug_bounds("review-marker-bottom-24000").unwrap();
     let permanent = original.project.arrangement_locators()[0].id();
@@ -2135,6 +2167,7 @@ fn review_markers_follow_the_play_point_jump_on_click_and_remove_on_hold_l_click
     visual.run_until_parked();
 
     let surface = visual.debug_bounds("arrangement-surface").unwrap();
+    settle_markers(&mut fixture.backend, editor, &mut visual);
     editor.read_with(&visual, |view, _| {
         assert!(
             view.timeline_nav.locators.review_frames.is_empty(),
@@ -2142,7 +2175,7 @@ fn review_markers_follow_the_play_point_jump_on_click_and_remove_on_hold_l_click
             view.timeline_nav.locators.review_frames,
             surface
         );
-        assert_eq!(view.state.as_ref().unwrap().revision, original.revision);
+        assert!(view.state.as_ref().unwrap().revision > original.revision);
         assert_eq!(view.state.as_ref().unwrap().project, original.project);
         assert!(view.pending_requests.is_empty());
         assert_eq!(view.playback_start_frame(), 72_000);
@@ -2161,25 +2194,6 @@ fn promote_review_on_empty_strip_resolve_and_undo(cx: &mut TestAppContext) {
         })],
     );
     let editor = &fixture.editor;
-    let mut settle = |visual: &mut VisualTestContext| {
-        let deadline = crate::test_wait::hang_deadline();
-        loop {
-            fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
-            let done = editor.update(visual, |v, cx| {
-                if v.tick(cx) {
-                    cx.notify();
-                }
-                assert!(v.error.is_none(), "{:?}", v.error);
-                !v.edit_pending() && !v.audio_publication_pending()
-            });
-            visual.run_until_parked();
-            if done && fixture.backend.ordinary_publication_idle_on_control() == Some(true) {
-                break;
-            }
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::yield_now();
-        }
-    };
     let mut visual = VisualTestContext::from_window(fixture.handle, cx);
     visual.update(|w, cx| {
         editor.update(cx, |v, cx| {
@@ -2194,6 +2208,7 @@ fn promote_review_on_empty_strip_resolve_and_undo(cx: &mut TestAppContext) {
     });
     visual.run_until_parked();
     super::review_markers::test_tap_review_marker_key(&mut visual);
+    settle_markers(&mut fixture.backend, editor, &mut visual);
     let handle = visual
         .debug_bounds("review-marker-top-24000")
         .unwrap()
@@ -2219,7 +2234,7 @@ fn promote_review_on_empty_strip_resolve_and_undo(cx: &mut TestAppContext) {
     });
     right(&mut visual, handle);
     visual.simulate_keystrokes("k i c k enter");
-    settle(&mut visual);
+    settle_markers(&mut fixture.backend, editor, &mut visual);
     let id = editor.read_with(&visual, |v, _| {
         assert!(v.timeline_nav.locators.review_frames.is_empty());
         let l = &v.state.as_ref().unwrap().project.arrangement_locators()[0];
@@ -2234,7 +2249,7 @@ fn promote_review_on_empty_strip_resolve_and_undo(cx: &mut TestAppContext) {
     visual.simulate_mouse_down(toggle, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(toggle, MouseButton::Left, Modifiers::default());
     visual.simulate_keystrokes("enter");
-    settle(&mut visual);
+    settle_markers(&mut fixture.backend, editor, &mut visual);
     editor.update(&mut visual, |v, _| {
         assert!(
             v.state
@@ -2249,7 +2264,7 @@ fn promote_review_on_empty_strip_resolve_and_undo(cx: &mut TestAppContext) {
         );
         assert!(v.enqueue(Request::Undo));
     });
-    settle(&mut visual);
+    settle_markers(&mut fixture.backend, editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         assert!(
             !v.state

@@ -94,7 +94,15 @@ pub(in crate::service) fn defers_behind_resident_publication(request: &Request) 
                 | GestureRequest::Cancel { .. }
         ),
         Request::Edit(command) => {
+            // Rapid L taps and a following promotion can reach the worker
+            // before the preceding marker revision is acknowledged.
             matches!(
+                command.as_section(),
+                Some(
+                    hex_project::SectionCommand::SetReviewMarkers(_)
+                        | hex_project::SectionCommand::SetLocatorReview { .. }
+                )
+            ) || matches!(
                 command.as_track(),
                 Some(
                     hex_project::TrackCommand::SetLoopRegion { .. }

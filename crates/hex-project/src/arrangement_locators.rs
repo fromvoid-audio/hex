@@ -417,6 +417,33 @@ mod tests {
     use crate::{Command, Editor};
 
     #[test]
+    fn review_marker_promotion_is_one_undoable_edit() {
+        let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        editor
+            .execute(SectionCommand::SetReviewMarkers(vec![0, 24000]).into())
+            .unwrap();
+        editor
+            .execute(
+                SectionCommand::SetLocatorReview {
+                    frame: 24000,
+                    expected: None,
+                    review: Some(LocatorReview {
+                        text: "check join".into(),
+                        resolved: false,
+                    }),
+                }
+                .into(),
+            )
+            .unwrap();
+        assert_eq!(editor.project().review_markers(), &[0]);
+        assert!(editor.undo());
+        assert_eq!(editor.project().review_markers(), &[0, 24000]);
+        assert!(editor.project().arrangement_locators().is_empty());
+        assert!(editor.redo());
+        assert_eq!(editor.project().review_markers(), &[0]);
+    }
+
+    #[test]
     fn reviews_follow_identity_history_and_clipboard_splices() {
         let mut e = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
         let change = |expected, resolved| {

@@ -192,7 +192,7 @@ the picture shows a broad shelf. try the narrower bell when a single frequency s
 
 ## leave a listening note without interrupting playback
 
-![drop and hook are saved locators above the demo. use temporary bookmarks for spots you still need to investigate.](images/locators.png){width=100%}
+![drop and hook are saved locators above the demo. use bookmarks for spots you still need to investigate.](images/locators.png){width=100%}
 
 1. play through the song and tap `l` when you hear a rough join. let the rest of the passage play.
 2. click the bookmark to return. place the edit cursor a little earlier and press `u` to lock that start while you adjust the join. repeat playback from the same lead-in.
@@ -439,10 +439,10 @@ while dragging arrangement clip or audio event gain, the audio editor’s play s
 - **default edge fades (`option+f`)**: select arrangement audio clips without a time selection to add default-length fades to clips with neutral fades. clips with existing authored fades are left unchanged.
 - in settings, choose **auto fade on split** and a **default fade length** from 1 to 100 ms. automatic split fades are off by default; the initial default length is 5 ms. split fades apply at newly cut edges while preserving exterior fades. dragging a time selection also fades the cut edges of the moved or copied audio and any clip fragments left behind or cut by the drop.
 
-## arrangement locators and temporary review markers
+## arrangement locators and review markers
 
 - **arrangement locators (`i`)** are saved with the project. press `i` at the edit cursor or time-selection start, click a locator to play from it, or drag to move it (`command` inverts snapping). double-click or press `command+r` to rename it, and press `backspace` to delete it. use `command+option+left` and `command+option+right` to navigate. locators inside a scene inherit its color and automatic names such as `verse.1`.
-- **temporary review bookmarks (`l`)** capture the audible playhead during playback or the play-start position while stopped. click a bookmark to jump to it. hold `l` briefly to light up the bookmarks. the bookmark under the pointer turns red. click its line or either handle to remove it, or drag horizontally to snap it to the grid. while dragging, hold `command` to move freely or `shift` to align with nearby clip edges and locators. press `escape` to cancel a drag. bookmarks clear when you close or reopen the project and stay out of undo history.
+- **review bookmarks (`l`)** capture the audible playhead during playback or the play-start position while stopped. click a bookmark to jump to it. hold `l` briefly to light up the bookmarks. the bookmark under the pointer turns red. click its line or either handle to remove it, or drag horizontally to snap it to the grid. while dragging, hold `command` to move freely or `shift` to align with nearby clip edges and locators. press `escape` to cancel a drag. bookmarks are saved with the project. use undo or redo to restore an earlier position or recover a deleted bookmark.
 - **saved review notes** attach to a locator. right-click a bookmark handle, type a single line and press enter to keep it. escape cancels. leaving the field also commits the text. hex keeps the name of any locator already at that position. right-click its label or play triangle to edit the note, toggle **resolved** or clear the text. clearing the note leaves the locator in place. save the project to keep reviews across sessions. use save as to keep a copy for older readers.
 
 ## track focal points
@@ -1184,7 +1184,7 @@ shortcuts apply when the corresponding workspace or panel has focus and no text/
 | set scope and loop / toggle existing transport loop | `w` / `command+l` or `command+w` |
 | launch a scene in a loop | hold `w` and click the scene's play button |
 | add locator / navigate to previous or next locator | `i` / `command+option+left` or `command+option+right` |
-| place, move or remove a temporary review bookmark | tap `l` to place · hold `l`, then drag to move or click to remove |
+| place, move or remove a review bookmark | tap `l` to place · hold `l`, then drag to move or click to remove |
 | toggle mark brush / choose type / erase span | `'` / hold `'` / `option`-drag with brush active |
 | delete scene marker only | `option+command+backspace` |
 
@@ -1363,7 +1363,7 @@ every tagged hex release records its user-visible additions, improvements, and f
 ### highlights
 
 - save the current project as your default template for new projects, or reset the template to start blank again.
-- tap `l` to place a temporary review bookmark at the play point. click to jump to it. hold `l` briefly, then drag to move it or click to remove it. use `w` to loop the selection and hold `w` while clicking a section's play button to loop that section.
+- tap `l` to place a review bookmark at the play point. click to jump to it. hold `l` briefly, then drag to move it or click to remove it. use `w` to loop the selection and hold `w` while clicking a section's play button to loop that section.
 - press `shift+v` to paste the arrangement clipboard as bounced audio. hold `shift+b` while dragging clips or a time range to merge the bounce into the destination track, including its source track.
 - use `fx` to bypass processing on a track or on main while keeping instruments audible. use `mono` on main to sum its output to mono. both controls save with the project.
 

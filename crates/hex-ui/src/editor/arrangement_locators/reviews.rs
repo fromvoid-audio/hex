@@ -132,7 +132,9 @@ impl EditorView {
         let frame = draft.frame;
         if review.as_ref() == old {
             if review.is_some() {
-                self.timeline_nav.locators.review_frames.remove(&frame);
+                self.edit_markers(|frames| {
+                    frames.remove(&frame);
+                });
             }
             return true;
         }

@@ -29,7 +29,13 @@ fn read_sounds<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<SoundDto>, D::Erro
     bounded(d, 2 * MAX_TRACKS)
 }
 fn read_review_markers<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u64>, D::Error> {
-    bounded(d, hex_project::MAX_ARRANGEMENT_LOCATORS)
+    let markers = bounded(d, hex_project::MAX_ARRANGEMENT_LOCATORS)?;
+    if markers.is_empty() {
+        return Err(serde::de::Error::custom(
+            "empty review marker lists must be omitted",
+        ));
+    }
+    Ok(markers)
 }
 fn read_sound_ids<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u64>, D::Error> {
     bounded(d, hex_project::MAX_PORTABLE_DEVICE_UNIT_NODES)

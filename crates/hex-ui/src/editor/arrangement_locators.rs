@@ -84,6 +84,8 @@ pub(super) struct Locators {
     focus: FocusHandle,
     selected: Option<(u64, LocatorId)>,
     review_frames: std::collections::BTreeSet<u64>,
+    marker_receipt: Option<Receipt>,
+    saved_markers: Vec<u64>,
     review_handle_bounds: Vec<gpui::Bounds<gpui::Pixels>>,
     review_key: review_markers::ReviewMarkerKey,
     review_hover: Option<(u64, &'static str)>,
@@ -103,6 +105,8 @@ impl Locators {
             focus: cx.focus_handle(),
             selected: None,
             review_frames: Default::default(),
+            marker_receipt: None,
+            saved_markers: Vec::new(),
             review_handle_bounds: Vec::new(),
             review_key: review_markers::ReviewMarkerKey::default(),
             review_hover: None,
@@ -165,7 +169,10 @@ impl Locators {
         let Request::Edit(command) = request else {
             return false;
         };
-        self.promotion.as_ref().is_some_and(|p| p.matches(command))
+        self.marker_receipt.as_ref().is_some_and(|receipt| receipt.is_queued()
+            && matches!(command.as_section(), Some(hex_project::SectionCommand::SetReviewMarkers(frames))
+                if frames.iter().eq(self.review_frames.iter())))
+        || self.promotion.as_ref().is_some_and(|p| p.matches(command))
             || self.pending.as_ref().is_some_and(|pending| {
                 pending.receipt.is_queued()
                     && matches!(
@@ -177,6 +184,9 @@ impl Locators {
     }
 
     pub(super) fn submitted(&mut self, pending_requests: usize) {
+        if let Some(receipt) = &mut self.marker_receipt {
+            receipt.submitted(pending_requests);
+        }
         if let Some(p) = &mut self.promotion {
             p.receipt.submitted(pending_requests);
         }
@@ -186,7 +196,11 @@ impl Locators {
     }
 
     pub(super) fn refuse(&mut self) -> bool {
-        self.pending.take().is_some() | self.promotion.take().is_some()
+        let markers = self.marker_receipt.take().is_some();
+        if markers {
+            self.review_frames = self.saved_markers.iter().copied().collect();
+        }
+        markers | self.pending.take().is_some() | self.promotion.take().is_some()
     }
 
     pub(super) fn queued_add_frame(&self, request: &Request) -> Option<u64> {
@@ -227,6 +241,24 @@ impl Locators {
 
     pub(super) fn observe(&mut self, generation: u64, event: &Event) {
         self.observe_promotion(generation, event);
+        let frames = event.state.project.review_markers();
+        let changed = self.saved_markers != frames;
+        if changed {
+            self.saved_markers = frames.to_vec();
+        }
+        let finished = self.marker_receipt.as_mut().is_some_and(|receipt| {
+            receipt.observe(
+                generation,
+                event.project_replaced,
+                event.request_complete && !event.plugin_parameter_observation,
+            ) != Disposition::Waiting
+        });
+        if finished || event.project_replaced {
+            self.marker_receipt = None;
+        }
+        if self.marker_receipt.is_none() && (changed || finished || event.project_replaced) {
+            self.review_frames = frames.iter().copied().collect();
+        }
         if self.pending.as_mut().is_some_and(|pending| {
             pending.receipt.observe(
                 generation,
@@ -252,7 +284,6 @@ impl Locators {
             self.committed = None;
         }
         if event.project_replaced {
-            self.review_frames.clear();
             self.review_handle_bounds.clear();
             self.review_hover = None;
             self.review_key = review_markers::ReviewMarkerKey::Up;

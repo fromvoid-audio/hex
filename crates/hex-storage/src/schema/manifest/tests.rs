@@ -3245,6 +3245,7 @@ fn schema166_review_markers_migrate_round_trip_and_reject_invalid_frames() {
         editor.project().snapshot()
     );
     for markers in [
+        vec![],
         vec![1, 1],
         vec![2, 1],
         vec![u64::MAX],
