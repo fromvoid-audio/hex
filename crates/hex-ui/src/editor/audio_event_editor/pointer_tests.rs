@@ -236,8 +236,14 @@ fn held_event_gestures_isolate_other_input_and_finish_outside(cx: &mut TestAppCo
 #[gpui::test]
 fn lost_event_pointers_never_commit_or_activate_late_release(cx: &mut TestAppContext) {
     for kind in ["leading", "fade", "gain", "start"] {
-        for loss in ["button", "focus", "generation", "hide", "escape", "invalid"] {
-            // Each case registers its own bindings and keeps only its own window.
+        // Ordinary cancellation leaves the editor ready for the next drag.
+        // Focus changes last. Generation replacement and hiding each need
+        // an independent visible editor.
+        for losses in [
+            &["button", "invalid", "escape", "focus"][..],
+            &["generation"],
+            &["hide"],
+        ] {
             let cx = &mut cx.new_app();
             let Fixture {
                 _files,
@@ -248,64 +254,66 @@ fn lost_event_pointers_never_commit_or_activate_late_release(cx: &mut TestAppCon
                 outside,
                 ..
             } = fixture(cx, kind);
-            let before =
-                editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
-            visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
-            visual.simulate_mouse_move(
-                point(down.x + (outside.x - down.x) * 0.25, down.y),
-                MouseButton::Left,
-                Modifiers::default(),
-            );
-            assert!(editor.read_with(&visual, |v, _| v.audio_detail.event.gesture.is_some()));
-            match loss {
-                "button" => visual.simulate_mouse_move(outside, None, Modifiers::default()),
-                "invalid" => visual.simulate_mouse_move(
-                    point(px(f32::NAN), outside.y),
+            for &loss in losses {
+                let before =
+                    editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
+                visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+                visual.simulate_mouse_move(
+                    point(down.x + (outside.x - down.x) * 0.25, down.y),
                     MouseButton::Left,
                     Modifiers::default(),
-                ),
-                "focus" => visual.update(|w, cx| {
-                    editor.update(cx, |v, _| v.focus.focus(w));
-                    w.dispatch_input(
-                        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                            position: outside,
-                            button: MouseButton::Left,
-                            modifiers: Modifiers::default(),
-                            click_count: 1,
-                        }),
-                        cx,
-                    );
-                }),
-                "generation" => editor.update(&mut visual, |v, cx| {
-                    v.project_generation += 1;
-                    cx.notify();
-                }),
-                "hide" => editor.update(&mut visual, |v, cx| {
-                    v.audio_detail.clip_view_open = false;
-                    cx.notify();
-                }),
-                "escape" => visual.simulate_keystrokes("escape"),
-                _ => unreachable!(),
-            }
-            // The focus case dispatches both operations in one update so a
-            // simulator repaint cannot hide the input-turn ordering boundary.
-            visual.run_until_parked();
-            if loss != "focus" {
-                visual.simulate_mouse_up(outside, MouseButton::Left, Modifiers::default());
-            }
-            visual.run_until_parked();
-            assert_eq!(actions.get(), 0, "kind={kind} loss={loss}");
-            editor.read_with(&visual, |v, _| {
-                assert!(v.audio_detail.event.gesture.is_none());
-                assert!(v.audio_detail.event.pending.is_none());
-                assert!(
-                    v.detail_clip_id()
-                        .and_then(|id| v.pending_clip_loop_audio(id))
-                        .is_none()
                 );
-                assert!(v.pending_requests.is_empty());
-                assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
-            });
+                assert!(editor.read_with(&visual, |v, _| v.audio_detail.event.gesture.is_some()));
+                match loss {
+                    "button" => visual.simulate_mouse_move(outside, None, Modifiers::default()),
+                    "invalid" => visual.simulate_mouse_move(
+                        point(px(f32::NAN), outside.y),
+                        MouseButton::Left,
+                        Modifiers::default(),
+                    ),
+                    "focus" => visual.update(|w, cx| {
+                        editor.update(cx, |v, _| v.focus.focus(w));
+                        w.dispatch_input(
+                            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                                position: outside,
+                                button: MouseButton::Left,
+                                modifiers: Modifiers::default(),
+                                click_count: 1,
+                            }),
+                            cx,
+                        );
+                    }),
+                    "generation" => editor.update(&mut visual, |v, cx| {
+                        v.project_generation += 1;
+                        cx.notify();
+                    }),
+                    "hide" => editor.update(&mut visual, |v, cx| {
+                        v.audio_detail.clip_view_open = false;
+                        cx.notify();
+                    }),
+                    "escape" => visual.simulate_keystrokes("escape"),
+                    _ => unreachable!(),
+                }
+                // The focus case dispatches both operations in one update so a
+                // simulator repaint cannot hide the input-turn ordering boundary.
+                visual.run_until_parked();
+                if loss != "focus" {
+                    visual.simulate_mouse_up(outside, MouseButton::Left, Modifiers::default());
+                }
+                visual.run_until_parked();
+                assert_eq!(actions.get(), 0, "kind={kind} loss={loss}");
+                editor.read_with(&visual, |v, _| {
+                    assert!(v.audio_detail.event.gesture.is_none());
+                    assert!(v.audio_detail.event.pending.is_none());
+                    assert!(
+                        v.detail_clip_id()
+                            .and_then(|id| v.pending_clip_loop_audio(id))
+                            .is_none()
+                    );
+                    assert!(v.pending_requests.is_empty());
+                    assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+                });
+            }
         }
     }
 }
