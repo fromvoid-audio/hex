@@ -278,6 +278,11 @@ struct MeterThemeSpec {
 }
 
 impl DeviceMeterView {
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn tooltip_for_test(&self) -> &str {
+        &self.tooltip
+    }
+
     fn new(spec: DeviceMeterSpec) -> Self {
         let raw = spec.device.value();
         Self {
