@@ -3410,25 +3410,13 @@ fn held_f_keeps_authored_fade_knots_aligned_in_an_offset_loop(cx: &mut TestAppCo
             assert_eq!(projection.play_start_position().unwrap(), Some(length / 4));
             assert_eq!(projection.occurrence_count() >= 2, looping);
             let events = c.editable_audio_events().unwrap();
-            let middle = if looping {
-                assert_eq!(
-                    events.events.len(),
-                    1,
-                    "looped scope edits must not split audio events"
-                );
-                let whole = &events.events[0];
-                assert_eq!((whole.start, whole.end), (0, length));
-                assert_eq!(whole.source_start, 0);
-                whole
-            } else {
-                let cropped = events
-                    .events
-                    .iter()
-                    .find(|e| e.start == length / 4 && e.end == length * 3 / 4)
-                    .unwrap();
-                assert_eq!(cropped.source_start, length / 4);
-                cropped
+            // Cycle markers affect playback only. Both Once and Repeat keep
+            // the entire source event editable across the offset boundaries.
+            let [middle] = events.events.as_slice() else {
+                panic!("cycle markers must retain one unsplit event");
             };
+            assert_eq!((middle.start, middle.end), (0, length));
+            assert_eq!(middle.source_start, 0);
             assert_eq!(middle.fade.unwrap().source_start(), 0);
             assert_eq!(
                 middle.fade.unwrap().shape(),
