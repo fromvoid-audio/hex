@@ -1394,11 +1394,20 @@ class TestShardTests(unittest.TestCase):
                     self.assertIn("no tests matched", allowed.stderr)
                     self.assertNotIn("test result: ok", allowed.stdout)
 
+            (root / "src/lib.rs").write_text(
+                "#[test] fn present() {}\n#[test] #[ignore] fn manual() { panic!() }\n")
+            ignored = run("--filter", "manual")
+            self.assertNotEqual(ignored.returncode, 0, ignored.stdout + ignored.stderr)
+            self.assertIn("no runnable tests", ignored.stderr)
+            allowed = run("--allow-empty", "--filter", "manual")
+            self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+            self.assertIn("no runnable tests", allowed.stderr)
+
             # Cargo may build an empty integration target alongside selected
             # library tests. Refuse only a completely empty combined selection.
             (root / "tests").mkdir()
             (root / "tests/empty.rs").write_text("")
-            selected = run("--filter", "present")
+            selected = run("--filter", "present", "--filter", "manual")
             self.assertEqual(selected.returncode, 0, selected.stdout + selected.stderr)
             self.assertEqual(selected.stdout.count("present ... ok"), 1)
             self.assertIn("test result: ok. 1 passed;", selected.stdout)
