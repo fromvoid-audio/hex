@@ -1880,7 +1880,7 @@ fn section_seek_publication_uses_actual_loop_metadata_allowance() {
                 playback
                     .accounted_session_runtime_bytes_on_control()
                     .unwrap()
-                    > runtime_allowance(&captured.prepared, 0).unwrap(),
+                    > runtime_allowance(&captured.prepared, Default::default()).unwrap(),
                 "fixture must catch canonical quote reuse"
             );
             let accepted = session
@@ -1935,28 +1935,12 @@ fn section_seek_publication_uses_actual_loop_metadata_allowance() {
         .unwrap();
 }
 
-#[test]
-fn resident_keyboard_publication_admits_and_replaces_the_paused_route() {
-    use hex_engine::playback::PlaybackCommand;
-    use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};
-    use hex_live_input::ComputerKeyboardInput;
-
-    let class = hex_engine::NativeDeviceClass::Instrument;
-    let state = hex_engine::default_native_device_state_for_class(
-        class,
-        DeviceTypeId::from_static("hex.instrument.operator"),
-    )
-    .unwrap();
-    let state = hex_engine::patch_native_device_parameter_for_class(
-        class,
-        &state,
-        ParameterId::from_static(20_001),
-        ParameterValue::Bool(true),
-    )
-    .unwrap();
-
+fn session_with_paused_instrument(
+    rate: u32,
+    state: hex_lattice_contract::NativeDeviceState,
+) -> (Session, hex_project::TrackId) {
     let capacity = 3 * hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES;
-    let mut session = Session::new(48_000, 8, 1024)
+    let mut session = Session::new(rate, 8, 1024)
         .unwrap()
         .with_native_reservation(crate::ResidentNativeReservation {
             storage: hex_engine::AudioStorageLedgerReservation {
@@ -1993,6 +1977,108 @@ fn resident_keyboard_publication_admits_and_replaces_the_paused_route() {
             .unwrap(),
         }))
         .unwrap();
+    (session, track)
+}
+
+#[test]
+fn resident_publication_charges_large_pause_graph_separately() {
+    use hex_devices::delay;
+    use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
+    let state = hex_project::default_instrument_state().unwrap();
+    let (mut session, track) = session_with_paused_instrument(44_100, state);
+    // Frozen delays reserve the full 16-second rings even before playback.
+    let delay = delay::DEFINITION
+        .patch_parameter(
+            &delay::DEFINITION.default_state().unwrap(),
+            delay::FREEZE,
+            ParameterValue::Bool(true),
+        )
+        .unwrap();
+    for _ in 0..9 {
+        session
+            .command(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: delay.clone(),
+            }))
+            .unwrap();
+    }
+    let mut sink = OfflineSink {
+        observed: Arc::new(Observed::default()),
+        pending: None,
+    };
+    let context = hex_engine::AudioSourceContext {
+        project_generation: 0,
+        editor_revision: 11,
+    };
+    let storage = &mut session.native_reservation.as_mut().unwrap().storage;
+    let original = *storage;
+    storage.max_retained_bytes = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES;
+    assert!(matches!(
+        session.publish_resident_snapshot(
+            context,
+            &mut sink,
+            sampler_export::Admission::default(),
+            None
+        ),
+        Err(SessionError::NativeResource(
+            hex_engine::native_device_resources::ResourcePreparationError::Storage(
+                hex_engine::AudioStorageError::ReservationExceeded
+            )
+        ))
+    ));
+    assert!(sink.pending.is_none());
+    session.native_reservation.as_mut().unwrap().storage = original;
+    let current = session
+        .publish_resident_snapshot(
+            context,
+            &mut sink,
+            sampler_export::Admission::default(),
+            None,
+        )
+        .unwrap();
+    let bytes = sink
+        .pending
+        .as_ref()
+        .unwrap()
+        .0
+        .accounted_session_runtime_bytes_on_control()
+        .unwrap();
+    assert!(
+        bytes > hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+        "{bytes}"
+    );
+    assert!(
+        bytes
+            <= runtime_allowance(
+                &current.prepared,
+                current.inputs.allowance(&current).unwrap()
+            )
+            .unwrap()
+    );
+}
+
+#[test]
+fn resident_keyboard_publication_admits_and_replaces_the_paused_route() {
+    use hex_engine::playback::PlaybackCommand;
+    use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};
+    use hex_live_input::ComputerKeyboardInput;
+
+    let class = hex_engine::NativeDeviceClass::Instrument;
+    let state = hex_engine::default_native_device_state_for_class(
+        class,
+        DeviceTypeId::from_static("hex.instrument.operator"),
+    )
+    .unwrap();
+    let state = hex_engine::patch_native_device_parameter_for_class(
+        class,
+        &state,
+        ParameterId::from_static(20_001),
+        ParameterValue::Bool(true),
+    )
+    .unwrap();
+
+    let (session, track) = session_with_paused_instrument(48_000, state);
     let mut sink = OfflineSink {
         observed: Arc::new(Observed::default()),
         pending: None,

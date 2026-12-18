@@ -15,6 +15,13 @@ pub(in crate::service) enum RequiredInput {
     Expression,
 }
 
+/// Only inputs on the Arrangement graph share its per-graph limit.
+#[derive(Clone, Copy, Default)]
+pub(super) struct InputAllowance {
+    pub(super) arrangement: usize,
+    pub(super) monitor: usize,
+}
+
 #[derive(Clone, Default)]
 pub(in crate::service) struct RuntimeInputs {
     pub(in crate::service) version: u64,
@@ -42,7 +49,7 @@ impl RuntimeInputs {
         }
         Ok(bytes)
     }
-    pub(in crate::service) fn allowance(&self, snapshot: &Snapshot) -> Result<usize, SessionError> {
+    pub(super) fn allowance(&self, snapshot: &Snapshot) -> Result<InputAllowance, SessionError> {
         let keyboard = self
             .keyboard
             .as_ref()
@@ -51,20 +58,23 @@ impl RuntimeInputs {
             &snapshot.prepared,
             Some(&snapshot.resources),
         )?;
-        keyboard
+        let arrangement = keyboard
             .checked_add(if self.audition.is_some() {
                 hex_engine::tuning_audition::MAX_TUNING_AUDITION_STORAGE_BYTES
             } else {
                 0
             })
-            .and_then(|bytes| bytes.checked_add(monitor))
             .and_then(|bytes| bytes.checked_add(std::mem::size_of::<Self>()))
             .and_then(|bytes| {
                 bytes.checked_add(self.expression.as_ref().map_or(0, |_| {
                     std::mem::size_of::<LiveExpressionInput>() + 2 * std::mem::size_of::<usize>()
                 }))
             })
-            .ok_or(SessionError::Invalid("runtime input allowance overflow"))
+            .ok_or(SessionError::Invalid("runtime input allowance overflow"))?;
+        Ok(InputAllowance {
+            arrangement,
+            monitor,
+        })
     }
     // A selection update, including invalidation by an ordinary edit, must invalidate a captured
     // seek even when the authored project revision did not change. Physical note words do not.

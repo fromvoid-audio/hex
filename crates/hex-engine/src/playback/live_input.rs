@@ -77,8 +77,10 @@ impl Playback {
         if allowance == 0 {
             return Ok(());
         }
-        self.validate_candidate_runtime_storage(allowance)
-            .map_err(|_| Invalid("paused source monitor exceeds graph storage budget"))?;
+        // The monitor quote and from_runtime check its own graph limit.
+        // The host reserves the sum before construction and through retirement.
+        self.validate_candidate_runtime_storage(0)
+            .map_err(|_| Invalid("resident playback exceeds graph storage budget"))?;
         let monitor = crate::PausedTrackMonitor::prepare_resident_graph(
             Arc::clone(revision),
             resources,

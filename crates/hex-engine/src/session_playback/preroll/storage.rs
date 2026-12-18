@@ -3,6 +3,18 @@
 use super::*;
 
 impl SessionPlayback {
+    /// Publication retains both graphs, even while only one renders.
+    pub(crate) fn resident_storage_bytes(&self) -> Option<usize> {
+        self.accounted_runtime_storage_bytes()?.checked_add(
+            self.live_input
+                .paused_source_monitor
+                .as_deref()
+                .map_or(Some(0), PausedTrackMonitor::runtime_storage_bytes)?,
+        )
+    }
+
+    /// One graph's independent limit, including its inputs and handoff tails.
+    /// The private pause graph never participates in an Arrangement handoff.
     pub(crate) fn accounted_runtime_storage_bytes(&self) -> Option<usize> {
         RuntimeStorage {
             live_expression: self.live_input.live_expression.is_some(),
@@ -52,12 +64,6 @@ impl SessionPlayback {
         }
         .bytes()?
         .checked_add(self.aux_routers.browser_audition.retained_bytes()?)?
-        .checked_add(
-            self.live_input
-                .paused_source_monitor
-                .as_deref()
-                .map_or(Some(0), PausedTrackMonitor::runtime_storage_bytes)?,
-        )?
         .checked_add(
             self.aux_routers
                 .processor_midi_router

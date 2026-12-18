@@ -104,7 +104,7 @@ impl Playback {
     /// source PCM and factory backing. This is the same bounded host/DSP inventory used by preroll;
     /// it is not whole-graph DATA identity or native constructor provenance.
     pub fn accounted_session_runtime_bytes_on_control(&self) -> Option<usize> {
-        self.runtime.session()?.accounted_runtime_storage_bytes()
+        self.runtime.session()?.resident_storage_bytes()
     }
     /// Validated immutable inline resource-factory bytes retained by this graph. Publication may
     /// conservatively charge this per owner until its actual control-side destruction, separately
