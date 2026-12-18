@@ -226,7 +226,8 @@ fn button_next_to_capture_midi_captures_jammed_device_and_mixer_automation(
     );
 
     let param = ParameterId::new(1).unwrap();
-    editor.update(&mut visual, |view, _| {
+    let (before, norm_a, norm_b) = editor.update(&mut visual, |view, _| {
+        assert!(!view.automation_record_enabled());
         assert!(!view.has_capturable_automation());
         let generation = view.project_generation;
         let (norm_a, _) = normalize_device_parameter_value(
@@ -287,16 +288,27 @@ fn button_next_to_capture_midi_captures_jammed_device_and_mixer_automation(
                 });
         }
         assert!(view.has_capturable_automation());
+        (
+            view.state.as_ref().unwrap().project.snapshot(),
+            norm_a,
+            norm_b,
+        )
     });
 
     let auto_btn = auto_bounds.center();
     visual.simulate_click(auto_btn, Modifiers::default());
-    for _ in 0..8 {
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
         pump(&editor, &mut visual);
-        editor.update(&mut visual, |view, cx| {
-            view.tick(cx);
-        });
-        visual.run_until_parked();
+        if !editor.read_with(&visual, |view, _| {
+            view.recording.capture_automation.needs_poll()
+        }) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "capture receipt and reveal stalled"
+        );
     }
 
     editor.read_with(&visual, |view, _| {
@@ -307,15 +319,32 @@ fn button_next_to_capture_midi_captures_jammed_device_and_mixer_automation(
             .unwrap()
             .automation_target(DeviceAutomationTarget::Parameter(param))
             .expect("device automation lane captured");
-        assert_eq!(dev_lane.points.len(), 3);
-        assert_eq!(dev_lane.points[0].beat, BeatTime::ZERO);
-        assert_eq!(dev_lane.points[2].beat, BeatTime::from_quarters(2).unwrap());
         assert!(dev_lane.is_reading());
+        assert_eq!(dev_lane.points.first().unwrap().beat, BeatTime::ZERO);
+        assert_eq!(
+            dev_lane.points.last().unwrap().beat,
+            BeatTime::from_quarters(2).unwrap()
+        );
+        assert_eq!(state.project.device(device).unwrap().automation().len(), 1);
+        let owner = state.project.track(track).unwrap();
+        assert!(owner.gain_envelope().is_empty());
+        assert!(owner.mute_lane().is_empty());
+        assert!(owner.send_lanes().is_empty());
 
-        let bal_lane = state.project.track(track).unwrap().balance_lane();
-        assert_eq!(bal_lane.points().len(), 3);
-        assert!((bal_lane.points()[0].value - (-0.5)).abs() < 1e-5);
-        assert!((bal_lane.points()[2].value - 0.75).abs() < 1e-5);
+        // Continuous samples can share a fitted arc. Read both lanes at the
+        // performed beats, including the device peak and the curved pan midpoint.
+        for (quarter, normalized, balance) in
+            [(0, norm_a, -0.5), (1, norm_b, 0.25), (2, norm_a, 0.75)]
+        {
+            let beat = BeatTime::from_quarters(quarter).unwrap();
+            assert_eq!(dev_lane.value_at(beat).unwrap().get(), normalized);
+            let actual = owner.balance_lane().value_at(beat).unwrap();
+            let tolerance = if quarter == 1 { 0.005 } else { 1e-5 };
+            assert!(
+                (actual - balance).abs() <= tolerance,
+                "beat {quarter}: {actual}"
+            );
+        }
 
         assert!(
             view.tracks.automation_view.enabled,
@@ -330,6 +359,12 @@ fn button_next_to_capture_midi_captures_jammed_device_and_mixer_automation(
             "unexpected status: {}",
             view.status
         );
+    });
+
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
     });
 }
 
