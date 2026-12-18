@@ -203,6 +203,9 @@ pub struct PluginParameterDelivery {
 pub enum PluginParameterObservation {
     Grouped(super::Vst3EditorGroupObservation),
     Ready {
+        /// Verified base for fitting a continuous lane. Unknown and discrete
+        /// parameters retain exact touches, including during draft recovery.
+        continuous_base: Option<crate::device_gesture::PluginParameterValue>,
         key: crate::device_gesture::GestureKey,
         context: hex_engine::AudioSourceContext,
         target: super::automation_draft::Vst3CaptureTarget,

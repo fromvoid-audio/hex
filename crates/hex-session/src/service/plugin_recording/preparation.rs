@@ -254,12 +254,17 @@ impl Preparation<'_> {
         observation: PluginParameterObservation,
     ) -> Result<(), String> {
         let scope = DeviceAutomationTakeScope::from_plugin_ready(context, &observation)?;
-        let (key, source) = match observation {
-            PluginParameterObservation::Ready { key, source, .. } => (key, source),
+        let (key, source, continuous_base) = match observation {
+            PluginParameterObservation::Ready {
+                key,
+                source,
+                continuous_base,
+                ..
+            } => (key, source, continuous_base),
             PluginParameterObservation::Grouped(group)
                 if group.receipt == Vst3EditorGroupReceipt::Ready =>
             {
-                (group.key, group.source)
+                (group.key, group.source, None)
             }
             _ => return Err("vst3 recording did not begin with ready".into()),
         };
@@ -273,6 +278,7 @@ impl Preparation<'_> {
         self.lane
             .begin(session, self.document_base, scope, source, &directory)?;
         self.state.active = Some(Active {
+            continuous_base,
             key,
             scope,
             source,
@@ -414,6 +420,15 @@ impl Preparation<'_> {
                         "vst3 take writer ended before its SDK terminal",
                     )));
                 }
+                Ok(Step::Commit(mut command, path)) => {
+                    active.outcome = Some(
+                        fit_recorded_curve(session.project(), &mut command, active.continuous_base)
+                            .map_err(|reason| {
+                                native_automation_recording::retained_error(&path, reason)
+                            })
+                            .map(|()| Step::Commit(command, path)),
+                    );
+                }
                 outcome => active.outcome = Some(outcome),
             }
         }
@@ -517,6 +532,7 @@ impl Preparation<'_> {
             DeviceAutomationTakeScope::from_plugin_ready(
                 active.scope.context(),
                 &PluginParameterObservation::Ready {
+                    continuous_base: None,
                     key: point.key,
                     context: point.context,
                     target: point.target,
@@ -566,6 +582,7 @@ impl Preparation<'_> {
             } if DeviceAutomationTakeScope::from_plugin_ready(
                 active.scope.context(),
                 &PluginParameterObservation::Ready {
+                    continuous_base: None,
                     key: *key,
                     context: *context,
                     target: *target,
@@ -689,6 +706,49 @@ impl Preparation<'_> {
         }
         result
     }
+}
+
+/// Only a live, class-validated single take carries a known continuous base.
+/// Do not flatten a pre-existing exact overlay or reinterpret recovery files.
+fn fit_recorded_curve(
+    project: &hex_project::Project,
+    command: &mut hex_project::Command,
+    base: Option<crate::device_gesture::PluginParameterValue>,
+) -> Result<(), &'static str> {
+    use hex_project::{AutomationCommand, AutomationValue};
+    let (
+        Some(base),
+        Some(AutomationCommand::SpliceDeviceAutomationTouch {
+            device,
+            target,
+            vst3_class: Some(class),
+            spans,
+        }),
+    ) = (base, command.as_automation())
+    else {
+        return Ok(());
+    };
+    let owner = project.device(*device).ok_or("vst3 device changed")?;
+    if owner.automation_target_class(*target).map_err(|e| e.0)? != Some(*class) {
+        return Err("vst3 class changed");
+    }
+    let lane = owner.automation_target(*target);
+    if lane.is_some_and(|lane| !lane.touch.is_empty()) {
+        return Ok(());
+    }
+    let points = crate::capture_automation::recorded_curve(
+        project.tempo_map(),
+        lane.map_or(&[], |lane| lane.points.as_slice()),
+        AutomationValue::new(base.normalized() as f32).map_err(|e| e.0)?,
+        spans,
+    )?;
+    *command = AutomationCommand::ReplaceDeviceAutomationTarget {
+        device: *device,
+        target: *target,
+        points,
+    }
+    .into();
+    Ok(())
 }
 
 fn host_error(error: PluginParameterGestureError) -> SessionError {
