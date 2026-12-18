@@ -53,6 +53,15 @@ impl EditorView {
         })
     }
 
+    fn displayed_time_selection(&self) -> Option<TimeSelection> {
+        let mut selection = self.interaction.time_selection?;
+        if let Some((pending, end)) = self.keyboard_time_copy_preview() {
+            selection.anchor_frame = end - pending.source.duration();
+            selection.end_frame = end;
+        }
+        Some(selection)
+    }
+
     pub(in super::super) fn time_selection_overlay(
         &self,
         track: TrackId,
@@ -63,7 +72,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let active_theme = theme::ActiveTheme::get(cx);
-        let raw_selection = self.interaction.time_selection?;
+        let raw_selection = self.displayed_time_selection()?;
         let tracks = self.state.as_ref()?.project.tracks();
         // A pending structural preview may display a projected row index.
         // Time-selection anchors still belong to the canonical track order.
@@ -231,7 +240,7 @@ impl EditorView {
         if !self.interaction.time_selection_project_scope {
             return None;
         }
-        let selection = self.interaction.time_selection?;
+        let selection = self.displayed_time_selection()?;
         let viewport_end = viewport.end()?;
         if selection.anchor_frame == selection.end_frame {
             if self.interaction.play_start_at_beginning
@@ -412,8 +421,8 @@ impl EditorView {
         let state = self.state.as_ref()?;
         let (source, destination_first_index, destination_last_index, start, end, copy_modifier) =
             if let Some(pending) = &self.interaction.pending_time_range_move {
-                // Only pointer edits have a drag preview to retain. Keyboard copies
-                // keep the intact lane until the committed rows replace it.
+                // Keyboard copies paint passive fragments above the intact lane.
+                // Only pointer moves need exclusions and a drag cursor.
                 if pending.keyboard.is_some() {
                     return None;
                 }

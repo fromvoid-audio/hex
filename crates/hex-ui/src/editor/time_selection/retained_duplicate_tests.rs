@@ -265,11 +265,30 @@ fn committed_time_copy_paints_exact_rows_until_its_terminal(cx: &mut TestAppCont
     let original = Box::leak(format!("clip-name-{}", originals[0].value()).into_boxed_str());
     let bounds = visual.debug_bounds(original).expect("existing audio clip");
     visual.simulate_keystrokes("d");
+    let audio_preview = Box::leak(
+        format!(
+            "time-move-audio-fragment-{}-{}",
+            tracks[0].value(),
+            originals[0].value()
+        )
+        .into_boxed_str(),
+    );
+    let midi_preview =
+        Box::leak(format!("time-move-midi-fragment-{}", originals[1].value()).into_boxed_str());
     // Hold back both worker messages while the destination overlaps the clip.
     for _ in 0..2 {
         editor.update(&mut visual, |_, cx| cx.notify());
         visual.run_until_parked();
         assert_eq!(visual.debug_bounds(original), Some(bounds));
+        let audio = visual
+            .debug_bounds(audio_preview)
+            .expect("immediate audio copy");
+        let midi = visual
+            .debug_bounds(midi_preview)
+            .expect("immediate MIDI copy");
+        assert_eq!(audio.left(), midi.left());
+        assert_eq!(audio.size.width, midi.size.width);
+        assert!(audio.left() > bounds.left());
     }
     let deadline = crate::test_wait::hang_deadline();
     let observation = loop {
@@ -346,6 +365,8 @@ fn committed_time_copy_paints_exact_rows_until_its_terminal(cx: &mut TestAppCont
         cx.notify();
     });
     visual.run_until_parked();
+    assert!(visual.debug_bounds(audio_preview).is_none());
+    assert!(visual.debug_bounds(midi_preview).is_none());
     let audio_selector = Box::leak(format!("clip-name-{}", copied_audio.value()).into_boxed_str());
     let midi_selector = Box::leak(format!("clip-name-{}", copied_midi.value()).into_boxed_str());
     let audio_before = visual
@@ -554,7 +575,13 @@ fn repeated_time_duplicates_queue_before_first_receipt(cx: &mut TestAppContext) 
         let state = view.state.as_ref().unwrap();
         (state.revision, state.project.snapshot())
     });
+    let band = Box::leak(format!("edit-time-selection-{}", tracks[0].value()).into_boxed_str());
+    let initial = visual.debug_bounds(band).unwrap();
     visual.simulate_keystrokes("d d d");
+    visual.run_until_parked();
+    let projected = visual.debug_bounds(band).unwrap();
+    let expected = initial.left() + initial.size.width * 3.0;
+    assert!((f32::from(projected.left() - expected)).abs() < 1.0);
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.worker_requests_pending, 1);
         assert_eq!(view.error, None);
