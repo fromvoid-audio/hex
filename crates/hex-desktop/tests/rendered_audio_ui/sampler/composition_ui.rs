@@ -10,7 +10,8 @@ pub(super) fn exercise(
     track: hex_project::TrackId,
     saved: &std::path::Path,
 ) {
-    visual.simulate_resize(gpui::size(gpui::px(1600.0), gpui::px(900.0)));
+    // Keep velocity and delete actions inside the visible piano-roll toolbar.
+    visual.simulate_resize(gpui::size(gpui::px(2048.0), gpui::px(900.0)));
     visual.run_until_parked();
     let old = h
         .backend
@@ -84,7 +85,8 @@ pub(super) fn exercise(
         bounds.origin.y + bounds.size.height * (11.5 / 24.0),
     );
     transact(cx, visual, h, window, "draw", |visual| {
-        visual.simulate_click(bounds.center(), Modifiers::default());
+        // Focusing the roll also places the transport cursor. Start at the drawn note.
+        visual.simulate_click(down, Modifiers::default());
         visual.simulate_keystrokes("b");
         cx.background_executor
             .advance_clock(Duration::from_millis(500));
@@ -128,21 +130,21 @@ pub(super) fn exercise(
     transact(cx, visual, h, window, "append scene", |v| {
         click(v, "add scene")
     });
-    visual.simulate_keystrokes("cmd-s");
-    let end = Instant::now() + Duration::from_secs(5);
-    let scene = loop {
-        cx.background_executor
-            .advance_clock(Duration::from_millis(16));
-        visual.run_until_parked();
-        if let Ok(p) = hex_storage::load(saved)
-            && let Some(scene) = p.scenes().first()
-            && ready(cx, window)
-        {
-            break scene.id();
-        }
-        assert!(Instant::now() < end, "save new scene");
-        std::thread::sleep(Duration::from_millis(1));
-    };
+    let previous_count = hex_storage::load(saved).unwrap().scenes().len();
+    save_current(
+        cx,
+        visual,
+        window,
+        Instant::now() + Duration::from_secs(5),
+        |v| {
+            cx.background_executor
+                .advance_clock(Duration::from_millis(16));
+            v.run_until_parked();
+        },
+    );
+    let stored = hex_storage::load(saved).unwrap();
+    assert_eq!(stored.scenes().len(), previous_count + 1);
+    let scene = stored.scenes()[previous_count].id();
     let selector =
         Box::leak(format!("console-cell-{}-{}", track.value(), scene.value()).into_boxed_str());
     click(visual, selector);
@@ -271,6 +273,11 @@ fn pcm(
     {
         let mut slot = h.backend.lock().unwrap();
         super::envelope::render(slot.as_mut().unwrap(), &mut output);
+        let status = slot.as_ref().unwrap().status().unwrap();
+        assert_eq!(
+            status.position.load(std::sync::atomic::Ordering::Acquire),
+            64
+        );
     }
     for (actual, expected) in output.iter().zip(expected) {
         for c in 0..2 {
