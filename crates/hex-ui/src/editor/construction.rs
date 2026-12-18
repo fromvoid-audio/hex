@@ -414,6 +414,20 @@ impl EditorView {
             if let Some(entity) = keyboard_entity.upgrade() {
                 entity.update(cx, |view, _| view.wake_poll());
             }
+            // Record belongs to the window even when a text field or overlay
+            // owns focus. Consume the key before bindings and text insertion.
+            if event.keystroke.key == "`"
+                && event.keystroke.modifiers == gpui::Modifiers::default()
+                && let Some(entity) = keyboard_entity.upgrade()
+            {
+                entity.update(cx, |view, cx| {
+                    let _scope = crate::diagnostics::action_scope(cx, "hex_editor::ToggleRecord");
+                    view.toggle_normal_record();
+                    cx.notify();
+                });
+                cx.stop_propagation();
+                return;
+            }
             // Global `shift-r` reference/mix A/B audition recovery when focus is
             // unmounted/blurred or outside the main editor/device-overlay surfaces.
             if super::render::is_reference_audition_keystroke(&event.keystroke)
