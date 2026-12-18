@@ -112,6 +112,20 @@ fn prepared_fixture_with_profile(
     quantum: u16,
     retain_unvisited: bool,
 ) -> PreparedFixture {
+    let mut samples = vec![[0.25, -0.5]; 32];
+    samples[31] = [-0.125, 0.375];
+    prepared_fixture_with_samples(location, bypassed, fixture, quantum, retain_unvisited, samples)
+}
+
+fn prepared_fixture_with_samples(
+    location: usize,
+    bypassed: bool,
+    fixture: &str,
+    quantum: u16,
+    retain_unvisited: bool,
+    samples: Vec<[f32; 2]>,
+) -> PreparedFixture {
+    let frames = samples.len() as u64;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Track(track) = editor
         .execute(Command::from(hex_project::TrackCommand::AddTrack {
@@ -177,7 +191,7 @@ fn prepared_fixture_with_profile(
         .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "original-memory.wav".into(),
             sample_rate: 48_000,
-            frames: 32,
+            frames,
         }))
         .unwrap()
     else {
@@ -188,14 +202,12 @@ fn prepared_fixture_with_profile(
             track,
             asset,
             start: 0,
-            duration: 32,
+            duration: frames,
             source_offset: 0,
-            source_length: 32,
+            source_length: frames,
             looping: false,
         }))
         .unwrap();
-    let mut samples = vec![[0.25, -0.5]; 32];
-    samples[31] = [-0.125, 0.375];
     let bank = hex_engine::OwnedAudioInputs::try_new(
         vec![(
             asset,

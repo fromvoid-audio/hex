@@ -52,6 +52,12 @@ fn held_worker_misses_pipeline(location: usize) {
         2 + hex_plugin_host::transport::MAX_CONCEALED_OUTPUT_GAPS as u64;
     const TERMINAL_FRAME: u64 = TERMINAL_BLOCK * QUANTUM as u64;
     let _serial = serial();
+    // Distinct, exactly representable frames expose any replay or offset.
+    let input = |index: u64| {
+        let marker = (index + 1) as f32 / 1024.0;
+        [marker, -2.0 * marker]
+    };
+    let samples = (0..TERMINAL_FRAME + QUANTUM as u64).map(input).collect();
     let PreparedFixture {
         mut control,
         mut data,
@@ -60,16 +66,21 @@ fn held_worker_misses_pipeline(location: usize) {
         binding,
         owner,
         ..
-    } = prepared_fixture_with_profile(location, false, "processing", QUANTUM as u16, false);
+    } = prepared_fixture_with_samples(
+        location, false, "processing", QUANTUM as u16, false, samples,
+    );
     let root = control.native_candidate_root();
     let ticket = control
         .stage_eligible_audio_candidate(owner, vec![], PublicationPolicy::InheritRuntime, 41)
         .unwrap_or_else(|r| panic!("held native graph: {}", r.reason));
     control.command(PlaybackCommand::Play).unwrap();
-    let expected = if location == 1 {
-        [0.5, -1.0]
-    } else {
-        [0.25, -0.5]
+    let expected = |block: u64, offset: usize| {
+        if block < 2 {
+            return [0.0; 2];
+        }
+        let dry = input((block - 2) * QUANTUM as u64 + offset as u64);
+        let gain = if location == 1 { 2.0 } else { 1.0 };
+        dry.map(|sample| sample * gain)
     };
     for block in 0..TERMINAL_BLOCK {
         let mut frames = [[9.0; 2]; QUANTUM];
@@ -99,8 +110,8 @@ fn held_worker_misses_pipeline(location: usize) {
                 );
             })
         });
-        for frame in host.chunks_exact(2) {
-            assert_eq!(frame, if block >= 2 { expected } else { [0.0; 2] });
+        for (offset, frame) in host.chunks_exact(2).enumerate() {
+            assert_eq!(frame, expected(block, offset), "block {block}, frame {offset}");
         }
         if block == 0 {
             // The original producer committed a complete request. Observe
@@ -159,9 +170,10 @@ fn held_worker_misses_pipeline(location: usize) {
             assert!(!callback.plugins.native_sources().rendering_revoked());
         })
     });
-    for frame in host.chunks_exact(2) {
+    for (offset, frame) in host.chunks_exact(2).enumerate() {
         assert_eq!(
-            frame, expected,
+            frame,
+            expected(TERMINAL_BLOCK, offset),
             "aligned dry fallback at location {location}"
         );
     }
