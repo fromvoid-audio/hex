@@ -97,11 +97,7 @@ fn captured_state_follows_only_latest_live_idle_flush_without_pcm() {
         match owner.poll_state_capture_after_parameter_on_control(&stale_capture) {
             Ok(Progress::Pending)
             | Err(crate::prepared::NativeControlError::CaptureMailboxBusy) => {}
-            Err(crate::prepared::NativeControlError::Failed(ref reason))
-                if reason == "native sequenced capture was superseded" =>
-            {
-                break;
-            }
+            Err(crate::prepared::NativeControlError::SequencedCaptureSuperseded) => break,
             _ => panic!("superseded idle capture must drain and refuse"),
         }
         assert!(Instant::now() < until);
@@ -250,11 +246,7 @@ fn captured_state_follows_only_the_latest_processed_input_on_the_original_worker
         match owner.poll_state_capture_after_parameter_on_control(&stale_capture) {
             Ok(Progress::Pending)
             | Err(crate::prepared::NativeControlError::CaptureMailboxBusy) => {}
-            Err(crate::prepared::NativeControlError::Failed(ref reason))
-                if reason == "native sequenced capture was superseded" =>
-            {
-                break;
-            }
+            Err(crate::prepared::NativeControlError::SequencedCaptureSuperseded) => break,
             _ => panic!("superseded capture must drain and refuse"),
         }
         assert!(Instant::now() < until);

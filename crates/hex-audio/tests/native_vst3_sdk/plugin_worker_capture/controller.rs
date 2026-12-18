@@ -508,11 +508,7 @@ fn stopped_worker_preserves_unread_editor_hold_terminal_until_exact_release() {
             Err(
                 NativeControlError::PreparationBusy | NativeControlError::ControllerMailboxBusy,
             ) => {}
-            Err(NativeControlError::Failed(ref reason))
-                if reason == "native controller query is already pending" =>
-            {
-                break;
-            }
+            Err(NativeControlError::ControllerQueryPending) => break,
             Err(reason) => panic!("stopped controller admission: {reason}"),
             Ok(_) => panic!("a new query replaced the unread editor hold"),
         }
