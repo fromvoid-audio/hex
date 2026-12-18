@@ -479,6 +479,35 @@ impl EditorView {
         }
     }
 
+    /// The latest requested destination can be painted immediately. The worker
+    /// still owns each copy, its IDs and its separate Undo step.
+    pub(in super::super) fn keyboard_time_copy_preview(
+        &self,
+    ) -> Option<(&PendingTimeRangeMove, u64)> {
+        let pending = self.interaction.pending_time_range_move.as_ref()?;
+        if pending.keyboard.is_none()
+            || self.persistence.opening_project
+            || self.persistence.close_prompt_open
+            || self.state.as_ref()?.revision != pending.source_revision
+            || self.interaction.selection_intent_epoch != Some(pending.selection_intent_epoch)
+            || self.interaction.time_selection_project_scope != pending.project_scope
+            || self.mode != EditorMode::Arrangement
+        {
+            return None;
+        }
+        let latest = self
+            .interaction
+            .ahead_time_range_move
+            .as_ref()
+            .unwrap_or(pending);
+        let count = u64::from(latest.keyboard.as_ref()?.repeats?) + 1;
+        let end = latest
+            .source
+            .end()
+            .checked_add(latest.source.duration().checked_mul(count)?)?;
+        Some((latest, end))
+    }
+
     pub(in super::super) fn time_range_copy_view(
         &self,
     ) -> Option<&std::sync::Arc<hex_session::service::ViewState>> {
