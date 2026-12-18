@@ -27,6 +27,7 @@ pub(in crate::editor) struct ConsoleAutomationState {
     /// at their latched value after mouse-up until Stop or mode switch.
     pub(in crate::editor) latched_values: BTreeMap<AutomationPassLaneKey, f32>,
     pub(super) graph_pair: Option<graph_pair::GraphPairTake>,
+    pub(super) pending_graph: Option<(graph_pair::GraphPreview, super::pending_edit::Receipt)>,
     style: WriteStyle,
     next_sequence: u64,
 }
@@ -92,14 +93,23 @@ impl EditorView {
                 == Some(hex_project::AutomationModeOwner::Track(track))
         };
         self.recording
-            .native_automation
-            .writing_device()
-            .is_some_and(|device| {
-                owns(AutomationPassLaneKey::NativeDevice {
-                    device,
-                    target: hex_lattice_contract::DeviceAutomationTarget::HostBypass,
-                })
+            .console_automation
+            .graph_pair
+            .as_ref()
+            .is_some_and(|take| {
+                take.pass
+                    .has_writing_lanes_for_owner(hex_project::AutomationModeOwner::Track(track))
             })
+            || self
+                .recording
+                .native_automation
+                .writing_device()
+                .is_some_and(|device| {
+                    owns(AutomationPassLaneKey::NativeDevice {
+                        device,
+                        target: hex_lattice_contract::DeviceAutomationTarget::HostBypass,
+                    })
+                })
             || self
                 .recording
                 .console_automation
