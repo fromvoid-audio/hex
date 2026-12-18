@@ -177,6 +177,10 @@ def boundary_steps(plan: dict) -> tuple[Step, ...]:
     # affected-clippy above keeps cfg(not(feature)) branches compiling.
     lint_features: set[str] = set()
     for step in FULL_STEPS:
+        # Scoped Session plans already enable writer faults through the additive
+        # feature set and include affected consumers in the module selection.
+        if step.step_id == "session-recording-faults":
+            continue
         if "--features" not in step.argv:
             continue
         if step.step_id in UI_UNIT_STEP_IDS | {"ui-unit-clippy"} and (

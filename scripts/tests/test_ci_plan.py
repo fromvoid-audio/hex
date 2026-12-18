@@ -1686,6 +1686,28 @@ class SingleRunFeatureTests(unittest.TestCase):
                 '#[cfg(not(feature = "instrument-test-support"))]\npub fn fallback() {}\n')
             self.assertEqual(plan.single_run_packages(tmp, ["hex-engine"], fixture_inv), {})
 
+    def test_full_recording_plan_runs_fault_paths_alongside_normal_workspace(self):
+        steps = ci.planned_steps({"scope": "full"})
+        self.assertTrue(any(step.argv[:3] == ("cargo", "test", "--workspace")
+                            and "--features" not in step.argv for step in steps))
+        probes = [step for step in steps if step.argv[:4] == ("cargo", "test", "-p", "hex-session")
+                  and "recording-fault-test-support" in step.argv]
+        self.assertEqual(len(probes), 1)
+        probe = probes[0]
+        self.assertTrue(probe.requires_tests)
+        self.assertIn("--lib", probe.argv)
+        filters = probe.argv[probe.argv.index("--") + 1:]
+        names = (
+            "per_take_injected_append_failure_retains_original_batch_without_terminal",
+            "grouped_writer_failure_keeps_exact_acknowledged_and_retained_rows",
+            "grouped_editor_writer_failure_retains_late_restorations_until_explicit_keep",
+            "successive_native_takes_keep_the_arm_and_refusals_keep_the_recovery_file",
+        )
+        for name in names:
+            self.assertTrue(any(pattern in name for pattern in filters), name)
+        self.assertFalse(any(pattern in "global_record_admits_native_device_take_without_track_arm"
+                             for pattern in filters))
+
     def test_scoped_recording_plans_keep_writer_fault_consumers(self):
         root, inventory = self.live()
         for module in ("automation_draft", "plugin_recording", "native_automation_recording"):
