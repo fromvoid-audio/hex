@@ -88,13 +88,14 @@ fn check(lookahead: u32, mode: u32, routing: u32, owner: u8) {
     (applied, _) = h.applied(applied);
     let control = &mut h.audio.as_mut().unwrap().control;
     let output = control.output_identity();
-    // At 48 kHz the three lookaheads are 1.5, 3 and 6 ms. True peak
-    // adds 31 reconstruction frames per stage and one final 11-frame guard.
-    let stage_delay = [72_usize, 144, 288][lookahead as usize] + if mode == 2 { 31 } else { 0 };
-    let latency = stage_delay * if routing == 1 { 2 } else { 1 } + if mode == 2 { 11 } else { 0 };
+    // Resident recording prepares all layouts. The fixed dry lead is the
+    // maximum at 48 kHz: two 6 ms true-peak stages plus the output guard.
+    const LATENCY: usize = 2 * (288 + 31) + 11;
     const FADE: usize = 24;
-    let reference_blocks = (latency + FADE).div_ceil(64) + 1;
-    control.command(PlaybackCommand::PlayFrom(4096)).unwrap();
+    let reference_blocks = (LATENCY + FADE).div_ceil(64) + 1;
+    control
+        .command(super::bypass_latency::WET_REFERENCE_START)
+        .unwrap();
     let fresh_wet: Vec<_> = (0..reference_blocks).map(|_| h.render()).collect();
     for _ in reference_blocks..32 {
         h.render();
@@ -127,7 +128,7 @@ fn check(lookahead: u32, mode: u32, routing: u32, owner: u8) {
             for (index, frame) in actual.iter().enumerate() {
                 if let Some(reference) = cold_reference {
                     let elapsed = block_index * actual.len() + index + 1;
-                    let mix = elapsed.saturating_sub(latency).min(FADE) as f32 / FADE as f32;
+                    let mix = elapsed.saturating_sub(LATENCY).min(FADE) as f32 / FADE as f32;
                     for (lane, fresh) in reference[block_index][index].iter().enumerate() {
                         let expected = dry + (fresh - dry) * mix;
                         assert!(

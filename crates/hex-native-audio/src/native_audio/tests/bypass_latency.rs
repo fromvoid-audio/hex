@@ -5,7 +5,7 @@ use hex_project::{Command, Created};
 
 // A live bypass restart has no transport fade. Preserve the fresh processor's
 // first samples here so only the device ramp enters the comparison.
-const WET_REFERENCE_START: PlaybackCommand = PlaybackCommand::PlayFromWithNoteChase {
+pub(super) const WET_REFERENCE_START: PlaybackCommand = PlaybackCommand::PlayFromWithNoteChase {
     frame: 4096,
     note_chase: hex_engine::NoteChase::On,
     fade: hex_engine::PlaybackStartFade::PreserveOnset,
