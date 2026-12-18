@@ -215,6 +215,16 @@ class LocalCiRunner(_RunnerStateMixin, _RunnerTargetMixin):
             skipped = [int(n) for n in re.findall(r"^OK \(skipped=(\d+)\)", text, re.MULTILINE)]
             entry["test_results"] = {"rust_passed_by_binary": rust_counts,
                                      "python_executions": python_counts, "python_skipped": skipped}
+            # Nextest can exit successfully after a retry or with leaked handles.
+            # Keep its exit code and counts for diagnosis, but refuse qualification.
+            if effective_argv[:3] == ("cargo", "nextest", "run"):
+                summaries = re.findall(
+                    r"^\s*Summary \[[^\n]+?\] \d+ tests? run: ([^\n]+)", text, re.MULTILINE,
+                )
+                warnings = re.findall(r"\b[1-9]\d* (?:flaky|leaky)\b", " ".join(summaries))
+                if warnings:
+                    entry["status"] = "failed"
+                    entry["error"] = "unclean nextest result: " + ", ".join(warnings)
             if step.requires_tests and (
                 (result.returncode == 0 and sum(rust_counts) + sum(python_counts) - sum(skipped) <= 0)
                 or (effective_argv[:3] == ("cargo", "nextest", "run") and result.returncode == 4 and sum(rust_counts) <= 0)

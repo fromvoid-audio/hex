@@ -99,6 +99,12 @@ the failing step; later `not_run` steps did not pass. Results are in
 must pass on the exact final commit with an unchanged source digest and no stale
 flag. Preserve failed/interrupted logs; do not weaken assertions to obtain green.
 
+A Nextest summary reporting flaky or leaky tests fails local qualification
+even when the process exits successfully. The step retains the exit code,
+passing count and raw log. Inspect the first failure or leaked handle before
+rerunning the affected tests. A required workload must run at least one test.
+An unavailable host prerequisite needs a run on a capable host.
+
 Failed, interrupted, stale and incomplete runs print a final diagnostic after
 cleanup and source checks: profile, owning step, command, workspace, summary and
 direct numbered-log path. Recognized compiler/test failures get at most 20 lines
