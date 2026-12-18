@@ -84,9 +84,32 @@ fn device_chain_navigation_pan_overview_release_escape_and_resize(cx: &mut TestA
             .right()
             <= px(880.0)
     );
+    for position in [
+        point(rail.center().x, rail.top() + px(1.0)),
+        overview.center(),
+    ] {
+        for delta in [
+            gpui::ScrollDelta::Lines(point(0.0, 1.0)),
+            gpui::ScrollDelta::Pixels(point(px(0.0), px(-75.0))),
+        ] {
+            visual.simulate_event(gpui::ScrollWheelEvent {
+                position,
+                delta,
+                ..Default::default()
+            });
+            visual.run_until_parked();
+            editor.read_with(cx, |view, _| {
+                assert_eq!(
+                    view.device_panel.navigation.scroll.offset().x,
+                    px(-200.0),
+                    "vertical wheel at {position:?} must leave the chain in place"
+                );
+            });
+        }
+    }
     visual.simulate_event(gpui::ScrollWheelEvent {
         position: overview.center(),
-        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-75.0))),
+        delta: gpui::ScrollDelta::Pixels(point(px(-75.0), px(0.0))),
         ..Default::default()
     });
     visual.run_until_parked();

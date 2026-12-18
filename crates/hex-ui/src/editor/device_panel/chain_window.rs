@@ -330,7 +330,7 @@ pub(super) fn rail_for(
     // Observe the already-laid-out rail without introducing a child that
     // could change its scroll extent, padding, order or drop geometry.
     // The shared track/Return/Main rail is recessed behind neutral device panels.
-    let rail = div()
+    let mut rail = div()
         .bg(rgb(theme::color_in(cx, theme::PaletteRole::Border)))
         .on_children_prepainted(move |_, _, cx| {
             let measured = f32::from(scroll.bounds().size.width);
@@ -341,6 +341,8 @@ pub(super) fn rail_for(
                 cx.defer(move |cx| entity.update(cx, |_, cx| cx.notify()));
             }
         });
+    // Keep horizontal gestures without remapping a vertical wheel to the rail.
+    rail.style().restrict_scroll_to_axis = Some(true);
     super::keyboard::rail(view, cx, rail)
 }
 
