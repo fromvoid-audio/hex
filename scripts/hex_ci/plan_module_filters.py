@@ -142,6 +142,18 @@ def module_test_filters(root: Path, paths: list[str], inventory: list[dict],
     for owner, names in filters.items():
         if owner in whole:
             continue
+        if owner == "hex-session":
+            # The shared draft writer has two receipt consumers. The native
+            # fault scenario lives under resident_audio, outside its owner.
+            draft = "service::automation_draft::"
+            plugin = "service::plugin_recording::"
+            native = "service::native_automation_recording::"
+            resident = "service::resident_audio::tests::native_automation_recording::"
+            shared = any(name.startswith(draft) for name in names)
+            if shared or any(name.startswith(plugin) for name in names):
+                names.update((draft, plugin))
+            if shared or any(name.startswith((native, resident)) for name in names):
+                names.update((draft, native, resident))
         if owner == "hex-ui":
             scrollbar_users = ("editor::browser::scrollbar::", "log_viewer::scrollbar::")
             scrollbar_geometry = "vertical_scrollbar::geometry::"

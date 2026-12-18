@@ -975,12 +975,14 @@ fn native_deliveries_seal_only_the_exact_target_values_and_restoration() {
                 .automation_target(target)
                 .unwrap();
             let beat = |frame| session.project().tempo_map().frame_to_beat(frame).unwrap();
-            assert_eq!(lane.value_at(beat(7)), None);
-            assert_eq!(
-                lane.value_at(beat(8)),
-                Some(AutomationValue::new(normalized).unwrap())
-            );
-            assert_eq!(lane.value_at(beat(12)), None);
+            // Continuous gain adopts an ordinary envelope. Outside the
+            // half-open take the original 0 dB trim must still be audible.
+            let base = Some(AutomationValue::new(HostGain::ZERO.normalized()).unwrap());
+            let delivered = Some(AutomationValue::new(normalized).unwrap());
+            assert_eq!(lane.value_at(beat(7)), base);
+            assert_eq!(lane.value_at(beat(8)), delivered);
+            assert_eq!(lane.value_at(beat(11)), delivered);
+            assert_eq!(lane.value_at(beat(12)), base);
             assert!(prepare(&session, None, &mut take, stamp).is_err());
             let recorded = session.project().clone();
             assert!(session.undo());
