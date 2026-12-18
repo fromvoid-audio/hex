@@ -581,6 +581,58 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             if pass.is_empty() {
                 return ControlFlow::Continue(());
             }
+            if ctx.worker.io.events.resident_publication_enabled()
+                && (ctx.worker.doc.session.uses_ordinary_worker_publication()
+                    || ctx.worker.media.resident_snapshot.is_some())
+            {
+                let worker = &mut ctx.worker;
+                let context = hex_engine::AudioSourceContext {
+                    project_generation: expected_generation,
+                    editor_revision: expected_revision.saturating_add(1),
+                };
+                let admission = worker.io.export_lane.admission_with_resident_owners(
+                    worker.media.compiled.as_ref().map(|(_, prepared)| {
+                        hex_engine::native_device_resources::ControlSamplerSelection {
+                            sources: worker.media.current_sources.as_ref(),
+                            prepared: Some(prepared),
+                        }
+                    }),
+                    worker.media.resident_seek.as_ref(),
+                    worker.media.resident_preview.as_ref(),
+                );
+                let result = worker
+                    .io
+                    .events
+                    .resident_audio()
+                    .ok_or(SessionError::Invalid(
+                        "automation playback output unavailable",
+                    ))
+                    .and_then(|sink| {
+                        worker.doc.session.automation_pass_resident_snapshot(
+                            pass,
+                            resident_audio::ResidentSinkContext {
+                                context,
+                                sink,
+                                admission,
+                            },
+                            worker.media.resident_snapshot.as_ref(),
+                        )
+                    });
+                match result {
+                    Ok(snapshot) => {
+                        worker.doc.unsaved = true;
+                        ctx.outcome.canonical.replacement_revision =
+                            Some(Arc::clone(&snapshot.prepared));
+                        worker.media.resident_snapshot = Some(snapshot);
+                    }
+                    Err(reason) => {
+                        ctx.outcome.error = Some(hex_storage::text::lowercase_outside_verbatim(
+                            &reason.to_string(),
+                        ));
+                    }
+                }
+                return ControlFlow::Continue(());
+            }
             let previous = ctx
                 .worker
                 .media
