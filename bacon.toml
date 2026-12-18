@@ -1,0 +1,8 @@
+# Pass the affected package, target, features and test filter after --.
+[jobs.affected]
+command = ["cargo", "nextest", "run", "--locked", "--no-tests", "fail", "--test-threads", "2", "--package"]
+env.CARGO_BUILD_JOBS = "2"
+need_stdout = true
+analyzer = "nextest"
+watch = ["Cargo.lock", "crates"]
+on_change_strategy = "wait_then_restart"
