@@ -257,9 +257,9 @@ pub(super) fn plot(
                                     continue;
                                 }
                                 if selected {
-                                    paint_node(window, position, px(4.5), highlight);
+                                    paint_node(window, position, px(4.), highlight);
                                 } else {
-                                    paint_node(window, position, px(4.), color);
+                                    paint_node(window, position, px(3.5), color);
                                 }
                             }
                         } else {
@@ -488,7 +488,7 @@ pub(super) fn plot(
                             ) && let Some([x, y]) = point_position(
                                 &project, &entry, viewport, rect, &all_points[index],
                             ) {
-                                paint_node(window, point(px(x), px(y)), px(5.), highlight);
+                                paint_node(window, point(px(x), px(y)), px(4.5), highlight);
                             } else if alt_held {
                                 if let Some((segment_index, position)) = curve_segment_hit(
                                     &project, &entry, all_points, viewport, rect, pos,
