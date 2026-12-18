@@ -353,7 +353,10 @@ impl EditorView {
         if let Some(track) = self.midi_editor.recorder.target_track() {
             return Some(track);
         }
-        if let Some(selected) = self.selected_track
+        let focus = self
+            .time_selection_monitor()
+            .map_or(self.selected_track, |gesture| gesture.monitor_track);
+        if let Some(selected) = focus
             && self.is_track_armed(selected)
             && project
                 .track(selected)
@@ -364,7 +367,7 @@ impl EditorView {
         self.recording
             .mode
             .first_armed_instrument(self.project_generation, project)
-            .or(self.selected_track)
+            .or(focus)
     }
 
     pub(super) fn reconcile_record_arms(&mut self, project: &Arc<Project>, replaced: bool) {

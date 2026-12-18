@@ -900,6 +900,12 @@ fn empty_lane_drag_selects_time_and_contiguous_tracks_in_either_direction(cx: &m
         ids.push(id);
     }
     let (handle, editor) = editor_window(cx, model.project().clone(), Arc::default());
+    editor.update(cx, |view, _| {
+        view.tracks
+            .selection
+            .select(model.project(), ids[2], false, false);
+        view.selected_track = Some(ids[2]);
+    });
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let lane = |visual: &mut VisualTestContext, id: hex_project::TrackId| {
@@ -930,7 +936,13 @@ fn empty_lane_drag_selects_time_and_contiguous_tracks_in_either_direction(cx: &m
     .expect("range drag restores arrangement focus");
     visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    editor.read_with(cx, |view, _| assert_eq!(view.selected_track_ids(), ids));
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.selected_track_ids(), ids);
+        // Highlight all crossed rows, while Insight and keyboard monitoring
+        // continue to follow the pre-drag selection.
+        assert_eq!(view.project_spectrum_ids(), [ids[2].value()]);
+        assert_eq!(view.live_midi_target_track(model.project()), Some(ids[2]));
+    });
     for id in &ids {
         let selector = Box::leak(format!("selected-track-lane-{}", id.value()).into_boxed_str());
         assert!(
@@ -943,7 +955,9 @@ fn empty_lane_drag_selects_time_and_contiguous_tracks_in_either_direction(cx: &m
     visual.simulate_mouse_move(shrink, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
-        assert_eq!(view.selected_track_ids(), ids[..2])
+        assert_eq!(view.selected_track_ids(), ids[..2]);
+        assert_eq!(view.project_spectrum_ids(), [ids[2].value()]);
+        assert_eq!(view.live_midi_target_track(model.project()), Some(ids[2]));
     });
     visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
@@ -953,6 +967,11 @@ fn empty_lane_drag_selects_time_and_contiguous_tracks_in_either_direction(cx: &m
         assert_eq!(selection.tracks(), ids);
         assert!(selection.end() > selection.start());
         assert_eq!(view.selected_track, Some(ids[3]));
+        assert_eq!(view.live_midi_target_track(model.project()), Some(ids[3]));
+        assert_eq!(
+            view.project_spectrum_ids(),
+            ids.iter().map(|id| id.value()).collect::<Vec<_>>()
+        );
         assert_eq!(
             view.selected_track_ids(),
             ids,

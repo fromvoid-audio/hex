@@ -8,6 +8,13 @@ use crate::editor::{
 };
 
 impl EditorView {
+    pub(in crate::editor) fn time_selection_monitor(&self) -> Option<&TimeSelectionGesture> {
+        let gesture = self.interaction.time_selection_gesture.as_ref()?;
+        (gesture.generation == self.project_generation
+            && gesture.revision == self.state.as_ref()?.revision)
+            .then_some(gesture)
+    }
+
     /// Actual selection choices supersede pending ACK side effects, even when
     /// the user returns to identical coordinates. Exhaustion stays invalid for
     /// this view's lifetime; never reuse an epoch or cancel the canonical edit.
@@ -217,6 +224,8 @@ impl EditorView {
         }));
         self.interaction.time_selection = Some(selection);
         self.interaction.time_selection_gesture = Some(TimeSelectionGesture {
+            monitor_track: self.selected_track,
+            spectrum_ids: self.project_spectrum_ids().into(),
             selection,
             generation,
             revision,
@@ -348,6 +357,8 @@ impl EditorView {
         self.interaction.loop_start_over_clip = None;
         self.interaction.time_selection = Some(selection);
         self.interaction.time_selection_gesture = Some(TimeSelectionGesture {
+            monitor_track: self.selected_track,
+            spectrum_ids: self.project_spectrum_ids().into(),
             selection,
             generation,
             revision,
@@ -405,6 +416,8 @@ impl EditorView {
             return false;
         };
         self.interaction.time_selection_gesture = Some(TimeSelectionGesture {
+            monitor_track: self.selected_track,
+            spectrum_ids: self.project_spectrum_ids().into(),
             selection: TimeSelection {
                 anchor_track: Some(first.id()),
                 end_track: Some(last.id()),
@@ -508,6 +521,8 @@ impl EditorView {
         self.interaction.time_selection = Some(selection);
         self.interaction.time_selection_project_scope = false;
         self.interaction.time_selection_gesture = Some(TimeSelectionGesture {
+            monitor_track: self.selected_track,
+            spectrum_ids: self.project_spectrum_ids().into(),
             selection,
             generation,
             revision,
@@ -556,7 +571,7 @@ impl EditorView {
         y: f32,
         free: bool,
     ) -> bool {
-        let Some(mut gesture) = self.interaction.time_selection_gesture else {
+        let Some(mut gesture) = self.interaction.time_selection_gesture.clone() else {
             return false;
         };
         let Some(state) = self.state.as_ref() else {
@@ -637,6 +652,7 @@ impl EditorView {
             self.retire_section_pointer_context_for_range();
         }
         self.interaction.time_selection = Some(next);
+        let mute_brush = gesture.mute_brush;
         self.interaction.time_selection_gesture = Some(gesture);
         if !self.interaction.time_selection_project_scope
             && let (Some(anchor), Some(track)) = (next.anchor_track, track)
@@ -644,7 +660,7 @@ impl EditorView {
             self.select_lane_span(anchor, track);
         }
         self.selected_clip = None;
-        if !gesture.mute_brush {
+        if !mute_brush {
             self.sync_clip_editor_time_selection(false);
         }
         true

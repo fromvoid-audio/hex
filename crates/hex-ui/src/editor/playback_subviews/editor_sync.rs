@@ -17,6 +17,7 @@ impl EditorView {
             || self
                 .interaction
                 .time_selection_gesture
+                .as_ref()
                 .is_some_and(|gesture| gesture.tail_press.is_none() || gesture.moved)
             || self.interaction.clip_paint_gesture.is_some()
     }

@@ -49,6 +49,7 @@ impl EditorView {
         let pending_tail = self
             .interaction
             .time_selection_gesture
+            .as_ref()
             .is_some_and(|gesture| gesture.tail_press.is_some() && !gesture.moved);
         let Some(horizon) = self.state.as_ref().map(|state| state.timeline_frames) else {
             return false;
@@ -133,6 +134,7 @@ impl EditorView {
         if let Some(gesture) = self
             .interaction
             .time_selection_gesture
+            .as_ref()
             .filter(|g| g.tail_press.is_some())
         {
             return Some((
@@ -143,6 +145,7 @@ impl EditorView {
         if let Some(gesture) = self
             .interaction
             .time_selection_gesture
+            .as_ref()
             .filter(|g| g.locator_strip_press)
         {
             if !y.is_finite()
