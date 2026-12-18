@@ -12,6 +12,8 @@ use hex_session::automation_pass::{
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering::Acquire;
 
+pub(super) const WRITE_TINT_OPACITY: f32 = 0.42;
+
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum WriteStyle {
     #[default]

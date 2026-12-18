@@ -322,7 +322,7 @@ impl EditorView {
                         active_theme,
                         theme::PaletteRole::Recording,
                     )))
-                    .opacity(0.22),
+                    .opacity(crate::editor::automation_modes::WRITE_TINT_OPACITY),
             );
         }
         if self.tracks.automation_view.enabled {
