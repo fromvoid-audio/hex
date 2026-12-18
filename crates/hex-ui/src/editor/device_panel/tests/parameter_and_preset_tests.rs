@@ -188,7 +188,7 @@ fn hovering_a_device_meter_updates_its_tooltip_live_and_ticks_while_decaying(
         .advance_clock(std::time::Duration::from_secs(1));
     visual.run_until_parked();
 
-    let quiet_bounds = visual
+    visual
         .debug_bounds(tooltip_selector)
         .expect("hovered device meter tooltip");
     editor.read_with(&visual, |view, cx| {
@@ -200,22 +200,32 @@ fn hovering_a_device_meter_updates_its_tooltip_live_and_ticks_while_decaying(
             !super::super::tick_hovered_meter(view, cx),
             "silent meter needs no decay redraws"
         );
+        let tooltip = view.device_panel.meter_views[&device]
+            .read(cx)
+            .tooltip_for_test();
+        assert!(
+            tooltip.contains("output peak l −∞ · r −∞ dbfs"),
+            "{tooltip}"
+        );
     });
 
     // Feed live output peaks while the pointer stays stationary: the visible
-    // tooltip updates in place (wider than `−∞`) and requests decay ticks.
+    // tooltip updates in place and requests decay ticks.
     meter.observe_output(&[[0.125, 0.0625]]);
     editor.update(&mut visual, |_, cx| cx.notify());
     visual.run_until_parked();
 
-    let active_bounds = visual
+    visual
         .debug_bounds(tooltip_selector)
         .expect("tooltip remains visible during live peak update");
-    assert!(
-        active_bounds.size.width > quiet_bounds.size.width,
-        "expected tooltip width to grow for live dBFS numbers: quiet={quiet_bounds:?}, active={active_bounds:?}"
-    );
     editor.read_with(&visual, |view, cx| {
+        let tooltip = view.device_panel.meter_views[&device]
+            .read(cx)
+            .tooltip_for_test();
+        assert!(
+            tooltip.contains("output peak l -18.06 · r -24.08 dbfs"),
+            "{tooltip}"
+        );
         assert!(
             super::super::tick_hovered_meter(view, cx),
             "hovered decaying meter keeps repainting until it settles"
@@ -672,6 +682,11 @@ fn modulation_panel_maps_delay_feedback_mix_and_oscillator_without_changing_auth
     pump_until(&editor, cx, |view| slot(view).is_some());
     visual.run_until_parked();
     let source = editor.read_with(cx, |view, _| slot(view).unwrap());
+    click(
+        &mut visual,
+        format!("delay-lfo-expand-{}", device.value()),
+        false,
+    );
     click(&mut visual, format!("lfo-{}-map", source.value()), true);
     let key = |id: ParameterId| format!("map-target-{}-{}", device.value(), id.value());
     assert!(
@@ -679,16 +694,27 @@ fn modulation_panel_maps_delay_feedback_mix_and_oscillator_without_changing_auth
             .debug_bounds(Box::leak(key(TIME).into_boxed_str()))
             .is_none()
     );
-    let routes = |view: &EditorView| {
-        view.state
-            .as_ref()
-            .unwrap()
-            .project
-            .device(device)
-            .unwrap()
-            .modulation()
-            .routes()
-            .to_vec()
+    let assert_routes = |view: &EditorView, targets: &[ParameterId]| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let current = view.state.as_ref().unwrap().project.device(device).unwrap();
+        assert_eq!(current.state(), &original);
+        let routes = current.modulation().routes();
+        assert_eq!(
+            routes.len(),
+            targets.len(),
+            "expected {targets:?}, got {routes:?}"
+        );
+        for (route, &id) in routes.iter().zip(targets) {
+            assert_eq!(route.source, source);
+            assert_eq!(
+                route.destination,
+                ModulationDestination::Device {
+                    device_type: TYPE_ID,
+                    target: DeviceAutomationTarget::Parameter(id),
+                    vst3_class: None,
+                }
+            );
+        }
     };
     assert_eq!(
         editor.read_with(cx, |view, _| view.device_panel.mapping_source),
@@ -697,19 +723,6 @@ fn modulation_panel_maps_delay_feedback_mix_and_oscillator_without_changing_auth
             super::super::modulators::MappingOutput::main(source)
         ))
     );
-    let strip = visual.debug_bounds("device-modulator-panel").unwrap();
-    visual.simulate_event(gpui::ScrollWheelEvent {
-        position: point(strip.right() + px(5.0), strip.center().y),
-        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-100.0))),
-        ..Default::default()
-    });
-    visual.run_until_parked();
-    click(
-        &mut visual,
-        format!("delay-lfo-expand-{}", device.value()),
-        false,
-    );
-    visual.run_until_parked();
     let targets = [FEEDBACK, DRY_WET, LFO_DELAY, LFO_RATE];
     let body = Box::leak(format!("device-body-{}", device.value()).into_boxed_str());
     let shell = Box::leak(format!("device-shell-{}", device.value()).into_boxed_str());
@@ -737,30 +750,23 @@ fn modulation_panel_maps_delay_feedback_mix_and_oscillator_without_changing_auth
             visible.contains(&bounds.center()),
             "{parameter:?} at {bounds:?} outside {visible:?}"
         );
-        click(&mut visual, key(parameter), false);
-        assert!(
-            editor.read_with(cx, |view, _| view.worker_requests_pending > 0
-                || !view.pending_requests.is_empty()
-                || routes(view).len() == index + 1),
-            "Delay parameter {parameter:?} at {bounds:?} did not dispatch",
+        visual.simulate_mouse_move(bounds.center(), None, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(
+            visual.rendered_cursor_style(),
+            Some(gpui::CursorStyle::ResizeUpDown),
+            "mapping {parameter:?} at {bounds:?} within {visible:?}"
         );
-        pump_until(&editor, cx, |view| routes(view).len() == index + 1);
+        visual.simulate_click(bounds.center(), Modifiers::default());
+        pump_until(&editor, cx, |view| !view.edit_pending());
+        editor.read_with(cx, |view, _| assert_routes(view, &targets[..=index]));
         visual.run_until_parked();
     }
+
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |view| !view.edit_pending());
     editor.read_with(cx, |view, _| {
-        let current = view.state.as_ref().unwrap().project.device(device).unwrap();
-        assert_eq!(current.state(), &original);
-        for (route, id) in routes(view).iter().zip(targets) {
-            assert_eq!(route.source, source);
-            assert_eq!(
-                route.destination,
-                ModulationDestination::Device {
-                    device_type: TYPE_ID,
-                    target: DeviceAutomationTarget::Parameter(id),
-                    vst3_class: None,
-                }
-            );
-        }
+        assert_routes(view, &targets[..targets.len() - 1])
     });
 }
 
