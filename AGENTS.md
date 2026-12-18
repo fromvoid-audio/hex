@@ -231,10 +231,16 @@ full disks with a useful error and a defined recovery path.
 5. **Test proportionally.** Musical scheduling, DSP, persistence, graph ownership,
    and recording need meaningful tests. Include malformed inputs and boundary
    cases. Do not add tests that merely mirror implementation or make cosmetic
-   edits require unrelated test suites. For every reported bug, add or strengthen a
-   focused regression test at the owning boundary: reproduce the failure before
-   the fix and pass after it. Test observable behavior, not the implementation's
-   shape. If reliable automation is currently unavailable, document the concrete
+   edits require unrelated test suites.
+   **Develop test-first.** Before implementing a fix or changing behavior, write
+   or strengthen a focused test at the owning boundary. Reuse an existing test
+   if it already reproduces the problem. Run it and confirm it fails for the
+   intended behavioral reason. Implement the smallest correct change, verify
+   the test passes, then clean up and rerun the affected suites. Record the
+   before and after results in the PR. For behavior-preserving refactors, first
+   establish passing coverage of the behavior to preserve. Test observable
+   behavior independently of implementation details.
+   If reliable automation is currently unavailable, document the concrete
    limitation and a follow-up in Pulse; retain the manual reproducer instead of
    inventing a weak test.
    Keep the suite clean and lean: reuse existing fixtures and coverage, prefer a
@@ -375,6 +381,9 @@ Use the commands and current runner limitations in `docs/local-ci.md`. Until the
 selector supports a boundary, a reviewed change-based check set with recorded
 reasoning qualifies a merge under this policy; do not label it a runner-certified
 plan or edit a report to make it qualify. Quick/edit output alone is insufficient.
+Use Bacon for affected tests while editing. Reuse completed green results for
+the same inputs and scope, then run remaining boundary and consumer checks
+before merge. A silent, stopped, pending, stale or empty watch run proves nothing.
 For prose-only changes, review links, paths, examples and rule consistency; no
 native rebuild is needed. Re-run affected checks after material repairs. Preserve
 prior evidence when its relevant source, contracts, configuration, dependencies
