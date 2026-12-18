@@ -7903,9 +7903,11 @@ fn held_variation_retargets_and_restores_the_original_mix() {
     )));
     assert!(imported.error.is_none());
     let (applied, _) = h.applied(applied);
+    // Keep the pitch filter inside constant source material. Its taps read
+    // silence before frame zero, where a flat gain reference is invalid.
     let original = h.run(Request::Edit(Command::from(TrackCommand::SetLoopRegion {
-        start: 0,
-        end: 8192,
+        start: 8192,
+        end: 16_384,
         enabled: true,
     })));
     let (applied, metadata) = h.applied(applied);
@@ -7921,7 +7923,7 @@ fn held_variation_retargets_and_restores_the_original_mix() {
         .as_mut()
         .unwrap()
         .control
-        .command(PlaybackCommand::Play)
+        .command(PlaybackCommand::PlayFrom(8192))
         .unwrap();
     assert_loop_pcm(&h, 0.25);
     let mut last = applied;
@@ -7933,7 +7935,11 @@ fn held_variation_retargets_and_restores_the_original_mix() {
             report.source_origin,
             ResidentSourceOrigin::ClipVariationPreview
         );
-        assert_loop_pcm(&h, 0.25 * 10_f32.powf(db as f32 / 20000.));
+        // Observe the seam on every run, independent of publication timing.
+        let level = 0.25 * 10_f32.powf(db as f32 / 20000.);
+        for _ in 0..8192 / 64 {
+            assert_loop_pcm(&h, level);
+        }
     }
     let query = h.run(Request::QueryDeviceAutomationCloseSafety { request_id: 1 });
     assert_eq!(query.state.project, original.state.project);
