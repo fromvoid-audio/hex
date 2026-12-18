@@ -210,6 +210,7 @@ pub(in crate::editor) fn apply_result(
             return true;
         }
         panel.scrollbar.invalidate();
+        panel.complete_inventory = current_source;
         panel.source = Some(source);
         panel.descriptor_signature = Some(descriptor_signature);
         panel.total = Some(result.total);

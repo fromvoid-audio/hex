@@ -23,6 +23,7 @@ mod transform_box;
 #[path = "device_automation/unit_tests.rs"]
 mod unit_tests;
 mod vst3;
+mod vst3_input;
 
 use super::pending_edit::{Disposition, Receipt};
 use super::{EditorView, ViewState, device_panel::DevicePanelOwner as Owner};

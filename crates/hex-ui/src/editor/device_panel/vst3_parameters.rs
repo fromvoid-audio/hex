@@ -397,6 +397,7 @@ struct Panel {
     cache_needs_save: bool,
     cache_error: Option<String>,
     query: PluginParameterQuery,
+    complete_inventory: Option<AppliedAudioSource>,
     source: Option<hex_lattice_contract::ForeignProcessorBinding>,
     descriptor_signature: Option<[u8; 32]>,
     total: Option<u16>,

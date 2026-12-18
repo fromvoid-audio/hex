@@ -2658,6 +2658,84 @@ fn vst3_first_lane_menu_arms_and_disarms_the_raw_zero_knob(cx: &mut TestAppConte
     editor.read_with(&visual, |view, _| {
         assert!(!view.vst3_automation_arm_selected(device, [2; 16], 0));
     });
+    editor.update(&mut visual, |view, _| {
+        use hex_session::automation_pass::AutomationPassClock;
+        let context = hex_engine::AudioSourceContext {
+            project_generation: view.project_generation,
+            editor_revision: view.state.as_ref().unwrap().revision,
+        };
+        let mut input = hex_editor_backend::PluginEditorInput {
+            source: hex_audio::prepared::AppliedAudioSource {
+                context,
+                output_identity: 1,
+                audio_revision: 3,
+            },
+            binding: hex_lattice_contract::ForeignProcessorBinding {
+                root: 1,
+                instance: device.value(),
+                graph: 3,
+                epoch: 1,
+            },
+            query: hex_session::service::PluginParameterQuery {
+                context,
+                device,
+                output_identity: 1,
+                request_id: 1,
+                page_first: None,
+            },
+            row: row.clone(),
+            clock: AutomationPassClock {
+                content_frame: 0,
+                performance_frame: 0,
+                loop_pass: 0,
+            },
+            sequence: 1,
+            value: Some(PluginParameterValue::new(0.5).unwrap()),
+            released: false,
+        };
+        view.recording.mode.set_normal_record(false);
+        assert!(!view.record_editor_input(&input));
+        view.recording.mode.set_normal_record(true);
+        view.recording.mode.set_automation_record(false);
+        assert!(!view.record_editor_input(&input));
+        view.recording.mode.set_automation_record(true);
+        for sequence in 1..=16 {
+            input.sequence = sequence;
+            input.clock.content_frame = sequence * 100;
+            input.clock.performance_frame = sequence * 100;
+            input.value = Some(PluginParameterValue::new(sequence as f64 / 20.0).unwrap());
+            assert!(view.record_editor_input(&input));
+        }
+        let target = view.tracks.automation_view.devices.main[0].target;
+        let mut segments = Vec::new();
+        assert_eq!(
+            view.visit_editor_input(target, context.editor_revision, &mut |a, b| segments
+                .push((a, b))),
+            Some((1600, 0.8))
+        );
+        assert_eq!(segments.len(), 15);
+        input.value = None;
+        input.released = true;
+        input.clock.performance_frame = 1700;
+        input.clock.content_frame = 1700;
+        assert!(view.record_editor_input(&input));
+        assert!(view.finish_editor_input(true));
+        let pending = view
+            .tracks
+            .automation_view
+            .devices
+            .pending
+            .as_ref()
+            .expect("pending curve");
+        assert_eq!(pending.target, target);
+        assert!(pending.points.len() < 16);
+        assert!(
+            pending
+                .points
+                .iter()
+                .any(|point| point.outgoing == AutomationInterpolation::Linear)
+        );
+    });
     drop(backend);
     output.publication.close();
 }

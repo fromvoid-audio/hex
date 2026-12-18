@@ -248,6 +248,31 @@ pub(in crate::editor) fn tick(view: &mut EditorView, cx: &mut Context<EditorView
         return;
     };
     let now = Instant::now();
+    // An open editor can move controls outside the visible parameter pages.
+    // Warm the live inventory even when the device panel has been hidden.
+    if view.automation_record_enabled()
+        && !view.device_panel.plugin_editor_windows.is_empty()
+        && let Some(device) =
+            view.device_panel
+                .vst3_parameters
+                .panels
+                .iter()
+                .find_map(|(id, panel)| {
+                    (view
+                        .device_panel
+                        .plugin_editor_windows
+                        .contains(&id.value())
+                        && (panel.complete_inventory != Some(source) || panel.source.is_none())
+                        && !panel.cache_loading
+                        && panel.retry_count <= MAX_AUTOMATIC_RETRIES
+                        && now >= panel.next_query_at
+                        && refreshable_device(view, *id, source))
+                    .then_some(*id)
+                })
+    {
+        submit_query(view, device, None, source, cx);
+        return;
+    }
     let pending_touch =
         view.device_panel
             .vst3_parameters

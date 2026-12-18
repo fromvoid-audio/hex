@@ -217,7 +217,7 @@ impl EditorView {
                 .plugin_history
                 .visit(project.loop_region(), &mut segment);
         }
-        let mut tip = None;
+        let mut tip = self.visit_editor_input(lane, revision, &mut segment);
         for trace in self.visible_native_traces(revision) {
             if trace.matches(lane, project) {
                 tip = trace

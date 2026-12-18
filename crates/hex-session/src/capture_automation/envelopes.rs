@@ -407,6 +407,16 @@ pub(crate) fn recorded_curve(
     base: AutomationValue,
     spans: &[DeviceAutomationTouchSpan],
 ) -> Result<Vec<AutomationPoint>, &'static str> {
+    recorded_points(tempo, existing, base, spans, false)
+}
+
+pub(crate) fn recorded_points(
+    tempo: &hex_project::TempoMap,
+    existing: &[AutomationPoint],
+    base: AutomationValue,
+    spans: &[DeviceAutomationTouchSpan],
+    discrete: bool,
+) -> Result<Vec<AutomationPoint>, &'static str> {
     let mut points = existing.to_vec();
     if points.is_empty() {
         points.push(AutomationPoint {
@@ -427,7 +437,7 @@ pub(crate) fn recorded_curve(
             .checked_sub(1)
             .ok_or(CAPTURE_TIME_ERROR)?;
         let end = tempo.frame_to_beat(frame).map_err(|_| CAPTURE_TIME_ERROR)?;
-        points = splice_through(tempo, &points, &samples, false, end)?;
+        points = splice_through(tempo, &points, &samples, discrete, end)?;
     }
     Ok(points)
 }

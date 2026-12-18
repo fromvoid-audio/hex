@@ -1,7 +1,7 @@
 //! The single native receipt reader also publishes disposable last-touch facts.
-//! One pending fact per admitted device plus one output delivery slot bounds UI
-//! backpressure. Native gesture receipts retain their existing ordered reader;
-//! only the UI projection coalesces. No callback work or canonical edit is added.
+//! Automatic recording has a separate bounded control queue. It timestamps
+//! SDK-confirmed movements at the transport observation when drained. Explicit
+//! recording retains its exact Main receipts and independent draft writer.
 use super::*;
 use hex_audio::plugin_worker::{
     ParameterEdit, ParameterEditKind, RecoveryEdits, StoppedEditProgress,
@@ -143,6 +143,28 @@ pub(super) struct PollSchedule {
     ordinary: usize,
     expedited: usize,
     next_ordinary: Option<Instant>,
+    pub(super) editor_inputs: std::collections::VecDeque<EditorAudioEvent>,
+}
+
+// One value per control poll and parameter. SDK edits in the same poll
+// share a timestamp. Preserve the final value and any following End, even
+// when that End arrives in a separate batch.
+fn movements(edits: &[ParameterEdit]) -> impl Iterator<Item = (ParameterEdit, bool)> + '_ {
+    edits.iter().enumerate().filter_map(|(index, edit)| {
+        use ParameterEditKind::{End, Perform};
+        if !matches!(edit.kind, Perform | End)
+            || edits[index + 1..]
+                .iter()
+                .any(|next| next.id == edit.id && matches!(next.kind, Perform | End))
+        {
+            return None;
+        }
+        let last = edits[..=index]
+            .iter()
+            .rev()
+            .find(|prior| prior.id == edit.id && prior.kind == Perform);
+        Some((last.copied().unwrap_or(*edit), edit.kind == End))
+    })
 }
 
 impl PollSchedule {
@@ -391,6 +413,56 @@ impl Plugins {
                 }
             }
             let binding = source.binding;
+            if live
+                && source.accepted
+                && !source.retiring
+                && receipt_source == active
+                && !batch.edits.as_slice().is_empty()
+                && let Some(clock) = control
+                    .status
+                    .transport_observation()
+                    .filter(|clock| clock.playing && clock.audio_revision == active.audio_revision)
+                && let Some(inventory) = self.observed_parameters.iter().find(|inventory| {
+                    inventory.binding == binding
+                        && inventory.query.context.project_generation
+                            == active.context.project_generation
+                })
+            {
+                let queue = &mut self.parameter_poll.editor_inputs;
+                for (edit, released) in movements(batch.edits.as_slice()) {
+                    let Some(row) = inventory.rows.iter().find(|row| {
+                        row.id == edit.id && row.automation_class.is_some() && row.editable
+                    }) else {
+                        continue;
+                    };
+                    // Control only. Refuse the whole backlog rather than splice
+                    // together two unrelated prefixes after UI starvation.
+                    if queue.len() >= 128 {
+                        queue.clear();
+                        queue.push_back(EditorAudioEvent::PluginEditorInput(None));
+                        break;
+                    }
+                    let value = (edit.kind == ParameterEditKind::Perform)
+                        .then(|| PluginParameterValue::new(edit.normalized).ok())
+                        .flatten();
+                    queue.push_back(EditorAudioEvent::PluginEditorInput(Some(Box::new(
+                        hex_editor_backend::PluginEditorInput {
+                            source: active,
+                            binding,
+                            query: inventory.query,
+                            row: row.clone(),
+                            clock: hex_session::automation_pass::AutomationPassClock {
+                                content_frame: clock.arrangement_frame,
+                                performance_frame: clock.performance_frame,
+                                loop_pass: clock.loop_state.map_or(0, |state| state.pass),
+                            },
+                            sequence: edit.sequence,
+                            value,
+                            released,
+                        },
+                    ))));
+                }
+            }
             self.observe_recording_order(binding, batch.edits.as_slice());
             if requested_recovery
                 && batch.pending_latency_restart.is_some()
@@ -459,6 +531,9 @@ impl Plugins {
     }
 
     pub fn take_parameter_touch(&mut self) -> Option<EditorAudioEvent> {
+        if let Some(input) = self.parameter_poll.editor_inputs.pop_front() {
+            return Some(input);
+        }
         self.sources.iter_mut().find_map(|source| {
             let touch = source.pending_touch.take()?;
             (source.accepted && !source.retiring).then_some(
@@ -782,6 +857,14 @@ mod tests {
             })
         );
         assert_eq!(latest_touch(source, &edits[2..]), None);
+        assert_eq!(
+            movements(&edits[2..]).collect::<Vec<_>>(),
+            vec![(edits[2], true)]
+        );
+        assert_eq!(
+            movements(&edits).collect::<Vec<_>>(),
+            vec![(edits[0], true)]
+        );
         assert_eq!(
             latest_touch(source, &edits[..1]).unwrap().value,
             Some(PluginParameterValue::new(0.625).unwrap())

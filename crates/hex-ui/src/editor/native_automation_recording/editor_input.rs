@@ -77,6 +77,21 @@ impl Recorder {
         });
     }
 
+    pub(in crate::editor) fn captures_editor_parameter(
+        &self,
+        device: DeviceId,
+        parameter: u32,
+    ) -> bool {
+        self.editor_take.is_some_and(|take| {
+            !take.cancelling
+                && take.arm.target.device() == device
+                && match take.arm.target {
+                    PluginEditorRecordingTarget::Single { parameter: id, .. } => id == parameter,
+                    PluginEditorRecordingTarget::Group(group) => group.ids().contains(&parameter),
+                }
+        })
+    }
+
     pub(in crate::editor) fn writing_device(&self) -> Option<DeviceId> {
         if let Some(touch) = &self.touch {
             return (touch.phase == Phase::Delivering

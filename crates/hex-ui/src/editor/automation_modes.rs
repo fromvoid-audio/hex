@@ -63,7 +63,7 @@ impl ConsoleAutomationState {
 }
 
 /// A Touch toggle occupies one scheduled frame, even at the last frame of a loop.
-fn toggle_end(
+pub(super) fn toggle_end(
     clock: AutomationPassClock,
     region: Option<hex_project::LoopRegion>,
 ) -> Option<AutomationPassClock> {
@@ -140,7 +140,7 @@ impl EditorView {
         self.automation_write_mode()
     }
 
-    fn current_pass_clock(&self) -> Option<AutomationPassClock> {
+    pub(super) fn current_pass_clock(&self) -> Option<AutomationPassClock> {
         // The displayed cursor is latency-compensated. Automation is scheduled
         // against the applied graph's matching arrangement and performance clocks.
         let observation = self.capture_transport_snapshot().1?;
@@ -333,6 +333,7 @@ impl EditorView {
     /// flushes any active Touch/Latch console pass cleanly before transport
     /// teardown so recorded moves commit instead of being cancelled/discarded.
     pub(in crate::editor) fn finish_automation_pass_before_stop(&mut self) -> bool {
+        self.finish_editor_input(true);
         if let Err(reason) = self.finish_graph_pair() {
             self.error = Some(reason.into());
         }
