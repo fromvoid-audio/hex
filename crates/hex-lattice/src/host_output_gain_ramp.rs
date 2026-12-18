@@ -240,8 +240,8 @@ pub(super) fn inherit(entry: &mut crate::RuntimeEntry, old: Option<&crate::Runti
             && !matches!(entry.runtime, RuntimeOwnership::Foreign(_))
             && !matches!(old.runtime, RuntimeOwnership::Foreign(_))
             && entry.runtime.can_inherit_from(&old.runtime);
-        let new_automated = entry.automation.has_host_target(HostOutputGain);
-        let old_automated = old.automation.has_host_target(HostOutputGain);
+        let new_automated = entry.automation.has_output_gain_curve();
+        let old_automated = old.automation.has_output_gain_curve();
         if new_automated || old_automated {
             let bypass_compatible = entry.bypassed == old.bypassed
                 || (entry.algorithmic_latency_frames == Some(0)
