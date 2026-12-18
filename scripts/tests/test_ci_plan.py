@@ -1783,11 +1783,17 @@ class SingleRunFeatureTests(unittest.TestCase):
                 probe = probes[0]
                 self.assertIn("--lib", probe.argv)
                 self.assertTrue(probe.requires_tests)
+                fallback = ci.sharded_fallback_argv(probe.argv, requires_tests=probe.requires_tests)
+                self.assertIsNotNone(fallback)
+                self.assertNotIn("--allow-empty", fallback)
+                self.assertIn("--no-tests=fail", ci.nextest_argv(probe.argv))
                 if module == "lib.rs":
                     self.assertIn(probe, ci.FULL_STEPS)
                     self.assertNotIn("--", probe.argv)
                 else:
-                    self.assertIn("native_audio::tests::" + Path(module).stem + "::", probe.argv)
+                    selected = "native_audio::tests::" + Path(module).stem + "::"
+                    self.assertIn(selected, probe.argv)
+                    self.assertIn(selected, fallback)
 
     def test_workspace_reviewed_additive_features_fold_and_keep_allocation_probe_isolated(self):
         root, inventory = self.live()
