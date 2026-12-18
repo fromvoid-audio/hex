@@ -146,3 +146,65 @@ fn measure_manual_width_retarget() {
         }
     }
 }
+
+#[test]
+fn live_width_retargets_and_returns_to_base_without_smoothing_authored_steps() {
+    struct Width(Option<f32>, bool, bool);
+    impl NativeParameterAutomation for Width {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &[parameter::WIDTH]
+        }
+        fn value_at(&self, id: ParameterId, _: usize) -> Option<ParameterValue> {
+            self.0
+                .filter(|_| id == parameter::WIDTH)
+                .map(ParameterValue::Float)
+        }
+        fn has_sample_rate_modulation(&self, id: ParameterId) -> bool {
+            id == parameter::WIDTH && self.2
+        }
+        fn is_live_transient_override(&self, id: ParameterId) -> bool {
+            id == parameter::WIDTH && self.1
+        }
+    }
+
+    let mut runtime = UtilityDefinition::prepare_owned_automated_filter_for_parameters(
+        &UTILITY_DEFINITION.default_state().unwrap(),
+        48_000,
+        &[parameter::WIDTH],
+    )
+    .unwrap()
+    .create_runtime();
+    let mut block = |width: Width, count: usize| {
+        let mut frames = vec![[0.25, -0.125]; count];
+        runtime
+            .process_block_with_automation(
+                &mut frames,
+                None,
+                &width,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        frames
+    };
+    let mut previous = block(Width(None, false, false), 1)[0];
+    for (width, blocks, expected) in [
+        (Some(0.0), 2, 0.15625),
+        (Some(2.0), 4, 0.4375),
+        (None, 4, 0.25),
+    ] {
+        for _ in 0..blocks {
+            for frame in block(Width(width, width.is_some(), false), 60) {
+                for channel in 0..2 {
+                    assert!(
+                        (frame[channel] - previous[channel]).abs() < 0.005,
+                        "{previous:?} to {frame:?}"
+                    );
+                }
+                previous = frame;
+            }
+        }
+        assert!((previous[0] - expected).abs() < 2e-6);
+    }
+    assert_eq!(block(Width(Some(0.0), false, false), 1)[0], [0.0625; 2]);
+    assert_eq!(block(Width(Some(1.0), true, true), 1)[0], [0.25, -0.125]);
+}

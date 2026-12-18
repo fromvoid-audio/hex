@@ -184,6 +184,7 @@ impl UtilityDefinition {
             pre_gain: StereoMatrix::identity(),
             post_gain: StereoMatrix::identity(),
             width_ramp: None,
+            live_width: false,
         };
         let (matrix, filters) = automation.configuration(None, 0, sample_rate, None)?;
         let filters = filters.ok_or(DeviceContractError::InvalidDescriptor)?;
@@ -298,6 +299,7 @@ pub(crate) struct UtilityAutomation {
     pub(super) pre_gain: StereoMatrix,
     pub(super) post_gain: StereoMatrix,
     pub(super) width_ramp: Option<UtilityRamp>,
+    live_width: bool,
 }
 
 /// Five-millisecond ramp for a direct Utility control retarget, backed by
@@ -342,7 +344,9 @@ impl UtilityAutomation {
             pre_gain,
             post_gain,
             width_ramp,
+            live_width,
         } = self;
+        let _: &bool = live_width;
         controls.check_inline(UtilityControls::check_inline);
         effective.check_inline();
         let _: (&StereoMatrix, &StereoMatrix, &StereoMatrix) = (matrix, pre_gain, post_gain);
@@ -353,7 +357,10 @@ impl UtilityAutomation {
     pub(crate) fn inherit(&mut self, previous: &Self, sample_rate: u32) {
         let target_width = self.controls.base().settings().width;
         let previous_width = previous.effective.width;
-        self.width_ramp = if self.controls.admitted(2) {
+        self.live_width = previous.live_width;
+        self.width_ramp = if self.live_width {
+            previous.width_ramp
+        } else if self.controls.admitted(2) {
             None
         } else if !previous.controls.admitted(2)
             && target_width == previous.controls.base().settings().width
@@ -388,6 +395,37 @@ impl UtilityAutomation {
     ) -> Result<crate::parameter_binding::Resolved<14>, DeviceContractError> {
         self.controls.resolve(&BINDINGS, values)
     }
+    /// Live gestures update the installed graph, so history transfer alone
+    /// cannot start a ramp. An authored lane owns its exact sample timing.
+    pub(crate) fn prepare_width(
+        &mut self,
+        values: &dyn hex_lattice::NativeParameterAutomation,
+        rate: u32,
+    ) {
+        let live = values.is_live_transient_override(parameter::WIDTH)
+            && !values.has_sample_rate_modulation(parameter::WIDTH);
+        if !live && !self.live_width && self.width_ramp.is_none() {
+            return;
+        }
+        let releasing = self.live_width && !live;
+        self.live_width = live;
+        let target = match values.value_at(parameter::WIDTH, 0) {
+            Some(ParameterValue::Float(width)) if live => width,
+            None if releasing => self.controls.base().settings().width,
+            None => return,
+            Some(_) => {
+                self.width_ramp = None;
+                return;
+            }
+        };
+        if self
+            .width_ramp
+            .is_none_or(|ramp| ramp.ramp.target() != f64::from(target))
+        {
+            self.width_ramp = UtilityRamp::new(self.effective.width, target, rate);
+        }
+    }
+
     pub(crate) fn has_width_ramp(&self) -> bool {
         self.width_ramp.is_some()
     }
@@ -561,6 +599,7 @@ impl UtilityAutomation {
         };
         if reset {
             self.controls.reset();
+            self.live_width = false;
         } else if let Some(pending) = pending {
             self.controls.install(pending);
         }
