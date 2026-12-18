@@ -393,20 +393,13 @@ fn signed_musical_moves_preserve_the_scope_and_its_read_phase() {
         let original = before.clip(clip).unwrap();
         let root = original.audio_event_root();
         let events = original.editable_audio_events().unwrap();
-        let source = if looping {
-            assert_eq!(
-                events.events.len(),
-                1,
-                "looped scope edits must not split audio events"
-            );
-            &events.events[0]
-        } else {
-            events
-                .events
-                .iter()
-                .find(|event| event.start == root.view_start)
-                .unwrap()
+        // A scope and its play marker change the read window. Neither
+        // creates a source event at the visible start, even in Once mode.
+        let [source] = events.events.as_slice() else {
+            panic!("scope edits must keep the original event intact");
         };
+        assert_eq!(source.start, 0);
+        assert!(source.start < root.view_start && root.view_start < source.end);
         let (first, last) = before
             .audio_event_drag_bounds(clip, source.start, source.end)
             .unwrap();
