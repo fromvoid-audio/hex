@@ -71,8 +71,9 @@ pub(super) enum EntryKey {
     Root {
         domain: Arc<AudioClipDomain>,
         tempo: Option<Arc<hex_project::TempoMap>>,
-        /// `None` when the processing origin is translation-free (see
-        /// `translation_free_origin`): every such origin renders identical PCM.
+        /// A single-span warp can share a render across fractional origins
+        /// only when both endpoints quantize to the same output length.
+        frames: u64,
         origin: Option<i128>,
     },
     Group {
@@ -415,11 +416,12 @@ impl AudioTransformPreparation {
         edit: &AudioClipEdit,
         tempo: &Option<Arc<hex_project::TempoMap>>,
         origin: Option<i128>,
+        frames: u64,
         asset: &Asset,
     ) -> Result<Option<Audio>, Invalid> {
         self.lookup_key(source, asset, |key| {
-            matches!(key, EntryKey::Root { domain, tempo: retained, origin: at }
-                if *at == origin && retained.as_deref() == tempo.as_deref()
+            matches!(key, EntryKey::Root { domain, tempo: retained, origin: at, frames: length }
+                if *length == frames && *at == origin && retained.as_deref() == tempo.as_deref()
                     && (Arc::ptr_eq(domain, &edit.domain) || domain == &edit.domain
                         || (origin.is_none() && same_translated_domain(domain, &edit.domain))))
         })
