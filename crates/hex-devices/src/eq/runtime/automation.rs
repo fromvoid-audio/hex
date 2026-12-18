@@ -1,6 +1,6 @@
 //! Exact shared grants resolve stable node identities on control. Borrowed typed
-//! values are validated at every original frame offset; node targets refresh at
-//! the existing 64-frame coefficient cadence and use its existing ramp/history law.
+//! values are validated once for proven constants and at every offset otherwise.
+//! Node targets retain the 64-frame coefficient cadence and ramp/history law.
 //! Cold held targets start canonically. Missing values select immutable Base.
 //! Granted fields override historical opaque lanes, including Base; ungranted
 //! historical fields still use their original clock. No authored lane is erased.
@@ -341,7 +341,6 @@ impl EqRuntime {
         let mut bindings = [ResolvedBinding::Configured(0); MAX_PARAMETERS_PER_DEVICE];
         let mut live_grants = [None; hex_lattice::MAX_TRANSIENT_BATCH];
         let mut live_count = 0usize;
-        let mut has_gain_or_mode = false;
         let mut modulated_node_mask = 0_u64;
         let mut preflight_nodes = Nodes::new(&self.configuration);
         let mut nodes = Nodes::new(&self.configuration);
@@ -366,8 +365,6 @@ impl EqRuntime {
                         if is_modulated {
                             modulated_node_mask |= 1_u64 << index;
                         }
-                    } else {
-                        has_gain_or_mode = true;
                     }
                 }
                 Err(_) => {
@@ -384,22 +381,52 @@ impl EqRuntime {
                     if let Some((index, field)) = grant.node {
                         preflight_nodes.add_live_node_field(&self.configuration, index, field);
                         nodes.add_live_node_field(&self.configuration, index, field);
-                    } else {
-                        has_gain_or_mode = true;
                     }
                 }
             }
         }
         let active_bindings = &bindings[..ids.len()];
         let mut readings = [None; MAX_PARAMETERS_PER_DEVICE];
-        // Preflight every frame offset on the stack before mutating filter
-        // histories, gain state, or the caller's audio buffer.
-        for offset in 0..frames.len() {
-            values.values_at(offset, &mut readings[..ids.len()])?;
-            for (&reading, &binding) in readings[..ids.len()].iter().zip(active_bindings) {
+        // A prepared chain can grant every EQ control for live editing while
+        // none of those controls is being driven. Keep idle bands on the
+        // steady renderer only once they actually target the authored state.
+        let readings = &mut readings[..ids.len()];
+        let constant =
+            !frames.is_empty() && values.constant_block_values(frames.len(), readings)?;
+        if constant
+            && readings.iter().all(Option::is_none)
+            && self.configuration.lanes.is_empty()
+            && nodes.live_mask == 0
+            && modulated_node_mask == 0
+            && !values.has_sample_rate_modulation(OUTPUT_GAIN)
+            && self
+                .configuration
+                .nodes
+                .iter()
+                .enumerate()
+                .all(|(i, node)| {
+                    self.bands[i].target == self.configuration.authored_stages[i]
+                        && self.bands[i].shape == node.kind as u8
+                        && self.effective_enabled[i] == node.enabled
+                        && self.effective_banks[i] == node.bank
+                })
+        {
+            self.process(frames, clock, bypassed);
+            return Ok(());
+        }
+        // Finish validation before mutating histories or caller audio.
+        let mut has_gain_or_mode = false;
+        let validation_frames = if constant { 1 } else { frames.len() };
+        for offset in 0..validation_frames {
+            if !constant {
+                values.values_at(offset, readings)?;
+            }
+            for (&reading, &binding) in readings.iter().zip(active_bindings) {
                 let grant = self.resolve_grant(binding, &live_grants)?;
                 if let Some(value) = reading {
                     grant.descriptor.validate(value)?;
+                    // Idle gain and mode grants allow node-only chunk processing.
+                    has_gain_or_mode |= grant.node.is_none();
                     if let Some((index, field)) = grant.node
                         && let Some(patch) = preflight_nodes.patches[index].as_mut()
                     {
@@ -440,13 +467,10 @@ impl EqRuntime {
             let mut chunk_start = 0;
             while chunk_start < frames.len() {
                 if has_nodes && self.frame_refreshes_nodes(clock, chunk_start, automated) {
-                    values.values_at(chunk_start, &mut readings[..ids.len()])?;
-                    self.apply_node_readings(
-                        &readings[..ids.len()],
-                        active_bindings,
-                        &live_grants,
-                        &mut nodes,
-                    )?;
+                    if !constant {
+                        values.values_at(chunk_start, readings)?;
+                    }
+                    self.apply_node_readings(readings, active_bindings, &live_grants, &mut nodes)?;
                 }
                 let chunk_end =
                     self.next_node_refresh_offset(clock, chunk_start, frames.len(), automated);
@@ -463,7 +487,9 @@ impl EqRuntime {
             return Ok(());
         }
         for (offset, frame) in frames.iter_mut().enumerate() {
-            values.values_at(offset, &mut readings[..ids.len()])?;
+            if !constant {
+                values.values_at(offset, readings)?;
+            }
             let mut targets = Targets {
                 gain: self.configuration.gain,
                 mode: self.configuration.mode,
@@ -471,7 +497,7 @@ impl EqRuntime {
             };
             let mut authored_gain = false;
             let update_nodes = has_nodes && self.frame_refreshes_nodes(clock, offset, automated);
-            for (&reading, &binding) in readings[..ids.len()].iter().zip(active_bindings) {
+            for (&reading, &binding) in readings.iter().zip(active_bindings) {
                 let grant = self.resolve_grant(binding, &live_grants)?;
                 if let Some((index, field)) = grant.node {
                     if update_nodes && let Some(patch) = nodes.patches[index].as_mut() {
@@ -911,6 +937,62 @@ mod clock_tests {
             rt.process_block_with_automation(&mut seek, Some(&Clock(0)), &Held, &R)
                 .unwrap();
             assert_eq!(seek, expected);
+        }
+    }
+
+    #[test]
+    fn idle_eq_grants_use_block_proof_and_restore_after_a_sweep() {
+        struct Lane {
+            ids: [ParameterId; 1],
+            reads: std::cell::Cell<usize>,
+            proof: bool,
+            frequency: Option<f32>,
+        }
+        impl NativeParameterAutomation for Lane {
+            fn parameter_ids(&self) -> &[ParameterId] {
+                &self.ids
+            }
+            fn value_at(&self, _: ParameterId, _: usize) -> Option<ParameterValue> {
+                self.reads.set(self.reads.get() + 1);
+                self.frequency.map(ParameterValue::Float)
+            }
+            fn constant_block_values(
+                &self,
+                _: usize,
+                out: &mut [Option<ParameterValue>],
+            ) -> Result<bool, DeviceContractError> {
+                out[0] = self.frequency.map(ParameterValue::Float);
+                Ok(self.proof)
+            }
+        }
+        let mut state = EqState::default();
+        let id = NodeId::new(1).unwrap();
+        state.add(Node::new(id, 800., 8., 0).unwrap()).unwrap();
+        let ids = [id.parameter(NodeParameter::Frequency).unwrap()];
+        let prepared = PreparedEq::automated(state, 44100, &ids).unwrap();
+        let mut fast = prepared.create_runtime().unwrap();
+        let mut reference = prepared.create_runtime().unwrap();
+        for (i, hz) in [None, None, Some(5400.), None, None, None, None]
+            .into_iter()
+            .enumerate()
+        {
+            let mut lane = Lane {
+                ids,
+                reads: Default::default(),
+                proof: true,
+                frequency: hz,
+            };
+            let mut a = [[0.125, -0.25]; 127];
+            let mut b = a;
+            let clock = Clock(i * a.len());
+            fast.process_block_with_automation(&mut a, Some(&clock), &lane, &R)
+                .unwrap();
+            assert_eq!(lane.reads.get(), 0);
+            lane.proof = false;
+            reference
+                .process_block_with_automation(&mut b, Some(&clock), &lane, &R)
+                .unwrap();
+            assert_eq!(a, b);
         }
     }
 
