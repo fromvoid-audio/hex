@@ -100,23 +100,33 @@ fn browser_instrument_enter_reveals_the_session_append_on_a_full_page(cx: &mut T
     let directory = instrument_environment();
     let (handle, editor, _) = instrument_enter_worker_window(cx, &directory);
     let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(gpui::size(gpui::px(960.0), gpui::px(840.0)));
     editor.update(&mut visual, |view, cx| {
         view.set_mode(crate::editor::EditorMode::Session);
-        assert!(
-            view.enqueue(hex_session::service::Request::Edit(Command::from(
-                hex_project::TrackCommand::AddTrack {
-                    name: "second".into(),
-                }
-            )))
-        );
         cx.notify();
     });
-    pump_instrument_enter(&editor, &mut visual, 2);
-    visual.simulate_resize(gpui::size(gpui::px(565.0), gpui::px(570.0)));
     visual.run_until_parked();
+    // Keep the instrument browser visible and fill the actual Console page.
+    let columns = editor.read_with(&visual, |view, _| view.session_grid.visible_columns);
+    assert!(columns > 0);
+    for index in 1..columns {
+        editor.update(&mut visual, |view, _| {
+            assert!(
+                view.enqueue(hex_session::service::Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: format!("existing {index}"),
+                    }
+                )))
+            );
+        });
+        pump_instrument_enter(&editor, &mut visual, index + 1);
+    }
     editor.read_with(&visual, |view, _| {
-        assert_eq!(view.session_grid.visible_columns, 1);
         assert_eq!(view.session_grid.track_start, 0);
+        assert_eq!(
+            view.state.as_ref().unwrap().project.tracks().len(),
+            view.session_grid.visible_columns
+        );
     });
     let source = visual
         .debug_bounds("browser-device-instrument-hex.instrument.fm4")
@@ -129,10 +139,15 @@ fn browser_instrument_enter_reveals_the_session_append_on_a_full_page(cx: &mut T
         .debug_bounds("session-pending-device-track")
         .expect("append reveals its loading column");
     editor.read_with(&visual, |view, _| {
-        assert_eq!(view.state.as_ref().unwrap().project.tracks().len(), 2)
+        assert_eq!(view.state.as_ref().unwrap().project.tracks().len(), columns)
     });
-    pump_instrument_enter(&editor, &mut visual, 3);
-    let born = editor.read_with(&visual, |view, _| view.selected_track.unwrap());
+    pump_instrument_enter(&editor, &mut visual, columns + 1);
+    let born = editor.read_with(&visual, |view, _| {
+        let appended = &view.state.as_ref().unwrap().project.tracks()[columns];
+        assert_eq!(view.selected_track, Some(appended.id()));
+        assert!(appended.instrument().is_some());
+        appended.id()
+    });
     let selector = Box::leak(format!("session-track-{}", born.value()).into_boxed_str());
     assert_eq!(
         visual.debug_bounds(selector).unwrap().left(),

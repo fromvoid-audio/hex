@@ -1804,7 +1804,7 @@ fn check_vst_proposal(
                     .clone()
             });
             visual.update(|window, _| focus.focus(window));
-            visual.simulate_keystrokes("space");
+            visual.simulate_keystrokes("enter");
         } else {
             visual.simulate_click(cancel_bounds.center(), Modifiers::default());
         }
