@@ -247,6 +247,14 @@ full disks with a useful error and a defined recovery path.
    coverage. Verify the retained tests still exercise the intended behavior and report
    meaningful timing evidence for performance-driven cleanup. Keep unrelated or
    substantial test-suite work separate; never weaken coverage merely to run faster.
+   **Keep one green suite.** Every required test in the selected boundaries must
+   run and pass. Never quarantine failures in a known-failures suite, ignore them,
+   mark them as expected failures, weaken assertions, filter them out or retry
+   until green. Fix confirmed product defects and retain regression coverage.
+   Repair stale tests against the current contract. Remove a test only when its
+   behavior is obsolete or demonstrably covered elsewhere, and record the evidence
+   in the PR. Report missing prerequisites as blockers. A passing boundary alone
+   does not establish a green full suite.
 6. **Keep GPUI thin and inspect it visually.** Separate UI display state from
    authoritative audio/project state. Draw cached waveform summaries and visible
    content; do not traverse/render a whole project every frame. Consolidate design
