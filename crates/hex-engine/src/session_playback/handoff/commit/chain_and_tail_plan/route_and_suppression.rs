@@ -25,6 +25,16 @@ pub(in super::super) struct RouteAndSuppressionPlan {
 }
 
 impl RouteAndSuppressionPlan {
+    /// Reuse the canonical ID match from route planning through validation
+    /// and transfer. A removed track has no destination, even if its old
+    /// slot has already been filled by another track.
+    pub(in super::super) fn candidate_index(&self, old_index: usize) -> Option<usize> {
+        self.track_map
+            .get(old_index)
+            .copied()
+            .filter(|&index| index != usize::MAX)
+    }
+
     pub(in super::super) fn empty() -> Self {
         Self {
             candidate_route_floors: [None; MAX_TRACKS],

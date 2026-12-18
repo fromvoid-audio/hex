@@ -191,12 +191,12 @@ impl SessionPlayback {
                     &previous.route_state.routes,
                     old_index,
                 )?;
-                let Some(new_index) = self
-                    .route_state
-                    .routes
-                    .iter()
-                    .position(|route| route.id == old_route.id && route.pending.is_none())
-                else {
+                let Some(new_index) = super::chain_and_tail_plan::matching_route(
+                    &self.route_state.routes,
+                    old_index,
+                    old_route.id,
+                )
+                .filter(|&index| self.route_state.routes[index].pending.is_none()) else {
                     continue;
                 };
                 let Some(runtime) = self

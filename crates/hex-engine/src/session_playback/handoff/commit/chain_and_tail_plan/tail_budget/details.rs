@@ -98,11 +98,8 @@ impl SessionPlayback {
                 .tracks()
                 .get(old_index)
                 .ok_or(SessionPlaybackError::UnknownTrack)?;
-            let candidate_track = self
-                .route_state
-                .routes
-                .iter()
-                .position(|route| route.id == old_route.id)
+            let candidate_track = routes
+                .candidate_index(old_index)
                 .and_then(|new_index| self.revision.arrangement().tracks().get(new_index));
             let candidate_enabled =
                 candidate_track.is_some_and(|track| track.instrument_slot_enabled());
@@ -310,14 +307,7 @@ impl SessionPlayback {
             if hosted_reorder.is_some_and(|(index, _)| index == old_index) {
                 continue;
             }
-            let old_route =
-                effective_midi_route(&previous.revision, &previous.route_state.routes, old_index)?;
-            let Some(new_index) = self
-                .route_state
-                .routes
-                .iter()
-                .position(|route| route.id == old_route.id)
-            else {
+            let Some(new_index) = routes.candidate_index(old_index) else {
                 continue;
             };
             let candidate = self

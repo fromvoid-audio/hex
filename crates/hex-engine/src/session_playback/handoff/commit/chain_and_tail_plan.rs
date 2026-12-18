@@ -21,7 +21,7 @@ use timing_and_continuity::TimingAndContinuityInput;
 
 // Most live edits retain track order. Only reuse a slot after checking its
 // unique track ID. Insertions, removals and reorders still resolve by identity.
-fn matching_route(routes: &[TrackRoute], index: usize, id: TrackId) -> Option<usize> {
+pub(super) fn matching_route(routes: &[TrackRoute], index: usize, id: TrackId) -> Option<usize> {
     if routes.get(index).is_some_and(|route| route.id == id) {
         Some(index)
     } else {

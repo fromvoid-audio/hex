@@ -468,7 +468,7 @@ impl SessionPlayback {
             (Some(_), Some(_)) if group_route_track.is_some() => Some(GROUP_ROUTE_HISTORY_TRANSFER),
             (Some(_), Some(_)) if removed_send_clock => Some(3_u8),
             (Some(candidate), Some(old))
-                if (candidate.graph.compatible(&old.graph) || mapped_main_clock)
+                if (mapped_main_clock || candidate.graph.compatible(&old.graph))
                     && donor_epoch_matches
                     && candidate.can_copy_from(old, fresh_history) =>
             {
