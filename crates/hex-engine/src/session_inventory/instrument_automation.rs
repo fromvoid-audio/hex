@@ -247,6 +247,13 @@ fn prepare_lanes_with_input(
         || automation
             .iter()
             .any(|lane| lane.target.provider_parameter().is_some());
+    let current = if has_provider_targets {
+        crate::device_automation::current_instrument_state(definition, state)
+            .map_err(|_| Invalid("instrument automation state migration failed"))?
+    } else {
+        std::borrow::Cow::Borrowed(state)
+    };
+    let state = current.as_ref();
     let descriptors = if has_provider_targets {
         hex_lattice_contract::validated_state_descriptors(definition, state)
             .map_err(|_| Invalid("instrument automation metadata is invalid"))?

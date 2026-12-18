@@ -253,6 +253,31 @@ impl Session {
             .ok_or(SessionError::Invalid(missing))
     }
 
+    /// Publish all lanes against the same resident instruments and hosted
+    /// processors as a normal edit, with one candidate and one undo edge.
+    pub(in crate::service) fn automation_pass_resident_snapshot(
+        &mut self,
+        mut pass: crate::automation_pass::AutomationPassCommit,
+        resident: ResidentSinkContext<'_>,
+        current: Option<&Snapshot>,
+    ) -> Result<Snapshot, SessionError> {
+        pass.automation_commands.extend(pass.mode_downgrade);
+        for command in &pass.automation_commands {
+            crate::validate_command_media(command)?;
+        }
+        self.resident_transition_timed(
+            Transition::AutomationPass(pass.automation_commands),
+            resident,
+            current,
+            None,
+            None,
+        )?
+        .map(|(_, snapshot)| snapshot)
+        .ok_or(SessionError::Invalid(
+            "automation pass produced no transition",
+        ))
+    }
+
     pub(in crate::service) fn plugin_parameter_resident_snapshot(
         &mut self,
         commit: PluginParameterCommit,
@@ -575,7 +600,7 @@ impl Session {
                 if matches!(command.as_track(), Some(hex_project::TrackCommand::SetTuning(..)))
         );
         let mut finish_context = context;
-        let prepare = |source: &Project, project: &Project| {
+        let mut prepare = |source: &Project, project: &Project| {
             let changed = !std::ptr::eq(source, project);
             let context = if !changed {
                 hex_engine::AudioSourceContext {
@@ -710,6 +735,12 @@ impl Session {
             Ok(snapshot)
         };
         let result = match transition {
+            Transition::AutomationPass(commands) => {
+                let source = self.editor.project_arc();
+                self.editor
+                    .execute_many_prepared(commands, |candidate, _| prepare(&source, candidate))
+                    .map(|(_, snapshot)| Some((Created::None, snapshot)))
+            }
             Transition::PluginParameter(PluginParameterCommit::Captured { device, capture }) => {
                 let PluginParameterCapture { before, after } = *capture;
                 self.editor

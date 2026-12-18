@@ -203,6 +203,7 @@ pub(super) enum PluginParameterCommit {
 }
 
 enum Transition {
+    AutomationPass(Vec<Command>),
     Command(Box<Command>),
     PasteAuditionCommand {
         command: Box<Command>,

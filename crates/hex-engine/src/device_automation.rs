@@ -474,19 +474,27 @@ pub fn global_native_parameter_targets(
 
 // Samplers can retain a compatible older encoding in the project. Descriptor
 // validation, like envelope admission, requires the registry-current state.
+pub(crate) fn current_instrument_state<
+    'a,
+    D: hex_lattice_contract::NativeDeviceMetadata + ?Sized,
+>(
+    definition: &D,
+    state: &'a NativeDeviceState,
+) -> Result<std::borrow::Cow<'a, NativeDeviceState>, hex_lattice_contract::DeviceContractError> {
+    if state.state_version() == definition.state_version() {
+        Ok(std::borrow::Cow::Borrowed(state))
+    } else {
+        definition.migrate_state(state).map(std::borrow::Cow::Owned)
+    }
+}
+
 fn instrument_descriptors<D: hex_lattice_contract::NativeDeviceMetadata + ?Sized>(
     definition: &D,
     state: &NativeDeviceState,
 ) -> Result<Vec<hex_lattice_contract::ParameterDescriptor>, hex_lattice_contract::DeviceContractError>
 {
-    let migrated;
-    let current = if state.state_version() == definition.state_version() {
-        state
-    } else {
-        migrated = definition.migrate_state(state)?;
-        &migrated
-    };
-    hex_lattice_contract::validated_state_descriptors(definition, current)
+    let current = current_instrument_state(definition, state)?;
+    hex_lattice_contract::validated_state_descriptors(definition, &current)
 }
 
 fn collect_parameter_targets(

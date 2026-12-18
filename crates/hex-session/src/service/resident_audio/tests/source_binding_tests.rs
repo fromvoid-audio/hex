@@ -2059,3 +2059,91 @@ fn resident_sampler_loop_region_shift_and_clear_round_trip_with_undo() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn paired_eq_automation_commits_with_resident_sampler_as_one_undo_step() {
+    use hex_devices::eq::{EqState, Node, NodeId, NodeParameter};
+    use hex_project::{
+        AutomationCommand, AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime,
+    };
+    let files = sampler_export::tests::Files::new(false);
+    let service = sample_service();
+    let receive = || {
+        service
+            .events
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .unwrap()
+    };
+    let run = |request| {
+        service.submit(request).unwrap();
+        let event = receive();
+        assert!(event.error.is_none(), "{:?}", event.error);
+        event
+    };
+    let initial = receive();
+    let project_generation = initial
+        .state
+        .canonical_audio_source
+        .as_ref()
+        .unwrap()
+        .context()
+        .project_generation;
+    let loaded = run(Request::LoadFirstSampler {
+        request_id: 1,
+        project_generation,
+        revision: initial.state.revision,
+        target: crate::service::SamplerLoadTarget::NewTrack { before_track: None },
+        path: files.source().to_owned(),
+        cancel: Arc::new(AtomicBool::new(false)),
+    });
+    let track = loaded.state.project.tracks()[0].id();
+    let mut eq = EqState::default();
+    let id = NodeId::new(1).unwrap();
+    eq.add(Node::new(id, 120.0, 0.0, 0).unwrap()).unwrap();
+    let inserted = run(Request::Edit(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: eq.encode().unwrap(),
+        }
+        .into(),
+    ));
+    let Some(Created::Device(device)) = inserted.created else {
+        panic!("eq")
+    };
+    run(Request::SetAutomationRecord {
+        project_generation,
+        revision: inserted.state.revision,
+        enabled: true,
+    });
+    let automation_commands = [NodeParameter::Frequency, NodeParameter::Gain]
+        .into_iter()
+        .map(|field| {
+            AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: hex_lattice_contract::DeviceAutomationTarget::Parameter(
+                    id.parameter(field).unwrap(),
+                ),
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.5).unwrap(),
+                    outgoing: AutomationInterpolation::Linear,
+                }],
+            }
+            .into()
+        })
+        .collect();
+    let committed = run(Request::CommitAutomationPass {
+        project_generation,
+        revision: inserted.state.revision,
+        pass: crate::automation_pass::AutomationPassCommit {
+            automation_commands,
+            mode_downgrade: None,
+        },
+    });
+    let lane_count =
+        |project: &hex_project::Project| project.device(device).unwrap().automation().len();
+    assert_eq!(lane_count(&committed.state.project), 2);
+    assert_eq!(lane_count(&run(Request::Undo).state.project), 0);
+    assert_eq!(lane_count(&run(Request::Redo).state.project), 2);
+}
