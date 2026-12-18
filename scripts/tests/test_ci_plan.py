@@ -1676,6 +1676,25 @@ class SingleRunFeatureTests(unittest.TestCase):
                 '#[cfg(not(feature = "instrument-test-support"))]\npub fn fallback() {}\n')
             self.assertEqual(plan.single_run_packages(tmp, ["hex-engine"], fixture_inv), {})
 
+    def test_scoped_recording_plans_keep_writer_fault_consumers(self):
+        root, inventory = self.live()
+        for module in ("automation_draft", "plugin_recording", "native_automation_recording"):
+            with self.subTest(module=module):
+                paths = [f"crates/hex-session/src/service/{module}.rs"]
+                _, affected, _ = plan.classify(paths, inventory)
+                boundary = plan.boundary_selection(root, paths, inventory, affected)
+                steps = ci.boundary_steps({"affected_packages": affected, "boundary": boundary,
+                                           "cargo_inventory": inventory, "paths": paths})
+                commands = [s.argv for s in steps if s.argv[:4] == ("cargo", "test", "-p", "hex-session")
+                            and "--features" in s.argv
+                            and "recording-fault-test-support" in s.argv[s.argv.index("--features") + 1].split(",")]
+                self.assertEqual(len(commands), 1)
+                filters = commands[0][commands[0].index("--") + 1:]
+                self.assertIn("service::automation_draft::", filters)
+                self.assertEqual("service::plugin_recording::" in filters, module != "native_automation_recording")
+                self.assertEqual("service::resident_audio::tests::native_automation_recording::" in filters,
+                                 module != "plugin_recording")
+
     def test_scoped_audio_callbacks_retain_allocation_and_calibration_binaries(self):
         root, inventory = self.live()
         audio = "crates/hex-audio/src/"
