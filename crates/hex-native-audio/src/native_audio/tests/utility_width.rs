@@ -135,49 +135,22 @@ fn width_gesture(automated: bool, dc_remove: bool) {
             sequence,
             value: ParameterValue::Float(width),
         }));
-        assert!(changed.gesture_ack.as_ref().is_some_and(|ack| ack.accepted));
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut pcm = Vec::new();
-        loop {
-            h.pump();
-            pcm.extend_from_slice(&h.render());
-            if h.submitted.is_some_and(|(revision, _)| {
-                revision > applied
-                    && h.audio
-                        .as_ref()
-                        .unwrap()
-                        .status()
-                        .unwrap()
-                        .applied_revision
-                        .load(Acquire)
-                        == revision
-            }) {
-                break;
-            }
-            assert!(
-                pcm.len() < 60_000 && Instant::now() < deadline,
-                "preview not applied"
-            );
-            std::thread::yield_now();
-        }
-        applied = h
-            .audio
-            .as_ref()
-            .unwrap()
-            .status()
-            .unwrap()
-            .applied_revision
-            .load(Acquire);
-        for _ in 0..8 {
-            pcm.extend_from_slice(&h.render());
-        }
+        let ack = changed.gesture_ack.unwrap();
+        assert!(ack.accepted && ack.key == key && ack.sequence == sequence);
+        // Live width changes reach the installed processor without a graph cut.
         let mut max_step = 0.0_f32;
-        for frame in pcm {
-            for channel in 0..2 {
-                max_step = max_step.max((frame[channel] - last[channel]).abs());
+        for _ in 0..8 {
+            for frame in h.render() {
+                for channel in 0..2 {
+                    max_step = max_step.max((frame[channel] - last[channel]).abs());
+                }
+                last = frame;
             }
-            last = frame;
         }
+        h.pump();
+        assert_eq!(h.submitted.unwrap().0, applied);
+        let status = h.audio.as_ref().unwrap().status().unwrap();
+        assert_eq!(status.applied_revision.load(Acquire), applied);
         assert!(max_step < 0.005, "width {width}: callback step {max_step}");
         if !dc_remove {
             assert!(

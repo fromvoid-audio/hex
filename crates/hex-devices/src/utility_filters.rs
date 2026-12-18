@@ -349,19 +349,16 @@ impl UtilityFilterProcessor {
         values: &dyn hex_lattice::NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), hex_lattice_contract::DeviceContractError> {
-        let mut resolved = self
+        let automation = self
             .automation
-            .as_ref()
-            .ok_or(hex_lattice_contract::DeviceContractError::UnsupportedProcessingClass)?
-            .resolve_block(values, frames.len())?;
+            .as_mut()
+            .ok_or(hex_lattice_contract::DeviceContractError::UnsupportedProcessingClass)?;
+        let mut resolved = automation.resolve_block(values, frames.len())?;
         if frames.is_empty() {
             return Ok(());
         }
-        let no_ramps = self.mute_ramp.is_none()
-            && self
-                .automation
-                .as_ref()
-                .is_some_and(|automation| !automation.has_width_ramp());
+        automation.prepare_width(values, self.prepared.sample_rate);
+        let no_ramps = self.mute_ramp.is_none() && !automation.has_width_ramp();
         if resolved.is_constant_block() && no_ramps {
             let filters = {
                 let automation = self
