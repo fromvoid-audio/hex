@@ -1,4 +1,6 @@
-//! Recent display samples borrowed from delivered native parameter receipts.
+//! Recent display samples from native receipts or the current VST3 gesture.
+//! VST3 display uses transport observations while the durable SDK writer
+//! independently records confirmed audio delivery and restoration.
 //! The durable take writer and publication acknowledgements keep their custody.
 use super::*;
 use hex_engine::{NativeParameterCapture, NativeParameterInputTarget};
@@ -7,7 +9,7 @@ use std::collections::VecDeque;
 
 const DISPLAY_SAMPLES: usize = 1_024;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Position {
     frame: u64,
     pass: u64,
@@ -25,6 +27,11 @@ impl From<NativeParameterApplication> for Position {
 pub(super) struct Trace {
     target: NativeParameterInputTarget,
     capture: Option<NativeParameterCapture>,
+    history: History,
+}
+
+#[derive(Default)]
+pub(super) struct History {
     points: VecDeque<(Position, f32)>,
     end: Option<Position>,
 }
@@ -39,8 +46,7 @@ impl Trace {
         Self {
             target,
             capture: NativeParameterCapture::prepare(project, target).ok(),
-            points: VecDeque::new(),
-            end: None,
+            history: History::default(),
         }
     }
 
@@ -50,21 +56,17 @@ impl Trace {
             .as_ref()
             .and_then(|capture| capture.value(application).ok().flatten())
         {
-            if self.points.len() == DISPLAY_SAMPLES {
-                self.points.pop_front();
-            }
-            self.points.push_back((application.into(), value.get()));
+            self.history.push(application.into(), value.get());
         }
     }
 
     pub(super) fn finish(&mut self, application: NativeParameterApplication) {
-        self.end = Some(application.into());
+        self.history.end = Some(application.into());
     }
 
     pub(super) fn discard(&mut self) {
         self.capture = None;
-        self.points.clear();
-        self.end = None;
+        self.history = History::default();
     }
 
     fn matches(&self, lane: super::super::device_automation::Target, project: &Project) -> bool {
@@ -83,6 +85,15 @@ impl Trace {
             && project
                 .device(lane.device)
                 .is_some_and(|device| device.state().type_id() == self.target.device_type())
+    }
+}
+
+impl History {
+    fn push(&mut self, position: Position, value: f32) {
+        if self.points.len() == DISPLAY_SAMPLES {
+            self.points.pop_front();
+        }
+        self.points.push_back((position, value));
     }
 
     fn visit(
@@ -123,6 +134,64 @@ impl Trace {
 }
 
 impl EditorView {
+    pub(super) fn tick_plugin_preview(&mut self) -> bool {
+        let Some((key, _)) = self.recording.native_automation.plugin_take else {
+            return false;
+        };
+        let Some(active) = self
+            .device_panel
+            .gesture
+            .snapshot()
+            .filter(|active| active.key == key)
+        else {
+            return false;
+        };
+        let Some(value) = active.plugin_value else {
+            return false;
+        };
+        if self
+            .recording
+            .native_automation
+            .plugin_history
+            .end
+            .is_some()
+        {
+            return false;
+        }
+        let (clock, observed) = self.capture_transport_snapshot();
+        if !clock.playing {
+            return false;
+        }
+        let position = Position {
+            frame: clock.arrangement_frame,
+            pass: observed
+                .and_then(|clock| clock.loop_state)
+                .map_or(0, |state| state.pass),
+        };
+        let history = &mut self.recording.native_automation.plugin_history;
+        let value = value.normalized() as f32;
+        let changed = history.points.back() != Some(&(position, value));
+        if changed {
+            // Extend a stationary hold without evicting earlier movement.
+            if history
+                .points
+                .iter()
+                .rev()
+                .take(2)
+                .filter(|(_, v)| *v == value)
+                .count()
+                == 2
+            {
+                history.points.pop_back();
+            }
+            history.push(position, value);
+        }
+        if self.device_panel.gesture.has_pending_terminal() {
+            history.end = Some(position);
+        }
+        changed
+    }
+
     pub(in crate::editor) fn visit_native_automation_preview(
         &self,
         lane: super::super::device_automation::Target,
@@ -133,10 +202,28 @@ impl EditorView {
         if lane.generation != self.project_generation {
             return None;
         }
+        let recorder = &self.recording.native_automation;
+        if let Some((_, arm)) = recorder.plugin_take
+            && arm.revision == revision
+            && arm.generation == lane.generation
+            && let ArmTarget::Vst3 {
+                device, parameter, ..
+            } = arm.target
+            && device == lane.device
+            && lane.current(project, self.project_generation).is_some()
+            && lane.kind == (DeviceAutomationTarget::Vst3 { parameter })
+        {
+            return recorder
+                .plugin_history
+                .visit(project.loop_region(), &mut segment);
+        }
         let mut tip = None;
         for trace in self.visible_native_traces(revision) {
             if trace.matches(lane, project) {
-                tip = trace.visit(project.loop_region(), &mut segment).or(tip);
+                tip = trace
+                    .history
+                    .visit(project.loop_region(), &mut segment)
+                    .or(tip);
             }
         }
         tip
@@ -153,7 +240,7 @@ impl EditorView {
                 trace.target.device() == device.id()
                     && trace.target.target() == kind
                     && trace.target.device_type() == device.state().type_id()
-                    && !trace.points.is_empty()
+                    && !trace.history.points.is_empty()
             })
         })
     }
