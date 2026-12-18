@@ -1,6 +1,9 @@
 //! Bounded callback load telemetry. Percentages measure callback work divided by
 //! the current buffer period; they do not measure scheduler or device overruns.
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool, AtomicU32, AtomicU64, AtomicUsize,
+    Ordering::{Relaxed, SeqCst},
+};
 
 /// Cumulative callback work and budget, plus peak load in hundredths of a percent.
 #[derive(Default)]
@@ -12,6 +15,80 @@ pub struct CpuMeter {
     frames: AtomicU32,
     rate: AtomicU32,
     clock_unavailable: AtomicU64,
+    misses: [MissSlot; 8],
+}
+
+/// One over-budget host callback. Transport observations are taken at callback
+/// completion, not at the start of the rendered block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeadlineMiss {
+    pub number: u64,
+    pub elapsed_ns: u64,
+    pub deadline_ns: u64,
+    pub frames: usize,
+    pub rate: u32,
+    pub arrangement_frame: u64,
+    pub performance_frame: u64,
+    pub revision: u64,
+    pub playing: bool,
+}
+
+#[derive(Default)]
+struct MissSlot {
+    number: AtomicU64,
+    elapsed_ns: AtomicU64,
+    deadline_ns: AtomicU64,
+    frames: AtomicUsize,
+    rate: AtomicU32,
+    arrangement_frame: AtomicU64,
+    performance_frame: AtomicU64,
+    revision: AtomicU64,
+    playing: AtomicBool,
+}
+
+impl CpuMeter {
+    /// One output callback writes. Invalidate before overwriting the oldest
+    /// record, then publish its unique number. Sequential ordering across all
+    /// fields lets readers discard a concurrent overwrite without retrying.
+    pub(crate) fn record_miss(&self, miss: DeadlineMiss) {
+        let slot = &self.misses[miss.number as usize % self.misses.len()];
+        slot.number.store(0, SeqCst);
+        slot.elapsed_ns.store(miss.elapsed_ns, SeqCst);
+        slot.deadline_ns.store(miss.deadline_ns, SeqCst);
+        slot.frames.store(miss.frames, SeqCst);
+        slot.rate.store(miss.rate, SeqCst);
+        slot.arrangement_frame.store(miss.arrangement_frame, SeqCst);
+        slot.performance_frame.store(miss.performance_frame, SeqCst);
+        slot.revision.store(miss.revision, SeqCst);
+        slot.playing.store(miss.playing, SeqCst);
+        slot.number.store(miss.number, SeqCst);
+    }
+
+    /// Control-side, newest first. Limit the eight retained samples to the
+    /// caller's reset window. A slot overwritten while reading is omitted.
+    pub fn recent_misses(&self, total: u64, since_reset: u64) -> Vec<DeadlineMiss> {
+        (0..since_reset.min(total).min(self.misses.len() as u64))
+            .filter_map(|offset| {
+                let number = total - offset;
+                let slot = &self.misses[number as usize % self.misses.len()];
+                if slot.number.load(SeqCst) != number {
+                    return None;
+                }
+                let miss = DeadlineMiss {
+                    number,
+                    elapsed_ns: slot.elapsed_ns.load(SeqCst),
+                    deadline_ns: slot.deadline_ns.load(SeqCst),
+                    frames: slot.frames.load(SeqCst),
+                    rate: slot.rate.load(SeqCst),
+                    arrangement_frame: slot.arrangement_frame.load(SeqCst),
+                    performance_frame: slot.performance_frame.load(SeqCst),
+                    revision: slot.revision.load(SeqCst),
+                    playing: slot.playing.load(SeqCst),
+                };
+                (slot.number.load(SeqCst) == number).then_some(miss)
+            })
+            .collect()
+    }
 }
 
 /// Callback period in nanoseconds for a non-empty block at a nonzero sample rate.

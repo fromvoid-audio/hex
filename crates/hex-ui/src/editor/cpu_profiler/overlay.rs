@@ -9,6 +9,9 @@ impl EditorView {
         if !self.diagnostics.cpu_profiler.open {
             return None;
         }
+        if let Some(report) = &self.diagnostics.cpu_profiler.report {
+            return Some(report.overlay(self, cx));
+        }
         let active_theme = theme::ActiveTheme::get(cx);
         let now = Instant::now();
         let bg = active_theme.color(PaletteRole::Background);
@@ -689,6 +692,22 @@ impl EditorView {
             .child(graph)
             .children([tracks_section, devices_section]);
 
+        let footer = "measures local audio-thread callback time · vst3 worker dsp runs out of process · esc closes";
+        Some(self.profiler_dialog(header, content, footer, cx))
+    }
+
+    pub(super) fn profiler_dialog(
+        &self,
+        header: Div,
+        content: Stateful<Div>,
+        footer: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
+        let surface = active_theme.color(PaletteRole::Surface);
+        let border = active_theme.color(PaletteRole::Border);
+        let text = active_theme.color(PaletteRole::Text);
+        let muted = active_theme.color(PaletteRole::Muted);
         let card = div()
             .id("cpu-profiler-modal")
             .debug_selector(|| "cpu-profiler-modal".into())
@@ -717,36 +736,32 @@ impl EditorView {
                     .border_color(rgb(border))
                     .text_xs()
                     .text_color(rgb(muted))
-                    .child(theme::text(
-                        "measures local audio-thread callback time · vst3 worker dsp runs out of process · esc closes",
-                    )),
+                    .child(theme::text(footer)),
             );
 
-        Some(
-            div()
-                .modal_mouse()
-                .id("cpu-profiler-backdrop")
-                .debug_selector(|| "cpu-profiler-backdrop".into())
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(theme::modal_backdrop(active_theme))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|view, _, window, cx| {
-                        cx.stop_propagation();
-                        view.close_cpu_profiler(window, cx);
-                    }),
-                )
-                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
-                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
-                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
-                .child(card),
-        )
+        div()
+            .modal_mouse()
+            .id("cpu-profiler-backdrop")
+            .debug_selector(|| "cpu-profiler-backdrop".into())
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::modal_backdrop(active_theme))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, _, window, cx| {
+                    cx.stop_propagation();
+                    view.close_cpu_profiler(window, cx);
+                }),
+            )
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+            .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+            .child(card)
     }
 }

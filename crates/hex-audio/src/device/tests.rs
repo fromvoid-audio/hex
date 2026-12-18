@@ -831,3 +831,57 @@ fn explicit_bridge_quantum_survives_smaller_hardware_buffers() {
         }
     }
 }
+
+#[test]
+fn late_callbacks_keep_only_complete_recent_misses_since_reset() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let status = prepared::Status::default();
+    status.playing.store(true, Relaxed);
+    status.applied_revision.store(52, Relaxed);
+    for n in 1..=12 {
+        status.position.store(100 + n, Relaxed);
+        status.performance_frame.store(500 + n, Relaxed);
+        super::record_callback_timing(&status, 10_000_000 + n, 480, 48_000);
+        super::record_callback_timing(&status, 10_000_000, 480, 48_000);
+    }
+    let count = status.deadline_misses.load(Relaxed);
+    assert_eq!(count, 12);
+    let history = status.cpu_meter.recent_misses(count, count);
+    assert_eq!(history.len(), 8);
+    for (number, miss) in (5..=12).rev().zip(&history) {
+        assert_eq!(
+            *miss,
+            crate::cpu_meter::DeadlineMiss {
+                number,
+                elapsed_ns: 10_000_000 + number,
+                deadline_ns: 10_000_000,
+                frames: 480,
+                rate: 48_000,
+                revision: 52,
+                playing: true,
+                arrangement_frame: 100 + number,
+                performance_frame: 500 + number,
+            }
+        );
+    }
+    assert_eq!(status.cpu_meter.recent_misses(count, 2), history[..2]);
+    assert!(status.cpu_meter.recent_misses(count, 0).is_empty());
+    assert!(status.cpu_meter.recent_misses(4, 4).is_empty());
+    #[cfg(feature = "allocation-probe")]
+    {
+        let measured = allocation_counter::measure(|| {
+            for _ in 0..16 {
+                super::record_callback_timing(&status, 4_000_000, 128, 44_100);
+            }
+        });
+        assert_eq!(
+            (
+                measured.count_total,
+                measured.bytes_total,
+                measured.count_current,
+                measured.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+    }
+}
