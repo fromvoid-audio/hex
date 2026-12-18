@@ -1,7 +1,7 @@
 //! Linux-only standalone executable ownership; never imported by a scan library.
 use crate::unix::{
-    GroupCleanupState, SupervisedRequest, SupervisionOptions, SupervisionStrategy, run_supervised,
-    terminate_process_group_before_reap,
+    GroupCleanupState, SupervisedRequest, SupervisionOptions, SupervisionStrategy,
+    TerminationScope, run_supervised, terminate_process_group_before_reap,
 };
 use rustix::process::{self, Pid, Signal, WaitId, WaitIdOptions, WaitOptions};
 use serde::Serialize;
@@ -194,7 +194,14 @@ impl SupervisionStrategy for LinuxSubreaperStrategy {
         // Always escalate to process-group SIGKILL before direct reaping (even if the
         // direct child already exited or died on SIGTERM) so SIGTERM-ignoring descendants
         // cannot survive as subreaped orphans.
-        let group_scoped = terminate_process_group_before_reap(&mut child, pid, !exited, cause);
+        let group_scoped = terminate_process_group_before_reap(
+            &mut child,
+            pid,
+            TerminationScope::ProcessGroup {
+                leader_exited: exited,
+            },
+            cause,
+        );
         Pending {
             child,
             pid: Some(pid),

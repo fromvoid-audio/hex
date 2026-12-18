@@ -141,18 +141,21 @@ fn pgid_still_scoped_to_unreaped_child(pid: Pid) -> bool {
     }
 }
 
-/// Terminate an unreaped direct child and its process group before reaping.
-///
-/// Always sends `SIGKILL` to the process group (while the unreaped direct child
-/// guarantees PID/PGID identity is still reserved and has not moved to another
-/// process group) even if the direct child already exited or died during
-/// `SIGTERM` grace, so `SIGTERM`-ignoring descendants in the process group
-/// cannot survive as orphans. Returns `true` when group signals remained scoped
-/// to `pid`.
+pub(crate) enum TerminationScope {
+    NeverFork,
+    #[cfg(any(target_os = "linux", test))]
+    ProcessGroup {
+        leader_exited: bool,
+    },
+}
+
+/// Return whether group signals stayed scoped to the unreaped child's group.
+/// Only an audited never-fork helper can stop escalation on observed exit.
+/// Other groups may still contain descendants that ignored SIGTERM.
 pub(crate) fn terminate_process_group_before_reap(
     child: &mut Child,
     pid: Pid,
-    wait_grace: bool,
+    scope: TerminationScope,
     cause: &mut Option<String>,
 ) -> bool {
     if !pgid_still_scoped_to_unreaped_child(pid) {
@@ -162,8 +165,21 @@ pub(crate) fn terminate_process_group_before_reap(
         return false;
     }
     let term = process::kill_process_group(pid, Signal::TERM);
-    if wait_grace {
-        let _ = wait_for_exit_or_grace(pid, Duration::from_millis(5));
+    let grace = Duration::from_millis(5);
+    match scope {
+        TerminationScope::NeverFork => {
+            // Darwin can return EPERM for a group containing only a zombie.
+            // A successful TERM and confirmed exit leave only the direct wait.
+            if term.is_ok() && wait_for_exit_or_grace(pid, grace) {
+                return true;
+            }
+        }
+        #[cfg(any(target_os = "linux", test))]
+        TerminationScope::ProcessGroup { leader_exited } => {
+            if !leader_exited {
+                let _ = wait_for_exit_or_grace(pid, grace);
+            }
+        }
     }
     // Identity remains reserved by the unreaped direct child. Revalidate the
     // group before SIGKILL; if the child left its process group (e.g. via
@@ -220,7 +236,7 @@ impl SupervisionStrategy for DirectChildStrategy {
             // direct exit; no signals or group-empty inference are needed.
             true
         } else {
-            terminate_process_group_before_reap(&mut child, pid, true, cause)
+            terminate_process_group_before_reap(&mut child, pid, TerminationScope::NeverFork, cause)
         };
         DirectPending {
             child,
