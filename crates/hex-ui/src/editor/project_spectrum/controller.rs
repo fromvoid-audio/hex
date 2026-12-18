@@ -3,6 +3,9 @@ use super::*;
 
 impl EditorView {
     pub(in crate::editor) fn project_spectrum_ids(&self) -> Vec<u64> {
+        if let Some(gesture) = self.time_selection_monitor() {
+            return gesture.spectrum_ids.to_vec();
+        }
         let mut ids: Vec<_> = self
             .selected_track_ids()
             .iter()

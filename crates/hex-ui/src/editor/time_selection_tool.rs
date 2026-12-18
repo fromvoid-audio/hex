@@ -35,6 +35,7 @@ impl EditorView {
     pub(super) fn mute_brush_gesture_active(&self) -> bool {
         self.interaction
             .time_selection_gesture
+            .as_ref()
             .is_some_and(|gesture| gesture.mute_brush)
     }
 

@@ -994,7 +994,7 @@ fn project_spectrum_control_clicks_do_not_bleed_into_plot_and_freeze_toggles_cle
 fn project_insight_waveform_and_stereo_canvases_sync_and_clear_with_freshness(
     cx: &mut TestAppContext,
 ) {
-    let (project, _, _, _) = audio_project();
+    let (project, source, target, _) = audio_project();
     let (handle, editor) = editor_window(cx, project, Arc::default());
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1280.0), px(800.0)));
@@ -1004,8 +1004,19 @@ fn project_insight_waveform_and_stereo_canvases_sync_and_clear_with_freshness(
     assert!(visual.debug_bounds("project-spectrum-plot").is_some());
     assert!(visual.debug_bounds("project-insight-stereo").is_some());
 
+    let lane = visual
+        .debug_bounds(Box::leak(
+            format!("arrangement-lane-{}", target.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    let x = f32::from(lane.left());
+    let width = f32::from(lane.size.width);
+    let y = f32::from(lane.center().y);
     let now = Instant::now();
     editor.update(&mut visual, |view, cx| {
+        let project = Arc::clone(&view.state.as_ref().unwrap().project);
+        view.tracks.selection.select(&project, source, false, false);
+        view.selected_track = Some(source);
         let mut published = result(view, now);
         let mut insight = hex_audio::spectrum_worker::MainInsight::default();
         insight.waveform[0] = hex_audio::spectrum_worker::MainWaveformColumn {
@@ -1039,6 +1050,23 @@ fn project_insight_waveform_and_stereo_canvases_sync_and_clear_with_freshness(
         assert_eq!(st.scope_points.len(), 2);
         assert!((st.correlation - 0.92).abs() < 1e-6);
 
+        assert!(view.begin_time_selection_gesture(x + width * 0.25, y, true, false));
+        assert!(view.update_time_selection_gesture(x + width * 0.75, y, true));
+        assert_eq!(view.selected_track, Some(target));
+        // Subsequent frames from the existing capture remain valid and live.
+        let later = now + Duration::from_millis(16);
+        let frame = view.device_panel.project_spectrum.result.as_mut().unwrap();
+        frame.captured_at = later;
+        frame.processed_at = later;
+        let mut insight = (*frame.main_insight).clone();
+        insight.waveform[0].peak_l = 0.25;
+        insight.correlation = 0.5;
+        frame.main_insight = Arc::new(insight);
+        view.sync_project_spectrum_canvas(later, cx);
+        let (waveform, stereo) = view.project_insight_data(later);
+        assert_eq!(waveform.columns[0].peak_l, 0.25);
+        assert_eq!(stereo.correlation, 0.5);
+
         // Stale snapshot clears both waveform and stereo insight cleanly,
         // while keeping the configured threshold line visible.
         let stale = now + Duration::from_secs(5);
@@ -1047,6 +1075,8 @@ fn project_insight_waveform_and_stereo_canvases_sync_and_clear_with_freshness(
         assert_eq!(wf_stale.threshold_dbfs, Some(-6.0));
         assert!(st_stale.scope_points.is_empty());
         assert_eq!(st_stale.correlation, 0.0);
+        assert!(view.cancel_time_selection_gesture());
+        assert_eq!(view.project_spectrum_ids(), [target.value()]);
     });
     visual.run_until_parked();
 }

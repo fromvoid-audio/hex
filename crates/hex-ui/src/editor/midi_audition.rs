@@ -583,6 +583,11 @@ impl EditorView {
             }
         }
 
+        // Mirroring a dragged range into the clip editor is not a request
+        // to switch the audition instrument or rebuild the running graph.
+        if self.time_selection_monitor().is_some() && self.midi_editor.audition.pending.is_none() {
+            return None;
+        }
         if (!self.midi_editor.audition.enabled && self.drum_audition_track().is_none())
             || !self.audio_detail.clip_view_open
             || self.persistence.opening_project

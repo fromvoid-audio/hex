@@ -36,8 +36,12 @@ pub(super) struct TimeSelection {
     pub(super) end_frame: u64,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct TimeSelectionGesture {
+    // The highlighted span is provisional until release. Keep capture and
+    // analysis on the previous selection while the pointer crosses tracks.
+    pub(super) monitor_track: Option<TrackId>,
+    pub(super) spectrum_ids: std::rc::Rc<[u64]>,
     pub selection: TimeSelection,
     pub generation: u64,
     pub revision: u64,
