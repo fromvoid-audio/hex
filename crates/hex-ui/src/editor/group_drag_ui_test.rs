@@ -1809,7 +1809,12 @@ fn console_single_audio_arrangement_payload_still_copies_once_with_one_history_s
         assert_eq!(source.id(), clips[1]);
         (
             project.tracks()[0].id(),
-            project.scenes()[0].id(),
+            project
+                .scenes()
+                .iter()
+                .find(|scene| scene.name() == "single target")
+                .unwrap()
+                .id(),
             source.asset(),
             project.snapshot(),
         )
@@ -1853,9 +1858,14 @@ fn console_single_audio_arrangement_payload_still_copies_once_with_one_history_s
     visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
     pump(&editor, &mut visual);
     let after = editor.read_with(&visual, |view, _| {
-        assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(),
-            Some(hex_project::ClipCommand::CopyArrangementAudioClipToSession { source, scene: target })
-                if source == clips[1] && target == scene));
+        assert!(matches!(
+            view.test_probes.last_enqueued_edit.as_ref().and_then(Command::as_clip),
+            Some(hex_project::ClipCommand::CopyArrangementClipToConsoleCell {
+                clip,
+                track: destination,
+                scene: target,
+            }) if *clip == clips[1] && *destination == track && *target == scene
+        ));
         let project = &view.state.as_ref().unwrap().project;
         let Some(hex_project::SessionCellContent::Audio(copied)) =
             project.session_cell(track, scene)
@@ -2199,6 +2209,7 @@ fn multi_clip_copy_and_alias_drag_to_seam_create_new_tracks_and_select_births(
     });
     pump(&editor, &mut visual);
 
+    let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
     // Option-drag (copy) clips[0] and clips[1] (both on t0) onto seam between t0 and t1 -> 1 new track.
     click(&mut visual, clips[0], false);
     click(&mut visual, clips[1], true);
@@ -2252,6 +2263,7 @@ fn multi_clip_copy_and_alias_drag_to_seam_create_new_tracks_and_select_births(
         );
     });
 
+    let copied = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
     // Cmd+Option-drag (alias copy) clips[0] and clips[2] onto seam -> 2 new tracks with aliases linked.
     click(&mut visual, clips[0], false);
     click(&mut visual, clips[2], true);
@@ -2279,12 +2291,13 @@ fn multi_clip_copy_and_alias_drag_to_seam_create_new_tracks_and_select_births(
         platform: true,
         ..Modifiers::default()
     };
-    visual.simulate_mouse_down(down, MouseButton::Left, alias_mods);
+    visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(
         point(down.x + px(12.0), down.y),
         MouseButton::Left,
-        alias_mods,
+        Modifiers::default(),
     );
+    visual.simulate_modifiers_change(alias_mods);
     let seam = point(
         lane0.origin.x + lane0.size.width * 0.65,
         (lane0.origin.y + lane0.size.height + lane_mid.origin.y) / 2.0,
@@ -2304,5 +2317,21 @@ fn multi_clip_copy_and_alias_drag_to_seam_create_new_tracks_and_select_births(
         assert!(p.clip_alias(clips[0]).is_some());
         assert!(p.clip_alias(clips[2]).is_some());
         assert!(selected.iter().all(|id| p.clip_alias(*id).is_some()));
+        for track in &p.tracks()[1..3] {
+            assert_eq!(track.clips().len(), 1);
+            assert!(selected.contains(&track.clips()[0].id()));
+        }
     });
+    let next_id = editor.read_with(&visual, |v, _| {
+        v.state.as_ref().unwrap().project.snapshot().next_id
+    });
+    for mut expected in [copied, before] {
+        editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+        pump(&editor, &mut visual);
+        // Undo retains the identity high-water mark for committed births.
+        expected.next_id = next_id;
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.state.as_ref().unwrap().project.snapshot(), expected);
+        });
+    }
 }
