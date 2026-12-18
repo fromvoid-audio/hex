@@ -9,7 +9,7 @@
 //!   cursor through the project tempo map).
 //! - Resolves loop-wrap passes on each lane so later passes overwrite earlier
 //!   passes on overlapping beat ranges while keeping non-overlapping material.
-//! - Thins redundant collinear samples within `hex-project` lane point budgets
+//! - Fits editable arcs to continuous samples within `hex-project` lane point budgets
 //!   (`<= 1,024` points per lane) while preserving endpoints and extrema.
 //! - Splices each captured lane cleanly into existing automation (preserving
 //!   authored curves outside the jammed range) and re-enables overridden `Base`
@@ -26,6 +26,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
+pub(crate) mod curves;
 mod envelopes;
 pub(crate) use envelopes::recorded_curve;
 pub(crate) use normalization::continuous_base;

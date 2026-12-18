@@ -320,7 +320,7 @@ fn playing_multi_lane_capture_writes_track_mixer_and_device_automation_and_consu
 
     let plan = build_capture_automation(editor.project(), &phrase, 0).unwrap();
     assert_eq!(plan.lane_count, 5);
-    assert_eq!(plan.point_count, 14);
+    assert_eq!(plan.point_count, 13);
     assert_eq!(plan.start_beat, BeatTime::ZERO);
     assert_eq!(plan.end_beat, BeatTime::from_quarters(2).unwrap());
 
@@ -330,7 +330,14 @@ fn playing_multi_lane_capture_writes_track_mixer_and_device_automation_and_consu
 
     let t = editor.project().track(track).unwrap();
     assert_eq!(t.gain_envelope().len(), 3);
-    assert_eq!(t.balance_lane().points().len(), 3);
+    assert_eq!(t.balance_lane().points().len(), 2);
+    assert!(
+        t.balance_lane()
+            .value_at(BeatTime::from_quarters(1).unwrap())
+            .unwrap()
+            .abs()
+            < 0.005
+    );
     assert_eq!(t.send_lane(ret).unwrap().points().len(), 2); // linear 0 -> 0.4 -> 0.8 thins middle point
     assert_eq!(t.mute_lane().points().len(), 3);
     assert_eq!(
@@ -828,7 +835,15 @@ fn capture_ending_at_a_curved_breakpoint_preserves_the_exact_tail() {
         }
         for end in [48_000, 72_000] {
             let mismatch = [samples[0], (beat(end), 0.25)];
-            assert!(build_spliced_envelope(tempo, &lane, &mismatch, false).is_err());
+            let punched = build_spliced_envelope(tempo, &lane, &mismatch, false).unwrap();
+            for frame in [end + 1, 96000, 143999] {
+                assert!(
+                    (eval_envelope(&punched, beat(frame)).unwrap()
+                        - eval_envelope(&lane, beat(frame)).unwrap())
+                    .abs()
+                        < 0.003
+                );
+            }
         }
     }
 }
@@ -1337,4 +1352,35 @@ fn replacing_two_steps_on_a_full_lane_needs_no_extra_guards() {
     assert!(
         build_spliced_envelope(tempo, &lane, &[(beat(80), 0.0), (beat(205), 1.0)], true).is_err()
     );
+}
+
+#[test]
+fn dense_bowed_sweep_and_return_keep_detail_with_few_editable_points() {
+    let project = Project::new(48_000).unwrap();
+    let bow = hex_project::CurveTension::from_millis(780).unwrap();
+    let samples: Vec<_> = (0..=2000)
+        .map(|i| {
+            let t = (i as f64 / 1000.0 - 1.0).abs();
+            let jitter = if i % 1000 == 0 {
+                0.0
+            } else {
+                (i as f64).sin() * 0.001
+            };
+            (
+                BeatTime::from_raw(i * 10000),
+                (0.9 - 0.8 * bow.shape(t) + jitter) as f32,
+            )
+        })
+        .collect();
+    let points: Vec<AutomationPoint> =
+        build_spliced_envelope(project.tempo_map(), &[], &samples, false).unwrap();
+    assert!(points.len() <= 5, "{} nodes", points.len());
+    assert!(
+        points
+            .iter()
+            .any(|p| p.outgoing.curve_tension_millis() != 0)
+    );
+    for (beat, value) in samples {
+        assert!((eval_envelope(&points, beat).unwrap() - value).abs() <= 0.00501);
+    }
 }
