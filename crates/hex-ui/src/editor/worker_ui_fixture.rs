@@ -113,6 +113,100 @@ fn open_worker(
     recovery: Option<std::path::PathBuf>,
     paused_monitor_enabled: bool,
 ) -> WorkerUiFixture {
+    open_with_setup(
+        cx,
+        audition_ready,
+        section_fixture,
+        recovery,
+        paused_monitor_enabled,
+        |edit| {
+            for command in commands {
+                edit(command);
+            }
+        },
+    )
+}
+
+/// Use each acknowledged identity, including when startup has already added a scene.
+pub(super) fn open_feedback(
+    cx: &mut TestAppContext,
+    section_fixture: bool,
+    held_section: bool,
+) -> WorkerUiFixture {
+    use hex_project::{BeatTime, Command, ElementColor};
+    let state = hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Instrument,
+        hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
+    )
+    .unwrap();
+    let state = hex_engine::patch_native_device_parameter_for_class(
+        hex_engine::NativeDeviceClass::Instrument,
+        &state,
+        hex_lattice_contract::ParameterId::from_static(78),
+        hex_lattice_contract::ParameterValue::Float(0.3),
+    )
+    .unwrap();
+    let fixture = open_with_setup(cx, false, section_fixture, None, false, |edit| {
+        let project = edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "feedback".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state,
+            },
+        ));
+        let [track] = project.tracks() else {
+            panic!("expected one feedback track")
+        };
+        let project = edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: track.id(),
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        }));
+        let [clip] = project.tracks()[0].midi_clips() else {
+            panic!("expected one feedback clip")
+        };
+        let project = edit(Command::from(hex_project::MidiCommand::AddMidiNote {
+            clip: clip.id(),
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+        }));
+        if held_section {
+            for section in project.arrangement_sections() {
+                edit(Command::from(
+                    hex_project::SectionCommand::RemoveArrangementSection(section.id()),
+                ));
+            }
+            edit(Command::from(
+                hex_project::SectionCommand::AddArrangementSection {
+                    name: "held note".into(),
+                    color: ElementColor::Blue,
+                    start: BeatTime::from_ratio(1, 16).unwrap(),
+                    // Start inside the note, with space for its release before the next wrap.
+                    end: BeatTime::from_quarters(16).unwrap(),
+                },
+            ));
+        }
+    });
+    if section_fixture {
+        fixture
+            .editor
+            .read_with(cx, |view, _| assert!(view.normal_start_source().is_some()));
+    }
+    fixture
+}
+
+fn open_with_setup(
+    cx: &mut TestAppContext,
+    audition_ready: bool,
+    section_fixture: bool,
+    recovery: Option<std::path::PathBuf>,
+    paused_monitor_enabled: bool,
+    setup: impl FnOnce(&mut dyn FnMut(hex_project::Command) -> Arc<hex_project::Project>),
+) -> WorkerUiFixture {
     let serial = hex_audio::worker_fixture::serial_output();
     let (mut output, mut backend) =
         hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
@@ -156,7 +250,7 @@ fn open_worker(
     )
     .unwrap();
     let mut current = receive(&service, &mut backend).state;
-    for command in commands {
+    setup(&mut |command| {
         let request = if matches!(
             command.as_section(),
             Some(
@@ -174,7 +268,8 @@ fn open_worker(
         };
         service.submit(request).unwrap();
         current = receive(&service, &mut backend).state;
-    }
+        current.project.clone()
+    });
     let (handle, editor) = super::clip_drag_ui_test::editor_window(
         cx,
         current.project.as_ref().clone(),
