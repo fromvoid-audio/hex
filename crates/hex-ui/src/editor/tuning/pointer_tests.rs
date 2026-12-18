@@ -75,9 +75,13 @@ fn pitch_pointer_isolates_input_and_releases_before_canonical_ack(cx: &mut TestA
         start,
     } = open(cx);
     let outside = point(px(140.), px(10.));
+    // GPUI restricts input to the topmost modal. Use the same live row
+    // before and after release to distinguish capture from modal isolation.
+    let row = visual.debug_bounds("tuning-node-0").unwrap().center();
     visual.simulate_mouse_down(start, MouseButton::Left, gpui::Modifiers::default());
     assert!(editor.read_with(&visual, |v, _| v.settings.tuning.drag.is_some()));
-    visual.simulate_mouse_down(outside, MouseButton::Right, gpui::Modifiers::default());
+    visual.simulate_mouse_down(row, MouseButton::Right, gpui::Modifiers::default());
+    assert!(editor.read_with(&visual, |v, _| v.settings.tuning.context.is_none()));
     visual.simulate_event(gpui::ScrollWheelEvent {
         position: outside,
         delta: gpui::ScrollDelta::Lines(point(0., 1.)),
@@ -114,11 +118,17 @@ fn pitch_pointer_isolates_input_and_releases_before_canonical_ack(cx: &mut TestA
         assert_eq!(v.settings.tuning.client.snapshot(), Some(terminal));
     });
     visual.simulate_mouse_up(start, MouseButton::Left, gpui::Modifiers::default());
-    visual.simulate_mouse_down(outside, MouseButton::Right, gpui::Modifiers::default());
+    visual.simulate_mouse_down(row, MouseButton::Right, gpui::Modifiers::default());
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.settings.tuning.context, Some(0));
+        assert_eq!(v.settings.tuning.client.snapshot(), Some(terminal));
+        assert!(v.settings.tuning.client.has_pending_terminal());
+    });
+    visual.simulate_mouse_up(row, MouseButton::Right, gpui::Modifiers::default());
     assert_eq!(
         actions.get(),
-        1,
-        "unrelated input resumes while the worker terminal is pending"
+        0,
+        "modal must still isolate background input"
     );
 }
 #[gpui::test]
