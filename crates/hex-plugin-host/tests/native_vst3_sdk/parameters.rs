@@ -1283,7 +1283,9 @@ fn actual_sdk_playback_does_not_replay_stale_editor_values() {
                 })
                 .unwrap();
         }
-        let expected = if authored { 0.5 } else { 0.875 };
+        // Even an End in this batch leaves the final Perform in control
+        // through the current quantum. The earlier lane point stays masked.
+        let expected = 0.875;
         let output = instance.exchange_on_worker(input).unwrap();
         assert_eq!(
             output.parameters.as_slice(),
@@ -1328,14 +1330,25 @@ fn actual_sdk_playback_does_not_replay_stale_editor_values() {
         assert_eq!(final_perform.normalized, 0.875);
         assert!(stale.sequence < first.editor_sequence);
         assert_eq!(final_perform.sequence, first.editor_sequence);
-        println!(
-            "controller page {}, stale Perform {} at {}, final Perform {} at {}",
-            first.normalized,
-            stale.normalized,
-            stale.sequence,
-            final_perform.normalized,
-            final_perform.sequence
-        );
+        if authored {
+            // New lane input after release must reach both processor and controller.
+            let mut resumed = request(instance.configuration(), 2);
+            let point = ParameterPoint {
+                frame: 4,
+                id: 7,
+                normalized: 0.5,
+            };
+            resumed.parameters.push(point).unwrap();
+            let reply = instance.exchange_on_worker(resumed).unwrap();
+            assert_eq!(
+                reply.parameters.as_slice(),
+                &[ParameterPoint {
+                    frame: resumed.frames - 1,
+                    ..point
+                }]
+            );
+            assert_eq!(first_controller_parameter(&mut instance).normalized, 0.5);
+        }
         assert!(
             instance
                 .stop_and_reap_on_control()
@@ -1947,13 +1960,9 @@ fn exact_pcm_editor_performs_exclude_overwritten_values_without_consuming_receip
                 for (offset, (sample, original)) in
                     reply.block.pcm[..8].iter().zip(input.pcm).enumerate()
                 {
-                    // The fixture linearly interpolates from the actual
-                    // offset-zero editor point to the authored point at 4.
-                    let normalized = if authored {
-                        point.normalized + (0.5 - point.normalized) * offset.min(4) as f64 / 4.0
-                    } else {
-                        point.normalized
-                    };
+                    // A live drag takes over its target for the entire quantum,
+                    // including the later authored point at offset four.
+                    let normalized = point.normalized;
                     assert_eq!(
                         *sample,
                         original
