@@ -2641,11 +2641,18 @@ fn automatic_latency_rebuild_renders_the_stop_fade_before_requesting_restore(
     let mut pcm = [[0.0; 2]; 64];
     backend.render(&mut pcm).unwrap();
     assert_eq!(pcm[63], [1.0, -1.0]);
-    let (_, editor) = super::super::clip_drag_ui_test::editor_window(
-        cx,
-        hex_project::Project::new(48_000).unwrap(),
-        Arc::default(),
-    );
+    // Rebuild requires every live route to have a matching Arrangement track.
+    let mut model =
+        hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
+    model
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "latency fade".into(),
+            },
+        ))
+        .unwrap();
+    let (_, editor) =
+        super::super::clip_drag_ui_test::editor_window(cx, model.project().clone(), Arc::default());
     editor.update(cx, |view, _| {
         let output = client.output_identity().unwrap();
         let frame = client.status().unwrap().position.load(Acquire);
@@ -2661,13 +2668,19 @@ fn automatic_latency_rebuild_renders_the_stop_fade_before_requesting_restore(
             output,
             runtime_audio: None,
         });
-        assert!(view.tick_latency_rebuild());
-        backend.render(&mut pcm).unwrap();
-        assert!(pcm[0][0] > 0.9 && pcm[63][0] > 0.0 && pcm[63][0] < pcm[0][0], "the automatic transition must render the falling ramp");
-        assert!(!view.tick_latency_rebuild(), "consuming Stop only starts the fade");
-        assert!(view.audio_pub.stopped_playback_restore.is_none());
-        backend.render(&mut pcm).unwrap();
-        assert_eq!(pcm[63], [0.0; 2]);
+        assert!(view.tick_latency_rebuild(), "expected queued Stop, got {:?}",view.audio_pub.latency_rebuild);
+        for half in 0..2 {
+            backend.render(&mut pcm).unwrap();
+            for (offset, frame) in pcm.iter().enumerate() {
+                let elapsed = half * pcm.len() + offset + 1;
+                let gain = 1.0 - elapsed as f32 / 128.0;
+                assert_eq!(*frame, [gain, -gain], "fade frame {elapsed}");
+            }
+            if half == 0 {
+                assert!(!view.tick_latency_rebuild(), "consuming Stop only starts the fade");
+                assert!(view.audio_pub.stopped_playback_restore.is_none());
+            }
+        }
         assert!(view.tick_latency_rebuild());
         assert_eq!(view.audio_pub.stopped_playback_restore, Some(StoppedPlaybackRestore::Preparing));
         assert!(matches!(view.audio_pub.latency_rebuild, Some(LatencyRebuild::Restoring { frame: saved, .. }) if saved == frame));
