@@ -2,7 +2,7 @@
 use super::envelope::{render, visible_control_center};
 use super::*;
 use gpui::{Modifiers, MouseButton, VisualTestContext};
-use hex_engine::SamplerParameter::{self, AttackMs, Gain, Transpose};
+use hex_engine::SamplerParameter::{AttackMs, Gain, Transpose};
 pub(super) fn exercise(
     cx: &gpui::TestAppContext,
     visual: &mut VisualTestContext,
@@ -21,9 +21,7 @@ pub(super) fn exercise(
         .find(|t| t.id() != track)
         .unwrap()
         .id();
-    let selector = |p: SamplerParameter| -> &'static str {
-        Box::leak(format!("sampler-{}-{}-value", p.key(), device.value()).into_boxed_str())
-    };
+    let selector = |parameter| control_selector(device, parameter);
     let target_selector = Box::leak(format!("track-name-{}", track.value()).into_boxed_str());
     let other_device = initial.track(other).unwrap().devices().first().unwrap();
     assert_eq!(other_device.state().type_id().as_str(), Ok("hex.utility"));
@@ -92,7 +90,7 @@ pub(super) fn exercise(
         visual.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
         visual.simulate_keystrokes("cmd-a");
-        visual.simulate_input(&value.to_string());
+        visual.simulate_input(&control_input(parameter, value));
         visual.simulate_keystrokes("enter");
         wait_next(visual, old);
         states.push(
@@ -156,23 +154,10 @@ pub(super) fn exercise(
                 .shares_storage_with(&original_overview.overviews)
         );
         assert_eq!(source.revision, applied().unwrap().context.editor_revision);
-        visual.simulate_keystrokes("cmd-s");
-        loop {
-            pulse(visual);
-            if hex_storage::load(saved)
-                .unwrap()
-                .device(device)
-                .unwrap()
-                .state()
-                == &states[index]
-                && cx
-                    .update(|cx| hex_ui::sampler_midi_test_ready(window, cx))
-                    .unwrap()
-            {
-                break;
-            }
-            assert!(Instant::now() < end, "history save state{index}");
-        }
+        save_current(cx, visual, window, end, pulse);
+        let stored = hex_storage::load(saved).unwrap();
+        let state = stored.device(device).unwrap().state();
+        assert_eq!(state, &states[index], "history save state {index}");
         // Literal original8k/output16k at projectA880: base step1, pitch-12 step.5.
         let play = visual.debug_bounds(PLAY_BUTTON).unwrap().center();
         visual.simulate_click(play, Modifiers::default());
