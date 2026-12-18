@@ -529,8 +529,7 @@ impl Plugins {
                 }
                 let capture = delivery::Context::new(&gesture, control, input.context(), clock)?;
                 gesture.recording_context = Some(capture);
-                self.confirmed_parameters
-                    .push_back(capture.ready(gesture.key));
+                self.confirmed_parameters.push_back(capture.ready(&gesture));
             }
             self.parameter_gesture = Some(gesture);
             return Ok(Prepared::Applied);

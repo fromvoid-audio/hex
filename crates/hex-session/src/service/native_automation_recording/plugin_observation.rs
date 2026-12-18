@@ -273,6 +273,7 @@ impl DeviceAutomationTakeScope {
             context,
             target,
             source,
+            ..
         } = *observation
         else {
             return Err("plugin recording requires its ready observation");

@@ -25,6 +25,7 @@ pub(super) struct State {
     failed: Option<Active>,
 }
 struct Active {
+    continuous_base: Option<crate::device_gesture::PluginParameterValue>,
     key: crate::device_gesture::GestureKey,
     scope: DeviceAutomationTakeScope,
     source: DeviceAutomationSource,

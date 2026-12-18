@@ -71,9 +71,11 @@ pub(super) struct PendingDelivery {
     pub(super) kind: Kind,
 }
 impl Context {
-    pub(super) fn ready(self, key: GestureKey) -> Observation {
+    pub(super) fn ready(self, gesture: &Gesture) -> Observation {
         Observation::Ready {
-            key,
+            key: gesture.key,
+            continuous_base: (gesture.steps == 0)
+                .then_some(gesture.recording_base.unwrap_or(gesture.origin.initial)),
             context: self.applied.context,
             target: self.target,
             source: DeviceAutomationSource {

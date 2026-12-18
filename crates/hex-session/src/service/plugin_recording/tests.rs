@@ -91,6 +91,7 @@ fn delivery(
 fn active(scope: DeviceAutomationTakeScope, source: DeviceAutomationSource) -> State {
     State {
         active: Some(Active {
+            continuous_base: None,
             key: gesture(scope).key,
             scope,
             source,
@@ -699,21 +700,47 @@ fn original_points_and_restoration_reach_the_shared_writer_before_terminal_is_re
     let (files, session, scope, source) = fixture();
     let before = session.project().clone();
     let mut lane = Lane::default();
-    lane.begin(&session, None, scope, source, &files.0).unwrap();
-    let mut state = active(scope, source);
+    let DeviceCaptureTarget::Vst3(target) = scope.target else {
+        panic!("vst3")
+    };
+    let mut state = State::default();
+    let recovery = files.0.join("recovery");
+    Preparation {
+        state: &mut state,
+        lane: &mut lane,
+        document_base: None,
+        recovery: Some(&recovery),
+        may_defer: true,
+        deferred: false,
+    }
+    .admit_ready(
+        &session,
+        scope.context(),
+        gesture(scope).key,
+        PluginParameterObservation::Ready {
+            key: gesture(scope).key,
+            context: scope.context(),
+            source,
+            target,
+            continuous_base: Some(PluginParameterValue::new(0.25).unwrap()),
+        },
+    )
+    .unwrap();
     let request = GestureRequest::CommitPlugin {
         key: gesture(scope).key,
         sequence: 2,
         value: PluginParameterValue::new(0.25).unwrap(),
     };
     let mut sink = Sink::default();
-    sink.observations
-        .push_back(PluginParameterObservation::Delivered(delivery(
-            scope,
-            source,
-            8,
-            Vst3ApplicationValue::Value(0.75),
-        )));
+    for frame in 8..=16 {
+        sink.observations
+            .push_back(PluginParameterObservation::Delivered(delivery(
+                scope,
+                source,
+                frame,
+                Vst3ApplicationValue::Value(0.5 + (frame - 8) as f64 / 32.0),
+            )));
+    }
     {
         let mut prep = Preparation {
             state: &mut state,
@@ -762,6 +789,27 @@ fn original_points_and_restoration_reach_the_shared_writer_before_terminal_is_re
     assert!(path.is_file());
     let mut session = session;
     session.editor.execute(*command).unwrap();
+    let lane = session
+        .project()
+        .device(target.device)
+        .unwrap()
+        .automation_target(hex_project::DeviceAutomationTarget::Vst3 {
+            parameter: target.parameter,
+        })
+        .unwrap();
+    assert!(lane.touch.is_empty());
+    assert_eq!(lane.vst3_class, Some(target.class));
+    let at = |frame| {
+        lane.value_at(session.project().tempo_map().frame_to_beat(frame).unwrap())
+            .unwrap()
+            .get()
+    };
+    assert_eq!(at(7), 0.25);
+    assert!(lane.points.len() < 9);
+    assert_eq!(at(8), 0.5);
+    assert!((at(12) - 0.625).abs() < 0.01);
+    assert_eq!(at(23), 0.75);
+    assert_eq!(at(24), 0.25);
     assert_ne!(session.project(), &before);
     assert!(session.editor.undo());
     assert_eq!(session.project(), &before);
@@ -975,6 +1023,7 @@ fn failed_admission_releases_the_empty_sdk_gesture_before_any_point() {
     };
     let mut sink = Sink {
         observations: VecDeque::from([PluginParameterObservation::Ready {
+            continuous_base: None,
             key: snapshot.key,
             context: scope.context(),
             target,

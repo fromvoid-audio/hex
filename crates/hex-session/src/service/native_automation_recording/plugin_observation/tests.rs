@@ -9,6 +9,7 @@ fn ready(scope: DeviceAutomationTakeScope, source: DeviceAutomationSource) -> Ob
         panic!("foreign")
     };
     Observation::Ready {
+        continuous_base: None,
         key: GestureKey {
             generation: scope.stamp.project_generation,
             token: scope.stamp.gesture_serial,
@@ -1069,12 +1070,14 @@ fn ready_requires_current_exact_source_and_failed_draft_admission_owns_no_take()
     for observation in [
         Observation::Unchanged { key },
         Observation::Ready {
+            continuous_base: None,
             key: GestureKey { token: 0, ..key },
             context,
             target,
             source,
         },
         Observation::Ready {
+            continuous_base: None,
             key,
             context,
             target,

@@ -228,6 +228,21 @@ impl Plugins {
         };
         let ready = match target {
             DeviceCaptureTarget::Vst3(target) => Observation::Ready {
+                continuous_base: match plan {
+                    Plan::Single(touch)
+                        if self.observed_parameters.iter().any(|inventory| {
+                            inventory.binding == binding
+                                && inventory.rows.iter().any(|row| {
+                                    row.id == target.parameter
+                                        && row.steps == 0
+                                        && row.automation_class == Some(class)
+                                })
+                        }) =>
+                    {
+                        hex_session::device_gesture::PluginParameterValue::new(touch.base).ok()
+                    }
+                    _ => None,
+                },
                 key: prepared.key,
                 context: applied.context,
                 target,

@@ -3070,6 +3070,7 @@ impl WorkerAudioSink for ResidentSink {
                         context,
                         target,
                         source,
+                        ..
                     } => {
                         assert_eq!(key, expected.key);
                         assert_eq!(context.project_generation, key.generation);
