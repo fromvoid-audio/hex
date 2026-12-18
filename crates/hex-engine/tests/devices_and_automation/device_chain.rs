@@ -620,35 +620,34 @@ fn utility_stateful_arrangement_renderer_and_session_playback_match() {
 }
 
 #[test]
-fn active_stateful_budget_is_global_across_track_chains() {
-    let filter_state = utility_patch(
+fn distributed_track_filters_survive_compilation_past_the_former_project_limit() {
+    let filter = utility_patch(
         &UTILITY_DEFINITION.default_state().unwrap(),
         parameter::DC_REMOVE,
         ParameterValue::Bool(true),
     );
-    let prepare_tracks = |track_count: usize| {
-        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
-        for index in 0..track_count {
-            let track = match editor
-                .execute(Command::from(hex_project::TrackCommand::AddTrack {
-                    name: format!("track {index}"),
-                }))
-                .unwrap()
-            {
-                Created::Track(track) => track,
-                _ => panic!("track"),
-            };
-            for _ in 0..9 {
-                add_device(&mut editor, track, filter_state.clone());
-            }
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
+    let mut devices = Vec::new();
+    for count in [64, 64, 64, 64, 1] {
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "filters".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        for _ in 0..count {
+            devices.push(add_device(&mut editor, track, filter.clone()));
         }
-        editor
-    };
-
-    let within_limit = prepare_tracks(28);
-    assert!(compile::project(within_limit.project(), &BTreeMap::new()).is_ok());
-    let over_limit = prepare_tracks(29);
-    assert!(compile::project(over_limit.project(), &BTreeMap::new()).is_err());
+    }
+    let compiled = compile::project(editor.project(), &BTreeMap::new()).unwrap();
+    for id in devices {
+        assert!(
+            compiled.device_meter(id.value()).is_some(),
+            "missing {id:?}"
+        );
+    }
 }
 
 #[test]

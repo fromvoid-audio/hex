@@ -127,7 +127,7 @@ fn stopped_compensated_fast_handoff_allows_authored_main_chain_edits() {
 }
 
 #[test]
-fn main_effects_count_against_the_combined_native_runtime_budget() {
+fn main_and_track_filters_coexist_with_a_mutable_instrument_past_256_processors() {
     let (mut edit, media) = fixture(false);
     let filter = edit.project().main_devices()[0].state().clone();
     for _ in 1..64 {
@@ -162,28 +162,13 @@ fn main_effects_count_against_the_combined_native_runtime_budget() {
             .unwrap();
         }
     }
-    assert_eq!(hex_lattice::MAX_STATEFUL_PROCESSORS, 256);
+    let last = edit.project().main_devices().last().unwrap().id();
     assert!(
-        PreparedRevision::prepare(edit.project(), &media, Arc::new(SineTable::new()), None).is_ok(),
-        "exact256effect boundary must remain admitted"
+        revision(&edit, &media)
+            .arrangement()
+            .device_meter(last.value())
+            .is_some()
     );
-    let Created::Track(track) = edit
-        .execute(Command::from(
-            hex_project::TrackCommand::InsertTrackWithDevice {
-                name: "mutable".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_engine::default_native_device_state_for_class(
-                    hex_engine::NativeDeviceClass::Instrument,
-                    hex_engine::DeviceTypeId::from_static("hex.instrument.sine"),
-                )
-                .unwrap(),
-            },
-        ))
-        .unwrap()
-    else {
-        panic!("track")
-    };
     let state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
         hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
@@ -196,28 +181,47 @@ fn main_effects_count_against_the_combined_native_runtime_budget() {
         ParameterValue::Choice(1),
     )
     .unwrap();
-    edit.execute(Command::from(
-        hex_project::DeviceCommand::RemoveInstrument { track },
-    ))
-    .unwrap();
-    edit.execute(Command::from(
-        hex_project::DeviceCommand::InsertInstrument { track, state },
-    ))
-    .unwrap();
+    let Created::Track(track) = edit
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "mutable".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let instrument = edit
+        .project()
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let combined = revision(&edit, &media);
     assert!(
-        PreparedRevision::prepare(edit.project(), &media, Arc::new(SineTable::new()), None)
-            .is_err(),
-        "Main64 +Track192 +mutable1 must refuse257 before publication"
+        combined
+            .arrangement()
+            .device_meter(instrument.value())
+            .is_some()
     );
-    let last = edit.project().main_devices().last().unwrap().id();
+    assert!(combined.arrangement().device_meter(last.value()).is_some());
+
     edit.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
         last,
     )))
     .unwrap();
+    let reduced = revision(&edit, &media);
     assert!(
-        PreparedRevision::prepare(edit.project(), &media, Arc::new(SineTable::new()), None).is_ok(),
-        "Main63 +Track192 +mutable1 must remain admitted at256"
+        reduced
+            .arrangement()
+            .device_meter(instrument.value())
+            .is_some()
     );
+    assert!(reduced.arrangement().device_meter(last.value()).is_none());
 }
 
 #[test]
