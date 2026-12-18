@@ -339,7 +339,11 @@ pub(super) fn plot(
                             }
                         },
                     );
-                    let recording = rgb(0xffffff);
+                    let recording = if entity.read(cx).graph_history(target.device, target.kind).is_some() {
+                        rgb(theme::element_colors(active_theme, hex_project::ElementColor::Red).accent)
+                    } else {
+                        rgb(0xffffff)
+                    };
                     if has_segments && let Ok(path) = trace.build() {
                         window.paint_path(path, recording);
                     }

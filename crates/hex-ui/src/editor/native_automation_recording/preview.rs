@@ -1,4 +1,4 @@
-//! Recent display samples from native receipts or the current VST3 gesture.
+//! Recent display samples from native receipts, graph drags or the current VST3 gesture.
 //! VST3 display uses transport observations while the durable SDK writer
 //! independently records confirmed audio delivery and restoration.
 //! The durable take writer and publication acknowledgements keep their custody.
@@ -13,6 +13,15 @@ const DISPLAY_SAMPLES: usize = 1_024;
 struct Position {
     frame: u64,
     pass: u64,
+}
+
+impl From<hex_session::automation_pass::AutomationPassClock> for Position {
+    fn from(clock: hex_session::automation_pass::AutomationPassClock) -> Self {
+        Self {
+            frame: clock.content_frame,
+            pass: clock.loop_pass,
+        }
+    }
 }
 
 impl From<NativeParameterApplication> for Position {
@@ -31,7 +40,7 @@ pub(super) struct Trace {
 }
 
 #[derive(Default)]
-pub(super) struct History {
+pub(in crate::editor) struct History {
     points: VecDeque<(Position, f32)>,
     end: Option<Position>,
 }
@@ -89,6 +98,21 @@ impl Trace {
 }
 
 impl History {
+    pub(in crate::editor) fn push_graph(
+        &mut self,
+        clock: hex_session::automation_pass::AutomationPassClock,
+        value: f32,
+    ) {
+        self.push(clock.into(), value);
+    }
+
+    pub(in crate::editor) fn finish_graph(
+        &mut self,
+        clock: hex_session::automation_pass::AutomationPassClock,
+    ) {
+        self.end = Some(clock.into());
+    }
+
     fn push(&mut self, position: Position, value: f32) {
         if self.points.len() == DISPLAY_SAMPLES {
             self.points.pop_front();
@@ -99,11 +123,16 @@ impl History {
     fn visit(
         &self,
         loop_region: Option<LoopRegion>,
+        graph_cursor: Option<Position>,
         segment: &mut impl FnMut((u64, f32), (u64, f32)),
     ) -> Option<(u64, f32)> {
         let last = *self.points.back()?;
         let mut hold = |from: Position, to: Position, value, next| {
             if from.pass == to.pass && from.frame <= to.frame {
+                if graph_cursor.is_some() {
+                    segment((from.frame, value), (to.frame, next));
+                    return;
+                }
                 segment((from.frame, value), (to.frame, value));
             } else if let Some(region) =
                 loop_region.filter(|region| region.enabled() && from.pass < to.pass)
@@ -124,7 +153,7 @@ impl History {
             hold(from, to, value, next);
         }
         let (position, value) = last;
-        if let Some(end) = self.end {
+        if let Some(end) = self.end.or(graph_cursor) {
             hold(position, end, value, value);
             Some((end.frame, value))
         } else {
@@ -202,6 +231,14 @@ impl EditorView {
         if lane.generation != self.project_generation {
             return None;
         }
+        if let Some(history) = self.graph_history(lane.device, lane.kind)
+            && lane.current(project, self.project_generation).is_some()
+        {
+            let cursor = history
+                .end
+                .or_else(|| self.current_pass_clock().map(Position::from));
+            return history.visit(project.loop_region(), cursor, &mut segment);
+        }
         let recorder = &self.recording.native_automation;
         if let Some((_, arm)) = recorder.plugin_take
             && arm.revision == revision
@@ -215,14 +252,14 @@ impl EditorView {
         {
             return recorder
                 .plugin_history
-                .visit(project.loop_region(), &mut segment);
+                .visit(project.loop_region(), None, &mut segment);
         }
         let mut tip = self.visit_editor_input(lane, revision, &mut segment);
         for trace in self.visible_native_traces(revision) {
             if trace.matches(lane, project) {
                 tip = trace
                     .history
-                    .visit(project.loop_region(), &mut segment)
+                    .visit(project.loop_region(), None, &mut segment)
                     .or(tip);
             }
         }
@@ -235,14 +272,15 @@ impl EditorView {
         device: &hex_project::Device,
         kind: DeviceAutomationTarget,
     ) -> bool {
-        self.state.as_ref().is_some_and(|state| {
-            self.visible_native_traces(state.revision).any(|trace| {
-                trace.target.device() == device.id()
-                    && trace.target.target() == kind
-                    && trace.target.device_type() == device.state().type_id()
-                    && !trace.history.points.is_empty()
+        self.graph_history(device.id(), kind).is_some()
+            || self.state.as_ref().is_some_and(|state| {
+                self.visible_native_traces(state.revision).any(|trace| {
+                    trace.target.device() == device.id()
+                        && trace.target.target() == kind
+                        && trace.target.device_type() == device.state().type_id()
+                        && !trace.history.points.is_empty()
+                })
             })
-        })
     }
 
     fn visible_native_traces(&self, revision: u64) -> impl Iterator<Item = &Trace> {

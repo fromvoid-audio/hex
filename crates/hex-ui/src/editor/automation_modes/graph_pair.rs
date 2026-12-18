@@ -1,6 +1,7 @@
 //! Filter and EQ graph drags use a single reversible pair preview. Sample both axes on the
 //! applied transport clock, then replace that preview with one automation edit.
 use super::*;
+use crate::editor::native_automation_recording::History;
 use hex_devices::filter::parameter::{CUTOFF, RESONANCE};
 use hex_lattice_contract::DeviceAutomationTarget;
 use hex_session::capture_automation::DeviceCaptureNormalizer;
@@ -8,14 +9,44 @@ use hex_session::device_gesture::{GestureKey, GestureTarget, ParameterPairValue}
 
 pub(in crate::editor) struct GraphPairTake {
     key: GestureKey,
-    provenance: PassProvenance,
-    pass: AutomationPassCoordinator,
+    pub(super) pass: AutomationPassCoordinator,
+    preview: GraphPreview,
     normalizer: DeviceCaptureNormalizer,
     last: AutomationPassClock,
     pub(super) latched: bool,
 }
 
+pub(in crate::editor) struct GraphPreview {
+    pub(in crate::editor) device: DeviceId,
+    pub(in crate::editor) provenance: PassProvenance,
+    axes: Vec<(DeviceAutomationTarget, History)>,
+}
+
 impl EditorView {
+    pub(in crate::editor) fn graph_history(
+        &self,
+        device: DeviceId,
+        target: DeviceAutomationTarget,
+    ) -> Option<&History> {
+        let recorder = &self.recording.console_automation;
+        let preview = recorder
+            .graph_pair
+            .as_ref()
+            .map(|take| &take.preview)
+            .or_else(|| recorder.pending_graph.as_ref().map(|(preview, _)| preview))?;
+        if preview.device != device
+            || preview.provenance.project_generation != self.project_generation
+            || self.state.as_ref()?.revision != preview.provenance.canonical_revision
+        {
+            return None;
+        }
+        preview
+            .axes
+            .iter()
+            .find(|(kind, _)| *kind == target)
+            .map(|(_, history)| history)
+    }
+
     pub(in crate::editor) fn recording_graph_pair(&self, key: GestureKey) -> bool {
         self.recording
             .console_automation
@@ -91,18 +122,22 @@ impl EditorView {
         let sequence = recording.next_seq();
         let take = recording.graph_pair.get_or_insert_with(|| GraphPairTake {
             key: snapshot.key,
-            provenance,
+            preview: GraphPreview {
+                device,
+                provenance,
+                axes: Vec::new(),
+            },
             pass: AutomationPassCoordinator::new(),
             normalizer: DeviceCaptureNormalizer::default(),
             last: clock,
             latched: false,
         });
-        if take.provenance.transport_epoch != provenance.transport_epoch
-            || take.provenance.canonical_revision != provenance.canonical_revision
+        if take.preview.provenance.transport_epoch != provenance.transport_epoch
+            || take.preview.provenance.canonical_revision != provenance.canonical_revision
         {
             return Err("graph recording source changed");
         }
-        let mut focus = None;
+        let mut reveal = [None; 2];
         for (parameter, previous, value) in [
             (first, Some(snapshot.value), pair.first),
             (second, snapshot.secondary_value, pair.second),
@@ -131,11 +166,19 @@ impl EditorView {
                 mode,
             )?;
             take.last = clock;
-            focus.get_or_insert(target);
+            let axes = &mut take.preview.axes;
+            if let Some((_, history)) = axes.iter_mut().find(|(kind, _)| *kind == target) {
+                history.push_graph(clock, value);
+            } else {
+                let mut history = History::default();
+                history.push_graph(clock, value);
+                axes.push((target, history));
+                reveal[usize::from(parameter == second)] = Some(target);
+            }
         }
         let writing = take.pass.is_active();
         take.latched = release && mode.holds_after_release() && writing;
-        if let Some(target) = focus {
+        for target in reveal.into_iter().flatten() {
             self.remember_automation_parameter(device, target);
             self.show_recording_automation();
         }
@@ -181,15 +224,32 @@ impl EditorView {
         let pass =
             take.pass
                 .flush_all(project, end, hex_preferences::WriteEndBehavior::StayInWrite)?;
-        let provenance = take.provenance;
+        for (_, history) in &mut take.preview.axes {
+            history.finish_graph(end);
+        }
+        let provenance = take.preview.provenance;
+        let preview = self
+            .recording
+            .console_automation
+            .graph_pair
+            .take()
+            .map(|take| take.preview);
         self.cancel_device_gesture()?;
-        if !pass.is_empty()
-            && !self.enqueue(hex_session::service::Request::CommitAutomationPass {
-                project_generation: provenance.project_generation,
-                revision: provenance.canonical_revision,
-                pass,
-            })
-        {
+        if pass.is_empty() {
+            return Ok(());
+        }
+        self.recording.console_automation.pending_graph = preview.map(|preview| {
+            (
+                preview,
+                crate::editor::pending_edit::Receipt::new(self.project_generation),
+            )
+        });
+        if !self.enqueue(hex_session::service::Request::CommitAutomationPass {
+            project_generation: provenance.project_generation,
+            revision: provenance.canonical_revision,
+            pass,
+        }) {
+            self.recording.console_automation.pending_graph = None;
             return Err("could not submit graph automation");
         }
         Ok(())

@@ -29,6 +29,7 @@ use std::sync::{Arc, atomic::Ordering::Acquire};
 mod editor_input;
 use editor_input::{EditorArm, EditorCapture, EditorGroupSelection};
 mod preview;
+pub(in crate::editor) use preview::History;
 use preview::{DeferredTake, Trace};
 mod view;
 

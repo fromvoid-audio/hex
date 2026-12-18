@@ -97,6 +97,24 @@ impl EditorView {
         else {
             return false;
         };
+        // A graph drag can touch two controls in one pointer event. Keep the
+        // first on the clip overlay and expose the other in its own row.
+        if self.graph_history(device, kind).is_some() {
+            let lanes = &self.tracks.automation_view.devices;
+            if lanes.entry(entry.target).is_some() {
+                return true;
+            }
+            if lanes.main.iter().any(|lane| {
+                lane.target.owner == owner
+                    && self
+                        .graph_history(lane.target.device, lane.target.kind)
+                        .is_some()
+            }) {
+                self.tracks.automation_view.devices.extra.push(entry);
+                self.tracks.scroll.remeasure();
+                return true;
+            }
+        }
         if self
             .tracks
             .automation_view
@@ -211,6 +229,16 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn pending_device_automation_matches(&self, request: &Request) -> bool {
+        if let Some((preview, receipt)) = &self.recording.console_automation.pending_graph
+            && receipt.is_queued()
+            && let Request::CommitAutomationPass { project_generation, revision, pass } = request
+            && *project_generation == preview.provenance.project_generation
+            && *revision == preview.provenance.canonical_revision
+            && pass.automation_commands.iter().any(|command| matches!(command.as_automation(),
+                Some(hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {device,..}) if *device == preview.device))
+        {
+            return true;
+        }
         if let Some(pending) = &self.tracks.automation_view.devices.read_pending
             && matches!(request, Request::DeviceAutomationControl { project_generation, revision, edit }
                 if *project_generation == pending.generation && *revision == pending.revision && *edit == pending.edit)
@@ -224,6 +252,9 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn device_automation_submitted(&mut self) {
+        if let Some((_, receipt)) = &mut self.recording.console_automation.pending_graph {
+            receipt.submitted(self.worker_requests_pending);
+        }
         if let Some(pending) = &mut self.tracks.automation_view.devices.read_pending {
             pending.receipt.submitted(self.worker_requests_pending);
         }
@@ -233,6 +264,12 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn retire_pending_device_automation(&mut self) -> bool {
+        let graph = self
+            .recording
+            .console_automation
+            .pending_graph
+            .take()
+            .is_some();
         let points = self.tracks.automation_view.devices.pending.take().is_some();
         self.tracks
             .automation_view
@@ -241,9 +278,19 @@ impl EditorView {
             .take()
             .is_some()
             || points
+            || graph
     }
 
     pub(in crate::editor) fn device_automation_complete(&mut self, event: &Event) {
+        if let Some((_, receipt)) = &mut self.recording.console_automation.pending_graph
+            && receipt.observe(
+                self.project_generation,
+                event.project_replaced,
+                event.request_complete,
+            ) != Disposition::Waiting
+        {
+            self.recording.console_automation.pending_graph = None;
+        }
         if let Some(pending) = &mut self.tracks.automation_view.devices.read_pending
             && pending.receipt.observe(
                 self.project_generation,

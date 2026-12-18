@@ -2593,15 +2593,70 @@ fn eq_node_drag_records_changed_axes_as_one_undoable_pass(cx: &mut TestAppContex
         let end = plot(&mut visual, device, x + 0.12, y + 0.15);
         visual.simulate_mouse_down(start, MouseButton::Left, modifiers);
         visual.simulate_mouse_move(middle, Some(MouseButton::Left), modifiers);
+        let check_live = |view: &EditorView, growing: bool| {
+            let state = view.state.as_ref().unwrap();
+            let eq = state.project.device(device).unwrap();
+            let owner = DevicePanelOwner::Track(state.project.tracks()[0].id());
+            assert!(eq.automation().is_empty());
+            for &field in fields {
+                let kind = DeviceAutomationTarget::Parameter(id.parameter(field).unwrap());
+                assert!(
+                    view.has_recorded_parameter_preview(eq, kind),
+                    "missing live accent for {kind:?}"
+                );
+                let target = crate::editor::device_automation::Entry::read(
+                    &state.project,
+                    view.project_generation,
+                    owner,
+                    device,
+                    kind,
+                )
+                .unwrap()
+                .target;
+                let mut segments = 0;
+                assert!(
+                    view.visit_native_automation_preview(
+                        target,
+                        state.revision,
+                        &state.project,
+                        |_, _| segments += 1
+                    )
+                    .is_some()
+                );
+                if growing {
+                    assert!(segments > 0, "missing trace for {kind:?}");
+                }
+            }
+        };
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| check_live(view, false));
+        for &field in fields {
+            let parameter = id.parameter(field).unwrap().value();
+            assert!(
+                [true, false].into_iter().any(|main| {
+                    let selector = Box::leak(
+                        format!("automation-plot-{}-{parameter}-{main}", device.value())
+                            .into_boxed_str(),
+                    );
+                    visual.debug_bounds(selector).is_some()
+                }),
+                "missing plot for {field:?}"
+            );
+        }
         for _ in 0..8 {
             fixture.backend.render(&mut [[0.; 2]; 64]).unwrap();
             editor.update(&mut visual, |view, cx| view.tick(cx));
         }
         visual.simulate_mouse_move(end, Some(MouseButton::Left), modifiers);
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| check_live(view, true));
         visual.simulate_mouse_up(end, MouseButton::Left, modifiers);
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| check_live(view, true));
         drain(&mut visual, &mut fixture.backend, true);
         editor.update(&mut visual, |view, _| {
             let eq = view.state.as_ref().unwrap().project.device(device).unwrap();
+            assert!(view.recording.console_automation.pending_graph.is_none());
             assert_eq!(eq.automation().len(), fields.len());
             for &field in fields {
                 let target = DeviceAutomationTarget::Parameter(id.parameter(field).unwrap());
