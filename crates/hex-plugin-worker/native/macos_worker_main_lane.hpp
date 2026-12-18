@@ -454,7 +454,10 @@ inline void run_main_lane(WorkerState& state) {
                 state.control_failure(runtime_host_failure(state.instance.host_refusals(), true));
                 continue;
             }
-            state.instance.dispatch_host_callbacks();
+            // One idle turn can otherwise cost 250 ms per queued edit.
+            // Keep the control cadence while dispatch is making progress,
+            // falling back to normal waits when the handoff is full or idle.
+            const auto dispatched = state.instance.dispatch_host_callbacks();
             if (const auto flags = state.instance.host_refusals()) {
                 state.control_failure(runtime_host_failure(flags, false));
                 continue;
@@ -485,6 +488,7 @@ inline void run_main_lane(WorkerState& state) {
             if (state.pcm_since_main_pump.exchange(false, std::memory_order_relaxed))
                 active_pcm_until = now + quiet_pcm_window;
             const bool control_busy = stage != Idle ||
+                dispatched.disposition == hex_instance::HostDisposition::EditQueued ||
                 state.page_stage.load(std::memory_order_acquire) != PageIdle ||
                 state.live_stage.load(std::memory_order_acquire) != LiveIdle;
             double wait = state.editor.is_open() ? editor_open_wait

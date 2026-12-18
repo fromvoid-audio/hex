@@ -274,36 +274,49 @@ fn sdk_group_performs_wait_together_for_real_physical_capacity() {
             );
             thread::yield_now();
         }
+        // A normal drag masks its own automation, freeing the slots this
+        // case needs to occupy. Record only the other axis so all 127
+        // authored points on parameter 0 remain in the SDK input queue.
+        let touch = EditorTouchPlan {
+            scope: NonZeroU64::MIN,
+            parameter: 11,
+            base: 0.25,
+            reading: false,
+        };
         let input = [0.125, -0.25];
+        let mut dense = request(instance.configuration(), 0);
+        dense.pcm[..QUANTUM].fill(input);
+        for frame in 1..u16::try_from(QUANTUM).unwrap() {
+            dense
+                .parameters
+                .push(ParameterPoint {
+                    frame,
+                    id: 0,
+                    normalized: 0.25,
+                })
+                .unwrap();
+        }
+        let deferred = instance
+            .exchange_armed_authored_with_editor_touch_on_worker(dense, touch, None)
+            .unwrap();
+        assert!(
+            deferred.performs.as_slice().is_empty(),
+            "no partial group: {pattern}"
+        );
+        assert_eq!(deferred.block.pcm[..QUANTUM], [input; QUANTUM]);
+        let mut free = request(instance.configuration(), 1);
+        free.pcm[..QUANTUM].fill(input);
+        let actual = instance
+            .exchange_armed_authored_with_editor_on_worker(free, None)
+            .unwrap();
+        let [first, second] = actual.performs.as_slice() else {
+            panic!("both actual group performs")
+        };
+        assert_eq!((first.id, first.normalized), (0, 0.75));
+        assert_eq!((second.id, second.normalized), (11, 0.5));
+        assert_eq!(actual.block.pcm[..QUANTUM], [[0.75, -1.5]; QUANTUM]);
+
         if pattern == "open-prefix" {
-            let mut dense = request(instance.configuration(), 0);
-            dense.pcm[..QUANTUM].fill(input);
-            for frame in 1..u16::try_from(QUANTUM).unwrap() {
-                dense
-                    .parameters
-                    .push(ParameterPoint {
-                        frame,
-                        id: 0,
-                        normalized: 0.25,
-                    })
-                    .unwrap();
-            }
-            let deferred = instance
-                .exchange_armed_authored_with_editor_on_worker(dense, None)
-                .unwrap();
-            assert!(deferred.performs.as_slice().is_empty());
-            assert_eq!(deferred.block.pcm[QUANTUM - 1], input);
-            let mut free = request(instance.configuration(), 1);
-            free.pcm[..QUANTUM].fill(input);
-            let actual = instance
-                .exchange_armed_authored_with_editor_on_worker(free, None)
-                .unwrap();
-            let [first, second] = actual.performs.as_slice() else {
-                panic!("both actual group performs")
-            };
-            assert_eq!((first.id, first.normalized), (0, 0.75));
-            assert_eq!((second.id, second.normalized), (11, 0.5));
-            assert_eq!(actual.block.pcm[..QUANTUM], [[0.75, -1.5]; QUANTUM]);
             let deadline = Instant::now() + Duration::from_secs(2);
             while ordered.len() < 8 {
                 ordered.extend_from_slice(
@@ -340,38 +353,6 @@ fn sdk_group_performs_wait_together_for_real_physical_capacity() {
             );
             continue;
         }
-        let mut dense = request(instance.configuration(), 0);
-        dense.pcm[..QUANTUM].fill(input);
-        for frame in 1..u16::try_from(QUANTUM).unwrap() {
-            dense
-                .parameters
-                .push(ParameterPoint {
-                    frame,
-                    id: 0,
-                    normalized: 0.25,
-                })
-                .unwrap();
-        }
-        let deferred = instance
-            .exchange_armed_authored_with_editor_on_worker(dense, None)
-            .unwrap();
-        assert!(
-            deferred.performs.as_slice().is_empty(),
-            "no partial group: {pattern}"
-        );
-        assert_eq!(deferred.block.pcm[QUANTUM - 1], input);
-        let mut free = request(instance.configuration(), 1);
-        free.pcm[..QUANTUM].fill(input);
-        let actual = instance
-            .exchange_armed_authored_with_editor_on_worker(free, None)
-            .unwrap();
-        let [first, second] = actual.performs.as_slice() else {
-            panic!("both actual group performs")
-        };
-        assert_eq!((first.id, first.normalized), (0, 0.75));
-        assert_eq!((second.id, second.normalized), (11, 0.5));
-        assert_eq!(actual.block.pcm[..QUANTUM], [[0.75, -1.5]; QUANTUM]);
-
         if pattern == "repeat" {
             let mut next = request(instance.configuration(), 2);
             next.pcm[..QUANTUM].fill(input);
