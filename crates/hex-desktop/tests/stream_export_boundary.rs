@@ -143,12 +143,11 @@ fn verified_stem_page_miss_removes_the_entire_unpublished_batch() {
     let a = varied(&files, "a.wav", 48_000, 2048);
     let b = varied(&files, "b.wav", 48_000, 2048);
     let originals = [fs::read(&a).unwrap(), fs::read(&b).unwrap()];
-    let neighbor = files.0.join("unrelated");
+    // Imports may create analysis sidecars beside the sources.
+    let destination = files.0.join("exports");
+    fs::create_dir(&destination).unwrap();
+    let neighbor = destination.join("unrelated");
     fs::write(&neighbor, b"preserve").unwrap();
-    let before: std::collections::BTreeSet<_> = fs::read_dir(&files.0)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name())
-        .collect();
 
     let service = offline(48_000, crate::streamed_export::test_support::missing_page);
     let mut stems = Vec::new();
@@ -160,7 +159,7 @@ fn verified_stem_page_miss_removes_the_entire_unpublished_batch() {
             name: name.into(),
         });
     }
-    let output = files.0.join("batch");
+    let output = destination.join("batch");
     run(
         &service,
         Request::ExportRange {
@@ -184,11 +183,11 @@ fn verified_stem_page_miss_removes_the_entire_unpublished_batch() {
         "streamed publisher error remains structured"
     );
     assert!(!output.exists());
-    let after: std::collections::BTreeSet<_> = fs::read_dir(&files.0)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name())
-        .collect();
-    assert_eq!(after, before, "all task-owned staging must be removed");
+    assert_eq!(
+        fs::read_dir(&destination).unwrap().count(),
+        1,
+        "only the unrelated file should remain"
+    );
     assert_eq!(fs::read(&a).unwrap(), originals[0]);
     assert_eq!(fs::read(&b).unwrap(), originals[1]);
     assert_eq!(fs::read(neighbor).unwrap(), b"preserve");
@@ -263,7 +262,15 @@ fn assert_verified_export_matches_resident(rate: u32, grouped: bool, signal_inde
     let bytes = [fs::read(&a).unwrap(), fs::read(&b).unwrap()];
     let streamed = offline(rate, crate::streamed_export::render);
     let resident = Service::new(rate, 16, 100000).unwrap();
-    event(&resident);
+    assert!(event(&resident).error.is_none());
+    // Match offline(): New creates the initial scene before imports allocate IDs.
+    run(
+        &resident,
+        Request::NewWithAudioMode {
+            mode: DocumentAudioMode::Resident,
+            reservation: None,
+        },
+    );
     let mut scenes = Vec::new();
     for service in [&streamed, &resident] {
         let mut tracks = Vec::new();
@@ -379,6 +386,11 @@ fn assert_verified_export_matches_resident(rate: u32, grouped: bool, signal_inde
         );
         scenes.push((tracks[0], bus, state));
     }
+    assert_eq!(
+        (scenes[0].0, scenes[0].1),
+        (scenes[1].0, scenes[1].1),
+        "model identities independent of source storage"
+    );
     for (index, signal) in [
         ExportSignal::Main,
         ExportSignal::CapturedMix(vec![
@@ -403,11 +415,6 @@ fn assert_verified_export_matches_resident(rate: u32, grouped: bool, signal_inde
         let mut outputs = Vec::new();
         let mut controls = Vec::new();
         for (i, service) in [&streamed, &resident].into_iter().enumerate() {
-            assert_eq!(
-                (scenes[0].0, scenes[0].1),
-                (scenes[1].0, scenes[1].1),
-                "model identities independent of source storage"
-            );
             let path = files.0.join(format!("{index}-{i}"));
             let control = ExportControl::default();
             let queued = run(
