@@ -3836,6 +3836,10 @@ impl WorkerAudioSink for ResidentSink {
     }
     fn initialize(&mut self, shutdown: &AtomicBool) -> Result<u32, String> {
         self.inner.initialize(shutdown)?;
+        assert!(
+            self.inner.lifecycle.route_watch.is_none(),
+            "headless output subscribed to host routes"
+        );
         // The fixture selects its canonical rate before device completion.
         self.inner.lifecycle.requested_rate = Some(self.initial_rate);
         Ok(self.initial_rate)

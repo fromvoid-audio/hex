@@ -348,6 +348,22 @@ impl NativeAudioSink {
         rate.filter(|rate| hex_audio::is_supported_device_sample_rate(*rate))
     }
 
+    fn start_route_watch(&self) -> Option<hex_audio::OutputRouteWatch> {
+        // An injected output owns its route. Registering a host listener here
+        // can block the first session event and feed unrelated device changes.
+        #[cfg(all(test, feature = "allocation-probe"))]
+        if self.hooks.output_factory.is_some() {
+            return None;
+        }
+        match hex_audio::OutputRouteWatch::spawn() {
+            Ok(watch) => Some(watch),
+            Err(error) => {
+                self.log_audio_warning(&format!("output route watch unavailable: {error}"));
+                None
+            }
+        }
+    }
+
     pub(super) fn sink_initialize(&mut self, shutdown: &AtomicBool) -> Result<u32, String> {
         if shutdown.load(Acquire) {
             self.sink_close();
@@ -355,13 +371,7 @@ impl NativeAudioSink {
         }
         self.reload_output_preferences();
         self.plugins.initialize();
-        self.lifecycle.route_watch = match hex_audio::OutputRouteWatch::spawn() {
-            Ok(watch) => Some(watch),
-            Err(error) => {
-                self.log_audio_warning(&format!("output route watch unavailable: {error}"));
-                None
-            }
-        };
+        self.lifecycle.route_watch = self.start_route_watch();
         // Choose the rate before the first project is authored. Stream
         // completion still happens asynchronously.
         let rate = self
