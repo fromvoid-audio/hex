@@ -1907,6 +1907,7 @@ fn review_markers_follow_the_play_point_jump_on_click_and_remove_on_hold_l_click
                 start: 0,
                 length: 96_000,
             });
+            view.timeline_nav.snap_grid = SnapGrid::Off;
             view.place_locator_play_start(4_000);
             let status = view.audio_status().unwrap();
             status.playing.store(true, Relaxed);
@@ -2262,6 +2263,98 @@ fn promote_review_on_empty_strip_resolve_and_undo(cx: &mut TestAppContext) {
                 .resolved
         )
     });
+    drop(visual);
+    fixture.finish(cx);
+}
+
+#[gpui::test]
+fn review_drag_follows_grid_live_modifiers_and_release(cx: &mut TestAppContext) {
+    use super::review_markers::test_review_marker_key;
+    cx.update(super::super::bind_editor_keys);
+    let fixture = super::super::worker_ui_fixture::open(
+        cx,
+        vec![
+            Command::from(hex_project::TrackCommand::AddTrack {
+                name: "audio".into(),
+            }),
+            Command::from(hex_project::SectionCommand::AddArrangementLocator { frame: 41_000 }),
+        ],
+    );
+    let editor = &fixture.editor;
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    visual.update(|window, cx| {
+        editor.update(cx, |v, cx| {
+            window.focus(&v.focus);
+            v.viewport = Some(Viewport::fit(96_000));
+            v.timeline_nav.snap_grid = SnapGrid::Quarter;
+            v.timeline_nav.locators.review_frames.insert(24_000);
+            cx.notify();
+        })
+    });
+    visual.run_until_parked();
+    test_review_marker_key(&mut visual, true);
+    visual.run_until_parked();
+    visual
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(250));
+    visual.run_until_parked();
+    let locator = editor.read_with(&visual, |v, _| {
+        v.state.as_ref().unwrap().project.arrangement_locators()[0].id()
+    });
+    let x = bounds(&mut visual, "locator-line", locator).center().x;
+    let start = visual
+        .debug_bounds("review-marker-line-24000")
+        .unwrap()
+        .center();
+    let near = point(x + px(1.), start.y);
+    let shift = Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    let free = Modifiers {
+        platform: true,
+        ..shift
+    };
+    let plain = Modifiers::default();
+    visual.simulate_mouse_down(start, MouseButton::Left, plain);
+    visual.simulate_mouse_move(near, MouseButton::Left, plain);
+    visual.run_until_parked();
+    let preview = |v: &mut VisualTestContext| {
+        v.debug_bounds("review-marker-line-24000")
+            .unwrap()
+            .center()
+            .x
+    };
+    // The next quarter is 24,000 frames from the press, the locator 17,000.
+    let grid = preview(&mut visual);
+    assert!((grid - (start.x + (x - start.x) * (24. / 17.))).abs() <= px(2.));
+    visual.simulate_modifiers_change(shift);
+    visual.run_until_parked();
+    assert!((preview(&mut visual) - x).abs() <= px(1.));
+    assert!(visual.debug_bounds("clip-alignment-guide").is_some());
+    visual.simulate_modifiers_change(free);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("clip-alignment-guide").is_none());
+    let away = point(near.x + px(12.), near.y);
+    visual.simulate_mouse_move(away, MouseButton::Left, free);
+    visual.run_until_parked();
+    assert!((preview(&mut visual) - away.x).abs() <= px(1.));
+    visual.simulate_modifiers_change(shift);
+    visual.run_until_parked();
+    assert_eq!(preview(&mut visual), grid);
+    visual.simulate_mouse_up(near, MouseButton::Left, shift);
+    visual.run_until_parked();
+    let aligned = visual
+        .debug_bounds("review-marker-line-41000")
+        .unwrap()
+        .center();
+    visual.simulate_mouse_down(aligned, MouseButton::Left, plain);
+    visual.simulate_mouse_move(away, MouseButton::Left, plain);
+    visual.simulate_mouse_up(away, MouseButton::Left, plain);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("review-marker-line-48000").is_some());
+    assert!(visual.debug_bounds("clip-alignment-guide").is_none());
+    test_review_marker_key(&mut visual, false);
     drop(visual);
     fixture.finish(cx);
 }

@@ -251,6 +251,7 @@ impl EditorView {
             .as_ref()
             .filter(|drag| drag.viewport() == viewport && self.drag_start_is_current(drag))
             .and_then(|drag| drag.alignment_guide(&state.project))
+            .or_else(|| self.timeline_nav.locators.review_alignment_guide())
             .and_then(|(frame, label)| viewport.fraction(frame).map(|x| (x, label)));
         let position = clip_move_guide.and_then(|frame| viewport.fraction(frame));
         let guide_line = (position.is_some() || aligned.is_some()).then(|| {

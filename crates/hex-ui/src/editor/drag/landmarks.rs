@@ -1,4 +1,4 @@
-//! Sorted snap targets shared by held clip preview and release.
+//! Sorted snap targets shared by clip and bookmark drags.
 use super::super::viewport::Viewport;
 use super::{
     geometry::ClipSnapEdge,
@@ -7,14 +7,19 @@ use super::{
 const CAPTURE_PX: f64 = 2.0;
 
 #[derive(Default, Debug)]
-pub(super) struct Landmarks {
+pub(in crate::editor) struct Landmarks {
     pub(super) enabled: bool,
-    pub(super) targets: Option<Vec<(u64, &'static str)>>,
-    pub(super) matched: Option<(u64, &'static str)>,
+    pub(in crate::editor) targets: Option<Vec<(u64, &'static str)>>,
+    pub(in crate::editor) matched: Option<(u64, &'static str)>,
 }
 
 impl Landmarks {
-    fn nearest(&self, frame: u64, viewport: Viewport, width: f32) -> Option<(u64, &'static str)> {
+    pub(in crate::editor) fn nearest(
+        &self,
+        frame: u64,
+        viewport: Viewport,
+        width: f32,
+    ) -> Option<(u64, &'static str)> {
         if !width.is_finite() || width <= 0. || viewport.length == 0 {
             return None;
         }

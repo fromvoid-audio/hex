@@ -14,6 +14,7 @@ mod payloads;
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(super) use geometry::ClipSnapEdge;
 pub(super) use geometry::{LaneBounds, clip_snap_edge, grab_offset_from_pointer};
+pub(super) use landmarks::Landmarks;
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(super) use logic::ClipPointerKey;
 pub(super) use logic::{

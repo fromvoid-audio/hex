@@ -24,12 +24,15 @@ pub(super) enum ReviewMarkerKey {
     ForwardedToMidi,
 }
 
-#[derive(Clone, Copy)]
 pub(super) struct ReviewDrag {
     frame: u64,
     pointer: gpui::Point<gpui::Pixels>,
     preview: u64,
     moved: bool,
+    // Preserve the unsnapped frame for modifier changes without pointer motion.
+    candidate: Option<(u64, Viewport, f32)>,
+    landmarks: crate::editor::drag::Landmarks,
+    target_revision: Option<u64>,
 }
 
 impl ReviewDrag {
@@ -37,18 +40,56 @@ impl ReviewDrag {
         let dx = f32::from(point.x - self.pointer.x);
         let dy = f32::from(point.y - self.pointer.y);
         self.moved |= dx.abs().max(dy.abs()) >= DRAG_THRESHOLD;
+        self.candidate = None;
         if self.moved
+            && dx.abs() >= 0.5
             && width.is_finite()
             && width > 0.0
             && dx.is_finite()
             && let Some(end) = viewport.end().and_then(|end| end.checked_sub(1))
             && end >= viewport.start
         {
-            // Review points follow the audio freely, including between grid lines.
-            self.preview = (self.frame as f64
+            let frame = (self.frame as f64
                 + f64::from(dx) * viewport.length as f64 / f64::from(width))
             .round()
             .clamp(viewport.start as f64, end as f64) as u64;
+            self.candidate = Some((frame, viewport, width));
+        }
+    }
+
+    fn snap(&mut self, view: &EditorView, modifiers: Modifiers) {
+        self.landmarks.matched = None;
+        self.preview = self.frame;
+        let Some((frame, viewport, width)) = self.candidate else {
+            return;
+        };
+        let Some(state) = &view.state else { return };
+        let grid = view.timeline_nav.snap_grid;
+        if modifiers.platform || grid.is_off() {
+            self.preview = frame;
+            return;
+        }
+        if modifiers.shift {
+            if self.target_revision != Some(state.revision) {
+                self.landmarks.targets = view.alignment_targets(&[]);
+                self.target_revision = Some(state.revision);
+            }
+            self.landmarks.matched = self
+                .landmarks
+                .nearest(frame, viewport, width)
+                .filter(|&(target, _)| viewport.end().is_some_and(|end| target < end));
+        }
+        let target = self
+            .landmarks
+            .matched
+            .map(|t| t.0)
+            .or_else(|| grid.snap_frame(&state.project, frame, viewport, width));
+        if let Some(target) = target
+            && target >= viewport.start
+            && viewport.end().is_some_and(|end| target < end)
+            && target <= hex_project::MAX_SPARSE_AUDIO_TIMELINE_FRAMES
+        {
+            self.preview = target;
         }
     }
 
@@ -65,6 +106,15 @@ impl ReviewDrag {
 }
 
 impl Locators {
+    pub(in crate::editor) fn review_alignment_guide(&self) -> Option<(u64, &'static str)> {
+        let ReviewMarkerKey::Editing(Some(drag)) = &self.review_key else {
+            return None;
+        };
+        drag.landmarks
+            .matched
+            .filter(|target| target.0 == drag.preview)
+    }
+
     pub(in crate::editor) fn cancel_review_gesture(&mut self) -> bool {
         matches!(
             self.review_key,
@@ -210,6 +260,18 @@ impl EditorView {
         }
     }
 
+    pub(in crate::editor) fn refresh_review_snap(&mut self, modifiers: Modifiers) -> bool {
+        let ReviewMarkerKey::Editing(press) = &mut self.timeline_nav.locators.review_key else {
+            return false;
+        };
+        let Some(mut drag) = press.take() else {
+            return false;
+        };
+        drag.snap(self, modifiers);
+        self.timeline_nav.locators.review_key = ReviewMarkerKey::Editing(Some(drag));
+        true
+    }
+
     fn review_pointer_layer(
         &self,
         viewport: Viewport,
@@ -233,6 +295,7 @@ impl EditorView {
                         };
                         if event.pressed_button == Some(MouseButton::Left) {
                             drag.update(event.position, viewport, width);
+                            view.refresh_review_snap(event.modifiers);
                         } else {
                             view.timeline_nav.locators.review_key = ReviewMarkerKey::Editing(None);
                         }
@@ -250,7 +313,8 @@ impl EditorView {
                             && let Some(mut drag) = press.take()
                         {
                             drag.update(event.position, viewport, width);
-                            drag.commit(&mut markers.review_frames, true);
+                            drag.snap(view, event.modifiers);
+                            drag.commit(&mut view.timeline_nav.locators.review_frames, true);
                             cx.notify();
                             cx.stop_propagation();
                         }
@@ -311,8 +375,8 @@ impl EditorView {
             self.timeline_nav.locators.review_key,
             ReviewMarkerKey::Editing(_)
         );
-        let drag = match self.timeline_nav.locators.review_key {
-            ReviewMarkerKey::Editing(drag) => drag,
+        let drag = match &self.timeline_nav.locators.review_key {
+            ReviewMarkerKey::Editing(drag) => drag.as_ref(),
             _ => None,
         };
         let displayed = |frame| {
@@ -367,6 +431,9 @@ impl EditorView {
                         preview: frame,
                         pointer: event.position,
                         moved: false,
+                        candidate: None,
+                        landmarks: Default::default(),
+                        target_revision: None,
                     });
                     cx.notify();
                 }
