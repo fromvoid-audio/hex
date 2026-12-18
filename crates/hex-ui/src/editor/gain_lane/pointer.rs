@@ -531,26 +531,10 @@ impl EditorView {
                 self.tracks.gain_lane.error = None;
                 return true;
             }
-            let edit = GainLaneEdit::Replace(group_draft.preview.clone());
             self.tracks
                 .gain_lane
                 .set_selection(group_draft.selected_after, Some(group_draft.primary_after));
-            self.tracks.gain_lane.gain = None;
-            self.tracks.gain_lane.pending = Some(PendingGain::new_group(
-                group_draft.generation,
-                group_draft.revision,
-                group_draft.track,
-                group_draft.preview,
-                edit.clone(),
-            ));
-            if !self.enqueue(Request::GainLane {
-                project_generation: group_draft.generation,
-                revision: group_draft.revision,
-                track: group_draft.track,
-                edit,
-            }) {
-                self.retire_pending_gain();
-            }
+            self.submit_gain_group(group_draft.track, group_draft.revision, group_draft.preview);
             return true;
         }
         if self

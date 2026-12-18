@@ -16,6 +16,7 @@ mod paint;
 pub(super) mod plot_geometry;
 mod range_edit;
 mod read_selection;
+pub(super) mod status;
 #[cfg(test)]
 mod tests;
 mod transform_box;

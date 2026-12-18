@@ -164,3 +164,14 @@ pub(super) fn restyle(input: &Entity<TextInput>, cx: &mut App) {
 #[cfg(all(test, feature = "ui-test-support"))]
 #[path = "browser_input_caret_ui_test.rs"]
 mod caret_idle_tests;
+
+pub(super) fn automation_value(initial: &str, cx: &mut Context<TextInput>) -> TextInput {
+    let mut settings = config(theme::ActiveTheme::get(cx), TextInputKind::Value);
+    settings.id = "automation-value-input".into();
+    settings.placeholder = theme::text("value");
+    settings.clear_name = theme::text("clear value");
+    let mut input = TextInput::new(cx, settings);
+    input.set_text(initial, cx);
+    input.select_all_text(cx);
+    input
+}

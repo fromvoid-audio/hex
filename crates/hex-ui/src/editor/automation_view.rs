@@ -6,6 +6,7 @@ use gpui::{Context, Window};
 #[derive(Default)]
 pub(super) struct AutomationView {
     pub(super) enabled: bool,
+    pub(super) value_edit: Option<super::device_automation::status::ValueEdit>,
     pub(super) locked: bool,
     pub(super) step_mode: bool,
     pub(super) devices: super::device_automation::Lanes,

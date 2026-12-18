@@ -201,6 +201,32 @@ pub(in crate::editor) mod native {
         (handle, entity, track)
     }
     #[gpui::test]
+    fn status_bar_sets_selected_gain_points_in_db_and_retains_preview(cx: &mut TestAppContext) {
+        let (handle, entity, track) = window(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        entity.update(&mut visual, |view, cx| {
+            view.tracks
+                .gain_lane
+                .set_selection(vec![BeatTime::from_raw(1), BeatTime::from_raw(2)], None);
+            view.settings.playback.preferences.start_playback_on_record = false;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let field = visual.debug_bounds("automation-status-value").unwrap();
+        visual.simulate_click(field.center(), Modifiers::default());
+        visual.simulate_keystrokes("- ` 6 enter");
+        visual.run_until_parked();
+        entity.read_with(&visual, |view, _| {
+            assert!(view.recording.mode.normal_record_enabled());
+            let points = view.tracks.gain_lane.display_group_points(track).unwrap();
+            assert!((points[0].gain - 10_f32.powf(-6. / 20.)).abs() < 1e-6);
+            assert_eq!(points[0].gain, points[1].gain);
+            assert_eq!(points[2].gain, 0.);
+            assert_eq!(view.worker_requests_pending, 1);
+        });
+    }
+
+    #[gpui::test]
     fn source_rebind_is_refused_while_gain_draft_is_owned(cx: &mut TestAppContext) {
         let (_handle, entity, track) = window(cx);
         let mut model = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
