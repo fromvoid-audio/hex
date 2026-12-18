@@ -100,6 +100,7 @@ impl EditorView {
                     .child(unsaved_slot),
             )
             .child(status_divider(active_theme));
+        let node_value = self.automation_value_control(cx);
         let scan_status = self.plugin_scan_status();
         let plugin_status = self
             .device_panel
@@ -163,6 +164,10 @@ impl EditorView {
         {
             bar = bar.child(export_progress_indicator);
             showing_export_progress = true;
+        } else if plugin_status.is_none()
+            && let Some(control) = node_value
+        {
+            bar = bar.child(control);
         } else {
             let device_message = (self.audio_detail.clip_view_open && self.device_panel.active)
                 .then_some(self.device_panel.message.as_deref())

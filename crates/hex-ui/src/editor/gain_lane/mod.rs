@@ -749,3 +749,89 @@ pub(in crate::editor) fn format_gain_db(gain: f32) -> String {
         format!("{decibels:.1} db")
     }
 }
+
+impl EditorView {
+    pub(in crate::editor) fn selected_gain_value(
+        &self,
+    ) -> Option<(TrackId, Vec<BeatTime>, Option<f32>)> {
+        let lane = &self.tracks.gain_lane;
+        let track = self.state.as_ref()?.project.track(lane.track?)?;
+        if !track.gain_lane().spans().is_empty() {
+            return None;
+        }
+        let beats = lane.effective_selected();
+        let points = lane
+            .display_group_points(track.id())
+            .unwrap_or_else(|| track.gain_envelope());
+        let value = |beat: BeatTime| {
+            if let Some(draft) = lane
+                .display_draft(track.id())
+                .filter(|d| d.point.beat == beat)
+            {
+                return Some(draft.point.gain);
+            }
+            points
+                .binary_search_by_key(&beat, |p| p.beat)
+                .ok()
+                .map(|i| points[i].gain)
+        };
+        let first = value(*beats.first()?)?;
+        let same = beats.iter().all(|beat| value(*beat) == Some(first));
+        Some((track.id(), beats, same.then_some(first)))
+    }
+
+    pub(in crate::editor) fn set_selected_gain_value(
+        &mut self,
+        track: TrackId,
+        beats: &[BeatTime],
+        gain: f32,
+        cx: &Context<Self>,
+    ) -> bool {
+        if !self.gain_action_admitted(cx) || !(0.0..=2.0).contains(&gain) {
+            return false;
+        }
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        let Some(owner) = state.project.track(track) else {
+            return false;
+        };
+        let mut points = owner.gain_envelope().to_vec();
+        for beat in beats {
+            let Ok(index) = points.binary_search_by_key(beat, |p| p.beat) else {
+                return false;
+            };
+            points[index].gain = gain;
+        }
+        if points == owner.gain_envelope() {
+            return true;
+        }
+        if hex_project::validate_gain_envelope(&points).is_err() {
+            return false;
+        }
+        self.submit_gain_group(track, state.revision, points)
+    }
+
+    fn submit_gain_group(&mut self, track: TrackId, revision: u64, points: Vec<GainPoint>) -> bool {
+        let generation = self.project_generation;
+        let edit = GainLaneEdit::Replace(points.clone());
+        self.tracks.gain_lane.gain = None;
+        self.tracks.gain_lane.pending = Some(PendingGain::new_group(
+            generation,
+            revision,
+            track,
+            points,
+            edit.clone(),
+        ));
+        if !self.enqueue(Request::GainLane {
+            project_generation: generation,
+            revision,
+            track,
+            edit,
+        }) {
+            self.retire_pending_gain();
+            return false;
+        }
+        true
+    }
+}

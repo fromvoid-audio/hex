@@ -3873,3 +3873,55 @@ fn simplify_selected_lane_range_repeats_and_undo_restores_each_pass(cx: &mut Tes
         assert_eq!(lane_points(&visual, &editor, device, target), *expected);
     }
 }
+
+#[gpui::test]
+fn status_value_edits_selected_nodes_in_display_units(cx: &mut TestAppContext) {
+    let (mut visual, editor, device, target, original) = three_point_lane(cx);
+    let edit = |visual: &mut VisualTestContext, keys: &str| {
+        let field = visual
+            .debug_bounds("automation-status-value")
+            .expect("stable node value");
+        visual.simulate_click(field.center(), Modifiers::default());
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("automation-value-input").is_some());
+        visual.simulate_keystrokes(keys);
+        visual.run_until_parked();
+    };
+    let node = lane_value_point(
+        &mut visual,
+        &editor,
+        device,
+        target,
+        0.4,
+        original[1].value.get(),
+    );
+    visual.simulate_click(node, Modifiers::default());
+    pump(&mut visual, &editor);
+    edit(&mut visual, "9 9 9 enter");
+    assert!(visual.debug_bounds("automation-value-input").is_some());
+    visual.simulate_keystrokes("escape");
+    pump(&mut visual, &editor);
+    assert_eq!(lane_points(&visual, &editor, device, target), original);
+    edit(&mut visual, "- 6 enter");
+    pump(&mut visual, &editor);
+    let single = lane_points(&visual, &editor, device, target);
+    assert_eq!(single[0], original[0]);
+    assert_eq!(single[2], original[2]);
+    assert_ne!(single[1].value, original[1].value);
+    let from = lane_point(&mut visual, device, target, [0.3, 0.22]);
+    let to = lane_point(&mut visual, device, target, [0.9, 0.78]);
+    lane_drag(&mut visual, from, to, CMD);
+    assert_eq!(selected_beats(&visual, &editor).len(), 2);
+    edit(&mut visual, "- 3 enter");
+    pump(&mut visual, &editor);
+    let edited = lane_points(&visual, &editor, device, target);
+    assert_eq!(edited[0], single[0]);
+    assert_eq!(edited[1].value, edited[2].value);
+    assert_ne!(edited[1].value, single[1].value);
+    for (a, b) in edited.iter().zip(&single) {
+        assert_eq!((a.beat, a.outgoing), (b.beat, b.outgoing));
+    }
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump(&mut visual, &editor);
+    assert_eq!(lane_points(&visual, &editor, device, target), single);
+}

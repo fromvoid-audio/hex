@@ -333,6 +333,9 @@ pub(super) fn plot(
                             }
                             let started =
                                 view.start_gain_pointer(&state, viewport, rect, event, cx);
+                            if started {
+                                view.clear_device_node_selection();
+                            }
                             if started && inline && view.tracks.gain_lane.marquee.is_some() {
                                 let grid = view
                                     .timeline_nav.snap_grid

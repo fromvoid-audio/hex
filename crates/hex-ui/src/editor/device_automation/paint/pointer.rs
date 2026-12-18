@@ -172,7 +172,7 @@ impl EditorView {
                 return false;
             }
             self.tracks.automation_view.devices.transform_draft = Some(draft);
-            self.tracks.gain_lane.selected = None;
+            self.tracks.gain_lane.clear_selection();
             self.focus.focus(window);
             cx.notify();
             return true;
@@ -189,7 +189,7 @@ impl EditorView {
                 self.tracks.automation_view.devices.range = None;
                 self.tracks.automation_view.devices.selected = None;
                 self.commit_device_automation(target, next, cx);
-                self.tracks.gain_lane.selected = None;
+                self.tracks.gain_lane.clear_selection();
                 self.focus.focus(window);
                 cx.notify();
                 return true;
@@ -366,7 +366,7 @@ impl EditorView {
                 self.place_automation_edit_cursor(frame);
             }
         }
-        self.tracks.gain_lane.selected = None;
+        self.tracks.gain_lane.clear_selection();
         self.focus.focus(window);
         cx.notify();
         true
