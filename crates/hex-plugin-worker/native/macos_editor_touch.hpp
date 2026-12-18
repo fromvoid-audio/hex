@@ -76,8 +76,15 @@ public:
             last_scope=requested->scope;scope_aborted=false;
         }
         current=requested;
-        for(auto& row:held) if(row.gesture)
-            row.restoring=row.end_sequence || row.cancelled || !in_current_scope(row);
+        for(auto& row:held) if(row.gesture) {
+            // An ordinary editor drag has no recording plan or saved base.
+            // Resume the incoming lane directly after its final PCM block.
+            if(!row.scope) {
+                if(row.end_sequence || current) row={};
+            } else {
+                row.restoring=row.end_sequence || row.cancelled || !in_current_scope(row);
+            }
+        }
         return true;
     }
     bool would_capture(const EditEvent& edit) const {
@@ -86,15 +93,19 @@ public:
         const auto* row=find(edit.id);
         return !row || (!row->restoring && row->gesture==edit.gesture && !row->end_sequence);
     }
+    bool takes_input(const EditEvent& edit) const {
+        return edit.kind==Perform && (!current || would_capture(edit)) && !find(edit.id);
+    }
     bool can_stage(const EditEvent& edit) const {
         if(is_group_marker(edit.kind)) return true;
         // Preserve single-target behavior when an old scope is restoring.
         if(current && current->count==1 && current->find(edit.id) && has_restorations()) return false;
         if(const auto* row=find(edit.id)) {
+            if(!row->scope) return true;
             // A queued edit cannot collide with the actual restoration.
             return !row->restoring && (!row->end_sequence || edit.gesture==row->gesture);
         }
-        if(would_capture(edit)) {
+        if(takes_input(edit)) {
             for(const auto& row:held) if(!row.gesture) return true;
             return false;
         }
@@ -111,9 +122,20 @@ public:
             const auto* row=find(edit.id);
             if(row && row->gesture==edit.gesture && !row->restoring && in_current_scope(*row)) abort_group();
         }
-        if(would_capture(edit) && !find(edit.id)) {
+        // Several complete gestures can arrive in one atomic batch.
+        // Transfer an ordinary hold without briefly restoring the lane.
+        if(!current && edit.kind==Perform) {
+            for(auto& row:held) if(!row.scope && row.gesture && row.target.parameter==edit.id) {
+                row.gesture=edit.gesture;
+                row.end_sequence=0;
+                return;
+            }
+        }
+        if(takes_input(edit)) {
             for(auto& row:held) if(!row.gesture) {
-                row={*current->find(edit.id),current->scope,edit.gesture,0,false,false};
+                row.target=current ? *current->find(edit.id) : EditorTouchTarget{edit.id};
+                row.scope=current ? current->scope : 0;
+                row.gesture=edit.gesture;
                 break;
             }
         }

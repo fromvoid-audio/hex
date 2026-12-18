@@ -377,9 +377,11 @@ inline bool Host::synchronize_parameter_feedback(IEditController* controller) {
         const auto& parameter=metadata.parameters[index];
         if(value_restart_floor>value.editor_sequence) continue;
         const bool current_native=value.editor_input && parameter.editor_sequence==value.editor_sequence;
-        bool editing=false;
+        uint64 active_gesture=0;
         for(size_t i=0;i<active_tokens.size();++i)
-            if(active_tokens[i] && active_ids[i]==value.id) {editing=true;break;}
+            if(active_tokens[i] && active_ids[i]==value.id) {active_gesture=active_tokens[i];break;}
+        const bool editing=active_gesture!=0;
+        if(editing && value.editor_sequence<active_gesture) continue;
         if(!current_native && (editing || parameter.editor_sequence>value.editor_sequence ||
             parameter.feedback_floor>value.editor_sequence)) continue;
         // Even before the first editor gesture, an equal value needs no

@@ -239,6 +239,32 @@ int main(int argc,char** argv) { @autoreleasepool {
         assert(controls.synchronize_parameter_feedback(&moving));
         assert(moving.value==0.375 && moving.setter_calls==1);
     }
+    if(argc==1 || !std::strcmp(argv[1],"next-native-gesture")) {
+        Controller moving;
+        Host controls;
+        assert(controls.refresh_on_control(&moving).disposition==HostDisposition::Refreshed);
+        assert(controls.beginEdit(7)==kResultOk && controls.performEdit(7,0.5)==kResultOk);
+        ParameterFeedback pending;
+        assert(pending.put(7,0.5,controls.editor_frontier_on_worker(),true));
+        assert(controls.endEdit(7)==kResultOk && controls.beginEdit(7)==kResultOk);
+        assert(controls.publish_parameter_feedback(pending));
+        assert(controls.synchronize_parameter_feedback(&moving));
+        assert(moving.setter_calls==0);
+        assert(controls.endEdit(7)==kResultOk);
+    }
+    if(argc==1 || !std::strcmp(argv[1],"ordinary-native-drag")) {
+        EditorTouch touch;
+        assert(touch.open_quantum(std::nullopt));
+        touch.applied({1,1,0,7,Begin});
+        assert(!touch.masks(7));
+        touch.applied({2,1,0.75,7,Perform});
+        assert(touch.masks(7) && !touch.masks(8));
+        assert(touch.open_quantum(std::nullopt) && touch.masks(7));
+        touch.applied({3,1,0,7,End});
+        assert(touch.masks(7));
+        assert(touch.open_quantum(std::nullopt) && !touch.masks(7));
+        assert(!touch.has_restorations());
+    }
     if(argc==1 || !std::strcmp(argv[1],"held-native-value")) {
         Controller delayed;
         Host controls;

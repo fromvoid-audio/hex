@@ -160,7 +160,7 @@ struct AudioQuantumProcessor {
             state.worker_failure.store(ProtocolFailure);
             return false;
         }
-        auto* touch = packet.editor_touch || edits.editor_touch.has_restorations() ? &edits.editor_touch : nullptr;
+        auto& touch = edits.editor_touch;
         if (packet.editor_touch) {
             for (size_t n = 0; n < packet.editor_touch->count; ++n) {
                 const auto id = packet.editor_touch->targets[n].parameter;
@@ -206,14 +206,14 @@ struct AudioQuantumProcessor {
             while (next_controller < packet.controller_count && packet.controllers[next_controller].offset < end) {
                 const auto& point = packet.controllers[next_controller++];
                 const auto id = params.assignments[point.channel][point.controller];
-                if (event_channels && id && dense != id && (!touch || !touch->masks(*id)) &&
+                if (event_channels && id && dense != id && !touch.masks(*id) &&
                     !state.parameter_input.input(*id, point.offset - static_cast<int32>(first), point.normalized))
                     valid = false;
             }
             while (next_parameter < packet.parameter_count &&
                    static_cast<size_t>(packet.parameters[next_parameter].offset) < end) {
                 const auto& point = packet.parameters[next_parameter++];
-                if ((!touch || !touch->masks(point.id)) &&
+                if (!touch.masks(point.id) &&
                     !state.parameter_input.input(point.id, point.offset - static_cast<int32_t>(first), point.normalized))
                     valid = false;
             }
@@ -224,7 +224,7 @@ struct AudioQuantumProcessor {
                 }
             }
             if (!valid || (!slice && !edits.stage_edits(packet.parameter_count - next_parameter,
-                packet.parameters.data() + next_parameter, touch, dense))) {
+                packet.parameters.data() + next_parameter, &touch, dense))) {
                 state.worker_failure.store(ProtocolFailure);
                 break;
             }
@@ -361,7 +361,7 @@ struct AudioQuantumProcessor {
             wire::sample(packet.bytes.data() + wire::header_size + n * 8, output_left[n]);
             wire::sample(packet.bytes.data() + wire::header_size + n * 8 + 4, output_right[n]);
         }
-        if (touch) packet.editor_restore = edits.editor_touch.processed();
+        if (packet.editor_touch || touch.has_restorations()) packet.editor_restore = touch.processed();
         if (packet.observe_editor_pcm) {
             const bool group = packet.editor_touch && packet.editor_touch->count > 1;
             // An overwritten offset-zero value never entered
