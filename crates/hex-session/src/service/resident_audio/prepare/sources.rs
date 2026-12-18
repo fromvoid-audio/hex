@@ -108,10 +108,15 @@ impl Inputs<'_> {
             }
         };
         let held = sink.native_sampler_hold();
-        let prepared = prepared
-            .with_foreign_program_history_from(&predecessor.prepared, |binding| {
+        let Some(prepared) = prepared
+            .try_with_foreign_program_history_from(&predecessor.prepared, |binding| {
                 sink.received_foreign_program_on_control(binding)
-            })?;
+            })?
+        else {
+            // Recompile against the actual predecessor without mutating a
+            // chain still owned by the playing graph.
+            return Ok(None);
+        };
         let prepared = match gain_recording {
             Some(track) => prepared.arm_gain_recording(project, track)?,
             None => prepared,
