@@ -388,3 +388,121 @@ fn streamed_live_mute_and_unmute_fade_smoothly_with_zero_allocations() {
     drop(publication);
     finish(&mut retirement);
 }
+
+#[test]
+fn late_marked_sample_plays_once_from_attack_through_tail() {
+    let _serial = serial();
+    const RATE: u32 = 44_100;
+    const LEN: u64 = 10_187;
+    // Publication arrives 5,102 frames after the authored placement.
+    const START: u64 = 40 * 128 - 5102;
+    let mut editor = Editor::new(Project::new(RATE).unwrap(), 4).unwrap();
+    let Created::Imported { track, asset, clip } = editor
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrackAt {
+                name: "perc".into(),
+                before_track: None,
+                start: 40_000,
+                path: "perc.wav".into(),
+                source_sample_rate: RATE,
+                source_frames: LEN,
+                playback_frames: LEN,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("import");
+    };
+    let pcm: Vec<Frame> = (0..LEN).map(|i| [0.75, -(i as f32) / 32768.0]).collect();
+    let media = BTreeMap::from([(asset, hex_engine::Audio::new(RATE, pcm.clone()).unwrap())]);
+    let table = Arc::new(hex_devices::SineTable::new());
+    let build = |project: &Project| {
+        let rev = Arc::new(
+            hex_engine::PreparedRevision::prepare(project, &media, Arc::clone(&table), None)
+                .unwrap(),
+        );
+        Playback::try_from_prepared_with_session(rev).unwrap()
+    };
+    let (mut control, mut callback) = channel(RATE).unwrap();
+    control
+        .publish_with_policy_and_context_generation(
+            build(editor.project()),
+            PublicationPolicy::InheritRuntime,
+            1,
+        )
+        .unwrap();
+    control.command(PlaybackCommand::Play).unwrap();
+    let mut block = [[0.0; 2]; 128];
+    for _ in 0..40 {
+        callback.begin_block();
+        callback.render(&mut block).unwrap();
+        assert_eq!(block, [[0.0; 2]; 128]);
+    }
+    editor
+        .execute(Command::from(hex_project::ClipCommand::CopyClipTo {
+            clip,
+            track,
+            start: START,
+        }))
+        .unwrap();
+    let mut next = build(editor.project());
+    next.arm_browser_audition(
+        track,
+        START,
+        hex_engine::playback::BrowserAuditionTiming {
+            grid: hex_project::ResolvedInputGrid::off(),
+            output_identity: control.output_identity().unwrap(),
+            transport_epoch: control.status.transport_epoch.load(Acquire),
+        },
+    );
+    control
+        .publish_with_policy_and_context_generation(next, PublicationPolicy::InheritRuntime, 1)
+        .unwrap();
+    for offset in (0..pcm.len()).step_by(block.len()) {
+        zero(allocation_counter::measure(|| {
+            callback.begin_block();
+            callback.render(&mut block).unwrap();
+        }));
+        for (i, frame) in block.iter().enumerate() {
+            assert_eq!(
+                *frame,
+                pcm.get(offset + i).copied().unwrap_or_default(),
+                "frame {}",
+                offset + i
+            );
+        }
+    }
+
+    // A paste captured before a transport change must still de-click
+    // the ordinary mid-clip entry instead of launching a new hit.
+    control.reclaim();
+    let start = 15_000;
+    editor
+        .execute(Command::from(hex_project::ClipCommand::CopyClipTo {
+            clip,
+            track,
+            start,
+        }))
+        .unwrap();
+    let mut stale = build(editor.project());
+    stale.arm_browser_audition(
+        track,
+        start,
+        hex_engine::playback::BrowserAuditionTiming {
+            grid: hex_project::ResolvedInputGrid::off(),
+            output_identity: control.output_identity().unwrap(),
+            transport_epoch: control.status.transport_epoch.load(Acquire) + 1,
+        },
+    );
+    control
+        .publish_with_policy_and_context_generation(stale, PublicationPolicy::InheritRuntime, 1)
+        .unwrap();
+    let mut entry = [[0.0; 2]; 640];
+    for chunk in entry.chunks_mut(128) {
+        callback.begin_block();
+        callback.render(chunk).unwrap();
+    }
+    assert_smooth_steps(&entry, [0.0; 2], 0.75 / 221.0 + 1e-4);
+    assert_eq!(entry[639], pcm[40 * 128 + 80 * 128 + 639 - start as usize]);
+}
