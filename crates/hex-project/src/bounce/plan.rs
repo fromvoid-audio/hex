@@ -544,15 +544,6 @@ impl Project {
                         ));
                     }
                 }
-                for route in self.sidechains() {
-                    if !tracks.contains(&route.source)
-                        && matches!(self.sidechain_destination(route.device)?, crate::RoutingOwner::Track(track) if tracks.contains(&track))
-                    {
-                        return Err(Invalid(
-                            "include the sidechain key track in the bounce selection",
-                        ));
-                    }
-                }
                 let external_tracks: Vec<TrackId> =
                     tracks.iter().copied().filter(|&id| id != target).collect();
                 if !external_tracks.is_empty() {
@@ -1167,15 +1158,7 @@ impl Project {
                 ));
             }
         }
-        for route in self.sidechains() {
-            if !tracks.contains(&route.source)
-                && matches!(self.sidechain_destination(route.device)?, crate::RoutingOwner::Track(track) if tracks.contains(&track))
-            {
-                return Err(Invalid(
-                    "include the sidechain key track in the bounce selection",
-                ));
-            }
-        }
+        // External sidechain keys are render dependencies, never implicit mix members.
         let track = self.merged_bounce_anchor(tracks)?;
         Ok(BounceTrack {
             source: BounceSource::Arrangement,
