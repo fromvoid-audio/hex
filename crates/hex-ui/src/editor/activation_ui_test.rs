@@ -43,6 +43,30 @@ fn activation_c_and_slash_toggle_mixed_clips_atomically_with_history(cx: &mut Te
             assert_ne!(after, before, "{key} should repaint {selector}");
             (selector, after)
         });
+        // A worker update with the previous snapshot can arrive while the
+        // actual edit is still in flight. Paint and history must wait for it.
+        let (state, history) = editor.read_with(&visual, |v, _| {
+            (v.state.clone().unwrap(), v.history_summary.clone())
+        });
+        editor.update(&mut visual, |view, cx| {
+            let mut update = super::arrangement_main_track_ui_test::completed_event(&state);
+            update.state = state.clone();
+            update.request_complete = false;
+            view.receive(update);
+            cx.notify();
+        });
+        visual.run_until_parked();
+        for (selector, background) in pending {
+            assert_eq!(
+                visual.rendered_background(selector),
+                Some(background),
+                "premature release of {selector}"
+            );
+        }
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.state.as_ref().unwrap().project, state.project);
+            assert_eq!(view.history_summary, history);
+        });
         pump(&editor, &mut visual);
         for (selector, background) in pending {
             assert_eq!(visual.rendered_background(selector), Some(background));
