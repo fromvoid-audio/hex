@@ -20,6 +20,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         drag.snap_modifier.set(window.modifiers().platform);
+        self.set_clip_alignment(drag, window.modifiers().shift);
         drag.copy_modifier.set(window.modifiers().alt);
         let owns_gesture = self
             .interaction
@@ -179,6 +180,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         drag.snap_modifier.set(window.modifiers().platform);
+        self.set_clip_alignment(drag, window.modifiers().shift);
         drag.copy_modifier.set(window.modifiers().alt);
         if !self
             .interaction
@@ -361,21 +363,24 @@ impl EditorView {
 
     pub(in crate::editor) fn refresh_drag_modifiers(
         &mut self,
-        held: bool,
-        copy: bool,
+        modifiers: gpui::Modifiers,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let held = modifiers.platform;
+        let copy = modifiers.alt;
         if let Some(drag) = self.interaction.active_clip_drag.clone() {
+            let alignment_changed = self.set_clip_alignment(&drag, modifiers.shift);
             let snap_changed = drag.snap_modifier.replace(held) != held;
             let copy_changed = drag.copy_modifier.replace(copy) != copy;
             cx.set_active_drag_cursor_style(copy_cursor(copy), window);
-            if (snap_changed || copy_changed)
+            if (snap_changed || copy_changed || alignment_changed)
                 && let Some((x, y)) = drag.last_pointer.get()
             {
                 let (preview, lane_hovered) = self.clip_drag_drop_position(&drag, x, y);
                 drag.preview.set(preview);
                 drag.lane_hovered.set(lane_hovered);
+                self.sync_held_clip_move_audition();
                 cx.notify();
             }
         }

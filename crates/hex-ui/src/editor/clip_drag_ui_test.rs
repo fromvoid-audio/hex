@@ -943,13 +943,12 @@ impl Default for OriginProbe {
 
 impl OriginProbe {
     fn preserves_origin(self) -> bool {
-        !self.bypass && self.dx.abs() <= 8.0
+        !self.bypass && self.dx.abs() < 0.5
     }
 }
 
 fn assert_audio_origin_window(cx: &mut TestAppContext, viewport_length: u64) {
-    // A fixed frame radius cannot satisfy both zooms' near/far pixel pairs.
-    for dx in [7.0, 9.0] {
+    for dx in [0.0, 2.0] {
         assert_drag_handoff_at_grab(
             cx,
             &[false],
@@ -1217,7 +1216,7 @@ fn assert_drag_handoff_at_grab(
             if let Some(probe) = origin {
                 if probe.preserves_origin() { assert_eq!(placed, drag.position, "captured typed origin"); }
                 else { assert_ne!(placed, drag.position, "free or out-of-capture movement"); }
-                if probe.bypass {
+                if probe.bypass || probe.grid.is_off() {
                     let (original, actual) = match (drag.position, placed) {
                         (ClipPosition::Audio { start: original, .. }, ClipPosition::Audio { start: actual, .. }) => (original, actual),
                         (ClipPosition::Midi { start: original, .. }, ClipPosition::Midi { start: actual, .. }) => (view.state.as_ref().unwrap().project.tempo_map().beat_to_frame(original).unwrap(), view.state.as_ref().unwrap().project.tempo_map().beat_to_frame(actual).unwrap()),
@@ -2539,7 +2538,10 @@ fn midi_origin_capture_is_beat_exact_at_both_edges(cx: &mut TestAppContext) {
             false,
             false,
             Some(grab),
-            Some(OriginProbe::default()),
+            Some(OriginProbe {
+                dx: 0.,
+                ..Default::default()
+            }),
         );
     }
 }

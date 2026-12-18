@@ -542,12 +542,7 @@ impl EditorView {
                 if view.refresh_timeline_cursor_hover_modifiers(event.modifiers.platform) {
                     cx.notify();
                 }
-                view.refresh_drag_modifiers(
-                    event.modifiers.platform,
-                    event.modifiers.alt,
-                    window,
-                    cx,
-                );
+                view.refresh_drag_modifiers(event.modifiers, window, cx);
                 if view
                     .refresh_time_gesture_modifiers(event.modifiers.platform, event.modifiers.alt)
                 {

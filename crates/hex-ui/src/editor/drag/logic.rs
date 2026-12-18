@@ -73,7 +73,7 @@ pub(crate) struct ClipDrag {
     pub(crate) viewport_length: u64,
     pub(crate) scroll: super::super::drag_autoscroll::scroll_state::DragScroll,
     pub(crate) snap_grid: SnapGrid,
-    /// Command bypasses both original-position capture and the move grid.
+    /// Command bypasses both Shift alignment and the move grid.
     pub(crate) snap_modifier: Rc<Cell<bool>>,
     pub(crate) copy_modifier: Rc<Cell<bool>>,
     pub(crate) preview: Rc<Cell<Option<DropPreview>>>,
@@ -109,11 +109,7 @@ impl ClipDrag {
     }
 
     pub(crate) fn retire(&self) {
-        self.group
-            .borrow()
-            .landmarks
-            .cancel
-            .store(true, std::sync::atomic::Ordering::Release);
+        self.group.borrow_mut().landmarks = Default::default();
         self.preview.set(None);
         self.group.borrow_mut().capture = None;
         self.destination.set(None);
@@ -230,31 +226,22 @@ fn take_pointer_down(
     .map(PointerDown::origin_x)
 }
 
-// Window-space radius, independent of timeline zoom or audio/MIDI units.
-const ORIGINAL_POSITION_SNAP_PIXELS: f64 = 8.0;
-
-pub(super) fn near_original_anchor(
-    frame: u64,
-    original: u64,
-    viewport: Viewport,
-    width: f32,
-) -> bool {
-    width.is_finite()
-        && width > 0.0
-        && viewport.length > 0
-        && frame.abs_diff(original) as f64 / viewport.length as f64 * f64::from(width)
-            <= ORIGINAL_POSITION_SNAP_PIXELS
-}
-
 pub(super) fn candidate_position(
     project: &Project,
     drag: &ClipDrag,
-    target_track: Option<TrackId>,
     pointer_x: f32,
     lane: LaneBounds,
 ) -> Option<ClipPosition> {
     let viewport = drag.viewport();
+    drag.group.borrow_mut().landmarks.matched = None;
     let bypass = drag.snap_modifier.get();
+    // Vertical moves keep the exact sample or subframe beat. Any deliberate
+    // horizontal movement uses the grid, even near an off-grid origin.
+    let vertical = !bypass
+        && drag.scroll.get().viewport.is_none()
+        && drag.capture.get().is_some_and(|mut capture| {
+            capture.update(pointer_x).is_some() && !capture.displaced(0.5)
+        });
     let grid = if bypass {
         SnapGrid::Off
     } else {
@@ -265,7 +252,10 @@ pub(super) fn candidate_position(
             start: original,
             duration,
         } => {
-            let original_end = original.checked_add(duration)?;
+            original.checked_add(duration)?;
+            if vertical {
+                return Some(drag.position);
+            }
             let start = drop_start(
                 pointer_x,
                 lane,
@@ -278,13 +268,6 @@ pub(super) fn candidate_position(
                 ClipSnapEdge::Leading => start,
                 ClipSnapEdge::Trailing => start.checked_add(duration)?,
             };
-            let original_anchor = match edge {
-                ClipSnapEdge::Leading => original,
-                ClipSnapEdge::Trailing => original_end,
-            };
-            if !bypass && near_original_anchor(anchor, original_anchor, viewport, lane.width) {
-                return Some(drag.position);
-            }
             let anchor = drag
                 .aligned_frame(anchor, lane.width)
                 .or_else(|| grid.snap_frame(project, anchor, viewport, lane.width))?;
@@ -299,14 +282,8 @@ pub(super) fn candidate_position(
             start: original,
             length,
         } => {
-            let original_end = BeatTime::from_raw(original.raw().checked_add(length.raw())?);
-            if !bypass
-                && drag.scroll.get().viewport.is_none()
-                && target_track == Some(drag.source_track)
-                && drag.capture.get().is_some_and(|mut capture| {
-                    capture.update(pointer_x).is_some() && !capture.displaced(0.5)
-                })
-            {
+            original.raw().checked_add(length.raw())?;
+            if vertical {
                 return Some(drag.position);
             }
             let pointer_frame = drop_start(pointer_x, lane, viewport.start, viewport.length, 0)?;
@@ -320,22 +297,6 @@ pub(super) fn candidate_position(
                     BeatTime::from_raw(start.raw().checked_add(length.raw())?)
                 }
             };
-            let original_anchor = match edge {
-                ClipSnapEdge::Leading => original,
-                ClipSnapEdge::Trailing => original_end,
-            };
-            if !bypass
-                && near_original_anchor(
-                    project.tempo_map().beat_to_frame(anchor).ok()?,
-                    project.tempo_map().beat_to_frame(original_anchor).ok()?,
-                    viewport,
-                    lane.width,
-                )
-            {
-                // Preserve Q32.32 directly: a frame round trip can erase a
-                // subframe original even when the pointer has not moved.
-                return Some(drag.position);
-            }
             let anchor = project
                 .tempo_map()
                 .beat_to_frame(anchor)
@@ -558,7 +519,7 @@ mod tests {
     use std::{cell::Cell, rc::Rc};
 
     #[test]
-    fn off_grid_original_anchor_precedes_grid_for_cross_track_moves() {
+    fn nearby_off_grid_origin_does_not_override_grid() {
         let lane = LaneBounds {
             left: 0.0,
             width: 480.0,
@@ -566,7 +527,7 @@ mod tests {
             height: 44.0,
         };
         for edge in [super::ClipSnapEdge::Leading, super::ClipSnapEdge::Trailing] {
-            let (mut editor, source, target, clip) = fixture();
+            let (mut editor, source, _, clip) = fixture();
             editor
                 .execute(Command::from(hex_project::ClipCommand::MoveClip {
                     clip,
@@ -584,11 +545,18 @@ mod tests {
             payload.snap_grid = SnapGrid::Quarter;
             payload.snap_edge.set(Some(edge));
             assert_eq!(
-                candidate_position(editor.project(), &payload, Some(target), 153.37, lane),
-                Some(payload.position)
+                candidate_position(editor.project(), &payload, 153.37, lane),
+                Some(ClipPosition::Audio {
+                    start: if edge == super::ClipSnapEdge::Leading {
+                        24000
+                    } else {
+                        23900
+                    },
+                    duration: 100
+                })
             );
 
-            let (mut editor, source, target, clip) = midi_fixture();
+            let (mut editor, source, _, clip) = midi_fixture();
             let start = BeatTime::from_raw(BeatTime::ONE.raw() * 4 + 137);
             editor
                 .execute(Command::from(hex_project::MidiCommand::MoveMidiClip {
@@ -611,8 +579,11 @@ mod tests {
             payload.grab_offset.set(Some(0));
             payload.snap_edge.set(Some(edge));
             assert_eq!(
-                candidate_position(editor.project(), &payload, Some(target), 161.0, lane),
-                Some(payload.position)
+                candidate_position(editor.project(), &payload, 161.0, lane),
+                Some(ClipPosition::Midi {
+                    start: BeatTime::from_quarters(4).unwrap(),
+                    length: BeatTime::from_quarters(4).unwrap()
+                })
             );
         }
     }
@@ -625,7 +596,7 @@ mod tests {
             top: 0.0,
             height: 44.0,
         };
-        let (editor, source, target, clip) = fixture();
+        let (editor, source, _, clip) = fixture();
         let mut payload = drag(source, clip);
         payload.position = ClipPosition::Audio {
             start: u64::MAX,
@@ -635,17 +606,17 @@ mod tests {
         payload.viewport_length = 1;
         payload.grab_offset.set(Some(0));
         assert_eq!(
-            candidate_position(editor.project(), &payload, Some(target), 0.0, lane),
+            candidate_position(editor.project(), &payload, 0.0, lane),
             None
         );
-        let (editor, source, target, clip) = midi_fixture();
+        let (editor, source, _, clip) = midi_fixture();
         let mut payload = midi_drag(source, clip);
         payload.position = ClipPosition::Midi {
             start: BeatTime::from_raw(u64::MAX),
             length: BeatTime::ONE,
         };
         assert_eq!(
-            candidate_position(editor.project(), &payload, Some(target), 0.0, lane),
+            candidate_position(editor.project(), &payload, 0.0, lane),
             None
         );
     }
@@ -884,11 +855,16 @@ mod tests {
         payload.viewport_length = 48_000;
         payload.grab_offset.set(Some(0));
         payload.snap_grid = SnapGrid::Quarter;
-        payload
-            .group
-            .borrow_mut()
-            .landmarks
-            .extend([15_321, 15_321, 15_800]);
+        payload.group.borrow_mut().landmarks.targets =
+            Some(vec![(15_180, "clip start"), (15_800, "clip end")]);
+        assert_eq!(payload.aligned_frame(15_180, 480.), None);
+        payload.group.borrow_mut().landmarks.enabled = true;
+        assert_eq!(
+            payload.aligned_frame(15_380, 480.),
+            None,
+            "crowded gap stays on grid"
+        );
+        assert_eq!(payload.aligned_frame(15_180, 480.), Some(15_180));
         let lane = LaneBounds {
             left: 0.,
             width: 480.,
@@ -898,19 +874,22 @@ mod tests {
         let project = editor.project();
         for edge in [super::ClipSnapEdge::Leading, super::ClipSnapEdge::Trailing] {
             payload.snap_edge.set(Some(edge));
-            let pos = candidate_position(project, &payload, Some(target), 150., lane).unwrap();
+            let pos = candidate_position(project, &payload, 150., lane).unwrap();
             let preview = preview_for(project, target, pos).unwrap();
             assert_eq!(preview.end_frame - preview.start_frame, 100);
             payload.preview.set(Some(preview));
             payload
                 .destination
                 .set(Some(super::ClipDropDestination::ExistingTrack(target)));
-            assert_eq!(payload.alignment_guide(project), Some(15_321));
+            assert_eq!(
+                payload.alignment_guide(project),
+                Some((15_180, "clip start"))
+            );
             assert_eq!(payload.aligned_frame(15_000, 960.), None);
             payload.snap_modifier.set(true);
             assert_eq!(payload.alignment_guide(project), None);
             assert_eq!(
-                candidate_position(project, &payload, Some(target), 150., lane),
+                candidate_position(project, &payload, 150., lane),
                 Some(ClipPosition::Audio {
                     start: 15_000,
                     duration: 100
@@ -918,10 +897,43 @@ mod tests {
             );
             payload.snap_modifier.set(false);
         }
+        payload.snap_grid = SnapGrid::Off;
+        assert_eq!(payload.aligned_frame(15_180, 480.), None);
+        payload.snap_grid = SnapGrid::Quarter;
         payload.retire();
         assert_eq!(payload.alignment_guide(project), None);
-        payload.snap_grid = SnapGrid::Off;
-        assert_eq!(payload.aligned_frame(15_321, 480.), None);
+        assert_eq!(payload.aligned_frame(15_180, 480.), None);
+    }
+
+    #[test]
+    fn shift_midi_alignment_preserves_beats_across_a_tempo_change() {
+        let (editor, source, target, clip) = midi_fixture();
+        let payload = midi_drag(source, clip);
+        payload.grab_offset.set(Some(0));
+        payload.snap_edge.set(Some(super::ClipSnapEdge::Trailing));
+        let lane = LaneBounds {
+            left: 0.,
+            width: 480.,
+            top: 0.,
+            height: 44.,
+        };
+        // At x=40 the clip starts at beat one. The trailing edge at beat
+        // five is at frame 144000, after the tempo change at beat four.
+        payload.group.borrow_mut().landmarks.targets = Some(vec![(144_600, "clip end")]);
+        let preview = || {
+            let position = candidate_position(editor.project(), &payload, 40., lane).unwrap();
+            assert!(
+                matches!(position, ClipPosition::Midi { length, .. } if length == BeatTime::from_quarters(4).unwrap())
+            );
+            preview_for(editor.project(), target, position)
+                .unwrap()
+                .end_frame
+        };
+        assert_eq!(preview(), 144_000);
+        payload.group.borrow_mut().landmarks.enabled = true;
+        assert_eq!(preview(), 144_600);
+        payload.snap_modifier.set(true);
+        assert_eq!(preview(), 144_000);
     }
 
     #[test]
@@ -939,7 +951,7 @@ mod tests {
             height: 44.0,
         };
         assert_eq!(
-            candidate_position(editor.project(), &payload, Some(source), 150.0, lane),
+            candidate_position(editor.project(), &payload, 150.0, lane),
             Some(ClipPosition::Audio {
                 start: 23_900,
                 duration: 100
@@ -947,24 +959,24 @@ mod tests {
         );
         payload.snap_modifier.set(true);
         assert_eq!(
-            candidate_position(editor.project(), &payload, Some(source), 150.0, lane),
+            candidate_position(editor.project(), &payload, 150.0, lane),
             Some(ClipPosition::Audio {
                 start: 15_000,
                 duration: 100
             })
         );
-        // The original is only 0.4 px from zero and now outranks the grid.
+        // Even an off-grid original only 0.4 px away leaves the grid active.
         payload.snap_modifier.set(false);
         assert_eq!(
-            candidate_position(editor.project(), &payload, Some(source), 0.0, lane),
+            candidate_position(editor.project(), &payload, 0.0, lane),
             Some(ClipPosition::Audio {
-                start: 40,
+                start: 0,
                 duration: 100
             })
         );
         payload.snap_modifier.set(true);
         assert_eq!(
-            candidate_position(editor.project(), &payload, Some(source), 0.0, lane),
+            candidate_position(editor.project(), &payload, 0.0, lane),
             Some(ClipPosition::Audio {
                 start: 0,
                 duration: 100
@@ -986,7 +998,7 @@ mod tests {
             (72.0, BeatTime::ONE.raw() * 7 / 2),
         ] {
             assert_eq!(
-                candidate_position(editor.project(), &payload, Some(source), pointer, lane),
+                candidate_position(editor.project(), &payload, pointer, lane),
                 Some(ClipPosition::Midi {
                     start: BeatTime::from_raw(start),
                     length
@@ -1010,8 +1022,8 @@ mod tests {
         };
         // 150 px maps to frame 15,000 (0.625 quarter at 120 bpm); the
         // canonical quarter grid maps that candidate to 24,000.
-        let preview = candidate_position(editor.project(), &payload, Some(source), 150.0, lane);
-        let release = candidate_position(editor.project(), &payload, Some(source), 150.0, lane);
+        let preview = candidate_position(editor.project(), &payload, 150.0, lane);
+        let release = candidate_position(editor.project(), &payload, 150.0, lane);
         assert_eq!(
             preview,
             Some(ClipPosition::Audio {
@@ -1035,7 +1047,7 @@ mod tests {
 
         payload.snap_grid = SnapGrid::Off;
         assert_eq!(
-            candidate_position(editor.project(), &payload, Some(source), 150.0, lane),
+            candidate_position(editor.project(), &payload, 150.0, lane),
             Some(ClipPosition::Audio {
                 start: 15_000,
                 duration: 100
@@ -1044,7 +1056,7 @@ mod tests {
         payload.snap_grid = SnapGrid::Quarter;
         payload.viewport_start = u64::MAX;
         assert_eq!(
-            candidate_position(editor.project(), &payload, Some(source), 480.0, lane),
+            candidate_position(editor.project(), &payload, 480.0, lane),
             None
         );
     }
@@ -1061,10 +1073,8 @@ mod tests {
         };
         // The center is beat five in the slower second tempo section. Keeping
         // the one-beat original grab offset places the clip at beat four.
-        let preview_position =
-            candidate_position(editor.project(), &payload, Some(target), 240.0, lane);
-        let release_position =
-            candidate_position(editor.project(), &payload, Some(target), 240.0, lane);
+        let preview_position = candidate_position(editor.project(), &payload, 240.0, lane);
+        let release_position = candidate_position(editor.project(), &payload, 240.0, lane);
         let expected = ClipPosition::Midi {
             start: BeatTime::from_quarters(4).expect("start"),
             length: BeatTime::from_quarters(4).expect("length"),
@@ -1106,7 +1116,7 @@ mod tests {
             true,
         ));
         assert_eq!(
-            candidate_position(editor.project(), &payload, Some(source), 120.25, lane),
+            candidate_position(editor.project(), &payload, 120.25, lane),
             Some(expected),
             "returning to the original grab point preserves the exact beat anchor"
         );

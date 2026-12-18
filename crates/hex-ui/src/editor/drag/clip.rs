@@ -136,8 +136,7 @@ impl EditorView {
             {
                 return None;
             }
-            let position =
-                candidate_position(&state.project, drag, Some(target_track), pointer_x, lane)?;
+            let position = candidate_position(&state.project, drag, pointer_x, lane)?;
             if drag.group.borrow().ids.len() > 1 {
                 let mut group = drag.group.borrow_mut();
                 group
@@ -207,7 +206,7 @@ impl EditorView {
         if let Some((before_track, timeline, line_y)) =
             self.painted_track_insertion_target(pointer_x, pointer_y)
         {
-            let position = candidate_position(&state.project, drag, None, pointer_x, timeline);
+            let position = candidate_position(&state.project, drag, pointer_x, timeline);
             let position = if drag.group.borrow().ids.len() > 1 {
                 let group = drag.group.borrow();
                 position.and_then(|position| {
