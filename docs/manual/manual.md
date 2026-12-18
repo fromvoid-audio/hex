@@ -719,6 +719,8 @@ press **`a`** (or click the toolbar **`a`** button) to toggle **arrangement auto
 
 enable both **record** and **automation record** in the transport to write parameter moves during playback. leave audio and midi tracks unarmed to record only automation. you do not need to arm a track. with automation record off, existing lanes play back.
 
+drag an existing eq node during playback to record frequency and gain together, or frequency and q for cuts and notches. `command`-drag a bell vertically to record only q. undo once to remove the pass.
+
 click the mode beside **automation record** to switch between two global behaviors. selecting a mode alone does not start writing.
 
 - **touch** writes while you move a control and returns to the authored curve when you release it.
