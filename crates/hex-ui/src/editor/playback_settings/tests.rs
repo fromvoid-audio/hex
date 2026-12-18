@@ -799,7 +799,7 @@ fn section_gesture_keeps_its_loaded_policy_through_a_held_loop_receipt(cx: &mut 
 
     // Retain the actual worker terminal while allowing its graph handoff to ACK.
     // The existing pending-loop receipt, not another policy slot, still owns the launch.
-    let deadline = crate::test_wait::hang_deadline();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     let terminal = loop {
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
         if let Ok(event) = editor.read_with(cx, |view, _| view.service.try_event()) {
@@ -918,7 +918,19 @@ fn section_gesture_keeps_its_loaded_policy_through_a_held_loop_receipt(cx: &mut 
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "new On gesture did not chase the held note"
+            "new On gesture did not chase the held note: installed={installed}, heard={heard_on}, {:?}",
+            editor.read_with(cx, |view, _| (
+                view.status.clone(),
+                view.error.as_ref().map(ToString::to_string),
+                view.worker_requests_pending,
+                view.audio_status().unwrap().position.load(Acquire),
+                view.audio_status().unwrap().playing.load(Acquire),
+                view.section_launch_waiting(),
+                view.audio_pub
+                    .prepared_seek
+                    .as_ref()
+                    .map(|seek| format!("{:?}", seek.stage))
+            ))
         );
         std::thread::yield_now();
     }
