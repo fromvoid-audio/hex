@@ -610,7 +610,7 @@ fn command_palette_opens_the_selected_track_chain_from_a_collapsed_detail_pane(
 }
 
 #[gpui::test]
-fn backtick_toggles_normal_record_outside_text_fields(cx: &mut TestAppContext) {
+fn backtick_toggles_record_with_editor_text_or_no_focus(cx: &mut TestAppContext) {
     cx.update(super::bind_editor_keys);
     let (handle, editor, _, _) = audio_detail_fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -639,10 +639,16 @@ fn backtick_toggles_normal_record_outside_text_fields(cx: &mut TestAppContext) {
     }
 
     visual.simulate_keystrokes("cmd-f");
-    visual.simulate_keystrokes("`");
+    visual.simulate_keystrokes("a ` b");
     editor.read_with(&visual, |view, cx| {
         assert!(!view.audio_detail.clip_view_open);
-        assert_eq!(view.browser.search.read(cx).text(), "`");
+        assert_eq!(view.browser.search.read(cx).text(), "ab");
+        assert!(view.recording.mode.normal_record_enabled());
+    });
+    visual.update(|window, _| window.blur());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("`");
+    editor.read_with(&visual, |view, _| {
         assert!(!view.recording.mode.normal_record_enabled());
     });
 }
