@@ -212,7 +212,14 @@ pub(super) fn passive_audio_fragment(
 pub(super) fn passive_midi_fragment(
     lane: PassiveFragmentLane<'_>,
     clip: PassiveMidiClip<'_>,
-    notes: impl FnOnce(u64, u64, u64) -> (Vec<(f32, f32, u8)>, super::midi_thumbnail::PitchFit),
+    notes: impl FnOnce(
+        u64,
+        u64,
+        u64,
+    ) -> (
+        Vec<(f32, f32, crate::editor::midi_loop_notes::NoteRow)>,
+        super::midi_thumbnail::PitchFit,
+    ),
     selector: String,
     theme: impl theme::ThemeSource,
 ) -> Option<Div> {
@@ -288,12 +295,13 @@ pub(super) fn passive_midi_fragment(
                 end,
                 super::midi_loop_notes::merge_frames(end - start, pixel_width, scale),
             );
-            let (note_rgb, note_opacity) = theme::clip_note_preview_ink(active_theme, fill, active);
+            let note_ink =
+                crate::editor::midi_loop_notes::NoteInks::new(active_theme, fill, active);
             let (notes, _) = super::tracks::midi_note_canvas(
                 move || notes_selector.clone(),
                 shapes,
                 fit,
-                gpui::Hsla::from(rgb(note_rgb)).opacity(note_opacity),
+                note_ink,
             );
             content = content.child(super::tracks::clip_waveform_body(notes));
         }
@@ -416,7 +424,14 @@ mod visual_tests {
                             move |start, end, _| {
                                 mapped.set(Some((start, end)));
                                 (
-                                    vec![(0.0, 0.5, 60)],
+                                    vec![(
+                                        0.0,
+                                        0.5,
+                                        crate::editor::midi_loop_notes::NoteRow {
+                                            active: true,
+                                            pitch: 60,
+                                        },
+                                    )],
                                     super::super::midi_thumbnail::PitchFit::from_pitches([60]),
                                 )
                             },

@@ -377,18 +377,13 @@ impl EditorView {
                     .iter()
                     .flat_map(|visible| visible.intervals.iter())
                     .filter_map(|&(start, end, pitch)| {
-                        crate::editor::midi_thumbnail::note_shape(
-                            start,
-                            end,
-                            pitch,
-                            visible_start,
-                            visible_end,
-                        )
+                        pitch.shape(start, end, visible_start, visible_end)
                     });
-                let note_ink = theme::clip_note_preview_ink(active_theme, fill, active);
-                let note_color = gpui::Hsla::from(rgb(note_ink.0)).opacity(note_ink.1);
+                let note_ink =
+                    crate::editor::midi_loop_notes::NoteInks::new(active_theme, fill, active);
+
                 let (mut notes, _) =
-                    midi_note_body(midi_clip_id, note_shapes, fit, note_color, false);
+                    midi_note_body(midi_clip_id, note_shapes, fit, note_ink, false);
                 // Tileable repeats paint one rasterized period per repeat.
                 if let Some(visible) = visible.filter(|visible| visible.tiles.is_some()) {
                     let images = std::rc::Rc::clone(&self.midi_editor.tile_images);

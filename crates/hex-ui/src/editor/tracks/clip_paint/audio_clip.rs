@@ -110,15 +110,12 @@ impl EditorView {
                     end,
                     crate::editor::midi_loop_notes::merge_frames(end - start, pixel_width, scale),
                 );
-                let (note_rgb, note_opacity) =
-                    theme::clip_note_preview_ink(active_theme, fill, canonical.active());
-                let (notes, _) = midi_note_body(
-                    id,
-                    shapes,
-                    fit,
-                    gpui::Hsla::from(rgb(note_rgb)).opacity(note_opacity),
-                    true,
+                let note_ink = crate::editor::midi_loop_notes::NoteInks::new(
+                    active_theme,
+                    fill,
+                    canonical.active(),
                 );
+                let (notes, _) = midi_note_body(id, shapes, fit, note_ink, true);
                 content = content.child(clip_waveform_body(notes));
             }
         }

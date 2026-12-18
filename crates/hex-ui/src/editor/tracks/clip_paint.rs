@@ -10,9 +10,9 @@ pub(super) use audio_clip::ClipDragContentSpec;
 
 pub(super) fn midi_note_body(
     clip: hex_project::ClipId,
-    shapes: impl IntoIterator<Item = (f32, f32, u8)>,
+    shapes: impl IntoIterator<Item = (f32, f32, crate::editor::midi_loop_notes::NoteRow)>,
     fit: crate::editor::midi_thumbnail::PitchFit,
-    note_color: gpui::Hsla,
+    note_color: crate::editor::midi_loop_notes::NoteInks,
     dragging: bool,
 ) -> (Div, usize) {
     midi_note_canvas(
@@ -34,9 +34,9 @@ pub(super) fn midi_note_body(
 /// rectangle. `selector` names the note layer for rendered inspection.
 pub(in crate::editor) fn midi_note_canvas(
     selector: impl Fn() -> String + 'static,
-    shapes: impl IntoIterator<Item = (f32, f32, u8)>,
+    shapes: impl IntoIterator<Item = (f32, f32, crate::editor::midi_loop_notes::NoteRow)>,
     fit: crate::editor::midi_thumbnail::PitchFit,
-    note_color: gpui::Hsla,
+    note_color: crate::editor::midi_loop_notes::NoteInks,
 ) -> (Div, usize) {
     let shapes: Vec<_> = shapes.into_iter().collect();
     let count = shapes.len();
@@ -54,11 +54,11 @@ pub(in crate::editor) fn midi_note_canvas(
                             bounds,
                             x,
                             width,
-                            pitch,
+                            pitch.pitch,
                             fit,
                             window.scale_factor(),
                         ) {
-                            window.paint_quad(gpui::fill(note, note_color));
+                            window.paint_quad(gpui::fill(note, note_color.color(pitch.active)));
                         }
                     }
                 },
@@ -140,17 +140,22 @@ pub(in crate::editor) fn midi_trim_note_shapes(
     visible_start: u64,
     visible_end: u64,
     merge_frames: u64,
-) -> Vec<(f32, f32, u8)> {
+) -> Vec<(f32, f32, crate::editor::midi_loop_notes::NoteRow)> {
     let trim = trim.into();
     let Ok(playback) = trim.source_playback(clip) else {
         return Vec::new();
     };
     let plans = clip.notes().iter().filter_map(|note| {
         let (start, duration) = trim.note_interval(note)?;
-        playback
-            .note_occurrences(start, duration)
-            .ok()
-            .map(|plan| (plan, note.pitch()))
+        playback.note_occurrences(start, duration).ok().map(|plan| {
+            (
+                plan,
+                crate::editor::midi_loop_notes::NoteRow {
+                    active: note.active(),
+                    pitch: note.pitch(),
+                },
+            )
+        })
     });
     crate::editor::midi_loop_notes::visible_occurrences(
         project.tempo_map(),
@@ -163,9 +168,7 @@ pub(in crate::editor) fn midi_trim_note_shapes(
     )
     .unwrap_or_default()
     .into_iter()
-    .filter_map(|(start, end, pitch)| {
-        crate::editor::midi_thumbnail::note_shape(start, end, pitch, visible_start, visible_end)
-    })
+    .filter_map(|(start, end, pitch)| pitch.shape(start, end, visible_start, visible_end))
     .collect()
 }
 
