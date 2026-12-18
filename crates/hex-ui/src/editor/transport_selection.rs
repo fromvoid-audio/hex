@@ -237,7 +237,10 @@ impl EditorView {
             self.stop();
             return;
         }
-        self.recording.mode.disarm_normal_record();
+        self.recording.mode.end_record_attempt();
+        if self.automation_record_armed() {
+            self.finish_automation_pass_before_stop();
+        }
         self.audio_pub.deferred_toggle_play = None;
         self.audio_pub.pending_play_start_retry = None;
         self.audio_pub.deferred_metadata_seek = None;
