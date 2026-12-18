@@ -1408,3 +1408,57 @@ fn simplify_refits_curves_before_removing_peaks_and_preserves_steps() {
     points[1].beat = points[2].beat;
     assert!(simplify(&points).is_none());
 }
+
+#[test]
+fn recorded_sweeps_keep_subtle_bends_and_fit_through_quantization_noise() {
+    let project = Project::new(48_000).unwrap();
+    for (tension, noisy) in [(10, false), (710, true), (-710, true)] {
+        let arc = hex_project::CurveTension::from_millis(tension).unwrap();
+        let samples: Vec<_> = (0..=200)
+            .map(|i| {
+                let t = i as f64 / 200.;
+                let value = 0.1 + 0.8 * arc.shape(t);
+                let noise = if !noisy || i == 0 || i == 200 {
+                    0.
+                } else if i % 5 == 0 {
+                    -0.0048
+                } else {
+                    0.003
+                };
+                (BeatTime::from_raw(i * 10000), (value + noise) as f32)
+            })
+            .collect();
+        let points: Vec<AutomationPoint> =
+            build_spliced_envelope(project.tempo_map(), &[], &samples, false).unwrap();
+        assert_eq!(points.len(), 2, "extra corners on {tension}");
+        assert!(matches!(
+            points[0].outgoing,
+            AutomationInterpolation::Curve(_)
+        ));
+        for (beat, value) in samples {
+            assert!((eval_envelope(&points, beat).unwrap() - value).abs() <= 0.00501);
+        }
+    }
+}
+
+#[test]
+fn continuous_quantized_sweep_loses_the_stairs_but_keeps_the_hold() {
+    let project = Project::new(48_000).unwrap();
+    let samples: Vec<_> = (0..=2000)
+        .map(|i| {
+            let t = (i as f64 / 800.).min(1.);
+            let value = (127. * t).round() / 127.;
+            (BeatTime::from_raw(i * 10000), value as f32)
+        })
+        .collect();
+    let points: Vec<AutomationPoint> =
+        build_spliced_envelope(project.tempo_map(), &[], &samples, false).unwrap();
+    assert!(points.len() <= 4);
+    for (beat, value) in samples {
+        assert!((eval_envelope(&points, beat).unwrap() - value).abs() <= 0.00501);
+    }
+    assert_eq!(
+        eval_envelope(&points, BeatTime::from_raw(15000000)),
+        Some(1.)
+    );
+}
