@@ -34,8 +34,8 @@ impl NativeRuntimeChain {
                     && !matches!(old.runtime, RuntimeOwnership::Foreign(_))
                     && next.modulation.is_none()
                     && old.modulation.is_none()
-                    && next.automation.is_empty()
-                    && old.automation.is_empty()
+                    && next.automation.only_recording_slots()
+                    && old.automation.only_recording_slots()
                     && next.bypassed == old.bypassed
                     && next.input_gain == old.input_gain
                     && next.output_gain == old.output_gain
@@ -72,6 +72,45 @@ mod tests {
                 .collect(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn reorder_accepts_matching_recording_slots_but_not_authored_or_targeted_input() {
+        use crate::{HostAutomationLane, ParameterAutomationPoint, PreparedParameterAutomation};
+        use hex_lattice_contract::{DeviceAutomationTarget::HostOutputGain, HostGain};
+
+        let mut old = chain(&[1, 2]);
+        let mut next = chain(&[2, 1]);
+        let mut slots = PreparedParameterAutomation::default();
+        slots.prepare_external_host(HostOutputGain).unwrap();
+        slots.arm_all_prepared_inputs().unwrap();
+        next.entries[1].automation = slots.clone();
+        assert!(!next.is_exact_native_reorder_from(&old));
+        old.entries[0].automation = slots.clone();
+        assert!(next.is_exact_native_reorder_from(&old));
+
+        slots.arm_host_gain_input(HostOutputGain).unwrap();
+        old.entries[0].automation = slots.clone();
+        next.entries[1].automation = slots;
+        assert!(!next.is_exact_native_reorder_from(&old));
+
+        let curve = PreparedParameterAutomation::new_with_host(
+            vec![],
+            vec![HostAutomationLane {
+                target: HostOutputGain,
+                points: 0..1,
+            }],
+            vec![ParameterAutomationPoint {
+                beat_raw: 0,
+                normalized: HostGain::from_db(-6.0).unwrap().normalized(),
+                step: true,
+                curve_tension_millis: 0,
+            }],
+        )
+        .unwrap();
+        old.entries[0].automation = curve.clone();
+        next.entries[1].automation = curve;
+        assert!(!next.is_exact_native_reorder_from(&old));
     }
 
     #[test]

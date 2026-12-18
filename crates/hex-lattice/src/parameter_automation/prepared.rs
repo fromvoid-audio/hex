@@ -535,6 +535,17 @@ impl PreparedParameterAutomation {
     pub fn is_empty(&self) -> bool {
         self.lanes.is_empty() && self.input_target.is_none() && self.foreign.is_none()
     }
+    /// Reserved recording lanes read the base state until a gesture arrives.
+    /// The reorder proof separately requires identical programs on both sides.
+    pub(crate) fn only_recording_slots(&self) -> bool {
+        self.input_target.is_none()
+            && self.foreign.is_none()
+            && self.touch.is_empty()
+            && self
+                .lanes
+                .iter()
+                .all(|lane| matches!(lane.source, PreparedLaneSource::BaseFallback))
+    }
     /// The tail split can stage output-gain control while input gain stays
     /// static. Provider controls, authored curves and input-gain windows need
     /// their own verified combined-signal contracts.
