@@ -8,7 +8,7 @@ use std::{sync::Arc, sync::atomic::Ordering::Acquire, time::Instant};
 
 #[gpui::test]
 fn play_menu_preserves_history_through_delayed_ack_and_completed_repaints(cx: &mut TestAppContext) {
-    let mut fixture = crate::editor::worker_ui_fixture::open(cx, feedback_commands());
+    let mut fixture = crate::editor::worker_ui_fixture::open_feedback(cx, false, false);
     let editor = fixture.editor.clone();
     let project = editor.read_with(cx, |view, _| view.state.as_ref().unwrap().project.clone());
     let track = project.tracks()[0].id();
@@ -195,59 +195,6 @@ fn history_menu_refuses_stale_loop_and_work_limit_without_a_request(cx: &mut Tes
         assert!(view.audio_pub.prepared_seek.is_none());
         assert!(view.audio_pub.latched_seek_intent.is_none());
     });
-}
-
-/// Execute the same finite setup commands in an independent canonical editor to
-/// retain its generated IDs, then let the real Service prepare its own resources.
-fn feedback_commands() -> Vec<hex_project::Command> {
-    use hex_project::{BeatTime, Command, Created};
-    use hex_session::device_gesture::{ParameterId, ParameterValue};
-    let state = hex_engine::default_native_device_state_for_class(
-        hex_engine::NativeDeviceClass::Instrument,
-        hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
-    )
-    .unwrap();
-    let state = hex_engine::patch_native_device_parameter_for_class(
-        hex_engine::NativeDeviceClass::Instrument,
-        &state,
-        ParameterId::new(78).unwrap(),
-        ParameterValue::Float(0.3),
-    )
-    .unwrap();
-    let mut editor =
-        hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
-    let mut commands = Vec::new();
-    let mut edit = |command: Command| {
-        let result = editor.execute(command.clone()).unwrap();
-        commands.push(command);
-        result
-    };
-    let Created::Track(track) = edit(Command::from(
-        hex_project::TrackCommand::InsertTrackWithDevice {
-            name: "feedback".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state,
-        },
-    )) else {
-        panic!("instrument track")
-    };
-    let Created::Clip(clip) = edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::ONE,
-    })) else {
-        panic!("midi clip")
-    };
-    edit(Command::from(hex_project::MidiCommand::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: BeatTime::ONE,
-        pitch: 60,
-        channel: 0,
-        velocity: 100,
-    }));
-    commands
 }
 
 fn wait_for_submission(
@@ -517,12 +464,7 @@ fn playback_option_revalidates_stale_and_disabled_actions_and_surfaces_load_erro
 fn saved_play_menu_toggle_controls_held_midi_on_the_next_arrangement_start(
     cx: &mut TestAppContext,
 ) {
-    let mut fixture = crate::editor::worker_ui_fixture::open_with_section_support(
-        cx,
-        feedback_commands(),
-        false,
-        true,
-    );
+    let mut fixture = crate::editor::worker_ui_fixture::open_feedback(cx, true, false);
     let editor = fixture.editor.clone();
     cx.update(crate::editor::bind_editor_keys);
     let mut visual = VisualTestContext::from_window(fixture.handle, cx);

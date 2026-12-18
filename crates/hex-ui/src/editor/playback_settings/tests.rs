@@ -429,7 +429,7 @@ fn waiting_start_cannot_attach_to_a_replacement_recovery_generation(cx: &mut Tes
 fn ordinary_fresh_playing_seek_captures_off_while_stopped_positioning_keeps_on(
     cx: &mut TestAppContext,
 ) {
-    let fixture = open_applied_source(cx, feedback_recovery_commands());
+    let fixture = super::super::worker_ui_fixture::open_feedback(cx, true, false);
     let editor = fixture.editor.clone();
     editor.update(cx, |view, cx| {
         reload_off(view, cx);
@@ -445,7 +445,7 @@ fn ordinary_fresh_playing_seek_captures_off_while_stopped_positioning_keeps_on(
         assert!(pending.start_playing);
     });
     fixture.finish(cx);
-    let fixture = open_applied_source(cx, feedback_recovery_commands());
+    let fixture = super::super::worker_ui_fixture::open_feedback(cx, true, false);
     let editor = fixture.editor.clone();
     editor.update(cx, |view, cx| {
         reload_off(view, cx);
@@ -459,59 +459,12 @@ fn ordinary_fresh_playing_seek_captures_off_while_stopped_positioning_keeps_on(
     fixture.finish(cx);
 }
 
-fn feedback_recovery_commands() -> Vec<hex_project::Command> {
-    use hex_project::{BeatTime, Command, Created};
-    let state = hex_engine::default_native_device_state_for_class(
-        hex_engine::NativeDeviceClass::Instrument,
-        hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
-    )
-    .unwrap();
-    let state = hex_engine::patch_native_device_parameter_for_class(
-        hex_engine::NativeDeviceClass::Instrument,
-        &state,
-        hex_lattice_contract::ParameterId::from_static(78),
-        hex_lattice_contract::ParameterValue::Float(0.3),
-    )
-    .unwrap();
-    let mut editor =
-        hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
-    let track_command = Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
-        name: "recovery".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state,
-    });
-    let Created::Track(track) = editor.execute(track_command.clone()).unwrap() else {
-        panic!("instrument track")
-    };
-    let clip_command = Command::from(hex_project::MidiCommand::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::ONE,
-    });
-    let Created::Clip(clip) = editor.execute(clip_command.clone()).unwrap() else {
-        panic!("midi clip")
-    };
-    vec![
-        track_command,
-        clip_command,
-        Command::from(hex_project::MidiCommand::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        }),
-    ]
-}
-
 #[gpui::test]
 fn saved_off_toggle_waits_for_exact_prepared_recovery_ack_before_silent_start(
     cx: &mut TestAppContext,
 ) {
     use std::sync::atomic::Ordering::Acquire;
-    let mut fixture = open_applied_source(cx, feedback_recovery_commands());
+    let mut fixture = super::super::worker_ui_fixture::open_feedback(cx, true, false);
     let editor = fixture.editor.clone();
     let (generation, request, predecessor) = editor.update(cx, |view, cx| {
         reload_off(view, cx);
@@ -785,7 +738,7 @@ fn stopped_edit_pending_gesture_is_not_replayed_on_the_installed_successor(
 #[gpui::test]
 fn toggle_during_loading_cancels_the_future_seek_and_pauses_active_audio(cx: &mut TestAppContext) {
     use std::sync::atomic::Ordering::Acquire;
-    let mut fixture = open_applied_source(cx, feedback_recovery_commands());
+    let mut fixture = super::super::worker_ui_fixture::open_feedback(cx, true, false);
     let editor = fixture.editor.clone();
     editor.update(cx, |view, cx| {
         view.queue_audio_command(PlaybackCommand::Play);
@@ -820,37 +773,8 @@ fn toggle_during_loading_cancels_the_future_seek_and_pauses_active_audio(cx: &mu
 
 #[gpui::test]
 fn section_gesture_keeps_its_loaded_policy_through_a_held_loop_receipt(cx: &mut TestAppContext) {
-    use hex_project::{BeatTime, Command, ElementColor};
     use std::sync::atomic::Ordering::Acquire;
-    let mut commands = feedback_recovery_commands();
-    // Service initializes projects with_auto_first_section(), so PlaceMidiClip
-    // auto-creates a first section covering the clip; remove that marker so the
-    // explicit [1/16, 1/8] target section is disjoint.
-    let mut probe = hex_project::Editor::new(
-        hex_project::Project::new(48_000)
-            .unwrap()
-            .with_auto_first_section()
-            .unwrap(),
-        8,
-    )
-    .unwrap();
-    for command in &commands {
-        probe.execute(command.clone()).unwrap();
-    }
-    for existing in probe.project().arrangement_sections() {
-        commands.push(Command::from(
-            hex_project::SectionCommand::RemoveArrangementSection(existing.id()),
-        ));
-    }
-    commands.push(Command::from(
-        hex_project::SectionCommand::AddArrangementSection {
-            name: "held note".into(),
-            color: ElementColor::Blue,
-            start: BeatTime::from_ratio(1, 16).unwrap(),
-            end: BeatTime::from_ratio(1, 8).unwrap(),
-        },
-    ));
-    let mut fixture = open_applied_source(cx, commands);
+    let mut fixture = super::super::worker_ui_fixture::open_feedback(cx, true, true);
     let editor = fixture.editor.clone();
     let section = editor.update(cx, |view, cx| {
         reload_off(view, cx);
@@ -875,7 +799,7 @@ fn section_gesture_keeps_its_loaded_policy_through_a_held_loop_receipt(cx: &mut 
 
     // Retain the actual worker terminal while allowing its graph handoff to ACK.
     // The existing pending-loop receipt, not another policy slot, still owns the launch.
-    let deadline = crate::test_wait::hang_deadline();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     let terminal = loop {
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
         if let Ok(event) = editor.read_with(cx, |view, _| view.service.try_event()) {
@@ -994,7 +918,19 @@ fn section_gesture_keeps_its_loaded_policy_through_a_held_loop_receipt(cx: &mut 
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "new On gesture did not chase the held note"
+            "new On gesture did not chase the held note: installed={installed}, heard={heard_on}, {:?}",
+            editor.read_with(cx, |view, _| (
+                view.status.clone(),
+                view.error.as_ref().map(ToString::to_string),
+                view.worker_requests_pending,
+                view.audio_status().unwrap().position.load(Acquire),
+                view.audio_status().unwrap().playing.load(Acquire),
+                view.section_launch_waiting(),
+                view.audio_pub
+                    .prepared_seek
+                    .as_ref()
+                    .map(|seek| format!("{:?}", seek.stage))
+            ))
         );
         std::thread::yield_now();
     }
