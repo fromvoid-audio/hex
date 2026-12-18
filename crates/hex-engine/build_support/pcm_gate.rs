@@ -1,4 +1,12 @@
 //! Version-bound declaration selector; not a security/allocator attestation.
+use std::ffi::OsStr;
+
+pub fn supported_codegen_flags(flags: Option<&OsStr>) -> bool {
+    // Coverage counters do not replace the pinned standard library or
+    // change the Arc constructor. Match Cargo's entire argument vector.
+    flags.is_none_or(|value| value.is_empty() || value == "-Cinstrument-coverage")
+}
+
 pub const COMMIT: &str = "4a4ef493e3a1488c6e321570238084b38948f6db";
 pub struct Observation<'a> {
     pub verbose: &'a str,
@@ -38,6 +46,24 @@ fn field<'a>(value: &'a str, key: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn coverage_does_not_admit_additional_or_ambiguous_codegen_inputs() {
+        assert!(supported_codegen_flags(None));
+        assert!(supported_codegen_flags(Some(OsStr::new(""))));
+        for other in [
+            "-Cinstrument-coverage\u{1f}--sysroot=other",
+            "-Copt-level=3\u{1f}-Cinstrument-coverage",
+            "-Cinstrument-coverage -Ctarget-cpu=native",
+            "-Cinstrument-coverage=off",
+            "-Zrandomize-layout",
+        ] {
+            assert!(!supported_codegen_flags(Some(OsStr::new(other))), "{other}");
+        }
+        assert!(supported_codegen_flags(Some(OsStr::new(
+            "-Cinstrument-coverage"
+        ))));
+    }
+
     fn check(
         verbose: &str,
         host: &str,
