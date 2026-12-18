@@ -1,12 +1,12 @@
 //! Root action handlers for browser, naming, settings, transport, MIDI mode, and project lifecycle.
 
 use super::super::{
-    CancelDragOrStop, CloseWindow, EditorView, ImportAudio, NewProject, NewStreamingProject,
-    OpenAutomationRecovery, OpenProject, OpenRecentProject, OpenRelinkedProject,
-    OpenStreamingProject, QuantizeArrangementClip, QuantizeMidiNotes, RecoverKeptSession,
-    RecoverPreviousSave, RecoverSavedProject, RecoverUntitledProject, Redo, ResetDefaultTemplate,
-    SaveAsDefaultTemplate, SaveAsProject, SaveProject, SelectAllMidiNotes, Stop, ToggleMetronome,
-    ToggleMidiDrawMode, TogglePlay, ToggleRecord, Undo,
+    CancelDragOrStop, CloseWindow, CollectSamples, EditorView, ImportAudio, NewProject,
+    NewStreamingProject, OpenAutomationRecovery, OpenProject, OpenRecentProject,
+    OpenRelinkedProject, OpenStreamingProject, QuantizeArrangementClip, QuantizeMidiNotes,
+    RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject, RecoverUntitledProject, Redo,
+    ResetDefaultTemplate, SaveAsDefaultTemplate, SaveAsProject, SaveProject, SelectAllMidiNotes,
+    Stop, ToggleMetronome, ToggleMidiDrawMode, TogglePlay, ToggleRecord, Undo,
 };
 use crate::diagnostics::ActionTraceContext as _;
 use gpui::{Context, prelude::*};
@@ -434,6 +434,10 @@ impl EditorView {
         }))
         .on_action(cx.trace(|view, _: &SaveProject, _, cx| {
             view.save_project(cx);
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &CollectSamples, _, cx| {
+            view.collect_samples(cx);
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &SaveAsProject, _, cx| {

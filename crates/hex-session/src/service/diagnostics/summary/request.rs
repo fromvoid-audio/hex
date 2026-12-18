@@ -818,6 +818,9 @@ pub(in super::super) fn request(value: &Request) -> Description {
         Request::SaveNew(value0) => {
             describe!("save_new"; ["value0_redacted_bytes" => value0.as_os_str().len()]; omitted="")
         }
+        Request::CollectSamples(path) => {
+            describe!("collect_samples"; ["first" => path.is_some()]; omitted="path")
+        }
         Request::SaveVersion(path) => {
             describe!("save_version"; ["first" => path.is_some()]; omitted="path")
         }

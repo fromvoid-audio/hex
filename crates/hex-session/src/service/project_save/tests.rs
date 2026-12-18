@@ -103,6 +103,83 @@ fn bounce(service: &Service, clip: ClipId, revision: u64) -> Event {
 }
 
 #[test]
+fn collect_samples_keeps_same_named_sources_portable_across_saves() {
+    let files = Files::new();
+    let service = Service::with_recovery(
+        48000,
+        16,
+        2_000_000,
+        files.0.join("app/recovery/test.hex-journal"),
+    )
+    .unwrap();
+    assert!(next(&service).error.is_none());
+    let mut originals = Vec::new();
+    for (folder, sample) in [("one", 8192), ("two", 4096)] {
+        let dir = files.0.join(folder);
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("kick.wav");
+        let bytes = super::super::service_tests::wav_mono(&[sample; 64]);
+        fs::write(&path, &bytes).unwrap();
+        run(&service, Request::Import(path.clone()));
+        originals.push((path, bytes));
+    }
+    let previous = save_as(&service, &files.0.join("Song.hex"))
+        .state
+        .document_path
+        .clone()
+        .unwrap();
+    let prior = fs::read(&previous).unwrap();
+    let root = previous.parent().unwrap();
+    let missing = &originals[1].0;
+    fs::remove_file(missing).unwrap();
+    service.submit(Request::CollectSamples(None)).unwrap();
+    let failed = next(&service);
+    assert!(failed.error.is_some());
+    assert_eq!(
+        failed.state.document_path.as_deref(),
+        Some(previous.as_path())
+    );
+    assert_eq!(fs::read(&previous).unwrap(), prior);
+    assert!(!root.join("Song_b1.hex").exists());
+    fs::write(missing, &originals[1].1).unwrap();
+    let collected = run(&service, Request::CollectSamples(None))
+        .state
+        .document_path
+        .clone()
+        .unwrap();
+    assert_ne!(previous, collected);
+    assert_eq!(fs::read(&previous).unwrap(), prior);
+    let image = hex_storage::load(&collected).unwrap();
+    assert_eq!(image.assets().count(), 2);
+    for (asset, (original, bytes)) in image.assets().zip(&originals) {
+        assert!(asset.path().starts_with("samples"));
+        assert_eq!(&fs::read(root.join(asset.path())).unwrap(), bytes);
+        assert_eq!(&fs::read(original).unwrap(), bytes);
+        fs::remove_file(original).unwrap();
+    }
+    run(&service, Request::SaveCurrent);
+    let again = run(&service, Request::CollectSamples(None))
+        .state
+        .document_path
+        .clone()
+        .unwrap();
+    assert_eq!(hex_storage::load(&again).unwrap(), image);
+    let moved = files.0.join("Moved");
+    fs::rename(root, &moved).unwrap();
+    let reopened = run(
+        &service,
+        Request::Open(moved.join(again.file_name().unwrap())),
+    );
+    assert!(
+        reopened
+            .state
+            .project
+            .assets()
+            .all(|asset| !reopened.state.project.asset_offline(asset.id()))
+    );
+}
+
+#[test]
 fn desktop_save_collects_before_and_after_bounces_and_reopens_a_moved_folder() {
     let files = Files::new();
     let service = Service::with_recovery(

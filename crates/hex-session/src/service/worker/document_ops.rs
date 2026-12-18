@@ -43,6 +43,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         | Request::OpenWithAudioMode { .. } => open_project::handle(ctx, request),
         Request::SaveCommittedParameterCopy { .. }
         | Request::SaveNew(_)
+        | Request::CollectSamples(_)
         | Request::SaveVersion(_)
         | Request::SaveProjectAs { .. }
         | Request::SaveCurrent

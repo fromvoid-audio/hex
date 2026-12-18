@@ -69,6 +69,7 @@ pub(super) fn retire_failed_finalize_barriers(
     while let Some(request) = deferred.pop_front() {
         match request {
             Request::SaveNew(_)
+            | Request::CollectSamples(_)
             | Request::SaveVersion(_)
             | Request::SaveProjectAs { .. }
             | Request::SaveCurrent

@@ -128,6 +128,7 @@ impl Request {
                 | Request::LoadFirstSampler { .. }
                 | Request::Redo
                 | Request::SaveNew(_)
+                | Request::CollectSamples(_)
                 | Request::SaveVersion(_)
                 | Request::SaveProjectAs { .. }
                 | Request::SaveCurrent

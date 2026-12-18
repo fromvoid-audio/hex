@@ -126,6 +126,10 @@ fn save_as(visual: &mut VisualTestContext, editor: &gpui::Entity<EditorView>, or
     } else {
         visual.dispatch_action(SaveAsProject);
     }
+    wait_for_save_picker(visual, editor);
+}
+
+fn wait_for_save_picker(visual: &mut VisualTestContext, editor: &gpui::Entity<EditorView>) {
     let until = crate::test_wait::hang_deadline();
     loop {
         visual.run_until_parked();
@@ -177,6 +181,22 @@ fn saved_target(owned: &Directory, folder: &str) -> PathBuf {
 fn close(mut visual: VisualTestContext, editor: gpui::Entity<EditorView>) {
     visual.update(|window, _| window.remove_window());
     drop(editor);
+}
+
+#[gpui::test]
+fn collect_samples_chooses_a_folder_once_and_advances_the_build(cx: &mut TestAppContext) {
+    let owned = Directory::new();
+    let folder = owned.folder("Collections");
+    let (mut visual, editor) = owned.window(cx);
+    editor.update_in(&mut visual, |view, window, _| view.focus.focus(window));
+    visual.dispatch_action(crate::editor::CollectSamples);
+    wait_for_save_picker(&mut visual, &editor);
+    cx.simulate_new_path_selection(|_| Some(folder.join("Beat")));
+    saved(&mut visual, &editor, &folder.join("Beat/Beat_b1.hex"));
+    visual.dispatch_action(crate::editor::CollectSamples);
+    saved(&mut visual, &editor, &folder.join("Beat/Beat_b2.hex"));
+    assert!(folder.join("Beat/Beat_b1.hex").is_file());
+    flush(&editor, &mut visual);
 }
 
 #[gpui::test]
