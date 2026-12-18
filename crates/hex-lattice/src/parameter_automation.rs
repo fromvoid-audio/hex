@@ -259,8 +259,10 @@ pub struct ParameterAutomationTouchSpan {
 
 /// Opaque, validated runtime mapping. Descriptor text is retained only for
 /// control admission; sample queries use this compiled scalar law exclusively.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct PreparedParameterAutomationLane {
+    // Runtime history is excluded from comparisons of authored programs.
+    edit_delta: f32,
     descriptor: Option<ParameterDescriptor>,
     mapping: Mapping,
     source: PreparedLaneSource,
@@ -460,6 +462,8 @@ fn compile_points(
 }
 
 mod block;
+mod edit;
+pub(crate) use edit::EditCursor;
 mod prepared;
 pub use block::ParameterAutomationBlock;
 pub use prepared::PreparedParameterAutomation;

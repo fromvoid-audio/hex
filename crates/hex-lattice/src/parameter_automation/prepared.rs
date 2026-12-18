@@ -199,6 +199,7 @@ impl PreparedParameterAutomation {
             let mapping = Mapping::prepare(lane.descriptor, lane.semantics)?;
             let constant = compile_points(mapping, values, &mut compiled_points, true)?;
             prepared.push(PreparedParameterAutomationLane {
+                edit_delta: 0.0,
                 descriptor: Some(lane.descriptor),
                 mapping,
                 touch: 0..0,
@@ -246,6 +247,7 @@ impl PreparedParameterAutomation {
             }
             end = lane.points.end;
             prepared.push(PreparedParameterAutomationLane {
+                edit_delta: 0.0,
                 descriptor: None,
                 mapping,
                 touch: 0..0,
@@ -418,6 +420,7 @@ impl PreparedParameterAutomation {
                 self.lanes.insert(
                     index,
                     PreparedParameterAutomationLane {
+                        edit_delta: 0.0,
                         descriptor: Some(descriptor),
                         mapping,
                         touch: 0..0,
@@ -458,6 +461,7 @@ impl PreparedParameterAutomation {
             .map_err(|_| Error::RuntimeAllocation)?;
         let index = self.lanes.len();
         self.lanes.push(PreparedParameterAutomationLane {
+            edit_delta: 0.0,
             descriptor: None,
             mapping,
             touch: 0..0,
@@ -686,6 +690,7 @@ impl PreparedParameterAutomation {
         frames: usize,
     ) -> ParameterAutomationBlock<'a> {
         ParameterAutomationBlock {
+            edit: EditCursor::default(),
             program: self,
             clock,
             frames,

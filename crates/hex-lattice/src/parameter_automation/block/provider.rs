@@ -26,6 +26,9 @@ impl ParameterAutomationBlock<'_> {
         {
             return Some(input.provider());
         }
+        if self.editing(index) {
+            return None;
+        }
         let constant = self.constant_canonical_in_range(index, min_beat, max_beat)?;
         Some(constant.and_then(CanonicalValue::provider))
     }
@@ -74,7 +77,13 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
         }
         let index = self.program.ids.binary_search(&parameter).ok()?;
         self.external_value(index, DeviceAutomationTarget::Parameter(parameter), offset)
-            .or_else(|| self.value_at_beat(index, self.clock?.arrangement_beat_at_offset(offset)?))?
+            .or_else(|| {
+                self.provider_at(
+                    index,
+                    self.clock?.arrangement_beat_at_offset(offset)?,
+                    offset,
+                )
+            })?
             .provider()
     }
 
@@ -91,7 +100,11 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
         }
         let index = self.program.ids.binary_search(&parameter).ok()?;
         self.external_normalized(target, offset).or_else(|| {
-            self.normalized_at_beat(index, self.clock?.arrangement_beat_at_offset(offset)?)
+            self.edited_normalized(
+                index,
+                self.clock?.arrangement_beat_at_offset(offset)?,
+                offset,
+            )
         })
     }
 
@@ -114,6 +127,12 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
         let valid_len = output.len().min(self.frames);
         if valid_len < output.len() {
             output[valid_len..].fill(None);
+        }
+        if self.editing(index) {
+            for (offset, slot) in output[..valid_len].iter_mut().enumerate() {
+                *slot = self.normalized_value_at(parameter, offset);
+            }
+            return true;
         }
         let has_external = self
             .external
@@ -196,6 +215,12 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
             output[..valid_len].fill(None);
             return Ok(());
         };
+        if self.editing(index) {
+            for (offset, slot) in output[..valid_len].iter_mut().enumerate() {
+                *slot = self.value_at(parameter, offset);
+            }
+            return Ok(());
+        }
         let has_external = self
             .external
             .is_some_and(|ext| ext.targets().binary_search(&target).is_ok());
@@ -312,7 +337,7 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
             };
             if has_touch {
                 *slot = self
-                    .value_at_beat(index, beat)
+                    .provider_at(index, beat, offset)
                     .and_then(CanonicalValue::provider);
                 continue;
             }
@@ -424,7 +449,7 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
             };
             for (index, slot) in output.iter_mut().enumerate() {
                 *slot = self
-                    .value_at_beat(index, beat)
+                    .provider_at(index, beat, offset)
                     .and_then(CanonicalValue::provider);
             }
             return Ok(());
@@ -445,7 +470,7 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
                     None
                 };
                 external
-                    .or_else(|| beat.and_then(|beat| self.value_at_beat(index, beat)))
+                    .or_else(|| beat.and_then(|beat| self.provider_at(index, beat, offset)))
                     .and_then(CanonicalValue::provider)
             };
         }

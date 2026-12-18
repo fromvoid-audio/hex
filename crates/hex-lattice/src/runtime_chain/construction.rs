@@ -372,6 +372,8 @@ impl NativeRuntimeChain {
                 scratch_output_gain_ramp: host_output_gain_ramp::OutputGainRamp::INACTIVE,
                 committed_transient_output_gain: Default::default(),
                 scratch_transient_output_gain: Default::default(),
+                committed_edit: Default::default(),
+                scratch_edit: Default::default(),
                 committed_matrix_ramp: matrix_ramp::MatrixRamp::INACTIVE,
                 scratch_matrix_ramp: matrix_ramp::MatrixRamp::INACTIVE,
                 meter: instance.meter,
@@ -451,6 +453,7 @@ impl NativeRuntimeChain {
                 entry.committed_host_gains = entry.scratch_host_gains;
                 entry.committed_output_gain_ramp = entry.scratch_output_gain_ramp;
                 entry.committed_transient_output_gain = entry.scratch_transient_output_gain;
+                entry.committed_edit = entry.scratch_edit;
                 entry.committed_matrix_ramp = entry.scratch_matrix_ramp;
                 entry.committed_bypass_ramp = entry.scratch_bypass_ramp;
             }
