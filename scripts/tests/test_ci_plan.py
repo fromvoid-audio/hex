@@ -310,26 +310,9 @@ class ScopeTests(unittest.TestCase):
         _, other, _ = plan.classify(["crates/hex-storage/src/project_name.rs"], inventory)
         self.assertEqual(other, ["hex-storage", "hex-ui"])
 
-    def test_all_feature_gated_ui_unit_targets_are_scheduled_once(self):
-        targets = set(ci.ci_plan.UI_UNIT_FEATURES)
-        health = {"python": False, "workspace_inputs": True, "packages": []}
-        for selected in (ci.planned_steps({"scope": "full"}),
-                         ci.planned_steps({"scope": "rust", "health": health})):
-            with self.subTest(scope=selected[0].step_id):
-                unit_steps = [step for step in selected
-                              if "--test" in step.argv and
-                              step.argv[step.argv.index("--test") + 1] in targets]
-                self.assertEqual(len(unit_steps), len(targets))
-                self.assertEqual({step.argv[step.argv.index("--test") + 1]
-                                  for step in unit_steps}, targets)
-                for step in unit_steps:
-                    target = step.argv[step.argv.index("--test") + 1]
-                    self.assertEqual(step.argv[step.argv.index("--features") + 1],
-                                     ci.ci_plan.UI_UNIT_FEATURES[target])
-
-
     def test_ui_library_and_standalone_rendered_feature_targets_are_disjoint(self):
         steps = {step.step_id: step for step in ci.planned_steps({"scope": "full"})}
+        self.assertTrue(steps["ui-feature-tests"].requires_tests)
         self.assertIn("--lib", steps["ui-feature-tests"].argv)
         self.assertNotIn("--test", steps["ui-feature-tests"].argv)
         for target in ("midi_pressure_boundary", "sample_recorder_layout", "operator_focus"):
@@ -365,6 +348,24 @@ class ScopeTests(unittest.TestCase):
             ("ui-unit-tier",): set(plan.UI_UNIT_FEATURES),
             ("ui-test-support",): {"midi_pressure_boundary", "sample_recorder_layout", "operator_focus"},
         })
+
+        # Match the effective commands to Cargo, including the zero-match
+        # policy. A passing sibling must not hide an empty standalone binary.
+        health = {"python": False, "workspace_inputs": True, "packages": []}
+        for scope, selected, features in (
+            ("full", ci.planned_steps({"scope": "full"}), ("ui-unit-tier", "ui-test-support")),
+            ("health", ci.planned_steps({"scope": "rust", "health": health}), ("ui-unit-tier",)),
+        ):
+            with self.subTest(scope=scope):
+                actual = []
+                for step in selected:
+                    argv = step.argv
+                    if "hex-ui" not in argv or "--test" not in argv or "--features" not in argv:
+                        continue
+                    self.assertTrue(step.requires_tests, step.step_id)
+                    actual.append((argv[argv.index("--test") + 1], argv[argv.index("--features") + 1]))
+                self.assertCountEqual(actual, [(target, feature) for feature in features
+                                               for target in by_feature[(feature,)]])
 
     def test_shared_theme_in_hex_ui_kit_selects_owner_boundary(self):
         root = SCRIPTS.parent
@@ -2318,6 +2319,11 @@ class SingleRunFeatureTests(unittest.TestCase):
                      "ui-feature-tests", "ui-midi-pressure-boundary-tests", "ui-feature-doctests"):
             self.assertIn(name, whole)
         self.assertTrue(any("unit_editor_logic" in step.argv for step in whole.values()))
+        self.assertFalse(whole["ui-feature-doctests"].requires_tests)
+        self.assertFalse(scoped["ui-feature-tests"].requires_tests)
+        for step in whole.values():
+            if step.step_id == "ui-feature-tests" or "--test" in step.argv:
+                self.assertTrue(step.requires_tests, step.step_id)
 
     def test_ui_test_cfg_exceptions_keep_unknown_gates_conservative(self):
         owner = "hex-ui"
