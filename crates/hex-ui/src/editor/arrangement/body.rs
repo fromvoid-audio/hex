@@ -388,7 +388,7 @@ impl EditorView {
                         }
                     });
                     let cursor_move_entity = measure_entity.clone();
-                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                         if !phase.capture() {
                             return;
                         }
@@ -442,6 +442,11 @@ impl EditorView {
                                         event.modifiers.platform,
                                     );
                             if changed {
+                                if view.device_panel.active
+                                    && view.interaction.time_selection_gesture.is_some()
+                                {
+                                    view.focus_detail_context(window, cx);
+                                }
                                 cx.notify();
                             }
                             changed
@@ -451,7 +456,7 @@ impl EditorView {
                         }
                     });
                     let cursor_up_entity = measure_entity.clone();
-                    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                         if !phase.capture() || event.button != MouseButton::Left {
                             return;
                         }
@@ -488,6 +493,11 @@ impl EditorView {
                                         y,
                                         event.modifiers.platform,
                                     );
+                            if view.device_panel.active
+                                && view.interaction.time_selection_gesture.is_some()
+                            {
+                                view.focus_detail_context(window, cx);
+                            }
                             let finished = view.finish_time_range_move_gesture()
                                 || view.finish_time_selection_gesture();
                             if finished {
