@@ -1695,6 +1695,33 @@ class SingleRunFeatureTests(unittest.TestCase):
                 self.assertEqual("service::resident_audio::tests::native_automation_recording::" in filters,
                                  module != "plugin_recording")
 
+    def test_scoped_stream_fault_probes_require_both_features_once(self):
+        root, inventory = self.live()
+        for owner, target, support, paths, unrelated in (
+            ("hex-audio", "stream_pressure_boundary", "stream-test-support",
+             ("lib.rs", "prepared/callback/mod.rs", "prepared/eligible_publication/mod.rs",
+              "prepared/ordinary_advance/mod.rs", "prepared/streaming.rs"), "cpu_meter.rs"),
+            ("hex-stream", "read_fault_gate", "test-support",
+             ("lib.rs", "worker.rs", "runtime.rs", "endpoint.rs"), "granular_bank.rs"),
+        ):
+            for path in (*paths, unrelated):
+                with self.subTest(owner=owner, path=path):
+                    inputs = [f"crates/{owner}/src/{path}"]
+                    _, affected, _ = plan.classify(inputs, inventory)
+                    boundary = plan.boundary_selection(root, inputs, inventory, affected)
+                    steps = ci.boundary_steps({"affected_packages": affected, "boundary": boundary,
+                                               "cargo_inventory": inventory, "paths": inputs})
+                    probes = [s for s in steps if target in s.argv]
+                    if path == unrelated:
+                        self.assertFalse(probes)
+                        continue
+                    self.assertEqual(len(probes), 1)
+                    self.assertEqual(probes, [s for s in ci.FULL_STEPS if target in s.argv])
+                    probe = probes[0]
+                    self.assertEqual(probe.argv, ("cargo", "test", "-p", owner, "--features",
+                                      f"allocation-probe,{support}", "--test", target, "--locked"))
+                    self.assertTrue(probe.requires_tests)
+
     def test_scoped_audio_callbacks_retain_allocation_and_calibration_binaries(self):
         root, inventory = self.live()
         audio = "crates/hex-audio/src/"
