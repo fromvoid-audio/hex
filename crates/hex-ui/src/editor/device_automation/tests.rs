@@ -503,6 +503,55 @@ mod native {
     use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size};
     use std::sync::Arc;
     #[gpui::test]
+    fn automation_toggle_keeps_the_center_track_in_place(cx: &mut TestAppContext) {
+        let (project, track, device, parameter) = project();
+        let mut model = Editor::new(project, 32).unwrap();
+        for index in 0..16 {
+            model
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: format!("track {index}"),
+                }))
+                .unwrap();
+        }
+        let (mut visual, editor) =
+            crate::editor::track_layout_ui_test::project_window(cx, model.project().clone());
+        let (row, top) = editor.update(&mut visual, |view, _| {
+            let entry = Entry::read(
+                model.project(),
+                view.project_generation,
+                Owner::Track(track),
+                device,
+                DeviceAutomationTarget::Parameter(parameter),
+            )
+            .unwrap();
+            view.tracks.automation_view.devices.extra.push(entry);
+            let list = &view.tracks.scroll.list;
+            let center = list.viewport_bounds().center().y;
+            let row = (1..list.item_count())
+                .find(|&index| {
+                    list.bounds_for_item(index)
+                        .is_some_and(|b| b.top() <= center && center < b.bottom())
+                })
+                .unwrap();
+            (row, list.bounds_for_item(row).unwrap().top())
+        });
+        for enabled in [true, false] {
+            editor.update(&mut visual, |view, cx| {
+                assert!(view.toggle_automation_view(cx));
+                assert_eq!(view.tracks.automation_view.enabled, enabled);
+            });
+            visual.run_until_parked();
+            editor.read_with(&visual, |view, _| {
+                let current = view.tracks.scroll.list.bounds_for_item(row).unwrap().top();
+                assert!(
+                    (current - top).abs() <= px(1.),
+                    "enabled={enabled}, {top:?} -> {current:?}"
+                );
+            });
+        }
+    }
+
+    #[gpui::test]
     fn old_painted_parameter_cannot_retarget_a_moved_device_before_repaint(
         cx: &mut TestAppContext,
     ) {
