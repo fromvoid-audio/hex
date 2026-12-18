@@ -1676,6 +1676,41 @@ class SingleRunFeatureTests(unittest.TestCase):
                 '#[cfg(not(feature = "instrument-test-support"))]\npub fn fallback() {}\n')
             self.assertEqual(plan.single_run_packages(tmp, ["hex-engine"], fixture_inv), {})
 
+    def test_scoped_audio_callbacks_retain_allocation_and_calibration_binaries(self):
+        root, inventory = self.live()
+        audio = "crates/hex-audio/src/"
+        for paths, mode in (
+            (["prepared/ordinary_advance/fence.rs"], "scoped-probes"),
+            (["prepared/callback/mod.rs"], "scoped-probes"),
+            (["prepared/eligible_publication/mod.rs"], "scoped-probes"),
+            (["prepared/eligible_publication/mod.rs", "prepared/ordinary_advance/mod.rs"], "scoped-probes"),
+            (["prepared.rs"], "scoped-probes"),
+            (["cpu_meter.rs"], "library"),
+            (["lib.rs"], "package"),
+            (["prepared/callback/mod.rs", "crates/hex-plugin-host/src/lib.rs"], "package"),
+            (["crates/hex-engine/src/session_playback/device_removal/advance.rs"], "consumer"),
+        ):
+            with self.subTest(paths=paths):
+                inputs = [p if p.startswith("crates/") else audio + p for p in paths]
+                _, affected, _ = plan.classify(inputs, inventory)
+                boundary = plan.boundary_selection(root, inputs, inventory, affected)
+                steps = ci.boundary_steps({"affected_packages": affected, "boundary": boundary,
+                                           "cargo_inventory": inventory, "paths": inputs})
+                expected = mode == "scoped-probes"
+                for target in ("allocation_probes", "allocation_probe_calibration"):
+                    probes = [s for s in steps if target in s.argv]
+                    self.assertEqual(len(probes), int(expected))
+                    if expected:
+                        self.assertEqual(probes[0].argv, ("cargo", "test", "-p", "hex-audio",
+                                         "--features", "allocation-probe", "--test", target, "--locked"))
+                        self.assertTrue(probes[0].requires_tests)
+                broad = [s for s in steps if s.step_id == "audio-allocation-probe"]
+                if mode != "consumer":
+                    self.assertEqual(len(broad), 1)
+                    self.assertEqual("--lib" in broad[0].argv, mode != "package")
+                else:
+                    self.assertFalse(broad)
+
     def test_workspace_reviewed_additive_features_fold_and_keep_allocation_probe_isolated(self):
         root, inventory = self.live()
         cases = (
