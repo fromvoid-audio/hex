@@ -615,9 +615,8 @@ impl NativeRuntimeChain {
         }
     }
 
-    /// Reuse one same-identity donor lookup for the independent output-trim
-    /// and static-matrix trajectories. Excluded donors, bypass and automation
-    /// keep the existing matrix law; the scalar proof lives with its owner.
+    /// Reuse one donor lookup for output trim, native parameter automation
+    /// and static matrix ramps. Each ramp retains its own eligibility rules.
     fn inherit_host_stage_ramps(&mut self, previous: &Self, excluded: &HistoryExclusion) {
         for entry in &mut self.entries {
             let old = previous
@@ -625,6 +624,19 @@ impl NativeRuntimeChain {
                 .iter()
                 .enumerate()
                 .find(|(_, old)| Self::same_runtime_identity(entry, old));
+            if let Some((index, donor)) = old
+                && !excluded.skips(index, donor)
+                && !entry.automation_frozen
+                && !donor.automation_frozen
+                && !entry.automation.parameter_ids().is_empty()
+            {
+                entry.committed_edit = entry.automation.inherit_edit(
+                    &donor.automation,
+                    donor.committed_edit,
+                    entry.sample_rate,
+                );
+                entry.scratch_edit = entry.committed_edit;
+            }
             let output_gain_donor = old.or_else(|| {
                 previous.entries.iter().enumerate().find(|(_, old)| {
                     entry.owner == old.owner

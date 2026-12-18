@@ -28,6 +28,13 @@ fn program(
     descriptor: ParameterDescriptor,
     semantics: ParameterSemantics,
 ) -> PreparedParameterAutomation {
+    curve(descriptor, semantics, [0.0, 1.0])
+}
+fn curve(
+    descriptor: ParameterDescriptor,
+    semantics: ParameterSemantics,
+    values: [f32; 2],
+) -> PreparedParameterAutomation {
     PreparedParameterAutomation::new(
         vec![ParameterAutomationLane {
             descriptor,
@@ -37,13 +44,13 @@ fn program(
         vec![
             ParameterAutomationPoint {
                 beat_raw: 10,
-                normalized: 0.0,
+                normalized: values[0],
                 step: false,
                 curve_tension_millis: 0,
             },
             ParameterAutomationPoint {
                 beat_raw: 20,
-                normalized: 1.0,
+                normalized: values[1],
                 step: true,
                 curve_tension_millis: 0,
             },
@@ -1055,14 +1062,14 @@ fn transient_host_stages_only_successful_current_processing_and_clear_restores_b
     assert_eq!(context.applied, None);
 }
 
-#[test]
-fn armed_provider_clear_is_processed_and_late_refusal_discards_observation() {
+mod gain_fixture {
+    use super::*;
     use crate::*;
     use std::sync::Arc;
     struct Factory(bool);
     #[derive(Clone, Copy)]
-    struct Runtime {
-        effective: f32,
+    pub(super) struct Runtime {
+        pub(super) effective: f32,
         fail_loud: bool,
     }
     impl PreparedNativeProcessor for Factory {
@@ -1131,23 +1138,107 @@ fn armed_provider_clear_is_processed_and_late_refusal_discards_observation() {
             self
         }
     }
+    pub(super) fn make(
+        device_id: u64,
+        automation: PreparedParameterAutomation,
+        fail_loud: bool,
+    ) -> PreparedRuntimeInstance {
+        PreparedRuntimeInstance {
+            modulation: None,
+            automation,
+            meter: Default::default(),
+            owner: ProcessorChainOwner::Main,
+            device_id,
+            device_type: DeviceTypeId::from_static("test.transient"),
+            matrix: StereoMatrix::identity(),
+            bypassed: false,
+            sample_rate: 48_000,
+            configuration: None,
+            definition: Some(PreparedProcessorFactory::Legacy(Arc::new(Factory(
+                fail_loud,
+            )))),
+        }
+    }
+}
+
+#[test]
+fn live_edit_keeps_bulk_and_scalar_parameter_reads_in_sync() {
+    let old = curve(descriptor(), semantics(), [0.0; 2]);
+    let mut new = curve(descriptor(), semantics(), [1.0; 2]);
+    let mut cursor = EditCursor::default();
+    cursor.advance(Some(&Clock), 1);
+    let edit = new.inherit_edit(&old, cursor, 48_000);
+    let mut block = new.block(Some(&Clock), 256);
+    block.edit = edit;
+    let id = descriptor().id;
+    let mut normalized = [None; 256];
+    let mut values = [None; 256];
+    assert!(block.fill_normalized_slice(id, &mut normalized));
+    block.fill_values(id, &mut values).unwrap();
+    assert!(!block.constant_block_values(256, &mut [None]).unwrap());
+    for (offset, (sample, value)) in normalized.into_iter().zip(values).enumerate() {
+        let expected = ((offset + 1) as f32 / 240.0).min(1.0);
+        assert!((sample.unwrap() - expected).abs() < 1e-6);
+        assert_eq!(value, block.value_at(id, offset));
+        let Some(ParameterValue::Float(actual)) = value else {
+            panic!("expected gain")
+        };
+        assert!((actual - (1.0 + expected * 8.0)).abs() < 1e-5);
+    }
+}
+
+#[test]
+fn live_curve_release_smooths_only_the_edit_and_restarts_from_committed_audio() {
+    use crate::NativeRuntimeChain;
+    let chain = |value| {
+        let lane = curve(descriptor(), semantics(), [value; 2]);
+        NativeRuntimeChain::new_prepared(vec![gain_fixture::make(1, lane, false)]).unwrap()
+    };
+    let render = |chain: &mut NativeRuntimeChain, n, commit| {
+        let mut audio = vec![[1.0; 2]; n];
+        chain.begin_block();
+        chain
+            .process_range_with_clock(0..1, &mut audio, Some(&Clock), None)
+            .unwrap();
+        if commit {
+            chain.commit_block();
+        } else {
+            chain.rollback_block();
+        }
+        audio
+    };
+    let mut old = chain(0.0);
+    assert_eq!(render(&mut old, 16, true), [[1.0; 2]; 16]);
+    let mut edited = chain(1.0);
+    edited.transfer_history_from(&mut old);
+    let preview = render(&mut edited, 64, false);
+    let start = render(&mut edited, 64, true);
+    assert_eq!(start, preview);
+    assert!(start[0][0] < 1.05, "first edited sample {:?}", start[0]);
+    assert!(start[63][0] > 2.0);
+    let mut continued = chain(1.0);
+    continued.inherit_from(&edited);
+    let mut rest = render(&mut continued, 17, true);
+    rest.extend(render(&mut continued, 159, true));
+    assert_eq!(rest.last(), Some(&[9.0; 2]));
+    assert!((rest[0][0] - start[63][0]).abs() < 0.05);
+    let mut reversed = chain(0.0);
+    reversed.inherit_from(&edited);
+    let end = render(&mut reversed, 256, true);
+    assert!((end[0][0] - start[63][0]).abs() < 0.05);
+    assert!(
+        end.windows(2)
+            .all(|pair| (pair[1][0] - pair[0][0]).abs() < 0.05)
+    );
+    assert_eq!(end[240], [1.0; 2]);
+}
+
+#[test]
+fn armed_provider_clear_is_processed_and_late_refusal_discards_observation() {
+    use crate::*;
+    use gain_fixture::{Runtime, make};
     let mut armed = PreparedParameterAutomation::default();
     armed.arm_provider_input(descriptor(), semantics()).unwrap();
-    let make = |device_id, automation, fail_loud| PreparedRuntimeInstance {
-        modulation: None,
-        automation,
-        meter: Default::default(),
-        owner: ProcessorChainOwner::Main,
-        device_id,
-        device_type: DeviceTypeId::from_static("test.transient"),
-        matrix: StereoMatrix::identity(),
-        bypassed: false,
-        sample_rate: 48_000,
-        configuration: None,
-        definition: Some(PreparedProcessorFactory::Legacy(Arc::new(Factory(
-            fail_loud,
-        )))),
-    };
     // This provider supports warm bypass and continues to receive parameter
     // changes while its audio output stays dry.
     let mut bypassed = make(1, armed.clone(), false);

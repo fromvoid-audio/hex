@@ -35,6 +35,8 @@ impl<'a> NativeRuntimeEntryStorage<'a> {
             scratch_output_gain_ramp: _,
             committed_transient_output_gain: _,
             scratch_transient_output_gain: _,
+            committed_edit: _,
+            scratch_edit: _,
             committed_matrix_ramp: _,
             scratch_matrix_ramp: _,
             meter: _,

@@ -16,6 +16,7 @@ enum BeatSample<'a> {
 }
 
 pub struct ParameterAutomationBlock<'a> {
+    pub(crate) edit: EditCursor,
     pub(super) program: &'a PreparedParameterAutomation,
     pub(super) clock: Option<&'a dyn NativeInstrumentClock>,
     pub(super) frames: usize,

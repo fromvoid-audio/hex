@@ -30,6 +30,7 @@ impl NativeRuntimeChain {
                 entry.scratch_host_gains = entry.committed_host_gains;
                 entry.scratch_output_gain_ramp = entry.committed_output_gain_ramp;
                 entry.scratch_transient_output_gain = entry.committed_transient_output_gain;
+                entry.scratch_edit = entry.committed_edit;
                 entry.scratch_matrix_ramp = entry.committed_matrix_ramp;
                 entry.scratch_bypass_ramp = entry.committed_bypass_ramp;
                 entry.scratch_effective_bypassed = entry.committed_effective_bypassed;
@@ -48,6 +49,7 @@ impl NativeRuntimeChain {
             entry.scratch_host_gains = entry.committed_host_gains;
             entry.scratch_output_gain_ramp = entry.committed_output_gain_ramp;
             entry.scratch_transient_output_gain = entry.committed_transient_output_gain;
+            entry.scratch_edit = entry.committed_edit;
             entry.scratch_matrix_ramp = entry.committed_matrix_ramp;
             entry.scratch_bypass_ramp = entry.committed_bypass_ramp;
             entry.scratch_effective_bypassed = entry.committed_effective_bypassed;
@@ -697,6 +699,7 @@ impl NativeRuntimeChain {
                 entry.committed_host_gains = entry.scratch_host_gains;
                 entry.committed_output_gain_ramp = entry.scratch_output_gain_ramp;
                 entry.committed_transient_output_gain = entry.scratch_transient_output_gain;
+                entry.committed_edit = entry.scratch_edit;
                 entry.committed_matrix_ramp = entry.scratch_matrix_ramp;
                 let was_powered_off = entry.powered_off(entry.committed_bypass_ramp);
                 entry.committed_bypass_ramp = entry.scratch_bypass_ramp;
@@ -734,6 +737,7 @@ impl NativeRuntimeChain {
             entry.committed_host_gains = entry.scratch_host_gains;
             entry.committed_output_gain_ramp = entry.scratch_output_gain_ramp;
             entry.committed_transient_output_gain = entry.scratch_transient_output_gain;
+            entry.committed_edit = entry.scratch_edit;
             entry.committed_matrix_ramp = entry.scratch_matrix_ramp;
             let was_powered_off = entry.powered_off(entry.committed_bypass_ramp);
             entry.committed_bypass_ramp = entry.scratch_bypass_ramp;
@@ -766,6 +770,7 @@ impl NativeRuntimeChain {
             entry.scratch_host_gains = entry.committed_host_gains;
             entry.scratch_output_gain_ramp = entry.committed_output_gain_ramp;
             entry.scratch_transient_output_gain = entry.committed_transient_output_gain;
+            entry.scratch_edit = entry.committed_edit;
             entry.scratch_matrix_ramp = entry.committed_matrix_ramp;
             entry.scratch_bypass_ramp = entry.committed_bypass_ramp;
             entry.scratch_effective_bypassed = entry.committed_effective_bypassed;
@@ -789,6 +794,8 @@ impl NativeRuntimeChain {
             entry.scratch_output_gain_ramp = host_output_gain_ramp::OutputGainRamp::INACTIVE;
             entry.committed_transient_output_gain = Default::default();
             entry.scratch_transient_output_gain = Default::default();
+            entry.committed_edit = Default::default();
+            entry.scratch_edit = Default::default();
             entry.committed_matrix_ramp = matrix_ramp::MatrixRamp::INACTIVE;
             entry.scratch_matrix_ramp = matrix_ramp::MatrixRamp::INACTIVE;
             entry.committed_bypass_ramp = bypass_ramp::BypassRamp::INACTIVE;

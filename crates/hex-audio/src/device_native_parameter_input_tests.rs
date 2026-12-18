@@ -72,12 +72,11 @@ fn fixture_with_setup(
         setup,
     )
 }
-fn fixture_with_target(
-    limiter: bool,
-    input: DeviceAutomationTarget,
-    bypassed: bool,
-    setup: impl FnOnce(&mut prepared::Callback),
-) -> (prepared::Control, prepared::Callback, Target) {
+fn utility_project() -> (
+    Editor,
+    hex_project::DeviceId,
+    BTreeMap<hex_project::AssetId, Audio>,
+) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { track, asset, .. } = editor
         .execute(Command::from(
@@ -104,6 +103,79 @@ fn fixture_with_target(
     else {
         panic!("device")
     };
+    (
+        editor,
+        device,
+        BTreeMap::from([(asset, Audio::new(48_000, vec![[0.25, -0.5]; 4096]).unwrap())]),
+    )
+}
+
+#[test]
+fn live_utility_curve_replacement_keeps_callback_pcm_continuous() {
+    let (mut editor, device, media) = utility_project();
+    let (mut control, mut callback) = prepared::channel(48_000).unwrap();
+    let mut pcm = [[0.0; 2]; 64];
+    let mut previous: Option<f32> = None;
+    for value in [0.01, 0.04] {
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter: parameter::GAIN,
+                    points: vec![hex_project::AutomationPoint {
+                        beat: hex_project::BeatTime::ZERO,
+                        value: hex_project::AutomationValue::new(value).unwrap(),
+                        outgoing: hex_project::AutomationInterpolation::Linear,
+                    }],
+                },
+            ))
+            .unwrap();
+        let revision =
+            PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
+                .unwrap();
+        control
+            .publish_with_policy(
+                Playback::try_from_prepared_with_session(Arc::new(revision)).unwrap(),
+                prepared::PublicationPolicy::InheritRuntime,
+            )
+            .unwrap();
+        if previous.is_none() {
+            control.command(hex_engine::PlaybackCommand::Play).unwrap();
+        }
+        let mut last = previous;
+        for _ in 0..8 {
+            render(&mut callback, &mut pcm).unwrap();
+            if let Some(mut before) = last {
+                for frame in pcm {
+                    assert!(
+                        (frame[0] - before).abs() < 0.01,
+                        "sample jumped from {before} to {}",
+                        frame[0]
+                    );
+                    before = frame[0];
+                }
+                last = Some(before);
+            }
+        }
+        let current = pcm[63][0];
+        if let Some(before) = previous {
+            assert!(
+                current > before + 0.1,
+                "gain stayed at {current} after {before}"
+            );
+        }
+        previous = Some(current);
+    }
+    shutdown(&mut control, &mut callback);
+}
+
+fn fixture_with_target(
+    limiter: bool,
+    input: DeviceAutomationTarget,
+    bypassed: bool,
+    setup: impl FnOnce(&mut prepared::Callback),
+) -> (prepared::Control, prepared::Callback, Target) {
+    let (mut editor, device, media) = utility_project();
     if bypassed {
         editor
             .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
@@ -133,7 +205,7 @@ fn fixture_with_target(
     let revision = Arc::new(
         PreparedRevision::prepare_for_native_parameter_input(
             editor.project(),
-            &BTreeMap::from([(asset, Audio::new(48_000, vec![[0.25, -0.5]; 4096]).unwrap())]),
+            &media,
             Arc::new(SineTable::new()),
             None,
             device,

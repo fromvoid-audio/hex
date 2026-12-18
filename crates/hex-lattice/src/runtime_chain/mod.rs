@@ -98,6 +98,8 @@ pub(crate) struct RuntimeEntry {
     pub(crate) modulation: Option<ModulationRuntime>,
     pub(crate) automation: PreparedParameterAutomation,
     pub(crate) automation_frozen: bool,
+    pub(crate) committed_edit: crate::parameter_automation::EditCursor,
+    pub(crate) scratch_edit: crate::parameter_automation::EditCursor,
     // Host effective trims are transactional too: a late render refusal cannot
     // freeze speculative controls into a retained output suffix.
     pub(crate) committed_host_gains: [f32; 2],

@@ -33,7 +33,7 @@ impl NativeRuntimeChain {
                 .and_then(NativeTransientOperation::value)
         });
         let modulates_input = entry.modulates_host_input();
-        let values = (modulates_input
+        let mut values = (modulates_input
             || (!entry.automation.parameter_ids().is_empty() && !entry.automation_frozen))
             .then(|| {
                 entry.automation.block_with_optional_external(
@@ -44,6 +44,16 @@ impl NativeRuntimeChain {
                 )
             })
             .transpose()?;
+        if let Some(values) = &mut values
+            && !values.parameter_ids().is_empty()
+            && !frames.is_empty()
+        {
+            values.edit = entry.scratch_edit;
+            entry.scratch_edit.advance(clock, frames.len());
+            if entry.direct_fast_eligible() {
+                entry.committed_edit = entry.scratch_edit;
+            }
+        }
         let input_stage = values.as_ref().filter(|_| modulates_input);
         let base_upstream = values
             .as_ref()
