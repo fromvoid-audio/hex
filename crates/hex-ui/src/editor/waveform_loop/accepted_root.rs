@@ -189,6 +189,7 @@ mod tests {
             tempo: tempo.clone(),
             prepared: chosen.prepared,
             accepted_origin: chosen.origin,
+            gain_override: None,
             retimed: false,
         };
         assert_eq!(

@@ -141,6 +141,7 @@ pub(super) fn loop_waveform_view(
         tempo: request.tempo.clone(),
         prepared: source.prepared,
         accepted_origin: source.origin,
+        gain_override: None,
         retimed,
     });
     Some(waveform_canvas(
@@ -226,6 +227,7 @@ mod marker_tests {
                 tempo: tempo.clone(),
                 prepared: false,
                 accepted_origin: 0,
+                gain_override: None,
                 retimed: false,
             };
             match operation {
