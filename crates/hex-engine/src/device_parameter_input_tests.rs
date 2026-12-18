@@ -33,6 +33,23 @@ fn fixture() -> (Editor, hex_project::TrackId, DeviceId) {
 #[test]
 fn global_record_prepares_rattle_drive_after_more_than_256_other_targets() {
     let (mut editor, track, _) = fixture();
+    // The sampler's compatible saved state must not prevent arming other tracks.
+    let Created::Track(midi) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "sampler".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("midi track")
+    };
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: midi,
+                state: hex_devices::sampler::state::empty_state().unwrap(),
+            },
+        ))
+        .unwrap();
     let mut insert = |state| {
         let Created::Device(device) = editor
             .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
