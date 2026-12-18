@@ -92,6 +92,31 @@ pub(super) fn plot(
                         Some(point(px(x(frame(beat)?)), px(y(value))))
                     };
                     let active_theme = theme::ActiveTheme::get(cx);
+                    let mut trace = PathBuilder::stroke(px(1.5));
+                    let mut has_segments = false;
+                    let end = viewport.end().unwrap_or(viewport.start);
+                    let tip = entity.read(cx).visit_native_automation_preview(
+                        target,
+                        revision,
+                        &project,
+                        |(start, start_value), (finish, end_value)| {
+                            if start <= finish && finish >= viewport.start && start <= end {
+                                let from = point(px(x(start.max(viewport.start))), px(y(start_value)));
+                                let to = point(px(x(finish.min(end))), px(y(end_value)));
+                                if from != to {
+                                    trace.move_to(from);
+                                    trace.line_to(to);
+                                    has_segments = true;
+                                }
+                            }
+                        },
+                    );
+                    // The track paints its own tint behind the main overlay.
+                    if !main && tip.is_some() {
+                        let tint = gpui::Hsla::from(rgb(active_theme.color(theme::PaletteRole::Recording)))
+                            .opacity(crate::editor::automation_modes::WRITE_TINT_OPACITY);
+                        window.paint_quad(gpui::fill(bounds, tint));
+                    }
                     let overridden_live = entity.read(cx).device_automation_read_selection(target)
                         == Some(hex_project::AutomationReadSelection::Base);
                     let color: gpui::Hsla = if overridden_live {
@@ -320,30 +345,7 @@ pub(super) fn plot(
                             },
                         );
                     }
-                    let mut trace = PathBuilder::stroke(px(1.5));
-                    let mut has_segments = false;
-                    let end = viewport.end().unwrap_or(viewport.start);
-                    let tip = entity.read(cx).visit_native_automation_preview(
-                        target,
-                        revision,
-                        &project,
-                        |(start, start_value), (finish, end_value)| {
-                            if start <= finish && finish >= viewport.start && start <= end {
-                                let from = point(px(x(start.max(viewport.start))), px(y(start_value)));
-                                let to = point(px(x(finish.min(end))), px(y(end_value)));
-                                if from != to {
-                                    trace.move_to(from);
-                                    trace.line_to(to);
-                                    has_segments = true;
-                                }
-                            }
-                        },
-                    );
-                    let recording = if entity.read(cx).graph_history(target.device, target.kind).is_some() {
-                        rgb(theme::element_colors(active_theme, hex_project::ElementColor::Red).accent)
-                    } else {
-                        rgb(0xffffff)
-                    };
+                    let recording = rgb(0xffffff);
                     if has_segments && let Ok(path) = trace.build() {
                         window.paint_path(path, recording);
                     }
