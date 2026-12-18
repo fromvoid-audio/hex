@@ -1218,3 +1218,88 @@ fn early_sampler_notes_keep_compensated_blocks_across_keyboard_handoff() {
         }
     }
 }
+
+#[test]
+fn repeating_a_fixed_pitch_trigger_does_not_reserve_the_lowest_keyboard_note() {
+    use hex_devices::sampler::{
+        GateMode,
+        state::{AuthoredMode, SamplerState},
+    };
+    use hex_project::{MidiCommand, MidiNoteInsert, MidiViewResizeOperation};
+
+    let (mut editor, store, asset) = sampler_project();
+    let Created::Track(track) = editor
+        .execute(Command::from(MidiCommand::AddMidiTrack {
+            name: "drums".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    // Eight frames at the pad's root, 4096 at MIDI note zero.
+    let mut sampler = SamplerState::for_source_frames(8).unwrap();
+    sampler.root_note = 108;
+    sampler.mode = AuthoredMode::OneShot {
+        gate: GateMode::Trigger,
+    };
+    sampler.envelope.attack_seconds = 0.0;
+    let mut rack = DrumRackSpec::empty_grid(id(10), 41, 2).unwrap();
+    rack.pads[0].play_note = 108;
+    rack.pads[0].state = Some(
+        sampler
+            .to_native()
+            .unwrap()
+            .with_asset_references(vec![DeviceAssetReference {
+                slot: DeviceAssetSlot::new(1).unwrap(),
+                asset: DeviceAssetKey::new(asset.value()).unwrap(),
+            }])
+            .unwrap(),
+    );
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: rack.encode_state().unwrap(),
+            },
+        ))
+        .unwrap();
+    let Created::Clip(clip) = editor
+        .execute(Command::from(MidiCommand::PlaceMidiClipWithNotes {
+            track,
+            start: BeatTime::ZERO,
+            length: beat_frac(1, 512),
+            notes: vec![MidiNoteInsert {
+                active: true,
+                start: BeatTime::ZERO,
+                duration: beat_frac(1, 1024),
+                pitch: 41,
+                channel: 0,
+                velocity: 100,
+            }],
+        }))
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    editor
+        .execute(Command::from(MidiCommand::ResizeMidiClipView {
+            clip,
+            operation: MidiViewResizeOperation::RepeatOuterEnd {
+                beat: beat_frac(80, 512),
+            },
+        }))
+        .unwrap();
+    let last = editor
+        .project()
+        .tempo_map()
+        .beat_to_frame(beat_frac(79, 512))
+        .unwrap() as usize;
+    let prepared = prepare_with_drum_rack(editor.project(), &store).unwrap();
+    let audio = render_blocks(prepared, 128, (last + 8).div_ceil(128));
+    assert!(
+        audio[last..last + 8]
+            .iter()
+            .flatten()
+            .any(|v| v.abs() > 0.01)
+    );
+}
