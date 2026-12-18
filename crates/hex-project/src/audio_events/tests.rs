@@ -1119,7 +1119,7 @@ mod cropped_capacity_regression {
     }
 
     #[test]
-    fn changing_looped_clip_scope_does_not_split_audio_events() {
+    fn changing_play_start_or_loop_scope_does_not_split_audio_events() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, .. } = editor
             .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
@@ -1132,6 +1132,20 @@ mod cropped_capacity_regression {
         else {
             panic!("import");
         };
+        let original = editor.project().clip(clip).unwrap().audio_events();
+        for position in [24_000, 12_000] {
+            editor
+                .execute(Command::from(crate::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: crate::AudioViewResizeOperation::PlayStart { position },
+                }))
+                .unwrap();
+            let current = editor.project().clip(clip).unwrap();
+            assert_eq!(current.duration(), 96_000 - position);
+            assert_eq!(current.editable_audio_events().unwrap(), original);
+        }
+        assert!(editor.undo());
+        assert!(editor.undo());
         for operation in [
             crate::AudioViewResizeOperation::ScopeRange {
                 start: 24_000,

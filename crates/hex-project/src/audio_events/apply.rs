@@ -13,17 +13,18 @@ impl Clip {
     pub fn editable_audio_events(&self) -> Result<AudioEvents, Invalid> {
         Ok(self.editable_audio_events_view()?.into_owned())
     }
-    /// Borrow an existing complete sequence. Non-looped cropped views own their
-    /// virtual boundary fragments; looped clip scopes keep their events unsplit.
+    /// Borrow an existing complete sequence. Only cropped sources need virtual
+    /// fragments. A placement exposes the full event timeline in the editor,
+    /// so its playback markers must never create editable event boundaries.
     pub fn editable_audio_events_view(&self) -> Result<Cow<'_, AudioEvents>, Invalid> {
         let events = self.audio_events_view();
         let Some(root) = self.audio_edit() else {
             return Ok(events);
         };
-        let looping = root.placement.map_or(root.domain.looping, |placement| {
-            placement.mode == crate::AudioViewMode::Repeat
-        });
-        if (root.view_start == 0 && root.view_end == root.domain.clock.length()) || looping {
+        if root.placement.is_some()
+            || root.domain.looping
+            || (root.view_start == 0 && root.view_end == root.domain.clock.length())
+        {
             return Ok(events);
         }
         events
