@@ -391,6 +391,7 @@ pub fn finish_mixer_take(
                 });
             }
         }
+        let first_written = next_points.len();
         let mut push_dedup = |beat: hex_project::BeatTime, value: f32| {
             let value = normalize_value(value);
             if let Some(last) = next_points.last_mut()
@@ -411,6 +412,25 @@ pub fn finish_mixer_take(
             let beat = frame_to_beat(start_frame + (event.performance_frame - cursor))?;
             push_dedup(beat, event.gain);
             held = event.gain;
+        }
+        if !is_mute && next_points.len() > first_written + 2 {
+            let samples: Vec<_> = next_points[first_written..]
+                .iter()
+                .map(|p| (p.beat, p.value))
+                .collect();
+            if let Some(fitted) = crate::capture_automation::curves::fit(
+                &samples,
+                MAX_MIXER_AUTOMATION_POINTS_PER_LANE.saturating_sub(first_written),
+            ) {
+                next_points.truncate(first_written);
+                next_points.extend(fitted.into_iter().map(|((beat, value), outgoing)| {
+                    MixerAutomationPoint {
+                        beat,
+                        value,
+                        outgoing,
+                    }
+                }));
+            }
         }
         event_index += remaining;
         if end_beat > start_beat {
@@ -446,10 +466,7 @@ fn split_mixer_shape(
     ),
     &'static str,
 > {
-    use hex_project::{
-        AutomationInterpolation::{Curve, Step},
-        CurveTension,
-    };
+    use hex_project::AutomationInterpolation::Step;
     let index = points.partition_point(|point| point.beat <= beat);
     let Some(left) = points[..index].last() else {
         return Ok((Step, Step));
@@ -457,23 +474,7 @@ fn split_mixer_shape(
     let Some(right) = points.get(index) else {
         return Ok((Step, Step));
     };
-    let Curve(tension) = left.outgoing else {
-        return Ok((left.outgoing, left.outgoing));
-    };
-    // Restrict CurveTension::shape's rational function to [0,t] and [t,1],
-    // normalizing both axes. MAX_BOW < 1 keeps both denominators positive.
-    let t = (beat.raw() - left.beat.raw()) as f64 / (right.beat.raw() - left.beat.raw()) as f64;
-    let u = tension.as_f64();
-    let c = u * CurveTension::MAX_BOW;
-    let curve = |value: f64| {
-        CurveTension::from_f32(value as f32)
-            .map(Curve)
-            .map_err(|error| error.0)
-    };
-    Ok((
-        curve(u * t / (1.0 + c * (1.0 - t)))?,
-        curve(u * (1.0 - t) / (1.0 - c * t))?,
-    ))
+    crate::capture_automation::curves::split_shape(*left, *right, beat)
 }
 
 fn advance(

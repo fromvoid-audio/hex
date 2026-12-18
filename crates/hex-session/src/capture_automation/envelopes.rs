@@ -292,7 +292,7 @@ fn splice_through<P: CapturePoint>(
     // A matching breakpoint can carry the original segment directly.
     let matches_end =
         previous.is_some_and(|p| p.beat == span_end && p.value == samples[samples.len() - 1].1);
-    let right_guard = if existing.is_empty() || matches_end {
+    let mut right_guard = if existing.is_empty() || matches_end {
         None
     } else if outgoing == AutomationInterpolation::Step
         && previous.is_some_and(|p| p.value == samples[samples.len() - 1].1)
@@ -309,15 +309,10 @@ fn splice_through<P: CapturePoint>(
         )?
         .and_then(|beat| guard(beat, outgoing))
     };
-    if right_guard.is_some()
-        && outgoing.curve_tension_millis() != 0
-        && previous
-            .zip(suffix.first())
-            .is_some_and(|(left, right)| left.value != right.raw_point().value)
-    {
-        return Err(
-            "end capture at the original curve breakpoint and value to preserve the following automation",
-        );
+    // A punch inside an arc must restrict its tension to each surviving
+    // subsegment, just as a mixer take does. Retain matching knots exactly.
+    if let (Some(guard), Some(left), Some(right)) = (&mut right_guard, previous, suffix.first()) {
+        guard.outgoing = super::curves::split_shape(left, right.raw_point(), guard.beat)?.1;
     }
     let reserved = usize::from(hold.is_some())
         + prefix.len()
@@ -328,19 +323,35 @@ fn splice_through<P: CapturePoint>(
         return Err(P::LIMIT_ERROR);
     }
     let budget = P::LIMIT - reserved;
-    let thinned = thin_samples(samples, discrete, budget)?;
     let interp = if discrete {
         AutomationInterpolation::Step
     } else {
         AutomationInterpolation::Linear
     };
+    let thinned = if !discrete && let Some(points) = super::curves::fit(samples, budget) {
+        points
+    } else {
+        // Preserve the established extrema fallback for over-budget motion.
+        thin_samples(samples, discrete, budget)?
+            .into_iter()
+            .map(|sample| (sample, interp))
+            .collect()
+    };
 
     let mut out = Vec::with_capacity(reserved + thinned.len());
     out.extend_from_slice(prefix);
     if let Some(guard) = left_guard {
+        if let (Some(last), Some(right)) = (out.last_mut(), existing.get(prefix.len())) {
+            let mut left = last.raw_point();
+            left.outgoing = super::curves::split_shape(left, right.raw_point(), guard.beat)?.0;
+            *last = P::from_point(left)?;
+        }
         out.push(P::from_point(guard)?);
     }
-    for (beat, value) in thinned.into_iter().chain(hold) {
+    for ((beat, value), shape) in thinned
+        .into_iter()
+        .chain(hold.map(|sample| (sample, interp)))
+    {
         out.push(P::from_point(MixerAutomationPoint {
             beat,
             value,
@@ -349,7 +360,7 @@ fn splice_through<P: CapturePoint>(
             } else if beat == span_end && !existing.is_empty() {
                 AutomationInterpolation::Step
             } else {
-                interp
+                shape
             },
         })?);
     }
