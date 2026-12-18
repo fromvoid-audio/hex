@@ -2,6 +2,18 @@
 
 use super::*;
 
+impl PreparedMutableTrackRevision {
+    fn arrangement_clip(
+        &self,
+        clip: hex_project::ClipId,
+    ) -> Option<&PreparedArrangementMidiSource> {
+        self.arrangement_midi_sources
+            .binary_search_by_key(&clip, |source| source.id)
+            .ok()
+            .and_then(|index| self.arrangement_midi_sources.get(index))
+    }
+}
+
 impl PreparedRevision {
     /// Preallocation quote for ordinary compilation's complete predecessor evidence. Counts
     /// canonical source/state backing conservatively, including shared duplicates. One additional
@@ -194,14 +206,18 @@ impl PreparedRevision {
             return !clip.active;
         }
         self.source_track_revision(track)
-            .and_then(|track| {
-                track
-                    .arrangement_midi_sources
-                    .binary_search_by_key(&clip, |source| source.id)
-                    .ok()
-                    .and_then(|index| track.arrangement_midi_sources.get(index))
-            })
+            .and_then(|source| source.arrangement_clip(clip))
             .is_some_and(|clip| !clip.active)
+    }
+
+    pub(crate) fn arrangement_midi_start(
+        &self,
+        track: TrackId,
+        clip: hex_project::ClipId,
+    ) -> Option<hex_project::BeatTime> {
+        self.source_track_revision(track)
+            .and_then(|source| source.arrangement_clip(clip))
+            .map(|source| source.start)
     }
 
     pub(crate) fn midi_note_inactive(
@@ -225,18 +241,8 @@ impl PreparedRevision {
         if !old.topology_matches(new) || old.midi_source_track != new.midi_source_track {
             return None;
         }
-        fn find(
-            track: &PreparedMutableTrackRevision,
-            clip: hex_project::ClipId,
-        ) -> Option<&PreparedArrangementMidiSource> {
-            track
-                .arrangement_midi_sources
-                .binary_search_by_key(&clip, |source| source.id)
-                .ok()
-                .and_then(|index| track.arrangement_midi_sources.get(index))
-        }
-        let old = find(old, key.clip)?;
-        let new = find(new, key.clip)?;
+        let old = old.arrangement_clip(key.clip)?;
+        let new = new.arrangement_clip(key.clip)?;
         (old.active
             && new.active
             && old.content_view == new.content_view

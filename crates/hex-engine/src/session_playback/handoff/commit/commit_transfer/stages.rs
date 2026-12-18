@@ -427,7 +427,11 @@ impl SessionPlayback {
                 let ordinary_track = old_track.source_id.is_none() && track.source_id.is_none();
                 if track.mix().muted() {
                     self.route_state.track_faders[index].clear_mute();
-                } else if previous.clocks.playing && ordinary_track {
+                } else if previous.clocks.playing
+                    && (ordinary_track || self.route_state.track_faders[index].mute_active())
+                {
+                    // Clip drops can also leave a single instrument receiver
+                    // at zero. Carry its return ramp across further edits.
                     if old_track.mix().muted() {
                         // Ramp newly unmuted tracks smoothly from silence over 5 ms.
                         // Preserve an active sidechain key tap when un-soloing.
@@ -577,6 +581,10 @@ impl SessionPlayback {
                     });
                 (!preserved).then(|| old.source_input_id()).flatten()
             });
+        let track_fade = self
+            .device_transitions
+            .native_removal
+            .is_some_and(|pending| pending.is_mute_fade());
         for runtime in self.mutable_instruments.iter_mut().flatten().chain(
             self.tails
                 .mutable_instruments
@@ -637,7 +645,23 @@ impl SessionPlayback {
                             .is_ok_and(|route| route.owner == RouteOwner::Arrangement)
                         })
                 };
-                if revision.midi_clip_inactive(key.track, key.clip)
+                // A moved gate must not ring back in when the edited track
+                // ramps up. Release it at the cut, retaining the device tail.
+                let moved = track_fade
+                    && previous
+                        .route_state
+                        .routes
+                        .iter()
+                        .position(|route| route.id == key.track)
+                        .is_some_and(|index| previous.route_state.track_faders[index].mute_ready())
+                    && previous
+                        .revision
+                        .arrangement_midi_start(key.track, key.clip)
+                        .is_some_and(|start| {
+                            revision.arrangement_midi_start(key.track, key.clip) != Some(start)
+                        });
+                if moved
+                    || revision.midi_clip_inactive(key.track, key.clip)
                     || revision.midi_note_inactive(key.clip, key.note)
                     || (cut_arrangement_mutable_gates
                         && arrangement_key()

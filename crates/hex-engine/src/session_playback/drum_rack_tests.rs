@@ -1303,3 +1303,86 @@ fn repeating_a_fixed_pitch_trigger_does_not_reserve_the_lowest_keyboard_note() {
             .any(|v| v.abs() > 0.01)
     );
 }
+
+#[test]
+fn dropping_a_playing_drum_clip_fades_only_when_its_placement_changes_at_the_cursor() {
+    use hex_project::{MidiCommand, MidiNoteInsert};
+
+    let (mut editor, store, asset) = sampler_project();
+    let Created::Track(track) = editor
+        .execute(Command::from(MidiCommand::AddMidiTrack {
+            name: "rack".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let mut rack = DrumRackSpec::empty_grid(id(10), 41, 2).unwrap();
+    rack.pads[0].state = Some(sampler_pad_state(asset));
+    rack.pads[0].play_note = 60;
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: rack.encode_state().unwrap(),
+            },
+        ))
+        .unwrap();
+    let Created::Clip(clip) = editor
+        .execute(Command::from(MidiCommand::PlaceMidiClipWithNotes {
+            track,
+            start: BeatTime::ZERO,
+            length: beat(1),
+            notes: vec![MidiNoteInsert {
+                active: true,
+                start: BeatTime::ZERO,
+                duration: beat(1),
+                pitch: 41,
+                channel: 0,
+                velocity: 100,
+            }],
+        }))
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    let prepare = |p: &Project| {
+        let (revision, resources) = prepare_with_drum_rack(p, &store).unwrap();
+        SessionPlayback::new_with_device_resources(revision, &resources).unwrap()
+    };
+    let mut old = prepare(editor.project());
+    old.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut block = [[0.0; 2]; 128];
+    old.render(&mut block).unwrap();
+    assert!(block.last().unwrap()[0].abs() > 0.01);
+    let mut same = prepare(editor.project());
+    assert_eq!(
+        same.advance_mute_fade_from(&mut old).unwrap(),
+        NativeRemovalProgress::NotApplicable
+    );
+    editor
+        .execute(Command::from(MidiCommand::MoveMidiClipWithOverwrite {
+            clip,
+            track,
+            start: beat(2),
+        }))
+        .unwrap();
+    let mut moved = prepare(editor.project());
+    assert_eq!(
+        moved.advance_mute_fade_from(&mut old).unwrap(),
+        NativeRemovalProgress::Fading
+    );
+    for _ in 0..2 {
+        old.render(&mut block).unwrap();
+    }
+    assert_eq!(block.last(), Some(&[0.0; 2]));
+    assert_eq!(
+        moved.advance_mute_fade_from(&mut old).unwrap(),
+        NativeRemovalProgress::Ready
+    );
+    moved.try_inherit_state_live_from(&mut old).unwrap();
+    moved.render(&mut block).unwrap();
+    // A gate release can ring for the sampler's 2 ms declick.
+    assert!(block[0][0].abs() < 0.005);
+    assert!(block[96..].iter().all(|frame| *frame == [0.0; 2]));
+}
