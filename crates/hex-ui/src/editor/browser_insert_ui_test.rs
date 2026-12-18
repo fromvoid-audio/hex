@@ -2120,13 +2120,32 @@ fn marked_sample_follows_v_taps_across_tracks_without_following_browser_focus(
             assert_eq!(p.asset(clips[0].asset()).unwrap().path(), path);
         }
     });
-    visual.simulate_keystrokes("cmd-z");
+    // Both queued taps share the successful import. A later tap must
+    // use the resident asset even if the original file has disappeared.
+    std::fs::remove_file(&path).unwrap();
+    editor.update(visual, |view, _| view.audio_pub.offline_cursor = 400);
+    visual.simulate_keystrokes("v");
+    editor.read_with(visual, |view, _| {
+        assert!(view.persistence.audio_batch.is_none())
+    });
     receive_worker(&editor, visual, false);
     editor.read_with(visual, |view, _| {
         let p = &view.state.as_ref().unwrap().project;
-        assert!(p.track(second).unwrap().clips().is_empty());
-        assert_eq!(p.track(first).unwrap().clips().len(), 1);
+        let first_asset = p.track(first).unwrap().clips()[0].asset();
+        let clips = p.track(second).unwrap().clips();
+        assert_eq!(clips.len(), 2, "{:?}", view.error);
+        assert!(clips.iter().all(|clip| clip.asset() == first_asset));
+        assert_eq!(clips[1].start(), 400);
     });
+    for remaining in [1, 0] {
+        visual.simulate_keystrokes("cmd-z");
+        receive_worker(&editor, visual, false);
+        editor.read_with(visual, |view, _| {
+            let p = &view.state.as_ref().unwrap().project;
+            assert_eq!(p.track(second).unwrap().clips().len(), remaining);
+            assert_eq!(p.track(first).unwrap().clips().len(), 1);
+        });
+    }
 }
 
 #[gpui::test]

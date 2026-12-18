@@ -33,7 +33,11 @@ pub(in crate::editor) struct PendingBrowserInsertion {
 }
 
 pub(in crate::editor) enum BrowserInsertionFlight {
-    AudioFile(Arc<AudioBatchControl>),
+    AudioFile {
+        control: Arc<AudioBatchControl>,
+        track: hex_project::TrackId,
+        start: u64,
+    },
     ProjectSample {
         asset: hex_project::AssetId,
         track: hex_project::TrackId,
@@ -45,9 +49,12 @@ pub(in crate::editor) enum BrowserInsertionFlight {
 impl BrowserInsertionFlight {
     pub(in crate::editor) fn matches(&self, request: &Request) -> bool {
         match (self, request) {
-            (Self::AudioFile(active), Request::ImportAudioBatch { control, .. }) => {
-                Arc::ptr_eq(active, control)
-            }
+            (
+                Self::AudioFile {
+                    control: active, ..
+                },
+                Request::ImportAudioBatch { control, .. },
+            ) => Arc::ptr_eq(active, control),
             (
                 Self::ProjectSample {
                     asset,
@@ -86,7 +93,9 @@ impl BrowserInsertionFlight {
         event: &hex_session::service::Event,
     ) -> bool {
         match self {
-            Self::AudioFile(active) => {
+            Self::AudioFile {
+                control: active, ..
+            } => {
                 event.project_replaced
                     || event
                         .audio_batch_complete
@@ -136,6 +145,7 @@ impl EditorView {
         } else {
             return;
         };
+        self.browser.marked_asset = None;
         if toggle && self.browser.marked_sample.as_ref() == Some(&source) {
             self.browser.marked_sample = None;
             self.status = "sample mark cleared".into();
@@ -144,6 +154,37 @@ impl EditorView {
             self.browser.marked_sample = Some(source);
         }
         cx.notify();
+    }
+
+    /// Bind only a successful, acknowledged import to its marked file.
+    /// The project continues to own the audio and its history.
+    pub(in crate::editor) fn remember_marked_import(
+        &mut self,
+        event: &hex_session::service::Event,
+    ) {
+        if event.error.is_some() || event.project_replaced {
+            return;
+        }
+        let Some(BrowserInsertionFlight::AudioFile { track, start, .. }) =
+            &self.browser.insertion_flight
+        else {
+            return;
+        };
+        let Some(PendingBrowserInsertionSource::AudioFile(path)) = &self.browser.marked_sample
+        else {
+            return;
+        };
+        let project = &event.state.project;
+        if let Some(track) = project.track(*track)
+            && let Ok(index) = track
+                .clips()
+                .binary_search_by_key(start, |clip| clip.start())
+            && let Some(clip) = track.clips().get(index)
+            && let Some(asset) = project.asset(clip.asset())
+            && asset.path() == path
+        {
+            self.browser.marked_asset = Some(asset.id());
+        }
     }
 
     pub(in crate::editor) fn place_marked_sample(&mut self, cx: &gpui::App) -> bool {
@@ -231,7 +272,23 @@ impl EditorView {
         let revision = state.revision;
         let audition_timing = self.refresh_queued_audition_timing(insertion.audition_timing);
         let routed_audition = audition_timing.is_some();
-        let (request, flight) = match insertion.source {
+        // Resolve at dispatch so taps queued behind the first decode can
+        // use its result. Undo may have removed the asset in the meantime.
+        let source = if let PendingBrowserInsertionSource::AudioFile(path) = &insertion.source
+            && self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
+            && self.browser.marked_sample.as_ref() == Some(&insertion.source)
+            && let Some(asset) = self.browser.marked_asset
+            && state
+                .project
+                .asset(asset)
+                .is_some_and(|media| media.path() == path)
+            && self.browser_project_sample_importable(state, asset)
+        {
+            PendingBrowserInsertionSource::ProjectSample(asset)
+        } else {
+            insertion.source
+        };
+        let (request, flight) = match source {
             PendingBrowserInsertionSource::AudioFile(path) => {
                 let context = AudioBatchContext {
                     project_generation: self.project_generation,
@@ -249,7 +306,14 @@ impl EditorView {
                         if let Request::ImportAudioBatch { options, .. } = &mut request {
                             options.warp = insertion.warp;
                         }
-                        (request, BrowserInsertionFlight::AudioFile(control))
+                        (
+                            request,
+                            BrowserInsertionFlight::AudioFile {
+                                control,
+                                track: insertion.track,
+                                start: insertion.start,
+                            },
+                        )
                     }
                     Err(error) => {
                         self.error = Some(error.into());
@@ -294,10 +358,10 @@ impl EditorView {
             return;
         }
         match &self.browser.insertion_flight {
-            Some(BrowserInsertionFlight::AudioFile(control)) => {
+            Some(BrowserInsertionFlight::AudioFile { control, .. }) => {
                 self.persistence.audio_batch = Some(Arc::clone(control));
-                if routed_audition && self.browser.playback_output.is_some() {
-                    self.cancel_browser_sample_playback();
+                if routed_audition {
+                    self.stop_browser_preview_for_drop();
                 }
                 self.persistence.audio_batch_progress = None;
                 self.poll_audio_batch();
