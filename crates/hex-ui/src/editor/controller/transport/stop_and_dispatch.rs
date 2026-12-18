@@ -223,7 +223,7 @@ impl EditorView {
     pub(in crate::editor) fn stop(&mut self) {
         self.recording.capture_midi.stop_auto_play();
         self.settings.playback.pending = None;
-        self.recording.mode.disarm_normal_record();
+        self.recording.mode.end_record_attempt();
         self.interaction.escape_stop_armed = false;
         if self.finish_audio_recording_before_stop() {
             return;
@@ -254,7 +254,7 @@ impl EditorView {
         self.exit_comparison();
         self.exit_transition();
         self.settings.playback.pending = None;
-        self.recording.mode.disarm_normal_record();
+        self.recording.mode.end_record_attempt();
         self.audio_pub.paused_republish = None;
         if !self.finish_automation_pass_before_stop() {
             self.cancel_native_automation_touch();

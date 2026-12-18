@@ -101,9 +101,14 @@ impl RecordMode {
         }
     }
 
-    pub(super) fn disarm_normal_record(&mut self) -> bool {
+    /// End the current transport attempt without changing the user’s Record switch.
+    pub(super) fn end_record_attempt(&mut self) {
         self.blocked_capture_attempt = None;
         self.pending_play_for_record = false;
+    }
+
+    pub(super) fn disarm_normal_record(&mut self) -> bool {
+        self.end_record_attempt();
         let was_enabled = self.normal_record;
         self.normal_record = false;
         was_enabled
@@ -264,6 +269,7 @@ impl EditorView {
 
     pub(super) fn automation_record_active(&self) -> bool {
         self.automation_record_armed()
+            && self.desired_playing(true)
             && self
                 .audio_status()
                 .is_some_and(|status| status.playing.load(Acquire))
@@ -562,7 +568,8 @@ impl EditorView {
         if status.device_fault.load(Acquire) || status.render_fault.load(Acquire) {
             return false;
         }
-        if !status.playing.load(Acquire) {
+        // The output may still report playing while it drains a Stop.
+        if !status.playing.load(Acquire) || !self.desired_playing(true) {
             return false;
         }
         let revision = state.revision;
@@ -1224,7 +1231,8 @@ mod tests {
             assert!(view.automation_record_enabled());
             assert!(view.automation_record_active());
             view.toggle_play();
-            assert!(!view.recording.mode.normal_record_enabled());
+            assert!(view.recording.mode.normal_record_enabled());
+            assert!(!view.automation_record_active());
             assert!(
                 view.midi_record_enabled(),
                 "midi record flag must stay enabled when recording stops"
@@ -1235,34 +1243,39 @@ mod tests {
             );
             assert!(view.is_track_armed(midi_track));
         });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(750);
-        loop {
-            fixture
-                .backend
-                .render_direct(&mut [[0.0; 2]; 64], &mut [0.; 128])
-                .unwrap();
-            editor.update(cx, |view, cx| view.tick(cx));
-            if editor.read_with(cx, |view, _| {
-                !view.midi_editor.recorder.blocks_edits()
-                    && !view.audio_status().is_some_and(|s| s.playing.load(Acquire))
-            }) {
-                break;
+        let mut wait_for_capture = |cx: &mut TestAppContext, running: bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(750);
+            loop {
+                fixture
+                    .backend
+                    .render_direct(&mut [[0.0; 2]; 64], &mut [0.; 128])
+                    .unwrap();
+                editor.update(cx, |view, cx| view.tick(cx));
+                if editor.read_with(cx, |view, _| {
+                    assert!(view.recording.mode.normal_record_enabled());
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "{} {:?}",
+                        view.status,
+                        view.error
+                    );
+                    view.midi_editor.recorder.blocks_edits() == running
+                        && view.automation_record_active() == running
+                        && view.audio_status().is_some_and(|s| s.playing.load(Acquire)) == running
+                }) {
+                    break;
+                }
+                std::thread::yield_now();
             }
-            editor.read_with(cx, |view, _| {
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "stop pending: {} {:?}",
-                    view.status,
-                    view.error
-                )
-            });
-            std::thread::yield_now();
-        }
-        editor.read_with(cx, |view, _| {
+        };
+        wait_for_capture(cx, false);
+        editor.update(cx, |view, _| view.toggle_play());
+        wait_for_capture(cx, true);
+        editor.update(cx, |view, _| view.stop());
+        wait_for_capture(cx, false);
+        editor.update(cx, |view, _| {
+            view.toggle_normal_record();
             assert!(!view.normal_record_active());
-            assert!(!view.automation_record_active());
-            assert!(!view.midi_editor.recorder.blocks_edits());
-            assert!(!view.audio_status().is_some_and(|s| s.playing.load(Acquire)));
         });
 
         // With start_playback_on_record disabled, enabling normal record while
