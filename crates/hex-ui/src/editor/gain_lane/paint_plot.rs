@@ -453,9 +453,9 @@ pub(super) fn plot(
                     .absolute()
                     .left(gpui::relative(x))
                     .top(gpui::relative(1.0 - gain_display_position(p.gain)))
-                    .ml(px(-3.0))
-                    .mt(px(-3.0))
-                    .size(px(6.0))
+                    .ml(px(-4.0))
+                    .mt(px(-4.0))
+                    .size(px(8.0))
                     .debug_selector(move || format!("gain-point-{}-{beat}", track_id.value()))
                     .border_1()
                     .border_color(rgb(theme::color_in(

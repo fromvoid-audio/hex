@@ -128,6 +128,21 @@ pub(super) fn plot(
                     } else {
                         rgb(theme::color_in(active_theme, theme::PaletteRole::Secondary)).into()
                     };
+                    let highlight = gpui::Hsla::from(rgb(active_theme.color(theme::PaletteRole::Primary)));
+                    let outline = rgb(active_theme.color(theme::PaletteRole::Surface));
+                    let paint_node = |window: &mut Window, position: Point<Pixels>, radius: Pixels, fill: gpui::Hsla| {
+                        window.paint_quad(gpui::quad(
+                            Bounds::new(
+                                point(position.x - radius, position.y - radius),
+                                size(radius * 2., radius * 2.),
+                            ),
+                            radius,
+                            fill,
+                            px(1.),
+                            outline,
+                            gpui::BorderStyle::Solid,
+                        ));
+                    };
                     let lanes = &entity.read(cx).tracks.automation_view.devices;
                     let all_points = lanes.points_ref(&project, target);
                     let active_transform = lanes.transform_draft.as_ref()
@@ -241,17 +256,11 @@ pub(super) fn plot(
                                 if !bounds.contains(&position) {
                                     continue;
                                 }
-                                let thickness = if selected { 3.0 } else { 2.0 };
-                                window.paint_quad(gpui::fill(
-                                    Bounds::new(
-                                        point(
-                                            position.x - px(2.0),
-                                            position.y - px(thickness * 0.5),
-                                        ),
-                                        size(px(4.0), px(thickness)),
-                                    ),
-                                    color,
-                                ));
+                                if selected {
+                                    paint_node(window, position, px(4.5), highlight);
+                                } else {
+                                    paint_node(window, position, px(4.), color);
+                                }
                             }
                         } else {
                             let y = y(base);
@@ -479,18 +488,7 @@ pub(super) fn plot(
                             ) && let Some([x, y]) = point_position(
                                 &project, &entry, viewport, rect, &all_points[index],
                             ) {
-                                let radius = px(4.);
-                                window.paint_quad(gpui::quad(
-                                    Bounds::new(
-                                        point(px(x) - radius, px(y) - radius),
-                                        size(radius * 2., radius * 2.),
-                                    ),
-                                    radius,
-                                    rgb(theme::color_in(active_theme, theme::PaletteRole::Primary)),
-                                    px(1.),
-                                    rgb(theme::color_in(active_theme, theme::PaletteRole::Surface)),
-                                    gpui::BorderStyle::Solid,
-                                ));
+                                paint_node(window, point(px(x), px(y)), px(5.), highlight);
                             } else if alt_held {
                                 if let Some((segment_index, position)) = curve_segment_hit(
                                     &project, &entry, all_points, viewport, rect, pos,
