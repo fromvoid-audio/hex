@@ -360,10 +360,12 @@ fn rendered_sampler_save_open(
     visual.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::default());
     visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::default());
     visual.run_until_parked();
-    let menu = visual
+    // The sample action is initially selected. All enabled rows share
+    // the same debug selector, including reveal and normalize.
+    visual
         .debug_bounds("context-menu-item")
         .expect("rendered sample context action");
-    visual.simulate_click(menu.center(), Modifiers::default());
+    visual.simulate_keystrokes("enter");
     // Navigate after dispatch, before the next worker-event UI tick. Completion
     // must preserve this newer selection/focus while loading the captured target.
     let other_bounds = visual.debug_bounds(other_selector).unwrap();
@@ -394,7 +396,8 @@ fn rendered_sampler_save_open(
             });
             drop(slot);
             panic!(
-                "real first-load native owner not installed: ready={ready:?}, applied={applied:?}, shutdown={shutdown:?}"
+                "real first-load native owner not installed: ready={ready:?}, applied={applied:?}, shutdown={shutdown:?}, ui={:?}",
+                cx.update(|cx| hex_ui::sampler_keyboard_test_status(window, cx))
             );
         }
     }
@@ -462,7 +465,7 @@ fn rendered_sampler_save_open(
         assert!(Instant::now() < end, "actual SaveNew picker did not open");
     }
     cx.simulate_new_path_selection(|_| Some(saved.clone()));
-    let saved = saved.with_extension("").join("saved.hex");
+    let saved = saved.with_extension("").join("saved_b1.hex");
     // Publication on disk precedes the worker's completion event. Both are
     // required before another rendered action can safely use the saved project.
     while !saved.exists()
