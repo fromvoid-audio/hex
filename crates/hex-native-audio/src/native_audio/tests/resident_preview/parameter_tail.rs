@@ -203,6 +203,20 @@ fn saturator_gesture_keeps_quiet_output_and_the_existing_delay_decay() {
                     assert!(block.iter().flatten().all(|v| *v == 0.0));
                 }
                 let status = h.audio.as_ref().unwrap().status().unwrap();
+                if !commit {
+                    // Drive is previewed on the current processor. Only commit
+                    // publishes a successor, which must retain the delay tail.
+                    assert_eq!(h.submitted.unwrap().0, applied);
+                    assert_eq!(status.applied_revision.load(Acquire), applied);
+                    assert!(
+                        event
+                            .active_device_gesture
+                            .is_some_and(|draft| draft.key == key
+                                && draft.sequence == sequence
+                                && draft.value == ParameterValue::Float(18.0))
+                    );
+                    break;
+                }
                 if let Some((revision, _)) = h.submitted
                     && revision > applied
                     && status.applied_revision.load(Acquire) == revision
