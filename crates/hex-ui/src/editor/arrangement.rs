@@ -251,7 +251,7 @@ impl EditorView {
             .as_ref()
             .filter(|drag| drag.viewport() == viewport && self.drag_start_is_current(drag))
             .and_then(|drag| drag.alignment_guide(&state.project))
-            .and_then(|frame| viewport.fraction(frame));
+            .and_then(|(frame, label)| viewport.fraction(frame).map(|x| (x, label)));
         let position = clip_move_guide.and_then(|frame| viewport.fraction(frame));
         let guide_line = (position.is_some() || aligned.is_some()).then(|| {
             div()
@@ -268,12 +268,31 @@ impl EditorView {
                         1.0 / window.scale_factor().max(1.0),
                     )
                 }))
-                .children(aligned.map(|x| {
+                .children(aligned.map(|(x, label)| {
                     vertical_timeline_guide(
                         "clip-alignment-guide",
                         x,
                         theme::color_in(active_theme, theme::PaletteRole::Primary),
-                        1.0,
+                        1.5,
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(2.))
+                            .when(x < 0.5, |d| d.left_0())
+                            .when(x >= 0.5, |d| d.right_0())
+                            .px_1()
+                            .whitespace_nowrap()
+                            .text_xs()
+                            .bg(rgb(theme::color_in(
+                                active_theme,
+                                theme::PaletteRole::Primary,
+                            )))
+                            .text_color(rgb(theme::color_in(
+                                active_theme,
+                                theme::PaletteRole::Background,
+                            )))
+                            .child(theme::text(label)),
                     )
                 }))
         });
@@ -691,6 +710,7 @@ impl EditorView {
                     window,
                 );
                 let (preview, lane_hovered) = clip_entity.update(cx, |view, _| {
+                    view.set_clip_alignment(payload, event.event.modifiers.shift);
                     view.clip_drag_drop_position(payload, pointer.0, pointer.1)
                 });
                 payload.preview.set(preview);

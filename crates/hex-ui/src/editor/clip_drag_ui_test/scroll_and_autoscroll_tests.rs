@@ -11,7 +11,7 @@ fn audio_origin_capture_uses_window_distance_at_wide_zoom(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn origin_capture_still_applies_with_the_grid_off(cx: &mut TestAppContext) {
+fn horizontal_moves_are_free_with_the_grid_off(cx: &mut TestAppContext) {
     for midi in [false, true] {
         assert_drag_handoff_at_grab(
             cx,
@@ -99,7 +99,10 @@ fn origin_capture_keeps_one_delta_for_mixed_group_move(cx: &mut TestAppContext) 
         false,
         false,
         Some(5.0 / 6.0),
-        Some(OriginProbe::default()),
+        Some(OriginProbe {
+            dx: 0.,
+            ..Default::default()
+        }),
     );
 }
 
@@ -112,7 +115,10 @@ fn origin_capture_keeps_mixed_copy_paint_through_a_queued_ack(cx: &mut TestAppCo
         true,
         true,
         Some(5.0 / 6.0),
-        Some(OriginProbe::default()),
+        Some(OriginProbe {
+            dx: 0.,
+            ..Default::default()
+        }),
     );
 }
 
@@ -1460,10 +1466,29 @@ fn locator_alignment_matches_the_rendered_guide_and_commit(cx: &mut TestAppConte
         1,
         width * frame as f32 / 192000. + 1.0,
     );
+    let shift = Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    for modifiers in [Modifiers::default(), shift, Modifiers::default(), shift] {
+        visual.simulate_modifiers_change(modifiers);
+        visual.run_until_parked();
+        assert_eq!(
+            visual.debug_bounds("clip-alignment-guide").is_some(),
+            modifiers.shift
+        );
+        editor.read_with(&visual, |v, _| {
+            let drag = v.interaction.active_clip_drag.as_ref().unwrap();
+            assert_eq!(
+                drag.preview.get().unwrap().start_frame,
+                if modifiers.shift { frame } else { 48_000 }
+            );
+        });
+    }
     let guide = visual.debug_bounds("clip-alignment-guide").unwrap();
     let cursor = visual.debug_bounds("clip-move-guide-line").unwrap();
     assert!((guide.left() - cursor.left()).abs() < px(1.));
-    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(end, MouseButton::Left, shift);
     pump_move(&editor, &mut visual);
     assert!(visual.debug_bounds("clip-alignment-guide").is_none());
     editor.read_with(&visual, |v, _| {

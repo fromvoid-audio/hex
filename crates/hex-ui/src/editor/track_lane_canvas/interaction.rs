@@ -830,7 +830,7 @@ impl EditorView {
         let pointer = (f32::from(pointer.x), f32::from(pointer.y));
         payload.last_pointer.set(Some(pointer));
         self.begin_clip_drag(&payload);
-        self.capture_alignment(&payload, cx);
+        self.set_clip_alignment(&payload, window.modifiers().shift);
         let (preview, lane_hovered) = self.clip_drag_drop_position(&payload, pointer.0, pointer.1);
         payload.preview.set(preview);
         payload.lane_hovered.set(lane_hovered);

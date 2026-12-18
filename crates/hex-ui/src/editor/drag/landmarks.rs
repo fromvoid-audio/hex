@@ -4,52 +4,54 @@ use super::{
     geometry::ClipSnapEdge,
     logic::{ClipDrag, ClipDropDestination, preview_for},
 };
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
-const CAPTURE_PX: f64 = 4.0;
+const CAPTURE_PX: f64 = 2.0;
 
 #[derive(Default, Debug)]
 pub(super) struct Landmarks {
-    frames: Vec<u64>,
-    pub(super) cancel: Arc<AtomicBool>,
-}
-
-impl Drop for Landmarks {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
-    }
+    pub(super) enabled: bool,
+    pub(super) targets: Option<Vec<(u64, &'static str)>>,
+    pub(super) matched: Option<(u64, &'static str)>,
 }
 
 impl Landmarks {
-    pub(super) fn extend(&mut self, frames: impl IntoIterator<Item = u64>) {
-        self.frames.extend(frames);
-        self.frames.sort_unstable();
-        self.frames.dedup();
-    }
-
-    fn nearest(&self, frame: u64, viewport: Viewport, width: f32) -> Option<u64> {
+    fn nearest(&self, frame: u64, viewport: Viewport, width: f32) -> Option<(u64, &'static str)> {
         if !width.is_finite() || width <= 0. || viewport.length == 0 {
             return None;
         }
+        let targets = self.targets.as_deref()?;
         let end = viewport.end()?;
-        let i = self.frames.partition_point(|f| *f < frame);
-        self.frames
-            .get(i.saturating_sub(1)..i.saturating_add(1).min(self.frames.len()))?
-            .iter()
-            .copied()
-            .filter(|f| (viewport.start..=end).contains(f))
-            .min_by_key(|f| f.abs_diff(frame))
-            .filter(|f| {
-                f.abs_diff(frame) as f64 * f64::from(width) <= CAPTURE_PX * viewport.length as f64
+        let i = targets.partition_point(|&(f, _)| f < frame);
+        let index = [i.checked_sub(1), Some(i)]
+            .into_iter()
+            .flatten()
+            .filter(|&j| {
+                targets
+                    .get(j)
+                    .is_some_and(|t| (viewport.start..=end).contains(&t.0))
             })
+            .min_by_key(|&j| targets[j].0.abs_diff(frame))?;
+        let target = targets[index];
+        let distance = target.0.abs_diff(frame);
+        if distance as f64 * f64::from(width) > CAPTURE_PX * viewport.length as f64 {
+            return None;
+        }
+        // Leave most of the gap available to the grid even at low zoom.
+        let neighbor = if frame < target.0 {
+            index.checked_sub(1).and_then(|j| targets.get(j))
+        } else {
+            targets.get(index + 1)
+        };
+        if neighbor.is_some_and(|next| distance > target.0.abs_diff(next.0) / 5) {
+            return None;
+        }
+        Some(target)
     }
 }
 
 impl ClipDrag {
     fn alignment_enabled(&self) -> bool {
-        !self.snap_grid.is_off()
+        self.group.borrow().landmarks.enabled
+            && !self.snap_grid.is_off()
             && !self.snap_modifier.get()
             && self.effective_revision() == self.revision
     }
@@ -58,13 +60,17 @@ impl ClipDrag {
         if !self.alignment_enabled() {
             return None;
         }
-        self.group
-            .borrow()
-            .landmarks
-            .nearest(frame, self.viewport(), width)
+        let viewport = self.viewport();
+        let mut group = self.group.borrow_mut();
+        let target = group.landmarks.nearest(frame, viewport, width)?;
+        group.landmarks.matched = Some(target);
+        Some(target.0)
     }
 
-    pub(in crate::editor) fn alignment_guide(&self, project: &hex_project::Project) -> Option<u64> {
+    pub(in crate::editor) fn alignment_guide(
+        &self,
+        project: &hex_project::Project,
+    ) -> Option<(u64, &'static str)> {
         if !self.alignment_enabled() {
             return None;
         }
@@ -83,9 +89,7 @@ impl ClipDrag {
         self.group
             .borrow()
             .landmarks
-            .frames
-            .binary_search(&frame)
-            .ok()
-            .map(|_| frame)
+            .matched
+            .filter(|target| target.0 == frame)
     }
 }
