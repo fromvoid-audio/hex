@@ -262,7 +262,7 @@ fn recovery_confirmation_rejects_changed_project_foreign_bytes_and_io_failure(
                 std::fs::write(&path, &expected_bytes).unwrap();
             }
             _ => {
-                std::fs::create_dir(path.with_file_name("untitled.hex-journal.lock")).unwrap();
+                std::fs::create_dir(hex_storage::journal_lock_path(&path).unwrap()).unwrap();
             }
         }
         let before = editor.read_with(&visual, |view, _| {
@@ -284,11 +284,24 @@ fn recovery_confirmation_rejects_changed_project_foreign_bytes_and_io_failure(
             } else {
                 let failure = view.diagnostics.recovery_failure.as_ref().unwrap();
                 assert!(failure.preserved_path.is_none());
-                assert!(failure.explanation.contains(if control == 1 {
-                    "changed outside hex"
+                if control == 1 {
+                    assert!(failure.explanation.contains("changed outside hex"));
                 } else {
-                    "journal lock"
-                }));
+                    // The OS refuses a writable open before lock validation.
+                    let lock = hex_storage::journal_lock_path(&path).unwrap();
+                    assert!(lock.is_dir());
+                    let error = std::fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .create(true)
+                        .truncate(false)
+                        .open(lock)
+                        .unwrap_err();
+                    assert_eq!(
+                        failure.explanation,
+                        hex_storage::StorageError::Io(error).to_string()
+                    );
+                }
             }
         });
         assert_eq!(std::fs::read(&path).unwrap(), expected_bytes);

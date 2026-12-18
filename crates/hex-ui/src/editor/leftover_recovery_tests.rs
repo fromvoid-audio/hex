@@ -11,20 +11,20 @@ fn dir() -> crate::test_temp::TestTempDir {
 }
 /// A published untitled journal left by a previous editing session.
 fn leave_untitled_journal(slot: &std::path::Path) -> Vec<u8> {
-    let crashed = Service::with_recovery(48_000, 8, 128, slot.to_path_buf()).unwrap();
+    let mut previous = Service::with_recovery(48_000, 8, 128, slot.to_path_buf()).unwrap();
     let deadline = crate::test_wait::hang_deadline();
     let next = || loop {
-        if let Ok(event) = crashed.try_event() {
+        if let Ok(event) = previous.try_event() {
             return event;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "crashed service event"
+            "previous service event"
         );
         std::thread::yield_now();
     };
     next();
-    crashed
+    previous
         .submit(Request::Edit(Command::from(
             hex_project::TrackCommand::AddTrack {
                 name: "unsaved".into(),
@@ -41,22 +41,13 @@ fn leave_untitled_journal(slot: &std::path::Path) -> Vec<u8> {
             .iter()
             .any(|track| track.name() == "unsaved")
     );
-    loop {
-        match hex_storage::load_journal(slot) {
-            Ok(project) => {
-                assert_eq!(&project, edited.state.project.as_ref());
-                return std::fs::read(slot).unwrap();
-            }
-            Err(hex_storage::StorageError::Io(error))
-                if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => panic!("could not read the published recovery journal: {error}"),
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "untitled journal publication"
-        );
-        std::thread::yield_now();
-    }
+    // Join the publisher before opening the journal from the next session.
+    previous
+        .shutdown(std::time::Duration::from_secs(2))
+        .unwrap();
+    let project = hex_storage::load_journal(slot).unwrap();
+    assert_eq!(&project, edited.state.project.as_ref());
+    std::fs::read(slot).unwrap()
 }
 
 #[test]
