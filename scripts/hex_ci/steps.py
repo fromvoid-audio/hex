@@ -164,6 +164,8 @@ FULL_STEPS = (
     *UI_UNIT_STEPS,
     Step("sandbox-unit-tests", ("cargo", "test", "-p", "hex-ui-kit", "--locked"), requires_tests=True),
     Step("device-gallery-tests", ("cargo", "test", "-p", "hex-sandbox", "--features", "ui-test-support", "--locked")),
+    Step("native-audio-allocation-probe", ("cargo", "test", "-p", "hex-native-audio", "--lib",
+                                            "--features", "allocation-probe", "--locked"), requires_tests=True),
     Step("audio-allocation-probe", ("cargo", "test", "-p", "hex-audio", "-p", "hex-plugin-host", "--features", "allocation-probe", "--locked")),
     # Native fixtures serialize on hex-desktop's process-wide output lease;
     # disjoint test processes each own one, so their chains run concurrently.
@@ -284,7 +286,10 @@ def sharded_fallback_argv(
     if any(arg.startswith("-") for arg in test_args):
         return None
     pkgs = [cargo_args[i + 1] for i in range(len(cargo_args) - 1) if cargo_args[i] == "-p"]
-    if len(pkgs) != 1 or pkgs[0] not in MUTEX_SHARDED_PACKAGES:
+    # The native output lease serializes the library. Keep plain package
+    # runs on Cargo so the fallback cannot accidentally omit doctests.
+    native_lib = pkgs == ["hex-native-audio"] and "--lib" in cargo_args
+    if not native_lib and (len(pkgs) != 1 or pkgs[0] not in MUTEX_SHARDED_PACKAGES):
         return None
     shard_flags: list[str] = ["--shards", str(shards)]
     if not requires_tests:

@@ -1767,6 +1767,34 @@ class SingleRunFeatureTests(unittest.TestCase):
                 else:
                     self.assertFalse(broad)
 
+    def test_native_audio_probe_runs_once_at_its_library_owner(self):
+        root, inventory = self.live()
+        for module in ("lib.rs", "native_audio/tests/midi_output_probe.rs",
+                       "native_audio/tests/recovery.rs", "native_audio/tests/bypass_latency.rs"):
+            with self.subTest(module=module):
+                paths = ["crates/hex-native-audio/src/" + module]
+                _, affected, _ = plan.classify(paths, inventory)
+                boundary = plan.boundary_selection(root, paths, inventory, affected)
+                steps = ci.boundary_steps({"affected_packages": affected, "boundary": boundary,
+                                           "cargo_inventory": inventory, "paths": paths})
+                probes = [s for s in steps if s.argv[:4] == ("cargo", "test", "-p", "hex-native-audio")
+                          and "allocation-probe" in s.argv]
+                self.assertEqual(len(probes), 1)
+                probe = probes[0]
+                self.assertIn("--lib", probe.argv)
+                self.assertTrue(probe.requires_tests)
+                fallback = ci.sharded_fallback_argv(probe.argv, requires_tests=probe.requires_tests)
+                self.assertIsNotNone(fallback)
+                self.assertNotIn("--allow-empty", fallback)
+                self.assertIn("--no-tests=fail", ci.nextest_argv(probe.argv))
+                if module == "lib.rs":
+                    self.assertIn(probe, ci.FULL_STEPS)
+                    self.assertNotIn("--", probe.argv)
+                else:
+                    selected = "native_audio::tests::" + Path(module).stem + "::"
+                    self.assertIn(selected, probe.argv)
+                    self.assertIn(selected, fallback)
+
     def test_workspace_reviewed_additive_features_fold_and_keep_allocation_probe_isolated(self):
         root, inventory = self.live()
         cases = (

@@ -167,7 +167,8 @@ def boundary_steps(plan: dict) -> tuple[Step, ...]:
                           ("cargo", "clippy", *consumer_packages, "--lib", "--bins", "--locked", "--", "-D", "warnings")))
     # Keep separate default/feature configurations, including feature-gated
     # examples and allocation probes. Do not deduplicate by overlapping names.
-    covered_features = {"hex-plugin-host": {"allocation-probe", "vst3-sdk-tests"}, "hex-ui": {"ui-test-support", "ui-unit-tier"}, "hex-export": {"instrument-test-support"},
+    covered_features = {"hex-native-audio": {"allocation-probe"},
+                        "hex-plugin-host": {"allocation-probe", "vst3-sdk-tests"}, "hex-ui": {"ui-test-support", "ui-unit-tier"}, "hex-export": {"instrument-test-support"},
                         "hex-audio": {"allocation-probe", "vst3-sdk-tests"}, "hex-stream": {"allocation-probe"},
                         "hex-desktop": {"allocation-probe", "ui-test-support"}}
     # Every consumer's reviewed feature configurations lint in ONE invocation:
@@ -244,7 +245,8 @@ def boundary_steps(plan: dict) -> tuple[Step, ...]:
                          ("hex-sandbox" not in module_filters or
                           any(name.startswith("theme::") for name in module_filters["hex-sandbox"])))
         command = scoped(tuple(argv))
-        steps.append(Step(step.step_id, command, requires_tests=sandbox_theme))
+        steps.append(Step(step.step_id, command,
+                          requires_tests=sandbox_theme or step.step_id == "native-audio-allocation-probe"))
         # Module filters build only the library. Callback integration probes
         # and their calibration live in separate binaries with no such paths.
         if (step.step_id == "audio-allocation-probe" and "hex-audio" in selected
