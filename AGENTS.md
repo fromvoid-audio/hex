@@ -319,16 +319,34 @@ checks. Record the scope, exact source/base, commands, results and omissions wit
 reasons in the canonical PR. A small diff or passing mock alone does not establish
 isolation; tests do not mathematically guarantee unrelated code.
 
-Owner boundaries carry merge verification (user decision, 1 November 2026). A
-merge runs the test suites of the packages that own the change, plus reviewed
-runtime consumers with no Cargo edge. Every Cargo consumer must still compile and
-lint, but consumer test suites are not rerun. Rely on the owner's boundary tests
-to guarantee behaviour downstream. When a consumer later breaks, the defect is a
-missing owner boundary test: add the regression at the owner instead of widening
-merge checks. Within an owner crate, merges test only the changed modules'
-own test subtrees (a module without tests falls back to its nearest tested
-ancestor), so give each module its own boundary tests and split large modules
-along their responsibilities. Keep pure unit-tier test suites under 1 second (`< 1s`), test setup and execution
+Every system and component must have a clear owner, an observable contract and
+an independently runnable test suite. Document the contract beside the code.
+Choose the smallest cohesive boundary that verifies the whole behavior. Split
+large modules and suites by responsibility, keeping related invariants together.
+
+Before editing, identify every boundary the change crosses. Include interactions
+between owners when the change affects how their contracts work together.
+Run **all tests in every affected boundary** on the final candidate, including
+applicable unit, contract and integration tests. A focused reproducer speeds up
+development but cannot replace the complete boundary suite. Record the selected
+boundaries and results in the PR.
+
+Within a crate, run the full test subtree of each affected module. When a module
+has no tests, use its nearest tested ancestor. Include affected tests owned
+elsewhere, even when the changed-file selector misses them. Every Cargo consumer
+must still compile and lint. Include reviewed runtime consumers without a Cargo
+edge. For verification planning, trust a green boundary to fulfill its tested
+contract. An unchanged consumer that only uses that contract needs no additional
+suite.
+
+Treat every escaped bug as a gap in coverage. Review why the existing suite
+missed it and update the owning tests in the same fix. Reproduce the failure
+before the fix and verify the regression and complete affected suites afterward.
+Add an interaction test when isolated units cannot expose the failure. Keep
+tests current as contracts evolve. Follow the regression rule in section 3
+when reliable automation is unavailable.
+
+Keep pure unit-tier test suites under 1 second (`< 1s`), test setup and execution
 excluding build time under one minute, and total merge verification (including
 preflight, compilation, Clippy, and tests) within 3 minutes (`<= 180s`).
 `scripts/local-ci.py --profile merge` reports these budgets and phase breakdowns
