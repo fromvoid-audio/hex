@@ -500,6 +500,13 @@ impl EditorView {
         .pl_0()
         .pb_0()
         .debug_selector(move || format!("arrangement-track-header-{}", track_id.value()))
+        .children(track_selected.then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .debug_selector(move || format!("selected-track-header-wash-{}", track_id.value()))
+                .bg(gpui::Hsla::from(rgb(theme::track_selection_fill(active_theme))).alpha(0.32))
+        }))
         .track_focus(&header_focus)
         .key_context("hex_track_header")
         .on_click(
