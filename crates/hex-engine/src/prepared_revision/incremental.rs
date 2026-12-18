@@ -69,6 +69,25 @@ impl PreparedRevision {
         project: &Project,
         previous_revision: &Self,
     ) -> Result<Option<Self>, Invalid> {
+        Self::incremental(previous_project, project, previous_revision, false)
+    }
+
+    /// As in `try_prepare_incremental`, retaining live automation eligibility
+    /// on rebuilt chains of the resident playback graph.
+    pub fn try_prepare_resident_incremental(
+        previous_project: &Project,
+        project: &Project,
+        previous_revision: &Self,
+    ) -> Result<Option<Self>, Invalid> {
+        Self::incremental(previous_project, project, previous_revision, true)
+    }
+
+    fn incremental(
+        previous_project: &Project,
+        project: &Project,
+        previous_revision: &Self,
+        live_inputs: bool,
+    ) -> Result<Option<Self>, Invalid> {
         if previous_revision.gain_recording_track.is_some()
             || previous_revision.native_parameter_input.is_some()
             || previous_revision.scalar_automation.is_some()
@@ -112,9 +131,13 @@ impl PreparedRevision {
                     Ok(Some(midi_updated))
                 }
             }
-            IncrementalDelta::SingleEffectChain(target) => {
-                prepare_single_effect_chain(previous_project, project, previous_revision, target)
-            }
+            IncrementalDelta::SingleEffectChain(target) => prepare_single_effect_chain(
+                previous_project,
+                project,
+                previous_revision,
+                target,
+                live_inputs,
+            ),
         }
     }
 }
@@ -853,6 +876,22 @@ mod tests {
             ))
             .unwrap();
         let next_project = editor.project_arc();
+        let live = PreparedRevision::try_prepare_resident_incremental(
+            &prev_project,
+            &next_project,
+            &prev_rev,
+        )
+        .unwrap()
+        .unwrap();
+        let gain = crate::native_parameter_input_target(
+            &next_project,
+            utility_id,
+            hex_lattice_contract::DeviceAutomationTarget::Parameter(
+                hex_devices::utility::parameter::GAIN,
+            ),
+        )
+        .unwrap();
+        assert!(live.supports_native_parameter_input(gain));
         let inc_fx = Arc::new(
             PreparedRevision::try_prepare_incremental(&prev_project, &next_project, &prev_rev)
                 .unwrap()

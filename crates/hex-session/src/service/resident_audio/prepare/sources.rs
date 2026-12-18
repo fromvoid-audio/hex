@@ -17,7 +17,6 @@ impl Inputs<'_> {
     ) -> Result<Option<Snapshot>, SessionError> {
         if !(offline.is_none()
             && self.native_parameter_input.is_none()
-            && !self.automation_record_enabled
             && self.plugin_effect.is_none()
             && self.device_insert_control.is_none()
             && !self.restoring_plugin_state
@@ -46,7 +45,7 @@ impl Inputs<'_> {
             .map_or(current, |preview| &preview.snapshot);
         crate::device_comparison::validate_project_target_delta(source, project)?;
         let Some(prepared) =
-            PreparedRevision::try_prepare_incremental(source, project, &current.prepared)?
+            PreparedRevision::try_prepare_resident_incremental(source, project, &current.prepared)?
         else {
             return Ok(None);
         };
@@ -366,7 +365,9 @@ impl Inputs<'_> {
         let offline = options.offline;
         let is_offline = options.is_offline_bounce || offline.is_some();
         let work = resources.compiler_scan_work_on_control(project)?;
-        let external_inputs = if !is_offline && self.automation_record_enabled {
+        // Keep live controls ready on every resident graph. The UI gates writes
+        // so toggling either switch never has to replace sounding processors.
+        let external_inputs = if !is_offline {
             hex_engine::global_native_parameter_targets(project)?
         } else {
             Vec::new()

@@ -310,6 +310,7 @@ pub(super) fn prepare_single_effect_chain(
     project: &Project,
     previous_revision: &PreparedRevision,
     target: EffectChainTarget,
+    live_inputs: bool,
 ) -> Result<Option<PreparedRevision>, Invalid> {
     let effects = crate::compile::builtin_native_registry()?;
     crate::device_automation::validate_project_with_registry(project, effects)?;
@@ -324,6 +325,26 @@ pub(super) fn prepare_single_effect_chain(
         .as_ref()
         .is_some_and(|graph| graph.needs_upstream_frame_routing());
 
+    let external = if live_inputs {
+        use hex_lattice::ProcessorChainOwner;
+        let (devices, owner) = match target {
+            EffectChainTarget::Track(index) => {
+                let track = &project.tracks()[index];
+                (
+                    track.devices(),
+                    ProcessorChainOwner::Track(track.id().value()),
+                )
+            }
+            EffectChainTarget::Return(index) => {
+                let bus = &project.return_tracks()[index];
+                (bus.devices(), ProcessorChainOwner::Return(bus.id().value()))
+            }
+            EffectChainTarget::Main => (project.main_devices(), ProcessorChainOwner::Main),
+        };
+        crate::device_automation::effect_chain_targets(project, devices, owner)?
+    } else {
+        Vec::new()
+    };
     match target {
         EffectChainTarget::Track(index) => {
             let old_track = &previous_project.tracks()[index];
@@ -334,7 +355,7 @@ pub(super) fn prepare_single_effect_chain(
                 effects,
                 &device_context,
                 None,
-                &[],
+                &external,
                 Some(crate::compile::PreviousEffectChain {
                     devices: Some(old_track.devices()),
                     instances: &arrangement.tracks[index].device_chain,
@@ -394,7 +415,7 @@ pub(super) fn prepare_single_effect_chain(
                 &device_context,
                 effects,
                 None,
-                &[],
+                &external,
                 Some(crate::compile::PreviousEffectChain {
                     devices: Some(old_return.devices()),
                     instances: &arrangement.return_buses[index].device_chain,
@@ -417,7 +438,7 @@ pub(super) fn prepare_single_effect_chain(
                 &device_context,
                 effects,
                 None,
-                &[],
+                &external,
                 Some(crate::compile::PreviousEffectChain {
                     devices: Some(previous_project.main_devices()),
                     instances: &arrangement.main_device_chain,

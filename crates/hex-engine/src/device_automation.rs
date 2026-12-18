@@ -458,7 +458,7 @@ pub fn armed_track_native_parameter_targets(
     project: &hex_project::Project,
     tracks: &[hex_project::TrackId],
 ) -> Result<Vec<NativeParameterInputTarget>, Invalid> {
-    collect_parameter_targets(project, tracks, false)
+    collect_parameter_targets(project, InputScope::Armed(tracks))
 }
 
 /// Prepare global automation input across tracks, returns and main, subject to
@@ -466,7 +466,7 @@ pub fn armed_track_native_parameter_targets(
 pub fn global_native_parameter_targets(
     project: &hex_project::Project,
 ) -> Result<Vec<NativeParameterInputTarget>, Invalid> {
-    collect_parameter_targets(project, &[], true)
+    collect_parameter_targets(project, InputScope::Global)
 }
 
 // Samplers can retain a compatible older encoding in the project. Descriptor
@@ -494,12 +494,25 @@ fn instrument_descriptors<D: hex_lattice_contract::NativeDeviceMetadata + ?Sized
     hex_lattice_contract::validated_state_descriptors(definition, &current)
 }
 
+pub(crate) fn effect_chain_targets(
+    project: &hex_project::Project,
+    devices: &[hex_project::Device],
+    owner: ProcessorChainOwner,
+) -> Result<Vec<NativeParameterInputTarget>, Invalid> {
+    collect_parameter_targets(project, InputScope::Chain(devices, owner))
+}
+
+enum InputScope<'a> {
+    Armed(&'a [hex_project::TrackId]),
+    Global,
+    Chain(&'a [hex_project::Device], ProcessorChainOwner),
+}
+
 fn collect_parameter_targets(
     project: &hex_project::Project,
-    tracks: &[hex_project::TrackId],
-    global: bool,
+    scope: InputScope<'_>,
 ) -> Result<Vec<NativeParameterInputTarget>, Invalid> {
-    if !global && tracks.is_empty() && !project.has_writing_automation_modes() {
+    if matches!(scope, InputScope::Armed([])) && !project.has_writing_automation_modes() {
         return Ok(Vec::new());
     }
     let effect_registry =
@@ -571,9 +584,18 @@ fn collect_parameter_targets(
         }
         Ok(())
     };
+    if let InputScope::Chain(devices, owner) = scope {
+        for device in devices {
+            push_device_params(device, NativeDeviceClass::Effect, Some(owner))?;
+        }
+        return Ok(targets);
+    }
     for track in project.tracks() {
         let track_id = track.id();
-        if !global && !tracks.contains(&track_id) && !track.automation_mode().is_writing() {
+        if let InputScope::Armed(tracks) = scope
+            && !tracks.contains(&track_id)
+            && !track.automation_mode().is_writing()
+        {
             continue;
         }
         for midi_device in track.midi_processors() {
@@ -600,7 +622,7 @@ fn collect_parameter_targets(
         }
     }
     for bus in project.return_tracks() {
-        if !global && !bus.automation_mode().is_writing() {
+        if matches!(scope, InputScope::Armed(_)) && !bus.automation_mode().is_writing() {
             continue;
         }
         for device in bus.devices() {
@@ -611,7 +633,7 @@ fn collect_parameter_targets(
             )?;
         }
     }
-    if global || project.main_automation_mode().is_writing() {
+    if matches!(scope, InputScope::Global) || project.main_automation_mode().is_writing() {
         for device in project.main_devices() {
             push_device_params(
                 device,

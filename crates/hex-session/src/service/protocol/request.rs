@@ -450,12 +450,6 @@ pub enum Request {
             hex_lattice_contract::DeviceAutomationTarget,
         )>,
     },
-    /// Prepare global callback-timed native automation inputs independently of track arms.
-    SetAutomationRecord {
-        project_generation: u64,
-        revision: u64,
-        enabled: bool,
-    },
     /// Explicit synchronization barrier to flush all active/latched console
     /// automation lanes for the current project generation and revision.
     FlushAutomationPass {
