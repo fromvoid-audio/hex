@@ -714,12 +714,12 @@ press **`a`** (or click the toolbar **`a`** button) to toggle **arrangement auto
 
 ## console automation modes
 
-use **automation record** in the transport to write parameter moves during playback. leave normal **record** off unless you also want to record audio or midi. you do not need to arm a track. with automation record off, existing lanes play back.
+enable both **record** and **automation record** in the transport to write parameter moves during playback. leave audio and midi tracks unarmed to record only automation. you do not need to arm a track. with automation record off, existing lanes play back.
 
 click the mode beside **automation record** to switch between two global behaviors. selecting a mode alone does not start writing.
 
 - **touch** writes while you move a control and returns to the authored curve when you release it.
-- **latch** holds the last value after release. stop playback, turn automation record off, or switch to touch to finish the pass.
+- **latch** holds the last value after release. stop playback, turn either recording switch off, or switch to touch to finish the pass.
 - **retrospective capture**: press **`command+option+a`** (**capture automation**) to write recent live parameter moves after the fact even when no writing mode was armed.
 
 when recording over an existing mixer curve, listen before and after the punched passage to check the transition back to the original automation. through repeated loop passes, hex retains the latest device moves and records mute and device bypass against the scheduled loop position. if a take cannot be completed, the existing lanes are preserved.
@@ -1227,7 +1227,7 @@ hex is active alpha software on macos apple silicon. the table summarizes curren
 | **comping and take lanes** | partial | [record separate passes](#recording-and-comping-takes) and promote whole clips or selected phrases. finish each recording before a loop wraps. |
 | **groove pool and swing** | not implemented | global groove extraction and swing quantization are unavailable. |
 | **midi learn and control surface scripts** | not implemented | hardware midi input, recording and mpe work. global midi cc learn and controller scripting remain unavailable. |
-| **automation recording** | implemented | independent automation record with global touch and latch in the transport. see [console automation modes](#console-automation-modes). |
+| **automation recording** | implemented | record and automation record together with global touch and latch in the transport. see [console automation modes](#console-automation-modes). |
 | **video track** | not implemented | no video import or synchronized video playback. |
 | **factory preset library** | not implemented | user presets and save-as-default work on native devices. no factory preset library is bundled. |
 | **export formats** | partial | wav (`16/24/32f`) and flac (`16/24`) are supported. mp3, aac, ogg, aiff and `.mid` export are unavailable. |
@@ -1291,7 +1291,7 @@ every tagged hex release records its user-visible additions, improvements, and f
 - hear clip pitch and clip or event fades while dragging during playback. audio clip automation now overlays the waveform.
 - normalize individual clips or events with an undoable gain change. browser normalization separately asks for confirmation before permanently replacing the sample file on disk.
 - press `command+d` with arrangement scenes selected to duplicate the passage as one scene. use `option+x` to remove active track lanes and `command+u` to release the play-start lock from anywhere in arrangement.
-- switch between global touch and latch in the transport. automation record works independently of normal recording and track arms.
+- switch between global touch and latch in the transport. enable both record and automation record to write without arming tracks.
 
 ### browser and projects
 
