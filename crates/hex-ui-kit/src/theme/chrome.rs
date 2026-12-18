@@ -229,7 +229,7 @@ pub fn track_selection_fill(theme: impl ThemeSource) -> u32 {
 }
 
 /// Track membership paints below clips, independently of the brighter time band.
-pub const TRACK_SELECTION_OPACITY: f32 = 0.28;
+pub const TRACK_SELECTION_OPACITY: f32 = 0.16;
 
 /// Resolved RGB color and opacity for a scope bar fill in idle or lit hover/active state.
 #[derive(Clone, Copy, Debug, PartialEq)]
