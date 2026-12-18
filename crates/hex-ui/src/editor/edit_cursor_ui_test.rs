@@ -968,10 +968,7 @@ fn empty_lane_drag_selects_time_and_contiguous_tracks_in_either_direction(cx: &m
         assert!(selection.end() > selection.start());
         assert_eq!(view.selected_track, Some(ids[3]));
         assert_eq!(view.live_midi_target_track(model.project()), Some(ids[3]));
-        assert_eq!(
-            view.project_spectrum_ids(),
-            ids.iter().map(|id| id.value()).collect::<Vec<_>>()
-        );
+        assert_eq!(view.project_spectrum_ids(), [ids[2].value()]);
         assert_eq!(
             view.selected_track_ids(),
             ids,
@@ -1038,6 +1035,7 @@ fn empty_lane_drag_selects_time_and_contiguous_tracks_in_either_direction(cx: &m
     editor.read_with(cx, |view, _| {
         let range = view.normalized_time_selection().expect("replacement range");
         assert_eq!(range.tracks(), &ids[2..]);
+        assert_eq!(view.project_spectrum_ids(), [ids[2].value()]);
         assert_eq!(view.selected_track, Some(ids[3]));
         assert_eq!(
             view.selected_track_ids(),

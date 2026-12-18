@@ -15,10 +15,19 @@ impl EditorView {
             .then_some(gesture)
     }
 
+    /// A replacement range inherits the previous analyzer input before the
+    /// new selection intent retires the completed range.
+    fn begin_range_selection_intent(&mut self) -> std::rc::Rc<[u64]> {
+        let ids = self.project_spectrum_ids().into();
+        self.advance_selection_intent();
+        ids
+    }
+
     /// Actual selection choices supersede pending ACK side effects, even when
     /// the user returns to identical coordinates. Exhaustion stays invalid for
     /// this view's lifetime; never reuse an epoch or cancel the canonical edit.
     pub(in super::super) fn advance_selection_intent(&mut self) {
+        self.clear_range_spectrum_source();
         self.clear_mirrored_clip_range();
         self.interaction.play_start_at_beginning = false;
         self.interaction.escape_stop_armed = false;
@@ -213,7 +222,7 @@ impl EditorView {
             anchor_frame: anchor.map_or(frame, |cursor| cursor.frame),
             end_frame: frame,
         };
-        self.advance_selection_intent();
+        let spectrum_ids = self.begin_range_selection_intent();
         self.interaction.time_selection_project_scope = true;
         self.interaction.edit_cursor = Some(anchor.unwrap_or(EditCursor {
             track: first_track,
@@ -225,7 +234,7 @@ impl EditorView {
         self.interaction.time_selection = Some(selection);
         self.interaction.time_selection_gesture = Some(TimeSelectionGesture {
             monitor_track: self.selected_track,
-            spectrum_ids: self.project_spectrum_ids().into(),
+            spectrum_ids,
             selection,
             generation,
             revision,
@@ -338,7 +347,7 @@ impl EditorView {
             anchor_frame: anchor.map_or(frame, |cursor| cursor.frame),
             end_frame: frame,
         };
-        self.advance_selection_intent();
+        let spectrum_ids = self.begin_range_selection_intent();
         self.interaction.time_selection_project_scope = true;
         self.interaction.edit_cursor = Some(match anchor {
             Some(mut cursor) => {
@@ -358,7 +367,7 @@ impl EditorView {
         self.interaction.time_selection = Some(selection);
         self.interaction.time_selection_gesture = Some(TimeSelectionGesture {
             monitor_track: self.selected_track,
-            spectrum_ids: self.project_spectrum_ids().into(),
+            spectrum_ids,
             selection,
             generation,
             revision,
@@ -510,7 +519,7 @@ impl EditorView {
             anchor_frame: anchor.map_or(frame, |cursor| cursor.frame),
             end_frame: frame,
         };
-        self.advance_selection_intent();
+        let spectrum_ids = self.begin_range_selection_intent();
         self.interaction.edit_cursor = Some(anchor.unwrap_or(EditCursor {
             track: Some(track),
             frame,
@@ -522,7 +531,7 @@ impl EditorView {
         self.interaction.time_selection_project_scope = false;
         self.interaction.time_selection_gesture = Some(TimeSelectionGesture {
             monitor_track: self.selected_track,
-            spectrum_ids: self.project_spectrum_ids().into(),
+            spectrum_ids,
             selection,
             generation,
             revision,
@@ -739,6 +748,9 @@ impl EditorView {
             self.place_section_cursor_at_main_point(beat);
         }
         if gesture.moved {
+            if gesture.selection.anchor_frame != gesture.selection.end_frame {
+                self.retain_range_spectrum_source(&gesture);
+            }
             self.sync_clip_editor_time_selection(true);
         }
         true

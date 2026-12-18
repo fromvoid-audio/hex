@@ -1067,6 +1067,18 @@ fn project_insight_waveform_and_stereo_canvases_sync_and_clear_with_freshness(
         assert_eq!(waveform.columns[0].peak_l, 0.25);
         assert_eq!(stereo.correlation, 0.5);
 
+        let layers = view.project_spectrum_layers(later, &*cx);
+        assert_eq!(layers.len(), 2);
+        assert!(view.finish_time_selection_gesture());
+        assert_eq!(view.project_spectrum_ids(), [source.value()]);
+        let released = view.project_spectrum_layers(later, &*cx);
+        assert_eq!(released.len(), layers.len());
+        assert_eq!(released.as_ptr(), layers.as_ptr());
+        view.sync_project_spectrum_canvas(later, cx);
+        let (waveform, stereo) = view.project_insight_data(later);
+        assert_eq!(waveform.columns[0].peak_l, 0.25);
+        assert_eq!(stereo.correlation, 0.5);
+
         // Stale snapshot clears both waveform and stereo insight cleanly,
         // while keeping the configured threshold line visible.
         let stale = now + Duration::from_secs(5);
@@ -1075,6 +1087,8 @@ fn project_insight_waveform_and_stereo_canvases_sync_and_clear_with_freshness(
         assert_eq!(wf_stale.threshold_dbfs, Some(-6.0));
         assert!(st_stale.scope_points.is_empty());
         assert_eq!(st_stale.correlation, 0.0);
+        assert!(view.begin_time_selection_gesture(x + width * 0.1, y, true, false));
+        assert_eq!(view.project_spectrum_ids(), [source.value()]);
         assert!(view.cancel_time_selection_gesture());
         assert_eq!(view.project_spectrum_ids(), [target.value()]);
     });

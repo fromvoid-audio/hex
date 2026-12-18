@@ -2,9 +2,34 @@
 use super::*;
 
 impl EditorView {
+    pub(in crate::editor) fn clear_range_spectrum_source(&mut self) {
+        self.device_panel.project_spectrum.range_source = None;
+    }
+
+    pub(in crate::editor) fn retain_range_spectrum_source(
+        &mut self,
+        gesture: &super::super::time_selection::TimeSelectionGesture,
+    ) {
+        self.device_panel.project_spectrum.range_source = Some(RangeSpectrumSource {
+            generation: gesture.generation,
+            revision: gesture.revision,
+            ids: Rc::clone(&gesture.spectrum_ids),
+        });
+    }
+
     pub(in crate::editor) fn project_spectrum_ids(&self) -> Vec<u64> {
         if let Some(gesture) = self.time_selection_monitor() {
             return gesture.spectrum_ids.to_vec();
+        }
+        if let Some(source) = &self.device_panel.project_spectrum.range_source
+            && source.generation == self.project_generation
+            && self
+                .state
+                .as_ref()
+                .is_some_and(|state| state.revision == source.revision)
+            && self.interaction.time_selection.is_some()
+        {
+            return source.ids.to_vec();
         }
         let mut ids: Vec<_> = self
             .selected_track_ids()
