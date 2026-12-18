@@ -31,7 +31,7 @@ fn assert_smooth_steps(samples: &[Frame], prev: Frame, max_step: f32) {
 }
 
 #[test]
-fn resident_live_mute_unmute_and_solo_fade_smoothly_with_zero_allocations() {
+fn resident_live_mute_solo_and_clip_moves_fade_smoothly_with_zero_allocations() {
     let _serial = serial();
     const RATE: u32 = 48_000;
     const FADE: usize = 240;
@@ -58,7 +58,7 @@ fn resident_live_mute_unmute_and_solo_fade_smoothly_with_zero_allocations() {
     let Created::Imported {
         track: track_b,
         asset: asset_b,
-        ..
+        clip: clip_b,
     } = editor
         .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "b".into(),
@@ -158,6 +158,35 @@ fn resident_live_mute_unmute_and_solo_fade_smoothly_with_zero_allocations() {
     assert_smooth_steps(&unmute_pcm, SIG_A, 0.3 / FADE as f32 + 1e-4);
     assert!((unmute_pcm.last().unwrap()[0] - SUM[0]).abs() < 1e-5);
     control.reclaim();
+
+    // Drop B away from the playhead and back over it. A must never dip.
+    let mut moved = Editor::new(both.clone(), 4).unwrap();
+    moved
+        .execute(Command::from(
+            hex_project::ClipCommand::MoveClipWithOverwrite {
+                clip: clip_b,
+                track: track_b,
+                start: LEN as u64,
+            },
+        ))
+        .unwrap();
+    for (project, before, after) in [(moved.project(), SUM, SIG_A), (&both, SIG_A, SUM)] {
+        let revision = control
+            .publish_with_policy(build(project), PublicationPolicy::InheritRuntime)
+            .unwrap();
+        let mut pcm = [[0.0; 2]; 640];
+        for chunk in pcm.chunks_mut(128) {
+            zero(allocation_counter::measure(|| {
+                callback.begin_block();
+                callback.render(chunk).unwrap();
+            }));
+        }
+        assert_eq!(control.status.applied_revision.load(Acquire), revision);
+        assert_smooth_steps(&pcm, before, 0.3 / FADE as f32 + 1e-4);
+        assert!(pcm.iter().all(|frame| frame[0] >= SIG_A[0]));
+        assert_eq!(pcm.last(), Some(&after));
+        control.reclaim();
+    }
 
     // 3. Live solo track A -> track B fades out smoothly while A remains constant.
     let r4 = control

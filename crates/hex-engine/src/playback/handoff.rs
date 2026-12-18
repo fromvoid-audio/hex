@@ -231,8 +231,8 @@ impl Playback {
             .map_err(PlaybackHandoffError::Session)
     }
 
-    /// Plan and advance a short pre-commit fade-out for tracks transitioning
-    /// from unmuted to muted during live playback.
+    /// Fade tracks that mute or change clip placement under the playing
+    /// Arrangement cursor. Audible successors ramp back up after installation.
     pub fn advance_mute_fade_from(
         &mut self,
         previous: &mut Self,

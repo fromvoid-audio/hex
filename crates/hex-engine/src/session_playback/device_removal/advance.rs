@@ -1,5 +1,43 @@
 use super::*;
 
+// Inspect only the active Arrangement placement. A drop elsewhere on the
+// timeline must not dip a playing track.
+fn audio_placement(track: &crate::Track, frame: u64) -> Option<(u64, usize)> {
+    let mut placement = None;
+    crate::clip_index::visit(
+        &track.clip_index,
+        &track.clips,
+        frame,
+        frame.saturating_add(1),
+        |clip| {
+            if clip.active && clip.start <= frame && frame < clip.end {
+                placement = Some((clip.start, clip.source_offset));
+            }
+        },
+    );
+    placement
+}
+
+// The interval tree includes release tails. Ignore tails past the clip's
+// visible range and use only exact clip bounds, never sampled preview notes.
+fn midi_placement(
+    revision: &crate::PreparedRevision,
+    track: &crate::Track,
+    frame: u64,
+) -> Option<(hex_project::ClipId, u64)> {
+    let instrument = track.instrument.as_ref()?;
+    let mut placement = None;
+    instrument.for_each_intersecting(frame, frame.saturating_add(1), None, |span| {
+        if placement.is_none()
+            && let Some(clip) = revision.midi_preview().get(span.clip)
+            && frame < clip.frame_end
+        {
+            placement = Some((span.clip, clip.frame_start));
+        }
+    });
+    placement
+}
+
 impl SessionPlayback {
     /// Preview a fitting resident removal and start its stage-local fade.
     /// Call again at render boundaries and install only at `Ready`. This
@@ -525,7 +563,8 @@ impl SessionPlayback {
     }
 
     /// Stage a short pre-commit fade-out on predecessor tracks transitioning
-    /// from unmuted to muted during live playback (including solo changes).
+    /// to mute or changing clip placement at the playing cursor. An audible
+    /// successor reverses the mute ramp after inheriting the silent fader.
     /// Excludes shared-source contributors so receiver routes stay unaffected.
     pub(crate) fn plan_mute_fade_from(
         &mut self,
@@ -571,14 +610,26 @@ impl SessionPlayback {
         {
             return Ok(false);
         }
+        let frame = previous.clocks.arrangement_frame;
         let mut mask = MuteFadeMask::default();
         for (index, (old_track, new_track)) in old.tracks().iter().zip(new.tracks()).enumerate() {
-            if !old_track.mix().muted()
-                && new_track.mix().muted()
-                && old_track.source_id.is_none()
-                && new_track.source_id.is_none()
-                && previous.revision.gain_recording_track() != old_track.canonical_track_id()
+            if old_track.mix().muted()
+                || previous.revision.gain_recording_track() == old_track.canonical_track_id()
             {
+                continue;
+            }
+            let fade = if new_track.mix().muted() {
+                old_track.source_id.is_none() && new_track.source_id.is_none()
+            } else {
+                previous.route_state.routes[index].owner == RouteOwner::Arrangement
+                    && old_track.source_id == new_track.source_id
+                    && !previous.revision.source_routing().is_shared(index)
+                    && !self.revision.source_routing().is_shared(index)
+                    && (audio_placement(old_track, frame) != audio_placement(new_track, frame)
+                        || midi_placement(&previous.revision, old_track, frame)
+                            != midi_placement(&self.revision, new_track, frame))
+            };
+            if fade {
                 mask.set(index);
             }
         }
@@ -595,7 +646,7 @@ impl SessionPlayback {
     }
 
     /// Plan and advance a short pre-commit fade-out on predecessor tracks that
-    /// transition from unmuted to muted during live playback.
+    /// mute or change the clip playing at the Arrangement cursor.
     pub fn advance_mute_fade_from(
         &mut self,
         previous: &mut Self,
