@@ -1377,6 +1377,7 @@ mod tests {
                 view.audio_pub.stopped_playback_restore.is_some()
                     || view.paused_republish_needs_stopped_restore_for_current()
             );
+            assert!(view.audio_pub.deferred_toggle_play.is_none());
             assert!(view.audio_pub.deferred_play.is_some());
         });
         loop {

@@ -125,6 +125,16 @@ impl EditorView {
             self.defer_toggle_play(start_frame, TogglePlayTarget::DeviceProposal { output });
             return;
         }
+        // A refused republish cannot supply a new source. Let normal Play
+        // request stopped restoration even while the worker is finishing
+        // that refusal, before waiting for a publication that cannot arrive.
+        if !matches!(action, arrangement_seek::ToggleAction::Pause)
+            && self.paused_republish_exhausted_for_current()
+            && self.normal_start_source().is_none()
+        {
+            self.queue_normal_play(start_frame);
+            return;
+        }
         if !matches!(action, arrangement_seek::ToggleAction::Pause)
             && (self.audio_publication_pending()
                 || self.device_panel.gesture.has_submitted_request()
