@@ -3823,6 +3823,33 @@ fn switching_before_first_point_receipt_keeps_the_curve_below_the_new_preview(
 }
 
 #[gpui::test]
+fn right_click_targets_the_node_and_h_toggles_hold(cx: &mut TestAppContext) {
+    let (mut visual, editor, device, target, original) = three_point_lane(cx);
+    let at = lane_value_point(
+        &mut visual,
+        &editor,
+        device,
+        target,
+        0.4,
+        original[1].value.get(),
+    );
+    visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    visual.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    visual.run_until_parked();
+    choose_label(&mut visual, &editor, "step node");
+    pump(&mut visual, &editor);
+    let mut stepped = original.clone();
+    stepped[1].outgoing = AutomationInterpolation::Step;
+    assert_eq!(lane_points(&visual, &editor, device, target), stepped);
+    visual.simulate_keystrokes("h");
+    pump(&mut visual, &editor);
+    assert_eq!(lane_points(&visual, &editor, device, target), original);
+    visual.simulate_keystrokes("cmd-z");
+    pump(&mut visual, &editor);
+    assert_eq!(lane_points(&visual, &editor, device, target), stepped);
+}
+
+#[gpui::test]
 fn simplify_selected_lane_range_repeats_and_undo_restores_each_pass(cx: &mut TestAppContext) {
     let (mut visual, editor, device, target, original) = three_point_lane(cx);
     for x in [0.3, 0.5, 0.65] {
@@ -3852,8 +3879,12 @@ fn simplify_selected_lane_range_repeats_and_undo_restores_each_pass(cx: &mut Tes
     let mut history = Vec::new();
     for remaining in [3, 2] {
         history.push(lane_points(&visual, &editor, device, target));
-        open_menu(&mut visual);
-        choose_label(&mut visual, &editor, "simplify");
+        if remaining == 3 {
+            visual.simulate_keystrokes("0");
+        } else {
+            open_menu(&mut visual);
+            choose_label(&mut visual, &editor, "simplify");
+        }
         pump(&mut visual, &editor);
         let points = lane_points(&visual, &editor, device, target);
         assert_eq!(points.len(), remaining + 2);

@@ -43,7 +43,7 @@ impl EditorView {
                 }
             }
             actions.push((
-                "linear segment",
+                "curve node",
                 Action::Shape(target, AutomationInterpolation::Linear),
             ));
             if let Ok(ease_in) = hex_project::CurveTension::from_millis(600) {
@@ -59,7 +59,7 @@ impl EditorView {
                 ));
             }
             actions.push((
-                "step segment",
+                "step node",
                 Action::Shape(target, AutomationInterpolation::Step),
             ));
         }
