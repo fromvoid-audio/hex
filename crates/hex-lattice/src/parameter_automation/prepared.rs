@@ -568,6 +568,13 @@ impl PreparedParameterAutomation {
             })
     }
 
+    /// A slot reserved for recording still follows manual gain until a curve is authored.
+    pub(crate) fn has_output_gain_curve(&self) -> bool {
+        self.host_output.is_some_and(|index| {
+            matches!(self.lanes[index].source, PreparedLaneSource::Curve { .. })
+        })
+    }
+
     pub fn has_host_gain_targets(&self) -> bool {
         self.host_input.is_some()
             || self.host_output.is_some()

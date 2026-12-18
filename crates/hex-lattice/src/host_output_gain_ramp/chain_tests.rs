@@ -461,3 +461,23 @@ fn host_output_gain_automation_edits_ramp_smoothly_across_add_edit_rapid_edit_an
     assert!((pcm3[0][0] - INPUT[0] * g_neg6).abs() <= max_step_3);
     assert!((pcm3[duration - 1][0] - INPUT[0]).abs() < 1e-6);
 }
+
+#[test]
+fn reserved_output_slot_preserves_the_manual_gain_trajectory() {
+    let owner = ProcessorChainOwner::Track(1);
+    let reserved = |db| {
+        let mut stage = chain(48_000, db, owner);
+        let automation = &mut stage.entries[0].automation;
+        automation.prepare_external_host(HostOutputGain).unwrap();
+        automation.arm_all_prepared_inputs().unwrap();
+        stage
+    };
+    let mut old = reserved(0.0);
+    render(&mut old, 9, 7);
+    let mut new = reserved(-6.0);
+    new.transfer_history_from(&mut old);
+    assert_eq!(
+        render(&mut new, 257, 64),
+        render(&mut edited(48_000, owner), 257, 64)
+    );
+}
