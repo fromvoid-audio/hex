@@ -83,6 +83,51 @@ impl EditorView {
         true
     }
 
+    // Keep the content at the middle of the scrolling track list in place.
+    // The pinned rows are outside this viewport. Walk only the rows between
+    // the top and the center, using the same heights as Arrangement layout.
+    fn automation_center(&self) -> Option<gpui::ListOffset> {
+        let list = &self.tracks.scroll.list;
+        let half = list.viewport_bounds().size.height * 0.5;
+        if half <= gpui::px(0.) {
+            return None;
+        }
+        let mut center = list.logical_scroll_top();
+        center.offset_in_item += half;
+        while center.item_ix < list.item_count() {
+            let height = gpui::px(self.arrangement_list_row_height(center.item_ix)?);
+            if center.offset_in_item < height {
+                return Some(center);
+            }
+            center.offset_in_item -= height;
+            center.item_ix += 1;
+        }
+        None
+    }
+
+    fn remeasure_automation(&self, center: Option<gpui::ListOffset>) {
+        let list = &self.tracks.scroll.list;
+        let top = center.and_then(|mut anchor| {
+            let height = gpui::px(self.arrangement_list_row_height(anchor.item_ix)?);
+            // A hidden automation lane collapses back to its parent track.
+            if anchor.offset_in_item >= height {
+                anchor.offset_in_item = height * 0.5;
+            }
+            anchor.offset_in_item -= list.viewport_bounds().size.height * 0.5;
+            while anchor.offset_in_item < gpui::px(0.) && anchor.item_ix > 0 {
+                anchor.item_ix -= 1;
+                anchor.offset_in_item +=
+                    gpui::px(self.arrangement_list_row_height(anchor.item_ix)?);
+            }
+            anchor.offset_in_item = anchor.offset_in_item.max(gpui::px(0.));
+            Some(anchor)
+        });
+        self.tracks.scroll.remeasure();
+        if let Some(top) = top {
+            list.scroll_to(top);
+        }
+    }
+
     pub(super) fn toggle_automation_view(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.automation_view_change_available(cx)
             || (self.selected_automation_trim().is_some()
@@ -90,6 +135,7 @@ impl EditorView {
         {
             return false;
         }
+        let center = self.automation_center();
         if self.tracks.automation_view.enabled {
             self.tracks.automation_view.enabled = false;
             self.clear_automation_range();
@@ -101,7 +147,7 @@ impl EditorView {
         } else {
             self.enable_automation_view();
         }
-        self.tracks.scroll.remeasure();
+        self.remeasure_automation(center);
         cx.notify();
         true
     }
@@ -109,8 +155,9 @@ impl EditorView {
     pub(super) fn show_recording_automation(&mut self) {
         self.set_mode(EditorMode::Arrangement);
         if !self.tracks.automation_view.enabled {
+            let center = self.automation_center();
             self.enable_automation_view();
-            self.tracks.scroll.remeasure();
+            self.remeasure_automation(center);
         }
     }
 
@@ -130,6 +177,7 @@ impl EditorView {
         let Some(state) = &self.state else {
             return false;
         };
+        let center = self.automation_center();
         self.tracks.automation_view.devices.reveal(
             &state.project,
             self.project_generation,
@@ -139,7 +187,7 @@ impl EditorView {
         if !self.tracks.automation_view.enabled {
             self.enable_automation_view();
         }
-        self.tracks.scroll.remeasure();
+        self.remeasure_automation(center);
         cx.notify();
         true
     }
