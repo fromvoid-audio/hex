@@ -4,6 +4,7 @@ pub(crate) use super::*;
 mod bypass_latency;
 mod delay_bypass;
 mod discrete_automation;
+mod gesture_publication;
 mod granular_playback;
 mod granular_source_projection;
 mod limiter;
