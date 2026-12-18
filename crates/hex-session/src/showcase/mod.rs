@@ -231,6 +231,7 @@ pub fn build_showcase_project(
         auto_first_section: Default::default(),
         target_gain_db: Some(-6.0),
         track_sounds: Vec::new(),
+        review_markers: Default::default(),
         arrangement_locators: locators,
         main_devices,
         tuning: Default::default(),

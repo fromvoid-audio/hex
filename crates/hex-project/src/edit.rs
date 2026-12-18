@@ -33,7 +33,8 @@ impl Project {
 
     fn apply_section_command(&mut self, command: SectionCommand) -> Result<Created, Invalid> {
         match command {
-            cmd @ (SectionCommand::AddArrangementLocator { .. }
+            cmd @ (SectionCommand::SetReviewMarkers(_)
+            | SectionCommand::AddArrangementLocator { .. }
             | SectionCommand::MoveArrangementLocator { .. }
             | SectionCommand::SetLocatorReview { .. }
             | SectionCommand::RenameArrangementLocator { .. }

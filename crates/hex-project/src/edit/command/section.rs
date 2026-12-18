@@ -192,6 +192,8 @@ pub enum SectionCommand {
         expected: Option<crate::LocatorId>,
         review: Option<crate::LocatorReview>,
     },
+    /// Replace the independent, sorted set of frame-anchored L markers.
+    SetReviewMarkers(Vec<u64>),
     AddArrangementLocator {
         frame: u64,
     },

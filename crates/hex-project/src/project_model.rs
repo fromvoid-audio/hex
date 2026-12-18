@@ -28,6 +28,7 @@ pub struct Project {
     pub(crate) native_sources: CowContent<Vec<NativeSource>>,
     pub(crate) arrangement_sections: CowContent<Vec<ArrangementSection>>,
     pub(crate) auto_first_section: AutoFirstSection,
+    pub(crate) review_markers: std::sync::Arc<Vec<u64>>,
     pub(crate) arrangement_locators: std::sync::Arc<Vec<ArrangementLocator>>,
     pub(crate) mark_types: std::sync::Arc<Vec<MarkType>>,
     pub(crate) tuning: hex_tuning::ProjectTuning,
@@ -79,6 +80,7 @@ impl Project {
             arrangement_sections: Default::default(),
             auto_first_section: AutoFirstSection::Manual,
             track_sounds: Default::default(),
+            review_markers: Default::default(),
             arrangement_locators: Default::default(),
             mark_types: Default::default(),
             tuning: hex_tuning::ProjectTuning::default(),
@@ -123,6 +125,7 @@ impl Project {
             arrangement_sections,
             auto_first_section,
             track_sounds,
+            review_markers,
             arrangement_locators,
             mark_types,
             tuning: _,
@@ -157,6 +160,7 @@ impl Project {
             && arrangement_sections == &other.arrangement_sections
             && auto_first_section == &other.auto_first_section
             && track_sounds == &other.track_sounds
+            && review_markers == &other.review_markers
             && arrangement_locators == &other.arrangement_locators
             && mark_types == &other.mark_types
             && routing == &other.routing

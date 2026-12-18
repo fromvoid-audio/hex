@@ -91,6 +91,18 @@ fn validate_frame(tempo: &TempoMap, frame: u64) -> Result<(), Invalid> {
     tempo.frame_to_beat(frame).map(|_| ())
 }
 
+pub(crate) fn validate_markers(frames: &[u64], tempo: &TempoMap) -> Result<(), Invalid> {
+    if frames.len() > MAX_ARRANGEMENT_LOCATORS || frames.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(Invalid(
+            "review markers must be sorted, unique and within the marker limit",
+        ));
+    }
+    for &frame in frames {
+        validate_frame(tempo, frame)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn validate(locators: &[ArrangementLocator], tempo: &TempoMap) -> Result<(), Invalid> {
     for locator in locators {
         validate_frame(tempo, locator.frame)?;
@@ -117,6 +129,11 @@ pub struct ArrangementLocatorAppearance {
 }
 
 impl Project {
+    /// L bookmarks are independent of named locators, even at the same frame.
+    pub fn review_markers(&self) -> &[u64] {
+        &self.review_markers
+    }
+
     pub fn arrangement_locators(&self) -> &[ArrangementLocator] {
         &self.arrangement_locators
     }
@@ -212,6 +229,11 @@ fn insert(
 
 pub(crate) fn apply(project: &mut Project, command: SectionCommand) -> Result<Created, Invalid> {
     let id = match command {
+        SectionCommand::SetReviewMarkers(frames) => {
+            validate_markers(&frames, project.tempo_map())?;
+            project.review_markers = Arc::new(frames);
+            return Ok(Created::None);
+        }
         SectionCommand::SetLocatorReview {
             frame,
             expected,
@@ -225,6 +247,11 @@ pub(crate) fn apply(project: &mut Project, command: SectionCommand) -> Result<Cr
                 .binary_search_by_key(&frame, |l| l.frame);
             if existing.ok().map(|i| project.arrangement_locators[i].id) != expected {
                 return Err(Invalid("review locator changed"));
+            }
+            if review.is_some()
+                && let Ok(i) = project.review_markers.binary_search(&frame)
+            {
+                Arc::make_mut(&mut project.review_markers).remove(i);
             }
             match existing {
                 Ok(i) => {
@@ -388,6 +415,33 @@ pub(crate) fn splice_captured(
 mod tests {
     use super::*;
     use crate::{Command, Editor};
+
+    #[test]
+    fn review_marker_promotion_is_one_undoable_edit() {
+        let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        editor
+            .execute(SectionCommand::SetReviewMarkers(vec![0, 24000]).into())
+            .unwrap();
+        editor
+            .execute(
+                SectionCommand::SetLocatorReview {
+                    frame: 24000,
+                    expected: None,
+                    review: Some(LocatorReview {
+                        text: "check join".into(),
+                        resolved: false,
+                    }),
+                }
+                .into(),
+            )
+            .unwrap();
+        assert_eq!(editor.project().review_markers(), &[0]);
+        assert!(editor.undo());
+        assert_eq!(editor.project().review_markers(), &[0, 24000]);
+        assert!(editor.project().arrangement_locators().is_empty());
+        assert!(editor.redo());
+        assert_eq!(editor.project().review_markers(), &[0]);
+    }
 
     #[test]
     fn reviews_follow_identity_history_and_clipboard_splices() {

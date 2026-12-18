@@ -1,5 +1,5 @@
-//! Session-local review bookmarks placed with `L` at the play point.
-//! Placing or removing bookmarks never issues project edits or interrupts playback.
+//! Project review bookmarks placed with `L` at the play point.
+//! Keep the latest pointer edit visible until its ordered worker acknowledgement.
 //! Tapping `L` places a bookmark at the current play point (audible playhead while
 //! playing, or play-start position when stopped); clicking a bookmark jumps to it;
 //! holding `L` enables click-to-remove and horizontal drag-to-move.
@@ -132,6 +132,25 @@ impl Locators {
 }
 
 impl EditorView {
+    pub(super) fn edit_markers(&mut self, edit: impl FnOnce(&mut std::collections::BTreeSet<u64>)) {
+        let markers = &mut self.timeline_nav.locators;
+        let mut next = markers.review_frames.clone();
+        edit(&mut next);
+        if next == markers.review_frames {
+            return;
+        }
+        let command = hex_project::SectionCommand::SetReviewMarkers(next.iter().copied().collect());
+        let prior = std::mem::replace(&mut markers.review_frames, next);
+        let receipt = markers
+            .marker_receipt
+            .replace(super::Receipt::new(self.project_generation));
+        if !self.enqueue(super::Request::Edit(super::Command::from(command))) {
+            let markers = &mut self.timeline_nav.locators;
+            markers.review_frames = prior;
+            markers.marker_receipt = receipt;
+        }
+    }
+
     fn review_marker_play_point(&self) -> u64 {
         if self
             .audio_status()
@@ -193,7 +212,9 @@ impl EditorView {
         }
         let frame = self.review_marker_play_point();
         if self.timeline_nav.locators.review_frames.is_empty() {
-            self.timeline_nav.locators.review_frames.insert(frame);
+            self.edit_markers(|frames| {
+                frames.insert(frame);
+            });
             self.timeline_nav.locators.review_key = ReviewMarkerKey::PlacedOnDown;
             cx.notify();
         } else {
@@ -240,10 +261,9 @@ impl EditorView {
                     && self.state.is_some()
                     && !self.selection_delete_blocked()
                 {
-                    self.timeline_nav
-                        .locators
-                        .review_frames
-                        .insert(captured_frame);
+                    self.edit_markers(|frames| {
+                        frames.insert(captured_frame);
+                    });
                 }
                 cx.notify();
                 true
@@ -251,7 +271,7 @@ impl EditorView {
             ReviewMarkerKey::PlacedOnDown => true,
             ReviewMarkerKey::Editing(drag) => {
                 if let Some(drag) = drag {
-                    drag.commit(&mut self.timeline_nav.locators.review_frames, false);
+                    self.edit_markers(|frames| drag.commit(frames, false));
                 }
                 cx.notify();
                 true
@@ -314,7 +334,7 @@ impl EditorView {
                         {
                             drag.update(event.position, viewport, width);
                             drag.snap(view, event.modifiers);
-                            drag.commit(&mut view.timeline_nav.locators.review_frames, true);
+                            view.edit_markers(|frames| drag.commit(frames, true));
                             cx.notify();
                             cx.stop_propagation();
                         }

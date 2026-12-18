@@ -39,7 +39,10 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = MIDI_PATTERN_MODE_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = REVIEW_MARKERS_SCHEMA_VERSION;
+/// Schema 166 stores the sorted frame positions of L markers. Older projects
+/// had session-only markers and migrate to an empty list without a disk write.
+pub const REVIEW_MARKERS_SCHEMA_VERSION: u32 = 166;
 /// Schema 165 records pattern mode on individual Arrangement and Session MIDI
 /// clips. Earlier projects open in piano roll, including clips with trig counts.
 /// Only an explicit pattern choice requires the newer reader.

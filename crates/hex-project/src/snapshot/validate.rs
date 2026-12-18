@@ -117,6 +117,7 @@ impl Project {
             }
         }
         crate::arrangement_locators::validate(&self.arrangement_locators, self.tempo_map())?;
+        crate::arrangement_locators::validate_markers(self.review_markers(), self.tempo_map())?;
 
         // Mark types.
         if self.mark_types.len() > crate::MAX_MARK_TYPES {

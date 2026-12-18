@@ -308,6 +308,11 @@ impl Project {
         }
         crate::arrangement_locators::validate(&locators, project.tempo_map())?;
         project.arrangement_locators = Arc::new(locators);
+        crate::arrangement_locators::validate_markers(
+            &snapshot.review_markers,
+            project.tempo_map(),
+        )?;
+        project.review_markers = Arc::new(snapshot.review_markers);
         if snapshot.mark_types.len() > crate::MAX_MARK_TYPES {
             return Err(Invalid("mark type limit reached"));
         }

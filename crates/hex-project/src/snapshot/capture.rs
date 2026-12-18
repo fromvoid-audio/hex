@@ -108,6 +108,7 @@ impl Project {
                 .collect(),
             auto_first_section: self.auto_first_section.into(),
             track_sounds: self.track_sounds().to_vec(),
+            review_markers: self.review_markers().to_vec(),
             arrangement_locators: self.arrangement_locators().iter().map(Into::into).collect(),
             tuning: self.tuning,
             audio_feeds: self
