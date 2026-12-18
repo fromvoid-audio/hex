@@ -413,9 +413,7 @@ pub fn build_live_parameter_preview_batch(
                 let Some(def) = registry.definition(type_id) else {
                     return Ok(None);
                 };
-                let Ok(descriptors) =
-                    hex_lattice_contract::validated_state_descriptors(def, current.state())
-                else {
+                let Ok(descriptors) = instrument_descriptors(def, current.state()) else {
                     return Ok(None);
                 };
                 descriptors
@@ -474,6 +472,23 @@ pub fn global_native_parameter_targets(
     collect_parameter_targets(project, &[], true)
 }
 
+// Samplers can retain a compatible older encoding in the project. Descriptor
+// validation, like envelope admission, requires the registry-current state.
+fn instrument_descriptors<D: hex_lattice_contract::NativeDeviceMetadata + ?Sized>(
+    definition: &D,
+    state: &NativeDeviceState,
+) -> Result<Vec<hex_lattice_contract::ParameterDescriptor>, hex_lattice_contract::DeviceContractError>
+{
+    let migrated;
+    let current = if state.state_version() == definition.state_version() {
+        state
+    } else {
+        migrated = definition.migrate_state(state)?;
+        &migrated
+    };
+    hex_lattice_contract::validated_state_descriptors(definition, current)
+}
+
 fn collect_parameter_targets(
     project: &hex_project::Project,
     tracks: &[hex_project::TrackId],
@@ -504,7 +519,7 @@ fn collect_parameter_targets(
                 let Some(def) = instrument_registry.definition(device.state().type_id()) else {
                     return Ok(());
                 };
-                hex_lattice_contract::validated_state_descriptors(def, device.state())
+                instrument_descriptors(def, device.state())
                     .map_err(|_| Invalid("instrument descriptor metadata is invalid"))?
             }
             NativeDeviceClass::MidiProcessor => {
