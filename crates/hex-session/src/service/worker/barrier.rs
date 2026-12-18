@@ -21,6 +21,7 @@ fn is_rate_replacement(request: &Request, session: &Session) -> bool {
 fn requires_recovery_flush(request: &Request, session: &Session) -> bool {
     match request {
         Request::SaveNew(_)
+        | Request::CollectSamples(_)
         | Request::SaveVersion(_)
         | Request::SaveProjectAs { .. }
         | Request::SaveCurrent
@@ -103,6 +104,7 @@ impl WorkerLoop {
             && matches!(
                 &queued.request,
                 Request::SaveNew(_)
+                    | Request::CollectSamples(_)
                     | Request::SaveVersion(_)
                     | Request::SaveProjectAs { .. }
                     | Request::SaveCurrent

@@ -195,6 +195,14 @@ const COMMANDS: &[CommandEntry] = &[
         SaveAsProject
     ),
     action_cmd!(
+        "collect-samples",
+        File,
+        "collect samples",
+        "",
+        "save copy external audio media portable project folder",
+        CollectSamples
+    ),
+    action_cmd!(
         "import-audio",
         File,
         "import audio…",

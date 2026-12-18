@@ -507,6 +507,7 @@ actions!(
         CancelTuningName,
         SaveProject,
         SaveAsProject,
+        CollectSamples,
         SaveAsDefaultTemplate,
         ResetDefaultTemplate,
         InstallUpdateOnQuit,

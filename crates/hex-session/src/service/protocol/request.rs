@@ -744,6 +744,9 @@ pub enum Request {
     /// Ordinary desktop Save. Supply the chosen base only for an untitled
     /// document. Reuse the latest build for one hour, then advance once.
     SaveVersion(Option<PathBuf>),
+    /// Save a fresh numbered build with all used sample files in the project.
+    /// Only untitled projects supply a chosen path.
+    CollectSamples(Option<PathBuf>),
     /// Desktop Save As with project-folder placement and managed samples.
     SaveProjectAs {
         path: PathBuf,

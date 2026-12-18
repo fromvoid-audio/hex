@@ -92,6 +92,7 @@ pub(super) fn publish_as(
         source_document,
         recovery_path,
         cancellation,
+        false,
     )
 }
 
@@ -102,16 +103,43 @@ fn publish_destination(
     source_document: Option<&DocumentHandle>,
     recovery_path: Option<&Path>,
     cancellation: &RequestCancellation,
+    collect: bool,
 ) -> Result<(DocumentHandle, SaveCurrentCommit), String> {
+    let mut collected = source_document
+        .map(|doc| doc.collected.clone())
+        .unwrap_or_default();
+    let prepare = |root: Option<&Path>| {
+        let original = collect.then(|| Arc::clone(&project));
+        let image = Image::new(
+            project,
+            root,
+            source_document,
+            recovery_path,
+            Some(cancellation),
+        )?;
+        if let Some(original) = original {
+            return image.include_external(&original, &mut collected, cancellation);
+        }
+        // Save As can target a loose file outside a managed project folder.
+        // Resolve aliases against the previous folder until a copy is published.
+        if let Some(document) = source_document {
+            for (id, (original, path)) in &mut collected {
+                if let Some(local) = document.collected_path(*id, original) {
+                    *path = image
+                        .project
+                        .asset(*id)
+                        .filter(|asset| {
+                            asset.path().is_relative() && asset.path().starts_with(SAMPLES)
+                        })
+                        .map_or(local, |asset| asset.path().to_path_buf());
+                }
+            }
+        }
+        Ok(image)
+    };
     match destination {
         Destination::File(path) => {
-            let image = Image::for_document(
-                project,
-                &path,
-                source_document,
-                recovery_path,
-                Some(cancellation),
-            )?;
+            let image = prepare(project_folder::root_for_document(&path).map_err(display)?)?;
             image.collect(cancellation)?;
             let (mut handle, commit) = if replace_existing {
                 save_document_as(path, &image.project)?
@@ -120,12 +148,13 @@ fn publish_destination(
                     hex_storage::save_new_with_outcome(path, &image.project).map_err(display)?;
                 super::bind_new_save(outcome, &image.project)
             };
+            handle.collected = collected;
             handle.relocated_media = image.relocated_media;
             Ok((handle, commit))
         }
         Destination::Folder(folder) => {
             let image = (|| {
-                let image = Image::new(project, Some(folder.root()), source_document, recovery_path, Some(cancellation))?;
+                let image = prepare(Some(folder.root()))?;
                 image.collect_into_folder(&folder, cancellation)?;
                 Ok::<_, String>(image)
             })()
@@ -139,6 +168,7 @@ fn publish_destination(
                 .publish(&image.project, || cancellation.is_cancelled())
                 .map_err(display)?;
             let (mut handle, commit) = super::bind_new_save(outcome, &image.project);
+            handle.collected = collected;
             handle.relocated_media = image.relocated_media;
             Ok((handle, commit))
         }
@@ -148,6 +178,22 @@ fn publish_destination(
 /// Live media paths keep their original owners and history. This save-only
 /// map follows the sources that moved with a recognized project folder.
 pub(crate) type RelocatedMedia = BTreeMap<PathBuf, PathBuf>;
+
+/// Bind copies to the exact source and asset, so edits, Undo, and recovery
+/// keep using the collected file without replacing resident audio or history.
+pub(crate) type CollectedSamples = BTreeMap<hex_project::AssetId, (PathBuf, PathBuf)>;
+
+impl DocumentHandle {
+    pub(in crate::service) fn collected_path(
+        &self,
+        id: hex_project::AssetId,
+        source: &Path,
+    ) -> Option<PathBuf> {
+        let (original, relative) = self.collected.get(&id)?;
+        let root = self.path.parent()?;
+        (original == source).then(|| root.join(relative))
+    }
+}
 
 pub(super) struct Image {
     pub(super) project: Arc<Project>,
@@ -226,6 +272,25 @@ impl Image {
         recovery_path: Option<&Path>,
         fingerprint_cancel: Option<&RequestCancellation>,
     ) -> Result<Self, String> {
+        let mut project = project;
+        if let Some(document) = source_document.filter(|doc| !doc.collected.is_empty()) {
+            let paths = project
+                .assets()
+                .filter_map(|asset| {
+                    Some((
+                        asset.id(),
+                        document.collected_path(asset.id(), asset.path())?,
+                    ))
+                })
+                .collect::<Vec<_>>();
+            if !paths.is_empty() {
+                project = Arc::new(
+                    Arc::unwrap_or_clone(project)
+                        .with_asset_paths(paths)
+                        .map_err(display)?,
+                );
+            }
+        }
         let mut relocated_media = source_document
             .map(|document| document.relocated_media.clone())
             .unwrap_or_default();
@@ -359,6 +424,80 @@ impl Image {
             samples,
             relocated_media,
         })
+    }
+
+    /// Complete the existing generated-media plan. Use one immutable target
+    /// per source, preserving the filename even for same-named library files.
+    fn include_external(
+        mut self,
+        original: &Project,
+        collected: &mut CollectedSamples,
+        cancellation: &RequestCancellation,
+    ) -> Result<Self, String> {
+        let root = self
+            .root
+            .as_deref()
+            .ok_or("choose a project folder before collecting samples")?;
+        let canonical_root = root.canonicalize().map_err(display)?;
+        let queued = self
+            .samples
+            .iter()
+            .map(|(_, path)| Path::new(SAMPLES).join(path))
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut copies = BTreeMap::new();
+        let mut paths = Vec::new();
+        for asset in self.project.assets() {
+            if cancellation.is_cancelled() {
+                return Err("project save cancelled".into());
+            }
+            let source = asset.path();
+            let missing = || {
+                format!(
+                    "locate missing sample {} before collecting",
+                    hex_storage::text::verbatim(source.display())
+                )
+            };
+            if self.project.asset_offline(asset.id()) {
+                return Err(missing());
+            }
+            let path = if queued.contains(source) {
+                source.to_path_buf()
+            } else {
+                let file = root.join(source).canonicalize().map_err(|_| missing())?;
+                if !file.is_file() {
+                    return Err(missing());
+                }
+                if let Some(local) = relative_inside(&file, &canonical_root) {
+                    local.to_path_buf()
+                } else {
+                    let name = file.file_name().ok_or("sample needs a filename")?;
+                    let relative = copies.entry(file.clone()).or_insert_with(|| {
+                        let relative = Path::new("imported")
+                            .join(asset.id().value().to_string())
+                            .join(name);
+                        self.samples.push((file.clone(), relative.clone()));
+                        relative
+                    });
+                    Path::new(SAMPLES).join(relative)
+                }
+            };
+            let live = original
+                .asset(asset.id())
+                .ok_or("missing source for sample collection")?
+                .path();
+            collected.insert(asset.id(), (live.to_path_buf(), path.clone()));
+            if path != source {
+                paths.push((asset.id(), path));
+            }
+        }
+        if !paths.is_empty() {
+            self.project = Arc::new(
+                Arc::unwrap_or_clone(self.project)
+                    .with_asset_paths(paths)
+                    .map_err(display)?,
+            );
+        }
+        Ok(self)
     }
 
     pub(super) fn collect(&self, cancellation: &RequestCancellation) -> Result<(), String> {

@@ -10,6 +10,7 @@ pub(crate) struct DocumentHandle {
     pub(crate) saved_quality: hex_engine::SavedOperatorQuality,
     saved_media: Vec<PathBuf>,
     pub(crate) root_identity: Option<hex_storage::project_folder::RootIdentity>,
+    pub(crate) collected: project_save::CollectedSamples,
     pub(crate) relocated_media: project_save::RelocatedMedia,
 }
 
@@ -31,6 +32,7 @@ impl DocumentHandle {
             root_identity: hex_storage::project_folder::RootIdentity::for_document(&path)
                 .ok()
                 .flatten(),
+            collected: Default::default(),
             relocated_media: Default::default(),
             build_start: hex_storage::project_name::build_start(&path),
             path,
@@ -183,6 +185,7 @@ pub(crate) fn apply_current_save_outcome(
 ) -> SaveCurrentCommit {
     let (mut bound, commit) = bind_replaced_save(outcome, project);
     bound.build_start = document.build_start;
+    bound.collected = std::mem::take(&mut document.collected);
     bound.relocated_media = std::mem::take(&mut document.relocated_media);
     *document = bound;
     commit
@@ -258,6 +261,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
         request @ (Request::SaveNew(_)
         | Request::SaveProjectAs { .. }
+        | Request::CollectSamples(_)
         | Request::SaveVersion(_)) => {
             ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::Save {
                 confirmation_required: false,
@@ -277,6 +281,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 Ok(project) => {
                     let source = ctx.worker.doc.document.as_ref();
                     let recovery = ctx.worker.doc.recovery.as_deref();
+                    let collect = matches!(request, Request::CollectSamples(_));
                     let result = match request {
                         // A stale UI compatibility flag must still surface the
                         // existing older-format decision before saving.
@@ -288,8 +293,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             });
                             Err("older project format · choose save as or confirm overwrite".into())
                         }
-                        Request::SaveVersion(base) => project_save::save_version(
-                            base, project, source, recovery, &save_cancellation,
+                        Request::CollectSamples(base) | Request::SaveVersion(base) => project_save::save_version(
+                            base, project, source, recovery, &save_cancellation, collect,
                         ),
                         Request::SaveNew(ref path) | Request::SaveProjectAs { ref path, .. } => {
                             absolute_document_path(path).and_then(|path| {
@@ -331,7 +336,12 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                     },
                                 ),
                             );
-                            ctx.outcome.status = Some(commit.status);
+                            ctx.outcome.status =
+                                Some(if collect && commit.status == save_status::SAVED {
+                                    "samples collected · project saved".into()
+                                } else {
+                                    commit.status
+                                });
                         }
                         Err(reason) => ctx.outcome.error = Some(reason),
                     }

@@ -66,6 +66,7 @@ fn prepare_save_path(mut path: PathBuf) -> Result<PathBuf, String> {
 }
 
 enum SavePicker {
+    Collect,
     Version,
     SaveAs,
     Copy(committed_copy::Intent),
@@ -101,6 +102,30 @@ impl EditorView {
                 self.status = "saving project".into();
             }
             SaveAdmission::Reject(message) => self.error = Some(message.into()),
+        }
+    }
+
+    pub(super) fn collect_samples(&mut self, cx: &mut Context<Self>) {
+        if !super::device_panel::finalize_controls(self, cx) {
+            return;
+        }
+        if self.state.is_none() {
+            self.error = Some("project is still loading".into());
+            return;
+        }
+        match self.save_admission() {
+            SaveAdmission::Current => self.start_collection(None),
+            SaveAdmission::ChoosePath => self.choose_save_path(SavePicker::Collect, cx),
+            SaveAdmission::AlreadySaving => self.status = "saving project".into(),
+            SaveAdmission::Reject(message) => self.error = Some(message.into()),
+        }
+    }
+
+    fn start_collection(&mut self, path: Option<PathBuf>) {
+        if self.submit_project_save(Request::CollectSamples(path)) {
+            self.persistence.saving_project = true;
+            self.status = "collecting samples".into();
+            self.error = None;
         }
     }
 
@@ -342,7 +367,7 @@ impl EditorView {
                             if let SavePicker::Copy(intent) = picker {
                                 view.submit_committed_copy(intent, path);
                             } else if super::device_panel::finalize_controls(view, cx) {
-                                view.begin_save_new(path, matches!(picker, SavePicker::Version));
+                                view.begin_save_new(path, picker);
                             }
                         }
                         Ok(Err(error)) => {
@@ -382,7 +407,7 @@ impl EditorView {
         )
     }
 
-    fn begin_save_new(&mut self, path: PathBuf, versioned: bool) {
+    fn begin_save_new(&mut self, path: PathBuf, picker: SavePicker) {
         // The OS replace prompt confirmed only the exact chosen path. Pass
         // `extension_added` to the session worker so the existence/collision
         // check runs off the UI thread atomically with save admission.
@@ -394,7 +419,10 @@ impl EditorView {
                 return;
             }
         };
-        let request = if versioned {
+        if matches!(picker, SavePicker::Collect) {
+            return self.start_collection(Some(path));
+        }
+        let request = if matches!(picker, SavePicker::Version) {
             Request::SaveVersion(Some(path))
         } else {
             Request::SaveProjectAs {

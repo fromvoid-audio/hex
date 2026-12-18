@@ -1,9 +1,9 @@
 //! Native application menus dispatch the editor's existing guarded actions.
 use super::{
-    AddMidiClip, AddMidiTrack, AddTrack, CancelUpdate, CloseWindow, ExportProject, ImportAudio,
-    InstallUpdateOnQuit, NewProject, OpenAutomationRecovery, OpenCommandPalette, OpenProject,
-    OpenRecentProject, OpenRelinkedProject, OpenSettings, PanTimelineLeft, PanTimelineRight,
-    QuitFromMenu, RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject,
+    AddMidiClip, AddMidiTrack, AddTrack, CancelUpdate, CloseWindow, CollectSamples, ExportProject,
+    ImportAudio, InstallUpdateOnQuit, NewProject, OpenAutomationRecovery, OpenCommandPalette,
+    OpenProject, OpenRecentProject, OpenRelinkedProject, OpenSettings, PanTimelineLeft,
+    PanTimelineRight, QuitFromMenu, RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject,
     RecoverUntitledProject, Redo, RemoveTrack, ResetDefaultTemplate, SaveAndRestartForUpdate,
     SaveAsDefaultTemplate, SaveAsProject, SaveProject, SplitClip, ToggleObjectTimeSelection,
     ToggleUndoHistory, Undo, WaveformZoomIn, WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
@@ -120,6 +120,7 @@ fn application_menus_with_history(
                 MenuItem::separator(),
                 MenuItem::action(theme::text("save"), SaveProject),
                 MenuItem::action(theme::text("save as…"), SaveAsProject),
+                MenuItem::action(theme::text("collect samples"), CollectSamples),
                 MenuItem::action(
                     theme::text("save as default template"),
                     SaveAsDefaultTemplate,

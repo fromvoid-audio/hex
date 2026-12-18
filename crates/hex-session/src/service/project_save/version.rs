@@ -33,6 +33,7 @@ pub(in crate::service) fn save_version(
     source: Option<&DocumentHandle>,
     recovery: Option<&Path>,
     cancellation: &RequestCancellation,
+    collect: bool,
 ) -> Result<(DocumentHandle, SaveCurrentCommit), String> {
     let destination = match (chosen, source) {
         (Some(path), None) => {
@@ -45,12 +46,28 @@ pub(in crate::service) fn save_version(
                 .token
                 .check_unchanged(&handle.path)
                 .map_err(display)?;
-            Destination::File(next_version(&handle.path, cancellation)?)
+            let version = next_version(&handle.path, cancellation)?;
+            if collect
+                && project_folder::root_for_document(&handle.path)
+                    .map_err(display)?
+                    .is_none()
+            {
+                Destination::prepare_version(version.clone(), &version).map_err(display)?
+            } else {
+                Destination::File(version)
+            }
         }
         _ => return Err("project changed · retry saving".into()),
     };
-    let (mut handle, commit) =
-        publish_destination(destination, false, project, source, recovery, cancellation)?;
+    let (mut handle, commit) = publish_destination(
+        destination,
+        false,
+        project,
+        source,
+        recovery,
+        cancellation,
+        collect,
+    )?;
     start_build(&mut handle);
     Ok((handle, commit))
 }

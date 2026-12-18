@@ -17,7 +17,7 @@ impl PreparedCheckpoint {
         Ok(Self {
             path: checkpoint_path(context.document, context.untitled)?,
             untitled: context.document.is_none(),
-            image: SaveImage::capture(context.session, context.base)?,
+            image: SaveImage::capture_bound(context.session, context.base, context.document)?,
         })
     }
 
@@ -101,6 +101,14 @@ impl SaveImage {
         session: &Session,
         document_base: Option<&Path>,
     ) -> Result<Self, String> {
+        Self::capture_bound(session, document_base, None)
+    }
+
+    fn capture_bound(
+        session: &Session,
+        document_base: Option<&Path>,
+        document: Option<&DocumentHandle>,
+    ) -> Result<Self, String> {
         let project = session.project_arc();
         let mut asset_overrides = Vec::new();
         for metadata in project.assets() {
@@ -145,6 +153,14 @@ impl SaveImage {
             } else {
                 None
             };
+            let override_path = document
+                .and_then(|doc| {
+                    doc.collected_path(
+                        metadata.id(),
+                        override_path.as_deref().unwrap_or(metadata.path()),
+                    )
+                })
+                .or(override_path);
             if override_source.is_some() || override_path.is_some() {
                 asset_overrides.push(AssetSaveOverride {
                     id: metadata.id(),
