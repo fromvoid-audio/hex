@@ -1,22 +1,41 @@
 # hex
 
-hex is a native Rust digital audio workstation using GPUI and CPAL, currently in active alpha for macOS arm64.
+hex is a digital audio workstation for macOS. Record audio and MIDI, play clips together in the console, and arrange them into a song. You can also build your own tuning and hear how it changes a melody.
 
-![hex arrangement view](docs/screenshots/arrangement.png)
+**[Download hex for Apple silicon](https://github.com/fromvoid-audio/hex/releases/latest)** · [User manual (PDF)](https://github.com/fromvoid-audio/hex/releases/latest/download/hex-manual.pdf) · [Report a bug or suggest an idea](https://github.com/fromvoid-audio/hex/issues)
 
-- Arrange audio and MIDI tracks alongside a clip/scene Session view.
-- Mix with built-in native devices and hosted VST3 plug-ins, with MTS-ESP tuning support.
-- Render projects from the CLI or launch the desktop app directly from source.
+Choose the **.dmg** under **Assets**, open it, and drag hex into Applications. The same release includes an offline HTML manual. **hex is in active alpha.** Start with a new project or a copy of a song you want to keep.
 
-## Build
+![Audio and MIDI tracks in the hex arrangement](docs/screenshots/arrangement.png)
 
-**First time building hex?** Choose your computer for installation steps, copy-and-paste commands and troubleshooting.
+## Make your first loop
+
+1. Choose **file → new project** and check your audio output in **hex → settings**.
+2. Drag a WAV file from Finder onto the arrangement.
+3. Click the clip header and press **W** to loop it. Press **Space** to play or stop.
+
+With the loop playing, select an empty track and press **⌘⌥B** if the browser is hidden. Click a short sample and tap **Return** in time with the beat. Each tap places a clip in the arrangement. Try a hi-hat on the offbeats.
+
+## Explore hex
+
+- **Play clips together.** Press **Tab** to switch between the arrangement and the console. Launch individual clips or a whole scene, then mix the tracks with built-in devices and VST3 plug-ins.
+- **Explore a different tuning.** Press **⌘⌥T** to open the tuning editor. Move a scale degree and audition the interval with the built-in synth. Compatible VST3 instruments can follow it through MTS-ESP.
+- **Share a mix.** Export the song as audio or render stems to take into another session.
+
+## Help shape hex
+
+[Search existing issues](https://github.com/fromvoid-audio/hex/issues) or [open an issue](https://github.com/fromvoid-audio/hex/issues/new). Tell me what you were trying to make and where you got stuck. The [contributor guide](CONTRIBUTING.md) covers bug reports, workflow ideas, manual corrections and code changes.
+
+## Build from source
+
+hex is a native Rust application built with GPUI and CPAL. Follow the setup instructions for your platform.
 
 - [macOS on Apple silicon](docs/build.md#macos) — primary development platform
 - [Linux on Ubuntu 24.04 LTS](docs/build.md#linux) — experimental
 - [Windows 11 on Intel or AMD](docs/build.md#windows) — experimental
 
-### macOS quick reference
+<details>
+<summary>macOS build and launch commands</summary>
 
 Install Xcode Command Line Tools and Rustup, then run these commands from the hex folder. The `./launch` shortcuts also use Python 3.
 
@@ -25,13 +44,13 @@ cargo run --release --locked            # build and run hex
 cargo run --release --locked -- --demo  # launch with the demo session
 cargo build --release --locked          # build release binary only
 ./launch                                # pull, build, and run a temporary macOS hex.app
-./launch --installed                    # run the previously installed macOS hex.app
+./launch --installed                    # run the local development bundle (artifacts/hex.app)
 ./launch --source                       # pull and run the bare optimized executable
 ```
 
 Source launches stop if updating the checkout requires merging or rebasing your commits.
 
-Run `python3 scripts/local-ci.py` to execute local checks.
+</details>
 
 ## About
 
@@ -39,19 +58,7 @@ I’m [PORTALSURFER](https://soundcloud.com/portalsurfer). I make music and buil
 
 I build this software for myself first and foremost and offer no guarantees of support. That said, I welcome code, documentation, and interesting ideas, and I’m happy to add them when we align on the direction.
 
----
-
-Copyright wasn't just inconvenienced by AI; perhaps it was always the wrong bet.
-
-We treated ideas like property, then acted surprised when progress slowed and wealth pooled upward. But evolution has always followed a simple pattern: copying, mutation, and selection. Ideas, like living things, develop through variation and iteration.
-
-Perhaps the mistake was never copying, but our insistence on preventing it.
-
-Soon, software will be something we simply wish into existence, endlessly adapting to our needs. When creation becomes abundant, artificial scarcity loses its purpose.
-
-fromvoid is built in the open, not as charity, but as a refusal to restrict the evolution of ideas.
-
-Copy. Mutate. Select. Repeat.
+[Read the fromvoid manifesto](MANIFESTO.md)
 
 ## Support
 
@@ -61,4 +68,4 @@ If you’d like to help cover development costs, you can chip in on Ko-fi:
 
 ---
 
-[Development workflow](docs/development-workflow.md) · [Local CI](docs/local-ci.md) · [AGENTS.md](AGENTS.md) · [Attribution](ATTRIBUTION.md)
+[MIT license](LICENSE) · [Development workflow](docs/development-workflow.md) · [Local CI](docs/local-ci.md) · [AGENTS.md](AGENTS.md) · [Attribution](ATTRIBUTION.md)
