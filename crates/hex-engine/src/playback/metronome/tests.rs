@@ -267,3 +267,44 @@ fn page_and_observer_rendering_mix_the_same_monitor_click() {
         assert_eq!(output, expected);
     }
 }
+
+#[test]
+fn fractional_beat_clicks_stay_clock_locked_through_delayed_loop_wraps() {
+    for (rate, bpm) in [(44_100_u32, 137_u64), (48_000, 140), (96_000, 173)] {
+        let timing = PreparedTempoMap::prepare(
+            TempoMap::constant(rate, Tempo::new((bpm * 1_000_000) as u32).unwrap()).unwrap(),
+            rate,
+        )
+        .unwrap();
+        let meter =
+            MeterMap::new(vec![MeterPoint::new(BeatTime::ZERO, Meter::COMMON_TIME)]).unwrap();
+        // Seek near a distant downbeat. Wrap mid-click, while its head is
+        // still in flight through Main, and retrigger on the loop downbeat.
+        let frame = |beat: u64| (beat * 60 * u64::from(rate) + bpm / 2) / bpm;
+        let start = frame(100_000);
+        let end = frame(100_001) + 37;
+        let region = LoopRegion::new(start, end, true).unwrap();
+        let span = (end - start) as usize;
+        let latency = 211;
+        for block in [97, 128, 512] {
+            let mut click = Metronome::prepare(rate, latency).unwrap();
+            click.set_enabled(true);
+            let mut audio = vec![[0.0; 2]; span * 3 + latency as usize];
+            let mut cursor = start;
+            for chunk in audio.chunks_mut(block) {
+                click.mix(&timing, &meter, cursor, Some(region), chunk);
+                cursor = start + (cursor - start + chunk.len() as u64) % (end - start);
+            }
+            assert!(audio[..latency as usize].iter().all(|s| *s == [0.0; 2]));
+            for cycle in audio[latency as usize..].chunks_exact(span) {
+                assert_eq!(cycle[0], [0.16; 2]);
+                assert_eq!(cycle[span - 37], [0.10; 2]);
+                assert!(
+                    cycle[rate as usize / 50..span - 37]
+                        .iter()
+                        .all(|s| *s == [0.0; 2])
+                );
+            }
+        }
+    }
+}

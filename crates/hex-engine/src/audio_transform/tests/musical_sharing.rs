@@ -400,3 +400,84 @@ fn default_transform_cache_retains_over_256_distinct_entries_without_thrashing()
         assert!(MAX_CACHED_TRANSFORMS >= 2_048);
     }
 }
+
+#[test]
+fn duplicated_tracks_stay_clock_locked_across_tempo_changes() {
+    use hex_project::{ClipCommand, TrackCommand};
+    for (rate, bpm) in [(44_100_u32, 137_u64), (48_000, 140)] {
+        let frames = u64::from(rate) / 2;
+        let mut editor = Editor::new(Project::new(rate).unwrap(), 32).unwrap();
+        let mut media = BTreeMap::new();
+        // One track is arranged at 120 BPM before changing tempo. Build the
+        // other afterwards. The right channels must null, the left proves
+        // both silence and common-mode timing errors cannot pass unnoticed.
+        for (index, impulse) in [[0.25, 0.25], [0.0, -0.25]].into_iter().enumerate() {
+            let Created::Imported { clip, asset, .. } = editor
+                .execute(Command::from(ClipCommand::ImportAudioTrack {
+                    name: format!("track {index}"),
+                    path: format!("track-{index}.wav").into(),
+                    sample_rate: rate,
+                    frames,
+                }))
+                .unwrap()
+            else {
+                panic!("import")
+            };
+            let mut pcm = vec![[0.0; 2]; frames as usize];
+            pcm[0] = impulse;
+            media.insert(asset, Audio::new(rate, pcm).unwrap());
+            editor
+                .execute(Command::from(ClipCommand::SetClipFades {
+                    clip,
+                    fade_in: 0,
+                    fade_out: 0,
+                }))
+                .unwrap();
+            let settings = default_audio_warp(
+                editor.project().clip(clip).unwrap(),
+                editor.project().tempo_map(),
+                WarpMode::RePitch,
+            )
+            .unwrap();
+            editor
+                .execute(Command::from(ClipCommand::SetAudioClipWarp {
+                    clip,
+                    settings: Some(settings),
+                }))
+                .unwrap();
+            if index == 1 {
+                editor
+                    .execute(Command::from(TrackCommand::SetProjectTempo {
+                        tempo: Tempo::new((bpm * 1_000_000) as u32).unwrap(),
+                    }))
+                    .unwrap();
+            }
+            let mut last = clip;
+            for _ in 1..16 {
+                let Created::Clips { first, .. } = editor
+                    .execute(Command::from(ClipCommand::DuplicateClips(vec![last])))
+                    .unwrap()
+                else {
+                    panic!("duplicate")
+                };
+                last = first;
+            }
+        }
+        let revision = prepare(&editor, &media, &AudioTransformPreparation::default());
+        for beat in 0..16 {
+            let frame = (beat * 60 * u64::from(rate) + bpm / 2) / bpm;
+            let lead = frame.min(128);
+            for block in [128, 97] {
+                let audio = render(&revision, frame - lead, lead as usize + 32, block);
+                assert!(
+                    audio[lead as usize][0] > 0.1,
+                    "{rate} beat {beat} frame {frame}"
+                );
+                assert!(
+                    audio.iter().all(|sample| sample[1] == 0.0),
+                    "{rate} beat {beat} frame {frame} block {block}"
+                );
+            }
+        }
+    }
+}

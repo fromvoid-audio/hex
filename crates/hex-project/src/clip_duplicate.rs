@@ -1,7 +1,8 @@
 //! Whole-selection duplication beside the canonical group placement owner.
 //!
-//! The earliest selected start lands at the latest selected end. MIDI-only
-//! groups translate in exact beats; audio/mixed groups retain the existing
+//! The earliest selected start lands at the latest selected end. Groups with
+//! only live beat placements translate in exact beats. Groups containing
+//! frame-based, frozen or retained processing keep the existing
 //! frame-displacement and warped-audio move policy, rounding the shared end
 //! outward so quantization cannot overwrite a selected original. Gaps do not overwrite.
 use crate::{
@@ -55,7 +56,7 @@ fn apply_mode(project: &mut Project, ids: Vec<ClipId>, alias: bool) -> Result<Cr
         return Err(Invalid("clip duplication contains duplicate ids"));
     }
     let mut found = 0;
-    let mut audio_anchor = None;
+    let mut frame_anchor = None;
     let mut frame_start = u64::MAX;
     let mut frame_end = 0;
     let mut beat_start = u64::MAX;
@@ -63,13 +64,31 @@ fn apply_mode(project: &mut Project, ids: Vec<ClipId>, alias: bool) -> Result<Cr
     for track in project.tracks() {
         for clip in track.clips().iter().filter(|c| selected.contains(&c.id())) {
             found += 1;
+            // Inverting each rounded destination frame loses the fractional
+            // beat remainder. Repeated duplicates would accumulate that error.
+            if let Some(edit) = clip.audio_edit()
+                && edit.processing_projection.is_none()
+                && let Some(start) = edit.live_musical_start()
+            {
+                let length = edit
+                    .placement
+                    .map_or(edit.view_end - edit.view_start, |p| p.outer_length.length());
+                beat_start = beat_start.min(start.raw());
+                beat_end = beat_end.max(
+                    start
+                        .raw()
+                        .checked_add(length)
+                        .ok_or(Invalid("duplicate audio beat end overflow"))?,
+                );
+            } else {
+                frame_anchor.get_or_insert((clip.id(), track.id(), clip.start()));
+            }
             frame_start = frame_start.min(clip.start());
             frame_end = frame_end.max(
                 clip.start()
                     .checked_add(clip.duration())
                     .ok_or(Invalid("duplicate audio end overflow"))?,
             );
-            audio_anchor.get_or_insert((clip.id(), track.id(), clip.start()));
         }
         for clip in track
             .midi_clips()
@@ -89,7 +108,7 @@ fn apply_mode(project: &mut Project, ids: Vec<ClipId>, alias: bool) -> Result<Cr
     if found != ids.len() {
         return Err(Invalid("selected arrangement clip no longer exists"));
     }
-    let incoming = if let Some((anchor, track, start)) = audio_anchor {
+    let incoming = if let Some((anchor, track, start)) = frame_anchor {
         for row in project.tracks() {
             for clip in row
                 .midi_clips()
@@ -135,6 +154,24 @@ fn apply_mode(project: &mut Project, ids: Vec<ClipId>, alias: bool) -> Result<Cr
             .try_reserve_exact(ids.len())
             .map_err(|_| Invalid("could not reserve duplicate clip metadata"))?;
         for track in project.tracks() {
+            for clip in track.clips().iter().filter(|c| selected.contains(&c.id())) {
+                let mut copy = clip.clone();
+                let edit = copy
+                    .audio_edit_mut()
+                    .ok_or(Invalid("musical audio edit missing"))?;
+                let start = edit
+                    .live_musical_start()
+                    .ok_or(Invalid("musical audio start missing"))?;
+                edit.timing = crate::AudioClipTiming::Musical(crate::clip_group::shifted_beat(
+                    start,
+                    i128::from(span),
+                )?);
+                crate::audio_edit::project_clip(&mut copy, project.tempo_map())?;
+                incoming.push(ClipGroupPreview {
+                    track: track.id(),
+                    content: ClipGroupContent::Audio(copy),
+                });
+            }
             for clip in track
                 .midi_clips()
                 .iter()
@@ -194,6 +231,78 @@ mod tests {
         let mut project = Project::new(48_000).unwrap();
         assert!(apply(&mut project, Vec::new()).is_err());
         assert!(apply(&mut project, vec![ClipId(1), ClipId(1)]).is_err());
+    }
+
+    #[test]
+    fn musical_audio_and_midi_duplicate_at_the_same_exact_beat() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Imported { clip, .. } = editor
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+                name: "pulse".into(),
+                path: "pulse.wav".into(),
+                sample_rate: 48_000,
+                frames: 24_000,
+            }))
+            .unwrap()
+        else {
+            panic!("import")
+        };
+        let warp = crate::default_audio_warp(
+            editor.project().clip(clip).unwrap(),
+            editor.project().tempo_map(),
+            crate::WarpMode::RePitch,
+        )
+        .unwrap();
+        editor
+            .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(warp),
+            }))
+            .unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "notes".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::Clip(notes) = editor
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::ONE,
+            }))
+            .unwrap()
+        else {
+            panic!("notes")
+        };
+        editor
+            .execute(Command::from(crate::TrackCommand::SetProjectTempo {
+                tempo: crate::Tempo::new(140_000_000).unwrap(),
+            }))
+            .unwrap();
+        let mut before = editor.project().snapshot();
+        editor
+            .execute(Command::from(crate::ClipCommand::DuplicateClips(vec![
+                clip, notes,
+            ])))
+            .unwrap();
+        let tracks = editor.project().tracks();
+        assert_eq!(
+            tracks[0].clips()[1]
+                .audio_edit()
+                .unwrap()
+                .live_musical_start(),
+            Some(BeatTime::ONE)
+        );
+        assert_eq!(tracks[1].midi_clips()[1].start(), BeatTime::ONE);
+        let after = editor.project().snapshot();
+        assert!(editor.undo());
+        before.next_id = after.next_id; // Undo never recycles allocated clip IDs.
+        assert_eq!(editor.project().snapshot(), before);
+        assert!(editor.redo());
+        assert_eq!(editor.project().snapshot(), after);
     }
 
     #[test]
