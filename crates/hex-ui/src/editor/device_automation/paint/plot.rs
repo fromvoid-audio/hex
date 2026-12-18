@@ -96,7 +96,7 @@ pub(super) fn plot(
                     let mut has_segments = false;
                     let end = viewport.end().unwrap_or(viewport.start);
                     let tip = entity.read(cx).visit_native_automation_preview(
-                        target,
+                        &entry,
                         revision,
                         &project,
                         |(start, start_value), (finish, end_value)| {

@@ -2604,19 +2604,18 @@ fn eq_node_drag_records_changed_axes_as_one_undoable_pass(cx: &mut TestAppContex
                     view.has_recorded_parameter_preview(eq, kind),
                     "missing live accent for {kind:?}"
                 );
-                let target = crate::editor::device_automation::Entry::read(
+                let entry = crate::editor::device_automation::Entry::read(
                     &state.project,
                     view.project_generation,
                     owner,
                     device,
                     kind,
                 )
-                .unwrap()
-                .target;
+                .unwrap();
                 let mut segments = 0;
                 assert!(
                     view.visit_native_automation_preview(
-                        target,
+                        &entry,
                         state.revision,
                         &state.project,
                         |_, _| segments += 1

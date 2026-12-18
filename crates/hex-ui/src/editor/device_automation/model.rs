@@ -592,7 +592,7 @@ impl Entry {
         }
     }
 
-    pub(super) fn is_discrete(&self) -> bool {
+    pub(in crate::editor) fn is_discrete(&self) -> bool {
         if let EntryMetadata::Vst3 { steps } = self.metadata {
             return steps != 0;
         }
