@@ -416,11 +416,7 @@ impl SessionPlayback {
                 .get_mut(old_index)
                 .ok_or(SessionPlaybackError::DeviceRuntime)? =
                 !old_chain.committed_range_is_quiescent(suffix_start..old_chain.len());
-            let candidate_index = self
-                .route_state
-                .routes
-                .iter()
-                .position(|route| route.id == old_route.id);
+            let candidate_index = routes.candidate_index(old_index);
             let detached = candidate_index.is_none_or(|candidate_index| {
                 let Some(candidate_track) =
                     self.revision.arrangement().tracks().get(candidate_index)

@@ -105,11 +105,7 @@ impl SessionPlayback {
             if faded_instrument_track == Some(old_route.id) {
                 continue;
             }
-            if let Some(new_index) = self
-                .route_state
-                .routes
-                .iter()
-                .position(|new_route| new_route.id == old_route.id)
+            if let Some(new_index) = scratch.routes.candidate_index(old_index)
                 && let (Some(candidate), Some(old)) = (
                     self.device_chains.get_mut(new_index),
                     previous.device_chains.get_mut(old_index),

@@ -374,12 +374,16 @@ impl SessionPlayback {
                     let Some(id) = track.canonical_track_id() else {
                         return true;
                     };
-                    let Some(old) = previous
-                        .revision
-                        .arrangement()
-                        .tracks()
-                        .iter()
-                        .position(|old| old.canonical_track_id() == Some(id))
+                    let tracks = previous.revision.arrangement().tracks();
+                    let Some(old) = tracks
+                        .get(index)
+                        .filter(|old| old.canonical_track_id() == Some(id))
+                        .map(|_| index)
+                        .or_else(|| {
+                            tracks
+                                .iter()
+                                .position(|old| old.canonical_track_id() == Some(id))
+                        })
                     else {
                         return track.midi_source_index.is_some();
                     };

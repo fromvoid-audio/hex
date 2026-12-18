@@ -287,7 +287,11 @@ impl SignalGraph {
         })
     }
     pub(in crate::signal_graph) fn history_compatible(&self, other: &Self) -> bool {
-        self.clock_only_compatible(other) || self.pre_main_compatible(other)
+        // The delay bank normally still uses its own immutable graph.
+        // Rebound banks must retain the full routing and origin checks.
+        std::ptr::eq(self, other)
+            || self.clock_only_compatible(other)
+            || self.pre_main_compatible(other)
     }
     pub(crate) fn pre_main_compatible(&self, other: &Self) -> bool {
         let owner_key = |graph: &Self, owner| match owner {

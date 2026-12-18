@@ -3717,3 +3717,73 @@ fn profile_live_clip_and_loop_handoffs() {
         eprintln!("{edit} p50={} p95={} ns", t[9], t[18]);
     }
 }
+
+#[test]
+fn live_duplicate_preserves_queued_audio_and_renders_the_new_copy() {
+    use hex_project::{ClipCommand, Command, TimeRange};
+
+    let mut f = crate::signal_graph::tests::fixture_at_rate(&[&[7], &[], &[2]], 256, 44_100);
+    let mut old = SessionPlayback::new(prepare(&f).unwrap()).unwrap();
+    old.apply(SessionPlaybackCommand::Play).unwrap();
+    old.render(&mut [[0.0; 2]; 4]).unwrap();
+
+    let track = f.tracks[2];
+    f.editor
+        .execute(Command::from(ClipCommand::CopyTimeRangeTo {
+            range: TimeRange::new(vec![track], 0, 256).unwrap(),
+            track,
+            frame: 256,
+        }))
+        .unwrap();
+    let revision = prepare(&f).unwrap();
+    let mut next = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let report = next.inherit_state_live(&mut old, None).unwrap();
+    assert!(!report.running_audio_restart);
+    let mut actual = [[0.0; 2]; 384];
+    for block in actual.chunks_mut(128) {
+        next.render(block).unwrap();
+    }
+    let mut reference = SessionPlayback::new(revision).unwrap();
+    reference.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut expected = [[0.0; 2]; 388];
+    reference.render(&mut expected).unwrap();
+    assert_ne!(expected[7], [0.0; 2]);
+    assert_ne!(expected[263], [0.0; 2]);
+    assert_eq!(actual, expected[4..]);
+}
+
+#[test]
+#[ignore = "explicit optimized handoff timing profile"]
+fn live_duplicate_handoff_profile() {
+    use hex_project::{ClipCommand, Command, TimeRange};
+    use std::time::Instant;
+    let mut f = crate::signal_graph::tests::fixture_at_rate(&[&[7, 0][..]; 120], 1024, 44100);
+    let before = prepare(&f).unwrap();
+    let track = f.tracks[95];
+    f.editor
+        .execute(Command::from(ClipCommand::CopyTimeRangeTo {
+            range: TimeRange::new(vec![track], 0, 1024).unwrap(),
+            track,
+            frame: 1024,
+        }))
+        .unwrap();
+    let after = prepare(&f).unwrap();
+    let mut samples = Vec::new();
+    for i in 0..110 {
+        let mut old = SessionPlayback::new(Arc::clone(&before)).unwrap();
+        let mut new = SessionPlayback::new(Arc::clone(&after)).unwrap();
+        old.apply(SessionPlaybackCommand::Play).unwrap();
+        old.render(&mut [[0.0; 2]; 128]).unwrap();
+        let now = Instant::now();
+        new.inherit_state_live(&mut old, None).unwrap();
+        let elapsed = now.elapsed().as_nanos();
+        if i >= 10 {
+            samples.push(elapsed);
+        }
+    }
+    samples.sort_unstable();
+    eprintln!(
+        "duplicate rate=44100 tracks=120 frames=128 warmup=10 samples=100 p50_ns={} p95_ns={}",
+        samples[50], samples[95]
+    );
+}
