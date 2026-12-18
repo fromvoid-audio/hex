@@ -22,9 +22,7 @@ pub(super) fn exercise(
     let target_selector = Box::leak(format!("track-name-{}", track.value()).into_boxed_str());
     let other_selector = Box::leak(format!("track-name-{}", other_id.value()).into_boxed_str());
     let other_frame = Box::leak(format!("effect-device-{}", utility.value()).into_boxed_str());
-    let selector = |parameter: SamplerParameter| -> &'static str {
-        Box::leak(format!("sampler-{}-{}-value", parameter.key(), device.value()).into_boxed_str())
-    };
+    let selector = |parameter| control_selector(device, parameter);
     let pulse = |visual: &mut VisualTestContext| {
         cx.background_executor
             .advance_clock(Duration::from_millis(16));
@@ -85,12 +83,14 @@ pub(super) fn exercise(
         (LoopEnabled, 1.0),
     ] {
         let old = applied().unwrap();
-        let center = visual.debug_bounds(selector(parameter)).unwrap().center();
+        let center = envelope::visible_control_center(visual, selector(parameter));
         visual.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
-        visual.simulate_keystrokes("cmd-a");
-        visual.simulate_input(&value.to_string());
-        visual.simulate_keystrokes("enter");
+        if parameter != LoopEnabled {
+            visual.simulate_keystrokes("cmd-a");
+            visual.simulate_input(&control_input(parameter, value));
+            visual.simulate_keystrokes("enter");
+        }
         wait_next(visual, old);
     }
     let dispatch = |visual: &mut VisualTestContext| {
@@ -98,8 +98,8 @@ pub(super) fn exercise(
         visual.simulate_mouse_down(row, MouseButton::Right, Modifiers::default());
         visual.simulate_mouse_up(row, MouseButton::Right, Modifiers::default());
         visual.run_until_parked();
-        let item = visual.debug_bounds("context-menu-item").unwrap().center();
-        visual.simulate_click(item, Modifiers::default());
+        visual.debug_bounds("context-menu-item").unwrap();
+        visual.simulate_keystrokes("enter");
         visual.run_until_parked();
     };
     let old = applied().unwrap();
@@ -245,42 +245,31 @@ pub(super) fn exercise(
     for _ in 0..8 {
         pulse(visual);
     }
-    visual.simulate_keystrokes("cmd-s");
-    loop {
-        pulse(visual);
+    save_current(cx, visual, window, end, pulse);
+    {
         let stored = hex_storage::load(saved).unwrap();
-        if stored.asset(changed.asset).is_some()
-            && cx
-                .update(|cx| hex_ui::sampler_midi_test_ready(window, cx))
-                .unwrap()
-        {
-            assert_eq!(stored.assets().count(), 1);
-            let state = stored.device(device).unwrap().state();
-            assert_eq!(
-                state.asset_references()[0].asset.value(),
-                changed.asset.value()
-            );
-            assert!(stored.assets().all(|a| a.original_source().is_some()));
-            for (p, value) in [
-                (Gain, 0.5),
-                (Transpose, -12.0),
-                (StartFrame, 0.0),
-                (SamplerParameter::EndFrame, 6.0),
-                (LoopEnabled, 0.0),
-                (LoopStartFrame, 0.0),
-                (SamplerParameter::LoopEndFrame, 6.0),
-            ] {
-                assert_eq!(
-                    hex_engine::sampler_parameter_value_on_control(p, state).unwrap(),
-                    value
-                );
-            }
-            break;
-        }
-        assert!(
-            Instant::now() < end,
-            "actual replacement Save did not finish"
+        assert!(stored.asset(changed.asset).is_some());
+        assert_eq!(stored.assets().count(), 1);
+        let state = stored.device(device).unwrap().state();
+        assert_eq!(
+            state.asset_references()[0].asset.value(),
+            changed.asset.value()
         );
+        assert!(stored.assets().all(|a| a.original_source().is_some()));
+        for (p, value) in [
+            (Gain, 0.5),
+            (Transpose, -12.0),
+            (StartFrame, 0.0),
+            (SamplerParameter::EndFrame, 6.0),
+            (LoopEnabled, 0.0),
+            (LoopStartFrame, 0.0),
+            (SamplerParameter::LoopEndFrame, 6.0),
+        ] {
+            assert_eq!(
+                hex_engine::sampler_parameter_value_on_control(p, state).unwrap(),
+                value
+            );
+        }
     }
     let before_open = applied().unwrap();
     new_from_clean_saved_project(cx, visual);

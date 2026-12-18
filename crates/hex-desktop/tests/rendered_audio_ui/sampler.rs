@@ -16,6 +16,46 @@ use std::sync::{Arc, mpsc};
 
 const PLAY_BUTTON: &str = "play or pause · space · right-click for playback options";
 
+fn control_selector(
+    device: hex_project::DeviceId,
+    parameter: hex_engine::SamplerParameter,
+) -> &'static str {
+    if parameter == hex_engine::SamplerParameter::LoopEnabled {
+        return "sampler-loop-toggle";
+    }
+    Box::leak(format!("sampler-{}-{}-value", parameter.key(), device.value()).into_boxed_str())
+}
+
+// The editor accepts decibels while saved state and PCM use linear amplitude.
+fn control_input(parameter: hex_engine::SamplerParameter, value: f64) -> String {
+    if parameter == hex_engine::SamplerParameter::Gain {
+        return (20.0 * value.log10()).to_string();
+    }
+    value.to_string()
+}
+
+// Opening the file during atomic publication can legitimately report a conflict.
+// Wait for the worker acknowledgement, then check the saved state exactly once.
+fn save_current(
+    cx: &gpui::TestAppContext,
+    visual: &mut gpui::VisualTestContext,
+    window: gpui::AnyWindowHandle,
+    end: Instant,
+    pulse: impl Fn(&mut gpui::VisualTestContext),
+) {
+    visual.simulate_keystrokes("cmd-s");
+    loop {
+        pulse(visual);
+        if cx
+            .update(|cx| hex_ui::sampler_midi_test_ready(window, cx))
+            .unwrap()
+        {
+            return;
+        }
+        assert!(Instant::now() < end, "sampler save did not settle");
+    }
+}
+
 fn rendered_resident_sampler(frame_limit: u64) -> Harness {
     Harness::sampler_fixture(frame_limit, true)
 }
