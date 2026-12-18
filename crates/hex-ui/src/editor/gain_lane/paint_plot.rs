@@ -283,7 +283,7 @@ pub(super) fn plot(
                             )
                         {
                             window.paint_quad(fill(
-                                Bounds::new(gpui_point(px(x - 5.), px(y - 5.)), size(px(10.), px(10.))),
+                                Bounds::new(gpui_point(px(x - 4.5), px(y - 4.5)), size(px(9.), px(9.))),
                                 rgb(theme::color_in(active_theme, theme::PaletteRole::Primary)),
                             ));
                         }
@@ -453,9 +453,9 @@ pub(super) fn plot(
                     .absolute()
                     .left(gpui::relative(x))
                     .top(gpui::relative(1.0 - gain_display_position(p.gain)))
-                    .ml(px(-4.0))
-                    .mt(px(-4.0))
-                    .size(px(8.0))
+                    .ml(px(-3.5))
+                    .mt(px(-3.5))
+                    .size(px(7.0))
                     .debug_selector(move || format!("gain-point-{}-{beat}", track_id.value()))
                     .border_1()
                     .border_color(rgb(theme::color_in(

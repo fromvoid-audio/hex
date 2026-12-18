@@ -1352,16 +1352,16 @@ fn lane_line_press_adds_a_point_and_drags_it_without_a_time_selection(cx: &mut T
     visual.simulate_mouse_move(node, None, CMD);
     visual.run_until_parked();
     assert_eq!(
-        dots(&mut visual, 10.0),
+        dots(&mut visual, 9.0),
         1,
         "highlight only the node under the pointer"
     );
     assert_eq!(dots(&mut visual, 5.0), 0);
     visual.simulate_mouse_move(to, None, CMD);
     visual.run_until_parked();
-    assert_eq!(dots(&mut visual, 10.0), 0);
+    assert_eq!(dots(&mut visual, 9.0), 0);
     assert_eq!(
-        dots(&mut visual, 8.0) + dots(&mut visual, 9.0),
+        dots(&mut visual, 7.0) + dots(&mut visual, 8.0),
         points.len(),
         "all resting nodes are visible"
     );
