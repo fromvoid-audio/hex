@@ -90,7 +90,7 @@ impl EditorView {
                 cx.notify();
             }
             SaveAdmission::Current => {
-                if self.enqueue_device_barrier(Request::SaveVersion(None)) {
+                if self.submit_project_save(Request::SaveVersion(None)) {
                     self.persistence.saving_project = true;
                     self.status = "saving project".into();
                     self.error = None;
@@ -198,6 +198,7 @@ impl EditorView {
         {
             self.persistence.save_dialog_open = false;
             self.cancel_open_after_save();
+            self.cancel_inactive_close_save(cx);
             self.error = Some("project changed · format upgrade cancelled".into());
             cx.notify();
             return;
@@ -234,13 +235,14 @@ impl EditorView {
                             == Some(&intent.path);
                     if !current {
                         view.cancel_open_after_save();
+                        view.cancel_inactive_close_save(cx);
                         view.error = Some("project changed · format upgrade cancelled".into());
                     } else {
                         match answer {
                             Some(0) => view.save_as_dialog(cx),
                             Some(2) => {
                                 if super::device_panel::finalize_controls(view, cx)
-                                    && view.enqueue_device_barrier(
+                                    && view.submit_project_save(
                                         Request::SaveCurrentWithFormatUpgrade {
                                             project_generation: intent.generation,
                                             path: intent.path,
@@ -256,6 +258,7 @@ impl EditorView {
                         }
                         if !view.persistence.saving_project && !view.persistence.save_dialog_open {
                             view.cancel_open_after_save();
+                            view.cancel_inactive_close_save(cx);
                         }
                     }
                     cx.notify();
@@ -354,6 +357,7 @@ impl EditorView {
                     }
                     if !view.persistence.saving_project {
                         view.cancel_open_after_save();
+                        view.cancel_inactive_close_save(cx);
                     }
                     cx.notify();
                 });
@@ -398,7 +402,7 @@ impl EditorView {
                 extension_added,
             }
         };
-        if self.enqueue_device_barrier(request) {
+        if self.submit_project_save(request) {
             self.persistence.saving_project = true;
             self.status = "saving project as".into();
             self.error = None;

@@ -3,9 +3,10 @@ use super::{
     CloseSafety, PreflightState, QUIT_SHUTDOWN_BOUND, quit_confirmed, quit_refused,
     requires_close_confirmation,
 };
+use crate::theme;
 use gpui::{AppContext, Context, PromptButton, PromptLevel, Window};
 use hex_engine::AudioSourceContext;
-use hex_session::service::PluginEditorCloseAdmission;
+use hex_session::service::{PluginEditorCloseAdmission, Request, SaveCorrelation};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -90,6 +91,7 @@ impl EditorView {
                     | PreflightState::Waiting { quit: true, .. }
                     | PreflightState::Ready { quit: true, .. }
                     | PreflightState::Dispatching { quit: true, .. }
+                    | PreflightState::Saving { quit: true, .. }
                     | PreflightState::Held { quit: true, .. }
             );
             if quit && !quit_already_pending {
@@ -239,6 +241,27 @@ impl EditorView {
         &mut self,
         event: &hex_session::service::Event,
     ) {
+        // Continue through the normal final safety check only for our
+        // exact, durable save. A format warning can still lead to Save As.
+        if let PreflightState::Saving { quit, correlation } =
+            self.persistence.automation_close_preflight.state
+            && event.save_complete
+            && event.save_correlation == Some(correlation)
+            && !event.save_confirmation_required
+            && event.error.is_none()
+            && !event.state.unsaved
+            && event.state.revision == correlation.revision
+        {
+            self.persistence.automation_close_preflight.state = PreflightState::Ready {
+                request: correlation.request_id,
+                quit,
+                generation: correlation.project_generation,
+                revision: correlation.revision,
+                safety: CloseSafety::Safe {
+                    admitted_edits: false,
+                },
+            };
+        }
         let Some(completion) = event.device_automation_take_complete.as_ref() else {
             return;
         };
@@ -355,6 +378,9 @@ impl EditorView {
             .detach();
             return true;
         }
+        if self.cancel_inactive_close_save(cx) {
+            return true;
+        }
         if let PreflightState::Held { quit, .. } = self.persistence.automation_close_preflight.state
             && !self.persistence.close_prompt_open
             && !self.update_preparing()
@@ -376,6 +402,7 @@ impl EditorView {
             | PreflightState::Waiting { quit, .. }
             | PreflightState::Ready { quit, .. }
             | PreflightState::Dispatching { quit, .. }
+            | PreflightState::Saving { quit, .. }
             | PreflightState::Held { quit, .. } => quit,
             PreflightState::Idle => return false,
         };
@@ -418,7 +445,7 @@ impl EditorView {
                 .is_some_and(|state| state.revision == revision)
             && self.pending_requests.is_empty()
             && self.worker_requests_pending == 0
-            && !self.recording.native_automation.has_deferred_or_busy()
+            && !self.any_recording_blocks_edits()
             && !self.recording.gain.has_deferred_takes()
             && !self.recording.take_recovery.unresolved()
             && !self.device_gesture_pending();
@@ -467,7 +494,7 @@ impl EditorView {
                 .automation_close_preflight
                 .admitted_vst3_edits()
         {
-            self.show_close_prompt(window, cx, quit);
+            self.show_close_prompt(window, cx, quit, request);
         } else if self.prepare_update_quit(false, cx) {
             // Keep the admission freeze until update preparation succeeds or fails.
         } else {
@@ -643,24 +670,95 @@ impl EditorView {
         .detach();
     }
 
-    fn show_close_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>, quit: bool) {
+    pub(in crate::editor) fn cancel_inactive_close_save(&mut self, cx: &mut Context<Self>) -> bool {
+        // A cancelled picker or failed save has no continuation. Release
+        // the close hold so a later independent save cannot close the window.
+        if let PreflightState::Saving { quit, .. } =
+            self.persistence.automation_close_preflight.state
+            && !self.persistence.saving_project
+            && !self.persistence.save_dialog_open
+        {
+            self.release_automation_close(cx);
+            if quit {
+                quit_refused(cx);
+            }
+            return true;
+        }
+        false
+    }
+
+    pub(in crate::editor) fn submit_project_save(&mut self, request: Request) -> bool {
+        let PreflightState::Saving { correlation, .. } =
+            self.persistence.automation_close_preflight.state
+        else {
+            return self.enqueue_device_barrier(request);
+        };
+        if !self
+            .persistence
+            .automation_close_preflight
+            .native_hold_valid()
+            || self.project_generation != correlation.project_generation
+            || self
+                .state
+                .as_ref()
+                .is_none_or(|state| state.revision != correlation.revision)
+            || self.worker_requests_pending != 0
+            || !self.pending_requests.is_empty()
+            || self.device_gesture_pending()
+            || self.any_recording_blocks_edits()
+        {
+            self.error = Some("project changed · save and close cancelled".into());
+            return false;
+        }
+        if self
+            .service
+            .submit_correlated_save(request, correlation)
+            .is_err()
+        {
+            self.error = Some("could not start save · close cancelled".into());
+            return false;
+        }
+        self.worker_submitted();
+        true
+    }
+
+    fn show_close_prompt(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        quit: bool,
+        request: u64,
+    ) {
         self.invalidate_prepared_seek();
         self.persistence.close_prompt_open = true;
+        let plugin_edits = self
+            .persistence
+            .automation_close_preflight
+            .admitted_vst3_edits();
+        let can_save = plugin_edits || self.state.as_ref().is_some_and(|state| state.unsaved);
+        let buttons = [
+            PromptButton::new(theme::text("save")),
+            PromptButton::cancel(theme::text("cancel")),
+            PromptButton::new(theme::text("discard")),
+        ];
+        let first = usize::from(!can_save);
+        let title = if can_save {
+            "save changes before closing?"
+        } else {
+            "discard pending work?"
+        };
+        let detail = if self.persistence.export_pending {
+            "discarding pending work may interrupt the export."
+        } else if plugin_edits {
+            "vst3 editor changes may be unsaved."
+        } else {
+            "discarding changes will lose unsaved work."
+        };
         let answer = window.prompt(
             PromptLevel::Warning,
-            "discard unsaved work?",
-            Some(if self.persistence.export_pending {
-                "pending edits or project changes will be discarded. an export may not finish."
-            } else if self
-                .persistence
-                .automation_close_preflight
-                .admitted_vst3_edits()
-            {
-                "vst3 editor changes may be unsaved."
-            } else {
-                "pending edits or project changes will be discarded."
-            }),
-            &[PromptButton::cancel("cancel"), PromptButton::new("discard")],
+            &theme::text(title),
+            Some(&theme::text(detail)),
+            &buttons[first..],
             cx,
         );
         // The window can retain its bootstrap handle type after replace_root.
@@ -672,19 +770,41 @@ impl EditorView {
         let editor = cx.entity();
         let error_editor = editor.clone();
         cx.spawn(async move |_, cx| {
-            let discard_requested = answer.await.ok() == Some(1);
+            let choice = answer.await.ok().map(|index| index + first);
             if let Err(error) = cx.update_window(handle, move |_, window, cx| {
                 let (discard, preparing_update) = editor.update(cx, |view, cx| {
                     view.persistence.close_prompt_open = false;
-                    let discard = discard_requested
-                        && view.state.as_ref().is_some_and(|state| {
-                            view.persistence.automation_close_preflight.held_for(
-                                AudioSourceContext {
-                                    project_generation: view.project_generation,
-                                    editor_revision: state.revision,
-                                },
-                            )
+                    let held = view
+                        .state
+                        .as_ref()
+                        .map(|state| AudioSourceContext {
+                            project_generation: view.project_generation,
+                            editor_revision: state.revision,
+                        })
+                        .filter(|context| {
+                            view.persistence
+                                .automation_close_preflight
+                                .held_for(*context)
                         });
+                    if choice == Some(0)
+                        && let Some(context) = held
+                    {
+                        view.persistence.automation_close_preflight.state =
+                            PreflightState::Saving {
+                                quit,
+                                correlation: SaveCorrelation {
+                                    request_id: request,
+                                    project_generation: context.project_generation,
+                                    revision: context.editor_revision,
+                                },
+                            };
+                        view.save_project(cx);
+                        view.cancel_inactive_close_save(cx);
+                        view.wake_poll();
+                        cx.notify();
+                        return (false, false);
+                    }
+                    let discard = choice == Some(2) && held.is_some();
                     if discard {
                         if view.update_armed() {
                             return (true, view.prepare_update_quit(true, cx));
@@ -705,7 +825,7 @@ impl EditorView {
                         if quit {
                             quit_refused(cx);
                         }
-                        if discard_requested {
+                        if matches!(choice, Some(0 | 2)) {
                             view.error =
                                 Some("vst3 editor or project changed · close cancelled".into());
                         }
