@@ -207,6 +207,18 @@ def boundary_steps(plan: dict) -> tuple[Step, ...]:
             feature = step.argv[step.argv.index("--features") + 1]
             lint_features.update(f"{p}/{feature}" for p in selected)
             continue
+        # These integration binaries need two features together. Library
+        # filters select their owners but cannot match the external test names.
+        if step.step_id in {"audio-stream-pressure", "stream-read-fault"}:
+            modules = module_filters.get(selected[0], ())
+            related = (("prepared::callback::", "prepared::ordinary_advance::", "prepared::streaming::",
+                        "prepared::ordinary_streaming::", "prepared::eligible_publication::")
+                       if step.step_id == "audio-stream-pressure" else
+                       ("worker::", "runtime::", "endpoint::", "test_support::", "types::"))
+            if not modules or any(name.startswith(prefix) or prefix.startswith(name)
+                                  for name in modules for prefix in related):
+                steps.append(step)
+            continue
         argv = list(step.argv)
         for owner in set(owners) - set(selected):
             index = argv.index(owner)
