@@ -52,6 +52,10 @@ enum PreflightState {
         revision: u64,
         safety: CloseSafety,
     },
+    Saving {
+        quit: bool,
+        correlation: hex_session::service::SaveCorrelation,
+    },
     Held {
         quit: bool,
         context: AudioSourceContext,
@@ -76,7 +80,9 @@ impl AutomationClosePreflight {
     pub(super) fn waiting(&self) -> bool {
         matches!(
             self.state,
-            PreflightState::Draining { .. } | PreflightState::Waiting { .. }
+            PreflightState::Draining { .. }
+                | PreflightState::Waiting { .. }
+                | PreflightState::Saving { .. }
         )
     }
     pub(super) fn blocks_update_approval(&self) -> bool {

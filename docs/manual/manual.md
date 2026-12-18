@@ -300,7 +300,9 @@ to organize several projects together, select their folders in **library → pro
 
 ## quitting with work in progress
 
-quitting from the dock or **hex → quit hex** (`command+q`) prompts if there are unsaved changes, an export in progress, or an unresolved retained recording take. choose **cancel** to return and save, or **discard** to close.
+when you close a project or quit hex (`command+q`) with unsaved changes, choose **save** to save and finish closing, **cancel** to keep working, or **discard** to close without saving. for a new project, choose where to save it. if you cancel the picker or the save fails, the project stays open.
+
+hex may also warn about an export in progress. resolve any retained recording take before closing.
 
 ## missing media and relinking
 

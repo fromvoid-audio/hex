@@ -23,6 +23,7 @@ fn settle_close(cx: &mut TestAppContext) {
                             view.persistence.automation_close_preflight.state,
                             PreflightState::Draining { .. }
                                 | PreflightState::Waiting { .. }
+                                | PreflightState::Saving { .. }
                                 | PreflightState::Ready { .. }
                                 | PreflightState::Dispatching { .. }
                         ) {
@@ -1115,4 +1116,78 @@ fn escape_and_window_close_cancel_in_flight_project_open(cx: &mut TestAppContext
     cx.simulate_prompt_answer("discard");
     settle_close(cx);
     assert!(cx.windows().is_empty());
+}
+
+#[gpui::test]
+fn save_on_quit_waits_for_a_successful_save_and_respects_picker_cancellation(
+    cx: &mut TestAppContext,
+) {
+    cx.update(install_quit_gate);
+    let (_handle, editor) = dirty_replaced_window(cx);
+    let files = crate::test_temp::TestTempDir::new("hex-quit-save");
+    for path in [
+        None,
+        Some(files.join("missing/project.hex")),
+        Some(files.join("project.hex")),
+    ] {
+        assert!(cx.simulate_should_quit());
+        settle_close(cx);
+        cx.simulate_prompt_answer("save");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while cx.pending_save_options().is_none() {
+            cx.run_until_parked();
+            assert!(Instant::now() < deadline, "no save picker");
+        }
+        assert!(cx.quit_request_pending());
+        assert_eq!(cx.windows().len(), 1);
+        cx.simulate_new_path_selection(|_| path);
+        settle_close(cx);
+        if cx.quit_replies().last() == Some(&false) {
+            assert_eq!(cx.windows().len(), 1);
+            assert!(editor.read_with(cx, |view, _| view.state.as_ref().unwrap().unsaved));
+        }
+    }
+    assert_eq!(cx.quit_replies(), [false, false, true]);
+    assert!(cx.windows().is_empty());
+    assert_saved_tracks(&editor, cx, 1);
+}
+
+fn assert_saved_tracks(editor: &Entity<EditorView>, cx: &TestAppContext, count: usize) {
+    let path = editor.read_with(cx, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        assert!(!state.unsaved);
+        state.document_path.clone().unwrap()
+    });
+    assert_eq!(hex_storage::load(path).unwrap().tracks().len(), count);
+}
+
+#[gpui::test]
+fn save_on_window_close_writes_the_edit_without_another_prompt(cx: &mut TestAppContext) {
+    let (handle, editor) = dirty_replaced_window(cx);
+    let files = crate::test_temp::TestTempDir::new("hex-close-save");
+    for request in [
+        Request::SaveNew(files.join("project.hex")),
+        Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "saved at close".into(),
+            },
+        )),
+    ] {
+        editor.update(cx, |view, _| view.service.submit(request).unwrap());
+        let event = next_editor_service_event(&editor, cx);
+        assert!(event.error.is_none(), "{:?}", event.error);
+        editor.update(cx, |view, _| {
+            view.receive(event);
+        });
+    }
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |view, cx| view.request_window_close(window, cx));
+    })
+    .unwrap();
+    settle_close(cx);
+    cx.simulate_prompt_answer("save");
+    settle_close(cx);
+    assert!(!cx.has_pending_prompt());
+    assert!(cx.windows().is_empty());
+    assert_saved_tracks(&editor, cx, 2);
 }
