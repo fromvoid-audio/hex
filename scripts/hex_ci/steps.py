@@ -164,6 +164,8 @@ FULL_STEPS = (
     *UI_UNIT_STEPS,
     Step("sandbox-unit-tests", ("cargo", "test", "-p", "hex-ui-kit", "--locked"), requires_tests=True),
     Step("device-gallery-tests", ("cargo", "test", "-p", "hex-sandbox", "--features", "ui-test-support", "--locked")),
+    Step("native-audio-allocation-probe", ("cargo", "test", "-p", "hex-native-audio", "--lib",
+                                            "--features", "allocation-probe", "--locked"), requires_tests=True),
     Step("audio-allocation-probe", ("cargo", "test", "-p", "hex-audio", "-p", "hex-plugin-host", "--features", "allocation-probe", "--locked")),
     # Native fixtures serialize on hex-desktop's process-wide output lease;
     # disjoint test processes each own one, so their chains run concurrently.
