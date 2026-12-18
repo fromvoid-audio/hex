@@ -29,6 +29,7 @@ impl EditorView {
         let admitted = self.enqueue_with_clip_scope(request, false);
         if admitted && replaces_sample {
             self.browser.marked_sample = None;
+            self.browser.marked_asset = None;
         }
         admitted
     }

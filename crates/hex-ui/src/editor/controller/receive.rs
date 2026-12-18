@@ -178,6 +178,7 @@ impl EditorView {
             self.audio_pub.vst3_pause_reset_attempted = false;
             self.browser.pending_insertions.clear();
             self.browser.marked_sample = None;
+            self.browser.marked_asset = None;
         }
         if event.request_complete
             && event.computer_keyboard_complete.is_none()
@@ -260,6 +261,7 @@ impl EditorView {
             .as_mut()
             .is_some_and(|flight| flight.finished(self.project_generation, &event))
         {
+            self.remember_marked_import(&event);
             self.browser.insertion_flight = None;
         }
         if let Some(input) = &event.live_expression_complete {
