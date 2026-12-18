@@ -6,9 +6,10 @@ use hex_project::{
 
 type Sample = (BeatTime, f32);
 
-/// Half a percentage point on normalized controls. Prefer a straight line
-/// whenever it already meets the same error bound.
+/// Maximum deviation from a captured value before splitting the arc.
 const ERROR: f64 = 0.005;
+/// Keep a straight line when it already fits within 0.05% of full scale.
+const LINEAR_ERROR: f64 = 0.0005;
 
 pub(crate) fn fit(
     samples: &[Sample],
@@ -27,7 +28,7 @@ pub(crate) fn fit(
             // Pathological sawtooth input can repeatedly split at an edge.
             // Bound rescans by bisecting remaining spans after 16 levels.
             let mid = if depth < 16 {
-                start + offset
+                start + hold_boundary(segment).unwrap_or(offset)
             } else {
                 start + (end - start) / 2
             };
@@ -42,6 +43,36 @@ pub(crate) fn fit(
     }
     result.push((samples[last], AutomationInterpolation::Linear));
     Some(result)
+}
+
+/// A long flat tail can pull the best single arc away from the ramp.
+/// Split at the hold. A quantized control reaches its last displayed value
+/// about half a step early, so also try that offset when it lets the whole
+/// ramp fit within tolerance, including the first samples of the plateau.
+fn hold_boundary(samples: &[Sample]) -> Option<usize> {
+    let last = samples.last()?.1;
+    let previous = samples.iter().rposition(|sample| sample.1 != last)?;
+    let edge = previous + 1;
+    let held = samples.len() - edge;
+    if held < 3 {
+        return None;
+    }
+    let step = samples[..edge]
+        .iter()
+        .rev()
+        .take_while(|sample| sample.1 == samples[previous].1)
+        .count();
+    if held < 2 * step {
+        return None;
+    }
+    let adjusted = edge + step / 2;
+    if step > 1
+        && fit_segment(&samples[..=edge]).1.is_some()
+        && fit_segment(&samples[..=adjusted]).1.is_none()
+    {
+        return Some(adjusted);
+    }
+    Some(edge)
 }
 
 fn fit_segment(samples: &[Sample]) -> (AutomationInterpolation, Option<usize>) {
@@ -65,40 +96,48 @@ fn fit_arc(
     b: f64,
     interior: impl Iterator<Item = (f64, f64)> + Clone,
 ) -> (AutomationInterpolation, usize, f64) {
-    let worst = |shape: AutomationInterpolation| {
-        interior
-            .clone()
-            .enumerate()
-            .map(|(i, (t, v))| (i + 1, (shape.interpolate(a, b, t) - v).abs()))
-            .max_by(|x, y| x.1.total_cmp(&y.1))
-    };
-    let linear = AutomationInterpolation::Linear;
-    let (split, error) = worst(linear).unwrap_or_default();
-    if error <= ERROR {
-        return (linear, split, error);
-    }
-    // Multiply the rational interpolation by its denominator. Each sample
-    // then gives a linear equation for bow c: y - t*d = -c*(y*(1-2t) + t*d).
-    let mut numerator = 0.0;
-    let mut denominator = 0.0;
-    for (t, v) in interior.clone() {
-        let y = v - a;
-        let ramp = t * (b - a);
-        let weight = y * (1.0 - 2.0 * t) + ramp;
-        numerator += weight * (ramp - y);
-        denominator += weight * weight;
-    }
-    if a != b && denominator > 0.0 {
-        let tension = (numerator / denominator / CurveTension::MAX_BOW).clamp(-1.0, 1.0);
-        if let Ok(bow) = CurveTension::from_f32(tension as f32)
-            && bow != CurveTension::LINEAR
-            && let Some((index, residual)) = worst(AutomationInterpolation::Curve(bow))
-            && residual < error
-        {
-            return (AutomationInterpolation::Curve(bow), index, residual);
+    // Every interior value falls monotonically with tension on a rising
+    // segment (and rises on a falling one). Balance the largest errors on
+    // either side directly on the project's integer tension grid. This finds
+    // the smallest peak error in at most 11 scans, without rounding a fit
+    // out of tolerance or splitting a smooth sweep at an isolated noisy sample.
+    let mut low = CurveTension::MIN_MILLIS;
+    let mut high = CurveTension::MAX_MILLIS;
+    let mut best = (AutomationInterpolation::Linear, 0, f64::INFINITY);
+    while low <= high {
+        let mid = low + (high - low) / 2;
+        let shape = if mid == 0 {
+            AutomationInterpolation::Linear
+        } else if let Ok(tension) = CurveTension::from_millis(mid) {
+            AutomationInterpolation::Curve(tension)
+        } else {
+            break;
+        };
+        let mut above = 0.0_f64;
+        let mut below = 0.0_f64;
+        let mut split = 0;
+        for (i, (t, value)) in interior.clone().enumerate() {
+            let error = shape.interpolate(a, b, t) - value;
+            if error.abs() > above.max(below) {
+                split = i + 1;
+            }
+            above = above.max(error);
+            below = below.max(-error);
+        }
+        let peak = above.max(below);
+        if peak < best.2 {
+            best = (shape, split, peak);
+        }
+        if a == b || above == below || (mid == 0 && peak <= LINEAR_ERROR) {
+            break;
+        }
+        if (above > below) == (b > a) {
+            low = mid + 1;
+        } else {
+            high = mid - 1;
         }
     }
-    (linear, split, error)
+    best
 }
 
 pub(crate) fn split_shape(
