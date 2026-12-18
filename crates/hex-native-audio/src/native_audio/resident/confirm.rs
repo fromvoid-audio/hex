@@ -386,7 +386,7 @@ impl NativeAudioSink {
                 .as_ref()
                 .map_or(0, |book| book.unreturned_graphs_on_control());
             let owners = active.unwrap_or(0).checked_add(retired)?;
-            let per_graph = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES
+            let per_graph = crate::audio_policy::RESIDENT_RUNTIME_BYTES
                 .checked_add(policy.ordinary_graph_metadata_bytes)?;
             let books = usize::from(active.is_some())
                 .checked_add(usize::from(self.resident.retired.is_some()))?;

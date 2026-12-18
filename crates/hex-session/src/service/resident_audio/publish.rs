@@ -1,5 +1,6 @@
 //! Resident playback publication, runtime allowance calculation, and
 //! command execution (`Inputs::publish*`, `execute_command*`).
+use super::runtime_inputs::InputAllowance;
 use super::*;
 
 impl Inputs<'_> {
@@ -249,8 +250,9 @@ impl Inputs<'_> {
             let mut selected = previous.clone();
             selected.attach(project, &mut playback, &snapshot.resources)?;
             selected.selected_after(&previous)?;
-            let additional_bytes = selected
-                .allowance(snapshot)?
+            let mut additional_bytes = selected.allowance(snapshot)?;
+            additional_bytes.arrangement = additional_bytes
+                .arrangement
                 .checked_add(
                     playback
                         .browser_audition_retained_bytes_on_control()
@@ -314,13 +316,13 @@ impl Inputs<'_> {
         snapshot.inputs = selected;
         Ok(accepted)
     }
-    pub(in crate::service) fn publish_runtime(
+    pub(super) fn publish_runtime(
         &self,
         snapshot: &Snapshot,
         playback: Playback,
         sink: &mut dyn WorkerAudioSink,
         directive: PublicationDirective,
-        additional_runtime_bytes: usize,
+        additional_runtime_bytes: InputAllowance,
         tempo_edit: Option<ResidentTempoEdit<'_>>,
     ) -> Result<ResidentPublicationAcceptance, SessionError> {
         let PublicationDirective { metadata, policy } = directive;
@@ -455,14 +457,15 @@ impl Inputs<'_> {
     }
 }
 
-pub(in crate::service) fn runtime_allowance(
+pub(super) fn runtime_allowance(
     prepared: &PreparedRevision,
-    extra: usize,
+    extra: InputAllowance,
 ) -> Result<usize, SessionError> {
     hex_engine::SessionPlayback::interactive_runtime_allowance(prepared)
         .map_err(|error| SessionError::NativeAudio(error.to_string()))?
-        .checked_add(extra)
+        .checked_add(extra.arrangement)
         .map(|quote| quote.min(hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES))
+        .and_then(|quote| quote.checked_add(extra.monitor))
         .ok_or(SessionError::Invalid("runtime input allowance overflow"))
 }
 
@@ -512,9 +515,9 @@ pub(in crate::service) fn playback_with_loop(
     .map_err(|error| SessionError::NativeAudio(error.to_string()))
 }
 
-pub(in crate::service) fn runtime_allowance_with_loop(
+pub(super) fn runtime_allowance_with_loop(
     prepared: &PreparedRevision,
-    extra: usize,
+    extra: InputAllowance,
     section_loop: Option<hex_project::LoopRegion>,
 ) -> Result<usize, SessionError> {
     let Some(region) = section_loop else {
@@ -522,8 +525,9 @@ pub(in crate::service) fn runtime_allowance_with_loop(
     };
     hex_engine::SessionPlayback::section_runtime_allowance(prepared, region)
         .map_err(|error| SessionError::NativeAudio(error.to_string()))?
-        .checked_add(extra)
+        .checked_add(extra.arrangement)
         .filter(|bytes| *bytes <= hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES)
+        .and_then(|quote| quote.checked_add(extra.monitor))
         .ok_or(SessionError::Invalid(
             "section runtime input allowance overflow",
         ))

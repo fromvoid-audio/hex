@@ -515,7 +515,11 @@ impl Session {
         } = publish;
         let mut selected = snapshot.inputs.clone();
         let extra = selected.allowance(snapshot)?;
-        self.admit_resident_seek(current, sink, admission, extra)?;
+        let input_bytes = extra
+            .arrangement
+            .checked_add(extra.monitor)
+            .ok_or(SessionError::Invalid("seek storage allowance overflow"))?;
+        self.admit_resident_seek(current, sink, admission, input_bytes)?;
         selected.attach(project, &mut playback, &snapshot.resources)?;
         selected.selected_after(&current.inputs)?;
         let accepted = self

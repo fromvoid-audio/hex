@@ -128,6 +128,11 @@ impl PluginPolicy {
     }
 }
 pub(super) const RUNTIME_CELLS: usize = 3;
+
+/// Until callback return each resident cell may own both the Arrangement
+/// and an independent paused source graph. The exporter only owns one.
+pub(super) const RESIDENT_RUNTIME_BYTES: usize =
+    2 * hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES;
 const MAX_SOURCE_FRAMES: u64 = 8_000_000;
 // Originals, derived/warped clips, and converted PCM remain live while the active,
 // queued, preview, and constructing graphs coexist across RUNTIME_CELLS roles.
@@ -326,13 +331,15 @@ impl AudioPolicy {
             .ok_or("legacy native hold overflow")?;
         // One physical PCM allowance is shared by Session/staged/export/native
         // owners. Immutable metadata covers three native roles plus the three
-        // Service current/staged/export selections; runtime has its own32MiB
-        // per-owner limit, including the independent exporter. PCM uses the bounded
+        // Service current/staged/export selections. PCM uses the bounded
         // source-plus-publication-role envelope above; source read/scan limits stay8M.
         let immutable_roles = RUNTIME_CELLS.checked_mul(2).ok_or("native role overflow")?;
         let source_programs =
             hex_engine::PreparedSessionInventory::instrument_automation_reservation();
-        let runtime_roles = RUNTIME_CELLS.checked_add(1).ok_or("native role overflow")?;
+        let runtime_bytes = RESIDENT_RUNTIME_BYTES
+            .checked_mul(RUNTIME_CELLS)
+            .and_then(|bytes| bytes.checked_add(hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES))
+            .ok_or("native runtime overflow")?;
         let native_retained = input
             .checked_add(
                 ordinary_stream_metadata_bytes
@@ -346,11 +353,7 @@ impl AudioPolicy {
                     .checked_mul(immutable_roles)
                     .ok_or("native metadata overflow")?,
             )
-            .and_then(|n| {
-                n.checked_add(
-                    hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES.checked_mul(runtime_roles)?,
-                )
-            })
+            .and_then(|n| n.checked_add(runtime_bytes))
             .and_then(|n| {
                 n.checked_add(
                     source_programs

@@ -236,7 +236,7 @@ impl SessionPlayback {
     /// native resources, allocator overhead and process memory are not included.
     #[cfg(feature = "instrument-test-support")]
     pub fn profile_runtime_storage_bytes(&self) -> Option<(usize, usize)> {
-        let total = self.accounted_runtime_storage_bytes()?;
+        let total = self.resident_storage_bytes()?;
         let tails = self
             .tails
             .groups
