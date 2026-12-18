@@ -10,9 +10,29 @@ use hex_clap_scan::persistent_macos::{
     HelperErrorCode, MAX_BLOCK_FRAMES, PersistentClapSession, PersistentDarwinRoot,
     PersistentError, PersistentEvent, PersistentGuiHostEvent, PersistentGuiPhase,
     ProcessBlockRequest, STATUS_CONTINUE, STATUS_CONTINUE_IF_NOT_QUIET, STATUS_SLEEP,
-    STATUS_SLEEP_SKIPPED, STATUS_TAIL, SessionPhase,
+    STATUS_SLEEP_SKIPPED, STATUS_TAIL, SessionPhase, SessionToken,
 };
 use std::{num::NonZeroU64, path::PathBuf, time::Duration};
+
+// A process fault forbids re-entering the plug-in, even to destroy it.
+// The host still owns closing the session and reaping the helper.
+fn assert_faulted_shutdown(session: &mut PersistentClapSession, token: SessionToken) {
+    assert_eq!(session.phase(), SessionPhase::Faulted);
+    let error = session.destroy_and_unload(token).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            PersistentError::HelperRefused {
+                code: HelperErrorCode::TeardownFault,
+                faulted: true,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert_eq!(session.phase(), SessionPhase::Closed);
+    assert!(session.is_direct_reaped());
+}
 
 fn open_root() -> PersistentDarwinRoot {
     if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
@@ -442,7 +462,6 @@ fn stereo_pcm_partition_oracle_and_failure_rollback() {
             ),
             "{name}: expected ProcessFault, got {err:?}"
         );
-        assert_eq!(s.phase(), SessionPhase::Faulted);
         assert!(matches!(
             s.process_block(
                 t,
@@ -458,11 +477,7 @@ fn stereo_pcm_partition_oracle_and_failure_rollback() {
                 ..
             })
         ));
-        let tear = s.destroy_and_unload(t).unwrap();
-        assert!(
-            tear.unloaded_cleanly && tear.direct_reaped,
-            "{name}: {tear:?}"
-        );
+        assert_faulted_shutdown(&mut s, t);
     }
 }
 
@@ -693,7 +708,7 @@ fn bounded_event_routing_coincident_ordering_and_no_replay() {
             ),
             "{name}: got {err:?}"
         );
-        assert!(sb.destroy_and_unload(tb).unwrap().unloaded_cleanly);
+        assert_faulted_shutdown(&mut sb, tb);
     }
 }
 
@@ -1064,7 +1079,7 @@ fn fixed_latency_impulse_alignment_tail_drain_and_sleep() {
             ),
             "{fault_name}: got {err:?}"
         );
-        assert!(s.destroy_and_unload(t).unwrap().unloaded_cleanly);
+        assert_faulted_shutdown(&mut s, t);
     }
 
     // Drain hang -> TimedOut + direct_reaped.
