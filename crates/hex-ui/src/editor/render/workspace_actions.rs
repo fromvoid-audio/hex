@@ -457,7 +457,9 @@ impl EditorView {
     }
 
     fn handle_cancel_drag_or_stop(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
-        if self.cancel_focal_for_escape(window, cx) {
+        if self.timeline_nav.locators.cancel_review_gesture()
+            || self.cancel_focal_for_escape(window, cx)
+        {
             cx.stop_propagation();
             cx.notify();
             return;

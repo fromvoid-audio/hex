@@ -2,31 +2,83 @@
 //! Placing or removing bookmarks never issues project edits or interrupts playback.
 //! Tapping `L` places a bookmark at the current play point (audible playhead while
 //! playing, or play-start position when stopped); clicking a bookmark jumps to it;
-//! holding `L` and clicking a bookmark (its top/bottom handle or vertical line)
-//! removes it without placing a new bookmark on key release.
+//! holding `L` enables click-to-remove and horizontal drag-to-move.
 use super::*;
 use gpui::{KeyDownEvent, KeyUpEvent, Modifiers};
 use std::sync::atomic::Ordering::Relaxed;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+const HOLD_DELAY: std::time::Duration = std::time::Duration::from_millis(200);
+
+#[derive(Default)]
 pub(super) enum ReviewMarkerKey {
     #[default]
     Up,
-    /// `L` was pressed while bookmarks already existed; `captured_frame` is the
-    /// exact play point at key-down so tapping `L` places accurately while
-    /// holding `L` + clicking a bookmark removes it without dropping a new one.
-    Held {
+    /// Dropping the pending key cancels its timer, including on focus loss.
+    Pending {
         captured_frame: u64,
         generation: u64,
+        _timer: gpui::Task<()>,
     },
-    /// `L` placed the first bookmark immediately on key-down (when no bookmarks
-    /// existed to remove); releasing `L` performs no additional placement.
     PlacedOnDown,
-    /// At least one bookmark was removed while holding `L`; releasing `L`
-    /// places nothing, and continuing to hold `L` allows removing more.
-    UsedForRemoval,
-    /// Computer keyboard MIDI mode consumed `L` as a musical key.
+    Editing(Option<ReviewDrag>),
     ForwardedToMidi,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ReviewDrag {
+    frame: u64,
+    pointer: gpui::Point<gpui::Pixels>,
+    preview: u64,
+    moved: bool,
+}
+
+impl ReviewDrag {
+    fn update(&mut self, point: gpui::Point<gpui::Pixels>, viewport: Viewport, width: f32) {
+        let dx = f32::from(point.x - self.pointer.x);
+        let dy = f32::from(point.y - self.pointer.y);
+        self.moved |= dx.abs().max(dy.abs()) >= DRAG_THRESHOLD;
+        if self.moved
+            && width.is_finite()
+            && width > 0.0
+            && dx.is_finite()
+            && let Some(end) = viewport.end().and_then(|end| end.checked_sub(1))
+            && end >= viewport.start
+        {
+            // Review points follow the audio freely, including between grid lines.
+            self.preview = (self.frame as f64
+                + f64::from(dx) * viewport.length as f64 / f64::from(width))
+            .round()
+            .clamp(viewport.start as f64, end as f64) as u64;
+        }
+    }
+
+    fn commit(self, frames: &mut std::collections::BTreeSet<u64>, allow_delete: bool) {
+        if self.moved {
+            // A collision or a drag back to the origin never deletes either bookmark.
+            if !frames.contains(&self.preview) && frames.remove(&self.frame) {
+                frames.insert(self.preview);
+            }
+        } else if allow_delete {
+            frames.remove(&self.frame);
+        }
+    }
+}
+
+impl Locators {
+    pub(in crate::editor) fn cancel_review_gesture(&mut self) -> bool {
+        matches!(
+            self.review_key,
+            ReviewMarkerKey::Pending { .. } | ReviewMarkerKey::Editing(_)
+        ) && self.clear_review_key()
+    }
+
+    pub(super) fn take_review_key(&mut self) -> ReviewMarkerKey {
+        // The line hit strip disappears on exit and cannot send a hover leave.
+        if matches!(self.review_hover, Some((_, "line"))) {
+            self.review_hover = None;
+        }
+        std::mem::take(&mut self.review_key)
+    }
 }
 
 impl EditorView {
@@ -41,37 +93,29 @@ impl EditorView {
         }
     }
 
-    pub(super) fn review_marker_remove_active(&self) -> bool {
-        matches!(
-            self.timeline_nav.locators.review_key,
-            ReviewMarkerKey::Held { .. } | ReviewMarkerKey::UsedForRemoval
-        )
-    }
-
     pub(in crate::editor) fn review_marker_key_down(
         &mut self,
         event: &KeyDownEvent,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.review_marker_remove_active()
-            && event.keystroke.key == "escape"
+        if event.keystroke.key == "escape"
             && event.keystroke.modifiers == Modifiers::default()
+            && self.timeline_nav.locators.cancel_review_gesture()
         {
-            self.timeline_nav.locators.review_key = ReviewMarkerKey::Up;
             cx.notify();
             return true;
         }
         if event.keystroke.key != "l" || event.keystroke.modifiers != Modifiers::default() {
             return false;
         }
-        if self.timeline_nav.locators.review_key == ReviewMarkerKey::ForwardedToMidi
-            && !self.recording.computer_keyboard.enabled
-        {
-            self.timeline_nav.locators.review_key = ReviewMarkerKey::Up;
-        }
-        if self.timeline_nav.locators.review_key != ReviewMarkerKey::Up {
-            return self.timeline_nav.locators.review_key != ReviewMarkerKey::ForwardedToMidi;
+        match self.timeline_nav.locators.review_key {
+            ReviewMarkerKey::ForwardedToMidi if !self.recording.computer_keyboard.enabled => {
+                self.timeline_nav.locators.review_key = ReviewMarkerKey::Up;
+            }
+            ReviewMarkerKey::ForwardedToMidi => return false,
+            ReviewMarkerKey::Up => {}
+            _ => return true,
         }
         if event.is_held
             || self.mode != EditorMode::Arrangement
@@ -103,11 +147,25 @@ impl EditorView {
             self.timeline_nav.locators.review_key = ReviewMarkerKey::PlacedOnDown;
             cx.notify();
         } else {
-            self.timeline_nav.locators.review_key = ReviewMarkerKey::Held {
+            let timer = cx.spawn(async move |view, cx| {
+                cx.background_executor().timer(HOLD_DELAY).await;
+                let _ = view.update(cx, |view, cx| {
+                    if let ReviewMarkerKey::Pending { generation, .. } =
+                        view.timeline_nav.locators.review_key
+                        && view.project_generation == generation
+                        && view.mode == EditorMode::Arrangement
+                        && !view.selection_delete_blocked()
+                    {
+                        view.timeline_nav.locators.review_key = ReviewMarkerKey::Editing(None);
+                        cx.notify();
+                    }
+                });
+            });
+            self.timeline_nav.locators.review_key = ReviewMarkerKey::Pending {
                 captured_frame: frame,
                 generation: self.project_generation,
+                _timer: timer,
             };
-            cx.notify();
         }
         true
     }
@@ -120,11 +178,12 @@ impl EditorView {
         if event.keystroke.key != "l" {
             return false;
         }
-        let prior = std::mem::take(&mut self.timeline_nav.locators.review_key);
+        let prior = self.timeline_nav.locators.take_review_key();
         match prior {
-            ReviewMarkerKey::Held {
+            ReviewMarkerKey::Pending {
                 captured_frame,
                 generation,
+                ..
             } => {
                 if generation == self.project_generation
                     && self.mode == EditorMode::Arrangement
@@ -139,7 +198,11 @@ impl EditorView {
                 cx.notify();
                 true
             }
-            ReviewMarkerKey::PlacedOnDown | ReviewMarkerKey::UsedForRemoval => {
+            ReviewMarkerKey::PlacedOnDown => true,
+            ReviewMarkerKey::Editing(drag) => {
+                if let Some(drag) = drag {
+                    drag.commit(&mut self.timeline_nav.locators.review_frames, false);
+                }
                 cx.notify();
                 true
             }
@@ -147,12 +210,56 @@ impl EditorView {
         }
     }
 
-    fn remove_review_marker(&mut self, generation: u64, frame: u64) -> bool {
-        if self.project_generation != generation || !self.review_marker_remove_active() {
-            return false;
-        }
-        self.timeline_nav.locators.review_key = ReviewMarkerKey::UsedForRemoval;
-        self.timeline_nav.locators.review_frames.remove(&frame)
+    fn review_pointer_layer(
+        &self,
+        viewport: Viewport,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let entity = cx.entity();
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                let width = f32::from(bounds.size.width);
+                let moving = entity.clone();
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if !phase.capture() {
+                        return;
+                    }
+                    moving.update(cx, |view, cx| {
+                        let ReviewMarkerKey::Editing(Some(drag)) =
+                            &mut view.timeline_nav.locators.review_key
+                        else {
+                            return;
+                        };
+                        if event.pressed_button == Some(MouseButton::Left) {
+                            drag.update(event.position, viewport, width);
+                        } else {
+                            view.timeline_nav.locators.review_key = ReviewMarkerKey::Editing(None);
+                        }
+                        cx.notify();
+                        cx.stop_propagation();
+                    });
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if !phase.capture() || event.button != MouseButton::Left {
+                        return;
+                    }
+                    entity.update(cx, |view, cx| {
+                        let markers = &mut view.timeline_nav.locators;
+                        if let ReviewMarkerKey::Editing(press) = &mut markers.review_key
+                            && let Some(mut drag) = press.take()
+                        {
+                            drag.update(event.position, viewport, width);
+                            drag.commit(&mut markers.review_frames, true);
+                            cx.notify();
+                            cx.stop_propagation();
+                        }
+                    });
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     fn jump_to_review_marker(&mut self, generation: u64, frame: u64, window: &mut Window) -> bool {
@@ -200,37 +307,98 @@ impl EditorView {
             .peekable();
         frames.peek()?;
         let active_theme = theme::ActiveTheme::get(cx);
-        let remove_mode = self.review_marker_remove_active();
-        let color = rgb(theme::color_in(
-            active_theme,
-            theme::PaletteRole::WarmAccent,
-        ));
-        let fill = if remove_mode {
-            color
-        } else {
-            rgb(theme::color_in(
-                active_theme,
-                theme::PaletteRole::Background,
-            ))
+        let editing = matches!(
+            self.timeline_nav.locators.review_key,
+            ReviewMarkerKey::Editing(_)
+        );
+        let drag = match self.timeline_nav.locators.review_key {
+            ReviewMarkerKey::Editing(drag) => drag,
+            _ => None,
+        };
+        let displayed = |frame| {
+            drag.filter(|d| d.frame == frame)
+                .map_or(frame, |d| d.preview)
+        };
+        let hovered = self
+            .timeline_nav
+            .locators
+            .review_hover
+            .map(|(frame, _)| frame)
+            .filter(|frame| self.timeline_nav.locators.review_frames.contains(frame));
+        let active = drag.map(|d| d.frame).or(hovered);
+        let highlighted = |frame| editing && active.is_none_or(|target| target == frame);
+        let color_for = |frame| {
+            let role = if editing && drag.is_none() && hovered == Some(frame) {
+                theme::PaletteRole::Error
+            } else {
+                theme::PaletteRole::WarmAccent
+            };
+            rgb(theme::color_in(active_theme, role))
         };
         let generation = self.project_generation;
         let entity = cx.entity();
+        let hover = |frame, part: &'static str| {
+            cx.listener(move |view, over: &bool, _, cx| {
+                let current = &mut view.timeline_nav.locators.review_hover;
+                if *over {
+                    *current = Some((frame, part));
+                } else if *current == Some((frame, part)) {
+                    *current = None;
+                } else {
+                    return;
+                }
+                if matches!(
+                    view.timeline_nav.locators.review_key,
+                    ReviewMarkerKey::Editing(_)
+                ) {
+                    cx.notify();
+                }
+            })
+        };
+        let press = |frame| {
+            cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                let markers = &mut view.timeline_nav.locators;
+                if generation == view.project_generation
+                    && markers.review_frames.contains(&frame)
+                    && let ReviewMarkerKey::Editing(drag) = &mut markers.review_key
+                {
+                    *drag = Some(ReviewDrag {
+                        frame,
+                        preview: frame,
+                        pointer: event.position,
+                        moved: false,
+                    });
+                    cx.notify();
+                }
+                cx.stop_propagation();
+            })
+        };
         let handle = |frame, top: bool| {
+            let color = color_for(frame);
+            let fill = if highlighted(frame) {
+                color
+            } else {
+                rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Background,
+                ))
+            };
             let edge = if top {
                 "review-marker-top"
             } else {
                 "review-marker-bottom"
             };
-            let tooltip_text = if remove_mode {
-                "click to remove bookmark"
+            let tooltip_text = if editing {
+                "click to remove bookmark · drag to move"
             } else {
-                "click to jump · right-click to save a note · hold l + click to remove"
+                "click to jump · right-click to save a note · hold l to move or remove"
             };
             div()
                 .id((edge, frame))
+                .on_hover(hover(frame, edge))
                 .debug_selector(move || format!("{edge}-{frame}"))
                 .absolute()
-                .left(relative(position(frame, viewport)))
+                .left(relative(position(displayed(frame), viewport)))
                 .ml(px(-6.0))
                 .when(top, |el| el.top_0())
                 .when(!top, |el| el.bottom_0())
@@ -242,6 +410,7 @@ impl EditorView {
                 .cursor_pointer()
                 .child(
                     div()
+                        .debug_selector(move || format!("{edge}-fill-{frame}"))
                         .w(px(7.0))
                         .h(px(8.0))
                         .when(top, |el| el.rounded_b(px(2.0)))
@@ -268,66 +437,51 @@ impl EditorView {
                         cx.stop_propagation();
                     }),
                 )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |view, _, _, cx| {
-                        if view.remove_review_marker(generation, frame) {
-                            cx.notify();
-                        }
-                        cx.stop_propagation();
-                    }),
-                )
-                .on_click(
-                    cx.listener(move |view, event: &gpui::ClickEvent, window, cx| {
-                        if event.standard_click()
-                            && !view.review_marker_remove_active()
-                            && view.jump_to_review_marker(generation, frame, window)
-                        {
-                            cx.notify();
-                        }
-                        cx.stop_propagation();
-                    }),
-                )
+                .on_mouse_down(MouseButton::Left, press(frame))
+                .when(!editing, |el| {
+                    el.on_click(
+                        cx.listener(move |view, event: &gpui::ClickEvent, window, cx| {
+                            if event.standard_click()
+                                && view.jump_to_review_marker(generation, frame, window)
+                            {
+                                cx.notify();
+                            }
+                            cx.stop_propagation();
+                        }),
+                    )
+                })
         };
-        let line_opacity = if remove_mode { 0.85 } else { 0.55 };
         let lines = frames.clone().map(|&frame| {
             div()
                 .absolute()
-                .left(relative(position(frame, viewport)))
+                .left(relative(position(displayed(frame), viewport)))
                 .top_0()
                 .bottom_0()
                 .w(px(1.0))
-                .bg(color)
-                .opacity(line_opacity)
+                .bg(color_for(frame))
+                .opacity(if highlighted(frame) { 0.95 } else { 0.55 })
         });
-        let remove_line = |frame| {
+        let edit_line = |frame| {
             div()
                 .id(("review-marker-line", frame))
                 .debug_selector(move || format!("review-marker-line-{frame}"))
                 .absolute()
-                .left(relative(position(frame, viewport)))
+                .left(relative(position(displayed(frame), viewport)))
                 .ml(px(-4.0))
                 .top(px(13.0))
                 .bottom(px(13.0))
                 .w(px(9.0))
                 .occlude()
                 .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |view, _, _, cx| {
-                        if view.remove_review_marker(generation, frame) {
-                            cx.notify();
-                        }
-                        cx.stop_propagation();
-                    }),
-                )
+                .on_hover(hover(frame, "line"))
+                .on_mouse_down(MouseButton::Left, press(frame))
         };
         let mut interactive = Vec::new();
         for &frame in frames {
             interactive.push(handle(frame, true));
             interactive.push(handle(frame, false));
-            if remove_mode {
-                interactive.push(remove_line(frame));
+            if editing {
+                interactive.push(edit_line(frame));
             }
         }
         let handles = div()
@@ -346,7 +500,10 @@ impl EditorView {
                 .right(px(self.track_header_width()))
                 .overflow_hidden()
                 .children(lines)
-                .children([handles]),
+                .children([handles])
+                .when(editing, |el| {
+                    el.child(self.review_pointer_layer(viewport, cx))
+                }),
         )
     }
 }
