@@ -50,7 +50,16 @@ const SLOPE_PIVOT_HZ: f32 = 1_000.0;
 const KERNEL_SLOPE_DB_PER_OCT: f32 = SpectrumSettings::DEFAULT.slope_db_per_octave;
 const MAX_LEGEND_TRACKS: usize = 3;
 
+/// A time range highlights edit targets without selecting a new analyzer input.
+/// Retain only the track identities. Audio keeps publishing fresh frames.
+struct RangeSpectrumSource {
+    generation: u64,
+    revision: u64,
+    ids: Rc<[u64]>,
+}
+
 pub(super) struct ProjectSpectrumState {
+    range_source: Option<RangeSpectrumSource>,
     /// Visibility of the entire top workspace pane, including recorder mode.
     pub(super) visible: bool,
     pub(super) expanded: bool,
@@ -109,6 +118,7 @@ impl ProjectSpectrumState {
 impl Default for ProjectSpectrumState {
     fn default() -> Self {
         Self {
+            range_source: None,
             visible: true,
             expanded: true,
             height: 120.0,
