@@ -184,9 +184,11 @@ fn wait_scan_io_event<A: AsFd, B: AsFd, C: AsFd>(wait: ScanIoWait<'_, A, B, C>) 
     let ts = poll_timespec(timeout);
     match poll(&mut storage[..count], Some(&ts)) {
         Ok(n) if n > 0 => cancel_idx.is_some_and(|idx| {
-            storage[idx]
-                .revents()
-                .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
+            // A final cancellation byte can arrive with HUP. Let the reader
+            // distinguish buffered data from EOF before dropping the fd.
+            let ready = storage[idx].revents();
+            !ready.contains(PollFlags::IN)
+                && ready.intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
         }),
         _ => false,
     }
@@ -1083,38 +1085,33 @@ mod tests {
         let (ch_a, _ch_b) = UnixStream::pair().unwrap();
         let (out_a, _out_b) = UnixStream::pair().unwrap();
         let (err_a, _err_b) = UnixStream::pair().unwrap();
-        let (cancel_rx, mut cancel_tx) = UnixStream::pair().unwrap();
-        cancel_tx.write_all(b"x").unwrap();
-        let started = Instant::now();
-        let disconnected = wait_scan_io_event(ScanIoWait {
-            channel: &ch_a,
-            read_channel: true,
-            write_channel: false,
-            stdout: &out_a,
-            read_stdout: true,
-            stderr: &err_a,
-            read_stderr: true,
-            cancel_fd: Some(cancel_rx.as_fd()),
-            timeout: Duration::from_secs(2),
-        });
-        assert!(!disconnected);
-        assert!(started.elapsed() < Duration::from_millis(100));
-
-        // Closing cancel_tx without writing data reports disconnect so callers
-        // that tolerate disconnected stdin stop re-polling it.
-        let (cancel_rx2, cancel_tx2) = UnixStream::pair().unwrap();
-        drop(cancel_tx2);
-        let disconnected2 = wait_scan_io_event(ScanIoWait {
-            channel: &ch_a,
-            read_channel: true,
-            write_channel: false,
-            stdout: &out_a,
-            read_stdout: true,
-            stderr: &err_a,
-            read_stderr: true,
-            cancel_fd: Some(cancel_rx2.as_fd()),
-            timeout: Duration::from_secs(2),
-        });
-        assert!(disconnected2);
+        for (send, close) in [(true, false), (true, true), (false, true)] {
+            let (mut cancel_rx, mut cancel_tx) = UnixStream::pair().unwrap();
+            if send {
+                cancel_tx.write_all(b"x").unwrap();
+            }
+            if close {
+                drop(cancel_tx);
+            }
+            let started = Instant::now();
+            let disconnected = wait_scan_io_event(ScanIoWait {
+                channel: &ch_a,
+                read_channel: true,
+                write_channel: false,
+                stdout: &out_a,
+                read_stdout: true,
+                stderr: &err_a,
+                read_stderr: true,
+                cancel_fd: Some(cancel_rx.as_fd()),
+                timeout: Duration::from_secs(2),
+            });
+            assert!(started.elapsed() < Duration::from_millis(100));
+            let status = if disconnected {
+                (false, true)
+            } else {
+                hex_scan_supervisor::unix::poll_fd_cancellation(&mut cancel_rx, false).unwrap()
+            };
+            assert_eq!(status, (send, !send), "send={send} close={close}");
+        }
     }
 }
