@@ -452,8 +452,7 @@ pub(super) fn prepare_single_effect_chain(
         }
     }
 
-    // Revalidate stateful processor count/bytes and runtime graph budget across all chains.
-    let mut stateful_count = 0usize;
+    // Revalidate stateful processor bytes and runtime graph budget across all chains.
     let mut stateful_bytes = 0usize;
     for device in arrangement
         .tracks
@@ -468,11 +467,6 @@ pub(super) fn prepare_single_effect_chain(
         .chain(arrangement.main_device_chain.iter())
     {
         if let Some(definition) = &device.definition {
-            if !definition.is_powered_off() {
-                stateful_count = stateful_count
-                    .checked_add(1)
-                    .ok_or(Invalid("stateful device count overflow"))?;
-            }
             stateful_bytes = stateful_bytes
                 .checked_add(
                     definition
@@ -480,12 +474,8 @@ pub(super) fn prepare_single_effect_chain(
                         .ok_or(Invalid("stateful pair byte count overflow"))?,
                 )
                 .ok_or(Invalid("stateful device runtime budget overflow"))?;
-            if stateful_count > hex_lattice::MAX_STATEFUL_PROCESSORS
-                || stateful_bytes > hex_lattice::MAX_PROCESSOR_BANK_RUNTIME_BYTES * 2
-            {
-                return Err(Invalid(
-                    "stateful device runtime exceeds its bounded budget",
-                ));
+            if stateful_bytes > hex_lattice::MAX_PROCESSOR_BANK_RUNTIME_BYTES * 2 {
+                return Err(Invalid("effect runtime memory exceeds 128 mib"));
             }
         }
     }

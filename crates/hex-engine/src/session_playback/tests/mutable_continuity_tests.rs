@@ -420,12 +420,8 @@ pub(super) fn prepared_revision_budget_counts_return_effects_with_mutable_instru
     let mut snapshot = source.snapshot();
     let mut next_id = snapshot.next_id;
     let mut return_tracks = Vec::new();
-    for return_index in 0..hex_project::MAX_RETURN_TRACKS {
-        let devices_in_chain = if return_index + 1 == hex_project::MAX_RETURN_TRACKS {
-            15
-        } else {
-            16
-        };
+    for return_index in 0..2 {
+        let devices_in_chain = 2;
         let mut devices = Vec::new();
         for _ in 0..devices_in_chain {
             devices.push(DeviceSnapshot {
@@ -461,8 +457,6 @@ pub(super) fn prepared_revision_budget_counts_return_effects_with_mutable_instru
         .unwrap();
     assert!(editor.undo());
     assert!(editor.can_redo());
-    // Exactly 255 stateful Returns plus one mutable instrument are admitted.
-    // The candidate below adds the 256th Return effect and exceeds the joint cap.
     let predecessor = Arc::new(
         PreparedRevision::prepare_with_instrument_registry(
             editor.project(),
@@ -486,6 +480,29 @@ pub(super) fn prepared_revision_budget_counts_return_effects_with_mutable_instru
     let before = editor.project().snapshot();
     let can_undo = editor.can_undo();
     let can_redo = editor.can_redo();
+    // Simulate installed MIDI pairs filling the remaining storage without
+    // constructing a 128 MiB fixture. One more return must then be refused.
+    let pair = predecessor.arrangement().return_buses()[0].device_chain[0]
+        .definition
+        .as_ref()
+        .unwrap()
+        .declared_pair_bytes()
+        .unwrap();
+    let instrument = predecessor
+        .session()
+        .mutable_instrument_factory(editor.project().tracks()[0].id())
+        .unwrap();
+    let remaining = crate::mutable_instrument::MAX_GRAPH_RUNTIME_PAIR_BYTES
+        - 4 * pair
+        - 2 * instrument.declared_twin_bytes();
+    let check = |revision: &PreparedRevision| {
+        crate::mutable_instrument::validate_prepared_graph_with_midi_processors(
+            revision.arrangement(),
+            revision.session(),
+            remaining,
+        )
+    };
+    check(&predecessor).unwrap();
     let rejected = editor.execute_prepared(
         Command::from(hex_project::DeviceCommand::InsertReturnDevice {
             return_track,
@@ -493,14 +510,16 @@ pub(super) fn prepared_revision_budget_counts_return_effects_with_mutable_instru
             state: filter_state,
         }),
         |candidate| {
-            PreparedRevision::prepare_with_instrument_registry(
+            let revision = PreparedRevision::prepare_with_instrument_registry(
                 candidate,
                 &BTreeMap::new(),
                 Arc::clone(&table),
                 Some(predecessor.session()),
                 &registry,
             )
-            .map_err(|_| hex_project::Invalid("prepared graph exceeded runtime budget"))
+            .map_err(|_| hex_project::Invalid("unexpected preparation failure"))?;
+            check(&revision)
+                .map_err(|_| hex_project::Invalid("prepared graph exceeded runtime budget"))
         },
     );
     assert_eq!(

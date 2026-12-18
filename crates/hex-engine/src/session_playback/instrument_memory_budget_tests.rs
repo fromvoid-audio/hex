@@ -68,23 +68,15 @@ fn instrument_memory_budget_rejects_overflow_and_over_budget_before_construction
 }
 
 #[test]
-fn instrument_memory_budget_preserves_combined_count_bytes_and_overflow_checks() {
+fn instrument_memory_budget_preserves_combined_bytes_and_overflow_checks() {
     let cap = MAX_GRAPH_RUNTIME_PAIR_BYTES;
-    // Count and byte limits remain independent: 256 equal shares reach
-    // the combined pool, while a 257th owner still refuses.
-    let effect_pair = (hex_lattice::MAX_PROCESSOR_BANK_RUNTIME_BYTES / 256) * 2;
+    let effect_pair = 2 * hex_lattice::MAX_PROCESSOR_RUNTIME_BYTES;
     assert_eq!(cap, 128 * 1024 * 1024);
-    assert!(validate_mutable_graph_budget(255, 255 * effect_pair, 1, effect_pair).is_ok());
-    assert!(validate_mutable_graph_budget(1, effect_pair, 1, cap - effect_pair).is_ok());
-    for (effects, effect_bytes, instruments, instrument_bytes) in [
-        (1, effect_pair, 1, cap - effect_pair + 1),
-        (256, 0, 1, 0),
-        (usize::MAX, 0, 1, 0),
-        (0, usize::MAX, 0, 1),
-    ] {
-        assert!(
-            validate_mutable_graph_budget(effects, effect_bytes, instruments, instrument_bytes)
-                .is_err()
+    assert!(validate_mutable_graph_budget(effect_pair, cap - effect_pair).is_ok());
+    for (effects, instruments) in [(effect_pair, cap - effect_pair + 1), (usize::MAX, 1)] {
+        assert_eq!(
+            validate_mutable_graph_budget(effects, instruments),
+            Err(MutableInstrumentRuntimeError::Budget)
         );
     }
 }

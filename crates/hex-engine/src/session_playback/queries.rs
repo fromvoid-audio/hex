@@ -46,32 +46,19 @@ impl SessionPlayback {
         }
         // The revision already owns charges for effects and instruments. Add the
         // installed MIDI pairs, substituting the incoming pair at its track.
-        let (count, bytes) = self
+        let bytes = self
             .mutable_instruments
             .iter()
             .enumerate()
             .filter(|(slot, _)| *slot != index)
-            .filter_map(|(_, runtime)| {
-                let runtime = runtime.as_ref()?;
-                if !runtime.has_midi_processor() {
-                    return None;
-                }
-                Some((
-                    runtime.midi_processor_count(),
-                    runtime.midi_processor_declared_bytes()?,
-                ))
+            .filter_map(|(_, runtime)| runtime.as_ref())
+            .try_fold(stage.declared_pair_bytes(), |bytes, runtime| {
+                bytes.checked_add(runtime.midi_processor_declared_bytes()?)
             })
-            .try_fold(
-                (1_usize, stage.declared_pair_bytes()),
-                |(count, bytes), (other_count, pair)| {
-                    Some((count.checked_add(other_count)?, bytes.checked_add(pair)?))
-                },
-            )
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
         crate::mutable_instrument::validate_prepared_graph_with_midi_processors(
             self.revision.arrangement(),
             self.revision.session(),
-            count,
             bytes,
         )?;
         self.mutable_instruments

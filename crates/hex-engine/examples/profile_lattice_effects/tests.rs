@@ -114,21 +114,17 @@ fn activity_rejects_silent_windows_even_after_a_nonzero_prefix() {
 }
 
 #[test]
-fn dense_100_track_fixture_preserves_actual_runtime_budget_refusal() {
+fn dense_100_track_fixture_admits_four_effects_per_track() {
     let config = Config {
         tracks: 100,
         ..small()
     };
     let cases = states().unwrap();
     let dense = cases.iter().find(|(_, states)| states.len() == 4).unwrap();
-    let error = match fixture(config, &dense.1) {
-        Ok(_) => panic!("current four-device density should exceed the existing budget"),
-        Err(error) => error,
-    };
-    assert_eq!(
-        error.to_string(),
-        "stateful device runtime exceeds its bounded budget"
-    );
-    // Reporting an expected dense refusal is distinct from a measured success.
-    profile(config, dense.0, &dense.1).unwrap();
+    let (project, _) = fixture(config, &dense.1).unwrap();
+    let mut renderer = Renderer::new(&project);
+    renderer.play();
+    let mut output = [[0.0; 2]; 128];
+    renderer.render(&mut output).unwrap();
+    assert!(output.iter().flatten().any(|sample| sample.abs() > 1e-6));
 }
