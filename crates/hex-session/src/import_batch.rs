@@ -130,7 +130,6 @@ pub(crate) struct Preparation<'a> {
         std::collections::BTreeMap<hex_project::ClipId, crate::service::AudioClipWaveform>,
     >,
     pub legacy: &'a [&'a hex_engine::Audio],
-    pub automation_record_enabled: bool,
     pub limits: Option<crate::ResidentNativeReservation>,
     pub max_frames: u64,
     pub shutdown: &'a std::sync::atomic::AtomicBool,
@@ -245,7 +244,6 @@ impl Session {
         let table = self.sine_table();
         let native = &self.native_assets;
         let transforms = &self.audio_transforms;
-        let automation_record_enabled = self.automation_record_enabled;
         let legacy = self
             .media
             .values()
@@ -282,7 +280,6 @@ impl Session {
                         transforms,
                         waveforms: &waveforms,
                         legacy: &legacy,
-                        automation_record_enabled,
                         limits,
                         max_frames,
                         shutdown,
@@ -580,7 +577,6 @@ impl Session {
         let sine_table = self.sine_table();
         let native = &self.native_assets;
         let transforms = &self.audio_transforms;
-        let automation_record_enabled = self.automation_record_enabled;
         let waveforms = &candidate_waveforms;
         let legacy = self
             .media
@@ -633,7 +629,6 @@ impl Session {
                         transforms,
                         waveforms,
                         legacy: &legacy,
-                        automation_record_enabled,
                         limits,
                         max_frames,
                         shutdown,

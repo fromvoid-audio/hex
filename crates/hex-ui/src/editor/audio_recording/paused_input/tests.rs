@@ -150,9 +150,7 @@ fn record_admits_the_current_armed_track_after_an_equivalent_comparison(cx: &mut
             .unwrap()
             .recording_source()
             .unwrap();
-        // Disable auto-enabling automation record so toggle_normal_record does not
-        // enqueue SetAutomationRecord before testing immediate admission
-        // against the existing audio-equivalent comparison source.
+        // Exercise immediate admission against the audio-equivalent comparison source.
         view.settings
             .playback
             .preferences

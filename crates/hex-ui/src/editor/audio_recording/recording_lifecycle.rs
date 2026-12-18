@@ -568,7 +568,7 @@ impl EditorView {
         if binding.context.project_generation == self.project_generation
             && self.recording.mode.normal_record_enabled()
         {
-            self.disarm_normal_record_and_sync();
+            self.disarm_normal_record();
         }
     }
 

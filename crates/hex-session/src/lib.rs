@@ -354,7 +354,6 @@ pub struct Session {
     max_resident_frames: u64,
     resident_waveform_bins: usize,
     resident_waveform_bytes: usize,
-    automation_record_enabled: bool,
 }
 
 /// Public and private editing paths share the same media-custody boundary.

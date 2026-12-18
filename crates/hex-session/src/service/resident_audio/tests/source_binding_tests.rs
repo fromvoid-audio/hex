@@ -2111,11 +2111,6 @@ fn paired_eq_automation_commits_with_resident_sampler_as_one_undo_step() {
     let Some(Created::Device(device)) = inserted.created else {
         panic!("eq")
     };
-    run(Request::SetAutomationRecord {
-        project_generation,
-        revision: inserted.state.revision,
-        enabled: true,
-    });
     let automation_commands = [NodeParameter::Frequency, NodeParameter::Gain]
         .into_iter()
         .map(|field| {

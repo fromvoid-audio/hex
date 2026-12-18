@@ -55,7 +55,6 @@ impl Session {
     ) -> Result<Inputs<'a>, SessionError> {
         Ok(Inputs {
             native_parameter_input: None,
-            automation_record_enabled: self.automation_record_enabled,
             plugin_effect: None,
             device_insert_control: None,
             restoring_plugin_state: false,
@@ -92,7 +91,6 @@ impl Session {
     ) -> Result<Snapshot, SessionError> {
         let inputs = Inputs {
             native_parameter_input: None,
-            automation_record_enabled: self.automation_record_enabled,
             plugin_effect: None,
             device_insert_control: None,
             restoring_plugin_state: false,
@@ -516,23 +514,6 @@ impl Session {
         self.prepare_with_recording_targets(
             current.prepared.gain_recording_track(),
             input,
-            context,
-            sink,
-            admission,
-            current,
-        )
-    }
-
-    pub(in crate::service) fn prepare_resident_automation_inputs(
-        &self,
-        context: hex_engine::AudioSourceContext,
-        sink: &mut dyn WorkerAudioSink,
-        admission: sampler_export::Admission<'_>,
-        current: &Snapshot,
-    ) -> Result<Snapshot, SessionError> {
-        self.prepare_with_recording_targets(
-            current.prepared.gain_recording_track(),
-            current.prepared.native_parameter_input_target(),
             context,
             sink,
             admission,

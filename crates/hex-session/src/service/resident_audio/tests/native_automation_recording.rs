@@ -630,25 +630,19 @@ fn global_record_admits_native_device_take_without_track_arm() {
         .native_capture_playing
         .store(true, Ordering::Release);
 
-    // Prepare automation record tracks — NO ArmNativeParameterRecording!
-    let prepared = submit(Request::SetAutomationRecord {
-        project_generation: 0,
-        revision,
-        enabled: true,
-    });
-    assert!(prepared.error.is_none(), "{:?}", prepared.error);
+    // Live inputs are available without a second publication or a manual arm.
     assert_eq!(*observed.native_parameter_input.lock().unwrap(), None);
     let audio_revision = observed.publications.lock().unwrap().len() as u64;
 
     let gain_param = hex_lattice_contract::ParameterId::from_static(1);
     let armed_target = hex_engine::native_parameter_input_target(
-        &prepared.state.project,
+        &with_unarmed_dev.state.project,
         armed_device,
         DeviceAutomationTarget::Parameter(gain_param),
     )
     .unwrap();
     let unarmed_target = hex_engine::native_parameter_input_target(
-        &prepared.state.project,
+        &with_unarmed_dev.state.project,
         unarmed_device,
         DeviceAutomationTarget::Parameter(gain_param),
     )
@@ -822,8 +816,7 @@ fn commit_midi_take_reconciles_gesture_barrier_and_tuning_gesture_guards_arm_and
         Arc::new(MidiTakeBinding::capture(&with_clip.state.project, track, clip).unwrap());
 
     // 1. Begin a tuning gesture; ArmGainRecording, ArmNativeParameterRecording,
-    //    ReloadPlugin, and SetAutomationRecord must all respect the active
-    //    tuning gesture without mutating automation_record_enabled.
+    //    and ReloadPlugin must respect the active tuning gesture.
     let modified_tuning = hex_tuning::ProjectTuning::new(
         true,
         hex_tuning::Scale::equal(19),
@@ -865,16 +858,6 @@ fn commit_midi_take_reconciles_gesture_barrier_and_tuning_gesture_guards_arm_and
         device,
     });
     assert!(reload.error.is_some());
-
-    // SetAutomationRecord during active gesture must NOT mutate session state
-    // (so retrying after the gesture ends publishes cleanly instead of no-oping).
-    let pub_before = observed.publications.lock().unwrap().len();
-    let _ignored_during_gesture = submit(Request::SetAutomationRecord {
-        project_generation: 0,
-        revision: rev,
-        enabled: true,
-    });
-    assert_eq!(observed.publications.lock().unwrap().len(), pub_before);
 
     // 2. Stale CommitMidiTake must preflight-fail WITHOUT committing the active tuning gesture.
     let notes: Arc<[RecordedMidiNote]> = Arc::from([RecordedMidiNote {
@@ -920,18 +903,5 @@ fn commit_midi_take_reconciles_gesture_barrier_and_tuning_gesture_guards_arm_and
             .notes()
             .len(),
         1
-    );
-
-    // 4. Retrying SetAutomationRecord after gesture finalized actually publishes!
-    let pub_after_commit = observed.publications.lock().unwrap().len();
-    let armed_after = submit(Request::SetAutomationRecord {
-        project_generation: 0,
-        revision: valid_midi.state.revision,
-        enabled: true,
-    });
-    assert!(armed_after.error.is_none(), "{:?}", armed_after.error);
-    assert!(
-        observed.publications.lock().unwrap().len() > pub_after_commit,
-        "retrying SetAutomationRecord after active gesture must publish, not no-op"
     );
 }

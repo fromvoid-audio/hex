@@ -459,13 +459,6 @@ pub(in super::super) fn request(value: &Request) -> Description {
         } => {
             describe!("arm_native_parameter_recording"; ["project_generation" => project_generation, "revision" => revision, "armed" => target.is_some()]; omitted="")
         }
-        Request::SetAutomationRecord {
-            project_generation,
-            revision,
-            enabled,
-        } => {
-            describe!("set_automation_record_enabled"; ["project_generation" => project_generation, "revision" => revision, "enabled" => enabled]; omitted="")
-        }
         Request::FlushAutomationPass {
             project_generation,
             revision,

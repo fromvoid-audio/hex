@@ -961,19 +961,9 @@ fn resident_recording_prepare_helpers_preserve_sibling_recording_targets() {
         Some(param_target)
     );
 
-    // 2. Re-preparing automation record tracks preserves both targets.
-    let refreshed = session
-        .prepare_resident_automation_inputs(context, &mut sink, admission, &with_both)
-        .unwrap();
-    assert_eq!(refreshed.prepared.gain_recording_track(), Some(track));
-    assert_eq!(
-        refreshed.prepared.native_parameter_input_target(),
-        Some(param_target)
-    );
-
-    // 3. Re-preparing gain recording preserves native_parameter_input_target.
+    // Re-preparing gain recording preserves native_parameter_input_target.
     let rearmed_gain = session
-        .prepare_resident_gain_recording(track, context, &mut sink, admission, &refreshed)
+        .prepare_resident_gain_recording(track, context, &mut sink, admission, &with_both)
         .unwrap();
     assert_eq!(rearmed_gain.prepared.gain_recording_track(), Some(track));
     assert_eq!(

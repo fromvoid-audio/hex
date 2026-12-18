@@ -202,7 +202,6 @@ pub(in crate::editor) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::QueryDeviceAutomationCloseSafety { .. }
         | Request::PreparePluginEditorClose { .. }
         | Request::ArmNativeParameterRecording { .. }
-        | Request::SetAutomationRecord { .. }
         | Request::FlushAutomationPass { .. }
         | Request::FlushOwnerAutomation { .. }
         | Request::CommitAutomationPass { .. }
