@@ -13,11 +13,21 @@ pub(super) fn exercise(
     saved: &std::path::Path,
 ) {
     let project = hex_storage::load(saved).unwrap();
-    let scene = project.scenes()[0].id();
-    let hex_project::SessionCellContent::Midi(clip) = project.session_cell(track, scene).unwrap()
-    else {
-        panic!("midi cell")
+    let authored_cell = |name: &str| {
+        let scene = project
+            .scenes()
+            .iter()
+            .find(|scene| scene.name() == name)
+            .unwrap()
+            .id();
+        let Some(hex_project::SessionCellContent::Midi(clip)) = project.session_cell(track, scene)
+        else {
+            panic!("missing sampler pattern in {name}")
+        };
+        (scene, clip.id().value())
     };
+    let (scene, first_clip) = authored_cell("first");
+    let (second_scene, second_clip) = authored_cell("second");
     let click = |visual: &mut gpui::VisualTestContext, selector: &'static str| {
         let point = visual
             .debug_bounds(selector)
@@ -38,6 +48,23 @@ pub(super) fn exercise(
     click(visual, launch);
     let mut output = [[0.0; 2]; 64];
     let identity;
+    let assert_route =
+        |backend: &hex_audio::worker_fixture::HeadlessBackend, clip_id, output: &[[f32; 2]]| {
+            let mut routes = [hex_audio::prepared::SessionRouteEntry::default(); 4];
+            let count = backend
+                .status()
+                .unwrap()
+                .session_routes(&mut routes)
+                .unwrap()
+                .count;
+            assert!(
+                routes[..count].iter().any(|r| r.owner
+                    == hex_audio::prepared::SessionRouteOwner::Session { clip_id }),
+                "routes={:?}; pcm={:?}",
+                &routes[..count],
+                &output[..4]
+            );
+        };
     {
         let mut slot = h.backend.lock().unwrap();
         let backend = slot.as_mut().unwrap();
@@ -47,22 +74,7 @@ pub(super) fn exercise(
             Some(hex_engine::SessionCapabilityStatus::Available)
         );
         super::envelope::render(backend, &mut output);
-        let mut routes = [hex_audio::prepared::SessionRouteEntry::default(); 4];
-        let count = backend
-            .status()
-            .unwrap()
-            .session_routes(&mut routes)
-            .unwrap()
-            .count;
-        assert!(
-            routes[..count].iter().any(|r| r.owner
-                == hex_audio::prepared::SessionRouteOwner::Session {
-                    clip_id: clip.id().value()
-                }),
-            "routes={:?}; pcm={:?}",
-            &routes[..count],
-            &output[..4]
-        );
+        assert_route(backend, first_clip, &output);
     }
     assert_eq!(
         &output[..4],
@@ -74,15 +86,14 @@ pub(super) fn exercise(
         super::envelope::render(slot.as_mut().unwrap(), &mut output);
     }
     assert_eq!(output, [[0.0; 2]; 64]);
-    let scene = Box::leak(
-        format!("console-scene-menu-{}", project.scenes()[1].id().value()).into_boxed_str(),
-    );
+    let scene = Box::leak(format!("console-scene-menu-{}", second_scene.value()).into_boxed_str());
     click(visual, scene);
     click(visual, "launch selected scene");
     {
         let mut slot = h.backend.lock().unwrap();
         let backend = slot.as_mut().unwrap();
         super::envelope::render(backend, &mut output);
+        assert_route(backend, second_clip, &output);
         assert_eq!(
             backend.status().unwrap().rendered_current(h),
             Some(identity)
