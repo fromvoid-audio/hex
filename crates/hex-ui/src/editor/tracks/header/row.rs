@@ -194,6 +194,17 @@ impl EditorView {
                 })
                 .child(content),
         );
+        // Lift the whole row above opaque clip bodies, keeping editing and
+        // automation overlays at full contrast above the wash.
+        if track_selected {
+            clip_area = clip_area.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .debug_selector(move || format!("selected-track-wash-{}", track_id.value()))
+                    .bg(gpui::Hsla::from(rgb(0xf1f5f6)).alpha(0.18)),
+            );
+        }
         self.ensure_group_mute_index(state);
         clip_area = clip_area.children(self.group_output_mute_lane_overlays(
             state,

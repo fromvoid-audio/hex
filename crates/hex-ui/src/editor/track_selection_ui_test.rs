@@ -547,11 +547,7 @@ fn selected_lane_palette_and_paint_order_preserve_clip_fill_and_outer_selection_
         visual.run_until_parked();
         assert_eq!(
             visual.rendered_background(tint),
-            Some(
-                gpui::Hsla::from(gpui::rgb(expected_tint))
-                    .alpha(0.28)
-                    .into()
-            )
+            Some(gpui::Hsla::from(gpui::rgb(0xf1f5f6)).alpha(0.18).into())
         );
         let fill = editor.read_with(&visual, |v, cx| {
             let p = &v.state.as_ref().unwrap().project;
@@ -576,11 +572,29 @@ fn selected_lane_palette_and_paint_order_preserve_clip_fill_and_outer_selection_
                 theme::PaletteRole::Primary,
             )))
         );
-        let tint_layers = visual.rendered_quad_paint_layers(tint, false);
+        let wash = Box::leak(format!("selected-track-wash-{}", source.value()).into_boxed_str());
+        let header =
+            Box::leak(format!("selected-track-header-wash-{}", source.value()).into_boxed_str());
+        assert_eq!(visual.debug_bounds(wash), visual.debug_bounds(tint));
+        assert_eq!(
+            visual.rendered_background(header),
+            Some(
+                gpui::Hsla::from(gpui::rgb(expected_tint))
+                    .alpha(0.32)
+                    .into()
+            )
+        );
+        // The scene probe groups all quads with the same bounds. The row
+        // tint and wash bracket the clip at exactly the same geometry.
+        let row_layers = visual.rendered_quad_paint_layers(tint, false);
         let clip_layers = visual.rendered_quad_paint_layers(clip_visual, false);
-        assert!(!tint_layers.is_empty() && !clip_layers.is_empty());
+        assert!(row_layers.len() >= 2 && !clip_layers.is_empty());
         assert!(
-            tint_layers.iter().map(|x| x.0).max().unwrap()
+            row_layers.iter().map(|x| x.0).max().unwrap()
+                > clip_layers.iter().map(|x| x.0).max().unwrap()
+        );
+        assert!(
+            row_layers.iter().map(|x| x.0).min().unwrap()
                 < clip_layers.iter().map(|x| x.0).min().unwrap()
         );
     }
