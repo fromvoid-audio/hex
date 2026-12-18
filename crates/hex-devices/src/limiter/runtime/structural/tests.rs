@@ -330,6 +330,7 @@ fn dense_ten_controls_at_maximum_lookahead_match_the_existing_nine_control_owner
 fn pending_choices_rollback_fallback_handoff_bypass_reset_and_tail_preserve_history() {
     let s = state(0, 0, 0);
     let f = PreparedStructuralLimiter::new(&s, 8000, &[LOOKAHEAD]).unwrap();
+    assert!(f.supports_power_off());
     let mut a = f.create_runtime().unwrap();
     let mut b = f.create_runtime().unwrap();
     let mut p = Program::held(0);

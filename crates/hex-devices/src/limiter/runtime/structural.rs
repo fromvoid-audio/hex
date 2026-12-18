@@ -323,6 +323,11 @@ impl PreparedOwnedProcessorRuntime for PreparedStructuralLimiter {
     fn reserved_bypass_latency_frames(&self) -> Option<u32> {
         Some(self.latency)
     }
+    // The aligned dry reservation outlives both branches. Reset clears
+    // pending layout changes, padding and detector history in place.
+    fn supports_power_off(&self) -> bool {
+        true
+    }
     fn supports_parameter_automation(&self, id: ParameterId) -> bool {
         slot(id).is_some_and(|i| self.admitted[i])
     }
