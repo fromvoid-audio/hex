@@ -104,6 +104,33 @@ pub(in crate::editor) fn paint_snap_feedback(
     true
 }
 
+pub(super) fn node_hit(
+    project: &Project,
+    entry: &Entry,
+    points: &[AutomationPoint],
+    viewport: Viewport,
+    rect: [f32; 4],
+    pos: [f32; 2],
+) -> Option<usize> {
+    let range = super::super::plot_geometry::visible_range(
+        points,
+        viewport.start,
+        viewport.start.saturating_add(viewport.length),
+        |point| project.tempo_map().beat_to_frame(point.beat).ok(),
+    );
+    points[range.clone()]
+        .iter()
+        .enumerate()
+        .filter_map(|(index, value)| {
+            let [x, y] = point_position(project, entry, viewport, rect, value)?;
+            let dx = (x - pos[0]).abs();
+            let dy = (y - pos[1]).abs();
+            (dx <= 6.0 && dy <= 6.0).then_some((range.start + index, dx * dx + dy * dy))
+        })
+        .min_by(|(_, a), (_, b)| a.total_cmp(b))
+        .map(|(index, _)| index)
+}
+
 /// Pixel center of a painted point, or `None` outside the viewport.
 pub(in super::super) fn point_position(
     project: &Project,

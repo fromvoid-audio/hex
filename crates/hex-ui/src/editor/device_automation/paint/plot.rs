@@ -468,7 +468,24 @@ pub(super) fn plot(
                             && lanes.pending.is_none()
                             && hovered_transform_handle.is_none()
                         {
-                            if alt_held {
+                            if let Some(index) = super::geometry::node_hit(
+                                &project, &entry, all_points, viewport, rect, pos,
+                            ) && let Some([x, y]) = point_position(
+                                &project, &entry, viewport, rect, &all_points[index],
+                            ) {
+                                let radius = px(4.);
+                                window.paint_quad(gpui::quad(
+                                    Bounds::new(
+                                        point(px(x) - radius, px(y) - radius),
+                                        size(radius * 2., radius * 2.),
+                                    ),
+                                    radius,
+                                    rgb(theme::color_in(active_theme, theme::PaletteRole::Primary)),
+                                    px(1.),
+                                    rgb(theme::color_in(active_theme, theme::PaletteRole::Surface)),
+                                    gpui::BorderStyle::Solid,
+                                ));
+                            } else if alt_held {
                                 if let Some((segment_index, position)) = curve_segment_hit(
                                     &project, &entry, all_points, viewport, rect, pos,
                                 ) {

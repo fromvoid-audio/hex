@@ -1331,19 +1331,36 @@ fn lane_line_press_adds_a_point_and_drags_it_without_a_time_selection(cx: &mut T
         .into_boxed_str(),
     );
     let scale = visual.update(|window, _| window.scale_factor());
-    let preview_dots = |visual: &mut VisualTestContext| {
+    let dots = |visual: &mut VisualTestContext, diameter: f64| {
         visual
             .rendered_filled_quads(selector)
             .into_iter()
             .filter(|(bounds, _)| {
-                (f64::from(bounds.size.width) - 5.0 * f64::from(scale)).abs() < 0.01
-                    && (f64::from(bounds.size.height) - 5.0 * f64::from(scale)).abs() < 0.01
+                (f64::from(bounds.size.width) - diameter * f64::from(scale)).abs() < 0.01
+                    && (f64::from(bounds.size.height) - diameter * f64::from(scale)).abs() < 0.01
             })
             .count()
     };
+    let node = lane_value_point(
+        &mut visual,
+        &editor,
+        device,
+        target,
+        0.4,
+        points[1].value.get(),
+    );
+    visual.simulate_mouse_move(node, None, CMD);
+    visual.run_until_parked();
+    assert_eq!(
+        dots(&mut visual, 8.0),
+        1,
+        "highlight only the node under the pointer"
+    );
+    assert_eq!(dots(&mut visual, 5.0), 0);
     visual.simulate_mouse_move(to, None, CMD);
     visual.run_until_parked();
-    assert_eq!(preview_dots(&mut visual), 0);
+    assert_eq!(dots(&mut visual, 8.0), 0);
+    assert_eq!(dots(&mut visual, 5.0), 0);
     visual.simulate_mouse_move(from, None, CMD);
     visual.run_until_parked();
     assert_eq!(
@@ -1351,13 +1368,13 @@ fn lane_line_press_adds_a_point_and_drags_it_without_a_time_selection(cx: &mut T
         Some(gpui::CursorStyle::Arrow)
     );
     assert_eq!(
-        preview_dots(&mut visual),
+        dots(&mut visual, 5.0),
         1,
         "hovering the curve paints the insertion node"
     );
     visual.simulate_mouse_move(to, None, CMD);
     visual.run_until_parked();
-    assert_eq!(preview_dots(&mut visual), 0);
+    assert_eq!(dots(&mut visual, 5.0), 0);
     let revision = editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().revision);
     let assert_draft_only = |visual: &VisualTestContext| {
         editor.read_with(visual, |view, _| {

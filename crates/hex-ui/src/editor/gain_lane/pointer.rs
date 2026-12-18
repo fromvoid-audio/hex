@@ -1,6 +1,25 @@
 //! Pointer gesture admission, snapping, dragging, and commit for the gain lane.
 use super::*;
 
+pub(super) fn node_hit(
+    state: &ViewState,
+    points: &[GainPoint],
+    viewport: Viewport,
+    rect: [f32; 4],
+    pos: [f32; 2],
+    selected: Option<BeatTime>,
+) -> Option<(GainPoint, [f32; 2])> {
+    points
+        .iter()
+        .filter_map(|point| {
+            let frame = state.project.tempo_map().beat_to_frame(point.beat).ok()?;
+            let x = rect[0] + viewport.fraction(frame)? * rect[2];
+            let y = rect[1] + rect[3] * (1.0 - gain_display_position(point.gain));
+            ((pos[0] - x).abs() <= 6.0 && (pos[1] - y).abs() <= 6.0).then_some((*point, [x, y]))
+        })
+        .min_by_key(|(point, _)| if Some(point.beat) == selected { 0 } else { 1 })
+}
+
 impl EditorView {
     pub(super) fn start_gain_pointer(
         &mut self,
@@ -30,18 +49,8 @@ impl EditorView {
         }
         let free = modifiers.platform;
         let selected = self.tracks.gain_lane.selected;
-        let hit = track
-            .gain_envelope()
-            .iter()
-            .filter_map(|point| {
-                let frame = state.project.tempo_map().beat_to_frame(point.beat).ok()?;
-                let x = rect[0] + viewport.fraction(frame)? * rect[2];
-                let y = rect[1] + rect[3] * (1.0 - gain_display_position(point.gain));
-                ((pos[0] - x).abs() <= 6.0 && (pos[1] - y).abs() <= 6.0).then_some(*point)
-            })
-            .min_by_key(|point| if Some(point.beat) == selected { 0 } else { 1 });
-
-        if let Some(hit_point) = hit {
+        let hit = node_hit(state, track.gain_envelope(), viewport, rect, pos, selected);
+        if let Some((hit_point, _)) = hit {
             if click_count == 2 && !modifiers.shift && !modifiers.platform && !modifiers.alt {
                 if !track.gain_lane().spans().is_empty() {
                     self.tracks.gain_lane.error = Some(
