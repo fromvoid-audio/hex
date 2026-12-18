@@ -68,6 +68,7 @@ pub(super) struct Recorder {
     serial: u64,
     request: u64,
     plugin_take: Option<(GestureKey, Arm)>,
+    plugin_history: preview::History,
     editor_arm: Option<EditorArm>,
     editor_group: Option<EditorGroupSelection>,
     editor_take: Option<EditorCapture>,
@@ -436,6 +437,7 @@ impl Recorder {
             return Err("automation arm changed · arm this parameter again");
         }
         let key = client.begin_plugin_recording(origin)?;
+        self.plugin_history = preview::History::default();
         self.plugin_take = Some((key, arm));
         Ok(key)
     }

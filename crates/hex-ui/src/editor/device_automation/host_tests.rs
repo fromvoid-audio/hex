@@ -2605,6 +2605,37 @@ fn vst3_first_lane_menu_arms_and_disarms_the_raw_zero_knob(cx: &mut TestAppConte
         assert!(view.remember_touched_vst3(Owner::Track(track), device, &row, cx));
         view.device_panel.gesture.mark_submitted();
         acknowledge_plugin(view, key, GesturePhase::Begin, 0);
+        let target = view.tracks.automation_view.devices.main[0].target;
+        for (frame, value) in [(200, 0.4), (400, 0.75)] {
+            view.audio
+                .as_ref()
+                .unwrap()
+                .status()
+                .unwrap()
+                .position
+                .store(frame, Release);
+            view.device_panel
+                .gesture
+                .change_plugin(PluginParameterValue::new(value).unwrap())
+                .unwrap();
+            view.tick_native_automation_recording();
+        }
+        let state = view.state.as_ref().unwrap();
+        let mut segments = Vec::new();
+        assert_eq!(
+            view.visit_native_automation_preview(
+                target,
+                state.revision,
+                &state.project,
+                |from, to| segments.push((from, to))
+            ),
+            Some((400, 0.75))
+        );
+        assert!(
+            segments
+                .iter()
+                .any(|(from, to)| *from == (200, 0.4) && to.0 == 400)
+        );
         view.device_panel
             .gesture
             .finish_plugin(PluginParameterValue::new(0.75).unwrap())

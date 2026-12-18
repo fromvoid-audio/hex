@@ -665,6 +665,7 @@ impl EditorView {
 
     pub(in crate::editor) fn tick_native_automation_recording(&mut self) -> bool {
         let mut changed = self.tick_plugin_editor_recording();
+        changed |= self.tick_plugin_preview();
         self.recording
             .native_automation
             .deferred_takes
