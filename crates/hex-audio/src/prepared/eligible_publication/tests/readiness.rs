@@ -419,6 +419,7 @@ fn first_play(
         play
     );
     assert!(!control.status.stream_buffering.load(Acquire));
+    let mut replaced = None;
     if grouped || limiter {
         let successor = make_owner(
             &project,
@@ -465,9 +466,10 @@ fn first_play(
             );
         }
         control.reclaim();
-        let retired = recover(&mut control, &ticket);
-        assert_eq!(retired.disposed.identity(), id);
-        drop(retired);
+        // The successor still owns runtime origins from the first graph.
+        // Its predecessor cannot return the input bank until those close.
+        assert!(control.recover_audio_candidate(&ticket).is_none());
+        replaced = Some((ticket, id));
         ticket = next;
         id = next_id;
         let seek = control
@@ -520,6 +522,14 @@ fn first_play(
     drop(data);
     drop(errors);
     let _ = retirement.advance().unwrap();
+    if let Some((ticket, id)) = replaced {
+        let retired = recover(&mut control, &ticket);
+        assert_eq!(retired.disposed.identity(), id);
+        assert_eq!(
+            retired.return_kind,
+            crate::AudioCandidateReturnKind::Replaced
+        );
+    }
     let ready = recover(&mut control, &ticket);
     assert_eq!(ready.disposed.identity(), id);
     assert_eq!(
