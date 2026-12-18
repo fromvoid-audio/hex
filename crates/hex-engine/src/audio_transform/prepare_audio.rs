@@ -50,11 +50,28 @@ impl AudioTransformPreparation {
         };
         let origin = if edit.reference_start_raw().is_some() {
             let origin = edit.processing_origin()?;
-            (!translation_free_origin(edit.processing_tempo(tempo_map), origin)?).then_some(origin)
+            let clock = edit.processing_tempo(tempo_map);
+            // With only the two endpoint markers, no repeats, no events and
+            // constant tempo, prepare_map has exactly one segment. Its source
+            // positions and attack list depend only on content. The cache key
+            // also checks the exact projected frame count and neutral fade.
+            let domain = &edit.domain;
+            let single_span = clock.points().len() == 1
+                && origin >= 0
+                && domain.warp_enabled
+                && !domain.looping
+                && domain.source_phase == 0
+                && domain.events.is_none()
+                && domain.musical_event_source.is_none()
+                && domain.fade.is_neutral()
+                && domain.warp.as_ref().is_some_and(|warp| {
+                    warp.markers.len() == 2 && warp.markers[1].beat.raw() == domain.clock.length()
+                });
+            (!single_span && !translation_free_origin(clock, origin)?).then_some(origin)
         } else {
             Some(0)
         };
-        if let Some(audio) = self.lookup(source, edit, &tempo, origin, asset)? {
+        if let Some(audio) = self.lookup(source, edit, &tempo, origin, length, asset)? {
             return Ok(audio);
         }
         let bytes = usize::try_from(length)
@@ -354,6 +371,7 @@ impl AudioTransformPreparation {
             key: EntryKey::Root {
                 domain: Arc::clone(&edit.domain),
                 tempo,
+                frames: length,
                 origin,
             },
             algorithm_version: hex_warp::ALGORITHM_VERSION,

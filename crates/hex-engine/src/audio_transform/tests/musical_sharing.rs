@@ -256,7 +256,7 @@ fn translated_musical_copies_share_roots_with_exact_output_at_constant_tempo(
     for start in ALIGNED {
         assert!(origin.shares_pcm_with(&views[&start]), "{label} at {start}");
     }
-    assert!(!origin.shares_pcm_with(&views[&UNALIGNED]), "{label}");
+    assert!(origin.shares_pcm_with(&views[&UNALIGNED]), "{label}");
 }
 
 macro_rules! translated_case {
