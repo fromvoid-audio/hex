@@ -95,6 +95,7 @@ pub(super) fn plot(
     });
     let points = points_source[first..last].to_vec();
     let entity = cx.entity();
+    let visible = first..last;
     let plot = div()
         .id(("gain-plot", track_id.value()))
         .debug_selector(move || {
@@ -267,6 +268,26 @@ pub(super) fn plot(
                         bounds,
                         window.content_mask().bounds,
                     );
+                    let mouse = window.mouse_position();
+                    let hovered = hit_bounds.contains(&mouse);
+                    if hovered {
+                        let view = entity.read(cx);
+                        let lane = &view.tracks.gain_lane;
+                        if !lane.pointer_is_active() && lane.pending.is_none() && !view.edit_pending()
+                            && let Some(state) = view.state.as_ref().filter(|s| s.revision == revision)
+                            && let Some(track) = state.project.track(track_id)
+                            && let Some(points) = track.gain_envelope().get(visible.clone())
+                            && let Some((_, [x, y])) = super::pointer::node_hit(
+                                state, points, viewport, rect, [mouse.x.into(), mouse.y.into()],
+                                lane.selected.filter(|_| owned),
+                            )
+                        {
+                            window.paint_quad(fill(
+                                Bounds::new(gpui_point(px(x - 5.), px(y - 5.)), size(px(10.), px(10.))),
+                                rgb(theme::color_in(active_theme, theme::PaletteRole::Primary)),
+                            ));
+                        }
+                    }
                     let down = entity.clone();
                     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                         if !phase.capture()
@@ -340,6 +361,9 @@ pub(super) fn plot(
                     });
                     let moved = entity.clone();
                     window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                        if phase.capture() && (hovered || hit_bounds.contains(&event.position)) {
+                            window.refresh();
+                        }
                         if !phase.capture() || event.pressed_button != Some(MouseButton::Left) {
                             return;
                         }

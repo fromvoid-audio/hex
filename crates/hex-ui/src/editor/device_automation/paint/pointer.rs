@@ -1,6 +1,6 @@
 //! Pointer hit-testing, capture, and lane option menu handlers for device automation.
 use super::super::*;
-use super::geometry::{curve_insertion, curve_segment_hit, point_position, pointer_beat};
+use super::geometry::{curve_insertion, curve_segment_hit, node_hit, pointer_beat};
 use super::recorded_spans;
 use crate::editor::viewport::Viewport;
 use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point};
@@ -168,17 +168,7 @@ impl EditorView {
             cx.notify();
             return true;
         }
-        let hit = points
-            .iter()
-            .enumerate()
-            .filter_map(|(index, value)| {
-                let [x, y] = point_position(&state.project, entry, viewport, rect, value)?;
-                let dx = (x - pos[0]).abs();
-                let dy = (y - pos[1]).abs();
-                (dx <= 6.0 && dy <= 6.0).then_some((index, dx * dx + dy * dy))
-            })
-            .min_by(|(_, a), (_, b)| a.total_cmp(b))
-            .map(|(index, _)| index);
+        let hit = node_hit(&state.project, entry, points, viewport, rect, pos);
         if let Some(grabbed) = hit {
             if event.click_count == 2
                 && !event.modifiers.shift

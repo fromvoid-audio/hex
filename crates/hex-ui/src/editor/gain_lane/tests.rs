@@ -538,28 +538,65 @@ pub(in crate::editor) mod native {
     #[gpui::test]
     fn unrelated_edit_preserves_numeric_gain_text_and_valid_commit(cx: &mut TestAppContext) {
         cx.update(super::super::super::bind_editor_keys);
-        let (project, track, _) = project();
-        let mut expected = project.track(track).unwrap().gain_envelope().to_vec();
+        let mut expected = vec![
+            point(1, 0.5),
+            point(2, 1.5),
+            point(BeatTime::ONE.raw(), 0.0),
+        ];
         let mut fixture = super::super::super::worker_ui_fixture::open(
             cx,
-            vec![
-                Command::from(hex_project::TrackCommand::AddTrack {
-                    name: "first".into(),
-                }),
-                Command::from(hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
-                    track,
-                    points: expected.clone(),
-                }),
-            ],
+            vec![Command::from(hex_project::TrackCommand::AddTrack {
+                name: "first".into(),
+            })],
         );
         let entity = fixture.editor.clone();
-        entity.update(cx, |view, cx| {
+        let track = entity.update(cx, |view, _| {
+            let track = view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .tracks()
+                .last()
+                .unwrap()
+                .id();
+            assert!(
+                view.enqueue(hex_session::service::Request::Edit(Command::from(
+                    hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                        track,
+                        points: expected.clone()
+                    }
+                )))
+            );
+            track
+        });
+        let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+        let mut settle = |visual: &mut VisualTestContext| {
+            let deadline = crate::test_wait::hang_deadline();
+            loop {
+                fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+                if entity.update(visual, |view, cx| {
+                    view.tick(cx);
+                    view.worker_requests_pending == 0
+                        && !view.device_gesture_pending()
+                        && view.tracks.gain_lane.pending.is_none()
+                }) {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "editor did not settle"
+                );
+                std::thread::yield_now();
+            }
+        };
+        settle(&mut visual);
+        entity.update(&mut visual, |view, cx| {
             view.audio_detail.clip_view_open = false;
             view.tracks.gain_lane.track = Some(track);
             view.tracks.gain_lane.selected = Some(BeatTime::from_raw(2));
             cx.notify();
         });
-        let mut visual = VisualTestContext::from_window(fixture.handle, cx);
         visual.run_until_parked();
         let position = visual
             .debug_bounds("gain-point-value-value")
@@ -657,25 +694,6 @@ pub(in crate::editor) mod native {
             );
             view.cancel_device_gesture().unwrap();
         });
-        let mut settle = |visual: &mut VisualTestContext| {
-            let deadline = crate::test_wait::hang_deadline();
-            loop {
-                fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
-                if entity.update(visual, |view, cx| {
-                    view.tick(cx);
-                    view.worker_requests_pending == 0
-                        && !view.device_gesture_pending()
-                        && view.tracks.gain_lane.pending.is_none()
-                }) {
-                    break;
-                }
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "editor did not settle"
-                );
-                std::thread::yield_now();
-            }
-        };
         settle(&mut visual);
         visual.simulate_keystrokes("cmd-a");
         visual.simulate_input("75");
