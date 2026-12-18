@@ -151,6 +151,19 @@ impl EditorView {
         let fade = self.fade_preview(clip.id());
         let trim = self.fade_trim_preview(clip.id());
         let prepared = state.audio_clip_waveforms.get(&clip.id());
+        if let Some(prepared) = prepared
+            && let Some(projection) = crate::editor::waveform_loop::LoopProjection::shared_root(
+                clip,
+                state.project.tempo_map(),
+                prepared,
+                gain,
+            )
+        {
+            return Some((
+                std::sync::Arc::clone(&prepared.waveform),
+                WaveformMapping::Loop(std::sync::Arc::new(projection)),
+            ));
+        }
         let fallback = if let Some(prepared) = prepared {
             // Prepared peaks belong to the accepted placement. A lower fade
             // handle crops that output, even when the processing domain repeats.

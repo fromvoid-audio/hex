@@ -12,11 +12,46 @@ pub(in crate::editor) struct LoopProjection {
     pub(super) prepared: bool,
     pub(super) accepted_origin: i128,
     pub(super) retimed: bool,
+    pub(super) gain_override: Option<hex_project::ClipGain>,
 }
 
 impl LoopProjection {
+    /// Long musical repeats may retain only the first processing root. The
+    /// accepted waveform then has no destination samples beyond that root.
+    /// Use the same beat projection as loop editing, including fractional seams.
+    pub(in crate::editor) fn shared_root(
+        clip: &Clip,
+        tempo: &TempoMap,
+        prepared: &hex_session::service::AudioClipWaveform,
+        gain_override: Option<hex_project::ClipGain>,
+    ) -> Option<Self> {
+        let frames = prepared.waveform.source_frames() as u64;
+        if prepared.offset != 0
+            || prepared.length != clip.duration()
+            || frames >= prepared.length
+            || !clip.repeats()
+            || !matches!(clip.audio_edit()?.domain.clock, AudioDomainClock::Beats(_))
+        {
+            return None;
+        }
+        let projection = AudioViewProjection::new(clip, tempo).ok()?;
+        let first = projection.occurrence(0).ok()?;
+        if frames != first.root_frame_length || projection.occurrence_count() < 2 {
+            return None;
+        }
+        Some(Self {
+            original: clip.clone(),
+            preview: clip.clone(),
+            tempo: tempo.clone(),
+            prepared: true,
+            accepted_origin: first.root_origin,
+            gain_override,
+            retimed: false,
+        })
+    }
+
     pub(in crate::editor) fn gain(&self) -> hex_project::ClipGain {
-        self.preview.gain()
+        self.gain_override.unwrap_or_else(|| self.preview.gain())
     }
     fn root_frame(&self, clock: u64) -> Option<u64> {
         if self.retimed {
@@ -303,6 +338,7 @@ mod tests {
             tempo: editor.project().tempo_map().clone(),
             prepared: true,
             accepted_origin: 0,
+            gain_override: None,
             retimed: false,
         };
         let mut samples = vec![[0.0, 0.0]; 1_024_000];
@@ -367,6 +403,7 @@ mod tests {
                 tempo: tempo.clone(),
                 prepared: true,
                 accepted_origin: 0,
+                gain_override: None,
                 retimed: false,
             };
             assert!(projection.peaks(&waveform, 8..10).is_none());
@@ -412,6 +449,7 @@ mod tests {
             tempo,
             prepared: true,
             accepted_origin,
+            gain_override: None,
             retimed: false,
         };
         assert!(projection.peaks(&waveform, 7..10).is_none());
@@ -477,6 +515,7 @@ mod tests {
             tempo: editor.project().tempo_map().clone(),
             prepared: true,
             accepted_origin: 0,
+            gain_override: None,
             retimed: false,
         };
         // Literal forward cycle [2,3,4,5,6,7] at phase1, reversed and then
@@ -539,6 +578,7 @@ mod tests {
             tempo: tempo.clone(),
             prepared: false,
             accepted_origin: 0,
+            gain_override: None,
             retimed: false,
         };
         for range in [2..3, 8..9, 14..15] {
@@ -631,6 +671,7 @@ mod tests {
             tempo: tempo.clone(),
             prepared: true,
             accepted_origin: 0,
+            gain_override: None,
             retimed: false,
         };
         for (a, b, expected) in [
@@ -713,6 +754,7 @@ mod tests {
             tempo,
             prepared: true,
             accepted_origin: 64,
+            gain_override: None,
             retimed: true,
         };
         let placement = AudioViewProjection::new(&projection.preview, &projection.tempo).unwrap();

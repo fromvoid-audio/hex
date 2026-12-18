@@ -803,3 +803,87 @@ fn plain_lower_fade_prefix_uses_the_same_raw_source_mapping(_cx: &mut TestAppCon
         .is_some()
     );
 }
+
+#[gpui::test]
+fn long_musical_loop_keeps_peaks_through_last_cycle(cx: &mut TestAppContext) {
+    use hex_project::{AudioViewResizeOperation, ClipCommand};
+    let (project, _, _, clip) = crate::editor::clip_drag_ui_test::audio_project();
+    let mut canonical = Editor::new(project, 8).unwrap();
+    let warp = default_audio_warp(
+        canonical.project().clip(clip).unwrap(),
+        canonical.project().tempo_map(),
+        WarpMode::RePitch,
+    )
+    .unwrap();
+    canonical
+        .execute(Command::from(ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(warp),
+        }))
+        .unwrap();
+    let root = canonical.project().clip(clip).unwrap().duration();
+    let end = canonical.project().clip(clip).unwrap().start() + root * 560;
+    canonical
+        .execute(Command::from(ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: AudioViewResizeOperation::RepeatOuterEnd { project_frame: end },
+        }))
+        .unwrap();
+    let (_, editor) = editor_window(cx, canonical.project().clone(), Arc::default());
+    editor.read_with(cx, |view, _| {
+        let old = view.state.as_ref().unwrap();
+        let row = old.project.clip(clip).unwrap();
+        let peaks = Arc::new(
+            CachedWaveform::from_peaks(
+                root as usize,
+                vec![
+                    [CachedPeak {
+                        min: -0.6,
+                        max: 0.6
+                    }; 2];
+                    64
+                ],
+            )
+            .unwrap(),
+        );
+        let prepared = BTreeMap::from([(
+            clip,
+            AudioClipWaveform {
+                waveform: peaks,
+                offset: 0,
+                length: row.duration(),
+                preview_root: None,
+                event_source: None,
+                event_sources: None,
+                neutral_musical: None,
+            },
+        )]);
+        let state = ViewState {
+            canonical_audio_source: None,
+            comparison_audio: None,
+            project: Arc::clone(&old.project),
+            waveforms: Default::default(),
+            source_overviews: Default::default(),
+            audio_clip_waveforms: Arc::new(prepared),
+            midi_preview: Arc::clone(&old.midi_preview),
+            gain_preview: old.gain_preview.clone(),
+            timeline_frames: old.timeline_frames,
+            can_undo: old.can_undo,
+            can_redo: old.can_redo,
+            revision: old.revision,
+            unsaved: old.unsaved,
+            document_path: old.document_path.clone(),
+        };
+        for range in [row.start()..end, end - root / 2..end] {
+            let (waveform, mapping) = view
+                .resolve_audio_waveform_source(&state, row, range.start, range.end)
+                .unwrap();
+            let crate::editor::waveform_geometry::WaveformMapping::Loop(projection) = mapping
+            else {
+                panic!("shared root was painted as finite audio")
+            };
+            let peaks = projection.peaks_with_detail(&waveform, range, 0).unwrap();
+            assert_eq!(peaks[0].max, 0.6);
+        }
+    });
+}
