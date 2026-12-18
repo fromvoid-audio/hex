@@ -71,7 +71,8 @@ fn trace(
         let start = previous.content_frame;
         let gain = previous.gain;
         if pass == previous.loop_pass && start <= frame {
-            segment((start, gain), (frame, gain));
+            segment((start, gain), (frame, next_gain));
+            return;
         } else if let Some(region) = loop_region.filter(|_| pass > previous.loop_pass) {
             segment((start, gain), (region.end(), gain));
             if pass - previous.loop_pass > 1 {
@@ -116,7 +117,7 @@ mod tests {
         };
         let mut segments = Vec::new();
         let end = trace(
-            &[sample(18, 0, 0.5), sample(13, 1, 0.8)],
+            &[sample(15, 0, 0.2), sample(18, 0, 0.5), sample(13, 1, 0.8)],
             None,
             Some(LoopRegion::new(10, 20, true).unwrap()),
             |from, to| segments.push((from, to)),
@@ -124,6 +125,7 @@ mod tests {
         assert_eq!(
             segments,
             [
+                ((15, 0.2), (18, 0.5)),
                 ((18, 0.5), (20, 0.5)),
                 ((10, 0.5), (13, 0.5)),
                 ((13, 0.5), (13, 0.8)),

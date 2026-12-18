@@ -124,12 +124,13 @@ impl History {
         &self,
         loop_region: Option<LoopRegion>,
         graph_cursor: Option<Position>,
+        discrete: bool,
         segment: &mut impl FnMut((u64, f32), (u64, f32)),
     ) -> Option<(u64, f32)> {
         let last = *self.points.back()?;
-        let mut hold = |from: Position, to: Position, value, next| {
+        let mut connect = |from: Position, to: Position, value, next| {
             if from.pass == to.pass && from.frame <= to.frame {
-                if graph_cursor.is_some() {
+                if !discrete {
                     segment((from.frame, value), (to.frame, next));
                     return;
                 }
@@ -150,11 +151,11 @@ impl History {
             }
         };
         for (&(from, value), &(to, next)) in self.points.iter().zip(self.points.iter().skip(1)) {
-            hold(from, to, value, next);
+            connect(from, to, value, next);
         }
         let (position, value) = last;
         if let Some(end) = self.end.or(graph_cursor) {
-            hold(position, end, value, value);
+            connect(position, end, value, value);
             Some((end.frame, value))
         } else {
             Some((position.frame, value))
@@ -223,11 +224,13 @@ impl EditorView {
 
     pub(in crate::editor) fn visit_native_automation_preview(
         &self,
-        lane: super::super::device_automation::Target,
+        entry: &super::super::device_automation::Entry,
         revision: u64,
         project: &Project,
         mut segment: impl FnMut((u64, f32), (u64, f32)),
     ) -> Option<(u64, f32)> {
+        let discrete = entry.is_discrete();
+        let lane = entry.target;
         if lane.generation != self.project_generation {
             return None;
         }
@@ -237,7 +240,7 @@ impl EditorView {
             let cursor = history
                 .end
                 .or_else(|| self.current_pass_clock().map(Position::from));
-            return history.visit(project.loop_region(), cursor, &mut segment);
+            return history.visit(project.loop_region(), cursor, discrete, &mut segment);
         }
         let recorder = &self.recording.native_automation;
         if let Some((_, arm)) = recorder.plugin_take
@@ -250,16 +253,19 @@ impl EditorView {
             && lane.current(project, self.project_generation).is_some()
             && lane.kind == (DeviceAutomationTarget::Vst3 { parameter })
         {
-            return recorder
-                .plugin_history
-                .visit(project.loop_region(), None, &mut segment);
+            return recorder.plugin_history.visit(
+                project.loop_region(),
+                None,
+                discrete,
+                &mut segment,
+            );
         }
         let mut tip = self.visit_editor_input(lane, revision, &mut segment);
         for trace in self.visible_native_traces(revision) {
             if trace.matches(lane, project) {
                 tip = trace
                     .history
-                    .visit(project.loop_region(), None, &mut segment)
+                    .visit(project.loop_region(), None, discrete, &mut segment)
                     .or(tip);
             }
         }
