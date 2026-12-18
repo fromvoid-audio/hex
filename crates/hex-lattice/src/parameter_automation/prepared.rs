@@ -560,6 +560,14 @@ impl PreparedParameterAutomation {
     pub fn has_host_bypass(&self) -> bool {
         self.host_bypass.is_some() || self.input_target == Some(DeviceAutomationTarget::HostBypass)
     }
+    /// A reserved recording slot can receive live input without a reading curve.
+    pub(crate) fn has_bypass_fallback(&self) -> bool {
+        self.input_target != Some(DeviceAutomationTarget::HostBypass)
+            && self.host_bypass.is_some_and(|index| {
+                matches!(self.lanes[index].source, PreparedLaneSource::BaseFallback)
+            })
+    }
+
     pub fn has_host_gain_targets(&self) -> bool {
         self.host_input.is_some()
             || self.host_output.is_some()

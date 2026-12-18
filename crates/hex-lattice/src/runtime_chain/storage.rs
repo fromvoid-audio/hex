@@ -52,6 +52,7 @@ impl<'a> NativeRuntimeEntryStorage<'a> {
             scratch_effective_bypassed: _,
             committed_bypass_initialized: _,
             scratch_bypass_initialized: _,
+            scratch_cold: _,
             powered_off: _,
             removal_bypassing: _,
             runtime_version: _,

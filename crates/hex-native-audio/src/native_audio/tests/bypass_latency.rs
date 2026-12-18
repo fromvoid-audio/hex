@@ -616,6 +616,22 @@ fn publish_filter_bypass(
     frames
 }
 
+fn assert_utility_cut(output: &[[f32; 2]; 64], enabled: f32, bypassed: bool) {
+    // At 48 kHz, power-off takes 5 ms and a settled cold restart takes 0.5 ms.
+    let (from, target, frames) = if bypassed {
+        (enabled, 0.25, 240)
+    } else {
+        (0.25, enabled, 24)
+    };
+    for (index, frame) in output.iter().enumerate() {
+        let expected = from + (target - from) * ((index + 1).min(frames) as f32 / frames as f32);
+        assert!(
+            frame.iter().all(|v| (*v - expected).abs() < 1e-4),
+            "bypassed={bypassed} frame={index} output={frame:?} expected={expected}"
+        );
+    }
+}
+
 #[test]
 fn recovery_enabled_bypass_reaches_pumped_callback_and_reports_terminal_timing() {
     let _native = native_fixture();
@@ -686,14 +702,7 @@ fn recovery_enabled_bypass_reaches_pumped_callback_and_reports_terminal_timing()
                     .applied_revision
                     .load(std::sync::atomic::Ordering::Acquire);
                 if revision > applied {
-                    let from = if bypassed { enabled } else { 0.25 };
-                    let target = if bypassed { 0.25 } else { enabled };
-                    let expected = from + (target - from) * (64.0 / 240.0);
-                    assert!(
-                        (output[63][0] - expected).abs() < 1e-4,
-                        "iteration={iteration}, output={}, expected={expected}",
-                        output[63][0]
-                    );
+                    assert_utility_cut(&output, enabled, bypassed);
                     audio_time = Some(started.elapsed().as_micros());
                     applied = revision;
                 }
@@ -815,14 +824,7 @@ fn utility_bypass_publication_reaches_next_pumped_callback() {
             event.state.project.device(device).unwrap().bypassed(),
             bypassed
         );
-        let from = if bypassed { enabled } else { 0.25 };
-        let target = if bypassed { 0.25 } else { enabled };
-        let expected = from + (target - from) * (64.0 / 240.0);
-        assert!(
-            (output[63][0] - expected).abs() < 1e-4,
-            "bypassed={bypassed} output={:?}",
-            output[63]
-        );
+        assert_utility_cut(&output, enabled, bypassed);
         if iteration >= 2 {
             times.push(started.elapsed().as_micros());
         }

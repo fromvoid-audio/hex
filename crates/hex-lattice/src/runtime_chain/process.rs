@@ -35,8 +35,9 @@ impl NativeRuntimeChain {
                 entry.scratch_bypass_ramp = entry.committed_bypass_ramp;
                 entry.scratch_effective_bypassed = entry.committed_effective_bypassed;
                 entry.scratch_bypass_initialized = entry.committed_bypass_initialized;
+                entry.scratch_cold = entry.committed_cold();
                 bypass_ramp::copy_dry(&mut entry.scratch_aligned_dry, &entry.committed_aligned_dry);
-                if !entry.direct_commit && !entry.powered_off(entry.committed_bypass_ramp) {
+                if !entry.direct_commit && !entry.scratch_cold {
                     entry.runtime.begin();
                 }
             }
@@ -54,8 +55,9 @@ impl NativeRuntimeChain {
             entry.scratch_bypass_ramp = entry.committed_bypass_ramp;
             entry.scratch_effective_bypassed = entry.committed_effective_bypassed;
             entry.scratch_bypass_initialized = entry.committed_bypass_initialized;
+            entry.scratch_cold = entry.committed_cold();
             bypass_ramp::copy_dry(&mut entry.scratch_aligned_dry, &entry.committed_aligned_dry);
-            if !entry.powered_off(entry.committed_bypass_ramp) {
+            if !entry.scratch_cold {
                 entry.runtime.begin();
             }
         }
@@ -701,7 +703,7 @@ impl NativeRuntimeChain {
                 entry.committed_transient_output_gain = entry.scratch_transient_output_gain;
                 entry.committed_edit = entry.scratch_edit;
                 entry.committed_matrix_ramp = entry.scratch_matrix_ramp;
-                let was_powered_off = entry.powered_off(entry.committed_bypass_ramp);
+
                 entry.committed_bypass_ramp = entry.scratch_bypass_ramp;
                 entry.committed_effective_bypassed = entry.scratch_effective_bypassed;
                 entry.committed_bypass_initialized = entry.scratch_bypass_initialized;
@@ -709,11 +711,11 @@ impl NativeRuntimeChain {
                     &mut entry.committed_aligned_dry,
                     &mut entry.scratch_aligned_dry,
                 );
-                if !was_powered_off {
+                if !entry.scratch_cold {
                     if !entry.direct_commit {
                         entry.runtime.commit(meter);
                     }
-                    if entry.powered_off(entry.committed_bypass_ramp) {
+                    if entry.committed_cold() {
                         entry.runtime.reset();
                     }
                     if entry.metering
@@ -739,7 +741,7 @@ impl NativeRuntimeChain {
             entry.committed_transient_output_gain = entry.scratch_transient_output_gain;
             entry.committed_edit = entry.scratch_edit;
             entry.committed_matrix_ramp = entry.scratch_matrix_ramp;
-            let was_powered_off = entry.powered_off(entry.committed_bypass_ramp);
+
             entry.committed_bypass_ramp = entry.scratch_bypass_ramp;
             entry.committed_effective_bypassed = entry.scratch_effective_bypassed;
             entry.committed_bypass_initialized = entry.scratch_bypass_initialized;
@@ -747,9 +749,9 @@ impl NativeRuntimeChain {
                 &mut entry.committed_aligned_dry,
                 &mut entry.scratch_aligned_dry,
             );
-            if !was_powered_off {
+            if !entry.scratch_cold {
                 entry.runtime.commit(meter);
-                if entry.powered_off(entry.committed_bypass_ramp) {
+                if entry.committed_cold() {
                     entry.runtime.reset();
                 }
                 let reading = entry.runtime.take_dynamics_meter();
@@ -776,9 +778,10 @@ impl NativeRuntimeChain {
             entry.scratch_effective_bypassed = entry.committed_effective_bypassed;
             entry.scratch_bypass_initialized = entry.committed_bypass_initialized;
             bypass_ramp::copy_dry(&mut entry.scratch_aligned_dry, &entry.committed_aligned_dry);
-            if !entry.direct_commit && !entry.powered_off(entry.committed_bypass_ramp) {
+            if !entry.direct_commit && !entry.scratch_cold {
                 entry.runtime.rollback();
             }
+            entry.scratch_cold = entry.committed_cold();
         }
     }
 
@@ -804,6 +807,7 @@ impl NativeRuntimeChain {
             entry.scratch_effective_bypassed = entry.bypassed;
             entry.committed_bypass_initialized = !entry.automation.has_host_bypass();
             entry.scratch_bypass_initialized = !entry.automation.has_host_bypass();
+            entry.scratch_cold = entry.committed_cold();
             if let Some(history) = &mut entry.committed_aligned_dry {
                 history.reset();
             }
@@ -838,6 +842,12 @@ mod tests {
     }
 
     impl crate::PreparedOwnedProcessorRuntime for DirectCommitProbeFactory {
+        fn supports_smoothed_bypass(&self) -> bool {
+            true
+        }
+        fn supports_power_off(&self) -> bool {
+            true
+        }
         fn runtime_version(&self) -> u32 {
             1
         }
@@ -958,6 +968,72 @@ mod tests {
                     commits: Arc::clone(commits),
                 },
             ))),
+        }
+    }
+
+    #[test]
+    fn reserved_bypass_suspends_after_commit_and_can_wake_on_live_input() {
+        use hex_lattice_contract::DeviceAutomationTarget;
+        for direct in [false, true] {
+            let begins = Arc::new(AtomicUsize::new(0));
+            let commits = Arc::new(AtomicUsize::new(0));
+            let mut instance = probe_instance(1, direct, &begins, &commits);
+            instance
+                .automation
+                .prepare_external_host(DeviceAutomationTarget::HostBypass)
+                .unwrap();
+            instance.automation.arm_all_prepared_inputs().unwrap();
+            let identity = ProcessorInstanceIdentity {
+                owner: instance.owner,
+                device_id: instance.device_id,
+            };
+            let mut chain = NativeRuntimeChain::new_prepared(vec![instance]).unwrap();
+            chain.set_direct_commit(direct);
+            let render = |chain: &mut NativeRuntimeChain, bypassed, frames: &mut [StereoFrame]| {
+                let batch = NativeTransientBatch::single(
+                    identity,
+                    NativeTransientOperation::Set(NativeTransientValue::HostBypass(bypassed)),
+                );
+                chain.begin_block();
+                chain
+                    .process_range_tapped_with_context(
+                        0..1,
+                        frames,
+                        StageProcessContext::new(0, None, None).with_transient_batch(Some(&batch)),
+                        &mut |_, _, _, _, _, _| {},
+                    )
+                    .unwrap();
+            };
+            render(&mut chain, false, &mut [[1.0; 2]; 8]);
+            chain.commit_block();
+            assert!(!chain.committed_range_is_quiescent(0..1));
+            render(&mut chain, true, &mut [[1.0; 2]; 240]);
+            chain.commit_block();
+            assert!(chain.committed_range_is_quiescent(0..1));
+            let before = (
+                begins.load(Ordering::Relaxed),
+                commits.load(Ordering::Relaxed),
+            );
+            let mut dry = [[1.0; 2]; 32];
+            render(&mut chain, true, &mut dry);
+            chain.commit_block();
+            assert_eq!(dry, [[1.0; 2]; 32]);
+            assert_eq!(
+                before,
+                (
+                    begins.load(Ordering::Relaxed),
+                    commits.load(Ordering::Relaxed)
+                )
+            );
+            if !direct {
+                render(&mut chain, false, &mut [[1.0; 2]; 8]);
+                chain.rollback_block();
+            }
+            let mut fresh = [[1.0; 2]; 24];
+            render(&mut chain, false, &mut fresh);
+            chain.commit_block();
+            assert_eq!(fresh[0], [1.0 + 0.25 / 24.0; 2]);
+            assert_eq!(fresh[23], [7.0; 2]);
         }
     }
 

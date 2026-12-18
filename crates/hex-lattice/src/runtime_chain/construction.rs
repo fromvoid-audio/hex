@@ -395,6 +395,7 @@ impl NativeRuntimeChain {
                 scratch_effective_bypassed: instance.bypassed,
                 committed_bypass_initialized: !has_host_bypass,
                 scratch_bypass_initialized: !has_host_bypass,
+                scratch_cold: false,
                 powered_off,
                 removal_bypassing: false,
                 runtime_version,
