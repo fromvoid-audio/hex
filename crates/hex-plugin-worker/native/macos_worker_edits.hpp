@@ -121,7 +121,7 @@ struct WorkerEditStage {
                 const auto* info = params.find(event.id);
                 if (!info || (info->flags & (ParameterInfo::kIsReadOnly | ParameterInfo::kIsHidden)))
                     return BatchFit::Invalid;
-                const bool takes = preview && preview->would_capture(event) && !preview->masks(event.id);
+                const bool takes = preview && preview->takes_input(event);
                 bool duplicate = false;
                 size_t kept = 0;
                 for (size_t i = 0; i < count; ++i) {
@@ -140,7 +140,7 @@ struct WorkerEditStage {
                     points[count++] = {0, event.id, event.normalized};
                 }
             }
-            if (preview) preview->applied(event);
+            if (preview && (event.kind != hex_instance::Perform || event.id != dense)) preview->applied(event);
         }
         return BatchFit::Ready;
     }
@@ -174,7 +174,7 @@ struct WorkerEditStage {
                     return false;
                 const bool captures = touch && touch->would_capture(event);
                 editor_capture[applying_edit_count] = captures;
-                const bool takes = captures && !touch->masks(event.id);
+                const bool takes = touch && touch->takes_input(event);
                 bool duplicate = false;
                 size_t projected = state.parameter_input.size() + later_points;
                 for (size_t n = 0; n < state.parameter_input.size(); ++n) {
@@ -195,7 +195,8 @@ struct WorkerEditStage {
                 if (takes && !state.parameter_input.erase_input(event.id)) return false;
                 if (!state.parameter_input.input(event.id, 0, event.normalized)) return false;
             }
-            if (touch) touch->applied(event);
+            if (event.kind == hex_instance::End || (touch && (event.kind != hex_instance::Perform || event.id != dense)))
+                editor_touch.applied(event);
             applying_edits[applying_edit_count++] = event;
             state.instance.consume_parameter_edit();
             if (remaining_group) --remaining_group;
