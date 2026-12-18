@@ -11,8 +11,8 @@ directory and environment, and each shard prints its own `test result` line so
 the local runner keeps counting real passes. Doctests are not run; use only for
 packages without them or keep a separate `cargo test --doc` step.
 
-An empty selection fails by default. `--allow-empty` is reserved for callers
-that verify test coverage across multiple configurations themselves.
+Empty and ignored-only selections fail by default. Reserve `--allow-empty`
+for callers that verify coverage across multiple configurations.
 """
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -94,11 +95,21 @@ def main(argv: list[str] | None = None) -> int:
         return label, result.returncode, result.stdout
 
     failed = False
+    any_passed = False
     with ThreadPoolExecutor(max_workers=max(1, arguments.shards)) as pool:
         for label, code, output in pool.map(run, jobs):
             print(f"===== {label} (exit {code}) =====\n{output}", flush=True)
             failed |= code != 0
-    return 1 if failed else 0
+            # libtest lists ignored cases and exits successfully when all are
+            # ignored. Check the combined run without launching binaries again.
+            if re.search(r"^test result: ok\. [1-9]\d* passed;", output, re.MULTILINE):
+                any_passed = True
+    if failed:
+        return 1
+    if not any_passed:
+        print("no runnable tests in the selection", file=sys.stderr)
+        return 0 if arguments.allow_empty else 1
+    return 0
 
 
 if __name__ == "__main__":
