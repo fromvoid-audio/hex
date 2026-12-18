@@ -124,6 +124,8 @@ pub(crate) struct RuntimeEntry {
     pub(crate) scratch_effective_bypassed: bool,
     pub(crate) committed_bypass_initialized: bool,
     pub(crate) scratch_bypass_initialized: bool,
+    // No DSP transaction is open until the first active run wakes a cold processor.
+    pub(crate) scratch_cold: bool,
     pub(crate) powered_off: bool,
     // A pending removal may still be cancelled after the dry ramp commits.
     // Keep its runtime reversible until publication decides its custody.
@@ -163,6 +165,27 @@ impl RuntimeEntry {
             && !self.removal_bypassing
             && !self.automation.has_host_bypass()
             && !ramp.is_active()
+    }
+
+    // A recording slot can wake a dormant processor. Reading curves and
+    // explicitly armed inputs retain their continuous bypass history.
+    fn can_suspend_run(&self) -> bool {
+        self.supports_power_off
+            && !self.removal_bypassing
+            && (!self.automation.has_host_bypass() || self.automation.has_bypass_fallback())
+    }
+
+    fn dry_run(&self) -> bool {
+        self.bypassed && !self.scratch_bypass_ramp.is_active() && self.can_suspend_run()
+    }
+
+    fn committed_cold(&self) -> bool {
+        if !self.automation.has_host_bypass() {
+            return self.powered_off(self.committed_bypass_ramp);
+        }
+        self.committed_effective_bypassed
+            && !self.committed_bypass_ramp.is_active()
+            && self.can_suspend_run()
     }
 
     fn committed_is_quiescent(&self) -> bool {

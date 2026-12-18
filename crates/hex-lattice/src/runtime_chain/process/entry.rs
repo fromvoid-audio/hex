@@ -222,7 +222,12 @@ impl NativeRuntimeChain {
                     entry.scratch_bypass_initialized = true;
                     entry.scratch_effective_bypassed = run_bypassed;
                 } else if run_bypassed != entry.scratch_effective_bypassed {
-                    if can_smooth {
+                    if !run_bypassed && entry.scratch_cold {
+                        entry.scratch_bypass_ramp = bypass_ramp::BypassRamp::fresh_power_on(
+                            entry.algorithmic_latency_frames.unwrap_or(0),
+                            entry.sample_rate,
+                        );
+                    } else if can_smooth {
                         entry.scratch_bypass_ramp = bypass_ramp::BypassRamp::inherited(
                             entry.scratch_bypass_ramp,
                             entry.scratch_effective_bypassed,
@@ -231,6 +236,12 @@ impl NativeRuntimeChain {
                         );
                     }
                     entry.scratch_effective_bypassed = run_bypassed;
+                }
+                if !run_bypassed && entry.scratch_cold {
+                    if !entry.direct_commit {
+                        entry.runtime.begin();
+                    }
+                    entry.scratch_cold = false;
                 }
                 let shifted_clock = clock.map(|c| OffsetClock {
                     clock: c,
@@ -293,13 +304,9 @@ impl NativeRuntimeChain {
             host_output_gain_ramp::stage_transient(entry, operation)?;
         }
         let aligned = entry.scratch_aligned_dry.is_some();
-        let aligned_bypass = aligned
-            && entry.bypassed
-            && (!entry.supports_power_off
-                || entry.removal_bypassing
-                || entry.automation.has_host_bypass());
+        let aligned_bypass = aligned && entry.bypassed && !entry.can_suspend_run();
         if !entry.scratch_bypass_ramp.is_active() && !aligned_bypass {
-            if !entry.powered_off(entry.scratch_bypass_ramp)
+            if !entry.dry_run()
                 && !entry.direct_commit
                 && let Some(history) = &mut entry.scratch_aligned_dry
             {
@@ -389,7 +396,7 @@ impl NativeRuntimeChain {
         if offset == frames.len() {
             return Ok(active_run);
         }
-        if !entry.powered_off(entry.scratch_bypass_ramp)
+        if !entry.dry_run()
             && let Some(history) = &mut entry.scratch_aligned_dry
         {
             history.advance_discard(&frames[offset..]);
@@ -468,7 +475,7 @@ impl NativeRuntimeChain {
         {
             return Err(DeviceContractError::UnsupportedProcessingClass);
         }
-        if entry.powered_off(entry.scratch_bypass_ramp) {
+        if entry.dry_run() {
             if entry.metering {
                 entry.meter.observe_input(frames);
             }
