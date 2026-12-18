@@ -381,9 +381,16 @@ Use the commands and current runner limitations in `docs/local-ci.md`. Until the
 selector supports a boundary, a reviewed change-based check set with recorded
 reasoning qualifies a merge under this policy; do not label it a runner-certified
 plan or edit a report to make it qualify. Quick/edit output alone is insufficient.
-Use Bacon for affected tests while editing. Reuse completed green results for
-the same inputs and scope, then run remaining boundary and consumer checks
-before merge. A silent, stopped, pending, stale or empty watch run proves nothing.
+Use the [agent development loop](docs/local-ci.md#agent-development-loop).
+Understand the owner and acceptance first. Start or reuse `./dev start PACKAGE`
+for fast diagnostics, or select `--job test --filter NAME` for affected tests.
+Read `./dev errors` after edits and run `./dev test PACKAGE FILTER` explicitly
+for red and green. A missing API is only an initial signal. Confirm behavior
+as soon as the test compiles. Refactor, expand edge coverage, and verify
+the final candidate with the affected contracts, consumers and doctests.
+Use `./dev verify --base BASE` where suitable and `./dev verify-all` for full
+qualification. Watcher output is advisory. Stop your watcher before switching
+branches or merging. Coordinate ownership and final verification across agents.
 For prose-only changes, review links, paths, examples and rule consistency; no
 native rebuild is needed. Re-run affected checks after material repairs. Preserve
 prior evidence when its relevant source, contracts, configuration, dependencies

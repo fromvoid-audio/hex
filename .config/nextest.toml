@@ -24,3 +24,18 @@ fail-fast = false
 status-level = "fail"
 final-status-level = "slow"
 slow-timeout = { period = "15s", terminate-after = 4 }
+
+# Local edit feedback. Use explicit package and test filters with --no-tests fail.
+[profile.fast]
+test-threads = 2
+retries = 0
+fail-fast = true
+status-level = "fail"
+
+# Signed native plug-in runs share the installed host and editor resources.
+[test-groups.native-host]
+max-threads = 1
+
+[[profile.default.overrides]]
+filter = 'binary(native_vst3_sdk) | binary(native_vst3_plugins)'
+test-group = 'native-host'

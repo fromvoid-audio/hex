@@ -9,3 +9,5 @@
 __pycache__/
 *.py[cod]
 /third_party/*/target/
+
+/.bacon-locations

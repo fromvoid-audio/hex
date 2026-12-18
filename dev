@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""Rust feedback for this Cargo workspace. Python 3.9+, POSIX."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import signal
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+SELF = Path(__file__).resolve()
+HERE = Path.cwd()
+manifest = sp.run(["cargo", "locate-project", "--workspace", "--message-format", "plain"],
+                  text=True, capture_output=True)
+ROOT = Path(manifest.stdout.strip()).resolve().parent if not manifest.returncode else HERE
+os.chdir(ROOT)
+cache = Path(os.environ.get("XDG_CACHE_HOME", tempfile.gettempdir())) / f"rust-dev-{os.getuid()}"
+cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+if cache.is_symlink() or cache.stat().st_uid != os.getuid() or cache.stat().st_mode & 0o077:
+    sys.exit(f"unsafe cache permissions: {cache}")
+
+def state_dir(root):
+    return cache / hashlib.sha256(os.fsencode(root)).hexdigest()[:20]
+
+
+if manifest.returncode and sys.argv[1:2] not in (["doctor"], ["--help"], ["-h"]):
+    # A broken manifest must not strand the watcher or hide its diagnostics.
+    if sys.argv[1:2] not in (["stop"], ["status"], ["diagnostics"], ["errors"], ["_run"]):
+        sys.exit(manifest.stderr.strip())
+    ROOT = next((p for p in (HERE, *HERE.parents) if (state_dir(p) / "owner").exists()), None)
+    if ROOT is None:
+        sys.exit(manifest.stderr.strip())
+    os.chdir(ROOT)
+STATE = state_dir(ROOT)
+STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+LOCKED = ["--locked"] if Path("Cargo.lock").exists() else []
+
+
+def write(name, data):
+    tmp = STATE / f".{name}.{os.getpid()}"
+    tmp.write_text(json.dumps(data))
+    tmp.replace(STATE / name)
+
+
+def read(name):
+    try:
+        return json.loads((STATE / name).read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def lock(name, wait=False):
+    handle = (STATE / name).open("a")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        return handle
+    except BlockingIOError:
+        handle.close()
+        return None
+
+
+def fingerprint():
+    digest = hashlib.sha256()
+    for folder, dirs, names in os.walk("."):
+        dirs[:] = sorted(d for d in dirs if d not in {".git", "target", "artifacts", "dist", "node_modules", ".venv", "__pycache__"})
+        for name in sorted(names):
+            if name.endswith((".rs", ".toml")) or name in {"Cargo.lock", "rust-toolchain"}:
+                path = os.path.join(folder, name)
+                try:
+                    stat = os.stat(path)
+                except FileNotFoundError:
+                    continue
+                digest.update(os.fsencode(f"{path}:{stat.st_mtime_ns}:{stat.st_size}"))
+    return digest.hexdigest()
+
+
+def status():
+    owner = read("owner")
+    result = read("result")
+    free = lock("watch.lock")
+    if free:
+        free.close()
+        owner = {}
+        state = "stopped"
+    elif not owner or not alive(owner["pid"]):
+        state = "starting"
+    elif not alive(owner["bacon"]):
+        state = "crashed"
+    elif result.get("state") in {"passed", "failed"} and result["source"] != fingerprint():
+        state = "stale"
+    else:
+        state = result.get("state", "starting")
+    return dict(owner, state=state, last=read("last"), log=str(STATE / "bacon.log"),
+                diagnostics=str(STATE / "diagnostics.json"))
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # A sandbox may deny signal probes. The supervisor still holds
+        # watch.lock and releases it as soon as its Bacon child exits.
+        return True
+
+
+def supervise(fd, package, job, pattern, features):
+    # This process owns the advisory lock. Never signal a PID from a stale file.
+    with os.fdopen(fd, "a"):
+        for name in ("stop", "owner", "result", "last", "locations"):
+            (STATE / name).unlink(missing_ok=True)
+        cmd = [sys.executable, str(SELF), "_run", job, package, pattern, features]
+        config = f"""
+[jobs.rust-dev]
+command = {json.dumps(cmd)}
+need_stdout = true
+analyzer = "{'nextest' if job in ('test', 'unit') else 'cargo_json'}"
+watch = ["Cargo.lock", "Cargo.toml", "crates"]
+on_change_strategy = "wait_then_restart"
+[exports.locations]
+auto = true
+path = {json.dumps(str(STATE / "locations"))}
+line_format = "{{kind}}@{{job}} {{path}}:{{line}}:{{column}} {{message}}"
+"""
+        child = sp.Popen(["bacon", "--headless", "--config-toml", config, "rust-dev"],
+                         start_new_session=True)
+        write("owner", dict(pid=os.getpid(), bacon=child.pid, package=package, job=job, pattern=pattern, features=features))
+        signal.signal(signal.SIGTERM, lambda *_: (STATE / "stop").touch())
+        try:
+            while child.poll() is None and not (STATE / "stop").exists():
+                if not (ROOT / "Cargo.toml").exists():
+                    break
+                stamp = (STATE / "result") if (STATE / "result").exists() else STATE / "owner"
+                if time.time() - stamp.stat().st_mtime > 6 * 3600:
+                    break
+                time.sleep(.25)
+        finally:
+            if child.poll() is None:
+                os.killpg(child.pid, signal.SIGTERM)
+                try:
+                    child.wait(timeout=4)
+                except sp.TimeoutExpired:
+                    os.killpg(child.pid, signal.SIGKILL)
+                    child.wait()
+
+
+def lifecycle(action, package, job, pattern, features):
+    with lock("control.lock", True):
+        handle = lock("watch.lock")
+        if action == "stop":
+            if not handle:
+                (STATE / "stop").touch()
+                for _ in range(80):
+                    if lock("watch.lock"):
+                        break
+                    time.sleep(.1)
+                else:
+                    sys.exit("watcher did not stop")
+            print("stopped")
+            return
+        if handle:
+            if not shutil.which("bacon"):
+                sys.exit("Bacon is required for start")
+            with (STATE / "bacon.log").open("w") as log:
+                proc = sp.Popen([sys.executable, str(SELF), "_watch", str(handle.fileno()), package, job, pattern, features],
+                                stdin=sp.DEVNULL, stdout=log, stderr=sp.STDOUT,
+                                pass_fds=(handle.fileno(),), start_new_session=True)
+            handle.close()
+            for _ in range(50):
+                if proc.poll() is not None:
+                    sys.exit(f"watcher exited, see {log.name}")
+                if read("owner").get("pid") == proc.pid:
+                    break
+                time.sleep(.1)
+        info = status()
+        print(json.dumps(info))
+        selection = tuple(info.get(k) for k in ("package", "job", "pattern", "features"))
+        if info["state"] in {"stopped", "crashed"}:
+            sys.exit("watcher exited during startup")
+        if selection != (package, job, pattern, features):
+            sys.exit("different watcher active, coordinate before stopping it")
+
+
+def cargo_lock():
+    # Serialize only participants sharing a build directory.
+    target = Path(os.environ.get("CARGO_TARGET_DIR", "target")).resolve()
+    key = hashlib.sha256(os.fsencode(target)).hexdigest()
+    return lock(cache / f"{key}.lock", True)
+
+
+def run_job(job, package, pattern, features):
+    write("result", {"state": "running"})
+    os.nice(10)
+    os.environ["CARGO_BUILD_JOBS"] = "2"
+    source = fingerprint()
+    args = ["-p", package] if package else []
+    if job == "workspace":
+        args = ["--workspace"]
+    if features:
+        args.extend(["--features", features])
+    if job == "tests":
+        args.append("--tests")
+    tool = "clippy" if job == "clippy" else "check"
+    cmd = ["cargo", tool, *LOCKED, *args, "--message-format=json-diagnostic-rendered-ansi"]
+    if tool == "clippy":
+        cmd += ["--", "-D", "warnings"]
+    testing = job in {"test", "unit"}
+    if testing:
+        cmd = ["cargo", "nextest", "run", "--test-threads", "2", "--no-tests", "fail",
+               "--retries", "0", *LOCKED, *args]
+        if job == "unit":
+            cmd.append("--lib")
+        if pattern:
+            cmd.append(pattern)
+    diagnostics = []
+    stderr = sp.STDOUT if testing else None
+    with cargo_lock(), sp.Popen(cmd, stdout=sp.PIPE, stderr=stderr, text=True) as child:
+        for line in child.stdout:
+            if testing:
+                print(line, end="", flush=True)
+                if "FAIL [" in line or "error:" in line:
+                    diagnostics.append(dict(job=job, severity="error", message=line.strip()))
+                continue
+            item = json.loads(line)
+            if item.get("reason") != "compiler-message":
+                continue
+            msg = item["message"]
+            print(line, end="", flush=True)
+            spans = msg["spans"]
+            span = next((s for s in spans if s["is_primary"]), {})
+            diagnostics.append(dict(job=job, severity=msg["level"], message=msg["message"],
+                                    file=span.get("file_name"), line=span.get("line_start"),
+                                    column=span.get("column_start")))
+    if child.returncode and not diagnostics:
+        diagnostics.append(dict(job=job, severity="error",
+                                message=f"exit {child.returncode}, see {STATE / 'bacon.log'}"))
+    result = dict(state="failed" if child.returncode else "passed", source=source,
+                  ended=time.time(), code=child.returncode, count=len(diagnostics))
+    write("diagnostics.json", diagnostics)
+    write("last", result)
+    write("result", result)
+    return child.returncode
+
+
+def execute(cmd, require_tests=False):
+    started = time.monotonic()
+    with tempfile.NamedTemporaryFile(prefix="run-", suffix=".log", dir=STATE, delete=False) as log:
+        proc = sp.run(cmd, stdout=log, stderr=sp.STDOUT)
+    output = Path(log.name).read_text(errors="replace")
+    code = proc.returncode
+    if not code and require_tests and not re.search(r"test result: ok\. [1-9]\d* passed", output):
+        print("No passing tests selected", file=sys.stderr)
+        code = 4
+    summary = [line for line in output.splitlines() if "Summary" in line or "test result:" in line]
+    print(f"{'FAIL' if code else 'OK'} {time.monotonic()-started:.2f}s {shlex.join(cmd)} log={log.name}", flush=True)
+    if code:
+        print("\n".join(output.splitlines()[-24:]))
+        sys.exit(code)
+    if summary:
+        print(summary[-1])
+
+
+def packages():
+    meta = json.loads(sp.check_output(["cargo", "metadata", "--no-deps", "--format-version", "1"]))
+    return {p["name"]: p for p in meta["packages"]}
+
+
+def affected(base, packages):
+    def git(*args):
+        return sp.check_output(["git", *args], text=True).split("\0")
+    paths = git("diff", "--name-only", "-z", "--no-renames", base)
+    paths += git("ls-files", "-z", "--others", "--exclude-standard")
+    selected = set()
+    for path in filter(None, paths):
+        owners = [name for name, pkg in packages.items()
+                  if (ROOT / path).is_relative_to(Path(pkg["manifest_path"]).parent)]
+        if not owners:
+            return sorted(packages)
+        selected.update(owners)
+    if not selected:
+        sys.exit("no affected packages found, specify a package or --base")
+    while True:
+        consumers = {name for name, pkg in packages.items()
+                     if any(dep["name"] in selected for dep in pkg["dependencies"])}
+        if consumers <= selected:
+            return sorted(selected)
+        selected.update(consumers)
+
+
+def foreground(args, package, pattern):
+    action = args.action
+    full = action in ("test-all", "verify-all")
+    verify = action in ("verify", "verify-all")
+    if package and action == "test-affected":
+        sys.exit("test-affected selects packages automatically")
+    if full and (package or pattern):
+        sys.exit("full validation does not accept a package or filter")
+    pkgs = packages()
+    if action == "verify-all" and "hex-engine" in pkgs and Path("scripts/local-ci.py").is_file():
+        execute([sys.executable, "scripts/cargo-slot.py", sys.executable,
+                 "scripts/local-ci.py", "--profile", "full"])
+        return
+    if action == "test-affected" or (action == "verify" and not package and (ROOT / ".git").exists()):
+        names = affected(args.base, pkgs)
+    else:
+        names = [package] if package else []
+    scope = [arg for name in names for arg in ("-p", name)]
+    if package and package not in pkgs:
+        sys.exit(f"unknown workspace package: {package}")
+    if not names and (full or verify):
+        scope = ["--workspace"]
+    features = ["--features", args.features] if args.features else []
+    opts = [*LOCKED, *scope, *features]
+    if action == "fmt-check" or verify:
+        execute(["cargo", "fmt", "--all", "--", "--check"])
+    if action == "check" or verify:
+        execute(["cargo", "check", *opts, "--all-targets"])
+    if action == "lint" or verify:
+        execute(["cargo", "clippy", *opts, "--all-targets", "--", "-D", "warnings"])
+    if action == "benchmark-build":
+        for task in ("check", "check", "build"):
+            execute(["cargo", task, *opts])
+    if action.startswith("test") or verify:
+        filters = [pattern] if pattern else []
+        if shutil.which("cargo-nextest") and not args.cargo:
+            profile = []
+            if Path(".config/nextest.toml").exists() and "hex-engine" in pkgs:
+                profile = ["--profile", "ci" if full else "fast"]
+            execute(["cargo", "nextest", "run", *profile, "--no-tests", "fail",
+                     "--retries", "0", *opts, *filters])
+        else:
+            execute(["cargo", "test", *opts, "--tests", *filters], require_tests=True)
+        if verify or full or action in ("test-crate", "test-affected"):
+            libs = [n for n in names or pkgs if any(t.get("doctest") for t in pkgs[n]["targets"])]
+            if libs:
+                execute(["cargo", "test", "--doc", *LOCKED, *features,
+                         *(arg for n in libs for arg in ("-p", n))])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices="start stop status diagnostics errors doctor check test test-crate test-affected test-all lint fmt-check verify verify-all benchmark-build".split())
+    parser.add_argument("selection", nargs="*", help="package or test filter, or PACKAGE FILTER")
+    parser.add_argument("-p", "--package")
+    parser.add_argument("--job", choices=["check", "tests", "workspace", "clippy", "unit", "test"], default="check")
+    parser.add_argument("--base", default="HEAD", help="git diff baseline for affected tests")
+    parser.add_argument("--filter", default="", help="name filter for background unit/test jobs")
+    parser.add_argument("--features")
+    parser.add_argument("--cargo", action="store_true", help="use cargo test instead of nextest")
+    args = parser.parse_args()
+    action = args.action
+    selection = args.selection[:]
+    package = args.package or ""
+    if not package and selection and (action != "test" or len(selection) == 2):
+        package = selection.pop(0)
+    pattern = selection.pop(0) if selection and action == "test" else ""
+    if package and action in ("stop", "errors", "diagnostics", "status", "doctor", "fmt-check"):
+        parser.error("this action operates on the whole worktree")
+    if selection or (action == "test-crate" and not package):
+        parser.error("invalid package or test selection")
+    if action == "start" and package and args.job == "workspace":
+        parser.error("workspace job does not accept a package")
+    if action == "start" and args.job in ("test", "unit") and not shutil.which("cargo-nextest"):
+        sys.exit("watch tests require cargo-nextest, use foreground test --cargo")
+    if action == "start" and not package and args.job != "workspace":
+        current = status()
+        if current["state"] not in {"stopped", "crashed"} and len(sys.argv) == 2:
+            print(json.dumps(current))
+            return
+        members = packages()
+        local = [name for name, pkg in members.items()
+                 if HERE.is_relative_to(Path(pkg["manifest_path"]).parent)]
+        if local:
+            package = max(local, key=lambda n: len(members[n]["manifest_path"]))
+        elif "hex-desktop" in members:
+            package = "hex-desktop"
+        else:
+            package = next(iter(members))
+    if args.filter and action != "start":
+        parser.error("use a positional filter for foreground test")
+    if pattern.startswith("-") or args.filter.startswith("-"):
+        parser.error("a test name cannot be a command option")
+    if action in ("start", "stop"):
+        if args.filter and args.job not in ("unit", "test"):
+            parser.error("--filter requires --job test or unit")
+        lifecycle(action, package, args.job, args.filter, args.features or "")
+    elif action == "status":
+        print(json.dumps(status()))
+    elif action in ("errors", "diagnostics"):
+        info = status()
+        print(json.dumps(info))
+        if info["state"] in {"passed", "failed"}:
+            for diagnostic in read("diagnostics.json"):
+                print(json.dumps(diagnostic))
+        return 0 if info["state"] == "passed" else 1
+    elif action == "doctor":
+        missing = False
+        if manifest.returncode:
+            print("outside a Cargo workspace")
+        for tool in ("cargo", "rustc", "rustup", "rustfmt", "cargo-clippy", "bacon", "cargo-nextest"):
+            path = shutil.which(tool)
+            print(tool, path or "missing")
+            missing |= not path
+        print(ROOT, STATE, status()["state"], shutil.disk_usage(ROOT).free, "bytes free")
+        return int(missing)
+    else:
+        with cargo_lock():
+            foreground(args, package, pattern)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["_watch"]:
+        supervise(int(sys.argv[2]), *sys.argv[3:])
+    elif sys.argv[1:2] == ["_run"]:
+        sys.exit(run_job(*sys.argv[2:]))
+    else:
+        sys.exit(main())
