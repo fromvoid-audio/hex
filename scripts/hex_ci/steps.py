@@ -164,6 +164,12 @@ FULL_STEPS = (
     *UI_UNIT_STEPS,
     Step("sandbox-unit-tests", ("cargo", "test", "-p", "hex-ui-kit", "--locked"), requires_tests=True),
     Step("device-gallery-tests", ("cargo", "test", "-p", "hex-sandbox", "--features", "ui-test-support", "--locked")),
+    # Three writer-fault cases and the injected branch of the native take
+    # workflow supplement the normal workspace without replaying all of Session.
+    Step("session-recording-faults", ("cargo", "test", "-p", "hex-session", "--lib",
+                                      "--features", "recording-fault-test-support", "--locked", "--",
+                                      "injected_append_failure", "writer_failure", "successive_native_takes"),
+         requires_tests=True),
     Step("native-audio-allocation-probe", ("cargo", "test", "-p", "hex-native-audio", "--lib",
                                             "--features", "allocation-probe", "--locked"), requires_tests=True),
     Step("audio-allocation-probe", ("cargo", "test", "-p", "hex-audio", "-p", "hex-plugin-host", "--features", "allocation-probe", "--locked")),
