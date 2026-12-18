@@ -4820,6 +4820,39 @@ class MergeBudgetAndPreflightTests(unittest.TestCase):
 
 
 class NextestRunnerTests(unittest.TestCase):
+    def test_nextest_qualification_preserves_unclean_and_blocked_results(self):
+        step = local_ci.Step("probe", ("cargo", "test", "--lib"), requires_tests=True)
+        cases = (
+            ("1 test run: 1 passed, 2 skipped", 0, "passed"),
+            ("1 test run: 1 passed (1 flaky)", 0, "failed"),
+            ("2 tests run: 2 passed (1 leaky), 3 skipped", 0, "failed"),
+            ("2 tests run: 2 passed (1 flaky, 1 leaky), 1 skipped", 0, "failed"),
+            ("0 tests run: 0 passed, 8 skipped", 4, "failed"),
+            ("0 tests run: 0 passed, 8 skipped", 0, "failed"),
+            ("bind loopback: PermissionDenied", 101, "failed"),
+            ("create shared-memory audio ring: PermissionDenied", 101, "failed"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            runner = local_ci.LocalCiRunner(Path(directory), steps=(step,), test_runner="nextest")
+            runner.output_dir.mkdir(parents=True)
+            for index, (result, code, status) in enumerate(cases, 1):
+                def execute(argv, **kwargs):
+                    self.assertIn("--no-tests=fail", argv)
+                    print(result if code == 101 else "    Summary [   0.125s] " + result,
+                          file=kwargs["stdout"])
+                    return subprocess.CompletedProcess(argv, code)
+
+                with self.subTest(result=result, code=code), redirect_stdout(io.StringIO()), \
+                        patch.object(subprocess, "run", execute):
+                    entry = runner._run_step(step, index)
+                    self.assertEqual(entry["exit_code"], code)
+                    self.assertIn(result, (runner.root / entry["log"]).read_text())
+                    self.assertEqual(entry["status"], status)
+                    for warning in ("flaky", "leaky"):
+                        if warning in result:
+                            self.assertIn(warning, entry["error"])
+        self.assertEqual(len(runner.summary["steps"]), len(cases))
+
     def test_workspace_nextest_config_sets_unit_one_second_slow_timeout(self):
         config = (local_ci.ROOT / ".config/nextest.toml").read_text()
         self.assertIn("[profile.unit]", config)
