@@ -85,7 +85,7 @@ fn check_outgoing_cold_file(case: ColdFile) {
     let fail_read = matches!(case, ColdFile::FailedRead);
     let _serial = serial();
     let first_frames = if full_cache {
-        (3 * hex_engine::STREAM_PAGE_FRAMES) as u32
+        (2 * hex_engine::STREAM_PAGE_FRAMES) as u32
     } else {
         512
     };
@@ -226,7 +226,9 @@ fn check_outgoing_cold_file(case: ColdFile) {
     let (stream_control, mut stream_pages) = stream.split().ok().unwrap();
     if full_cache {
         let warmup = Instant::now() + Duration::from_millis(400);
-        for index in [0, 2] {
+        // Fill both slots without leaving unrelated sequential prefetch
+        // competing for the turnover buffer needed by the outgoing fade.
+        for index in [0, 1] {
             stream_pages.request_page(first_key, index);
             while stream_pages.page(first_key, index).is_none() {
                 stream_pages.pump_ready(2);
@@ -368,6 +370,7 @@ fn check_outgoing_cold_file(case: ColdFile) {
             .unwrap();
         let before = control.status.position.load(Acquire);
         assert_eq!(run(false, true).1, [[0.25; 2]; 16]);
+        assert_eq!(receipt.state(), PublicationReceiptState::Pending);
         entered
             .recv_timeout(Duration::from_millis(200))
             .expect("approved full-cache fade did not request the cold file");
