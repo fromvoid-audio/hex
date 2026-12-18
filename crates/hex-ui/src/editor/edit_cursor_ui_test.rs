@@ -3337,6 +3337,46 @@ fn assert_cursor_keeps_clip_detail(cx: &mut TestAppContext, midi: bool) {
     };
 
     // 0.17 of the 384 000-frame view lies inside both fixtures' clips.
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_lane_track(source);
+            view.open_device_chain(window, cx);
+        })
+    });
+    visual.run_until_parked();
+    click_at(&mut visual, 0.17);
+    editor.read_with(&visual, |v, _| {
+        assert!(
+            v.device_panel.active,
+            "placing a point keeps devices open, midi={midi}"
+        );
+        assert!(v.selected_clip.is_none());
+        assert_eq!(v.detail_clip_id(), Some(clip));
+    });
+    let start = point(lane.left() + lane.size.width * 0.17, lane.top() + px(22.));
+    let end = point(start.x + px(82.), start.y);
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.normalized_time_selection().is_some());
+        assert!(!v.device_panel.active, "a range opens the clip editor");
+    });
+    click_at(&mut visual, 0.75);
+    visual.update(|window, cx| editor.update(cx, |view, cx| view.open_device_chain(window, cx)));
+    visual.run_until_parked();
+    let header = visual
+        .debug_bounds(Box::leak(
+            format!("clip-drag-surface-{}", clip.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    visual.simulate_click(header.center(), Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.selected_clip, Some(clip));
+        assert!(!v.device_panel.active);
+    });
     click_at(&mut visual, 0.17);
     let cursor = editor.read_with(&visual, |view, _| {
         assert!(view.selected_clip.is_none(), "no whole-clip selection");

@@ -1,7 +1,7 @@
 //! Clip editor subject retained from an Arrangement cursor or time selection.
 //!
-//! Placing the point cursor or pressing a time selection inside a
-//! clip body shows that clip in the clip editor without making it a whole-clip
+//! Point placement retains the clip subject without replacing an open device
+//! chain. A nonempty range shows the clip editor without making a whole-clip
 //! (object) selection. Whole-clip selection stays `selected_clip` plus
 //! `clip_selection`; it alone highlights the clip, hides the point cursor and
 //! supplies Play's start, and it alone is the target of Delete, nudge and trim.
@@ -92,8 +92,11 @@ impl EditorView {
         });
     }
 
-    /// Show the retained context in the clip editor after a pointer gesture.
+    /// An initial press is a cursor until the gesture spans time.
     pub(super) fn focus_detail_context(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.device_panel.active && self.normalized_time_selection().is_none() {
+            return;
+        }
         if self.selected_clip.is_none() && self.detail_clip_id().is_some() {
             self.focus_clip_details(window, cx);
         }
