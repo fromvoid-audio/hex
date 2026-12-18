@@ -348,7 +348,9 @@ fn review_final_period_refusal_preserves_the_draft_and_reports_recovery(cx: &mut
 }
 
 #[gpui::test]
-fn review_final_tuning_library_waits_for_latest_device_terminal(cx: &mut TestAppContext) {
+fn tuning_list_preserves_the_send_gesture_and_export_waits_for_its_terminal(
+    cx: &mut TestAppContext,
+) {
     use hex_session::device_gesture::{GestureTarget, ParameterValue};
     for action in ["list", "current export", "old dialog export"] {
         let directory = scratch();
@@ -398,7 +400,12 @@ fn review_final_tuning_library_waits_for_latest_device_terminal(cx: &mut TestApp
             view.change_device_gesture(ParameterValue::Float(0.3))
                 .unwrap();
             if action == "list" {
+                // Listing is read-only. It must not end the active send gesture.
                 view.request_tuning_library_list();
+                assert!(view.settings.tuning.library_pending.is_some());
+                assert!(!view.device_panel.gesture.has_pending_terminal());
+                view.finish_device_gesture(ParameterValue::Float(0.3))
+                    .unwrap();
             } else {
                 let owner = (action == "old dialog export").then(|| {
                     (
@@ -413,11 +420,16 @@ fn review_final_tuning_library_waits_for_latest_device_terminal(cx: &mut TestApp
                     },
                     owner,
                 );
+                let pending = view.settings.tuning.library_pending.unwrap();
+                assert!(view.device_panel.gesture_barriers.iter().any(|request| {
+                    matches!(request, Request::TuningLibrary { operation_id, .. } if *operation_id == pending)
+                }));
             }
             assert!(
                 view.device_panel.gesture.has_pending_terminal(),
-                "library barrier must reserve the latest local device terminal"
+                "{action}: latest send must have a reserved terminal"
             );
+            assert!(!path.exists());
             assert!(view.enqueue(Request::Edit(Command::from(
                 hex_project::TrackCommand::AddTrack {
                     name: "after library".into()
@@ -437,6 +449,8 @@ fn review_final_tuning_library_waits_for_latest_device_terminal(cx: &mut TestApp
                     .gain(),
                 0.3
             );
+            let project = &view.state.as_ref().unwrap().project;
+            assert_eq!(project.tracks().last().unwrap().name(), "after library");
             assert!(view.device_panel.gesture.snapshot().is_none());
             assert!(view.settings.tuning.library_pending.is_none());
             if action == "old dialog export" {

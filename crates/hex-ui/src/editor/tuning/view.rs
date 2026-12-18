@@ -42,6 +42,7 @@ impl EditorView {
         for i in 0..s.count() {
             let mut row = div()
                 .id(("tuning-node", i))
+                .debug_selector(move || format!("tuning-node-{i}"))
                 .flex()
                 .items_center()
                 .gap_1()
