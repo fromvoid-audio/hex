@@ -994,13 +994,33 @@ base or explicit package. Use the existing merge policy for final qualification.
 to Hex's full local CI below with its existing target admission requirements.
 Other projects use workspace formatting, checks, Clippy, tests and doctests.
 
-For repeatable full-suite timing on the Apple Silicon development host, use
-`NEXTEST_TEST_THREADS=6 ./dev verify-all` with an admitted target. For direct
-Nextest measurements, pass `--test-threads 6 --retries 0` and record the
-selection, build and test times separately. Ten workers exposed intermittent
-output-pipe failures even after successful assertions. Preserve the first log
-and treat a leak as a failed run. A lower worker count limits contention and
-does not establish the cause of an open handle.
+For timing runs on the 15-core Apple Silicon development
+host, keep a dedicated internal APFS target for qualification. Set these
+options before the first build and reuse them for subsequent measurements.
+
+```sh
+export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_SPLIT_DEBUGINFO=off
+export TOKIO_WORKER_THREADS=1
+cargo nextest run --locked -p hex-ui -p hex-desktop -p hex-sandbox \
+  --features ui-test-support -E 'not package(=hex-desktop)' \
+  --test-threads 12 --retries 0 --no-tests fail
+```
+
+This measures the rendered UI and gallery with the desktop feature set
+unified across the build. Keep the desktop workflows,
+unit binaries and doctests separate. For a prebuilt comparison, use
+`cargo nextest list --list-type binaries-only --message-format json` with
+the same package and feature arguments, then pass the saved list and
+Cargo metadata to `cargo nextest run`. Include discovery and setup. Use
+six concurrent cases for the other groups on this host. These settings
+trade incremental build reuse for a smaller executable directory. Keep
+normal edit builds in their own target.
+
+If native font tests slow down, inspect the number of files alongside
+the executable. CoreFoundation can enumerate that directory while
+registering bundled fonts. A large shared target can add seconds per
+process. Preserve real font registration, the first failure log and all
+leak checks. Never clean a target while another process is using it.
 
 Use separate worktrees for independent edits. Pick one integration owner.
 Runtime files are keyed by absolute worktree path under the user temporary
