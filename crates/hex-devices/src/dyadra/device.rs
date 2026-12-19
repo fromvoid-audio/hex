@@ -1,3 +1,4 @@
+//! v3 appends independent contours and LFOs with neutral depths.
 //! Dyadra v2 adds two scale switches and expands the model choices. V1
 //! retains the initial two choices and migrates with both switches off. Each version uses one little-endian word per descriptor, in stable ID order.
 //! The payload is device-local and carries no resource references. Keep the
@@ -49,7 +50,52 @@ const fn choice(
 }
 const SWITCH: &[&str] = &["off", "on"];
 use super::bank::{ALGORITHMS, LABELS as MODELS};
-pub(super) const N: usize = 38;
+pub(super) const N: usize = 113;
+const MODES: &[&str] = &["gate", "trigger", "loop", "ad loop"];
+const WAVES: &[&str] = &["morph", "ramp", "wander", "alternate", "euclid", "pulsate"];
+const CLASSIC: &[&str] = &["sine", "triangle", "rise", "fall", "square", "sample hold"];
+const DIVISIONS: &[&str] = &[
+    "free", "1/64", "1/32", "1/16t", "1/16", "1/8t", "1/8", "1/8d", "1/4", "1/4d", "1/2", "1 bar",
+    "2 bars", "4 bars", "8 bars",
+];
+const BEATS: [f64; 15] = [
+    0.,
+    0.0625,
+    0.125,
+    1. / 6.,
+    0.25,
+    1. / 3.,
+    0.5,
+    0.75,
+    1.,
+    1.5,
+    2.,
+    4.,
+    8.,
+    16.,
+    32.,
+];
+const FX: &[&str] = &[
+    "off",
+    "offset",
+    "attenuverter",
+    "gate",
+    "skew unipolar",
+    "skew bipolar",
+    "unipolar",
+    "quantize",
+    "sample hold",
+    "free hold",
+    "clip",
+    "fade in",
+    "fade out",
+    "slew down",
+    "slew up",
+    "slew both",
+    "trigger envelope",
+    "compare",
+    "scramble",
+];
 pub(super) static CONTROLS: [Descriptor; N] = [
     choice(1, "a model", MODELS, 0),
     scalar(2, "a macro 1", 0., 1., 0.25, None),
@@ -96,10 +142,94 @@ pub(super) static CONTROLS: [Descriptor; N] = [
     choice(36, "legato", SWITCH, 0),
     choice(37, "a scale", SWITCH, 0),
     choice(38, "b scale", SWITCH, 0),
+    scalar(39, "a decay", 0.0, 20.0, 0.0, Some("s")),
+    scalar(40, "a sustain", 0.0, 1.0, 1.0, None),
+    scalar(41, "a attack curve", -1.0, 1.0, 0.0, None),
+    scalar(42, "a decay curve", -1.0, 1.0, 0.0, None),
+    scalar(43, "a release curve", -1.0, 1.0, 0.0, None),
+    choice(44, "a mode", MODES, 0),
+    scalar(45, "a mod attack", 0.0, 20.0, 0.01, Some("s")),
+    scalar(46, "a mod release", 0.0, 20.0, 0.1, Some("s")),
+    scalar(47, "a mod decay", 0.0, 20.0, 0.25, Some("s")),
+    scalar(48, "a mod sustain", -1.0, 1.0, 0.0, None),
+    scalar(49, "a mod attack curve", -1.0, 1.0, 0.0, None),
+    scalar(50, "a mod decay curve", -1.0, 1.0, 0.0, None),
+    scalar(51, "a mod release curve", -1.0, 1.0, 0.0, None),
+    choice(52, "a mod mode", MODES, 0),
+    scalar(53, "a mod initial", -1.0, 1.0, 0.0, None),
+    scalar(54, "a mod peak", -1.0, 1.0, 1.0, None),
+    scalar(55, "a mod final", -1.0, 1.0, 0.0, None),
+    choice(56, "a lfo 1 wave", WAVES, 0),
+    scalar(57, "a lfo 1 rate", 0.01, 100.0, 1.0, Some("hz")),
+    choice(58, "a lfo 1 sync", DIVISIONS, 0),
+    scalar(59, "a lfo 1 phase", 0.0, 1.0, 0.0, None),
+    choice(60, "a lfo 1 retrigger", SWITCH, 0),
+    choice(61, "a lfo 2 wave", CLASSIC, 0),
+    scalar(62, "a lfo 2 rate", 0.01, 100.0, 6.0, Some("hz")),
+    choice(63, "a lfo 2 sync", DIVISIONS, 0),
+    scalar(64, "a lfo 2 phase", 0.0, 1.0, 0.0, None),
+    choice(65, "a lfo 2 retrigger", SWITCH, 0),
+    scalar(66, "a lfo shape", 0.0, 1.0, 0.0, None),
+    scalar(67, "a lfo width", 0.0, 1.0, 0.5, None),
+    choice(68, "a fx 1", FX, 0),
+    scalar(69, "a fx 1 amount", 0.0, 1.0, 0.5, None),
+    choice(70, "a fx 2", FX, 0),
+    scalar(71, "a fx 2 amount", 0.0, 1.0, 0.5, None),
+    scalar(72, "a mod to macro 1", -1.0, 1.0, 0.0, None),
+    scalar(73, "a lfo 1 to macro 1", -1.0, 1.0, 0.0, None),
+    scalar(74, "a fx to macro 1", -1.0, 1.0, 0.0, None),
+    scalar(75, "a lfo 2 to macro 1", -1.0, 1.0, 0.0, None),
+    scalar(76, "b decay", 0.0, 20.0, 0.0, Some("s")),
+    scalar(77, "b sustain", 0.0, 1.0, 1.0, None),
+    scalar(78, "b attack curve", -1.0, 1.0, 0.0, None),
+    scalar(79, "b decay curve", -1.0, 1.0, 0.0, None),
+    scalar(80, "b release curve", -1.0, 1.0, 0.0, None),
+    choice(81, "b mode", MODES, 0),
+    scalar(82, "b mod attack", 0.0, 20.0, 0.01, Some("s")),
+    scalar(83, "b mod release", 0.0, 20.0, 0.1, Some("s")),
+    scalar(84, "b mod decay", 0.0, 20.0, 0.25, Some("s")),
+    scalar(85, "b mod sustain", -1.0, 1.0, 0.0, None),
+    scalar(86, "b mod attack curve", -1.0, 1.0, 0.0, None),
+    scalar(87, "b mod decay curve", -1.0, 1.0, 0.0, None),
+    scalar(88, "b mod release curve", -1.0, 1.0, 0.0, None),
+    choice(89, "b mod mode", MODES, 0),
+    scalar(90, "b mod initial", -1.0, 1.0, 0.0, None),
+    scalar(91, "b mod peak", -1.0, 1.0, 1.0, None),
+    scalar(92, "b mod final", -1.0, 1.0, 0.0, None),
+    choice(93, "b lfo 1 wave", WAVES, 0),
+    scalar(94, "b lfo 1 rate", 0.01, 100.0, 1.0, Some("hz")),
+    choice(95, "b lfo 1 sync", DIVISIONS, 0),
+    scalar(96, "b lfo 1 phase", 0.0, 1.0, 0.0, None),
+    choice(97, "b lfo 1 retrigger", SWITCH, 0),
+    choice(98, "b lfo 2 wave", CLASSIC, 0),
+    scalar(99, "b lfo 2 rate", 0.01, 100.0, 6.0, Some("hz")),
+    choice(100, "b lfo 2 sync", DIVISIONS, 0),
+    scalar(101, "b lfo 2 phase", 0.0, 1.0, 0.0, None),
+    choice(102, "b lfo 2 retrigger", SWITCH, 0),
+    scalar(103, "b lfo shape", 0.0, 1.0, 0.0, None),
+    scalar(104, "b lfo width", 0.0, 1.0, 0.5, None),
+    choice(105, "b fx 1", FX, 0),
+    scalar(106, "b fx 1 amount", 0.0, 1.0, 0.5, None),
+    choice(107, "b fx 2", FX, 0),
+    scalar(108, "b fx 2 amount", 0.0, 1.0, 0.5, None),
+    scalar(109, "b mod to macro 1", -1.0, 1.0, 0.0, None),
+    scalar(110, "b lfo 1 to macro 1", -1.0, 1.0, 0.0, None),
+    scalar(111, "b fx to macro 1", -1.0, 1.0, 0.0, None),
+    scalar(112, "b lfo 2 to macro 1", -1.0, 1.0, 0.0, None),
+    choice(113, "link envelopes", SWITCH, 0),
 ];
-pub(super) const AUTOMATED: usize = 33;
+pub(super) const AUTOMATED: usize = N - 5;
+pub(super) static PARAMETERS: [Descriptor; AUTOMATED] = {
+    let mut result = [CONTROLS[0]; AUTOMATED];
+    let mut i = 0;
+    while i < AUTOMATED {
+        result[i] = CONTROLS[if i < 33 { i } else { i + 5 }];
+        i += 1;
+    }
+    result
+};
 pub(super) fn semantics(id: ParameterId) -> Option<ParameterSemantics> {
-    crate::parameter_binding::descriptor_modulation_semantics(&CONTROLS[..AUTOMATED], id)
+    crate::parameter_binding::descriptor_modulation_semantics(&PARAMETERS, id)
 }
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Settings(pub [Value; N]);
@@ -113,7 +243,8 @@ impl Settings {
         }
         let words = match s.state_version() {
             1 => 36,
-            2 => N,
+            2 => 38,
+            3 => N,
             _ => return Err(Error::UnsupportedStateVersion),
         };
         if s.payload().len() != 4 * words || !s.asset_references().is_empty() {
@@ -149,7 +280,7 @@ impl Settings {
             };
             bytes.extend_from_slice(&word.to_le_bytes());
         }
-        NativeDeviceState::new(TYPE_ID, 2, bytes)
+        NativeDeviceState::new(TYPE_ID, 3, bytes)
     }
     pub(super) fn patch(self, rate: u32) -> Patch {
         let get = |i: usize| match self.0[i] {
@@ -158,30 +289,73 @@ impl Settings {
             Value::Bool(v) => f64::from(v),
         };
         let time = |i| (get(i) * f64::from(rate)).round() as u32;
-        let layer = |i: usize| Layer {
-            model: match get(i) as usize {
-                0 => Model::Shape { width: get(i + 2) },
-                1 => Model::Dual { detune: get(i + 2) },
-                other => Model::Macro {
-                    algorithm: ALGORITHMS[other - 2],
-                    amount: get(i + 2),
-                },
-            },
-            scale: get(36 + i / 13) != 0.,
-            shape: get(i + 1),
-            transpose: get(i + 3).round() as i16,
-            cents: get(i + 4),
-            tracking: get(i + 5) != 0.,
-            reset: get(i + 6) != 0.,
-            level: get(i + 7) * get(i + 12),
-            pan: get(i + 8),
-            tone: get(i + 9),
-            attack: time(i + 10),
-            release: time(i + 11),
+        use super::motion::{Envelope, Lfo, Motion};
+        let envelope = |i: usize, levels| Envelope {
+            decay: time(i),
+            sustain: get(i + 1),
+            slopes: [get(i + 2), get(i + 3), get(i + 4)],
+            mode: get(i + 5) as u8,
+            levels,
         };
+        let lfo = |i: usize| Lfo {
+            shape: get(i) as u8,
+            hz: get(i + 1),
+            beats: BEATS[get(i + 2) as usize],
+            offset: get(i + 3),
+            restart: get(i + 4) != 0.,
+        };
+        let layer = |i: usize| {
+            let m = 38 + i / 13 * 37;
+            Layer {
+                motion: Motion {
+                    amp: envelope(m, [0., 1., 0.]),
+                    attack: time(m + 6),
+                    release: time(m + 7),
+                    modulation: envelope(m + 8, [get(m + 14), get(m + 15), get(m + 16)]),
+                    lfos: [lfo(m + 17), lfo(m + 22)],
+                    macros: [get(m + 27), get(m + 28)],
+                    fx: [
+                        (get(m + 29) as u8, get(m + 30)),
+                        (get(m + 31) as u8, get(m + 32)),
+                    ],
+                    depths: std::array::from_fn(|j| get(m + 33 + j)),
+                },
+                model: match get(i) as usize {
+                    0 => Model::Shape { width: get(i + 2) },
+                    1 => Model::Dual { detune: get(i + 2) },
+                    other => Model::Macro {
+                        algorithm: ALGORITHMS[other - 2],
+                        amount: get(i + 2),
+                    },
+                },
+                scale: get(36 + i / 13) != 0.,
+                shape: get(i + 1),
+                transpose: get(i + 3).round() as i16,
+                cents: get(i + 4),
+                tracking: get(i + 5) != 0.,
+                reset: get(i + 6) != 0.,
+                level: get(i + 7) * get(i + 12),
+                pan: get(i + 8),
+                tone: get(i + 9),
+                attack: time(i + 10),
+                release: time(i + 11),
+            }
+        };
+        let mut layers = [layer(0), layer(13)];
+        if get(112) != 0. {
+            let a = layers[0];
+            let b = &mut layers[1];
+            b.attack = a.attack;
+            b.release = a.release;
+            b.motion.amp = a.motion.amp;
+            b.motion.attack = a.motion.attack;
+            b.motion.release = a.motion.release;
+            b.motion.modulation = a.motion.modulation;
+        }
         Patch {
-            layers: [layer(0), layer(13)],
+            layers,
             volume: get(26),
+            bps: 2.,
             drive: get(27),
             limit: get(28) != 0.,
             glide: time(29),
@@ -205,7 +379,7 @@ impl NativeDeviceMetadata for Definition {
         Some("dyadra")
     }
     fn state_version(&self) -> u32 {
-        2
+        3
     }
     fn descriptors(&self) -> &'static [Descriptor] {
         &CONTROLS
@@ -248,6 +422,18 @@ impl NativeDeviceMetadata for Definition {
         let i = index(id)?;
         CONTROLS[i].validate(value)?;
         settings.0[i] = value;
+        if settings.0[112] == Value::Choice(1) {
+            for (a, b) in [(10, 23), (11, 24)]
+                .into_iter()
+                .chain((38..55).map(|a| (a, a + 37)))
+            {
+                if i == b {
+                    settings.0[a] = value;
+                } else if i == a || i == 112 {
+                    settings.0[b] = settings.0[a];
+                }
+            }
+        }
         settings.encode()?.with_host_metadata_from(s)
     }
 }

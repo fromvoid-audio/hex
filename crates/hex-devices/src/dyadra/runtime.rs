@@ -2,7 +2,7 @@
 //! Voice history is transferable across tuning changes because voices hold
 //! fractional key positions and phases, never cached frequency increments.
 use super::{
-    device::{AUTOMATED, CONTROLS, Settings, semantics},
+    device::{AUTOMATED, CONTROLS, PARAMETERS, Settings, semantics},
     voices::{MAX_VOICES, Patch, Voices},
 };
 use hex_lattice::{
@@ -55,7 +55,7 @@ impl PreparedInstrumentHistoryRetarget for Factory {
 }
 impl PreparedMutableInstrumentRuntime for Factory {
     fn parameter_automation_descriptors(&self) -> &[ParameterDescriptor] {
-        &CONTROLS[..AUTOMATED]
+        &PARAMETERS
     }
     fn parameter_modulation_semantics(&self, id: ParameterId) -> Option<ParameterSemantics> {
         semantics(id)
@@ -85,7 +85,8 @@ impl PreparedMutableInstrumentRuntime for Factory {
         MAX_VOICES
     }
     fn max_release_tail_frames(&self) -> u64 {
-        20 * u64::from(self.rate)
+        // A trigger can run attack, decay and release after a short gate.
+        60 * u64::from(self.rate)
     }
     fn steals_releasing_voices(&self) -> bool {
         true
@@ -140,6 +141,7 @@ impl Runtime {
         frames: &mut [StereoFrame],
         gains: &[Gain],
         automation: Option<&dyn NativeParameterAutomation>,
+        clock: Option<&dyn NativeInstrumentClock>,
     ) {
         let mut events = events.iter().peekable();
         let base = self.config.settings;
@@ -151,7 +153,7 @@ impl Runtime {
                 for &id in values.parameter_ids() {
                     if let Some(i) = (id.value() as usize)
                         .checked_sub(1)
-                        .filter(|i| *i < AUTOMATED)
+                        .filter(|i| *i < CONTROLS.len() && !(33..38).contains(i))
                         && let Some(value) = values.value_at(id, offset)
                         && CONTROLS[i].validate(value).is_ok()
                     {
@@ -170,6 +172,11 @@ impl Runtime {
                 events.next();
             }
             let mut current = patch;
+            // Without a transport the free-running clock uses 120 bpm.
+            current.bps = clock
+                .and_then(|c| c.tempo_micro_bpm_at_offset(offset))
+                .filter(|v| *v > 0)
+                .map_or(2., |v| f64::from(v) / 60_000_000.);
             if self.bend != 0 {
                 for l in &mut current.layers {
                     l.cents +=
@@ -273,17 +280,17 @@ impl MutableInstrumentRuntime for Runtime {
         Ok(())
     }
     fn process_block(&mut self, e: &[Event], frames: &mut [StereoFrame], _: &dyn DeviceResources) {
-        self.render(e, frames, &[], None);
+        self.render(e, frames, &[], None, None);
     }
     fn process_block_with_clock_and_occurrence_gains(
         &mut self,
         e: &[Event],
         frames: &mut [StereoFrame],
-        _: Option<&dyn NativeInstrumentClock>,
+        clock: Option<&dyn NativeInstrumentClock>,
         gains: &[Gain],
         _: &dyn DeviceResources,
     ) {
-        self.render(e, frames, gains, None);
+        self.render(e, frames, gains, None, clock);
     }
     fn reset(&mut self) {
         self.voices.reset();
@@ -317,7 +324,7 @@ impl MutableInstrumentRuntime for Runtime {
         proof.as_any().downcast_ref::<Factory>() == Some(&self.config)
             && prev.as_any().downcast_ref::<Self>().is_some_and(|r| {
                 r.config.rate == self.config.rate
-                    && r.config.settings.0[AUTOMATED..] == self.config.settings.0[AUTOMATED..]
+                    && r.config.settings.0[33..38] == self.config.settings.0[33..38]
             })
     }
     fn retarget_history_from(
@@ -341,7 +348,7 @@ impl MutableInstrumentRuntime for Runtime {
 }
 impl InstrumentParameterRuntime for Runtime {
     fn descriptors(&self) -> &[ParameterDescriptor] {
-        &CONTROLS[..AUTOMATED]
+        &PARAMETERS
     }
     fn parameter_modulation_semantics(&self, id: ParameterId) -> Option<ParameterSemantics> {
         semantics(id)
@@ -350,8 +357,8 @@ impl InstrumentParameterRuntime for Runtime {
         if out.len() != AUTOMATED {
             return Err(Error::InvalidParameterAutomation);
         }
-        for (dst, v) in out.iter_mut().zip(self.targets.0) {
-            *dst = Some(v);
+        for (dst, d) in out.iter_mut().zip(&PARAMETERS) {
+            *dst = Some(self.targets.0[d.id.value() as usize - 1]);
         }
         Ok(())
     }
@@ -379,11 +386,11 @@ impl InstrumentParameterRuntime for Runtime {
         &mut self,
         e: &[Event],
         frames: &mut [StereoFrame],
-        _: Option<&dyn NativeInstrumentClock>,
+        clock: Option<&dyn NativeInstrumentClock>,
         gains: &[Gain],
         values: &dyn NativeParameterAutomation,
         _: &dyn DeviceResources,
     ) {
-        self.render(e, frames, gains, Some(values));
+        self.render(e, frames, gains, Some(values), clock);
     }
 }
