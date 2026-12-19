@@ -1,0 +1,124 @@
+use super::*;
+
+#[gpui::test]
+fn wavetable_scan_drag_commits_once_and_expands_in_place(cx: &mut TestAppContext) {
+    cx.update(hex_widgets::bind_numeric_control_keys);
+    let (service, _, track, _, _, _) = actor_utility_fixture();
+    service
+        .submit(Request::Edit(
+            hex_project::DeviceCommand::RemoveInstrument { track }.into(),
+        ))
+        .unwrap();
+    let _ = receive_service_event(&service);
+    service
+        .submit(Request::AddNativeDevice {
+            track,
+            class: NativeDeviceClass::Instrument,
+            type_id: Box::new(hex_lattice_contract::DeviceTypeId::from_static(
+                "hex.instrument.wavetable",
+            )),
+            before: None,
+        })
+        .unwrap();
+    let state = receive_service_event(&service).state;
+    let instrument = state.project.track(track).unwrap().instrument().unwrap();
+    let device = instrument.id();
+    let original = instrument.state().clone();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1400.), px(620.)));
+    visual.run_until_parked();
+    let stack = visual
+        .debug_bounds("wavetable-scan")
+        .expect("wavetable stack");
+    let initial = visual
+        .debug_bounds("wavetable-scan-marker")
+        .expect("scan marker");
+    let start = stack.center();
+    let moved = point(start.x, start.y - px(32.));
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+    let preview = visual.debug_bounds("wavetable-scan-marker").unwrap();
+    assert!(preview.left() > initial.left());
+    visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
+    // Hold service events until multiple repaints have completed.
+    for _ in 0..3 {
+        editor.update(cx, |_, cx| cx.notify());
+        visual.run_until_parked();
+        assert_eq!(
+            visual.debug_bounds("wavetable-scan-marker").unwrap(),
+            preview
+        );
+        editor.read_with(cx, |v, _| {
+            assert_eq!(
+                v.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .device(device)
+                    .unwrap()
+                    .state(),
+                &original
+            )
+        });
+    }
+    visual.run_until_parked();
+    pump_until(&editor, cx, |v| {
+        v.worker_requests_pending == 0
+            && v.pending_requests.is_empty()
+            && v.device_panel.gesture.snapshot().is_none()
+            && v.device_panel.gesture_barriers.is_empty()
+    });
+    let current = |cx: &mut TestAppContext| {
+        editor.read_with(cx, |v, _| {
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .device(device)
+                .unwrap()
+                .state()
+                .clone()
+        })
+    };
+    let edited = current(cx);
+    assert_ne!(edited, original);
+    let expand = visual.debug_bounds("wavetable-expand").unwrap().center();
+    visual.simulate_click(expand, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("wavetable-scan").unwrap().size.width > stack.size.width);
+    for (request, expected) in [(Request::Undo, original), (Request::Redo, edited)] {
+        editor.update(cx, |v, _| assert!(v.enqueue(request)));
+        pump_until(&editor, cx, |v| {
+            v.worker_requests_pending == 0 && v.pending_requests.is_empty()
+        });
+        assert_eq!(current(cx), expected);
+    }
+
+    visual.simulate_resize(size(px(720.), px(530.)));
+    visual.run_until_parked();
+    let bounds = visual.debug_bounds("wavetable-scan").unwrap();
+    let start = bounds.center();
+    let end = point(start.x, start.y - px(15.));
+    let before = current(cx);
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_keystrokes("escape");
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    pump_until(&editor, cx, |v| {
+        v.worker_requests_pending == 0
+            && v.pending_requests.is_empty()
+            && v.device_panel.gesture.snapshot().is_none()
+    });
+    assert_eq!(current(cx), before);
+    visual.simulate_keystrokes("up");
+    visual.run_until_parked();
+    pump_until(&editor, cx, |v| {
+        v.worker_requests_pending == 0
+            && v.pending_requests.is_empty()
+            && v.device_panel.gesture.snapshot().is_none()
+    });
+    assert_ne!(current(cx), before);
+}

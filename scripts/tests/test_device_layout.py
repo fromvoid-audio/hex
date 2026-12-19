@@ -67,6 +67,13 @@ class DeviceLayoutGuardTests(unittest.TestCase):
             self.production_copy(root)
             self.assertEqual(guard.analyze(root, gallery=False), [])
 
+            instrument = root / guard.TRACK_INSTRUMENT
+            original = instrument.read_text()
+            instrument.write_text(original.replace("wavetable_panel::render_body", "unbound_panel"))
+            errors = guard.analyze(root, gallery=False)
+            self.assertTrue(any("wavetable_panel::render_body" in error for error in errors), errors)
+            instrument.write_text(original)
+
             rows = root / guard.PANEL / "parameter_rows.rs"
             rows_original = rows.read_text()
             rows.write_text(rows_original.replace("crate::device_composition::windowed_body(", "local_unstyled_body("))
