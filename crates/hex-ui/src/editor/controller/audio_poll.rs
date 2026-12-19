@@ -495,6 +495,9 @@ impl EditorView {
                         == Some(old_output_identity)
                     {
                         self.retire_audio_preserving_gain_take();
+                        if self.audio_pub.pending_restart_request.is_some() {
+                            self.clear_audio_accounting();
+                        }
                         self.status = "preparing audio output".into();
                         changed = true;
                     }
@@ -531,6 +534,21 @@ impl EditorView {
                             continue;
                         }
                         AudioEventDisposition::Current => {}
+                    }
+                    // OutputReleased precedes every replacement open. If the
+                    // original client is still here, restart preflight failed
+                    // and the worker still owns the live plug-in state.
+                    if restart_request.is_some()
+                        && self.audio_pub.pending_recovery_generation.is_some()
+                        && self.audio.is_some()
+                    {
+                        self.clear_recovery();
+                        self.audio_pub.pending_recovery_generation = None;
+                        self.audio_pub.pending_restart_request = None;
+                        self.status = "audio restart refused".into();
+                        self.error = Some(error.to_string().into());
+                        changed = true;
+                        continue;
                     }
                     if self
                         .audio_pub

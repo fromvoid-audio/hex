@@ -51,7 +51,7 @@ impl EditorView {
             self.error = Some("finish the current dialog before restarting audio".into());
             return;
         }
-        let Some(_state) = self.state.as_ref() else {
+        let Some(state) = self.state.as_ref() else {
             self.error = Some("project is still loading".into());
             return;
         };
@@ -60,6 +60,7 @@ impl EditorView {
                 Some("seek pending · wait for audio or press stop before restarting".into());
             return;
         }
+        let capture_plugins = state.playback_requires_plugin_profile() && self.audio.is_some();
         self.invalidate_prepared_seek();
         let generation = match self.audio_pub.recovery.begin(position) {
             Ok(generation) => generation,
@@ -70,15 +71,25 @@ impl EditorView {
         };
         self.settings.playback.pending = None;
         self.audio_pub.offline_cursor = position;
-        if !self.retire_audio_preserving_gain_take() {
-            self.clear_recovery();
-            return;
+        // Closing the client also revokes the worker's native state capture.
+        // Stop transport now, then wait for the identity-matched OutputReleased.
+        if capture_plugins {
+            if let Some(audio) = &self.audio {
+                audio.control.stop_with_declick();
+            }
+        } else {
+            if !self.retire_audio_preserving_gain_take() {
+                self.clear_recovery();
+                return;
+            }
+            self.clear_audio_accounting();
         }
-        self.clear_audio_accounting();
         if self.restart_audio_for_current_document() {
             self.audio_pub.pending_recovery_generation = Some(generation);
             self.status = "restarting audio output".into();
             self.error = None;
+        } else if capture_plugins {
+            self.clear_recovery();
         } else {
             self.fail_audio_recovery("audio restart request was not admitted");
         }
@@ -129,6 +140,11 @@ impl EditorView {
         let Some(recovery_generation) = self.audio_pub.recovery.generation() else {
             return false;
         };
+        // Neither the retiring endpoint nor the gap before Opened can tell
+        // us whether the replacement succeeded.
+        if self.audio_pub.pending_restart_request.is_some() {
+            return false;
+        }
         let reliable = self
             .audio
             .as_ref()
@@ -325,7 +341,7 @@ impl EditorView {
         });
     }
 
-    fn clear_audio_accounting(&mut self) {
+    pub(in crate::editor) fn clear_audio_accounting(&mut self) {
         self.diagnostics.output_meter_frame = None;
         self.audio_pub.stopped_playback_restore = None;
         self.audio_pub.vst3_dsp_dirty = false;
