@@ -510,6 +510,9 @@ fn sample_cycle(
     }
 }
 
+mod basic;
+pub use basic::basic_shapes;
+
 pub mod instrument;
 pub use instrument::{
     ATTACK, DEFAULT_WAVETABLE_FRAME_SIZE, DEFAULT_WAVETABLE_VOICES, GAIN, INTERPOLATION,

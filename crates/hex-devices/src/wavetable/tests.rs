@@ -323,3 +323,79 @@ fn malformed_oversized_missing_changed_and_stale_assets_refuse_safely() {
     assert!(out.iter().flatten().all(|&s| s == 0.0));
     assert_eq!(osc.phase(), phase_before);
 }
+
+#[test]
+fn basic_shapes_limit_harmonics_at_the_top_of_each_pitch_band() {
+    for (rate, pitch, last) in [(48000, 3000., 7), (44100, 4000., 5), (48000, 16000., 1)] {
+        let bank = basic_shapes(rate, pitch).unwrap();
+        assert_eq!(bank.len(), 4 * 256);
+        for cycle in bank.chunks_exact(256) {
+            assert!(cycle.iter().all(|v| v.abs() <= 1.0));
+            let amplitude = |h: usize| {
+                let (mut x, mut y) = (0., 0.);
+                for (i, &v) in cycle.iter().enumerate() {
+                    let phase = TAU * (i * h) as f64 / 256.;
+                    x += phase.cos() * f64::from(v);
+                    y += phase.sin() * f64::from(v);
+                }
+                x.hypot(y) / 128.
+            };
+            assert!(amplitude(0) < 1e-6);
+            assert!(amplitude(1) > 0.4);
+            assert!((last + 1..=128).all(|h| amplitude(h) < 1e-6));
+        }
+    }
+}
+
+#[test]
+fn basic_shapes_scan_distinct_spectra_at_constant_pitch() {
+    let bank = basic_shapes(48000, 375.).unwrap();
+    let view = DeviceResourceView {
+        slot: slot(1),
+        identity: identity(1, 1, 1),
+        sample_rate: 48000,
+        pcm: DeviceResourcePcm::Mono(&bank),
+    };
+    let source =
+        PreparedWavetableSource::prepare_on_control(view, 256, WavetableLimits::DEFAULT).unwrap();
+    let resources = BorrowedDeviceResources(std::slice::from_ref(&view));
+    let mut osc = source
+        .oscillator(WavetableOscillatorSettings {
+            output_sample_rate: 48000,
+            frequency_hz: 375.,
+            initial_phase: 0.,
+            table_position: 0.,
+            gain: 1.,
+            interpolation: WavetableInterpolation::CubicHermite,
+        })
+        .unwrap();
+    let mut spectrum = |pos| {
+        osc.set_table_position(pos).unwrap();
+        let mut out = [[0.; 2]; 1024];
+        osc.render_block(&resources, &mut out).unwrap();
+        let mono: Vec<_> = out.iter().map(|f| f[0]).collect();
+        let fundamental = dft_magnitude(&mono, 375., 48000);
+        assert!(fundamental > 0.4);
+        [750., 1125.].map(|hz| dft_magnitude(&mono, hz, 48000) / fundamental)
+    };
+    let [sine, triangle, saw, square] = [0., 1. / 3., 2. / 3., 1.].map(&mut spectrum);
+    assert!(sine[1] < 1e-5);
+    assert!((triangle[1] - 1. / 9.).abs() < 1e-4);
+    assert!((saw[0] - 0.5).abs() < 1e-4);
+    assert!(square[0] < 1e-5 && (square[1] - 1. / 3.).abs() < 1e-4);
+    assert!((0.1..0.4).contains(&spectrum(0.5)[0]));
+}
+
+#[test]
+fn basic_shapes_refuse_invalid_bands() {
+    assert_eq!(
+        basic_shapes(0, 440.),
+        Err(WavetableError::InvalidSampleRate)
+    );
+    for pitch in [0., -1., 24000., f64::INFINITY, f64::NAN] {
+        assert_eq!(
+            basic_shapes(48000, pitch),
+            Err(WavetableError::InvalidOscillatorSettings)
+        );
+    }
+}
