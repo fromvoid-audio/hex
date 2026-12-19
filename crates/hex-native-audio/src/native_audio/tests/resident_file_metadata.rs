@@ -165,6 +165,10 @@ fn ordinary_file_pitch_is_published_through_the_verified_native_domain() {
             .all(|source| matches!(source, AudioSourceBinding::VerifiedFile(_)))
     );
     let clip = imported.state.project.tracks()[0].clips()[0].id();
+    // A superseded preview using the same installed catalog must leave
+    // the next edit able to reuse it without waiting for another callback.
+    h.cancel_reused_files
+        .store(true, std::sync::atomic::Ordering::Release);
     h.run(Request::Edit(hex_project::Command::from(
         hex_project::ClipCommand::SetClipFades {
             clip,
@@ -172,6 +176,11 @@ fn ordinary_file_pitch_is_published_through_the_verified_native_domain() {
             fade_out: 0,
         },
     )));
+    assert!(
+        !h.cancel_reused_files
+            .load(std::sync::atomic::Ordering::Acquire),
+        "cancelling an edit revoked the installed file catalog"
+    );
     (applied, _) = h.applied(applied);
     let changed = h.run(Request::Edit(hex_project::Command::from(
         hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 700 },

@@ -2868,6 +2868,7 @@ struct ResidentSink {
     loop_witness_fault: Arc<AtomicU8>,
     pending_present: Arc<AtomicBool>,
     file_publication_waiting: Arc<AtomicBool>,
+    cancel_reused_files: Arc<AtomicBool>,
     pending_observation_generation: Arc<AtomicU64>,
     publication_probe: Arc<Mutex<Option<PublicationProbe>>>,
     confirmation_probe: Arc<Mutex<Option<ConfirmationProbe>>>,
@@ -3553,6 +3554,36 @@ impl WorkerAudioSink for ResidentSink {
         request: hex_session::service::ResidentPublicationRequest<'_>,
         admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
     ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+        if self.cancel_reused_files.swap(false, Acquire) {
+            let files = request.inputs.files.as_ref().unwrap();
+            assert!(
+                self.inner
+                    .poll_resident_files(files.sources, || false)
+                    .unwrap()
+            );
+            let cancelled = AtomicBool::new(true);
+            let earlier = hex_session::service::ResidentFilePublication {
+                sources: files.sources,
+                shutdown: files.shutdown,
+                cancel: Some(&cancelled),
+            };
+            let error = self
+                .inner
+                .prepare_resident_publication_files(
+                    &request.playback,
+                    request.metadata,
+                    request.policy,
+                    Some(&earlier),
+                )
+                .unwrap_err();
+            assert!(error.contains("cancelled"));
+            let reusable = self
+                .inner
+                .poll_resident_files(files.sources, || false)
+                .unwrap();
+            self.cancel_reused_files
+                .store(!reusable, std::sync::atomic::Ordering::Release);
+        }
         self.file_publication_waiting.store(
             request.inputs.files.is_some(),
             std::sync::atomic::Ordering::Release,
@@ -4010,6 +4041,7 @@ pub(crate) struct ResidentHarness {
     pub(crate) loop_witness_fault: Arc<AtomicU8>,
     pub(crate) pending_present: Arc<AtomicBool>,
     file_publication_waiting: Arc<AtomicBool>,
+    pub(super) cancel_reused_files: Arc<AtomicBool>,
     pub(crate) pending_observation_generation: Arc<AtomicU64>,
     publication_probe: Arc<Mutex<Option<PublicationProbe>>>,
     confirmation_probe: Arc<Mutex<Option<ConfirmationProbe>>>,
@@ -4308,6 +4340,7 @@ impl ResidentHarness {
         let budget_refuse = Arc::new(AtomicBool::new(false));
         let loop_witness_fault = Arc::new(AtomicU8::new(0));
         let pending_present = Arc::new(AtomicBool::new(false));
+        let cancel_reused_files = Arc::new(AtomicBool::new(false));
         let file_publication_waiting = Arc::new(AtomicBool::new(false));
         let pending_observation_generation = Arc::new(AtomicU64::new(0));
         let publication_probe = Arc::new(Mutex::new(None));
@@ -4332,6 +4365,7 @@ impl ResidentHarness {
                 budget_refuse: Arc::clone(&budget_refuse),
                 loop_witness_fault: Arc::clone(&loop_witness_fault),
                 pending_present: Arc::clone(&pending_present),
+                cancel_reused_files: Arc::clone(&cancel_reused_files),
                 file_publication_waiting: Arc::clone(&file_publication_waiting),
                 pending_observation_generation: Arc::clone(&pending_observation_generation),
                 publication_probe: Arc::clone(&publication_probe),
@@ -4358,6 +4392,7 @@ impl ResidentHarness {
             budget_refuse,
             loop_witness_fault,
             pending_present,
+            cancel_reused_files,
             file_publication_waiting,
             pending_observation_generation,
             publication_probe,
