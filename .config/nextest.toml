@@ -51,3 +51,12 @@ max-threads = 2
 [[profile.default.overrides]]
 filter = 'binary(installed_package_tests)'
 test-group = 'package-build'
+
+# CLI workflows launch several short-lived processes per test. Bound concurrent
+# launches after pipe-drain failures in both help and export under parallel load.
+[test-groups.cli-processes]
+max-threads = 3
+
+[[profile.default.overrides]]
+filter = 'package(/^hex-cli$/)'
+test-group = 'cli-processes'
