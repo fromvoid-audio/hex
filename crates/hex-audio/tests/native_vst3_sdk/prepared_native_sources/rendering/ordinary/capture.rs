@@ -196,9 +196,35 @@ fn fenced_quantum_requires_its_current_uninterrupted_graph_fence() {
     );
 }
 
+// The default SDK component does not mark parameter 7 as automatable
+// for these tests. Select variant 144 only inside the exact test process.
+fn run_authored_fixture_child() -> bool {
+    if std::env::var_os("HEX_ORDINARY_HOLD_DRIVER").is_none() {
+        let name = std::thread::current().name().unwrap().to_owned();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--ignored", "--test-threads=1"])
+            .env("HEX_ORDINARY_HOLD_DRIVER", "1")
+            .env("HEX_ORIGINAL_INSTANCE_VARIANT", "144")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
+        return true;
+    }
+    false
+}
+
 #[test]
 #[ignore = "explicit source-bound native instance and original SDK fixtures required"]
 fn stopped_frontier_observes_the_untouched_original_callback() {
+    if run_authored_fixture_child() {
+        return;
+    }
     let _serial = serial();
     let mut f = fixture_with_authored("processing", 0, 256, &[7]);
     let playback = compile(&f, true);
@@ -237,6 +263,9 @@ fn stopped_frontier_observes_the_untouched_original_callback() {
 #[test]
 #[ignore = "explicit source-bound native instance and original SDK fixtures required"]
 fn stopped_frontier_keeps_a_real_partial_programmed_quantum() {
+    if run_authored_fixture_child() {
+        return;
+    }
     let _serial = serial();
     let mut f = fixture_with_authored("processing", 0, 256, &[7]);
     let playback = compile(&f, true);
@@ -536,21 +565,7 @@ fn actual_ordinary_hold_requires_the_matching_applied_output_and_restores_read()
     use crate::plugin_worker::{
         NativeParameterHold as Hold, NativeWorkerParameterProgress as Progress,
     };
-    if std::env::var_os("HEX_ORDINARY_HOLD_DRIVER").is_none() {
-        let name = std::thread::current().name().unwrap().to_owned();
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", &name, "--ignored", "--test-threads=1"])
-            .env("HEX_ORDINARY_HOLD_DRIVER", "1")
-            .env("HEX_ORIGINAL_INSTANCE_VARIANT", "144")
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&result.stdout),
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
+    if run_authored_fixture_child() {
         return;
     }
     let _serial = serial();
