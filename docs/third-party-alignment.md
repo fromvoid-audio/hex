@@ -26,7 +26,7 @@ and `cargo clippy --workspace` skip excluded crates, Hex verifies them explicitl
   `check-cpal-patch.py`) on any `third_party/cpal/**` change and
   `check-third-party.py --crate gpui` (plus `check-gpui-patch.py`) on any
   `third_party/gpui/**` change.
-- `.github/workflows/preflight.yml` gates PRs on all provenance guards
+- The local preflight and full audit run all provenance guards
   (`check-gpui-patch.py`, `check-cpal-patch.py`, `check-dependency-patches.py`,
   `check-xattr-compat.py --provenance-only`).
 
