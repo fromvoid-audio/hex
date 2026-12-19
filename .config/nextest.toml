@@ -7,6 +7,9 @@
 dir = "target/nextest"
 
 [profile.default]
+# Keep the measured Nextest 0.9.140 pipe-drain deadline. Fail leaks in
+# direct Nextest and watcher runs that do not parse the local CI summary.
+leak-timeout = { period = "200ms", result = "fail" }
 fail-fast = false
 status-level = "fail"
 final-status-level = "slow"
@@ -39,3 +42,12 @@ max-threads = 1
 [[profile.default.overrides]]
 filter = 'binary(native_vst3_sdk) | binary(native_vst3_plugins)'
 test-group = 'native-host'
+
+# Each package test builds native fixtures, including a parallel factory build.
+# Bound compiler fan-out without serializing unrelated audio tests.
+[test-groups.package-build]
+max-threads = 2
+
+[[profile.default.overrides]]
+filter = 'binary(installed_package_tests)'
+test-group = 'package-build'
