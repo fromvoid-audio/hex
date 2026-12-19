@@ -4,6 +4,8 @@
 mod bank;
 pub use bank::{Algorithm, MACROS};
 mod device;
+mod filter;
+pub use filter::Filter;
 #[cfg(test)]
 mod host_tests;
 pub mod motion;
