@@ -143,7 +143,7 @@ impl Editor {
         let mut command = command;
         let alias_plan = crate::clip_alias_edit::Plan::capture(&self.project, &mut command)?;
         let mut candidate = (*self.project).clone();
-        let _ = candidate.apply(command)?;
+        self.apply_edit(&mut candidate, command)?;
         let alias_changed = alias_plan.finish_staged(&self.project, &mut candidate)?;
         let changed =
             validate_and_diff_candidate(&self.project, &mut candidate, scope, alias_changed)?;
@@ -197,7 +197,7 @@ impl Editor {
             return Err(Invalid("unsupported midi edit command"));
         }
         let mut candidate = (*self.project).clone();
-        let result = candidate.apply(command)?;
+        let result = self.apply_edit(&mut candidate, command)?;
         let alias_changed = alias_plan.finish_staged(&self.project, &mut candidate)?;
         let changed =
             validate_and_diff_candidate(&self.project, &mut candidate, scope, alias_changed)?;
