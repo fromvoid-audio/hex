@@ -184,6 +184,17 @@ public:
             if(queues[n].id!=id) queues[queues_kept++].id=queues[n].id;
         points_used=values_kept;queues_used=queues_kept;return true;
     }
+    // A native edit occupies offset zero only. Preserve later automation.
+    bool erase_initial_point(ParamID id) {
+        if(!on_thread() || sdk_active || writable || bad.load() || !exclusive() || id==dense_id) return false;
+        if(point_count(id)==1) return erase_input(id);
+        for(size_t n=0;n<points_used;++n) if(values[n].id==id && !values[n].offset) {
+            for(size_t i=n+1;i<points_used;++i) values[i-1]=values[i];
+            --points_used;
+            return true;
+        }
+        return false;
+    }
     bool begin_sdk() {
         if(!on_thread() || sdk_active || bad.load() || !exclusive()) return false;
         if(!writable && !dense_count && queues_used==1 && sample_frames>1 &&

@@ -1,6 +1,7 @@
 // Native-helper host context. Bounded metadata transactions are not graph/DSP ACKs.
 #pragma once
 #include "macos_host_types.hpp"
+#include "macos_parameters.hpp"
 
 namespace hex_instance {
 // One instance's control owner. Title/value refresh and ordered parameter edits
@@ -35,6 +36,13 @@ class Host final : public IHostApplication, public IComponentHandler, public ICo
     // Main publishes accepted editor edits; the worker samples this frontier
     // before a host-authored SDK exchange. No controller pointer crosses lanes.
     std::atomic<uint64> editor_frontier{0};
+    // Descriptor refresh preserves sorted IDs. Only independent Performs
+    // supersede each other. A cohort must reach DSP as one ordered batch.
+    std::array<std::atomic<uint64>,HOST_PARAMETER_COUNT> latest_perform{};
+    void admit_value(ParameterSnapshot::Parameter& info,uint64 next) {
+        info.editor_sequence=next;
+        if(!cohort) latest_perform[info.sorted_slot].store(next,std::memory_order_release);
+    }
     // Main-only fence for kParamValuesChanged restarts; worker samples the
     // matching atomic frontier before DSP so post-invalidation feedback applies.
     uint64 value_restart_floor=0;
@@ -514,7 +522,7 @@ private:
         requests[(first+count++)%requests.size()]={gesture+1,gesture,value,id,Perform,false,cohort,1,grouped};
         requests[(first+count++)%requests.size()]={gesture+2,gesture,0,id,End,false,cohort,1,grouped};
         sequence=gesture+2;
-        info.editor_sequence=gesture+1;
+        admit_value(info,gesture+1);
         info.feedback_floor=gesture+2;
         editor_frontier.store(info.feedback_floor,std::memory_order_release);
         if(has_room) pending_edits.fetch_add(records,std::memory_order_release);
@@ -595,7 +603,7 @@ private:
         }
         if(kind==Perform && (!available || !cohort_room(1))) {
             if(replace_queued_perform(event)) {
-                info->editor_sequence=next;
+                admit_value(*info,next);
                 editor_frontier.store(next,std::memory_order_release);
                 sequence=next;
                 editor_admission_sequence.store(next,std::memory_order_release);
@@ -609,7 +617,7 @@ private:
         requests[(first+count)%requests.size()]=event;
         ++count;sequence=next;pending_edits.fetch_add(1,std::memory_order_release);
         if(kind==Perform) {
-            info->editor_sequence=next;
+            admit_value(*info,next);
             editor_frontier.store(next,std::memory_order_release);
         }
         if(kind==Begin) {
@@ -706,6 +714,27 @@ public:
     uint64 callback_revision_on_control() const { return sequence; }
     uint64 editor_admission_sequence_on_worker() const {
         return editor_admission_sequence.load(std::memory_order_acquire);
+    }
+    // Last check before lending the queues to the SDK. A combined component
+    // can move its own controller from process(), before feedback guards run.
+    // Once loaned, the input is immutable until the processor returns.
+    bool finalize_editor_input(const ProcessingParameterSnapshot& params,ParameterChanges& input,
+        EditEvent* edits_to_apply,size_t count,std::optional<ParamID> dense=std::nullopt) const {
+        for(size_t n=0;n<count;++n) {
+            auto& edit=edits_to_apply[n];
+            if(edit.kind!=Perform || edit.cohort || edit.id==dense) continue;
+            const auto* info=params.find(edit.id);
+            if(!info) return false;
+            const auto slot=info-params.parameters.data();
+            if(latest_perform[slot].load(std::memory_order_acquire)<=edit.sequence) continue;
+            edit.superseded=true;
+            // A newer staged edit already replaced this point in the queue.
+            bool replaced=false;
+            for(size_t i=n+1;i<count;++i)
+                if(edits_to_apply[i].kind==Perform && edits_to_apply[i].id==edit.id) replaced=true;
+            if(!replaced && !input.erase_initial_point(edit.id)) return false;
+        }
+        return true;
     }
     uint64 editor_frontier_on_worker() const { return editor_frontier.load(std::memory_order_acquire); }
     uint64 value_restart_frontier_on_worker() const { return value_restart_frontier.load(std::memory_order_acquire); }

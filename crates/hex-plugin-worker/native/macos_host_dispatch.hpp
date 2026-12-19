@@ -304,6 +304,7 @@ inline HostDispatch Host::refresh_controller_on_control(IEditController* control
         });
         for(uint32 n=0;valid && n<staged.count;++n) {
             auto& current=staged.parameters[order[n]];
+            current.sorted_slot=n;
             if(n && current.info.id==staged.parameters[order[n-1]].info.id) valid=false;
             if(metadata.revision) {
                 const auto& prior=metadata.parameters[metadata.by_id[n]];

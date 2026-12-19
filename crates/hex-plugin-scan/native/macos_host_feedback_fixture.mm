@@ -151,7 +151,108 @@ static void benchmark_feedback_lookup() {
     }
 }
 
+// Model a processor sharing the editor's value, as in Satin. Pause after
+// staging to admit the next mouse value before the worker loans SDK input.
+static void shared_controller_input(int32 frames,bool advance) {
+    Controller shared;
+    Host host;
+    assert(host.refresh_on_control(&shared).disposition==HostDisposition::Refreshed);
+    ProcessingParameterSnapshot params;
+    host.refresh_processing_snapshot(params);
+    ParameterChanges input;
+    assert(host.beginEdit(7)==kResultOk && host.performEdit(7,0.6)==kResultOk);
+    auto deliver=[&](uint32 kind) {
+        assert(host.dispatch(&shared).disposition==HostDisposition::EditQueued);
+        EditEvent edit{};
+        assert(host.peek_edit(edit) && edit.kind==kind);
+        host.consume_edit();
+        host.complete_parameter_edit();
+        return edit;
+    };
+    const auto begin=deliver(Begin);
+    auto first=deliver(Perform);
+    assert(input.reset(frames,false) && input.input(7,0,first.normalized));
+    assert(input.input(8,0,0.125));
+    if(frames) assert(input.input(7,frames-1,0.75));
+    shared.value=0.625;
+    if(advance) assert(host.performEdit(7,shared.value)==kResultOk);
+    assert(host.endEdit(7)==kResultOk);
+    auto process=[&](EditEvent& edit) {
+        assert(host.finalize_editor_input(params,input,&edit,1));
+        assert(input.begin_sdk());
+        for(int32 n=0;n<input.getParameterCount();++n) {
+            auto* queue=input.getParameterData(n);
+            assert(queue && queue->getPointCount()>0);
+            for(int32 i=0;i<queue->getPointCount();++i) {
+                int32 offset=0;
+                ParamValue value=0;
+                assert(queue->getPoint(i,offset,value)==kResultOk);
+                if(queue->getParameterId()==7 && !offset) shared.value=value;
+                else if(queue->getParameterId()==7) assert(offset==frames-1 && value==0.75);
+                else assert(queue->getParameterId()==8 && !offset && value==0.125);
+            }
+        }
+        assert(input.end_sdk());
+    };
+    process(first);
+    assert(shared.value==(advance?0.625:0.6));
+    assert(input.size()==size_t(1+(frames!=0)+!advance));
+    assert(first.superseded==advance);
+    assert(first.gesture==begin.sequence && first.normalized==0.6);
+    if(advance) {
+        auto last=deliver(Perform);
+        assert(last.gesture==first.gesture && last.sequence>first.sequence);
+        assert(input.reset(frames,false) && input.input(7,0,last.normalized));
+        shared.value=0;
+        process(last);
+        assert(shared.value==0.625 && !last.superseded);
+    }
+    assert(deliver(End).gesture==begin.sequence && !host.pending_parameter_edits());
+}
+
+static void independent_editor_inputs() {
+    LargeController controller;
+    controller.parameter_count=2;
+    controller.reverse=true;
+    Host host(false,true);
+    assert(host.refresh_on_control(&controller).disposition==HostDisposition::Refreshed);
+    ProcessingParameterSnapshot params;
+    host.refresh_processing_snapshot(params);
+    assert(host.startGroupEdit()==kResultOk);
+    assert(host.performEdit(0,0.2)==kResultOk && host.performEdit(1,0.3)==kResultOk);
+    assert(host.finishGroupEdit()==kResultOk);
+    assert(host.dispatch(&controller).disposition==HostDisposition::EditQueued);
+    // An independent later edit must not split a group already handed off.
+    assert(host.performEdit(0,0.4)==kResultOk);
+    ParameterChanges input;
+    assert(input.reset(128,false));
+    EditEvent edit{};
+    while(host.peek_edit(edit)) {
+        if(edit.kind==Perform) {
+            assert(input.input(edit.id,0,edit.normalized));
+            assert(host.finalize_editor_input(params,input,&edit,1));
+        }
+        host.consume_edit();
+        host.complete_parameter_edit();
+    }
+    assert(input.size()==2);
+    // A standalone edit on the other ID must not supersede this one.
+    assert(host.performEdit(1,0.5)==kResultOk);
+    assert(host.dispatch(&controller).disposition==HostDisposition::EditQueued);
+    host.consume_edit();
+    assert(host.dispatch(&controller).disposition==HostDisposition::EditQueued);
+    assert(host.peek_edit(edit) && edit.kind==Perform && edit.id==0);
+    assert(input.reset(128,false) && input.input(0,0,edit.normalized));
+    assert(host.finalize_editor_input(params,input,&edit,1) && input.size()==1);
+    assert(host.performEdit(0,0.6)==kResultOk);
+    assert(host.finalize_editor_input(params,input,&edit,1) && !input.size());
+}
+
 int main(int argc,char** argv) { @autoreleasepool {
+    if(argc==1 || !std::strcmp(argv[1],"shared-controller-input")) {
+        independent_editor_inputs();
+        for(int frames:{0,128}) for(bool advance:{true,false}) shared_controller_input(frames,advance);
+    }
     if(argc==1 || !std::strcmp(argv[1],"large-metadata")) large_metadata_refresh();
     if(argc==1 || !std::strcmp(argv[1],"feedback-lookup-bench")) benchmark_feedback_lookup();
     if(argc==1 || !std::strcmp(argv[1],"reordered-feedback-lookup")) {

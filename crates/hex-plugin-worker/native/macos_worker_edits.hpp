@@ -204,6 +204,11 @@ struct WorkerEditStage {
         return !remaining_group;
     }
 
+    bool finalize_editor_input(std::optional<ParamID> dense = std::nullopt) {
+        return state.instance.finalize_editor_input(state.processing_parameters(), state.parameter_input,
+            applying_edits.data(), applying_edit_count, dense);
+    }
+
     bool mirror_flushed_parameters(
         hex_instance::ParameterFeedback& feedback, uint64 host_frontier, uint64 restart_frontier) {
         // A zero-frame flush has no timeline ordering between
@@ -236,7 +241,8 @@ struct WorkerEditStage {
         if (state.completed_edits_ring.free_slots() == 0 || !state.instance.ready_parameter_edits())
             return true;
         state.instance.refresh_processing_parameters(state.processing_parameters());
-        if (!state.parameter_input.reset(0, false) || !state.parameter_output.reset(0, true) || !stage_edits())
+        if (!state.parameter_input.reset(0, false) || !state.parameter_output.reset(0, true) ||
+            !stage_edits() || !finalize_editor_input())
             return false;
         if (state.parameter_input.size()) {
             if (!state.parameter_input.begin_sdk() || !state.parameter_output.begin_sdk()) {
@@ -307,7 +313,7 @@ struct WorkerEditStage {
             state.flushed_values = {};
             return acknowledge(2);
         }
-        if (!valid || (!expected && !stage_edits())) return ProtocolFailure;
+        if (!valid || (!expected && (!stage_edits() || !finalize_editor_input()))) return ProtocolFailure;
         if (expected) applying_edit_count = 0;
         if (!state.parameter_input.begin_sdk() || !state.parameter_output.begin_sdk()) {
             error(state.channel, &state.config, Processing);

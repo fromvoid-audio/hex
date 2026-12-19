@@ -240,6 +240,10 @@ struct AudioQuantumProcessor {
             auto* slice_context = slice
                 ? &packet.timing_changes[slice - 1].context
                 : (packet.context ? &*packet.context : nullptr);
+            if (!slice && !edits.finalize_editor_input(dense)) {
+                state.worker_failure.store(ProtocolFailure);
+                break;
+            }
             if (!state.parameter_input.begin_sdk() || !state.parameter_output.begin_sdk() ||
                 (event_channels && !input_notes.begin(packet.notes, next_note - first_note,
                     first_note, static_cast<int32_t>(first), slice_context))) {
@@ -368,7 +372,8 @@ struct AudioQuantumProcessor {
             // the SDK, even though its editor callback was consumed.
             for (size_t n = 0; n < edits.applying_edit_count; ++n) {
                 const auto& edit = edits.applying_edits[n];
-                if (edit.kind == hex_instance::Perform && edit.id != dense && edits.last_editor_edit(edit.id) == n &&
+                if (edit.kind == hex_instance::Perform && !edit.superseded && edit.id != dense &&
+                    edits.last_editor_edit(edit.id) == n &&
                     (!group || edits.editor_capture[n]) && !packet.append_editor_perform(edit)) {
                     state.worker_failure.store(ProtocolFailure);
                     break;
