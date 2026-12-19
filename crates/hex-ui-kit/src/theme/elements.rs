@@ -469,6 +469,8 @@ pub enum SectionFocusBorder {
     /// Ordinary selection/hover border (not conveying a pending Q filter action).
     #[default]
     Default,
+    /// The Arrangement ruler owns filter feedback. Only selection draws an outline.
+    SelectionOnly,
     /// Section is cleanly, fully filtered: pressing Q disables section focus.
     FilteredClean,
     /// Section is focused with unmatched/retained tracks: pressing Q sweeps/filters more.
@@ -543,7 +545,7 @@ pub fn section_focus_border_color(
 ) -> Option<u32> {
     let borders = theme.active_theme().tokens.section_focus_borders;
     match border {
-        SectionFocusBorder::Default => None,
+        SectionFocusBorder::Default | SectionFocusBorder::SelectionOnly => None,
         SectionFocusBorder::FilteredClean => Some(borders[0]),
         SectionFocusBorder::FilteredDirty => Some(borders[1]),
         SectionFocusBorder::ReadyToFilter => Some(borders[2]),

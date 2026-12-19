@@ -46,9 +46,9 @@ pub fn overlay(identity: ElementColor, chamfer: f32, border: theme::SectionFocus
             {
                 window.paint_path(path, rgba(theme::section_focus_ink(active_theme, identity)));
             }
-            let outline = theme::section_focus_border_color(active_theme, border)
-                .unwrap_or_else(|| active_theme.color(theme::PaletteRole::Primary));
-            paint_outline(bounds, chamfer, outline, style.outline_device_px, window);
+            if let Some(outline) = theme::section_focus_border_color(active_theme, border) {
+                paint_outline(bounds, chamfer, outline, style.outline_device_px, window);
+            }
         },
     )
     .absolute()

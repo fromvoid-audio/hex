@@ -6,6 +6,7 @@ impl EditorView {
         &self,
         id: SectionId,
         color: ElementColor,
+        queued: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let active_theme = theme::ActiveTheme::get(cx);
@@ -28,11 +29,17 @@ impl EditorView {
             .size(px(crate::editor::section_launch::ACTION_SIZE))
             .flex()
             .items_center()
-            .text_color(rgb(theme::element_colors(active_theme, color).accent))
             .text_size(px(10.0))
             .line_height(px(12.0))
             .cursor(self.arrangement_tool_pointer_cursor(gpui::CursorStyle::PointingHand))
-            .child(theme::text("▶"))
+            .child(crate::editor::arrangement_seek::launch_triangle(
+                queued,
+                "queued-scene-launch",
+                Some((
+                    theme::element_colors(active_theme, color).accent,
+                    "scene-play-outline",
+                )),
+            ))
             .track_focus(&focus)
             .key_context("hex_section_launch")
             .focus(move |style| {

@@ -637,3 +637,87 @@ fn desired_playing_with_pending(
 ) -> bool {
     latched_seek.or(prepared_seek).unwrap_or(base)
 }
+
+/// Keep the play hit area stationary and animate only the queued glyph.
+pub(super) fn launch_triangle(
+    queued: bool,
+    selector: &'static str,
+    scene: Option<(u32, &'static str)>,
+) -> gpui::AnyElement {
+    use gpui::{AnimationExt, prelude::*};
+    let glyph = match scene {
+        Some((fill, outline_selector)) => {
+            outlined_triangle(fill, outline_selector).into_any_element()
+        }
+        None => crate::theme::text("▶").into_any_element(),
+    };
+    if !queued {
+        return glyph;
+    }
+    gpui::div()
+        .debug_selector(move || selector.into())
+        .child(glyph)
+        .with_animation(
+            selector,
+            gpui::Animation::new(std::time::Duration::from_millis(850))
+                .repeat()
+                .with_easing(gpui::pulsating_between(0.28, 1.0)),
+            |el, alpha| el.opacity(alpha),
+        )
+        .into_any_element()
+}
+
+impl super::EditorView {
+    fn queued_launch(&self) -> Option<(SeekKind, u64)> {
+        if let Some(intent) = &self.audio_pub.latched_seek_intent {
+            return Some((intent.kind, intent.destination_frame));
+        }
+        let seek = self.audio_pub.prepared_seek.as_ref()?;
+        (!seek.cancelled && seek.project_generation == self.project_generation)
+            .then_some((seek.kind, seek.destination_frame))
+    }
+
+    pub(super) fn locator_launch_queued(&self, frame: u64) -> bool {
+        matches!(self.queued_launch(), Some((SeekKind::Locator(_) | SeekKind::CommittedLocator { .. }, target)) if target == frame)
+    }
+
+    pub(super) fn scene_launch_queued(&self, frame: u64) -> bool {
+        matches!(self.queued_launch(), Some((SeekKind::Section(_), target)) if target == frame)
+    }
+}
+
+// Keep the silhouette legible over both the lifted selection and the miniature
+// waveform. The two nested fills stay inside the existing play hit target.
+fn outlined_triangle(fill: u32, selector: &'static str) -> gpui::Div {
+    use gpui::{PathBuilder, canvas, div, point, prelude::*, px, rgb};
+    let outline = crate::theme::waveform_ink_for_fill(fill);
+    div()
+        .w(px(9.0))
+        .h(px(10.0))
+        .flex_shrink_0()
+        .debug_selector(move || selector.into())
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    for (color, left, right, vertical) in
+                        [(outline, 0., 0., 0.), (fill, 1., 2., 1.7)]
+                    {
+                        let mut triangle = PathBuilder::fill();
+                        triangle
+                            .move_to(point(bounds.left() + px(left), bounds.top() + px(vertical)));
+                        triangle.line_to(point(bounds.right() - px(right), bounds.center().y));
+                        triangle.line_to(point(
+                            bounds.left() + px(left),
+                            bounds.bottom() - px(vertical),
+                        ));
+                        triangle.close();
+                        if let Ok(path) = triangle.build() {
+                            window.paint_path(path, rgb(color));
+                        }
+                    }
+                },
+            )
+            .size_full(),
+        )
+}

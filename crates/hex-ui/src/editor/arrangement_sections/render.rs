@@ -195,26 +195,13 @@ impl EditorView {
                 .arrangement_focus
                 .cursor_section()
                 .is_some();
-            let focus_dirty = self.arrangement_focus_sweepable_count() > 0;
             let highlighted = if focus_enabled && has_cursor_section {
                 cursor_focused
             } else {
                 canonical_selected || cursor_focused
             };
             let selected = (copy_preview && new_copy) || (!copy_preview && highlighted);
-            let focus_border = if copy_preview {
-                theme::SectionFocusBorder::Default
-            } else if cursor_focused {
-                theme::SectionFocusBorder::ReadyToFilter
-            } else if focused {
-                if focus_dirty {
-                    theme::SectionFocusBorder::FilteredDirty
-                } else {
-                    theme::SectionFocusBorder::FilteredClean
-                }
-            } else {
-                theme::SectionFocusBorder::Default
-            };
+            let focus_border = theme::SectionFocusBorder::SelectionOnly;
             let owned_hover = crate::section_surface::Hover {
                 held: display.held,
                 pointer: display.pointer_hover,
@@ -222,11 +209,11 @@ impl EditorView {
             .contains(m.id, m.start, m.end);
             let marker_only = (display.marker_only && owned_hover)
                 || m.id.is_some_and(|id| hover_marker == Some(id));
-            let colors = theme::section_colors(active_theme, m.color, selected, owned_hover);
-            let hover = theme::section_colors(active_theme, m.color, selected, true);
-            let focus_border_color = theme::section_focus_border_color(active_theme, focus_border);
-            let border = focus_border_color.unwrap_or(colors.2);
-            let hover_border = focus_border_color.unwrap_or(hover.2);
+            let border = if selected {
+                active_theme.color(theme::PaletteRole::Primary)
+            } else {
+                active_theme.color(theme::PaletteRole::Surface)
+            };
             let pixel_width = self
                 .timeline_caches
                 .main_track_lane_bounds
@@ -304,9 +291,12 @@ impl EditorView {
                 if let Some(id) = m.id.filter(|_| {
                     crate::editor::section_launch::action_bounds(0.0, 0.0, pixel_width).is_some()
                 }) {
-                    header = header
-                        .pl(px(16.0))
-                        .child(self.section_launch_action(id, m.color, cx));
+                    header = header.pl(px(16.0)).child(self.section_launch_action(
+                        id,
+                        m.color,
+                        self.scene_launch_queued(full_start),
+                        cx,
+                    ));
                 }
                 header = header.child(theme::text(if marker_only {
                     format!("◇ {}", m.name)
@@ -368,9 +358,9 @@ impl EditorView {
                         width: (end - start) as f32 / viewport.length as f32,
                         stroke,
                         color: border,
-                        hover: hover_border,
+                        hover: border,
                         visible: true,
-                        native_leading: has_border && (selected || owned_hover),
+                        native_leading: has_border && selected,
                         bottom_inset: chamfer,
                     },
                     move || format!("arrangement-section-trailing-{index}"),

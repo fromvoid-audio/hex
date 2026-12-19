@@ -301,6 +301,18 @@ impl EditorView {
             .bottom_0()
             .left_0()
             .right_0()])
+            .children(self.arrangement_focus_tints().iter().filter_map(|tint| {
+                let start = tint.start_frame.max(viewport.start);
+                let end = tint.end_frame.min(viewport.end()?);
+                if end <= start { return None; }
+                Some(div()
+                    .debug_selector(|| "scene-filter-line".into())
+                    .absolute().bottom_0()
+                    .left(relative((start - viewport.start) as f32 / viewport.length as f32))
+                    .w(relative((end - start) as f32 / viewport.length as f32))
+                    .h(px(4.0))
+                    .bg(rgb(theme::element_colors(active_theme, tint.color).accent)))
+            }))
             .children(self.timeline_cursor_hover_overlay(
                 crate::editor::edit_cursor::TimelineHoverSurface::Ruler,
                 viewport,
