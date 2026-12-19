@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <new>
@@ -535,6 +536,7 @@ private:
 @public
     hex_instance::TransportSpaceHook transport_space_hook;
     NSPanel* editor_panel;
+    std::function<void(NSEvent*)> prepare_editor_click;
 }
 @end
 
@@ -550,6 +552,10 @@ private:
                                              inMode:mode
                                             dequeue:deqFlag];
         if(!event || !deqFlag) return event;
+        // A plug-in can dequeue the first click in its own tracking loop.
+        // Establish focus before handing it the event, never on a peek.
+        if(prepare_editor_click && hex_instance::is_mouse_down([event type]))
+            prepare_editor_click(event);
         const auto hook=transport_space_hook;
         if(hook.intercept && hook.intercept(hook.context,event)) continue;
         return event;

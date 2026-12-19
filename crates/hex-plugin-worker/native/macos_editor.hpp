@@ -181,17 +181,9 @@ public:
                 if(!event) break;
                 ++pumped;
                 const auto type=[event type];
-                if(is_mouse_down(type)) {
-                    nonactivating_focus_guard_until.reset();
-                    NSWindow* target=[event window];
-                    if(target) activate_for_mouse_down();
-                    // An active helper can still have a non-key panel after
-                    // automatic open. Deliver key focus before plug-in monitors
-                    // can start menu tracking, never for a popup or dialog click.
-                    if(target==window && [window isVisible] && ![window isKeyWindow] &&
-                       ![NSApp modalWindow] && ![window attachedSheet])
-                        [window makeKeyWindow];
-                }
+                // Some plug-ins create a plain NSApplication before the host.
+                if(is_mouse_down(type) && ![NSApp isKindOfClass:[HexVSTEditorApplication class]])
+                    prepare_mouse_down(event);
                 bool transport_press=false;
                 const bool reserved_space=reserve_space && frame &&
                     frame->try_reserve_transport_space(event,&transport_press,false);
@@ -233,14 +225,30 @@ public:
     }
 private:
     void attach_application_panel() {
-        if(window && NSApp && [NSApp isKindOfClass:[HexVSTEditorApplication class]])
-            static_cast<HexVSTEditorApplication*>(NSApp)->editor_panel=window;
+        if(window && [NSApp isKindOfClass:[HexVSTEditorApplication class]]) {
+            auto* app=static_cast<HexVSTEditorApplication*>(NSApp);
+            app->editor_panel=window;
+            app->prepare_editor_click=[this](NSEvent* event) { prepare_mouse_down(event); };
+        }
     }
     void detach_application_panel() {
-        if(NSApp && [NSApp isKindOfClass:[HexVSTEditorApplication class]]) {
+        if(window && [NSApp isKindOfClass:[HexVSTEditorApplication class]]) {
             auto* app=static_cast<HexVSTEditorApplication*>(NSApp);
-            if(app->editor_panel==window) app->editor_panel=nil;
+            if(app->editor_panel==window) {
+                app->prepare_editor_click=nullptr;
+                app->editor_panel=nil;
+            }
         }
+    }
+    void prepare_mouse_down(NSEvent* event) {
+        if(!attached || ![window isVisible]) return;
+        nonactivating_focus_guard_until.reset();
+        NSWindow* target=[event window];
+        if(target) activate_for_mouse_down();
+        // Auto-open leaves the panel non-key. Never steal focus from a menu or dialog.
+        if(target==window && ![window isKeyWindow] &&
+           ![NSApp modalWindow] && ![window attachedSheet])
+            [window makeKeyWindow];
     }
     // A floating NSPanel in an Accessory helper can receive mouse-down while
     // [NSApp isActive] is still NO (e.g. after non-activating open or clicking
