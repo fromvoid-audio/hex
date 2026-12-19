@@ -19,7 +19,10 @@ pub const MAX_PROJECT_CONTRIBUTION_FRAMES: usize = MAX_PROJECT_LAYERS * MAX_CAPT
 // Keep their established pool bound independent of visible-EQ fanout.
 const PROJECT_CAPTURE_QUEUE_CAPACITY: usize = 32;
 pub const PROJECT_PACKET_OWNERS: usize = PROJECT_CAPTURE_QUEUE_CAPACITY + 1;
-pub const MAX_PROJECT_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
+/// The 256-band histories and three frame sets across all 257 layers need
+/// about 580 KiB more than the former 192-band layout. Keep the packet pool
+/// and maximum track count intact within a fixed whole-MiB ceiling.
+pub const MAX_PROJECT_PAYLOAD_BYTES: usize = 33 * 1024 * 1024;
 /// 120 Hz analysis cadence for normal selections (master alone or up to 8 tracks),
 /// matching `MAIN_WAVEFORM_COLUMNS_PER_SEC` and 120 Hz ProMotion displays.
 pub const PROJECT_FAST_ANALYSIS_INTERVAL: Duration = Duration::from_nanos(8_333_334);

@@ -9,6 +9,41 @@ const FLAT: SpectrumSettings = SpectrumSettings {
 const FILL_FRAMES: usize = BASS_FFT_SIZE * 8 + 64;
 
 #[test]
+fn nearby_treble_tones_keep_a_visible_valley_at_default_resolution() {
+    for rate in [44_100, 48_000, 96_000] {
+        for [low, high] in [[8_000.0, 8_500.0], [12_000.0, 12_800.0]] {
+            let amplitude = 0.05_f64;
+            let expected_db = (20.0 * amplitude.log10()) as f32;
+            let mut frames = tone(rate, low, amplitude, 1.0, FILL_FRAMES);
+            for (frame, other) in
+                frames
+                    .iter_mut()
+                    .zip(tone(rate, high, amplitude, 1.0, FILL_FRAMES))
+            {
+                frame[0] += other[0];
+                frame[1] += other[1];
+            }
+            let frame = analyze(rate, SpectrumSettings::DEFAULT, &frames);
+            let bins = without_default_slope(&frame);
+            let [left, right] = [low, high].map(|hz| point_index(rate, hz).unwrap());
+            for peak in [bins[left], bins[right]] {
+                assert!((peak - expected_db).abs() < 0.6, "uncalibrated peak {peak}");
+            }
+            let valley = bins[left + 1..right]
+                .iter()
+                .copied()
+                .fold(f32::INFINITY, f32::min);
+            let depth = bins[left].min(bins[right]) - valley;
+            println!("{rate} Hz, {low} and {high} Hz: {depth:.2} dB valley");
+            assert!(
+                depth >= 6.0,
+                "{rate} Hz, {low} and {high} Hz: only {depth:.2} dB separation"
+            );
+        }
+    }
+}
+
+#[test]
 fn tone_on_noise_does_not_jump_at_tonality_threshold() {
     let rate = 48_000;
     let frequency = 4_000.0;

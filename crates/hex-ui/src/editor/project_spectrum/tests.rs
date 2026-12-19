@@ -718,6 +718,9 @@ fn project_spectrum_display_controls_freeze_max_hold_and_crosshair_work_without_
         // Keep band 0 at silence floor to verify positive tilt never lifts silence.
         frame.bins_dbfs[0] = hex_audio::spectrum::FLOOR_DBFS;
         frame.peak_dbfs[0] = hex_audio::spectrum::FLOOR_DBFS;
+        // An isolated 24 dB dip near the top of the spectrum must remain visible.
+        let treble = frame.bins_dbfs.len() - 12;
+        frame.bins_dbfs[treble] = -36.0;
         published.frames = Arc::from([frame]);
         published.selection = hex_audio::spectrum_worker::ProjectSelection::new(
             &[],
@@ -730,14 +733,20 @@ fn project_spectrum_display_controls_freeze_max_hold_and_crosshair_work_without_
         view.device_panel.project_spectrum.result = Some(published);
         view.sync_project_spectrum_canvas(now, cx);
 
-        // Default smoothing is ERB (Human); constant -12 dB maps cleanly to 60/78.
+        // The fine preset preserves the published bands without additional blur.
         assert_eq!(
             view.device_panel.project_spectrum.options.smoothing,
-            SmoothingPreset::Human
+            SmoothingPreset::Fine
         );
         let base = view.project_spectrum_layers(now, &*cx);
         assert_eq!(base.len(), 1);
         assert!((base[0].points[96][1] - 60.0 / 78.0).abs() < 1e-5);
+        let points = &base[0].points;
+        let depth_db = (points[treble - 1][1] - points[treble][1]) * 78.0;
+        assert!(
+            (depth_db - 24.0).abs() < 0.01,
+            "treble dip lost: {depth_db} dB"
+        );
 
         // Switching to Wide96 (-96..0) maps -12 dB to 84/96.
         view.cycle_project_spectrum_range(cx);
@@ -758,13 +767,14 @@ fn project_spectrum_display_controls_freeze_max_hold_and_crosshair_work_without_
         let steep = view.project_spectrum_layers(now, &*cx);
         assert!(steep[0].points.last().unwrap()[1] > prism_hi);
 
-        // Cycling smoothing through Fine (1/12), 1/6, 1/3, and back to ERB stays
+        // Cycling through all smoothing widths and back to Fine stays
         // finite & bounded, and Fine keeps band 0 floor at 0 even under Steep slope.
         for expected in [
-            SmoothingPreset::Fine,
+            SmoothingPreset::Twelfth,
             SmoothingPreset::Sixth,
             SmoothingPreset::Third,
             SmoothingPreset::Human,
+            SmoothingPreset::Fine,
         ] {
             view.cycle_project_spectrum_smoothing(cx);
             assert_eq!(
@@ -906,7 +916,7 @@ fn project_spectrum_control_clicks_do_not_bleed_into_plot_and_freeze_toggles_cle
     editor.read_with(&visual, |view, _| {
         assert_eq!(
             view.device_panel.project_spectrum.options.smoothing,
-            SmoothingPreset::Fine
+            SmoothingPreset::Twelfth
         );
         assert!(
             !view.device_panel.project_spectrum.options.frozen,

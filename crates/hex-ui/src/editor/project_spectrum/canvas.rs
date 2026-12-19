@@ -593,7 +593,7 @@ impl Render for ProjectSpectrumControlsCanvas {
             let smooth_btn = Self::pill_button(
                 "project-spectrum-smoothing",
                 options.smoothing.label(),
-                "frequency smoothing (1/12, 1/6, 1/3 oct, or erb auditory)",
+                "frequency smoothing (1/24, 1/12, 1/6, 1/3 oct, or erb auditory)",
                 false,
                 style,
                 self.editor.clone(),
