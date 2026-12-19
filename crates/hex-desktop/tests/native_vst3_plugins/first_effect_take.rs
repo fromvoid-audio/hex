@@ -195,15 +195,21 @@ fn records_first_raw_zero_effect_lane_without_mutating_the_base() {
     let lane = device.automation_target(target).unwrap();
     assert_eq!(device.state(), prior.state());
     assert_eq!(lane.vst3_class, Some(class));
-    assert!(lane.is_reading() && lane.points.is_empty());
-    assert_eq!(lane.touch.len(), 1);
+    assert!(lane.is_reading() && lane.touch.is_empty());
+    let [base_point, start, finish, hold, restored] = lane.points.as_slice() else {
+        panic!("expected a continuous take with a release guard: {lane:?}");
+    };
+    assert_eq!(base_point.beat, hex_project::BeatTime::ZERO);
+    assert_eq!(base_point.value.get(), 0.25);
+    assert_eq!(start.value.get(), 0.5);
+    assert_eq!(start.outgoing, hex_project::AutomationInterpolation::Linear);
+    assert_eq!(finish.value.get(), 0.75);
+    assert_eq!(hold.value, finish.value);
+    assert_eq!(restored.value, base_point.value);
+    let tempo = take.state.project.tempo_map();
     assert_eq!(
-        lane.touch[0]
-            .steps
-            .iter()
-            .map(|step| step.value.get())
-            .collect::<Vec<_>>(),
-        [0.5, 0.75]
+        tempo.beat_to_frame(hold.beat).unwrap() + 1,
+        tempo.beat_to_frame(restored.beat).unwrap()
     );
     assert!((slope(&h) - base).abs() < 1.0e-6);
     let undo = automation::edit_with_running_callback(&mut h, Request::Undo);
