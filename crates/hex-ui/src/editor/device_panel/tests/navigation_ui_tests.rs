@@ -751,14 +751,20 @@ fn workspace_adb3_returns_gain_point_drag_keeps_tab_until_release_or_escape(
             });
         });
         visual.run_until_parked();
-        let show = visual
+        visual.simulate_keystrokes("a");
+        visual.run_until_parked();
+        editor.read_with(&visual, |v, _| assert!(v.tracks.automation_view.enabled));
+        let volume = visual
             .debug_bounds(Box::leak(
-                format!("gain-lane-show-{}", track.value()).into_boxed_str(),
+                format!("track-volume-auto-{}", track.value()).into_boxed_str(),
             ))
             .unwrap()
             .center();
-        visual.simulate_click(show, Modifiers::default());
+        visual.simulate_click(volume, Modifiers::default());
         visual.run_until_parked();
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.tracks.gain_lane.track, Some(track))
+        });
         let marker = Box::leak(
             format!(
                 "gain-point-{}-{}",

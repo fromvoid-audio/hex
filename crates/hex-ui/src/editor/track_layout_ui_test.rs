@@ -140,7 +140,7 @@ fn track_meter_uses_own_peak_and_stays_inside_compact_header(cx: &mut TestAppCon
             "track-volume",
             "track-pan",
             "track-mute",
-            "gain-lane-show",
+            "track-automation-toggle",
             "track-return-sends",
             "track-processing-bypass",
             "sample-arm-track",
@@ -733,7 +733,7 @@ fn minimum_track_height_fits_compact_controls_and_resize_hit(cx: &mut TestAppCon
     let mut left = title.right();
     for prefix in [
         "track-mute",
-        "gain-lane-show",
+        "track-automation-toggle",
         "track-return-sends",
         "track-processing-bypass",
         "sample-arm-track",

@@ -403,7 +403,7 @@ pub(super) fn main_mono_button_colors(
     }
 }
 
-fn automated(track: &Track) -> bool {
+pub(super) fn automated(track: &Track) -> bool {
     !track.gain_envelope().is_empty() || !track.gain_lane().spans().is_empty()
 }
 

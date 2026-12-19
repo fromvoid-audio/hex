@@ -1,7 +1,6 @@
 //! Arrangement track header surface, name plate, arm/mute/solo/send/gain controls, and meters.
 use super::super::*;
 
-pub(in crate::editor) const TRACK_GAIN_LANE_GLYPH: &str = "∿";
 pub(in crate::editor) const TRACK_RETURN_SENDS_GLYPH: &str = "↪";
 
 impl EditorView {
@@ -340,19 +339,20 @@ impl EditorView {
             }
             cx.notify();
         }));
-        let gain_lane = button(
-            active_theme,
-            TRACK_GAIN_LANE_GLYPH,
-            "show track gain automation",
-            ("gain-lane", track_id.value()),
+        let (hint, style) = self.automation_toggle_style(active_theme);
+        let automation = toggle_button_with_style(
+            crate::editor::transport::GLOBAL_AUTOMATION_GLYPH,
+            hint,
+            ("track-automation-toggle", track_id.value()),
+            style,
         )
         .w(px(16.0))
         .h(px(16.0))
         .px_0()
-        .debug_selector(move || format!("gain-lane-show-{}", track_id.value()))
-        .on_click(cx.listener(move |view, _, window, cx| {
+        .debug_selector(move || format!("track-automation-toggle-{}", track_id.value()))
+        .on_click(cx.listener(move |view, _, _, cx| {
             cx.stop_propagation();
-            view.show_gain_lane(track_id, window, cx);
+            view.toggle_automation_view(cx);
         }));
         let sends = button(
             active_theme,
@@ -403,7 +403,7 @@ impl EditorView {
                     .items_center()
                     .gap(px(2.0))
                     .child(activator)
-                    .children([gain_lane, sends])
+                    .children([automation, sends])
                     .child(processing_bypass)
                     .child(div().flex_1())
                     .child(self.sample_arm_button(sample_source, cx))
@@ -420,7 +420,20 @@ impl EditorView {
                     .child(
                         self.track_volume(track, cx)
                             .id(("track-volume-hit", track_id.value()))
-                            .on_click(|_, _, cx| cx.stop_propagation()),
+                            .when(
+                                self.tracks.automation_view.enabled
+                                    && crate::editor::track_gain::automated(track),
+                                |field| field.cursor_pointer(),
+                            )
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                cx.stop_propagation();
+                                if view.tracks.automation_view.enabled
+                                    && view.automation_view_change_available(cx)
+                                {
+                                    view.select_touched_track_gain_lane(track_id);
+                                    cx.notify();
+                                }
+                            })),
                     )
                     .children(resident_layout.then(|| {
                         self.track_pan(track, cx)
