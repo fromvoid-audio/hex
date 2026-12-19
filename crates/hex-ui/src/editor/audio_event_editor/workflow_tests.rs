@@ -3652,11 +3652,64 @@ fn cmd_alt_f_fits_the_focused_event_selection_and_cmd_f_always_searches(cx: &mut
 mod pointer_tests;
 
 #[gpui::test]
+fn event_body_edges_paint_time_without_trimming(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Split { at: 48_000 },
+    );
+    let first = visual.debug_bounds("audio-event-1").unwrap();
+    let before = editor.update(&mut visual, |view, _| {
+        view.audio_detail.event.grid = SnapGrid::Off;
+        view.state.as_ref().unwrap().project.snapshot()
+    });
+    for side in [-1.0, 1.0] {
+        for y in [
+            first.top() + px(16.),
+            first.center().y,
+            first.bottom() - px(6.),
+        ] {
+            let down = point(first.right() + px(side * 2.), y);
+            let end = point(down.x + px(side * 60.), y);
+            visual.simulate_mouse_move(down, None, Modifiers::default());
+            visual.run_until_parked();
+            assert_eq!(
+                visual.rendered_cursor_style(),
+                Some(gpui::CursorStyle::Arrow)
+            );
+            visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+            editor.read_with(&visual, |v, _| {
+                assert!(
+                    matches!(
+                        v.audio_detail.event.gesture.as_ref().map(|g| &g.kind),
+                        Some(Kind::Select)
+                    ),
+                    "{down:?}"
+                );
+            });
+            visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+            visual.run_until_parked();
+            editor.read_with(&visual, |v, _| {
+                assert!(
+                    v.audio_detail.event.range.is_some_and(|(a, b)| a < b),
+                    "{down:?}"
+                );
+                assert!(v.audio_detail.event.pending.is_none());
+                assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+            });
+        }
+    }
+}
+
+#[gpui::test]
 fn held_two_selects_audio_event_edges_without_editing_source(cx: &mut TestAppContext) {
     let (_files, mut visual, editor, _clip) = open(cx);
     focus_events(&mut visual);
     let event = visual.debug_bounds("audio-event-1").unwrap();
-    let down = point(event.left() + px(2.), event.center().y);
+    let down = point(event.left() + px(2.), event.top() + px(8.));
     let end = point(down.x + px(70.), down.y);
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
     visual.simulate_mouse_move(down, None, Modifiers::default());

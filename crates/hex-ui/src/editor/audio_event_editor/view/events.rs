@@ -2,8 +2,9 @@
 
 use super::super::*;
 use super::{
-    EVENT_GAIN_INNER_INSET, EVENT_GAIN_MIN_WIDTH, EVENT_GAIN_STRIP_HEIGHT, EVENT_RULER_HEIGHT,
-    EVENT_TOP, RenderFrame, prepared_waveform_position,
+    EVENT_BORDER_WIDTH, EVENT_GAIN_INNER_INSET, EVENT_GAIN_MIN_WIDTH, EVENT_GAIN_STRIP_HEIGHT,
+    EVENT_RULER_HEIGHT, EVENT_TOP, EVENT_TRIM_BOTTOM, EVENT_TRIM_WIDTH, RenderFrame,
+    prepared_waveform_position,
 };
 use crate::editor::{
     clip_automation::Span,
@@ -221,12 +222,21 @@ pub(super) fn add_event_elements(
             header_height = handle_height;
             let _ = automation_spans(frame, *event, visible_start, visible_end, &mut spans);
         }
+        let show_left =
+            event.start >= bounds_content.0 && i128::from(start) >= frame.root_window.start;
+        let show_right = event.end <= bounds_content.1
+            && frame
+                .root_window
+                .end()
+                .is_some_and(|last| i128::from(end) <= last);
+        // Keep the side strips below the header free for time selection.
+        let inset = px(EVENT_TRIM_WIDTH - EVENT_BORDER_WIDTH);
         element = element.child(
             div()
                 .absolute()
                 .top_0()
-                .left_0()
-                .right_0()
+                .left(if show_left { inset } else { px(0.) })
+                .right(if show_right { inset } else { px(0.) })
                 .h(px(handle_height))
                 .cursor(if view.interaction.option_held {
                     gpui::CursorStyle::DragCopy
@@ -437,30 +447,24 @@ pub(super) fn add_event_elements(
                     .child(theme::text(label)),
             );
         }
-        if event.start >= bounds_content.0 && i128::from(start) >= frame.root_window.start {
+        let trim_corner = || {
+            div()
+                .absolute()
+                .top_0()
+                .h(px(EVENT_TRIM_BOTTOM - EVENT_BORDER_WIDTH))
+                .w(inset)
+        };
+        if show_left {
             element = element.child(
-                div()
-                    .absolute()
+                trim_corner()
                     .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(6.0))
                     .cursor(gpui::CursorStyle::ResizeLeftBracket),
             );
         }
-        if event.end <= bounds_content.1
-            && frame
-                .root_window
-                .end()
-                .is_some_and(|last| i128::from(end) <= last)
-        {
+        if show_right {
             element = element.child(
-                div()
-                    .absolute()
+                trim_corner()
                     .right_0()
-                    .top_0()
-                    .bottom_0()
-                    .w(px(6.0))
                     .cursor(gpui::CursorStyle::ResizeRightBracket),
             );
         }

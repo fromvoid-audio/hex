@@ -765,10 +765,20 @@ fn event_pointer_matches_arrangement_and_retains_move_and_trim_targets(cx: &mut 
         (
             point(b.left() + px(2.0), b.center().y),
             Modifiers::default(),
+            gpui::CursorStyle::Arrow,
+        ),
+        (
+            point(b.left() + px(2.0), b.top() + px(40.0)),
+            Modifiers::default(),
             gpui::CursorStyle::ResizeLeftBracket,
         ),
         (
             point(b.right() - px(2.0), b.center().y),
+            Modifiers::default(),
+            gpui::CursorStyle::Arrow,
+        ),
+        (
+            point(b.right() - px(2.0), b.top() + px(40.0)),
             Modifiers::default(),
             gpui::CursorStyle::ResizeRightBracket,
         ),
