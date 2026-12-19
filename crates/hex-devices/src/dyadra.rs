@@ -3,7 +3,7 @@
 
 use std::f64::consts::TAU;
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Oscillator {
     phase: f64,
     copy: f64,
@@ -161,3 +161,5 @@ mod tests {
         }
     }
 }
+
+pub mod voices;
