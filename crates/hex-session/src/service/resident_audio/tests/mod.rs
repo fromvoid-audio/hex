@@ -2688,14 +2688,9 @@ fn switch_rebase_reports_refusal_replacement_and_cancellation_without_a_new_prev
     assert!(observed.publications.lock().unwrap().is_empty());
 }
 
-#[test]
-fn resident_paired_drag_skips_unchanged_publications_handles_retry_lost_output_and_interleaved_solo_mute()
- {
-    use crate::device_gesture::{
-        GestureClient, GestureRequest, ParameterPairValue, ParameterValue,
-    };
-    use hex_lattice_contract::{DeviceTypeId, ParameterId};
-
+fn resident_eq_drag(
+    type_id: hex_lattice_contract::DeviceTypeId,
+) -> (Service, Arc<Observed>, Event) {
     let observed = Arc::new(Observed::default());
     observed.auto_output_identity.store(1, Ordering::Release);
     let sink = OfflineSink {
@@ -2703,7 +2698,7 @@ fn resident_paired_drag_skips_unchanged_publications_handles_retry_lost_output_a
         pending: None,
     };
     let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 2;
-    let mut service = Service::with_audio_sink_and_native_reservation(
+    let service = Service::with_audio_sink_and_native_reservation(
         16,
         1024,
         None,
@@ -2739,16 +2734,112 @@ fn resident_paired_drag_skips_unchanged_publications_handles_retry_lost_output_a
     let track_event = next();
     let track = track_event.state.project.tracks()[0].id();
 
-    let eq8 = DeviceTypeId::new("hex.eq8").unwrap();
     service
         .submit(Request::AddNativeDevice {
             track,
             class: hex_engine::NativeDeviceClass::Effect,
-            type_id: Box::new(eq8),
+            type_id: Box::new(type_id),
             before: None,
         })
         .unwrap();
     let dev_event = next();
+    (service, observed, dev_event)
+}
+
+#[test]
+fn pending_solo_preserves_eq_creation_until_its_final_drag_position() {
+    use crate::device_gesture::{EqNodeCreationSnapshot, GestureKey, GestureRequest};
+    use hex_devices::eq::{Node, NodeId};
+
+    let (service, observed, initial) = resident_eq_drag(hex_devices::eq::EQ_TYPE_ID);
+    let track = initial.state.project.tracks()[0].id();
+    let entry = &initial.state.project.tracks()[0].devices()[0];
+    let device = entry.id();
+    let next_id = initial.state.project.next_identity();
+    let key = GestureKey {
+        generation: 0,
+        token: 1,
+    };
+    let snapshot = |frequency| {
+        let node = Node::new(NodeId::new(next_id).unwrap(), frequency, 3.0, 0).unwrap();
+        EqNodeCreationSnapshot::new(node, entry.active_variant(), next_id).unwrap()
+    };
+    let submit = |request| {
+        service.submit(request).unwrap();
+        let event = service
+            .events
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .unwrap();
+        assert!(event.error.is_none(), "{:?}", event.error);
+        let ack = event.gesture_ack.as_ref().expect("held EQ creation");
+        assert_eq!(ack.key, key);
+        assert!(ack.accepted, "{:?}", ack.reason);
+        event
+    };
+    submit(Request::device_gesture(GestureRequest::BeginEqCreation {
+        key,
+        device,
+        snapshot: snapshot(500.0),
+    }));
+    let drag = submit(Request::device_gesture(GestureRequest::ChangeEqCreation {
+        key,
+        sequence: 1,
+        snapshot: snapshot(750.0),
+    }));
+    *observed.pending_switch_polls.lock().unwrap() = Some((drag.state.revision + 1, 2));
+    let solo = submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::ToggleSolo {
+            track,
+            exclusive: true,
+        },
+    )));
+    assert!(solo.state.project.track(track).unwrap().soloed());
+    assert_eq!(
+        solo.state.project.device(device).unwrap().state(),
+        entry.state()
+    );
+    assert_eq!(
+        solo.device_preview.unwrap().identity.canonical_revision,
+        solo.state.revision
+    );
+    submit(Request::device_gesture(GestureRequest::ChangeEqCreation {
+        key,
+        sequence: 2,
+        snapshot: snapshot(1200.0),
+    }));
+    let release = submit(Request::device_gesture(GestureRequest::CommitEqCreation {
+        key,
+        sequence: 3,
+        snapshot: snapshot(1200.0),
+    }));
+    assert!(release.state.project.track(track).unwrap().soloed());
+    let eq = hex_devices::eq::EqState::from_editor(
+        release.state.project.device(device).unwrap().state(),
+    )
+    .unwrap();
+    assert_eq!(
+        eq.node(NodeId::new(next_id).unwrap()).unwrap().frequency_hz,
+        1200.0
+    );
+}
+
+#[test]
+fn resident_paired_drag_skips_unchanged_publications_handles_retry_lost_output_and_interleaved_solo_mute()
+ {
+    use crate::device_gesture::{
+        GestureClient, GestureRequest, ParameterPairValue, ParameterValue,
+    };
+    use hex_lattice_contract::ParameterId;
+
+    let (mut service, observed, dev_event) =
+        resident_eq_drag(hex_lattice_contract::DeviceTypeId::from_static("hex.eq8"));
+    let next = || {
+        service
+            .events
+            .recv_timeout(crate::test_wait::HANG_BOUND)
+            .unwrap()
+    };
+    let track = dev_event.state.project.tracks()[0].id();
     let device = dev_event.state.project.tracks()[0].devices()[0].id();
     let original_state = dev_event
         .state

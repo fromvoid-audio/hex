@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 pub(super) const DEADLINE: Duration = Duration::from_millis(500);
 pub(super) const POLL: Duration = Duration::from_millis(2);
 
-/// The switch and its early display have already committed. A held EQ pair can
+/// The switch and its early display have already committed. A held device preview can
 /// rebase only after the exact canonical publication releases the output slot.
 /// The session worker polls the audio control owner; the callback never waits.
 pub(super) fn wait_for_switch_rebase(

@@ -241,7 +241,9 @@ impl WorkerLoop {
                                 && device_gesture.snapshot().is_some_and(|active| {
                                     matches!(
                                         active.target,
-                                        crate::device_gesture::GestureTarget::DeviceParameterPair { .. } | crate::device_gesture::GestureTarget::PadFilter { .. }
+                                        crate::device_gesture::GestureTarget::DeviceParameterPair { .. }
+                                            | crate::device_gesture::GestureTarget::EqNodeCreation { .. }
+                                            | crate::device_gesture::GestureTarget::PadFilter { .. }
                                     )
                                 })
                         });
