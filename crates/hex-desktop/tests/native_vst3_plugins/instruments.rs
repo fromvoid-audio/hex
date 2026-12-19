@@ -142,7 +142,23 @@ fn hosted_instrument_replacement_keeps_the_sounding_predecessor_during_preparati
     audible(&h);
     assert_eq!(source(&h), predecessor);
     assert!(operation.cancel());
-    let cancelled = terminal(&mut h);
+    // Worker cancellation and preparation run on wall time. Rendering at
+    // CPU speed can exhaust the eight-beat note while waiting for either.
+    let period = Duration::from_secs_f64(256.0 / f64::from(before.state.project.sample_rate()));
+    let mut cancelled = None;
+    wait(|| {
+        h.pump();
+        audible(&h);
+        if let Ok(event) = h.service.try_event()
+            && !event.plugin_effect_complete.is_empty()
+        {
+            cancelled = Some(event);
+            return true;
+        }
+        std::thread::sleep(period);
+        false
+    });
+    let cancelled = cancelled.unwrap();
     assert!(!cancelled.plugin_effect_complete[0].accepted);
     assert_eq!(cancelled.state.project, before.state.project);
     assert_eq!(cancelled.state.revision, before.state.revision);
@@ -155,6 +171,7 @@ fn hosted_instrument_replacement_keeps_the_sounding_predecessor_during_preparati
     wait(|| {
         h.pump();
         audible(&h);
+        std::thread::sleep(period);
         h.plugin_records.load(Acquire) == 0
     });
 
@@ -220,6 +237,7 @@ fn hosted_instrument_replacement_keeps_the_sounding_predecessor_during_preparati
             faded = true;
         }
         state::edits::workers_idle(&h);
+        std::thread::sleep(period);
         false
     });
     let installed = installed.unwrap();
