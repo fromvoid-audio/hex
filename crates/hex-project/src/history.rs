@@ -101,6 +101,7 @@ impl StagedProjectHistory {
 }
 
 pub struct Editor {
+    default_track: Option<Arc<crate::TrackTemplate>>,
     import_group: Option<u64>,
     // Drop-time position for the one active progressive import. A weak marker
     // cannot retain an expired history snapshot or pin a canceled project.
@@ -113,6 +114,51 @@ pub struct Editor {
     history_revision: u64,
 }
 impl Editor {
+    /// Change the creation preference without editing existing tracks or history.
+    pub fn set_default_track_template(&mut self, template: Option<Arc<crate::TrackTemplate>>) {
+        self.default_track = template.filter(|t| !t.units().is_empty());
+    }
+
+    fn apply_edit(&self, candidate: &mut Project, command: Command) -> Result<Created, Invalid> {
+        use crate::TrackCommand;
+        let inner = command.unwrap_auto_group_color();
+        if self.default_track.is_none()
+            || matches!(
+                inner.as_track(),
+                Some(
+                    TrackCommand::DuplicateTracks { .. }
+                        | TrackCommand::PasteTracks { .. }
+                        | TrackCommand::AddTakeLane { .. }
+                )
+            )
+            || matches!(
+                inner.as_clip(),
+                Some(crate::ClipCommand::CommitArrangementBounce { .. })
+            )
+        {
+            return candidate.apply(command);
+        }
+        let first = candidate.next_id;
+        let count = candidate.tracks().len();
+        let result = candidate.apply(command)?;
+        if candidate.tracks().len() > count {
+            self.initialize_new_tracks(candidate, first)?;
+        }
+        Ok(result)
+    }
+
+    fn initialize_new_tracks(&self, candidate: &mut Project, first: u64) -> Result<(), Invalid> {
+        if let Some(template) = &self.default_track {
+            for index in 0..candidate.tracks().len() {
+                let row = &candidate.tracks()[index];
+                if row.id().value() >= first && !row.is_group() {
+                    template.apply_to_candidate(candidate, row.id())?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Start history for an already validated project, including retained source
     /// paths. Subsequent edits validate source and receiver bindings before commit.
     pub fn new(project: Project, capacity: usize) -> Result<Self, Invalid> {
@@ -120,6 +166,7 @@ impl Editor {
             return Err(Invalid("history capacity must be 1..128"));
         }
         Ok(Self {
+            default_track: None,
             project: Arc::new(project),
             undo: VecDeque::new(),
             redo: Vec::new(),

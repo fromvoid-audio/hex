@@ -71,6 +71,22 @@ impl TrackTemplate {
     /// Apply to a freshly created track in a private candidate. An explicit
     /// instrument wins. Failure leaves the input project and its ID space intact.
     pub fn instantiate(&self, project: &Project, track: TrackId) -> Result<Project, Invalid> {
+        let mut candidate = project.clone();
+        self.apply_to_candidate(&mut candidate, track)?;
+        candidate.validate_serial_units()?;
+        candidate.validate_source_bindings()?;
+        candidate.validate_device_asset_references()?;
+        candidate.validate_device_modulation()?;
+        candidate.validate_playable_routes()?;
+        Ok(candidate)
+    }
+
+    /// The caller validates the entire private candidate before publication.
+    pub(crate) fn apply_to_candidate(
+        &self,
+        project: &mut Project,
+        track: TrackId,
+    ) -> Result<(), Invalid> {
         let row = project
             .track(track)
             .ok_or(Invalid("missing template destination"))?;
@@ -119,14 +135,13 @@ impl TrackTemplate {
                 init,
             ))));
         }
-        let (mut candidate, _) = project.preview_commands(commands)?;
-        if let Some(position) = gap {
-            candidate.track_mut(track)?.instrument_position = Some(position);
-            candidate.validate_serial_units()?;
-            candidate.validate_source_bindings()?;
-            candidate.validate_playable_routes()?;
+        for command in commands {
+            project.apply(command)?;
         }
-        Ok(candidate)
+        if let Some(position) = gap {
+            project.track_mut(track)?.instrument_position = Some(position);
+        }
+        Ok(())
     }
 }
 
@@ -214,6 +229,7 @@ mod tests {
         assert_eq!(template.units.len(), 4);
         assert_eq!(template.units[2].1.nodes()[1].state, state(3));
         assert_eq!(template.units[3].0, DeviceChainSection::Out);
+        check_drops(&mut editor, &template);
         let empty = track(&mut editor);
         let dropped = track(&mut editor);
         editor
@@ -250,6 +266,54 @@ mod tests {
         assert!(editor.project().track(empty).unwrap().devices().is_empty());
     }
 
+    fn check_drops(editor: &mut Editor, template: &TrackTemplate) {
+        editor.set_default_track_template(Some(std::sync::Arc::new(template.clone())));
+        let drop = Command::from(crate::TrackCommand::InsertDefaultTrackWithDeviceAndGain {
+            before_track: None,
+            slot: crate::TrackDeviceSlot::Instrument,
+            state: state(8),
+            device_name: "lead".into(),
+            gain: 0.6,
+        });
+        let preview = editor.stage_preview(drop.clone()).unwrap();
+        let Created::Track(id) = editor.execute(drop).unwrap() else {
+            panic!("expected track")
+        };
+        // Each separate creation chooses its own track color.
+        let mut preview = (*preview).clone();
+        preview.track_mut(id).unwrap().color = editor.project().track(id).unwrap().color();
+        assert_eq!(&preview, editor.project());
+        let row = editor.project().track(id).unwrap();
+        assert_eq!(row.instrument().unwrap().state(), &state(8));
+        assert_eq!(row.gain(), 0.6);
+        assert_eq!(row.midi_processors().len(), 1);
+        assert_eq!(row.main_devices().len(), 2);
+        assert_eq!(row.out_devices().len(), 1);
+        let import = crate::ClipCommand::ImportPreparedAudioTrackAt {
+            before_track: None,
+            name: "sample".into(),
+            path: "sample.wav".into(),
+            source_sample_rate: 48000,
+            source_frames: 48000,
+            playback_frames: 48000,
+            conversion_version: 0,
+            start: 0,
+        };
+        editor
+            .execute_audio_imports_prepared(vec![import.into()], |candidate, results| {
+                let Created::Imported { track, .. } = results[0] else {
+                    panic!("expected import")
+                };
+                let row = candidate.track(track).unwrap();
+                assert_eq!(row.name(), "sample");
+                assert!(row.instrument().is_some());
+                assert_eq!(row.out_devices().len(), 1);
+                Ok::<_, Invalid>(())
+            })
+            .unwrap();
+        editor.set_default_track_template(None);
+    }
+
     #[test]
     fn out_only_and_empty_templates_preserve_the_section_boundary() {
         let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
@@ -271,6 +335,41 @@ mod tests {
                 .unwrap();
         }
         let template = editor.project().capture_track_template(source).unwrap();
+        editor.set_default_track_template(Some(std::sync::Arc::new(template.clone())));
+        let before = editor.project_arc();
+        let refused = editor.execute_validated(
+            crate::TrackCommand::InsertDefaultTrack { before_track: None }.into(),
+            |_| Err(Invalid("refused")),
+        );
+        assert_eq!(refused, Err(Invalid("refused")));
+        assert_eq!(editor.project(), &*before);
+        editor
+            .execute(
+                crate::TrackCommand::DuplicateTracks {
+                    tracks: crate::TrackSelectionIds::new(&[source]).unwrap(),
+                    without_clips: true,
+                }
+                .into(),
+            )
+            .unwrap();
+        assert_eq!(editor.project().tracks()[1].out_devices().len(), 2);
+        let born = track(&mut editor);
+        let saved = editor.project().track(born).unwrap().out_devices().to_vec();
+        assert_eq!(saved.len(), 2);
+        editor.set_default_track_template(None);
+        assert!(editor.undo());
+        assert!(editor.project().track(born).is_none());
+        assert!(editor.redo());
+        assert_eq!(editor.project().track(born).unwrap().out_devices(), saved);
+        let clean = track(&mut editor);
+        assert!(
+            editor
+                .project()
+                .track(clean)
+                .unwrap()
+                .out_devices()
+                .is_empty()
+        );
         let candidate = template.instantiate(editor.project(), target).unwrap();
         let row = candidate.track(target).unwrap();
         assert!(row.main_devices().is_empty());
