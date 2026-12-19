@@ -962,10 +962,23 @@ fn transport_stop_and_play_toggle_stream_domain_idle_parking() {
     control.candidate_root.close();
     callback.begin_block();
     control.reclaim();
-    for _ in 0..4 {
+    // Both advancement and report collection can lose a try-lock to the lifecycle worker.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let report = loop {
         control.candidate_root.advance_on_control();
-    }
-    let report = control.candidate_root.recover_domain(token).unwrap();
+        if let Some(report) = control.recover_audio_candidate_domain(token) {
+            break report;
+        }
+        assert!(
+            !control.candidate_root.cleanup_failed(),
+            "stream cleanup failed"
+        );
+        assert!(
+            std::time::Instant::now() < deadline,
+            "stream shutdown stalled"
+        );
+        std::thread::yield_now();
+    };
     assert!(report.worker_joined && report.accounting_complete);
     assert!(control.candidate_root.test_eligible_complete());
 }
