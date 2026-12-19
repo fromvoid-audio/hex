@@ -475,7 +475,7 @@ impl SharedSourceHandoff {
                                 && (!track.source_input_enabled() || old_track.source_input_enabled())
                                 && matches!(old_route, Ok(route) if route.owner == RouteOwner::Arrangement && route.pending.is_none())
                                 && matches!(new_route, Ok(route) if route.owner == RouteOwner::Arrangement && route.pending.is_none())
-                                && previous.revision.bounded_mutable_arrangement_sources_match(revision, id, MAX_UNCHANGED_CLIPS)
+                                && previous.revision.bounded_active_arrangement_sources_match(revision, id, MAX_UNCHANGED_CLIPS)
                         });
                     if !unchanged {
                         return Err(SessionPlaybackError::SharedSourceVoiceCapacity);

@@ -798,6 +798,62 @@ fn live_playback_on(
     (result, revision)
 }
 
+/// A muted duplicate and its removal must not double-charge the held chord.
+fn check_muted_delete(
+    project: &hex_project::Project,
+    contributor: TrackId,
+    prepare: impl Fn(&hex_project::Project) -> Arc<PreparedRevision>,
+) {
+    let mut editor = Editor::new(project.clone(), 4).unwrap();
+    let active = editor.project().track(contributor).unwrap().midi_clips()[0].id();
+    let Created::Clip(inactive) = editor
+        .execute(Command::from(hex_project::MidiCommand::DuplicateMidiClip(
+            active,
+        )))
+        .unwrap()
+    else {
+        panic!("duplicate")
+    };
+    editor
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
+            clip: inactive,
+            active: false,
+        }))
+        .unwrap();
+    let before_delete = prepare(editor.project());
+    let mut playing = SessionPlayback::new(Arc::clone(&before_delete)).unwrap();
+    let mut reference = SessionPlayback::new(Arc::clone(&before_delete)).unwrap();
+    for playback in [&mut playing, &mut reference] {
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        playback.render(&mut [[0.0; 2]; 128]).unwrap();
+    }
+    editor
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiClip(
+            inactive,
+        )))
+        .unwrap();
+    let deleted = prepare(editor.project());
+    assert!(!before_delete.bounded_mutable_arrangement_sources_match(&deleted, contributor, 16));
+    assert!(!before_delete.bounded_active_arrangement_sources_match(&deleted, contributor, 1));
+    for candidate in [Arc::clone(&deleted), before_delete, deleted] {
+        let mut next = SessionPlayback::new(candidate).unwrap();
+        next.try_inherit_state_from(&mut playing)
+            .expect("deleting an inactive clip needs no new voices");
+        let mut actual = [[0.0; 2]; 128];
+        let mut expected = actual;
+        next.render(&mut actual).unwrap();
+        reference.render(&mut expected).unwrap();
+        assert!(
+            expected
+                .iter()
+                .flatten()
+                .any(|sample| sample.abs() > 0.000_001)
+        );
+        assert_eq!(actual, expected);
+        playing = next;
+    }
+}
+
 #[test]
 fn operator_mute_retains_prepared_arrangement_identity() {
     on_control(|| {
@@ -883,6 +939,7 @@ fn operator_mute_retains_prepared_arrangement_identity() {
             )
         };
         let old = prepare(editor.project());
+        check_muted_delete(editor.project(), contributor, prepare);
         // Resource-scoped preparation keeps complete predecessor evidence.
         // Its actual retained metadata must fit the pre-construction quote.
         let cancel = AtomicBool::new(false);
@@ -961,6 +1018,7 @@ fn operator_mute_retains_prepared_arrangement_identity() {
             !old.bounded_mutable_arrangement_sources_match(&changed, contributor, 16),
             "changed source must not acquire continuity proof"
         );
+        assert!(!old.bounded_active_arrangement_sources_match(&changed, contributor, 16));
         let notes: Vec<_> = editor
             .project()
             .midi_source(clip)
