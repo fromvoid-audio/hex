@@ -7,6 +7,29 @@ use hex_session::service::Request;
 use std::sync::Arc;
 
 #[gpui::test]
+fn narrow_event_hides_its_label_until_zoomed_in(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    edit(
+        &mut visual,
+        &editor,
+        clip,
+        AudioEventEdit::Split { at: 960 },
+    );
+    assert!(visual.debug_bounds("audio-event-1").is_some());
+    assert!(visual.debug_bounds("audio-event-1-active").is_none());
+    assert!(visual.debug_bounds("audio-event-2-active").is_some());
+    editor.update(&mut visual, |view, cx| {
+        view.audio_detail.event.viewport = Some(crate::editor::viewport::Viewport {
+            start: 0,
+            length: 1920,
+        });
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("audio-event-1-active").is_some());
+}
+
+#[gpui::test]
 fn right_click_normalize_targets_only_the_clicked_event(cx: &mut TestAppContext) {
     let (_files, mut visual, editor, clip) = open(cx);
     edit(
