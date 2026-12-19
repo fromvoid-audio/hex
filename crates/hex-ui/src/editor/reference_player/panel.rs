@@ -1,5 +1,6 @@
 //! Top-dock panel view and transport/slot controls for the Reference Track Player.
 use super::*;
+use crate::editor::drag::BrowserAudioDrag;
 
 impl EditorView {
     pub(in crate::editor) fn reference_player_panel(
@@ -478,6 +479,19 @@ impl EditorView {
             .child(header.child(modes))
             .children(details)
             .child(body)
+            .on_drop(cx.listener(|view, drag: &BrowserAudioDrag, _, cx| {
+                let current = view.browser_audio_drag_is_current(drag)
+                    && !view.edit_pending()
+                    && !view.has_blocking_overlay();
+                view.clear_browser_audio_drag(drag);
+                if current {
+                    view.import_reference_track_path(drag.path.clone(), cx);
+                } else {
+                    view.error =
+                        Some("reference drop canceled · try dragging the file again".into());
+                    cx.notify();
+                }
+            }))
             .on_drop(cx.listener(|view, paths: &ExternalPaths, _, cx| {
                 if let Some(path) = paths.paths().first() {
                     view.import_reference_track_path(path.clone(), cx);
