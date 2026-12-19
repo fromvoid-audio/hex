@@ -1,5 +1,9 @@
 # local checks
 
+CI runs locally only. The full audit includes the policy, style and boundary
+guards, all Python guard tests and the excluded third-party checks. The watcher
+smoke test requires `bacon` on PATH.
+
 Run from the repository root:
 
 ```sh

@@ -628,10 +628,11 @@ build/run/check procedures. research/ retains actual experiment evidence; ignore
 artifacts/ and research/private/ retain local outputs and private analyses.
 Do not append task chronologies, checkpoints or future experiment plans here.
 
-GitHub Actions runs lightweight PR preflight guards via `.github/workflows/preflight.yml`
-(`scripts/check-*.py` and guard unit tests); full native builds and macOS release
-packaging remain local (`scripts/local-ci.py`). Use Pulse for planning rather than
-inventing a second authority.
+Run CI locally only. Do not add hosted workflows. The full local audit
+(`python3 scripts/local-ci.py`) includes the policy, style and boundary guards,
+Python guard tests, and excluded third-party checks. Follow the change-based
+merge verification rules above. Keep native builds and macOS release packaging
+local. Use Pulse for planning.
 Do not commit, push, publish, choose a distribution license, or change permissions
 unless the user authorizes that action; the standing PR merge authorization above
 applies. Inspect checkout topology and status before editing. The workspace uses
