@@ -16,7 +16,7 @@ fn audio_overwrite_clip_limit_failure_preserves_candidate_exactly() {
             track: target,
             asset,
             start: 0,
-            duration: 10,
+            duration: 4_000,
             source_offset: 0,
             source_length: 10,
             looping: true,
@@ -49,7 +49,7 @@ fn audio_overwrite_clip_limit_failure_preserves_candidate_exactly() {
         .expect("filler capacity");
     for index in 0..filler_count {
         let id = crate::ClipId(project.allocate_id().expect("filler id"));
-        let start = 1_000 + (index as u64 * 2);
+        let start = 5_000 + (index as u64 * 2);
         project
             .audio_clips_mut(target)
             .expect("target content")
@@ -76,7 +76,7 @@ fn audio_overwrite_clip_limit_failure_preserves_candidate_exactly() {
             .apply(Command::from(crate::ClipCommand::MoveClipWithOverwrite {
                 clip: incoming,
                 track: target,
-                start: 4,
+                start: 2_000,
             }))
             .is_err()
     );

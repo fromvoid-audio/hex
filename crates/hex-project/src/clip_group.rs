@@ -65,16 +65,26 @@ pub(crate) fn place_batch(
     incoming: Vec<ClipGroupPreview>,
     cuts: &[(TrackId, u64, u64)],
 ) -> Result<Created, Invalid> {
-    place_batch_with_fades(project, incoming, cuts, None)
+    place_batch_with_fades(project, incoming, cuts, &[], None)
 }
 
+/// Destination cuts are overwrites, one rectangle per track. Source clears
+/// preserve surrounding material even when both rectangles share a track.
 pub(crate) fn place_batch_with_fades(
     project: &mut Project,
     incoming: Vec<ClipGroupPreview>,
-    cuts: &[(TrackId, u64, u64)],
+    targets: &[(TrackId, u64, u64)],
+    clears: &[(TrackId, u64, u64)],
     fade_frames: Option<u64>,
 ) -> Result<Created, Invalid> {
-    Ok(batch::apply_with_cuts(project, incoming, batch::Mode::Copy { fade_frames }, cuts)?.created)
+    Ok(batch::apply_with_cuts(
+        project,
+        incoming,
+        batch::Mode::Copy { fade_frames },
+        targets,
+        clears,
+    )?
+    .created)
 }
 
 /// Clear the audio span covered by a render while preserving the original
@@ -89,6 +99,7 @@ pub(crate) fn clear_rendered_range(
         project,
         Vec::new(),
         batch::Mode::ReplaceRenderedRange,
+        &[],
         &[(track, start, end)],
     )?;
     Ok(())
@@ -106,7 +117,7 @@ pub(crate) fn place_linked_copy(
         BTreeSet::new()
     };
     let mode = batch::Mode::LinkedCopy(&protected);
-    let placement = batch::apply_with_cuts(project, incoming, mode, &[])?;
+    let placement = batch::apply_with_cuts(project, incoming, mode, &[], &[])?;
     if placement.overwrote {
         validate_replacement(project)?;
     } else {

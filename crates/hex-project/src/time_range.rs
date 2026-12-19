@@ -555,7 +555,7 @@ fn clear_rows(
     let mut cuts = Vec::new();
     reserve(&mut cuts, rows.len())?;
     cuts.extend(rows.iter().map(|track| (*track, start, end)));
-    crate::clip_group::place_batch(project, Vec::new(), &cuts)?;
+    crate::clip_group::place_batch_with_fades(project, Vec::new(), &[], &cuts, None)?;
     if policy == AutomationPolicy::Follow {
         automation::clear_range_automation(project, rows, start, end)?;
     }
@@ -703,7 +703,14 @@ fn paste_rows_with_source(
         );
     }
     let incoming = materialize_rows(project, clipboard, rows, frame)?;
-    crate::clip_group::place_batch_with_fades(project, incoming, &cuts, clipboard.cut_fade_frames)?;
+    let (targets, clears) = cuts.split_at(rows.len());
+    crate::clip_group::place_batch_with_fades(
+        project,
+        incoming,
+        targets,
+        clears,
+        clipboard.cut_fade_frames,
+    )?;
     if policy == AutomationPolicy::Follow {
         if let Some(source) = source {
             automation::clear_range_automation(project, &source.tracks, source.start, source.end)?;

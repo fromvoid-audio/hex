@@ -501,7 +501,7 @@ fn overwrite_audio_move_splits_victim_with_canonical_phase_fades_and_one_step_hi
         .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "Audio/overwrite.wav".into(),
             sample_rate: 48_000,
-            frames: 256,
+            frames: 25_600,
         }))
         .expect("asset")
     {
@@ -512,10 +512,10 @@ fn overwrite_audio_move_splits_victim_with_canonical_phase_fades_and_one_step_hi
         .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: target,
             asset,
-            start: 10,
-            duration: 100,
+            start: 1_000,
+            duration: 10_000,
             source_offset: 0,
-            source_length: 20,
+            source_length: 2_000,
             looping: true,
         }))
         .expect("looping victim")
@@ -526,18 +526,18 @@ fn overwrite_audio_move_splits_victim_with_canonical_phase_fades_and_one_step_hi
     editor
         .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: victim,
-            fade_in: 20,
-            fade_out: 30,
+            fade_in: 2_000,
+            fade_out: 3_000,
         }))
         .expect("victim fades");
     let incoming = match editor
         .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: source,
             asset,
-            start: 40,
-            duration: 20,
-            source_offset: 100,
-            source_length: 20,
+            start: 4_000,
+            duration: 2_000,
+            source_offset: 10_000,
+            source_length: 2_000,
             looping: false,
         }))
         .expect("incoming clip")
@@ -552,7 +552,7 @@ fn overwrite_audio_move_splits_victim_with_canonical_phase_fades_and_one_step_hi
             hex_project::ClipCommand::MoveClipWithOverwrite {
                 clip: incoming,
                 track: target,
-                start: 40,
+                start: 4_000,
             },
         ))
         .expect("overwrite destination");
@@ -562,7 +562,7 @@ fn overwrite_audio_move_splits_victim_with_canonical_phase_fades_and_one_step_hi
         .iter()
         .find(|clip| clip.id() == victim)
         .expect("left victim");
-    assert_eq!((left.start(), left.duration()), (10, 30));
+    assert_eq!((left.start(), left.duration()), (1_000, 3_000));
     assert_eq!(left.source_phase(), 0);
     assert_eq!(left.fade().span(), left.duration());
     assert_eq!(left.fade().offset(), 0);
@@ -570,9 +570,9 @@ fn overwrite_audio_move_splits_victim_with_canonical_phase_fades_and_one_step_hi
         .iter()
         .find(|clip| clip.id() != victim && clip.id() != incoming)
         .expect("right victim fragment");
-    assert_eq!((right.start(), right.duration()), (60, 50));
+    assert_eq!((right.start(), right.duration()), (6_000, 5_000));
     assert_eq!(right.asset(), asset);
-    assert_eq!(right.source_phase(), 10);
+    assert_eq!(right.source_phase(), 1_000);
     assert_eq!(right.fade().span(), right.duration());
     assert_eq!(right.fade().offset(), 0);
     assert!(target_clips.iter().any(|clip| clip.id() == incoming));
@@ -599,7 +599,7 @@ fn overwrite_audio_move_splits_victim_with_canonical_phase_fades_and_one_step_hi
             hex_project::ClipCommand::MoveClipWithOverwrite {
                 clip: incoming,
                 track: target,
-                start: 40,
+                start: 4_000,
             },
         ))
         .expect("same-position drop");

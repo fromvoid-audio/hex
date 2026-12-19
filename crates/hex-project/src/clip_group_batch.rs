@@ -6,9 +6,16 @@ use crate::{
 use std::{collections::BTreeSet, sync::Arc};
 
 type Interval = (u64, u64);
+// One sixty-fourth note in quarter-note units.
+const MIN_REMNANT: u64 = BeatTime::ONE.raw() / 16;
+
 #[derive(Default)]
 struct Row {
     touched: bool,
+    // Range moves clear the source and overwrite the destination. Only the
+    // latter may discard a short remnant, even when both share one row.
+    target_frames: Option<Interval>,
+    target_beats: Option<Interval>,
     incoming_audio: usize,
     incoming_midi: usize,
     frames: Vec<Interval>,
@@ -135,14 +142,15 @@ pub(super) fn apply(
     } else {
         Mode::Move(selected)
     };
-    apply_with_cuts(project, incoming, mode, &[])
+    apply_with_cuts(project, incoming, mode, &[], &[])
 }
 
 pub(super) fn apply_with_cuts(
     project: &mut Project,
     mut incoming: Vec<ClipGroupPreview>,
     mode: Mode<'_>,
-    cuts: &[(crate::TrackId, u64, u64)],
+    targets: &[(crate::TrackId, u64, u64)],
+    clears: &[(crate::TrackId, u64, u64)],
 ) -> Result<Placement, Invalid> {
     let empty = BTreeSet::new();
     let independent = matches!(mode, Mode::Copy { .. });
@@ -189,12 +197,16 @@ pub(super) fn apply_with_cuts(
         Ok(last_row)
     };
     // Rectangle edits replace empty cells as well as incoming clip footprints.
-    for &(track, start, end) in cuts {
+    for (i, &(track, start, end)) in targets.iter().chain(clears).enumerate() {
         if start >= end {
             return Err(Invalid("replacement interval must be positive"));
         }
         let index = destination(project, track)?;
         let (left, right) = crate::midi::midi_overwrite_frame_bounds(tempo, start, end)?;
+        if i < targets.len() {
+            rows[index].target_frames = Some((start, end));
+            rows[index].target_beats = Some((left.raw(), right.raw()));
+        }
         rows[index].touched = true;
         push(&mut rows[index].frames, (start, end))?;
         if left < right {
@@ -280,6 +292,12 @@ pub(super) fn apply_with_cuts(
             }
             continue;
         }
+        let overwritten = |target: Option<Interval>, start, end| {
+            target.map_or(
+                row.incoming_audio != 0 || row.incoming_midi != 0,
+                |(left, right)| end == left || start == right,
+            )
+        };
         union(&mut row.frames);
         union(&mut row.beats);
         row.frame_cut_starts.sort_unstable();
@@ -300,9 +318,19 @@ pub(super) fn apply_with_cuts(
                     ));
                 }
                 overwrote = true;
-                for (index, (start, end)) in pieces.into_iter().enumerate() {
+                let mut first = true;
+                for (start, end) in pieces {
+                    if overwritten(row.target_frames, start, end) {
+                        let beat = tempo.frame_to_beat(start)?;
+                        let minimum_end =
+                            BeatTime::from_raw(beat.raw().saturating_add(MIN_REMNANT));
+                        if end < tempo.beat_to_frame(minimum_end)? {
+                            continue;
+                        }
+                    }
                     count.clip(0)?;
-                    let id = if index == 0 { original.id() } else { ClipId(0) };
+                    let id = if first { original.id() } else { ClipId(0) };
+                    first = false;
                     let fragment = if matches!(mode, Mode::ReplaceRenderedRange) {
                         crate::edit::retained_audio_fragment(original, start, end, id, tempo)?
                     } else {
@@ -353,6 +381,9 @@ pub(super) fn apply_with_cuts(
             let mut kept = 0;
             for index in 0..pieces.len() {
                 let (start, end) = pieces[index];
+                if overwritten(row.target_beats, start, end) && end - start < MIN_REMNANT {
+                    continue;
+                }
                 if tempo.beat_to_frame(BeatTime::from_raw(start))?
                     < tempo.beat_to_frame(BeatTime::from_raw(end))?
                 {

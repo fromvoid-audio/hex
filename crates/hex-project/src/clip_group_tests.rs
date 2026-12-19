@@ -1493,7 +1493,7 @@ fn group_final_note_capacity_includes_session_and_real_preparation_refusal_keeps
 }
 
 #[test]
-fn group_bounds_occurrence_enumeration_separately_from_tiny_retained_tail() {
+fn group_bounds_occurrence_enumeration_for_minimum_retained_tail() {
     for tail in [false, true] {
         let mut f = fixture();
         let start = BeatTime::from_quarters(14).unwrap();
@@ -1501,7 +1501,7 @@ fn group_bounds_occurrence_enumeration_separately_from_tiny_retained_tail() {
             .editor
             .project()
             .tempo_map()
-            .frame_to_beat(if tail { 432_002 } else { 432_000 })
+            .frame_to_beat(if tail { 433_500 } else { 432_000 })
             .unwrap();
         let Created::Clip(id) = f
             .editor
@@ -2270,4 +2270,67 @@ fn clips_to_new_tracks_refuses_bad_anchor_gain_ids_and_track_limit_atomically() 
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), at_cap);
+}
+
+#[test]
+fn overwrite_removes_only_sub_sixty_fourth_remnants_in_one_history_step() {
+    for offset in [1_499, 1_500] {
+        for direction in [-1, 1] {
+            for midi in [false, true] {
+                let mut f = fixture();
+                let before = f.editor.project().clone();
+                let shift = direction * offset;
+                let command = if midi {
+                    Command::from(crate::MidiCommand::CopyMidiClipTo {
+                        clip: f.midi,
+                        track: f.tracks[1],
+                        start: before
+                            .tempo_map()
+                            .frame_to_beat((192_000_i64 + shift) as u64)
+                            .unwrap(),
+                    })
+                } else {
+                    Command::from(crate::ClipCommand::CopyClipTo {
+                        clip: f.audio,
+                        track: f.tracks[0],
+                        start: (48_000_i64 + shift) as u64,
+                    })
+                };
+                f.editor.execute(command).unwrap();
+                let track = f
+                    .editor
+                    .project()
+                    .track(f.tracks[usize::from(midi)])
+                    .unwrap();
+                assert_eq!(
+                    track.clips().len() + track.midi_clips().len(),
+                    if offset == 1_500 { 2 } else { 1 },
+                    "midi {midi} shift {shift}"
+                );
+                assert!(f.editor.undo());
+                assert_eq!(f.editor.project().tracks(), before.tracks());
+            }
+        }
+    }
+}
+
+#[test]
+fn moving_time_prunes_the_destination_sliver_but_preserves_the_source_side() {
+    let mut f = fixture();
+    let track = f.tracks[0];
+    let range = crate::TimeRange::new(vec![track], 48_100, 60_100).unwrap();
+    f.editor
+        .execute(Command::from(crate::ClipCommand::MoveTimeRange {
+            range,
+            track,
+            frame: 131_900,
+        }))
+        .unwrap();
+    let clips = f.editor.project().track(track).unwrap().clips();
+    assert!(
+        clips
+            .iter()
+            .any(|clip| clip.start() == 48_000 && clip.duration() == 100)
+    );
+    assert!(!clips.iter().any(|clip| clip.start() == 143_900));
 }
