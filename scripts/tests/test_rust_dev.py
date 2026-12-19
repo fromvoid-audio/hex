@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -76,7 +77,15 @@ class RustDev(unittest.TestCase):
                 self.run_dev("test", "consumer", "result")
                 self.assertIn("return", self.run_dev("lint", "sample", ok=False))
                 src.write_text("pub fn value() -> u8 {\n    1\n}\n")
-                (app / "src/lib.rs").write_text("#[test]\nfn result() {\n    assert_eq!(sample::value(), 1);\n}\n")
+                self.env["TOKIO_WORKER_THREADS"] = "4"
+                expected = "1" if sys.platform == "darwin" else "4"
+                (app / "src/lib.rs").write_text(
+                    "#[test]\nfn result() {\n    assert_eq!(sample::value(), 1);\n"
+                    '    let threads = std::env::var("TOKIO_WORKER_THREADS").unwrap();\n'
+                    '    if std::env::var_os("NEXTEST").is_some() {\n'
+                    f'        assert_eq!(threads, "{expected}");\n'
+                    '    } else {\n        assert_eq!(threads, "4");\n    }\n}\n'
+                )
                 self.run_dev("verify-all")
                 self.run_dev("stop")
                 self.run_dev("start", "consumer", "--job", "test", "--filter", "result")

@@ -940,6 +940,15 @@ native locations alongside the log. The wrapper also writes structured
 compiler diagnostics. Freshness uses Rust and TOML file sizes and modification
 times plus Cargo.lock and rust-toolchain. Changes outside this set, including
 external inputs or environment changes, need foreground verification.
+On macOS, `./dev` and local CI set `TOKIO_WORKER_THREADS=1` for Nextest.
+This keeps simultaneous process launches from leaking output pipes between
+siblings on the tested runner (0.9.140). Test processes still run in parallel.
+The variable also reaches child processes, so account for it in tests that
+construct a Tokio runtime. For direct use, run
+`TOKIO_WORKER_THREADS=1 cargo nextest run` with the desired selection or
+`TOKIO_WORKER_THREADS=1 bacon`.
+Keep leak failures enabled.
+
 Interactive Bacon jobs in `bacon.toml` export to ignored `.bacon-locations`.
 Do not run a separate interactive watcher alongside a managed one.
 
