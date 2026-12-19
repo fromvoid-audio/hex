@@ -1248,7 +1248,7 @@ fn unchanged_mutable_arrangement_handoff_and_chase_restart_are_callback_allocati
 }
 
 #[test]
-fn disabling_held_midi_note_handoff_allocates_and_frees_nothing_in_callback()
+fn moving_then_disabling_held_midi_note_allocates_and_frees_nothing_in_callback()
 -> Result<(), Box<dyn Error>> {
     let definition = MutableFixtureDefinition;
     let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
@@ -1316,6 +1316,41 @@ fn disabling_held_midi_note_handoff_allocates_and_frees_nothing_in_callback()
     let mut output = [[0.0; 2]; 128];
     measured_block(&mut callback, &mut output);
     assert!(output.iter().flatten().any(|sample| *sample > 0.0));
+    // Move the held note ahead of the playhead, into the next callback.
+    editor.execute(Command::from(hex_project::MidiCommand::UpdateMidiNotes {
+        clip,
+        notes: vec![hex_project::MidiNoteUpdate {
+            note,
+            start: BeatTime::from_raw(1 << 25),
+            duration: BeatTime::from_quarters(4)?,
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+        }],
+    }))?;
+    let moved = Arc::new(PreparedRevision::prepare_with_test_instrument_registry(
+        editor.project(),
+        &media,
+        Arc::clone(&table),
+        Some(initial.session()),
+        &registry,
+    )?);
+    let revision = control
+        .publish(Playback::try_from_prepared_with_session(Arc::clone(
+            &moved,
+        ))?)
+        .map_err(|_| "note move publication failed")?;
+    measured_block(&mut callback, &mut output);
+    assert_eq!(
+        control
+            .status
+            .applied_revision
+            .load(std::sync::atomic::Ordering::Acquire),
+        revision
+    );
+    assert!(output[112..].iter().flatten().all(|sample| *sample > 0.0));
+    assert!(control.status.rejected_revision().is_none());
+
     editor.execute(Command::from(
         hex_project::MidiCommand::SetMidiNotesActive {
             clip,
@@ -1327,7 +1362,7 @@ fn disabling_held_midi_note_handoff_allocates_and_frees_nothing_in_callback()
         editor.project(),
         &media,
         table,
-        Some(initial.session()),
+        Some(moved.session()),
         &registry,
     )?);
     let playback = Playback::try_from_prepared_with_session(muted)?;

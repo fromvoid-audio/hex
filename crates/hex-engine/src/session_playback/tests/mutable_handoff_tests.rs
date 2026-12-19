@@ -1715,3 +1715,81 @@ fn shared_source_contributor_mutes_cut_held_mutable_gate() {
         );
     }
 }
+
+#[test]
+fn nudge_held_note_across_playhead_during_live_handoff() {
+    let id = hex_lattice_contract::DeviceTypeId::from_static("test.instrument.mutable.feedback");
+    let definition = MutableFeedbackDefinition {
+        metadata: ContinuityInstrumentDefinition {
+            id,
+            levels: [0.2, 0.4],
+            release_frames: 64,
+        },
+    };
+    let definitions: [&dyn hex_lattice::NativeInstrumentDefinition; 1] = [&definition];
+    let registry = hex_lattice::NativeInstrumentRegistry::new(&definitions).unwrap();
+    let table = Arc::new(hex_devices::SineTable::new());
+    let prepare = |p: &Project| {
+        SessionPlayback::new(revision_with_instrument_registry(
+            p,
+            Arc::clone(&table),
+            &registry,
+        ))
+        .unwrap()
+    };
+    let render = |block_size| {
+        let duration = 1 << 26;
+        let base = with_test_instrument(&project(1.0, 0, duration), id, 0);
+        let clip = base.tracks()[0].midi_clips()[0].id();
+        let note = base.midi_clip(clip).unwrap().notes()[0].id();
+        let mut editing = Editor::new(base, 8).unwrap();
+        let mut playback = prepare(editing.project());
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        playback.render(&mut [[0.0; 2]; 8]).unwrap();
+        editing
+            .execute(Command::from(hex_project::MidiCommand::UpdateMidiNotes {
+                clip,
+                notes: vec![hex_project::MidiNoteUpdate {
+                    note,
+                    start: BeatTime::from_raw(1 << 22),
+                    duration: BeatTime::from_raw(duration),
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 100,
+                }],
+            }))
+            .unwrap();
+        let mut next = prepare(editing.project());
+        next.try_inherit_state_live_from(&mut playback).unwrap();
+        let mut output = [[0.0; 2]; 512];
+        for block in output[..32].chunks_mut(block_size) {
+            next.render(block).unwrap();
+        }
+        {
+            let source = next.mutable_instruments[0].as_ref().unwrap();
+            let mut proofs = source.proofs();
+            let old = proofs.next().unwrap();
+            let moved = proofs.next().unwrap();
+            assert_ne!(old.id, moved.id);
+            assert!(old.note_off_sent && !moved.note_off_sent);
+            assert_eq!(old.gate_end_frame, moved.onset_frame);
+        }
+        for block in output[32..].chunks_mut(block_size) {
+            next.render(block).unwrap();
+        }
+        assert_eq!(next.performance_frame(), 520);
+        assert!(output[32..64].iter().any(|frame| *frame != [0.0; 2]));
+        assert!(output[480..].iter().all(|frame| *frame == [0.0; 2]));
+        assert_eq!(
+            next.mutable_instruments[0]
+                .as_ref()
+                .unwrap()
+                .proofs()
+                .filter(|proof| !proof.note_off_sent)
+                .count(),
+            0
+        );
+        output
+    };
+    assert_eq!(render(64), render(1));
+}
