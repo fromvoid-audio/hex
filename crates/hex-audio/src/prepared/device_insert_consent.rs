@@ -425,6 +425,7 @@ impl Callback {
         next: &mut Publication,
         fade_remaining: u32,
     ) -> Result<bool, PlaybackHandoffRejection> {
+        const RESUME_FRAMES: usize = 256;
         let unavailable = PlaybackHandoffRejection::StreamedPagesNotReady;
         let (active_slot, domain_pages, _, stream_prefix) = self.custody.stream_render_parts_mut();
         let old = active_slot
@@ -439,7 +440,7 @@ impl Callback {
                 domains: domain_pages,
                 pending_play: false,
                 command_prefix: stream_prefix,
-                frames: 256,
+                frames: RESUME_FRAMES,
                 fenced_restart: false,
                 foreign_continuation: false,
                 confirmed_fade: Some(fade_remaining),
@@ -449,15 +450,26 @@ impl Callback {
         match window {
             Ok(Some(_)) => Ok(true),
             Ok(None) => Ok(false),
-            Err(_) if streams.take_source_changed() => {
-                Err(PlaybackHandoffRejection::StreamSourceChanged)
+            Err(error) => {
+                let handoff = streams.take_handoff_diagnostic();
+                let reason = if streams.take_source_changed() {
+                    PlaybackHandoffRejection::StreamSourceChanged
+                } else if streams.capacity_conflict() {
+                    PlaybackHandoffRejection::StreamedPageCapacity
+                } else {
+                    handoff.map_or(unavailable, PlaybackHandoffRejection::from_error)
+                };
+                self.trace_audio(
+                    AudioDiagnosticKind::StreamPreflightFailed {
+                        detail: error.0,
+                        handoff,
+                    },
+                    next.revision,
+                    next.source_context,
+                    RESUME_FRAMES,
+                );
+                Err(reason)
             }
-            Err(_) if streams.capacity_conflict() => {
-                Err(PlaybackHandoffRejection::StreamedPageCapacity)
-            }
-            Err(_) => Err(streams
-                .take_handoff_diagnostic()
-                .map_or(unavailable, PlaybackHandoffRejection::from_error)),
         }
     }
 
@@ -592,6 +604,85 @@ mod tests {
     use crate::prepared::latency_edit_timing_tests::{
         begin_insert, begin_insert_with_pending_track, revisions,
     };
+
+    #[test]
+    fn refused_insert_window_reports_the_underlying_handoff_without_changing_playback() {
+        use crate::prepared::candidate_tests::{anchored, finish, serial};
+        let _serial = serial();
+        let (mut control, mut data, errors, mut retirement) = anchored();
+        let (context, next) =
+            crate::prepared::latency_edit_timing_tests::prepare_ordinary_insert(&mut control);
+        control.set_audio_diagnostics(AudioDiagnosticsFlags::READINESS);
+        data.owner_mut().unwrap().run(|callback, _| {
+            callback.begin_block();
+            callback.render(&mut [[0.0; 2]; 64]).unwrap();
+        });
+        let predecessor = control.status.recording_source().unwrap();
+        let revision = control
+            .publish_with_admission_and_source_on_control(
+                Playback::try_from_prepared_with_session(next).unwrap(),
+                PublicationPolicy::InheritRuntime,
+                hex_engine::AudioSourceContext {
+                    editor_revision: 4,
+                    ..context
+                },
+                |_| Ok::<_, ()>(()),
+            )
+            .unwrap();
+        data.owner_mut().unwrap().run(|callback, _| {
+            callback.begin_block();
+            let mut candidate = callback.take_deferred_ordinary().unwrap();
+            // The predecessor is stopped. A projected running fade is invalid.
+            let mut probe = || {
+                assert_eq!(
+                    callback.protect_device_insert_resume_window(&mut candidate, 128),
+                    Err(PlaybackHandoffRejection::SessionRuntime)
+                );
+            };
+            #[cfg(feature = "allocation-probe")]
+            {
+                let counts = allocation_counter::measure(&mut probe);
+                assert_eq!(
+                    (
+                        counts.count_total,
+                        counts.bytes_total,
+                        counts.count_current,
+                        counts.bytes_current
+                    ),
+                    (0, 0, 0, 0)
+                );
+            }
+            #[cfg(not(feature = "allocation-probe"))]
+            probe();
+            callback.set_deferred_ordinary(candidate);
+        });
+        assert_eq!(control.status.recording_source(), Some(predecessor));
+        let reason = std::iter::from_fn(|| control.take_audio_diagnostic()).find_map(|event| {
+            match event.kind {
+                AudioDiagnosticKind::StreamPreflightFailed { handoff, .. }
+                    if event.revision == revision =>
+                {
+                    handoff
+                }
+                _ => None,
+            }
+        });
+        control.request_shutdown();
+        data.owner_mut()
+            .unwrap()
+            .run(|callback, _| callback.begin_block());
+        control.reclaim();
+        drop(data);
+        drop(errors);
+        drop(control);
+        finish(&mut retirement);
+        assert_eq!(
+            reason,
+            Some(hex_engine::PlaybackHandoffError::Session(
+                hex_engine::SessionPlaybackError::InvalidCommand
+            ))
+        );
+    }
 
     #[test]
     fn resident_preparation_deadline_guards_admission_and_callback_install() {

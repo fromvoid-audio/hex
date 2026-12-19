@@ -144,7 +144,12 @@ fn prepare_playback(
     instances: Vec<(ProcessorInstanceIdentity, u32, u64)>,
 ) -> SessionPlayback {
     let definition = PerInstanceForeignDefinition { instances };
-    let definitions: [&dyn NativeDeviceDefinition; 1] = [&definition];
+    let definitions: [&dyn NativeDeviceDefinition; 4] = [
+        &definition,
+        &hex_devices::limiter::LimiterDefinition,
+        &hex_devices::saturator::SaturatorDefinition,
+        &hex_devices::utility::UtilityDefinition,
+    ];
     let registry = NativeDeviceRegistry::new(&definitions).unwrap();
     let revision = PreparedRevision::prepare_with_effect_registry(
         project,
@@ -548,4 +553,68 @@ fn main_insert_before_existing_vst3_reusing_stale_downstream_binding_refuses() {
         candidate.try_inherit_state_live_from(&mut predecessor),
         Err(SessionPlaybackError::LatencyLayoutChanged)
     );
+}
+
+#[test]
+fn mix_before_powered_off_main_limiter_keeps_the_downstream_foreign_processor_live() {
+    let mut f = fixture(&[&[]], 4096);
+    let native =
+        |name| crate::default_native_device_state(DeviceTypeId::from_static(name)).unwrap();
+    let mut insert = |state| {
+        let Created::Device(id) = f
+            .editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("insert main")
+        };
+        id
+    };
+    let limiter = insert(native("hex.limiter"));
+    insert(native("hex.saturator"));
+    let plugin = insert(state(19).unwrap());
+    f.editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device: limiter },
+        ))
+        .unwrap();
+    let id = ProcessorInstanceIdentity::new(ProcessorChainOwner::Main, plugin.value()).unwrap();
+    let mut old = prepare_playback(f.editor.project(), &f.media, vec![(id, 256, 1)]);
+    old.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut block = [[0.0; 2]; 128];
+    let mut runner = RecordingForeignRunner::new();
+    for _ in 0..4 {
+        old.render_with_foreign_processors(&mut block, None, None, None, &mut runner)
+            .unwrap();
+    }
+    f.editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: Some(limiter),
+                state: native("hex.utility"),
+            },
+        ))
+        .unwrap();
+    let mut next = prepare_playback(f.editor.project(), &f.media, vec![(id, 256, 2)]);
+    next.handoff_policy.require_continuous_insert = true;
+    next.preview_stream_device_insert(&mut old, 128, 128, true, &mut |_| Ok(()))
+        .expect("prepare fade");
+    old.render_with_foreign_processors(&mut block, None, None, None, &mut runner)
+        .unwrap();
+    old.set_playing_at_device_insert_cut(false);
+    next.preview_stream_device_insert(&mut old, 0, 128, true, &mut |_| Ok(()))
+        .expect("validate cut");
+    next.try_inherit_state_at_device_insert_cut(&mut old)
+        .expect("install Mix");
+    assert_eq!(next.performance_frame(), 640);
+    next.set_playing_at_device_insert_cut(true);
+    let mut after = RecordingForeignRunner::new();
+    next.render_with_foreign_processors(&mut block, None, None, None, &mut after)
+        .unwrap();
+    assert_eq!(after.seen, BTreeSet::from([(plugin.value(), 2)]));
 }

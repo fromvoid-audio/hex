@@ -1400,13 +1400,14 @@ fn seamless_device_insert_keeps_the_pcm_of_an_independently_rendered_held_note()
     }
 }
 
-#[test]
-fn ordinary_workspace_uses_the_same_insert_continuity_law_during_preflight() {
-    use super::candidate_tests::{anchored, finish, serial};
+pub(super) fn prepare_ordinary_insert(
+    control: &mut Control,
+) -> (
+    hex_engine::AudioSourceContext,
+    Arc<hex_engine::PreparedRevision>,
+) {
     use hex_engine::AudioStorageLedgerReservation;
-    let _serial = serial();
     let ([old, next], _) = revisions();
-    let (mut control, mut data, errors, mut retirement) = anchored();
     control
         .configure_device_resource_publication_on_control(AudioStorageLedgerReservation {
             data_rows: 512,
@@ -1438,6 +1439,15 @@ fn ordinary_workspace_uses_the_same_insert_continuity_law_during_preflight() {
             |_| Ok::<_, ()>(()),
         )
         .unwrap();
+    (context, next)
+}
+
+#[test]
+fn ordinary_workspace_uses_the_same_insert_continuity_law_during_preflight() {
+    use super::candidate_tests::{anchored, finish, serial};
+    let _serial = serial();
+    let (mut control, mut data, errors, mut retirement) = anchored();
+    let (context, next) = prepare_ordinary_insert(&mut control);
     let mut render = || {
         let mut pcm = [[0.0; 2]; 64];
         data.owner_mut().unwrap().run(|callback, _| {
