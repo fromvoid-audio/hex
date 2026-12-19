@@ -1663,3 +1663,36 @@ fn repeat_lead_in_renders_contiguous_intro_then_wraps_to_loop_region() {
     expected.extend_from_slice(&source[2_000..2_500]);
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn extending_a_faded_pitch_edit_repeats_only_the_unfaded_audio() {
+    use hex_project::{AudioViewResizeOperation, ClipCommand};
+
+    let (mut editor, clip, media) = fixture(false);
+    for cents in [1, 0] {
+        editor
+            .execute(Command::from(ClipCommand::SetAudioClipPitch {
+                clip,
+                cents,
+            }))
+            .unwrap();
+    }
+    editor
+        .execute(Command::from(ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: AudioViewResizeOperation::RepeatOuterEnd {
+                project_frame: 19_500,
+            },
+        }))
+        .unwrap();
+    let prepared = prepare(&editor, &media, &AudioTransformPreparation::default());
+    let source = media.values().next().unwrap().frames();
+    let fade = ClipFade::new(19_500, 0, 997, 1_601).unwrap();
+    let output = render(&prepared, 0, 19_500, 127);
+    for (frame, actual) in output.iter().enumerate() {
+        let expected =
+            source[frame % source.len()].map(|sample| sample * fade.gain_at(frame as u64));
+        assert_eq!(*actual, expected, "frame {frame}");
+    }
+    assert_eq!(render(&prepared, 7_997, 12, 1), output[7_997..8_009]);
+}
