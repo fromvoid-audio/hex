@@ -194,4 +194,20 @@ fn wavetable_scan_drag_commits_once_and_expands_in_place(cx: &mut TestAppContext
     visual.simulate_click(return_tab, Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds("wavetable-scan").is_some());
+
+    let matrix = visual
+        .debug_bounds("wavetable-matrix-tab")
+        .expect("matrix page")
+        .center();
+    visual.simulate_click(matrix, Modifiers::default());
+    visual.run_until_parked();
+    for tag in [
+        "wavetable-lfo-1",
+        "wavetable-lfo-2",
+        "wavetable-route-1",
+        "wavetable-route-8",
+    ] {
+        let region = visual.debug_bounds(tag).expect("motion controls");
+        assert!(region.size.width > px(100.) && region.size.height >= px(12.));
+    }
 }

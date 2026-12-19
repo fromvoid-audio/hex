@@ -16,11 +16,16 @@ use hex_lattice_contract::{ParameterDescriptor, ParameterValue};
 use std::any::Any;
 
 mod mixer;
+mod motion;
+pub use motion::lfo_wave;
 mod render;
 use super::state::{OscillatorMix, TARGET_COUNT};
 
 #[derive(Clone, Copy)]
 struct VoiceChunkContext<'a> {
+    beats: &'a [Option<f64>],
+    matrix: &'a motion::Matrix,
+    midi: MidiState,
     prepared: &'a PreparedWavetableInstrumentRuntime,
     tables: &'a DirectTables<'a>,
     slice: TableSampleSlice,
@@ -32,6 +37,7 @@ struct VoiceChunkContext<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MidiState {
     channel_pitch_bend: i16,
+    wheel: u8,
     cc_volume: u8,
     cc_expression: u8,
     sustain_pedal: bool,
@@ -41,6 +47,7 @@ impl Default for MidiState {
     fn default() -> Self {
         Self {
             channel_pitch_bend: 0,
+            wheel: 0,
             cc_volume: 127,
             cc_expression: 127,
             sustain_pedal: false,
@@ -88,6 +95,7 @@ impl MidiState {
 
 #[derive(Clone, Copy, Debug)]
 struct ActiveVoice {
+    pitch: u8,
     filters: super::filters::History,
     occurrence_id: u64,
     velocity: u8,
@@ -312,6 +320,7 @@ impl WavetableInstrumentRuntime {
                     return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
                 }
                 match cc {
+                    1 => midi.wheel = value,
                     7 => midi.cc_volume = value,
                     11 => midi.cc_expression = value,
                     64 => {
@@ -455,6 +464,7 @@ impl WavetableInstrumentRuntime {
                 {
                     let effective_step = midi.effective_step(base_step, 0);
                     *slot = Some(ActiveVoice {
+                        pitch,
                         filters: Default::default(),
                         occurrence_id,
                         velocity,

@@ -13,6 +13,7 @@ pub(super) enum Page {
     Oscillators,
     Filters,
     Envelopes,
+    Matrix,
 }
 
 pub(super) fn width(view: &EditorView, device: DeviceId) -> f32 {
@@ -52,6 +53,7 @@ pub(super) fn render_body(
         (Page::Oscillators, "osc", "wavetable-osc-tab"),
         (Page::Filters, "filters", "wavetable-filter-tab"),
         (Page::Envelopes, "env", "wavetable-env-tab"),
+        (Page::Matrix, "matrix", "wavetable-matrix-tab"),
     ] {
         let active = page == target;
         rail = rail.child(
@@ -160,6 +162,13 @@ pub(super) fn render_body(
             response(wt::F2_MODE, cutoff_b, wt::F2_RES, wt::F2_SLOPE),
         ]
     });
+    let lfo_views = wt::LFOS.map(|[shape, _, sync, phase, _]| {
+        (
+            value(shape) as u32,
+            value(sync) != 0.,
+            f64::from(value(phase)),
+        )
+    });
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Instrument,
         type_id: model.type_id,
@@ -240,6 +249,111 @@ pub(super) fn render_body(
                 .w(px(84.))
                 .flex_shrink_0(),
         );
+    if page == Page::Matrix {
+        let mut matrix = div().flex().flex_col().h_full().justify_between();
+        for (i, [source, target, depth]) in wt::ROUTES.iter().copied().enumerate() {
+            matrix = matrix.child(
+                row()
+                    .debug_selector(move || format!("wavetable-route-{}", i + 1))
+                    .child(
+                        div()
+                            .text_size(px(10.))
+                            .text_color(rgb(muted))
+                            .child(theme::text(format!("{:02}", i + 1))),
+                    )
+                    .child(control(
+                        source,
+                        "source",
+                        ControlPresentation::CompactWideSelector,
+                        None,
+                    ))
+                    .child(heading("→"))
+                    .child(control(
+                        target,
+                        "target",
+                        ControlPresentation::CompactWideSelector,
+                        None,
+                    ))
+                    .child(control(
+                        depth,
+                        "depth",
+                        ControlPresentation::InlineValue,
+                        Some(Codec::Percent),
+                    )),
+            );
+        }
+        body = body.child(
+            device_composition::dense_rail(theme, matrix)
+                .w(px(360.))
+                .flex_shrink_0(),
+        );
+        for (i, [shape, rate, sync, phase, fade]) in wt::LFOS.iter().copied().enumerate() {
+            let (waveform, synced, offset) = lfo_views[i];
+            let title = row()
+                .child(heading(if i == 0 { "lfo 1" } else { "lfo 2" }))
+                .child(control(
+                    shape,
+                    "shape",
+                    ControlPresentation::CompactWideSelector,
+                    None,
+                ))
+                .child(control(
+                    sync,
+                    "sync",
+                    ControlPresentation::CompactSelector,
+                    None,
+                ));
+            let small = ControlPresentation::MicroDial;
+            let controls = row()
+                .child(if synced {
+                    heading("sync")
+                } else {
+                    control(rate, "rate", small, Some(Codec::Hertz))
+                })
+                .child(control(phase, "phase", small, Some(Codec::Percent)))
+                .child(control(fade, "fade", small, Some(Codec::Seconds)));
+            let color = if i == 0 {
+                accent
+            } else {
+                theme::color_in(theme, PaletteRole::Primary)
+            };
+            let graph = div()
+                .size_full()
+                .debug_selector(move || format!("wavetable-lfo-{}", i + 1))
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            let mut path = PathBuilder::stroke(px(1.6));
+                            for n in 0..=256 {
+                                let t = n as f32 / 256.;
+                                let y = wt::lfo_wave(
+                                    waveform,
+                                    offset + f64::from(t) * if waveform == 5 { 8. } else { 2. },
+                                );
+                                let at = point(
+                                    bounds.origin.x + bounds.size.width * t,
+                                    bounds.origin.y + bounds.size.height * (0.5 - 0.42 * y as f32),
+                                );
+                                if n == 0 {
+                                    path.move_to(at)
+                                } else {
+                                    path.line_to(at)
+                                }
+                            }
+                            if let Ok(path) = path.build() {
+                                window.paint_path(path, rgb(color));
+                            }
+                        },
+                    )
+                    .size_full(),
+                );
+            body = body.child(device_composition::plot_column(
+                theme, title, graph, controls,
+            ));
+        }
+        return body.child(output);
+    }
     if page == Page::Envelopes {
         for (i, (name, tag)) in [
             ("amplitude", "wavetable-amp"),

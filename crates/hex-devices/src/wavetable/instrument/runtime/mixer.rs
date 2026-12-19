@@ -61,6 +61,14 @@ impl<'a> Oscillator<'a> {
             gains: [level * (1. - pan.max(0.)), level * (1. + pan.min(0.))],
         }
     }
+    fn tune(&mut self, source: Tables<'a>, bank: f32, base: u64, ratio: f64) {
+        let step = ((base as f64 * ratio).round() as u64).clamp(1, i64::MAX as u64);
+        if step != self.step {
+            self.step = step;
+            self.tables = DirectTables::from_pcm(source.pcm(step, bank as usize), self.slice);
+        }
+    }
+
     fn scan(&mut self, source: Tables<'a>, bank: f32, position: f64) {
         let (size, count) = source.geometry();
         let (a, b, morph) = table_indices(count, position);
@@ -154,6 +162,8 @@ impl WavetableInstrumentRuntime {
         let scan_depth = f64::from(p.mix.setting(SCAN_DEPTH));
         let filter_depth = f64::from(p.mix.setting(FILTER_DEPTH));
         let filters = Pair::new(p.output_sample_rate, &p.mix, 1.);
+        let matrix = ctx.matrix;
+        let steps = [a.step, b.step];
         let scale = f64::from(voice.velocity) / 127.
             * p.master_gain
             * ctx.midi_gain
@@ -168,18 +178,30 @@ impl WavetableInstrumentRuntime {
                         * (1. - voice.age.saturating_sub(start) as f64 / p.steal_fade_frames as f64)
                 }
             };
-            let level =
-                scale * extra * amp.level(voice.age, voice.gate_age, voice.release_start_env);
-            if scan_depth != 0. {
-                let shift =
-                    scan_depth * scan.level(voice.age, voice.gate_age, voice.motion_release[0]);
-                a.scan(source, a_bank, p.table_position + timbre + shift);
-                b.scan(source, b_bank, f64::from(b_position) + timbre + shift);
+            let amp_level = amp.level(voice.age, voice.gate_age, voice.release_start_env);
+            let scan_level = scan.level(voice.age, voice.gate_age, voice.motion_release[0]);
+            let filter_level = cutoff.level(voice.age, voice.gate_age, voice.motion_release[1]);
+            let m = matrix.sample(ctx, voice, i, [amp_level, scan_level, filter_level]);
+            let level = scale * extra * amp_level * (1. + m.gain);
+            let shift = scan_depth * scan_level;
+            if scan_depth != 0. || matrix.active() {
+                a.scan(source, a_bank, p.table_position + timbre + shift + m.scan_a);
+                b.scan(
+                    source,
+                    b_bank,
+                    f64::from(b_position) + timbre + shift + m.scan_b,
+                );
+            }
+            let ratio = if m.pitch == 0. { 1. } else { m.pitch.exp2() };
+            if matrix.active() {
+                a.tune(source, a_bank, steps[0], ratio);
+                b.tune(source, b_bank, steps[1], ratio);
+                a.warp.amount = (f64::from(a_amount) + m.warp_a).clamp(0., 1.);
+                b.warp.amount = (f64::from(b_amount) + m.warp_b).clamp(0., 1.);
             }
             let dynamic;
-            let response = if filter_depth != 0. {
-                let shift =
-                    filter_depth * cutoff.level(voice.age, voice.gate_age, voice.motion_release[1]);
+            let shift = (filter_depth * filter_level + m.cutoff).clamp(-1., 1.);
+            let response = if shift != 0. {
                 dynamic = Pair::new(p.output_sample_rate, &p.mix, (8. * shift).exp2() as f32);
                 &dynamic
             } else {
@@ -193,10 +215,20 @@ impl WavetableInstrumentRuntime {
             } else {
                 0.
             };
-            voice.sub_phase = voice.sub_phase.wrapping_add(voice.effective_step / 2);
-            let pair = response.process(&mut voice.filters, sample_a, sample_b, sub);
+            voice.sub_phase = voice.sub_phase.wrapping_add(if ratio == 1. {
+                voice.effective_step / 2
+            } else {
+                (voice.effective_step as f64 * 0.5 * ratio) as u64
+            });
+            let pair = response.process(
+                &mut voice.filters,
+                sample_a.map(|s| s * (1. + m.level_a)),
+                sample_b.map(|s| s * (1. + m.level_b)),
+                sub,
+            );
+            let pan = [1. - m.pan.max(0.), 1. + m.pan.min(0.)];
             for channel in 0..2 {
-                dst[channel] += pair[channel] * level;
+                dst[channel] += pair[channel] * level * pan[channel];
             }
             voice.age = voice.age.saturating_add(1);
             if voice

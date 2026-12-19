@@ -7,7 +7,7 @@ use hex_lattice_contract::{
 };
 
 pub const WAVETABLE_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.wavetable");
-pub const WAVETABLE_STATE_VERSION: u32 = 6;
+pub const WAVETABLE_STATE_VERSION: u32 = 7;
 pub const MAX_WAVETABLE_VOICES: usize = 32;
 pub const DEFAULT_WAVETABLE_VOICES: u8 = 16;
 pub const DEFAULT_WAVETABLE_FRAME_SIZE: u16 = 256;
@@ -32,7 +32,7 @@ pub const VOICE_LIMIT: ParameterId = ParameterId::from_static(6);
 
 const INTERPOLATION_LABELS: [&str; 2] = ["linear", "cubic hermite"];
 
-pub(super) const MIX_COUNT: usize = 46;
+pub(super) const MIX_COUNT: usize = 80;
 pub(super) const TARGET_COUNT: usize = 5 + MIX_COUNT;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -170,6 +170,86 @@ pub const ENVELOPES: [[ParameterId; 6]; 3] = [
     ],
 ];
 const GATE: [&str; 2] = ["hold", "loop"];
+pub const LFOS: [[ParameterId; 5]; 2] = [
+    [
+        ParameterId::from_static(53),
+        ParameterId::from_static(54),
+        ParameterId::from_static(55),
+        ParameterId::from_static(56),
+        ParameterId::from_static(57),
+    ],
+    [
+        ParameterId::from_static(58),
+        ParameterId::from_static(59),
+        ParameterId::from_static(60),
+        ParameterId::from_static(61),
+        ParameterId::from_static(62),
+    ],
+];
+pub const ROUTES: [[ParameterId; 3]; 8] = [
+    [
+        ParameterId::from_static(63),
+        ParameterId::from_static(64),
+        ParameterId::from_static(65),
+    ],
+    [
+        ParameterId::from_static(66),
+        ParameterId::from_static(67),
+        ParameterId::from_static(68),
+    ],
+    [
+        ParameterId::from_static(69),
+        ParameterId::from_static(70),
+        ParameterId::from_static(71),
+    ],
+    [
+        ParameterId::from_static(72),
+        ParameterId::from_static(73),
+        ParameterId::from_static(74),
+    ],
+    [
+        ParameterId::from_static(75),
+        ParameterId::from_static(76),
+        ParameterId::from_static(77),
+    ],
+    [
+        ParameterId::from_static(78),
+        ParameterId::from_static(79),
+        ParameterId::from_static(80),
+    ],
+    [
+        ParameterId::from_static(81),
+        ParameterId::from_static(82),
+        ParameterId::from_static(83),
+    ],
+    [
+        ParameterId::from_static(84),
+        ParameterId::from_static(85),
+        ParameterId::from_static(86),
+    ],
+];
+
+const SHAPES: [&str; 6] = ["sine", "triangle", "rise", "fall", "square", "random"];
+const SYNC: [&str; 8] = [
+    "free", "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "4 bars",
+];
+const SOURCES: [&str; 12] = [
+    "off", "amp", "env 2", "env 3", "lfo 1", "lfo 2", "velocity", "key", "wheel", "pressure",
+    "slide", "bend",
+];
+const DESTS: [&str; 11] = [
+    "off",
+    "a position",
+    "b position",
+    "cutoff",
+    "pan",
+    "pitch",
+    "gain",
+    "a warp",
+    "b warp",
+    "a level",
+    "b level",
+];
 pub(super) const DESCRIPTORS: [ParameterDescriptor; TARGET_COUNT + 1] = [
     ParameterDescriptor {
         id: TABLE_POSITION,
@@ -270,6 +350,46 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; TARGET_COUNT + 1] = [
     choice(E3_LOOP, "env 3 loop", &GATE),
     scalar(SCAN_DEPTH, "scan depth", -1., 1., 0.),
     scalar(FILTER_DEPTH, "filter depth", -1., 1., 0.),
+    choice(LFOS[0][0], "lfo 1 shape", &SHAPES),
+    ParameterDescriptor {
+        presentation: ParameterPresentation::Logarithmic,
+        ..scalar(LFOS[0][1], "lfo 1 rate", 0.01, 40., 1.)
+    },
+    choice(LFOS[0][2], "lfo 1 sync", &SYNC),
+    scalar(LFOS[0][3], "lfo 1 phase", 0., 1., 0.),
+    scalar(LFOS[0][4], "lfo 1 fade", 0., 10., 0.),
+    choice(LFOS[1][0], "lfo 2 shape", &SHAPES),
+    ParameterDescriptor {
+        presentation: ParameterPresentation::Logarithmic,
+        ..scalar(LFOS[1][1], "lfo 2 rate", 0.01, 40., 2.)
+    },
+    choice(LFOS[1][2], "lfo 2 sync", &SYNC),
+    scalar(LFOS[1][3], "lfo 2 phase", 0., 1., 0.),
+    scalar(LFOS[1][4], "lfo 2 fade", 0., 10., 0.),
+    choice(ROUTES[0][0], "route 1 source", &SOURCES),
+    choice(ROUTES[0][1], "route 1 target", &DESTS),
+    scalar(ROUTES[0][2], "route 1 depth", -1., 1., 0.),
+    choice(ROUTES[1][0], "route 2 source", &SOURCES),
+    choice(ROUTES[1][1], "route 2 target", &DESTS),
+    scalar(ROUTES[1][2], "route 2 depth", -1., 1., 0.),
+    choice(ROUTES[2][0], "route 3 source", &SOURCES),
+    choice(ROUTES[2][1], "route 3 target", &DESTS),
+    scalar(ROUTES[2][2], "route 3 depth", -1., 1., 0.),
+    choice(ROUTES[3][0], "route 4 source", &SOURCES),
+    choice(ROUTES[3][1], "route 4 target", &DESTS),
+    scalar(ROUTES[3][2], "route 4 depth", -1., 1., 0.),
+    choice(ROUTES[4][0], "route 5 source", &SOURCES),
+    choice(ROUTES[4][1], "route 5 target", &DESTS),
+    scalar(ROUTES[4][2], "route 5 depth", -1., 1., 0.),
+    choice(ROUTES[5][0], "route 6 source", &SOURCES),
+    choice(ROUTES[5][1], "route 6 target", &DESTS),
+    scalar(ROUTES[5][2], "route 6 depth", -1., 1., 0.),
+    choice(ROUTES[6][0], "route 7 source", &SOURCES),
+    choice(ROUTES[6][1], "route 7 target", &DESTS),
+    scalar(ROUTES[6][2], "route 7 depth", -1., 1., 0.),
+    choice(ROUTES[7][0], "route 8 source", &SOURCES),
+    choice(ROUTES[7][1], "route 8 target", &DESTS),
+    scalar(ROUTES[7][2], "route 8 depth", -1., 1., 0.),
     ParameterDescriptor {
         id: VOICE_LIMIT,
         label: hex_lattice_contract::ParameterLabel::from_static("voice limit"),
@@ -404,9 +524,9 @@ impl WavetableState {
         out.try_reserve_exact(PAYLOAD_BYTES)
             .map_err(|_| DeviceContractError::MalformedState)?;
         out.extend_from_slice(if self.source == WavetableSource::BasicShapes {
-            b"HWF6"
+            b"HWF7"
         } else {
-            b"HWT6"
+            b"HWT7"
         });
         out.push(interp_to_u8(self.interpolation));
         out.push(self.voice_limit);
@@ -440,7 +560,9 @@ impl WavetableState {
             (5, Some(b"HWF5")) => true,
             (6, Some(b"HWT6")) => false,
             (6, Some(b"HWF6")) => true,
-            (1..=6, _) => return Err(DeviceContractError::MalformedState),
+            (7, Some(b"HWT7")) => false,
+            (7, Some(b"HWF7")) => true,
+            (1..=7, _) => return Err(DeviceContractError::MalformedState),
             _ => return Err(DeviceContractError::UnsupportedStateVersion),
         };
         if payload.len()
@@ -449,6 +571,7 @@ impl WavetableState {
                 3 => 68,
                 4 => 92,
                 5 => 140,
+                6 => 212,
                 _ => PAYLOAD_BYTES,
             }
         {

@@ -409,6 +409,10 @@ impl hex_lattice::NativeInstrumentClock for Clock<'_> {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn synth_check_clock(s: &Synth, clock: &AbiInstrumentClock) -> bool {
+    // An unbound comparison wavetable is silent and requires no clock.
+    if matches!(s, Synth::Unbound(..)) {
+        return true;
+    }
     let Synth::Mutable(voices) = s else {
         return false;
     };
