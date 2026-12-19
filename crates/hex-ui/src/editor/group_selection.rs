@@ -288,6 +288,19 @@ struct PendingGroup {
     fallback_revision: Option<u64>,
 }
 
+fn group_refusal_requires_render(error: &str) -> bool {
+    if let Some(reason) = error.strip_prefix("project edit failed: ") {
+        return grouping_requires_render(reason);
+    }
+    // A retained group can exceed the engine's work budget even when
+    // rendering the original selection is cheap. Preparation can report
+    // the engine reason directly or wrap it in SessionError::Engine.
+    error
+        .strip_prefix("playback compile failed: ")
+        .unwrap_or(error)
+        == "grouped audio exceeds bounded aggregate source preparation work"
+}
+
 // The worker currently transports project refusals as text. Fail closed on
 // unknown errors, stale selections, media failures and resource exhaustion.
 pub(super) fn grouping_requires_render(reason: &str) -> bool {
@@ -421,8 +434,7 @@ impl EditorView {
                     && event
                         .error
                         .as_deref()
-                        .and_then(|e| e.strip_prefix("project edit failed: "))
-                        .is_some_and(grouping_requires_render)
+                        .is_some_and(group_refusal_requires_render)
                     && (time_range
                         || before
                             .ids
