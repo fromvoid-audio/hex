@@ -41,16 +41,9 @@ impl Domain {
             (Clock::Midi, midi.source_length().raw())
         } else {
             let audio = project.clip(clip)?;
-            if audio
-                .audio_edit()
-                .and_then(|edit| edit.domain.events.as_ref())
-                .is_some_and(|events| !events.sources.is_empty())
-            {
-                return None;
-            }
             (
                 Clock::Audio(project.sample_rate()),
-                project.asset(audio.asset())?.playback_frames(),
+                super::gain_frames(project, audio)?,
             )
         };
         (length > 0).then_some(Self {

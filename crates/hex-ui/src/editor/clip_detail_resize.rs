@@ -37,10 +37,10 @@ fn limit_width(width: f32, available: f32) -> f32 {
 }
 
 impl State {
-    pub(super) fn inspector_width(&self, available: f32, grouped: bool) -> f32 {
+    pub(super) fn inspector_width(&self, available: f32) -> f32 {
         // Leave the full toolbar visible by default. A deliberate drag can
         // narrow the waveform further, with horizontal scrolling for tools.
-        let default = if !grouped && available >= TWO_COLUMNS + DIVIDER + 558. {
+        let default = if available >= TWO_COLUMNS + DIVIDER + 558. {
             TWO_COLUMNS
         } else {
             MIN_WIDTH
@@ -191,19 +191,12 @@ impl EditorView {
         let Some((_, id, ..)) = self.detail_audio_clip_data() else {
             return false;
         };
-        let grouped = self
-            .state
-            .as_ref()
-            .and_then(|state| state.project.clip(id))
-            .and_then(|clip| clip.audio_edit())
-            .and_then(|edit| edit.domain.events.as_ref())
-            .is_some_and(|events| !events.sources.is_empty());
         let state = &self.audio_detail.detail_resize;
         self.begin_detail_resize(
             Resize {
                 gesture,
                 target: Target::Inspector(id),
-                initial: state.inspector_width(self.workspace_body_width(window), grouped),
+                initial: state.inspector_width(self.workspace_body_width(window)),
                 preferred: state.inspector_width,
                 generation: self.project_generation,
             },

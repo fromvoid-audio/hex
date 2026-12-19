@@ -158,7 +158,6 @@ impl AudioTransformPreparation {
         if !matches!(edit.domain.clock, AudioDomainClock::Frames(_))
             || edit.domain.warp_enabled
             || edit.domain.pitch_cents != 0
-            || !edit.domain.source_gain.is_empty()
             || sources.is_empty()
             || events.events.iter().any(|event| event.source == 0)
         {
@@ -276,6 +275,28 @@ impl AudioTransformPreparation {
             .try_reserve_exact(root_bytes / std::mem::size_of::<crate::Frame>())
             .map_err(|_| Invalid("grouped audio allocation failed"))?;
         root_pcm.resize(root_bytes / std::mem::size_of::<crate::Frame>(), [0.0; 2]);
+        let envelope = if edit.domain.source_gain.is_empty() {
+            None
+        } else {
+            let length = edit.domain.clock.length();
+            let mut points = Vec::new();
+            points
+                .try_reserve_exact(edit.domain.source_gain.len())
+                .map_err(|_| Invalid("group envelope allocation failed"))?;
+            points.extend(
+                edit.domain
+                    .source_gain
+                    .iter()
+                    .map(|point| hex_warp::GainPoint {
+                        source_frame: point.frame,
+                        gain_q16: point.gain_q16,
+                    }),
+            );
+            Some(
+                hex_warp::SourceRegion::new(length, 0, length, 0, false, points)
+                    .map_err(warp_error)?,
+            )
+        };
         let mut previous_root = None;
         let mut programs = programs.into_iter().peekable();
         while let Some(program) = programs.next() {
@@ -375,6 +396,12 @@ impl AudioTransformPreparation {
                         if event_gain != 1.0 {
                             sample[0] *= event_gain;
                             sample[1] *= event_gain;
+                        }
+                        if let Some(envelope) = &envelope {
+                            // Use the unpacked destination, never the child read or sparse index.
+                            let gain = envelope.gain_at(start + offset as u64) as f32;
+                            sample[0] *= gain;
+                            sample[1] *= gain;
                         }
                         *frame = sample;
                     }

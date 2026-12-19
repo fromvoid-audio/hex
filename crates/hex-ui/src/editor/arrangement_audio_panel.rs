@@ -156,8 +156,8 @@ pub(super) fn view(
     let width = view
         .audio_detail
         .detail_resize
-        .inspector_width(view.workspace_body_width(render_window), grouped_audio);
-    let wide = !grouped_audio && width >= super::clip_detail_resize::TWO_COLUMNS;
+        .inspector_width(view.workspace_body_width(render_window));
+    let wide = width >= super::clip_detail_resize::TWO_COLUMNS;
     let timing_width = if wide {
         172. + ((width - super::clip_detail_resize::TWO_COLUMNS) / 2.).round()
     } else {
@@ -193,7 +193,7 @@ pub(super) fn view(
                     .into()
                 }),
         )
-        .when(wide, |bar| {
+        .when(wide && !grouped_audio, |bar| {
             bar.child(div().flex_shrink_0().child(theme::text(format!(
                 "{} khz",
                 f64::from(asset.source_sample_rate()) / 1000.
@@ -211,11 +211,11 @@ pub(super) fn view(
             .child(toggle)
     };
     let warp = if grouped_audio && event.is_none() {
-        super::clip_chrome::label(active_theme, "select a source event")
+        super::clip_chrome::label(active_theme, "select an event")
     } else {
         controls::toggle(view, window, true, cx)
     };
-    let loop_toggle = (!grouped_audio).then(|| controls::toggle(view, window, false, cx));
+    let loop_toggle = controls::toggle(view, window, false, cx);
     let switches = div()
         .flex()
         .items_center()
@@ -223,16 +223,21 @@ pub(super) fn view(
         .h(px(26.))
         .border_b_1()
         .border_color(border);
-    let switches = match loop_toggle {
-        Some(loop_toggle) if wide => switches
+    let switches = if wide {
+        switches
             .child(
                 heading("sample", warp)
                     .flex_1()
                     .border_r_1()
                     .border_color(border),
             )
-            .child(heading("clip", loop_toggle).w(px(timing_width))),
-        other => switches.px(px(6.)).gap(px(4.)).child(warp).children(other),
+            .child(heading("clip", loop_toggle).w(px(timing_width)))
+    } else {
+        switches
+            .px(px(6.))
+            .gap(px(4.))
+            .child(warp)
+            .child(loop_toggle)
     };
 
     let column = || div().flex().flex_col().flex_shrink_0().gap(px(4.));
@@ -349,7 +354,7 @@ pub(super) fn view(
         body = body.child(timing);
         None
     };
-    if !grouped_audio && event.is_none() {
+    if event.is_none() || grouped_audio {
         body =
             body.when(!wide, |body| body.child(rule()))
                 .child(super::musical_audio_controls::view(

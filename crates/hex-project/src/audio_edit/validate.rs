@@ -70,12 +70,11 @@ impl AudioClipEdit {
                 || !matches!(self.timing, AudioClipTiming::Frames)
                 || domain.pitch_cents != 0
                 || domain.warp_enabled
-                || !domain.source_gain.is_empty()
                 || domain.looping
                 || domain.source_phase != 0)
         {
             return Err(Invalid(
-                "grouped audio retains independent processing roots; musical anchoring, pitch and source processing are unsupported",
+                "grouped audio retains independent processing roots; musical anchoring, pitch and source looping are unsupported",
             ));
         }
         if let Some(events) = &domain.events {
@@ -156,11 +155,12 @@ impl AudioClipEdit {
         {
             return Err(Invalid("audio clock and placement disagree"));
         }
+        let gain_frames = domain.grouped_gain_frames().unwrap_or(asset_frames);
         if domain.source_gain.len() > MAX_AUDIO_POINTS
             || domain
                 .source_gain
                 .iter()
-                .any(|point| point.frame > asset_frames || point.gain_q16 > MAX_SOURCE_GAIN)
+                .any(|point| point.frame > gain_frames || point.gain_q16 > MAX_SOURCE_GAIN)
             || domain
                 .source_gain
                 .windows(2)

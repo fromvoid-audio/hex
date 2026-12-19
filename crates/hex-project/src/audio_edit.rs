@@ -235,6 +235,15 @@ pub struct AudioClipContent {
     pub warp_resampler: WarpResampler,
 }
 impl AudioClipContent {
+    /// A composite has no single media clock. Its envelope follows the
+    /// assembled frame timeline, including silence between retained events.
+    pub fn grouped_gain_frames(&self) -> Option<u64> {
+        self.events
+            .as_ref()
+            .filter(|events| !events.sources.is_empty())
+            .map(|_| self.clock.length())
+    }
+
     /// True when the stored law differs from [`WarpResampler::implied`], so a
     /// saved document must name it explicitly.
     pub fn has_explicit_warp_resampler(&self) -> bool {

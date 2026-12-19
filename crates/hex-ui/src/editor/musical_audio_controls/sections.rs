@@ -290,7 +290,11 @@ pub(super) fn button(
                 });
                 return;
             }
-            if view.processing_event(capture.clip) != capture.event {
+            // The envelope belongs to the whole clip even while the sample
+            // controls target an individual event.
+            if !matches!(action, Action::EnvelopeAdd | Action::EnvelopeRemove(_))
+                && view.processing_event(capture.clip) != capture.event
+            {
                 return;
             }
             let intent = if let Some(target) = capture.event {

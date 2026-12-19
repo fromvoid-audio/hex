@@ -8,6 +8,16 @@ use gpui::{Context, Div, FocusHandle, Stateful, div, prelude::*, px};
 use hex_session::service::Request;
 pub(super) use plot::Span;
 
+pub(super) fn gain_frames(project: &hex_project::Project, clip: &hex_project::Clip) -> Option<u64> {
+    clip.audio_edit()
+        .and_then(|edit| edit.domain.grouped_gain_frames())
+        .or_else(|| {
+            project
+                .asset(clip.asset())
+                .map(|asset| asset.playback_frames())
+        })
+}
+
 pub(super) struct Lane {
     generation: u64,
     domain: Domain,

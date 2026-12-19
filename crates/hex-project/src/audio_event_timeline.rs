@@ -259,6 +259,14 @@ fn extend_timeline(
         source.zero_in_destination += lead;
         domain.clock = AudioDomainClock::Beats(BeatTime::from_raw(timeline));
     } else {
+        if lead != 0 && domain.grouped_gain_frames().is_some() {
+            for point in &mut domain.source_gain {
+                point.frame = point
+                    .frame
+                    .checked_add(lead)
+                    .ok_or(Invalid("group gain frame overflow"))?;
+            }
+        }
         domain.clock = AudioDomainClock::Frames(timeline);
     }
     Ok(timeline)

@@ -692,3 +692,70 @@ fn content_slide_retains_both_edges_and_recovers_from_silence() {
         }
     }
 }
+
+#[test]
+fn grouped_gain_tracks_inserted_lead_and_rate_beyond_the_anchor_media() {
+    let (mut editor, clip) = imported(100);
+    editor
+        .execute(Command::from(crate::ClipCommand::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::Split { at: 40 },
+        }))
+        .unwrap();
+    place(&mut editor, clip, 2, 130).unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::SetAudioClipSourceGain {
+            clip,
+            points: vec![crate::SourceGainPoint {
+                frame: 190,
+                gain_q16: 32768,
+            }],
+        }))
+        .unwrap();
+    let endpoint = |project: &Project| {
+        project
+            .clip(clip)
+            .unwrap()
+            .audio_edit()
+            .unwrap()
+            .domain
+            .source_gain[0]
+            .frame
+    };
+    assert_eq!(
+        endpoint(&editor.project().at_sample_rate(96_000).unwrap()),
+        380
+    );
+    place(&mut editor, clip, 1, -25).unwrap();
+    assert_eq!(endpoint(editor.project()), 215);
+    assert!(editor.undo());
+    assert_eq!(endpoint(editor.project()), 190);
+}
+
+#[test]
+fn grouped_loop_toggle_repeats_the_view_without_looping_the_anchor_file() {
+    let (mut editor, clip) = imported(100);
+    editor
+        .execute(Command::from(crate::ClipCommand::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::Split { at: 40 },
+        }))
+        .unwrap();
+    place(&mut editor, clip, 2, 130).unwrap();
+    let before = editor.project().clip(clip).unwrap().audio_events();
+    for looping in [true, false] {
+        editor
+            .execute(Command::from(crate::ClipCommand::SetClipLooping {
+                clip,
+                looping,
+            }))
+            .unwrap();
+        let current = editor.project().clip(clip).unwrap();
+        assert_eq!(current.audio_events(), before);
+        assert!(!current.looping());
+        assert_eq!(
+            current.audio_edit().unwrap().is_view_looping(false),
+            looping
+        );
+    }
+}
