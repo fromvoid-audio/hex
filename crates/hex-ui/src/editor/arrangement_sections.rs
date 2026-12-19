@@ -265,6 +265,10 @@ impl Sections {
     pub(super) fn held(&self) -> bool {
         self.gesture.is_some()
     }
+    /// A selection press holds a gesture but still displays the canonical layout.
+    pub(super) fn previewing_edit(&self) -> bool {
+        self.gesture.as_ref().is_some_and(|g| g.command.is_some())
+    }
     pub(super) fn pending(&self) -> bool {
         self.pending.is_some()
     }

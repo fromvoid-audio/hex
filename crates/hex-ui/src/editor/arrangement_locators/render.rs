@@ -315,7 +315,7 @@ impl EditorView {
     ) -> Option<Div> {
         self.timeline_nav.locators.main_handle_bounds.clear();
         let sections = &self.timeline_nav.sections;
-        if sections.held()
+        if sections.previewing_edit()
             || sections.pending()
             || sections.naming()
             || self.main_track_height() < crate::editor::clip_name::CLIP_NAME_HEIGHT + 20.0
