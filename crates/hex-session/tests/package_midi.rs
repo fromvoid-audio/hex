@@ -64,7 +64,7 @@ fn signed_processor_install_insert_history_and_reopen() {
     else {
         panic!("midi track")
     };
-    let insert = |editor: &mut Editor| {
+    let insert = |editor: &mut Editor, before_device| {
         insert_discovered_package(
             editor,
             1,
@@ -75,30 +75,54 @@ fn signed_processor_install_insert_history_and_reopen() {
                 project_generation: 1,
                 revision: 2,
                 track,
-                before_device: None,
+                before_device,
                 replace_instrument: None,
             },
             false,
         )
     };
-    let device = insert(&mut editor).unwrap();
-    assert!(insert(&mut editor).is_err());
-    assert!(editor.undo());
+    let mut ids = Vec::new();
+    for _ in 0..hex_project::MAX_MIDI_PROCESSORS_PER_TRACK {
+        let id = insert(&mut editor, None).unwrap();
+        assert!(!ids.contains(&id));
+        ids.push(id);
+    }
     assert!(
-        editor
-            .project()
-            .track(track)
-            .unwrap()
-            .midi_processor()
-            .is_none()
+        insert(&mut editor, None)
+            .unwrap_err()
+            .contains("track midi processor limit")
     );
+    let check_chain = |project: &Project, count: usize| {
+        let chain = project.track(track).unwrap().midi_processors();
+        assert_eq!(chain.len(), count);
+        for (processor, id) in chain.iter().zip(&ids) {
+            assert_eq!(processor.id(), *id);
+            assert_eq!(processor.state(), preset);
+        }
+    };
+    check_chain(editor.project(), ids.len());
+    assert!(editor.undo());
+    check_chain(editor.project(), ids.len() - 1);
+    assert!(
+        insert(&mut editor, Some(ids[0]))
+            .unwrap_err()
+            .contains("choose the midi processor slot")
+    );
+    // A refused insertion must leave the redo entry intact.
     assert!(editor.redo());
+    for _ in 0..ids.len() {
+        assert!(editor.undo());
+    }
+    check_chain(editor.project(), 0);
+    for _ in 0..ids.len() {
+        assert!(editor.redo());
+    }
     let reopened = hex_storage::decode(&hex_storage::encode(editor.project()).unwrap()).unwrap();
-    let processor = reopened.track(track).unwrap().midi_processor().unwrap();
-    assert_eq!(processor.id(), device);
-    assert_eq!(processor.state(), preset);
-    registry
-        .prepare_midi_processor(processor.state(), 44100)
-        .unwrap();
+    check_chain(&reopened, ids.len());
+    for processor in reopened.track(track).unwrap().midi_processors() {
+        registry
+            .prepare_midi_processor(processor.state(), 44100)
+            .unwrap();
+    }
     std::fs::remove_dir_all(&root).unwrap();
 }
