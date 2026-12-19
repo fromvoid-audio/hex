@@ -4,14 +4,15 @@ use super::*;
 use crate::{device_composition, theme::PaletteRole};
 use gpui::{PathBuilder, canvas, point, relative};
 use hex_devices::wavetable as wt;
+use hex_lattice_contract::ParameterId;
 use numeric_display::NumericDisplayCodec as Codec;
 use std::sync::OnceLock;
 
 pub(super) fn width(view: &EditorView, device: DeviceId) -> f32 {
     if view.device_panel.expanded_wavetable == Some(device) {
-        766.
+        1100.
     } else {
-        516.
+        818.
     }
 }
 
@@ -46,6 +47,7 @@ pub(super) fn render_body(
             .unwrap_or_default()
     };
     let position = value(wt::TABLE_POSITION).clamp(0., 1.);
+    let position_b = value(wt::B_POSITION).clamp(0., 1.);
     let attack = value(wt::ATTACK);
     let release = value(wt::RELEASE);
     let identity = DeviceControlIdentity {
@@ -74,7 +76,31 @@ pub(super) fn render_body(
             .unwrap_or_else(|| div().child(theme::text("unavailable")))
     };
     let dial = ControlPresentation::CompactDial;
-    let scan = control(wt::TABLE_POSITION, "position", dial, Some(Codec::Percent));
+    let mut oscillator_controls = |[scan, coarse, fine, pan, level]: [ParameterId; 5]| {
+        let small = ControlPresentation::MicroDial;
+        [
+            control(scan, "position", small, Some(Codec::Percent)),
+            control(coarse, "coarse", small, None),
+            control(fine, "fine", small, None),
+            control(pan, "pan", small, Some(Codec::Balance)),
+            control(level, "level", small, Some(Codec::Percent)),
+        ]
+    };
+    let controls_a = oscillator_controls([
+        wt::TABLE_POSITION,
+        wt::A_COARSE,
+        wt::A_FINE,
+        wt::A_PAN,
+        wt::A_LEVEL,
+    ]);
+    let controls_b = oscillator_controls([
+        wt::B_POSITION,
+        wt::B_COARSE,
+        wt::B_FINE,
+        wt::B_PAN,
+        wt::B_LEVEL,
+    ]);
+    let sub = control(wt::SUB_LEVEL, "sub", dial, Some(Codec::Percent));
     let gain = control(wt::GAIN, "gain", dial, Some(Codec::AmplitudeDb));
     let attack_dial = control(wt::ATTACK, "attack", dial, Some(Codec::Seconds));
     let release_dial = control(wt::RELEASE, "release", dial, Some(Codec::Seconds));
@@ -98,75 +124,93 @@ pub(super) fn render_body(
         Ok(wt::WavetableSource::Asset(_)) => "sample table",
         _ => "empty table",
     };
-    let mut graph = div()
-        .flex_1()
-        .min_h_0()
-        .relative()
-        .overflow_hidden()
-        .debug_selector(|| "wavetable-scan".into());
-    if matches!(source, Ok(wt::WavetableSource::BasicShapes)) {
-        graph = graph
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, _| {
-                        paint_stack(bounds, window, position, expanded, wave, accent);
-                    },
-                )
-                .size_full(),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(relative(0.035 + 0.15 * position))
-                    .top(relative(0.76 - 0.52 * position))
-                    .ml(px(-2.5))
-                    .mt(px(-2.5))
-                    .size(px(5.))
+    let make_graph =
+        |parameter, position: f32, selector: &'static str, marker: &'static str, accent| {
+            let mut graph = div()
+                .flex_1()
+                .min_h_0()
+                .relative()
+                .overflow_hidden()
+                .debug_selector(move || selector.into());
+            if matches!(source, Ok(wt::WavetableSource::BasicShapes)) {
+                graph = graph
                     .child(
                         canvas(
                             |_, _, _| (),
                             move |bounds, _, window, _| {
-                                window.paint_quad(
-                                    gpui::fill(bounds, rgb(accent)).corner_radii(px(2.5)),
-                                );
+                                paint_stack(bounds, window, position, expanded, wave, accent);
                             },
                         )
                         .size_full(),
                     )
-                    .debug_selector(|| "wavetable-scan-marker".into()),
-            );
-    } else {
-        graph = graph
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_xs()
-            .text_color(rgb(muted))
-            .child(theme::text(
-                if matches!(source, Ok(wt::WavetableSource::Asset(_))) {
-                    "sample preview unavailable"
-                } else {
-                    "no waveform loaded"
-                },
-            ));
-    }
-    if let Some(ParameterControl::Float { entity, .. }) =
-        view.device_panel.controls.get(&ParameterKey {
-            device: id,
-            parameter: wt::TABLE_POSITION,
-        })
-    {
-        let entity = entity.clone();
-        graph = graph.cursor(gpui::CursorStyle::ResizeUpDown).on_mouse_down(
-            MouseButton::Left,
-            move |event, window, cx| {
-                entity.update(cx, |control, cx| {
-                    control.control_mouse_down(event, window, cx)
-                });
-            },
-        );
-    }
+                    .child(
+                        div()
+                            .absolute()
+                            .left(relative(0.035 + 0.15 * position))
+                            .top(relative(0.76 - 0.52 * position))
+                            .ml(px(-2.5))
+                            .mt(px(-2.5))
+                            .size(px(5.))
+                            .child(
+                                canvas(
+                                    |_, _, _| (),
+                                    move |bounds, _, window, _| {
+                                        window.paint_quad(
+                                            gpui::fill(bounds, rgb(accent)).corner_radii(px(2.5)),
+                                        );
+                                    },
+                                )
+                                .size_full(),
+                            )
+                            .debug_selector(move || marker.into()),
+                    );
+            } else {
+                graph = graph
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .text_color(rgb(muted))
+                    .child(theme::text(
+                        if matches!(source, Ok(wt::WavetableSource::Asset(_))) {
+                            "sample preview unavailable"
+                        } else {
+                            "no waveform loaded"
+                        },
+                    ));
+            }
+            if let Some(ParameterControl::Float { entity, .. }) =
+                view.device_panel.controls.get(&ParameterKey {
+                    device: id,
+                    parameter,
+                })
+            {
+                let entity = entity.clone();
+                graph = graph.cursor(gpui::CursorStyle::ResizeUpDown).on_mouse_down(
+                    MouseButton::Left,
+                    move |event, window, cx| {
+                        entity.update(cx, |control, cx| {
+                            control.control_mouse_down(event, window, cx)
+                        });
+                    },
+                );
+            }
+            graph
+        };
+    let graph_a = make_graph(
+        wt::TABLE_POSITION,
+        position,
+        "wavetable-scan",
+        "wavetable-scan-marker",
+        accent,
+    );
+    let graph_b = make_graph(
+        wt::B_POSITION,
+        position_b,
+        "wavetable-scan-b",
+        "wavetable-scan-marker-b",
+        theme::color_in(theme, PaletteRole::Primary),
+    );
     let heading = |name: &'static str| {
         div()
             .text_size(px(10.))
@@ -193,16 +237,18 @@ pub(super) fn render_body(
             view.device_panel.expanded_wavetable = (!expanded).then_some(id);
             cx.notify();
         }));
-    let oscillator = div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .h_full()
-        .gap(px(3.))
-        .child(row().child(heading(label)).child(switch))
-        .child(device_composition::plot(theme, graph))
-        .child(row().child(heading("interpolation")).child(interpolation));
+    let oscillator = |header: Div, graph: Div, controls: [Div; 5]| {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .gap(px(3.))
+            .child(header)
+            .child(device_composition::plot(theme, graph))
+            .child(row().children(controls))
+    };
     let amp = div()
         .flex()
         .flex_col()
@@ -231,21 +277,34 @@ pub(super) fn render_body(
             )
             .size_full(),
         ))
-        .child(row().child(attack_dial).child(release_dial));
+        .child(row().child(attack_dial).child(release_dial))
+        .child(interpolation);
     let output = div()
         .flex()
         .flex_col()
         .h_full()
         .items_center()
         .justify_between()
-        .child(scan)
+        .child(sub)
         .child(gain)
         .child(heading("voices"))
         .child(voices);
     device_composition::body(theme)
         .gap(px(5.))
         .py(px(3.))
-        .child(oscillator)
+        .child(oscillator(
+            row()
+                .child(heading("osc a"))
+                .child(heading(label))
+                .child(switch),
+            graph_a,
+            controls_a,
+        ))
+        .child(oscillator(
+            row().child(heading("osc b")).child(heading(label)),
+            graph_b,
+            controls_b,
+        ))
         .child(
             device_composition::dense_rail(theme, amp)
                 .w(px(150.))

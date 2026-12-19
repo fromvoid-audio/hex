@@ -118,6 +118,7 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         attack_seconds: 0.005,
         release_seconds: 0.04,
         interpolation: WavetableInterpolation::Linear,
+        mix: Default::default(),
         voice_limit: 8,
     };
     let native = authored
@@ -165,7 +166,7 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         NativeDeviceState::new(WAVETABLE_TYPE_ID, 0, patched.payload().to_vec()).unwrap_err(),
         DeviceContractError::InvalidStateVersion
     );
-    let mut historical = patched.payload().to_vec();
+    let mut historical = patched.payload()[..28].to_vec();
     historical[..4].copy_from_slice(b"HWT1");
     let legacy = NativeDeviceState::new(WAVETABLE_TYPE_ID, 1, historical)
         .unwrap()
@@ -176,7 +177,7 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         patched
     );
     let mut invalid_factory = patched.payload().to_vec();
-    invalid_factory[..4].copy_from_slice(b"HWF2");
+    invalid_factory[..4].copy_from_slice(b"HWF3");
     assert_eq!(
         WavetableState::decode_payload(&invalid_factory),
         Err(DeviceContractError::MalformedState)
@@ -185,7 +186,7 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         WavetableState::decode_versioned(1, patched.payload()),
         Err(DeviceContractError::MalformedState)
     );
-    let newer = NativeDeviceState::new(WAVETABLE_TYPE_ID, 3, patched.payload().to_vec())
+    let newer = NativeDeviceState::new(WAVETABLE_TYPE_ID, 4, patched.payload().to_vec())
         .unwrap()
         .with_asset_references(patched.asset_references().to_vec())
         .unwrap();
@@ -262,6 +263,7 @@ fn independent_pitch_table_position_interpolation_spectral_and_partition_oracle(
                 attack_seconds: 0.0,
                 release_seconds: 0.005, // 240 frames
                 interpolation: mode,
+                mix: Default::default(),
                 voice_limit: 8,
             }
             .to_native_with_asset(ref_for(1, 7))
@@ -378,6 +380,7 @@ fn bounded_voices_stealing_held_overflow_and_stale_resource_refusal() {
         attack_seconds: 0.0,
         release_seconds: 0.01, // 480 frames
         interpolation: WavetableInterpolation::Linear,
+        mix: Default::default(),
         voice_limit: 1,
     }
     .to_native_with_asset(ref_for(1, 9))
@@ -525,6 +528,7 @@ fn span_rendering_pitch_bend_cc121_and_fading_are_bit_exact_across_block_partiti
         attack_seconds: 0.001,
         release_seconds: 0.005,
         interpolation: WavetableInterpolation::CubicHermite,
+        mix: Default::default(),
         voice_limit: 2,
     }
     .to_native_with_asset(ref_for(1, 11))
@@ -708,6 +712,7 @@ fn precomputed_cubic_polyphonic_matches_single_voice_oracle_bit_for_bit() {
             attack_seconds: 0.0,
             release_seconds: 0.05,
             interpolation: WavetableInterpolation::CubicHermite,
+            mix: Default::default(),
             voice_limit: 16,
         }
         .to_native_with_asset(ref_for(1, 77))
@@ -818,6 +823,7 @@ fn wavetable_mixes_additively_into_nonzero_buffer_across_quiescent_and_active_bl
         attack_seconds: 0.0,
         release_seconds: 0.005,
         interpolation: WavetableInterpolation::Linear,
+        mix: Default::default(),
         voice_limit: 2,
     }
     .to_native_with_asset(ref_for(1, 11))
@@ -885,6 +891,7 @@ fn wavetable_per_note_mpe_timbre_and_pressure_modulate_targeted_voice_only() {
         attack_seconds: 0.0,
         release_seconds: 0.05,
         interpolation: WavetableInterpolation::Linear,
+        mix: Default::default(),
         voice_limit: 4,
     }
     .to_native_with_asset(ref_for(1, 88))
@@ -1021,4 +1028,104 @@ fn inserted_wavetable_plays_without_media_and_releases() {
         assert!(dft_magnitude(&high, 5_760., 48_000) < 0.001);
     }
     assert!(spectra[0] < 0.001 && spectra[1] > 0.05, "{spectra:?}");
+}
+
+#[test]
+fn independent_stereo_oscillators_and_sub_survive_recall_and_block_splits() {
+    let def = &WAVETABLE_DEFINITION;
+    let tuning = TuningTable::default();
+    let resources = &EMPTY_DEVICE_RESOURCES;
+    let context = DevicePreparationContext {
+        sample_rate: 48000,
+        tuning: &tuning,
+        resources,
+    };
+    let mut patch = def.default_state().unwrap();
+    // Pan A hard left, B hard right one octave up. Sub remains centered.
+    for (name, value) in [
+        ("a pan", -1.),
+        ("b pan", 1.),
+        ("b position", 0.),
+        ("b level", 0.6),
+        ("b coarse", 12.),
+        ("sub level", 0.3),
+    ] {
+        let id = def
+            .descriptors()
+            .iter()
+            .find(|p| p.label.as_str() == name)
+            .expect("independent oscillator control")
+            .id;
+        patch = def
+            .patch_parameter(&patch, id, ParameterValue::Float(value))
+            .unwrap();
+        assert_eq!(
+            def.read_parameter(&patch, id).unwrap(),
+            ParameterValue::Float(value)
+        );
+    }
+    let recalled = def.migrate_state(&patch).unwrap();
+    assert_eq!(patch, recalled);
+    let factory = def
+        .prepare_instrument(&recalled, &context)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+    let event = NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 69,
+        velocity: 127,
+    };
+    let render = |split: usize| {
+        let mut rt = factory.create_runtime();
+        let mut out = vec![[0.; 2]; 4800];
+        for (i, dst) in out.chunks_mut(split).enumerate() {
+            rt.process_block(
+                if i == 0 {
+                    std::slice::from_ref(&event)
+                } else {
+                    &[]
+                },
+                dst,
+                resources,
+            );
+        }
+        out
+    };
+    let audio = render(4800);
+    assert_eq!(audio, render(71));
+    let magnitude = |channel: usize, hz| {
+        dft_magnitude(
+            &audio[2400..].iter().map(|f| f[channel]).collect::<Vec<_>>(),
+            hz,
+            48000,
+        )
+    };
+    assert!(magnitude(0, 440.) > 0.9 && magnitude(1, 440.) < 0.001);
+    assert!(magnitude(1, 880.) > 0.5 && magnitude(0, 880.) < 0.001);
+    for channel in 0..2 {
+        assert!((magnitude(channel, 220.) - 0.3).abs() < 0.001);
+    }
+}
+
+#[test]
+fn version_two_factory_preserves_single_oscillator_and_rejects_bad_mix() {
+    let old = NativeDeviceState::new(
+        WAVETABLE_TYPE_ID,
+        2,
+        vec![
+            72, 87, 70, 50, 1, 16, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 63, 111, 18, 3, 59, 10,
+            215, 163, 60,
+        ],
+    )
+    .unwrap();
+    let migrated = WAVETABLE_DEFINITION.migrate_state(&old).unwrap();
+    assert_eq!(migrated, WAVETABLE_DEFINITION.default_state().unwrap());
+    assert_eq!(migrated.state_version(), 3);
+    let mut broken = migrated.payload().to_vec();
+    broken[28..32].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert!(WavetableState::decode_payload(&broken).is_err());
+    assert!(WavetableState::decode_versioned(2, &broken).is_err());
 }

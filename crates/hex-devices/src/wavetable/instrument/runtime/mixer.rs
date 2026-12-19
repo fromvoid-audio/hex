@@ -1,0 +1,162 @@
+//! Per-voice phase accumulators. Choose the anti-alias band after tuning
+//! and pitch expression, separately for each oscillator and control span.
+use super::*;
+use crate::wavetable::{WavetableInterpolation, instrument::bank::Tables};
+
+impl ActiveVoice {
+    // Preserve phase when a later automation span brings B or the sub into the mix.
+    pub(super) fn advance_muted_phases(&mut self, frames: u64) {
+        self.phase_b = self
+            .phase_b
+            .wrapping_add(self.effective_step.wrapping_mul(frames));
+        self.sub_phase = self
+            .sub_phase
+            .wrapping_add((self.effective_step / 2).wrapping_mul(frames));
+    }
+}
+
+struct Oscillator<'a> {
+    tables: DirectTables<'a>,
+    slice: TableSampleSlice,
+    step: u64,
+    gains: [f64; 2],
+}
+
+impl<'a> Oscillator<'a> {
+    fn new(
+        source: Tables<'a>,
+        base: u64,
+        position: f64,
+        level: f32,
+        pan: f32,
+        coarse: f32,
+        fine: f32,
+    ) -> Self {
+        let (size, count) = source.geometry();
+        let semitones = f64::from(coarse) + f64::from(fine) * 0.01;
+        let step = if semitones == 0. {
+            base
+        } else {
+            ((base as f64 * (semitones / 12.).exp2()).round() as u64).clamp(1, i64::MAX as u64)
+        };
+        let (a, b, morph) = table_indices(count, position);
+        let slice = TableSampleSlice {
+            base_a: a * size,
+            base_b: b * size,
+            morph,
+            frame_size: size,
+            mask: size - 1,
+            phase_scale: size as f64 / TWO_POW_64,
+        };
+        let level = f64::from(level);
+        let pan = f64::from(pan);
+        Self {
+            tables: DirectTables::from_pcm(source.pcm(step), slice),
+            slice,
+            step,
+            gains: [level * (1. - pan.max(0.)), level * (1. + pan.min(0.))],
+        }
+    }
+    fn next(&self, phase: &mut u64, mode: WavetableInterpolation) -> [f64; 2] {
+        let scaled = *phase as f64 * self.slice.phase_scale;
+        *phase = phase.wrapping_add(self.step);
+        if self.gains == [0.; 2] {
+            return [0.; 2];
+        }
+        let floor = scaled.floor();
+        let sample = self.tables.sample(
+            self.slice,
+            (floor as usize) & self.slice.mask,
+            scaled - floor,
+            mode,
+            self.slice.morph != 0.,
+            PrecomputedCubic::None,
+        );
+        [sample[0] * self.gains[0], sample[1] * self.gains[1]]
+    }
+}
+
+pub(super) enum Gain<'a> {
+    Held(Option<&'a NativeInstrumentOccurrenceGain>, usize),
+    Stolen(u64, f64),
+}
+
+impl WavetableInstrumentRuntime {
+    pub(super) fn render_mix(
+        ctx: &VoiceChunkContext<'_>,
+        source: Tables<'_>,
+        voice: &mut ActiveVoice,
+        gain: Gain<'_>,
+        acc: &mut [[f64; 2]],
+    ) -> bool {
+        let p = ctx.prepared;
+        let [
+            a_level,
+            a_pan,
+            a_coarse,
+            a_fine,
+            b_position,
+            b_level,
+            b_pan,
+            b_coarse,
+            b_fine,
+            sub_level,
+        ] = p.mix.0;
+        let timbre = 0.5 * f64::from(voice.timbre) / 127.;
+        let a = Oscillator::new(
+            source,
+            voice.effective_step,
+            (p.table_position + timbre).min(1.),
+            a_level,
+            a_pan,
+            a_coarse,
+            a_fine,
+        );
+        let b = Oscillator::new(
+            source,
+            voice.effective_step,
+            (f64::from(b_position) + timbre).min(1.),
+            b_level,
+            b_pan,
+            b_coarse,
+            b_fine,
+        );
+        let scale = f64::from(voice.velocity) / 127.
+            * p.master_gain
+            * ctx.midi_gain
+            * voice.pressure_gain();
+        for (i, dst) in acc.iter_mut().enumerate() {
+            let extra = match gain {
+                Gain::Held(entry, start) => {
+                    entry.map_or(1., |entry| entry.value_at_offset((start + i) as u64))
+                }
+                Gain::Stolen(start, frozen) => {
+                    frozen
+                        * (1. - voice.age.saturating_sub(start) as f64 / p.steal_fade_frames as f64)
+                }
+            };
+            let level = scale * extra * Self::envelope_level_for(p, voice);
+            let sample_a = a.next(&mut voice.phase, p.interpolation);
+            let sample_b = b.next(&mut voice.phase_b, p.interpolation);
+            let sub = if sub_level > 0. {
+                f64::from(sub_level)
+                    * (voice.sub_phase as f64 * (std::f64::consts::TAU / TWO_POW_64)).sin()
+            } else {
+                0.
+            };
+            voice.sub_phase = voice.sub_phase.wrapping_add(voice.effective_step / 2);
+            for channel in 0..2 {
+                dst[channel] += (sample_a[channel] + sample_b[channel] + sub) * level;
+            }
+            voice.age = voice.age.saturating_add(1);
+            if voice
+                .gate_age
+                .is_some_and(|gate| voice.age.saturating_sub(gate) >= p.release_frames)
+                || matches!(gain,Gain::Stolen(start,_) if voice.age.saturating_sub(start)>=p.steal_fade_frames)
+            {
+                return false;
+            }
+        }
+        true
+    }
+}

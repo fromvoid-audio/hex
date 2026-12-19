@@ -172,6 +172,7 @@ fn wavetable_arrangement_session_loop_seek_stop_replacement_refusal_and_history(
         attack_seconds: 0.0,
         release_seconds: 0.005,
         interpolation: WavetableInterpolation::CubicHermite,
+        mix: Default::default(),
         voice_limit: 8,
     }
     .to_native_with_asset(ref_a)
@@ -344,6 +345,7 @@ fn wavetable_arrangement_session_loop_seek_stop_replacement_refusal_and_history(
         attack_seconds: 0.0,
         release_seconds: 0.005,
         interpolation: WavetableInterpolation::CubicHermite,
+        mix: Default::default(),
         voice_limit: 8,
     }
     .to_native_with_asset(DeviceAssetReference {
@@ -374,6 +376,7 @@ fn wavetable_arrangement_session_loop_seek_stop_replacement_refusal_and_history(
         attack_seconds: 0.0,
         release_seconds: 0.005,
         interpolation: WavetableInterpolation::CubicHermite,
+        mix: Default::default(),
         voice_limit: 8,
     }
     .to_native_with_asset(DeviceAssetReference {
