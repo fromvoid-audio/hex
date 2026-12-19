@@ -862,11 +862,13 @@ mod tests {
             StorageError::RecoveryBackupPublished { path, .. } if path == &target
         ));
         assert!(error.to_string().contains("recovery copy"));
+        token
+            .check_unchanged(&target)
+            .expect("exact original bytes");
         assert_eq!(load(&target).expect("old target remains"), previous);
-        assert_eq!(
-            load_recovery(&target).expect("duplicate recovery").project,
-            previous
-        );
+        let recovery = load_recovery(&target).expect("duplicate recovery");
+        assert_eq!(recovery.project, previous);
+        assert_eq!(recovery.token.bytes(), token.bytes());
     }
 
     #[test]
