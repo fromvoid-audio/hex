@@ -312,9 +312,10 @@ impl Plan {
                             .ok_or(Invalid("alias trim member missing"))?
                             .preview_edge_trim(*edge, *beat)?
                             .source_prefix(),
-                        Some(MidiCommand::UpdateMidiNotesWithSourcePrefix { prefix, .. }) => {
-                            *prefix
-                        }
+                        Some(
+                            MidiCommand::UpdateMidiNotesWithSourcePrefix { prefix, .. }
+                            | MidiCommand::EditMidiNotesWithSourcePrefix { prefix, .. },
+                        ) => *prefix,
                         _ => BeatTime::ZERO,
                     };
                     let stretch = match command.as_midi() {

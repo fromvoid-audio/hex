@@ -228,6 +228,7 @@ impl Command {
                 | MidiCommand::SetMidiPatternLength { clip, .. }
                 | MidiCommand::EditMidiNotes { clip, .. }
                 | MidiCommand::EditMidiNotesWithSourceExtent { clip, .. }
+                | MidiCommand::EditMidiNotesWithSourcePrefix { clip, .. }
                 | MidiCommand::DuplicateMidiSourceRange { clip, .. }
                 | MidiCommand::UpdateMidiNotes { clip, .. }
                 | MidiCommand::UpdateMidiNotesWithSourceExtent { clip, .. }

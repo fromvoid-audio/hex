@@ -292,8 +292,15 @@ fn stroke_point(
     }
     let fraction = f64::from(local_x / bounds.width);
     let offset = (fraction * context.view_span as f64) as u64;
-    let beat_raw = u64::try_from(context.view_start.checked_add(i128::from(offset))?).ok()?;
-    let length = context.authoring_length()?;
+    let prefix = context.authoring_prefix()?;
+    let beat_raw = u64::try_from(
+        context
+            .view_start
+            .checked_add(i128::from(offset))?
+            .checked_add(i128::from(prefix))?,
+    )
+    .ok()?;
+    let length = context.authoring_length()?.checked_add(prefix)?;
     let beat_raw = if clamp_to_bounds {
         beat_raw.min(length.checked_sub(1)?)
     } else {

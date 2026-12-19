@@ -21,6 +21,7 @@ pub(super) struct BaselineIndex {
 pub(super) fn build_interval_index(
     baseline: &[BaselineNote],
     clip_length: u64,
+    prefix: u64,
 ) -> Result<BaselineIndex, StrokeError> {
     let mut intervals = Vec::new();
     intervals
@@ -47,8 +48,9 @@ pub(super) fn build_interval_index(
             .ok_or(StrokeError::InvalidBaseline)?;
         intervals.push(Interval {
             id: note.id,
-            start: note.start,
-            end,
+            // The caller has reserved prefix headroom for the entire source.
+            start: note.start + prefix,
+            end: end + prefix,
             pitch: note.pitch,
         });
     }

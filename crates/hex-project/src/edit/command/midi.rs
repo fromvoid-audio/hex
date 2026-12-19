@@ -180,6 +180,14 @@ pub enum MidiCommand {
         remove: Vec<NoteId>,
         insert: Vec<MidiNoteInsert>,
     },
+    /// Insert in translated source coordinates, shifting existing material and
+    /// markers by the same prefix without changing the playback window.
+    EditMidiNotesWithSourcePrefix {
+        clip: ClipId,
+        prefix: crate::BeatTime,
+        remove: Vec<NoteId>,
+        insert: Vec<MidiNoteInsert>,
+    },
     /// Duplicate positive intersections with a source-local half-open time range
     /// immediately after that range. Stored note order determines fresh-ID order;
     /// canonical same-pitch overwrite applies at the destination. Source length
@@ -216,7 +224,7 @@ pub enum MidiCommand {
         clip: ClipId,
         notes: Vec<MidiNoteUpdate>,
     },
-    /// Translate an Arrangement MIDI source by a positive prefix, then apply
+    /// Translate a MIDI source by a positive prefix, then apply
     /// stable note updates in the rebased storage coordinates. At least one
     /// requested onset must be inside the new prefix. Placement, direction and
     /// elapsed windows stay fixed, including those of linked clips.

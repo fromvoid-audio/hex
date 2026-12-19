@@ -53,7 +53,7 @@ pub(super) enum Frozen {
     /// origin changes and audition.
     Nudge,
     Group(GroupGesture),
-    Creation(MidiNoteInsert),
+    Creation((MidiNoteInsert, u64)),
     Velocity(super::midi_velocity::Gesture),
     Stroke(Arc<super::midi_stroke::StrokePreview>),
     NoteExpression {
@@ -79,6 +79,7 @@ impl Frozen {
                     Some(
                         MidiCommand::EditMidiNotes { insert, .. }
                             | MidiCommand::EditMidiNotesWithSourceExtent { insert, .. }
+                            | MidiCommand::EditMidiNotesWithSourcePrefix { insert, .. }
                     ) if !insert.is_empty()
                 ) =>
             {
@@ -211,6 +212,20 @@ impl Pending {
                     insert: i,
                 },
             ) => (clip, remove, insert) == (c, r, i),
+            (
+                MidiCommand::EditMidiNotesWithSourcePrefix {
+                    clip,
+                    prefix,
+                    remove,
+                    insert,
+                },
+                MidiCommand::EditMidiNotesWithSourcePrefix {
+                    clip: c,
+                    prefix: p,
+                    remove: r,
+                    insert: i,
+                },
+            ) => (clip, prefix, remove, insert) == (c, p, r, i),
             (
                 MidiCommand::SetMidiNoteExpression {
                     clip,
@@ -432,11 +447,11 @@ impl EditorView {
 
     /// Held input and accepted display custody are distinct. Only the existing
     /// ordinary receipt/source owner can retire a released creation preview.
-    pub(super) fn displayed_midi_creation(&self) -> Option<MidiNoteInsert> {
+    pub(super) fn displayed_midi_creation(&self) -> Option<(MidiNoteInsert, u64)> {
         self.midi_editor
             .creation
             .as_ref()
-            .map(|c| c.preview)
+            .map(|c| (c.preview, c.prefix))
             .or_else(|| {
                 self.midi_editor
                     .pending_drag
@@ -565,8 +580,10 @@ impl EditorView {
             if !completed_clips.contains(&pending.clip) {
                 completed_clips.push(pending.clip);
             }
-            if let Some(MidiCommand::UpdateMidiNotesWithSourcePrefix { clip, prefix, .. }) =
-                pending.command.as_midi()
+            if let Some(
+                MidiCommand::UpdateMidiNotesWithSourcePrefix { clip, prefix, .. }
+                | MidiCommand::EditMidiNotesWithSourcePrefix { clip, prefix, .. },
+            ) = pending.command.as_midi()
                 && self
                     .state
                     .as_ref()

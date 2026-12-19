@@ -128,27 +128,36 @@ fn draw_and_erase_own_input_then_handoff_preview_without_holding_capture(cx: &mu
         history(&editor, &visual, &before);
     }
 }
+// Keep independent cancellation paths parallel while exercising both draw
+// and erase with a fresh window for every case.
 #[gpui::test]
-fn draw_input_loss_never_submits_a_partial_or_stale_stroke_or_leaks_release(
-    cx: &mut TestAppContext,
-) {
+fn draw_input_loss_pointer(cx: &mut TestAppContext) {
+    check_draw_input_loss(cx, &["button", "invalid", "outside"]);
+}
+
+#[gpui::test]
+fn draw_input_loss_focus(cx: &mut TestAppContext) {
+    check_draw_input_loss(cx, &["escape", "focus", "window"]);
+}
+
+#[gpui::test]
+fn draw_input_loss_source(cx: &mut TestAppContext) {
+    check_draw_input_loss(cx, &["source", "generation", "revision"]);
+}
+
+#[gpui::test]
+fn draw_input_loss_layout(cx: &mut TestAppContext) {
+    check_draw_input_loss(cx, &["bounds", "hidden"]);
+}
+
+#[gpui::test]
+fn draw_input_loss_mode(cx: &mut TestAppContext) {
+    check_draw_input_loss(cx, &["snap", "pitch", "mode"]);
+}
+
+fn check_draw_input_loss(cx: &mut TestAppContext, losses: &[&str]) {
     for erase in [false, true] {
-        for loss in [
-            "button",
-            "escape",
-            "focus",
-            "invalid",
-            "source",
-            "generation",
-            "revision",
-            "bounds",
-            "hidden",
-            "window",
-            "snap",
-            "pitch",
-            "mode",
-            "outside",
-        ] {
+        for &loss in losses {
             let cx = &mut cx.new_app();
             let (mut visual, editor, _environment, actions) = open(cx, erase);
             let before =

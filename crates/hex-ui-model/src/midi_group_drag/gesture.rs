@@ -216,7 +216,7 @@ impl GroupGesture {
             snapped_pos - i128::from(self.anchor_pos)
         };
         let (desired_delta, source_prefix) =
-            if !self.copy && matches!(self.kind, HitKind::Move | HitKind::ResizeLeading) {
+            if matches!(self.kind, HitKind::Move | HitKind::ResizeLeading) {
                 let first = self
                     .originals
                     .iter()
@@ -358,7 +358,7 @@ impl GroupGesture {
             snapped_to_grid,
             delta: i128::from(note.preview.start) - i128::from(note.original.start),
             pitch_delta: i16::from(note.preview.pitch) - i16::from(note.original.pitch),
-            source_prefix: 0,
+            source_prefix: note.source_prefix,
         }))
     }
 

@@ -693,6 +693,7 @@ impl BounceLock {
             | MidiCommand::EditMidiNotesWithExpression { clip: id, .. }
             | MidiCommand::EditMidiNotes { clip: id, .. }
             | MidiCommand::EditMidiNotesWithSourceExtent { clip: id, .. }
+            | MidiCommand::EditMidiNotesWithSourcePrefix { clip: id, .. }
             | MidiCommand::DuplicateMidiSourceRange { clip: id, .. }
             | MidiCommand::UpdateMidiNotes { clip: id, .. }
             | MidiCommand::UpdateMidiNotesWithSourceExtent { clip: id, .. }

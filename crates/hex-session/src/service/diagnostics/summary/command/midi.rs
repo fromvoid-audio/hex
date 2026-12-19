@@ -140,6 +140,14 @@ pub(super) fn midi_command(value: &MidiCommand) -> Description {
         } => {
             describe!("edit_midi_notes_with_source_extent"; ["clip" => clip.value(), "remove_count" => remove.len(), "insert_count" => insert.len()]; omitted="")
         }
+        MidiCommand::EditMidiNotesWithSourcePrefix {
+            clip,
+            prefix,
+            remove,
+            insert,
+        } => {
+            describe!("edit_midi_notes_with_source_prefix"; ["clip" => clip.value(), "prefix_beats_q32" => prefix.raw(), "remove_count" => remove.len(), "insert_count" => insert.len()]; omitted="")
+        }
         MidiCommand::DuplicateMidiSourceRange { clip, start, end } => {
             describe!("duplicate_midi_source_range"; ["clip" => clip.value(), "start_beats_q32" => start.raw(), "end_beats_q32" => end.raw()]; omitted="")
         }

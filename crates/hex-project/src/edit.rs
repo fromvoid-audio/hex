@@ -67,6 +67,30 @@ impl Project {
                 prefix,
                 notes,
             } => crate::midi_source_prefix::apply(self, clip, prefix, notes),
+            MidiCommand::EditMidiNotesWithSourcePrefix {
+                clip,
+                prefix,
+                remove,
+                insert,
+            } => {
+                if insert.len() > crate::MAX_NOTES || remove.len() > crate::MAX_NOTES {
+                    return Err(Invalid("invalid midi edit batch size"));
+                }
+                crate::midi_source_prefix::prepend(
+                    self,
+                    clip,
+                    prefix,
+                    insert.iter().map(|n| n.start).min(),
+                )?;
+                crate::midi::apply(
+                    self,
+                    MidiCommand::EditMidiNotesWithSourceExtent {
+                        clip,
+                        remove,
+                        insert,
+                    },
+                )
+            }
             other => crate::midi::apply(self, other),
         }
     }

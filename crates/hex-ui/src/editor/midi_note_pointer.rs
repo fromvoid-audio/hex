@@ -269,18 +269,28 @@ impl EditorView {
                         });
                 if g.is_copy() {
                     match g.copied_notes() {
-                        Ok(insert) => self.submit_midi_drag_preview_with_audition(
-                            clip,
-                            crate::editor::midi_pending_drag::Frozen::Group(g),
-                            Command::from(
+                        Ok(insert) => {
+                            let command = if g.source_prefix() > 0 {
+                                hex_project::MidiCommand::EditMidiNotesWithSourcePrefix {
+                                    clip,
+                                    prefix: BeatTime::from_raw(g.source_prefix()),
+                                    remove: Vec::new(),
+                                    insert,
+                                }
+                            } else {
                                 hex_project::MidiCommand::EditMidiNotesWithSourceExtent {
                                     clip,
                                     remove: Vec::new(),
                                     insert,
-                                },
-                            ),
-                            already_auditioned,
-                        ),
+                                }
+                            };
+                            self.submit_midi_drag_preview_with_audition(
+                                clip,
+                                crate::editor::midi_pending_drag::Frozen::Group(g),
+                                Command::from(command),
+                                already_auditioned,
+                            )
+                        }
                         Err(error) => self.error = Some(error.into()),
                     }
                 } else {
