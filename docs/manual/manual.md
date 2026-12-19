@@ -499,7 +499,7 @@ audio and fades first. stop cells and looped console audio cannot be swapped.
 
 ![intro, verse, chorus and outro in the demo. each play triangle starts its passage. the colored header beside it is the drag target.](images/structure.png){width=100%}
 
-look beside **main** at the bottom of the arranger. each scene header spans a passage across all tracks. the [demo arrangement](#build-a-song-by-rearranging-scenes) shows four passages. the flags above the tracks are locators.
+look beside **main** at the bottom of the arranger. each scene header spans a passage across all tracks. the [demo arrangement](#build-a-song-by-rearranging-scenes) shows four passages. the flags above the tracks are locators. each locator inside a scene also has a play triangle near the bottom of **main**, aligned with its vertical line. click it to start there, or to jump on the next launch quantization boundary during playback. if the row is collapsed, make it taller to show the triangles.
 
 to check a join, stop playback and right-click the first of two touching scene headers. choose **audition transition to next scene**. hex zooms in and repeats up to one second on each side through the browser preview output. edit the seam or clips as usual. the excerpt refreshes after each committed edit. press escape or click **end transition** to restore your previous view. your edits stay in place and the audition leaves the saved loop alone.
 

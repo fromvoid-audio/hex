@@ -133,7 +133,8 @@ impl EditorView {
                 .inset_0(),
             )
             .children(self.arrangement_tool_cursor_layer())
-            .children([self.locator_lines(viewport, 0.0, "locator-main-line", active_theme)]);
+            .children([self.locator_lines(viewport, 0.0, "locator-main-line", active_theme)])
+            .children(self.main_locator_handles(viewport, cx));
         let row = div()
             .on_scroll_wheel(cx.listener(|view, event: &ScrollWheelEvent, _, cx| {
                 view.resize_row_wheel(None, event, cx);

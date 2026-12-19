@@ -212,27 +212,10 @@ impl EditorView {
         {
             return;
         }
-        if self.timeline_nav.locators.committed.is_some() {
-            let playing = self
-                .audio_status()
-                .is_some_and(|status| status.playing.load(Acquire));
-            if !drag.moved
-                && !drag.click_disqualified
-                && let Some(source) = self.locator_play_source()
-            {
-                let quantization = self.session_grid.quantization;
-                if playing && quantization != hex_engine::LaunchQuantization::Immediate {
-                    self.request_committed_locator_seek(drag.frame, source, Some(quantization));
-                } else {
-                    self.queue_applied_source_play(drag.frame, source, true);
-                }
-                return;
-            }
-            self.status = "locator playback is waiting for the current edit".into();
-            return;
-        }
         if !drag.moved && !drag.click_disqualified {
-            self.launch_locator(drag.frame);
+            self.launch_visible_locator(drag.frame);
+        } else if self.timeline_nav.locators.committed.is_some() {
+            self.status = "locator playback is waiting for the current edit".into();
         } else if drag.preview != drag.frame && self.locator_edit_available() {
             self.timeline_nav.locators.pending = Some(Pending {
                 receipt: Receipt::new(drag.source.generation),
@@ -248,6 +231,123 @@ impl EditorView {
                 self.timeline_nav.locators.refuse();
             }
         }
+    }
+
+    fn launch_visible_locator(&mut self, frame: u64) {
+        if self.timeline_nav.locators.committed.is_some() {
+            let playing = self
+                .audio_status()
+                .is_some_and(|status| status.playing.load(Acquire));
+            if let Some(source) = self.locator_play_source() {
+                let quantization = self.session_grid.quantization;
+                if playing && quantization != hex_engine::LaunchQuantization::Immediate {
+                    self.request_committed_locator_seek(frame, source, Some(quantization));
+                } else {
+                    self.queue_applied_source_play(frame, source, true);
+                }
+                return;
+            }
+            self.status = "locator playback is waiting for the current edit".into();
+            return;
+        }
+        self.launch_locator(frame);
+    }
+
+    pub(in crate::editor) fn pointer_hits_main_locator(
+        &self,
+        point: gpui::Point<gpui::Pixels>,
+    ) -> bool {
+        self.timeline_nav
+            .locators
+            .main_handle_bounds
+            .iter()
+            .any(|bounds| bounds.contains(&point))
+    }
+
+    /// The main lane captures pointer presses before buttons get a chance to
+    /// consume them. Exclude only the actual painted handles from scene edits.
+    pub(in crate::editor) fn main_locator_handles(
+        &mut self,
+        viewport: Viewport,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        self.timeline_nav.locators.main_handle_bounds.clear();
+        let sections = &self.timeline_nav.sections;
+        if sections.held()
+            || sections.pending()
+            || sections.naming()
+            || self.main_track_height() < crate::editor::clip_name::CLIP_NAME_HEIGHT + 20.0
+        {
+            return None;
+        }
+        let revision = self.locator_state()?.revision;
+        let markers = self.timeline_nav.locators.visible(viewport);
+        let theme = theme::ActiveTheme::get(cx);
+        let entity = cx.entity();
+        let mut handles = markers
+            .iter()
+            .filter(|row| row.color.is_some())
+            .map(|row| {
+                let source = Source {
+                    generation: self.project_generation,
+                    revision,
+                    id: row.id,
+                };
+                let frame = row.frame;
+                let x = position(
+                    self.timeline_nav.locators.preview_frame(row.id, frame),
+                    viewport,
+                );
+                let name = row.name.clone();
+                let id = row.id.value();
+                hex_widgets::action(theme::text("▶"), theme::action_style(theme))
+                    .id(("locator-main-play", id))
+                    .debug_selector(move || format!("locator-main-play-{id}"))
+                    .absolute()
+                    .left(relative(x))
+                    .ml(px(-7.0))
+                    .bottom(px(4.0))
+                    .size(px(15.0))
+                    .rounded_full()
+                    .text_size(px(8.0))
+                    .line_height(px(12.0))
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| crate::editor::transport::MiniTooltip {
+                            kind: crate::tooltips::Kind::Identification,
+                            description: format!("play from {name}").into(),
+                        })
+                        .into()
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        cx.stop_propagation();
+                        if source.current(view)
+                            && view.locator_controls_available()
+                            && !view.persistence.opening_project
+                            && !view.persistence.close_prompt_open
+                            && !view.timeline_nav.sections.held()
+                            && !view.timeline_nav.sections.pending()
+                        {
+                            view.focus.focus(window);
+                            view.launch_visible_locator(frame);
+                            cx.notify();
+                        }
+                    }))
+            })
+            .peekable();
+        handles.peek()?;
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .overflow_hidden()
+                .children(handles)
+                .on_children_prepainted(move |bounds, _, cx| {
+                    entity.update(cx, |view, _| {
+                        view.timeline_nav.locators.main_handle_bounds = bounds
+                    });
+                }),
+        )
     }
 
     pub(super) fn launch_locator(&mut self, frame: u64) {

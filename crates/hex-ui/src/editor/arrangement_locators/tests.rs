@@ -2373,3 +2373,87 @@ fn review_drag_follows_grid_live_modifiers_and_release(cx: &mut TestAppContext) 
     drop(visual);
     fixture.finish(cx);
 }
+
+#[gpui::test]
+fn main_locator_play_handles_start_and_queue_inside_scenes(cx: &mut TestAppContext) {
+    use crate::editor::arrangement_seek::SeekKind;
+    use hex_engine::LaunchQuantization;
+    let mut fixture = crate::editor::worker_ui_fixture::open_with_section_support(
+        cx,
+        vec![
+            Command::from(hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 96_000,
+                enabled: true,
+            }),
+            Command::from(hex_project::SectionCommand::AddArrangementSection {
+                name: "drop".into(),
+                color: hex_project::ElementColor::Blue,
+                start: hex_project::BeatTime::from_quarters(0).unwrap(),
+                end: hex_project::BeatTime::from_quarters(4).unwrap(),
+            }),
+            Command::from(hex_project::SectionCommand::AddArrangementLocator { frame: 23_960 }),
+            Command::from(hex_project::SectionCommand::AddArrangementLocator { frame: 48_000 }),
+            Command::from(hex_project::SectionCommand::AddArrangementLocator { frame: 120_000 }),
+        ],
+        false,
+        true,
+    );
+    let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+    let [first, second, outside] = fixture.editor.update(&mut visual, |view, cx| {
+        view.viewport = Some(Viewport {
+            start: 0,
+            length: 144_000,
+        });
+        view.session_grid.quantization = LaunchQuantization::Quarter;
+        let locators = view.state.as_ref().unwrap().project.arrangement_locators();
+        cx.notify();
+        [locators[0].id(), locators[1].id(), locators[2].id()]
+    });
+    visual.run_until_parked();
+    let outside_play = Box::leak(format!("locator-main-play-{}", outside.value()).into_boxed_str());
+    assert!(visual.debug_bounds(outside_play).is_none());
+    for id in [first, second] {
+        let handle = bounds(&mut visual, "locator-main-play", id);
+        let line = bounds(&mut visual, "locator-main-line", id);
+        assert!((handle.center().x - line.center().x).abs() <= px(1.0));
+    }
+    fixture.editor.update(&mut visual, |view, cx| {
+        view.viewport = Some(Viewport {
+            start: 12_000,
+            length: 60_000,
+        });
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let line = bounds(&mut visual, "locator-main-line", first);
+    let first = bounds(&mut visual, "locator-main-play", first).center();
+    let second = bounds(&mut visual, "locator-main-play", second).center();
+    let scene = visual.debug_bounds("arrangement-section-0").unwrap();
+    assert!(scene.contains(&first) && scene.contains(&second));
+    assert!(first.x < second.x);
+    assert!((first.x - line.center().x).abs() <= px(1.0));
+    assert_eq!(first.y, second.y);
+    visual.simulate_click(first, Modifiers::default());
+    fixture.backend.render(&mut [[0.0; 2]; 16]).unwrap();
+    fixture.editor.update(&mut visual, |view, cx| {
+        view.tick(cx);
+        assert_eq!(view.audio_status().unwrap().position.load(Acquire), 23_976);
+    });
+    visual.run_until_parked();
+    visual.simulate_mouse_down(second, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(second, MouseButton::Left, Modifiers::default());
+    fixture.editor.read_with(&visual, |view, _| {
+        assert!(view.interaction.edit_cursor.is_none());
+        assert!(view.timeline_nav.sections.selected_ids().is_empty());
+        let seek = view
+            .audio_pub
+            .prepared_seek
+            .as_ref()
+            .expect("queued locator seek");
+        assert!(matches!(
+            seek.kind,
+            SeekKind::Locator(LaunchQuantization::Quarter)
+        ));
+    });
+}
