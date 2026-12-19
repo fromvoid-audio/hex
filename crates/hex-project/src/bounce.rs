@@ -95,6 +95,12 @@ pub enum BounceSource {
 }
 #[derive(Clone, Debug)]
 pub enum BounceTarget {
+    /// Finite playback media before track effects. Source placements stay intact.
+    ConsoleScene {
+        section: crate::SectionId,
+        before: Option<crate::SceneId>,
+        range: TimeRange,
+    },
     Clips(Vec<ClipId>),
     /// Complete Arrangement/Console track bake. Requires in-place adoption; never
     /// derives its extent from a current clip or time selection. Groups print
@@ -163,9 +169,9 @@ impl BounceTarget {
     pub fn is_consolidate(&self) -> bool {
         matches!(self, Self::Consolidate { .. })
     }
-    /// True for pre-device clip renders (`AudioGroup` or `Consolidate`).
+    /// True for pre-effect clip and scene renders.
     pub fn is_clip_render(&self) -> bool {
-        self.is_audio_group() || self.is_consolidate()
+        self.is_audio_group() || self.is_consolidate() || matches!(self, Self::ConsoleScene { .. })
     }
     /// True for merge-into-existing-track bounces.
     pub fn is_merge_into(&self) -> bool {

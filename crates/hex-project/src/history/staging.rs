@@ -31,6 +31,7 @@ impl Project {
         if alias_changed {
             candidate.validate_aliases()?;
         }
+        candidate.sync_edited_scene_cells(self)?;
         candidate.sync_auto_first_section()?;
         candidate.validate_serial_units()?;
         candidate.validate_source_bindings()?;
@@ -236,6 +237,7 @@ fn validate_and_diff_candidate(
     scope: CommandValidationScope,
     alias_changed: bool,
 ) -> Result<bool, Invalid> {
+    candidate.sync_edited_scene_cells(before)?;
     Ok(match scope {
         CommandValidationScope::PureMixer => pure_mixer_changed(before, candidate),
         CommandValidationScope::TrackMixerAutomation(track) => {

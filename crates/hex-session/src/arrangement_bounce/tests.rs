@@ -3785,3 +3785,119 @@ fn sidechained_track_bounces_with_ducking_zero_key_bleed_and_undo() {
 mod group_bounces;
 #[path = "tests/parallel.rs"]
 mod parallel;
+
+#[test]
+fn captured_scene_launch_matches_arrangement_across_gaps_and_keeps_source_tracks() {
+    for hybrid in [false, true] {
+        capture_and_compare(hybrid);
+    }
+}
+
+fn capture_and_compare(hybrid: bool) {
+    let (mut session, midi_track, _) = fixture_at_rate(8_000);
+    let folder = Folder::new();
+    let path = folder.0.join("scene.wav");
+    grouping::write_fixture(&path, 8000, &[[0.25, -0.25]; 256]);
+    let track = if hybrid {
+        midi_track
+    } else {
+        let Created::Track(track) = session
+            .command(
+                hex_project::TrackCommand::AddTrack {
+                    name: "audio".into(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!()
+        };
+        track
+    };
+    let expected_cells = if hybrid { 1 } else { 2 };
+    for start in [512, 2600] {
+        let media = PreparedImport::new(
+            hex_media::decode_wav_file(&path, hex_media::Limits::new(65536, 4096)).unwrap(),
+        )
+        .unwrap();
+        session
+            .import_prepared_audio_clip_revision(media, track, start, None)
+            .unwrap();
+    }
+    let section = session.project().arrangement_sections()[0].id();
+    let before = session.project().snapshot();
+    let expected = pcm(session.compile_prepared_revision(None).unwrap(), 12000);
+    assert!(expected[512..768].iter().any(|f| f[0].abs() > 0.1));
+    assert!(expected[4000..8000].iter().any(|f| f[0].abs() > 0.001));
+    let target = session
+        .project()
+        .console_scene_render_target(section, None)
+        .unwrap()
+        .unwrap();
+    let (Created::Scene(scene), revision) = session
+        .bounce_arrangement_adopting(
+            target,
+            true,
+            hex_project::BounceAdoption::NewTracks,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(session.project().snapshot().tracks, before.tracks);
+    assert_eq!(session.project().session_cells().len(), expected_cells);
+    let mut runtime = hex_engine::SessionPlayback::new(revision).unwrap();
+    runtime
+        .apply(hex_engine::SessionPlaybackCommand::LaunchScene {
+            scene,
+            quantization: hex_engine::LaunchQuantization::Immediate,
+        })
+        .unwrap();
+    runtime
+        .apply(hex_engine::SessionPlaybackCommand::Play)
+        .unwrap();
+    let mut actual = vec![[0.0; 2]; expected.len()];
+    for block in actual.chunks_mut(137) {
+        runtime.render(block).unwrap();
+    }
+    for (i, (a, b)) in actual.iter().zip(&expected).enumerate() {
+        assert!(
+            (a[0] - b[0]).abs() < 0.00001 && (a[1] - b[1]).abs() < 0.00001,
+            "frame {i}: {a:?} vs {b:?}"
+        );
+    }
+    let saved = hex_storage::encode(session.project()).unwrap();
+    assert_eq!(hex_storage::decode(&saved).unwrap(), *session.project());
+    assert!(session.undo());
+    assert_eq!(session.project().snapshot().session, before.session);
+    assert!(session.redo());
+    assert_eq!(session.project().session_cells().len(), expected_cells);
+    let at = BeatTime::from_quarters(8).unwrap();
+    session
+        .command(
+            hex_project::SectionCommand::CopyConsoleSceneToArrangement {
+                scene,
+                start: at,
+                color: hex_project::ElementColor::Amber,
+            }
+            .into(),
+        )
+        .unwrap();
+    let returned = session.project().track(track).unwrap();
+    let offset = session.project().tempo_map().beat_to_frame(at).unwrap();
+    assert_eq!(
+        returned
+            .clips()
+            .iter()
+            .map(|c| c.start())
+            .collect::<Vec<_>>(),
+        [512, 2600, offset + 512, offset + 2600]
+    );
+    assert_eq!(
+        session.project().track(midi_track).unwrap().midi_clips()[1].start(),
+        BeatTime::from_quarters(9).unwrap()
+    );
+}

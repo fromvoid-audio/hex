@@ -724,7 +724,7 @@ pub(crate) fn apply(
 }
 
 mod commands;
-mod scene_capture;
+pub(crate) mod scene_capture;
 mod timeline;
 use commands::*;
 pub use timeline::SceneTimeline;

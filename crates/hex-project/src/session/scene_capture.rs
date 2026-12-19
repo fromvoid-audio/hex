@@ -1,4 +1,4 @@
-//! Exact Arrangement-to-Console imports within the current single-clip cell model.
+//! Finite Arrangement-to-Console transfers and directly editable single cells.
 
 mod exchange;
 use super::{Created, Invalid, SceneId, SessionCellContent, commands};
@@ -169,6 +169,19 @@ pub(super) fn copy(
     alias: bool,
     alternative: bool,
 ) -> Result<Created, Invalid> {
+    if !alias && !alternative {
+        return publish_timeline(project, section, before, Vec::new());
+    }
+    copy_cells(project, section, before, alias, alternative)
+}
+
+fn copy_cells(
+    project: &mut Project,
+    section: SectionId,
+    before: Option<SceneId>,
+    alias: bool,
+    alternative: bool,
+) -> Result<Created, Invalid> {
     let source = project
         .arrangement_section(section)
         .ok_or(Invalid("arrangement scene no longer exists"))?;
@@ -218,6 +231,149 @@ pub(super) fn copy(
             .linked_scene = Some(scene);
         project.auto_first_section = crate::AutoFirstSection::Manual;
     }
+    Ok(Created::Scene(scene))
+}
+
+impl Project {
+    /// Only complex scenes with audio require pre-device playback media.
+    /// The original timed lanes remain the source for return placements.
+    pub fn console_scene_render_target(
+        &self,
+        section: SectionId,
+        before: Option<SceneId>,
+    ) -> Result<Option<crate::BounceTarget>, Invalid> {
+        let source = self
+            .arrangement_section(section)
+            .ok_or(Invalid("missing arrangement scene"))?;
+        let start = self.tempo_map().beat_to_frame(source.start())?;
+        let end = self.tempo_map().beat_to_frame(source.end())?;
+        let mut tracks = Vec::new();
+        for track in self.tracks() {
+            let mut audio = track
+                .clips()
+                .iter()
+                .filter(|c| c.start() < end && c.start().saturating_add(c.duration()) > start);
+            let Some(first) = audio.next() else {
+                continue;
+            };
+            if first.start() == start
+                && first.duration() <= end - start
+                && commands::console_audio_copy_end(first).is_ok()
+                && audio.next().is_none()
+                && !track.midi_clips().iter().any(|c| {
+                    c.start() < source.end()
+                        && c.start().raw().saturating_add(c.length().raw()) > source.start().raw()
+                })
+            {
+                continue;
+            }
+            tracks.push(track.id());
+        }
+        if tracks.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(crate::BounceTarget::ConsoleScene {
+            section,
+            before,
+            range: crate::TimeRange::new(tracks, start, end)?,
+        }))
+    }
+}
+
+pub(crate) fn publish_timeline(
+    project: &mut Project,
+    section: SectionId,
+    before: Option<SceneId>,
+    files: Vec<crate::BounceFile>,
+) -> Result<Created, Invalid> {
+    let (mut candidate, scene) = project.with_captured_scene(section, before)?;
+    let index = candidate
+        .session
+        .scenes
+        .iter()
+        .position(|row| row.id() == scene)
+        .ok_or(Invalid("missing scene"))?;
+    let timeline = candidate.session.scenes[index]
+        .timeline
+        .take()
+        .ok_or(Invalid("missing scene content"))?;
+    let mut rendered = std::collections::BTreeSet::new();
+    // Import in the exact order of the prepared media bank, even on reordered tracks.
+    for file in files {
+        rendered.insert(file.track);
+        let Created::SessionClip(id) = candidate.apply(crate::Command::from(
+            ClipCommand::ImportPreparedSessionAudioClip {
+                track: file.track,
+                scene,
+                name: candidate.session.scenes[index].name.clone(),
+                path: file.path,
+                source_sample_rate: candidate.sample_rate(),
+                source_frames: file.frames,
+                playback_frames: file.frames,
+                conversion_version: crate::IDENTITY_CONVERSION,
+                source_start: 0,
+                source_end: file.frames,
+            },
+        ))?
+        else {
+            return Err(Invalid("missing scene playback clip"));
+        };
+        if timeline.lane(file.track).is_some_and(|lane| {
+            lane.audio_clips().iter().all(|clip| !clip.active())
+                && lane.midi_clips().iter().all(|clip| !clip.active())
+        }) {
+            candidate.apply(
+                ClipCommand::SetClipActive {
+                    clip: id,
+                    active: false,
+                }
+                .into(),
+            )?;
+        }
+    }
+    for (track, lane) in timeline.lanes() {
+        if !lane.audio_clips().is_empty() {
+            if !rendered.contains(&track) {
+                let [clip] = lane.audio_clips() else {
+                    return Err(Invalid("prepare audio before launching this scene"));
+                };
+                if clip.start() != 0 || !lane.midi_clips().is_empty() {
+                    return Err(Invalid("prepare audio before launching this scene"));
+                }
+                let end = commands::console_audio_copy_end(clip)?;
+                commands::insert_arrangement_audio_cell(&mut candidate, clip, track, scene, end)?;
+            }
+        } else {
+            if let [clip] = lane.midi_clips()
+                && clip.start() == crate::BeatTime::ZERO
+                && clip.length() == timeline.length()
+                && clip.source_length() == clip.length()
+                && clip.playback_offset() == crate::BeatTime::ZERO
+                && clip.content_view().is_none()
+                && clip.source_start() == crate::BeatTime::ZERO
+                && clip.source().effective_end() == clip.length()
+            {
+                commands::insert_arrangement_midi_cell(&mut candidate, clip, track, scene, false)?;
+                continue;
+            }
+            let mut clips: Vec<_> = lane.midi_clips().iter().collect();
+            clips.sort_by_key(|clip| (clip.start(), clip.id()));
+            let count = clips.iter().try_fold(0usize, |sum, clip| {
+                sum.checked_add(crate::midi::overwrite_occurrence_count(clip)?)
+                    .filter(|n| *n <= crate::MAX_NOTES)
+                    .ok_or(Invalid("scene exceeds midi note limit"))
+            })?;
+            let merged = crate::clip_consolidate::midi_span(clips, 0, timeline.length(), count)?;
+            commands::insert_arrangement_midi_cell(&mut candidate, &merged, track, scene, false)?;
+        }
+    }
+    candidate.session.scenes[index].timeline = Some(timeline);
+    if crate::midi::clip_count(&candidate) > crate::MAX_CLIPS
+        || crate::midi::note_count(&candidate) > crate::MAX_NOTES
+    {
+        return Err(Invalid("captured scene exceeds project limits"));
+    }
+    *project = candidate;
     Ok(Created::Scene(scene))
 }
 
@@ -294,7 +450,7 @@ mod tests {
     }
 
     #[test]
-    fn copying_a_scene_with_later_clips_refuses_without_changing_the_project() {
+    fn copying_a_scene_with_later_clips_prepares_a_full_length_console_cell() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
             .execute(Command::from(TrackCommand::AddTrack {
@@ -315,16 +471,7 @@ mod tests {
         else {
             panic!("section");
         };
-        for (start, expected) in [
-            (
-                BeatTime::ONE,
-                "console scene cannot yet retain offset or crossing clips",
-            ),
-            (
-                BeatTime::ZERO,
-                "console scene cannot yet retain trailing empty time",
-            ),
-        ] {
+        for start in [BeatTime::ONE, BeatTime::ZERO] {
             editor
                 .execute(Command::from(MidiCommand::PlaceMidiClip {
                     track,
@@ -333,15 +480,62 @@ mod tests {
                 }))
                 .unwrap();
             let before = editor.project().snapshot();
-            let error = editor
-                .execute(Command::from(ClipCommand::CopyArrangementSceneToConsole {
-                    section,
-                    before: None,
-                    alias: false,
-                }))
-                .unwrap_err();
-            assert_eq!(error.0, expected);
-            assert_eq!(editor.project().snapshot(), before);
+            let Created::Scene(scene) = editor
+                .execute(
+                    ClipCommand::CopyArrangementSceneToConsole {
+                        section,
+                        before: None,
+                        alias: false,
+                    }
+                    .into(),
+                )
+                .unwrap()
+            else {
+                panic!()
+            };
+            let Some(crate::SessionCellContent::Midi(cell)) =
+                editor.project().session_cell(track, scene)
+            else {
+                panic!("missing playable scene")
+            };
+            assert_eq!(
+                cell.source().source_length(),
+                BeatTime::from_quarters(4).unwrap()
+            );
+            let id = cell.id();
+            assert_eq!(editor.project().snapshot().tracks, before.tracks);
+            editor
+                .execute(
+                    MidiCommand::AddMidiNote {
+                        clip: id,
+                        start: BeatTime::ONE,
+                        duration: BeatTime::ONE,
+                        pitch: 64,
+                        channel: 0,
+                        velocity: 100,
+                    }
+                    .into(),
+                )
+                .unwrap();
+            let lane = editor
+                .project()
+                .scenes()
+                .iter()
+                .find(|row| row.id() == scene)
+                .unwrap()
+                .timeline()
+                .unwrap()
+                .lane(track)
+                .unwrap();
+            assert_eq!(lane.midi_clips()[0].notes().len(), 1);
+            assert!(
+                editor.project().track(track).unwrap().midi_clips()[0]
+                    .notes()
+                    .is_empty()
+            );
+            assert!(editor.undo());
+            assert!(editor.undo());
+            assert_eq!(editor.project().snapshot().session, before.session);
             assert!(editor.undo());
         }
     }

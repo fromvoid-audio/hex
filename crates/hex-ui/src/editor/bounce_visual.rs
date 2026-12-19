@@ -208,7 +208,8 @@ impl BounceTargetDisplay {
                     kind: BounceTargetKind::Clips(by_track),
                 })
             }
-            BounceTarget::Range(range)
+            BounceTarget::ConsoleScene { range, .. }
+            | BounceTarget::Range(range)
             | BounceTarget::MergedRange { range, .. }
             | BounceTarget::Consolidate {
                 range: Some(range), ..

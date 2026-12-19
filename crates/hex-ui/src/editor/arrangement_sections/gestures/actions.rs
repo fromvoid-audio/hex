@@ -827,17 +827,13 @@ impl EditorView {
                     && self.sections_available()
                     && !self.edit_pending()
                 {
-                    self.enqueue(Request::MoveExistingClips {
-                        project_generation: a.generation,
-                        revision: a.revision,
-                        command: Command::from(
-                            hex_project::ClipCommand::CopyArrangementSceneToConsole {
-                                section,
-                                before: None,
-                                alias: window.modifiers().platform,
-                            },
-                        ),
-                    });
+                    self.capture_console_scene(
+                        section,
+                        None,
+                        window.modifiers().platform,
+                        a.generation,
+                        a.revision,
+                    );
                 }
             }
             MenuKind::Rename => {

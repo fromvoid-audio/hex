@@ -8,6 +8,76 @@ use crate::{
 use std::sync::Arc;
 
 impl Project {
+    /// A Console edit replaces just its projected lane. Untouched lanes retain
+    /// individual source placements, and undo retains the previous timeline.
+    pub(crate) fn sync_edited_scene_cells(&mut self, before: &Self) -> Result<(), Invalid> {
+        if self.session.ptr_eq(&before.session)
+            || !before.scenes().iter().any(|row| row.timeline().is_some())
+        {
+            return Ok(());
+        }
+        let mut old = std::collections::BTreeMap::new();
+        for row in before
+            .scenes()
+            .iter()
+            .filter(|row| row.timeline().is_some())
+        {
+            old.insert(row.id(), std::collections::BTreeMap::new());
+        }
+        for cell in before.session_cells() {
+            if let Some(cells) = old.get_mut(&cell.scene()) {
+                cells.insert(cell.track(), cell.content());
+            }
+        }
+        let mut changed = Vec::new();
+        for cell in self.session_cells() {
+            if let Some(cells) = old.get_mut(&cell.scene())
+                && cells.remove(&cell.track()) != Some(cell.content())
+            {
+                changed.push((cell.scene(), cell.track(), cell.content().clone()));
+            }
+        }
+        for (scene, cells) in old {
+            for track in cells.into_keys() {
+                changed.push((scene, track, SessionCellContent::Stop));
+            }
+        }
+        let edited = !changed.is_empty();
+        for (scene, track, cell) in changed {
+            let Some(index) = self
+                .scenes()
+                .iter()
+                .position(|row| row.id() == scene && row.timeline().is_some())
+            else {
+                continue;
+            };
+            let mut lane = crate::TrackContent::default();
+            match cell {
+                SessionCellContent::Audio(audio) => {
+                    let mut clip = arrangement_audio(&audio, 0, self)?;
+                    clip.id = ClipId(self.allocate_id()?);
+                    lane.audio_clips.push(clip);
+                }
+                SessionCellContent::Midi(midi) => {
+                    let mut clip = arrangement_midi(&midi, BeatTime::ZERO, self)?;
+                    (clip.id, clip.source) = self.copy_midi_source(&clip.source)?;
+                    lane.midi_clips.push(clip);
+                }
+                SessionCellContent::Stop => {}
+            }
+            if let Some(timeline) = self.session.scenes[index].timeline.as_mut() {
+                Arc::make_mut(timeline).replace_lane(track, lane)?;
+            }
+        }
+        if edited
+            && (crate::midi::clip_count(self) > crate::MAX_CLIPS
+                || crate::midi::note_count(self) > crate::MAX_NOTES)
+        {
+            return Err(Invalid("edited scene exceeds project limits"));
+        }
+        Ok(())
+    }
+
     /// Resolve the end of one finite pass of every clip in a Console scene.
     /// Audio keeps its frame duration at the destination tempo, while MIDI
     /// keeps its beat duration. The preview allocates no project IDs.
@@ -121,56 +191,58 @@ impl Project {
                     });
                 }
             }
-        }
-        for cell in self
-            .session_cells()
-            .iter()
-            .filter(|cell| cell.scene() == scene)
-        {
-            let track = self
-                .track(cell.track())
-                .filter(|track| !track.is_group())
-                .ok_or(Invalid("console scene track is unavailable"))?;
-            let (content, end_frame) = match cell.content() {
-                SessionCellContent::Audio(audio) => {
-                    let clip = arrangement_audio(audio, start_frame, self)?;
-                    let end = clip
-                        .start()
-                        .checked_add(clip.duration())
-                        .ok_or(Invalid("scene exceeds timeline"))?;
-                    (ClipGroupContent::Audio(clip), end)
-                }
-                SessionCellContent::Midi(midi) => {
-                    let clip = arrangement_midi(midi, start, self)?;
-                    let end = self
-                        .tempo_map()
-                        .beat_to_frame(checked_beat_end(start, clip.length().raw())?)?;
-                    (ClipGroupContent::Midi(clip), end)
-                }
-                SessionCellContent::Stop => continue,
-            };
-            if track.clips().iter().any(|clip| {
-                clip.start() < end_frame
-                    && clip.start().saturating_add(clip.duration()) > start_frame
-            }) {
-                return Err(Invalid("scene drop would overwrite arrangement clips"));
-            }
-            for clip in track.midi_clips() {
-                let clip_start = self.tempo_map().beat_to_frame(clip.start())?;
-                let clip_end = self
-                    .tempo_map()
-                    .beat_to_frame(checked_beat_end(clip.start(), clip.length().raw())?)?;
-                if clip_start < end_frame && clip_end > start_frame {
+        } else {
+            // Only legacy scenes use their playback cells as arrangement sources.
+            for cell in self
+                .session_cells()
+                .iter()
+                .filter(|cell| cell.scene() == scene)
+            {
+                let track = self
+                    .track(cell.track())
+                    .filter(|track| !track.is_group())
+                    .ok_or(Invalid("console scene track is unavailable"))?;
+                let (content, end_frame) = match cell.content() {
+                    SessionCellContent::Audio(audio) => {
+                        let clip = arrangement_audio(audio, start_frame, self)?;
+                        let end = clip
+                            .start()
+                            .checked_add(clip.duration())
+                            .ok_or(Invalid("scene exceeds timeline"))?;
+                        (ClipGroupContent::Audio(clip), end)
+                    }
+                    SessionCellContent::Midi(midi) => {
+                        let clip = arrangement_midi(midi, start, self)?;
+                        let end = self
+                            .tempo_map()
+                            .beat_to_frame(checked_beat_end(start, clip.length().raw())?)?;
+                        (ClipGroupContent::Midi(clip), end)
+                    }
+                    SessionCellContent::Stop => continue,
+                };
+                if track.clips().iter().any(|clip| {
+                    clip.start() < end_frame
+                        && clip.start().saturating_add(clip.duration()) > start_frame
+                }) {
                     return Err(Invalid("scene drop would overwrite arrangement clips"));
                 }
+                for clip in track.midi_clips() {
+                    let clip_start = self.tempo_map().beat_to_frame(clip.start())?;
+                    let clip_end = self
+                        .tempo_map()
+                        .beat_to_frame(checked_beat_end(clip.start(), clip.length().raw())?)?;
+                    if clip_start < end_frame && clip_end > start_frame {
+                        return Err(Invalid("scene drop would overwrite arrangement clips"));
+                    }
+                }
+                placements
+                    .try_reserve(1)
+                    .map_err(|_| Invalid("could not reserve scene clips"))?;
+                placements.push(ClipGroupPreview {
+                    track: cell.track(),
+                    content,
+                });
             }
-            placements
-                .try_reserve(1)
-                .map_err(|_| Invalid("could not reserve scene clips"))?;
-            placements.push(ClipGroupPreview {
-                track: cell.track(),
-                content,
-            });
         }
         if !placements.is_empty() {
             crate::clip_group::place_batch(self, placements, &[])?;

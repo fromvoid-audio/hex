@@ -470,6 +470,7 @@ fn execute_arrangement_bounce(
     adoption: hex_project::BounceAdoption,
     control: hex_export::ExportControl,
 ) {
+    let scene_capture = matches!(target, hex_project::BounceTarget::ConsoleScene { .. });
     let grouping = target.is_clip_render();
     let paste_bounce = target.is_paste_clipboard();
     let result = if captured_generation != ctx.worker.doc.project_generation
@@ -559,7 +560,9 @@ fn execute_arrangement_bounce(
             ctx.outcome.canonical.replacement_revision = Some(prepared);
             ctx.outcome.canonical.created = Some(result);
             ctx.outcome.status = Some(
-                if grouping {
+                if scene_capture {
+                    "scene copied to console"
+                } else if grouping {
                     "audio grouped into one clip"
                 } else if paste_bounce {
                     "pasted bounced audio"

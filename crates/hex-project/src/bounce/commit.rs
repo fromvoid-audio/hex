@@ -10,6 +10,25 @@ pub(crate) fn commit(
     files: Vec<BounceFile>,
 ) -> Result<Created, Invalid> {
     project.validate_bounce_adoption(&target, in_place, adoption)?;
+    if let BounceTarget::ConsoleScene {
+        section, before, ..
+    } = &target
+    {
+        let plan = project.plan_arrangement_bounce(&target, in_place)?;
+        let mut paths = BTreeSet::new();
+        if files.len() != plan.len()
+            || plan.iter().zip(&files).any(|(item, file)| {
+                file.track != item.track
+                    || file.source != item.source
+                    || file.start != item.start
+                    || file.frames != item.end - item.start
+                    || !paths.insert(&file.path)
+            })
+        {
+            return Err(Invalid("scene playback media differs from plan"));
+        }
+        return crate::session::scene_capture::publish_timeline(project, *section, *before, files);
+    }
     if let BounceTarget::AudioGroup { clips, range } = &target {
         if !in_place {
             return Err(Invalid("audio grouping replaces its selected clips"));
@@ -104,7 +123,9 @@ pub(super) fn commit_planned(
                     source: BouncePasteSource::Clips(_),
                     ..
                 } => file.frames < item.end - item.start,
-                BounceTarget::AudioGroup { .. } | BounceTarget::Consolidate { .. } => true,
+                BounceTarget::AudioGroup { .. }
+                | BounceTarget::ConsoleScene { .. }
+                | BounceTarget::Consolidate { .. } => true,
             }
         {
             return Err(Invalid("bounce output differs from captured interval"));
@@ -200,6 +221,7 @@ pub(super) fn commit_planned(
                     ))?;
                 }
                 BounceTarget::AudioGroup { .. }
+                | BounceTarget::ConsoleScene { .. }
                 | BounceTarget::Consolidate { .. }
                 | BounceTarget::MergedRange { .. }
                 | BounceTarget::PasteClipboard { .. } => {
@@ -377,6 +399,7 @@ pub(super) fn commit_planned(
             BounceTarget::Track(_)
             | BounceTarget::Tracks(_)
             | BounceTarget::AudioGroup { .. }
+            | BounceTarget::ConsoleScene { .. }
             | BounceTarget::Consolidate { .. }
             | BounceTarget::MergeInto { .. }
             | BounceTarget::PasteClipboard { .. } => {

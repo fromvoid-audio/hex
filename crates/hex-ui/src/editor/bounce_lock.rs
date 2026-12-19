@@ -83,7 +83,8 @@ impl BounceLock {
                     lock.lock_clip(project, clip_id);
                 }
             }
-            BounceTarget::Range(range)
+            BounceTarget::ConsoleScene { range, .. }
+            | BounceTarget::Range(range)
             | BounceTarget::Consolidate {
                 range: Some(range), ..
             }

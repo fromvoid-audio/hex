@@ -655,6 +655,11 @@ impl Project {
             }
             return Ok(());
         }
+        if matches!(target, BounceTarget::ConsoleScene { .. })
+            && (!in_place || adoption != BounceAdoption::NewTracks)
+        {
+            return Err(Invalid("invalid scene playback adoption"));
+        }
         match adoption {
             BounceAdoption::NewTracks => Ok(()),
             BounceAdoption::NewTracksMutingSources
@@ -815,6 +820,52 @@ impl Project {
                 range.as_ref(),
             )?]);
         }
+        if let BounceTarget::ConsoleScene {
+            section,
+            before,
+            range,
+        } = target
+        {
+            crate::SessionSceneTarget::Insert { before: *before }.validate(self)?;
+            let Some(BounceTarget::ConsoleScene {
+                range: expected, ..
+            }) = self.console_scene_render_target(*section, *before)?
+            else {
+                return Err(Invalid("scene no longer requires playback media"));
+            };
+            if !in_place
+                || *range != expected
+                || range.end() - range.start() > crate::MAX_ARRANGEMENT_BOUNCE_FRAMES
+            {
+                return Err(Invalid("invalid scene render range"));
+            }
+            return range
+                .tracks()
+                .iter()
+                .map(|&id| {
+                    let track = self
+                        .track(id)
+                        .filter(|t| !t.is_frozen())
+                        .ok_or(Invalid("unfreeze track before capturing a scene"))?;
+                    let clips = track
+                        .clips()
+                        .iter()
+                        .filter(|c| {
+                            c.start() < range.end()
+                                && c.start().saturating_add(c.duration()) > range.start()
+                        })
+                        .map(|c| c.id())
+                        .collect();
+                    Ok(BounceTrack {
+                        source: BounceSource::Arrangement,
+                        track: id,
+                        start: range.start(),
+                        end: range.end(),
+                        clips,
+                    })
+                })
+                .collect();
+        }
         if let BounceTarget::Consolidate { clips, range } = target {
             if !in_place {
                 return Err(Invalid("consolidate replaces its selected clips in place"));
@@ -931,6 +982,7 @@ impl Project {
             BounceTarget::Track(_)
             | BounceTarget::Tracks(_)
             | BounceTarget::AudioGroup { .. }
+            | BounceTarget::ConsoleScene { .. }
             | BounceTarget::Consolidate { .. }
             | BounceTarget::MergedRange { .. }
             | BounceTarget::MergeInto { .. }
