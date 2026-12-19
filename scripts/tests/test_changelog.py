@@ -107,6 +107,25 @@ class ChangelogTests(unittest.TestCase):
         notes.validate_current(self.root, 'HEAD')
         self.assertNotIn('diff', json.loads(before)['batches'][0]['input'], 'product data must not embed source patches')
 
+    def test_read_only_validation_needs_no_posix_locks_or_pipe_selector(self):
+        import selectors
+        import sys
+        from unittest.mock import patch
+
+        with patch.object(notes, "atomic_dataset") as publish:
+            notes.prepare(self.root, self.base, model=self.model)
+        path, dataset = publish.call_args.args
+        path.parent.mkdir(exist_ok=True)
+        original = notes.encode(dataset)
+        path.write_bytes(original)
+        with patch.dict(sys.modules, {"fcntl": None}), patch.object(
+            selectors, "DefaultSelector", side_effect=OSError("pipes are not selectable")
+        ):
+            reader = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(reader)
+            self.assertEqual(reader.validate_current(self.root, "HEAD"), json.loads(original))
+        self.assertEqual(path.read_bytes(), original)
+
     def test_offline_declared_range_is_valid_but_requested_new_end_is_stale(self):
         notes.prepare(self.root, self.base, model=self.model)
         self.commit('notes')
@@ -653,6 +672,10 @@ except notes.Refusal as error: print(str(error));sys.exit(3)
                        'failure': "import os;os.write(2,b'e'*200000);raise SystemExit(7)",
                        'interrupt': 'import time;time.sleep(10)'}[behavior]
             process = original([sys.executable, '-c', program], **options)
+            if behavior == 'interrupt':
+                def interrupt(_size):
+                    raise KeyboardInterrupt
+                process.stdout.read = interrupt
             children.append(process)
             return process
         with patch.object(notes.subprocess, 'Popen', child):
@@ -663,9 +686,8 @@ except notes.Refusal as error: print(str(error));sys.exit(3)
                 notes.git(self.root, 'failure', max_bytes=1024)
             self.assertLess(len(str(refusal.exception)), 8300)
             self.assertEqual(children[-1].returncode, 7)
-            with patch.object(notes.selectors.DefaultSelector, 'select', side_effect=KeyboardInterrupt):
-                with self.assertRaises(KeyboardInterrupt):
-                    notes.git(self.root, 'interrupt', max_bytes=1024)
+            with self.assertRaises(KeyboardInterrupt):
+                notes.git(self.root, 'interrupt', max_bytes=1024)
             self.assertIsNotNone(children[-1].poll())
             for process in children:
                 self.assertTrue(process.stdout.closed and process.stderr.closed)
