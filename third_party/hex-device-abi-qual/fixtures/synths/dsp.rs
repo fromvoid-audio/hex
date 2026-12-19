@@ -608,6 +608,11 @@ pub extern "C" fn synth_status(s: &Synth, out: &mut AbiVoiceStatus) -> bool {
             out.steals_releasing = 1;
             bank.active_ids(&mut out.ids)
         }
+        Synth::Unbound(authored, ..) => {
+            out.capacity = u32::from(authored.voice_limit);
+            out.steals_releasing = 1;
+            0
+        }
         _ => {
             out.capacity = 64;
             0
