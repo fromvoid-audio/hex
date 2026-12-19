@@ -1616,6 +1616,44 @@ fn exercise_sample_binding(
     assert_eq!(binding(&run(Request::Undo)), files.source());
     let redone = run(Request::Redo);
     assert_eq!(binding(&redone), other.source());
+    if id == hex_devices::wavetable::WAVETABLE_TYPE_ID {
+        let target = redone
+            .state
+            .project
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap();
+        let owner = crate::service::preset::Owner {
+            project_generation: generation,
+            revision: redone.state.revision,
+            device: target.id(),
+            class: hex_engine::NativeDeviceClass::Instrument,
+            type_id: id,
+        };
+        let recalled = run(Request::LoadPackagePreset { owner, index: 0 });
+        assert_eq!(binding(&recalled), other.source());
+        let next = recalled.state.project.device(target.id()).unwrap().state();
+        assert_ne!(next.payload(), target.state().payload());
+        assert_eq!(
+            run(Request::Undo)
+                .state
+                .project
+                .device(target.id())
+                .unwrap()
+                .state(),
+            target.state()
+        );
+        assert_eq!(
+            run(Request::Redo)
+                .state
+                .project
+                .device(target.id())
+                .unwrap()
+                .state(),
+            next
+        );
+    }
     if let Some(quiet) = preset {
         let owner = crate::service::preset::Owner {
             project_generation: generation,

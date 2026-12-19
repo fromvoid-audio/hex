@@ -221,4 +221,17 @@ fn wavetable_scan_drag_commits_once_and_expands_in_place(cx: &mut TestAppContext
         .debug_bounds("wavetable-spread")
         .expect("voice spread");
     assert!(spread.size.width > px(150.) && spread.size.height > px(20.));
+
+    let menu = visual
+        .debug_bounds(Box::leak(
+            format!("device-preset-menu-{}", device.value()).into_boxed_str(),
+        ))
+        .unwrap();
+    visual.simulate_click(menu.center(), Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(cx, |v, _| {
+        let items = &v.interaction.context_menu.as_ref().unwrap().items;
+        assert!(items.iter().any(|i| i.label == "bass · undertow"));
+        assert!(items.iter().any(|i| i.label == "init · basic shapes"));
+    });
 }

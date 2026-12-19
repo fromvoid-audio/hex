@@ -537,19 +537,20 @@ pub(super) fn package_command(
     index: usize,
 ) -> Result<PreparedCommand, String> {
     validate_owner(session, generation, revision, owner)?;
-    let (_, state) = hex_devices::installed_presentation(owner.type_id)
-        .and_then(|device| device.presets.get(index))
-        .ok_or("device preset is unavailable")?;
     let target = session
         .project()
         .device(owner.device)
         .ok_or("device is missing")?
         .state();
-    // Parameter-only package presets keep the current host-owned media.
-    let state = state
-        .clone()
-        .with_host_metadata_from(target)
-        .map_err(|error| format!("device preset refused · {error}"))?;
+    let state = if owner.type_id == hex_devices::wavetable::WAVETABLE_TYPE_ID {
+        hex_devices::wavetable::preset_for(target, index)
+    } else {
+        let (_, state) = hex_devices::installed_presentation(owner.type_id)
+            .and_then(|device| device.presets.get(index))
+            .ok_or("device preset is unavailable")?;
+        state.clone().with_host_metadata_from(target)
+    }
+    .map_err(|error| format!("device preset refused · {error}"))?;
     state_command(
         session,
         owner,

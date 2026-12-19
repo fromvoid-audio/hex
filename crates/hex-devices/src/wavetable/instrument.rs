@@ -36,6 +36,8 @@
 //!   - Version 0 and versions > 9 are explicitly rejected (`UnsupportedStateVersion`).
 
 mod bank;
+mod presets;
+pub use presets::{preset_for, preset_names};
 mod unison;
 pub use unison::{Strand, stack};
 mod envelope;

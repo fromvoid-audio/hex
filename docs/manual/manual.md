@@ -1019,6 +1019,8 @@ minimal zero-parameter analytic sine-wave instrument, tuning-aware for quick tes
 
 insert `wavetable` and play a midi note. on **osc**, drag vertically on the wave stack to scan through the bank. basic shapes moves from sine through triangle and saw to square. raise the level of oscillator b to blend in a second bank. tune the oscillators independently and try a warp mode with the warp dial.
 
+open the device preset menu for **undertow** (bass), **porcelain** (keys), **filament** (lead), **drift glass** (pad) or **relay** (texture). **init · basic shapes** resets the synth. these presets return to the factory banks and keep any imported file attached.
+
 in a resident project, drop a mono or stereo wav file onto the wavetable device card. use 64 to 524,288 source frames. the two oscillators share the file and scan it independently. **smooth** fades each cycle at the seam. **raw** keeps the original waveform. choose **bank** to return to a factory sound while keeping the file attached. dropping another file replaces the shared sample. undo restores the previous one.
 
 - **filters** lets you drag the cutoff curves. choose serial, parallel or split routing.

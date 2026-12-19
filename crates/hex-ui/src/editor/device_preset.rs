@@ -215,6 +215,21 @@ impl EditorView {
                 }
             }
         }
+        if target.owner.type_id == hex_devices::wavetable::WAVETABLE_TYPE_ID {
+            sounds.extend(
+                hex_devices::wavetable::preset_names()
+                    .enumerate()
+                    .map(|(index, name)| (Action::Package(index), name)),
+            );
+        } else if let Some(device) = hex_devices::installed_presentation(target.owner.type_id) {
+            sounds.extend(
+                device
+                    .presets
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (name, _))| (Action::Package(index), name.as_str())),
+            );
+        }
         let focus = cx.focus_handle();
         focus.focus(window);
         self.interaction.context_menu = Some(PopupMenu {
@@ -233,12 +248,6 @@ impl EditorView {
             .into_iter()
             .chain(multi.then_some((Action::SaveChain, "save selected chain")))
             .chain(sounds)
-            .chain(
-                hex_devices::installed_presentation(target.owner.type_id)
-                    .into_iter()
-                    .flat_map(|device| device.presets.iter().enumerate())
-                    .map(|(index, (name, _))| (Action::Package(index), name.as_str())),
-            )
             .map(|(action, label)| MenuItem {
                 label,
                 swatch: None,
