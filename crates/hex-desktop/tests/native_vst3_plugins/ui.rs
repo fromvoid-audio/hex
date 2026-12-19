@@ -730,7 +730,8 @@ fn rendered_vst3_bounce(
         );
     }
     let previous_output = view(cx).applied.unwrap().output_identity;
-    visual.simulate_keystrokes("b");
+    // Keep the source active so its VST3 still processes after the bounce.
+    visual.simulate_keystrokes("cmd-b");
     let bounced_revision = original.revision + 1;
     until("applied bounce to new track", || {
         step(cx, &mut visual);
