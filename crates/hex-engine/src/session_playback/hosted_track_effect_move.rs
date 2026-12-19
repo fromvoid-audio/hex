@@ -286,8 +286,8 @@ fn same_enabled_stage(
         && old.matrix == new.matrix
         && !old.bypassed
         && !new.bypassed
-        && old.automation.is_empty()
-        && new.automation.is_empty()
+        && old.automation.only_recording_slots()
+        && old.automation == new.automation
         && old.modulation.is_none()
         && new.modulation.is_none()
         && old

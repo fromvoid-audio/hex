@@ -73,20 +73,45 @@ fn staged_hosted_reorder_fades_only_its_track_and_switches_to_the_fresh_binding(
         let effect = instruments::paired_effect(identity, epoch);
         let definitions: [&dyn NativeDeviceDefinition; 2] = [&effect, delay];
         let registry = NativeDeviceRegistry::new(&definitions).unwrap();
-        let prepared = PreparedRevision::prepare_with_effect_registry(
-            project,
-            media,
-            Arc::new(SineTable::new()),
-            None,
-            &registry,
-        )
-        .unwrap();
+        // Desktop prepares fallback slots even before a recording gesture.
+        // Exercise that same environment on each side of the live cut.
+        let targets = crate::device_automation::global_native_parameter_targets(project).unwrap();
+        assert!(targets.iter().any(|target| target.device() == native));
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let resources =
+            crate::native_device_resources::PreparedDeviceResources::prepare_on_control(
+                &Default::default(),
+                project,
+                1 << 20,
+                &cancel,
+            )
+            .unwrap();
+        let prepared =
+            PreparedRevision::prepare_with_device_resources_and_effect_registry_and_inputs(
+                project,
+                media,
+                crate::PreparedDeviceResourcesInputs {
+                    sine_table: Arc::new(SineTable::new()),
+                    previous_session: None,
+                    transforms: &Default::default(),
+                    resources: &resources,
+                    max_scan_frames: FRAMES as u64,
+                    cancel: &cancel,
+                },
+                &registry,
+                None,
+                &targets,
+            )
+            .unwrap();
         let binding = prepared.arrangement().tracks()[0]
             .device_chain
             .iter()
             .find_map(|node| node.foreign_processor()?.binding())
             .unwrap();
-        (SessionPlayback::new(Arc::new(prepared)).unwrap(), binding)
+        (
+            SessionPlayback::new_with_device_resources(Arc::new(prepared), &resources).unwrap(),
+            binding,
+        )
     };
     let (mut before, previous_binding) = prepare(project.editor.project(), &project.media, 1);
     project
