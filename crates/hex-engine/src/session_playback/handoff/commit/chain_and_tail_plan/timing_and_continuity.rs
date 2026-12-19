@@ -138,17 +138,19 @@ impl SessionPlayback {
             && old_loop != new_loop
             && (linear_first_pass || live_scope_move)
             && arrangement_voices_finish_before_loop_edit_wrap(self, previous);
-        // When a running VST3 instrument requires clock continuity across a
-        // compatible loop edit, the live fallback cannot restart the graph.
-        // Adopt the new scope without restarting the foreign clock. Native
-        // held gates are cut unless exact inclusion in the candidate's admitted
-        // stream is proved below; tempo changes retain their existing cut.
+        // A live toggle changes future wrap deadlines, not the current
+        // playhead or DSP history. Use the same per-gate retiming as a
+        // continuous foreign clock, even for an all-native mix. Unmatched
+        // gates still take the bounded cut instead of retaining stale times.
+        let running_toggle = previous.clocks.playing
+            && carried_cut.is_none()
+            && old_loop.is_some() != new_loop.is_some();
         let arrangement_loop_cut = live
             && same_base
             && old_loop != new_loop
             && !arrangement_loop_continuity
-            && foreign_handoff.requires_clock_continuity
-            && compatible_instrument_loop_edit;
+            && (running_toggle
+                || (foreign_handoff.requires_clock_continuity && compatible_instrument_loop_edit));
         // An edited base map cuts every held mutable Arrangement gate at the
         // donor's cut (`arrangement_tempo_remap` below), so a retimed loop
         // has no active gate deadline left to prove.

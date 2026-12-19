@@ -995,7 +995,11 @@ fn metronome_prerolled_seek(
 }
 
 #[cfg(feature = "allocation-probe")]
-fn check_held_arrangement_loop_handoff(old_enabled: bool, new_enabled: bool, block_frames: usize) {
+fn check_held_arrangement_loop_handoff(
+    old_enabled: bool,
+    moved_scope_enabled: Option<bool>,
+    block_frames: usize,
+) {
     use hex_project::{BeatTime, Command, Created, Editor, Project};
     let class = hex_engine::NativeDeviceClass::Instrument;
     let state = hex_engine::default_native_device_state_for_class(
@@ -1044,11 +1048,20 @@ fn check_held_arrangement_loop_handoff(old_enabled: bool, new_enabled: bool, blo
             velocity: 100,
         }))
         .unwrap();
-    // Leave room for the native instrument's conservative release bound.
+    // A real toggle can shorten a sounding note. The longer scope-move
+    // cases keep room for the instrument's conservative release bound.
     editor
         .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
-            start: 48_000,
-            end: 96_000_000,
+            start: if moved_scope_enabled.is_none() {
+                0
+            } else {
+                48_000
+            },
+            end: if moved_scope_enabled.is_none() {
+                48_000
+            } else {
+                96_000_000
+            },
             enabled: old_enabled,
         }))
         .unwrap();
@@ -1076,13 +1089,15 @@ fn check_held_arrangement_loop_handoff(old_enabled: bool, new_enabled: bool, blo
     let mut expected_prefix = prefix.clone();
     reference.render(&mut expected_prefix).unwrap();
     assert_eq!(prefix, expected_prefix);
-    editor
-        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
+    let edit = match moved_scope_enabled {
+        None => hex_project::TrackCommand::ToggleLoopRegion,
+        Some(enabled) => hex_project::TrackCommand::SetLoopRegion {
             start: 24_000,
             end: 120_000_000,
-            enabled: new_enabled,
-        }))
-        .unwrap();
+            enabled,
+        },
+    };
+    editor.execute(Command::from(edit)).unwrap();
     let revision = control.publish(prepare(editor.project())).unwrap();
     let mut actual = vec![[0.0; 2]; block_frames * 3];
     let measured = allocation_counter::measure(|| {
