@@ -75,7 +75,7 @@ impl OriginalStore {
             ));
         }
         Ok(Self {
-            directory: data_directory.join("device-preset-media").join("v1"),
+            directory: Self::directory(data_directory),
             max_frames,
         })
     }
@@ -146,8 +146,8 @@ impl OriginalStore {
         frames: &[Frame],
         cancel: &AtomicBool,
     ) -> Result<RetainedOriginal, Error> {
-        self.limits(expected)?;
-        self.verify(expected, sample_rate, frames, cancel)?;
+        Self::limits(expected, self.max_frames)?;
+        Self::verify(self.max_frames, expected, sample_rate, frames, cancel)?;
         let path = self.path(expected);
         match fs::symlink_metadata(&path) {
             Ok(_) => {
@@ -202,25 +202,34 @@ impl OriginalStore {
         expected: PortableDeviceAsset,
         cancel: &AtomicBool,
     ) -> Result<DecodedAudio, Error> {
+        Self::load_bound(&self.path(expected), expected, self.max_frames, cancel)
+    }
+
+    pub(crate) fn load_bound(
+        path: &Path,
+        expected: PortableDeviceAsset,
+        max_frames: u64,
+        cancel: &AtomicBool,
+    ) -> Result<DecodedAudio, Error> {
         if cancel.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
-        let limits = self.limits(expected)?;
-        let path = self.path(expected);
-        let metadata = fs::symlink_metadata(&path).map_err(Error::File)?;
+        let limits = Self::limits(expected, max_frames)?;
+        let metadata = fs::symlink_metadata(path).map_err(Error::File)?;
         if !metadata.is_file() || metadata.len() != limits.max_file_bytes as u64 {
             return Err(Error::Invalid(
                 "preset original file has the wrong format or size",
             ));
         }
         let decoded =
-            hex_media::decode_wav_file_cancellable(&path, limits, cancel).map_err(|error| {
+            hex_media::decode_wav_file_cancellable(path, limits, cancel).map_err(|error| {
                 match error {
                     ImportError::Cancelled => Error::Cancelled,
                     error => Error::Decode(error),
                 }
             })?;
-        self.verify(
+        Self::verify(
+            max_frames,
             expected,
             decoded.sample_rate(),
             decoded.audio().frames(),
@@ -229,8 +238,8 @@ impl OriginalStore {
         Ok(decoded)
     }
 
-    fn limits(&self, expected: PortableDeviceAsset) -> Result<Limits, Error> {
-        if expected.source_frames == 0 || expected.source_frames > self.max_frames {
+    fn limits(expected: PortableDeviceAsset, max_frames: u64) -> Result<Limits, Error> {
+        if expected.source_frames == 0 || expected.source_frames > max_frames {
             return Err(Error::Invalid(
                 "preset original audio exceeds the frame budget",
             ));
@@ -249,7 +258,14 @@ impl OriginalStore {
         Ok(Limits::new(bytes, frames))
     }
 
+    pub(super) fn directory(root: &Path) -> PathBuf {
+        root.join("device-preset-media").join("v1")
+    }
+
     fn path(&self, expected: PortableDeviceAsset) -> PathBuf {
+        self.directory.join(Self::filename(expected))
+    }
+    pub(super) fn filename(expected: PortableDeviceAsset) -> String {
         const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut filename = String::with_capacity(68);
         for byte in expected.facts.content_digest() {
@@ -257,11 +273,11 @@ impl OriginalStore {
             filename.push(char::from(HEX[usize::from(byte & 15)]));
         }
         filename.push_str(".wav");
-        self.directory.join(filename)
+        filename
     }
 
     fn verify(
-        &self,
+        max_frames: u64,
         expected: PortableDeviceAsset,
         sample_rate: u32,
         frames: &[Frame],
@@ -274,7 +290,7 @@ impl OriginalStore {
                 "preset original rate or frame count does not match",
             ));
         }
-        let actual = original_pcm_facts_on_control(sample_rate, frames, self.max_frames, cancel)
+        let actual = original_pcm_facts_on_control(sample_rate, frames, max_frames, cancel)
             .map_err(|error| match error {
                 ResourcePreparationError::Cancelled => Error::Cancelled,
                 _ => Error::Invalid("could not verify preset original audio"),

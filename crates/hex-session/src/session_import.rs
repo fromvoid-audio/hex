@@ -19,6 +19,8 @@ pub(crate) fn new_import_asset(
 ) -> Result<AssetId, SessionError> {
     let mut added = candidate
         .assets()
+        // Device originals may be introduced by the default in this same edit.
+        .filter(|asset| asset.original_source().is_none())
         .map(|asset| asset.id())
         .filter(|id| original.asset(*id).is_none() && !media.contains_key(id));
     let id = added
@@ -185,6 +187,7 @@ impl Session {
         let staged_asset = prepared.audio.clone();
         let sine_table = self.sine_table();
         let track_name = sample_track_name(self.project(), Some(&prepared.path));
+        let stage = self.track_import(new_resident_frames);
         let (result, (asset_id, revision)) = self.editor.execute_prepared(
             Command::from(hex_project::ClipCommand::ImportPreparedAudioTrackAt {
                 name: track_name,
@@ -200,16 +203,23 @@ impl Session {
             |candidate| {
                 let asset_id = new_import_asset(&original, candidate, &candidate_media)?;
                 candidate_media.insert(asset_id, staged_asset.clone());
-                let revision = prepare_with_waveforms(
+                let revision = stage.prepare(
                     candidate,
-                    &candidate_media,
-                    Arc::clone(&sine_table),
-                    previous.map(|artifact| artifact.session().as_ref()),
-                    &self.audio_transforms,
-                    &self.audio_clip_waveforms,
-                )
-                .map(Arc::new)
-                .map_err(SessionError::from)?;
+                    &mut self.native_assets,
+                    &mut self.source_overviews,
+                    |_| {
+                        prepare_with_waveforms(
+                            candidate,
+                            &candidate_media,
+                            Arc::clone(&sine_table),
+                            previous.map(|artifact| artifact.session().as_ref()),
+                            &self.audio_transforms,
+                            &self.audio_clip_waveforms,
+                        )
+                        .map(Arc::new)
+                        .map_err(SessionError::from)
+                    },
+                )?;
                 Ok::<_, SessionError>((asset_id, revision))
             },
         )?;
@@ -449,7 +459,7 @@ impl Session {
                 let revision = prepare(import_batch::Preparation {
                     project: candidate,
                     media: &candidate_media,
-                    native: &self.native_assets,
+                    native: crate::service::NativeSamplerSources::Committed(&self.native_assets),
                     table: sine_table,
                     transforms: &self.audio_transforms,
                     waveforms: &self.audio_clip_waveforms,

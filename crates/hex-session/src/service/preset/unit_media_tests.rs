@@ -937,3 +937,126 @@ fn track_default_retains_verified_sampler_audio_before_publish() {
         Some(&*template)
     );
 }
+
+#[test]
+fn template_originals_follow_new_tracks_and_imports_across_projects() {
+    let dir = Directory::new();
+    let wav = dir.0.join("original.wav");
+    write_wav(&wav, 11025, &[[0.25, -0.5]; 64]);
+    let (source, _) = resident_service(16);
+    let (loaded, track, _) = load_sampler_track(&source, &wav);
+    let (reply, _) = std::sync::mpsc::sync_channel(1);
+    source
+        .submit(Request::SaveTrackDefault {
+            project_generation: 0,
+            revision: loaded.state.revision,
+            track: Some(track),
+            root: dir.0.clone(),
+            reply,
+        })
+        .unwrap();
+    let saved = event(&source);
+    assert!(saved.error.is_none(), "{:?}", saved.error);
+    drop(source);
+    fs::remove_file(wav).unwrap();
+    let template = Arc::new(load_track_template(&dir.0).unwrap().unwrap());
+    let original = template.units()[0].1.assets()[0];
+    let new_track = || {
+        Request::Edit(hex_project::TrackCommand::InsertDefaultTrack { before_track: None }.into())
+    };
+    let beat = dir.0.join("beat.wav");
+    write_wav(&beat, 48000, &[[0.5, 0.5]; 128]);
+    for first in [new_track(), Request::Import(beat)] {
+        let (mut target, sink) = resident_service(16);
+        target
+            .set_default_track_template(Some(template.clone()))
+            .unwrap();
+        target.submit(first).unwrap();
+        let added = event(&target);
+        assert!(added.error.is_none(), "{:?}", added.error);
+        assert!(sink.publications.load(Ordering::Acquire) > 0);
+        let id = added
+            .state
+            .project
+            .find_portable_original(original)
+            .unwrap();
+        assert_eq!(
+            added.state.project.tracks()[0]
+                .instrument()
+                .unwrap()
+                .state()
+                .asset_references()[0]
+                .asset
+                .value(),
+            id.value()
+        );
+        target.submit(new_track()).unwrap();
+        let second = event(&target);
+        assert!(second.error.is_none(), "{:?}", second.error);
+        let rows = second.state.project.tracks();
+        assert_ne!(
+            rows[0].instrument().unwrap().id(),
+            rows[1].instrument().unwrap().id()
+        );
+        assert_eq!(
+            rows[0].instrument().unwrap().state().asset_references(),
+            rows[1].instrument().unwrap().state().asset_references()
+        );
+        target.submit(Request::Undo).unwrap();
+        assert_eq!(event(&target).state.project.tracks().len(), 1);
+        target.submit(Request::Redo).unwrap();
+        assert_eq!(
+            event(&target).state.project.snapshot(),
+            second.state.project.snapshot()
+        );
+    }
+
+    // A refused graph must not consume IDs or leave staged originals behind.
+    let (mut retry, sink) = resident_service(16);
+    retry
+        .set_default_track_template(Some(template.clone()))
+        .unwrap();
+    sink.refuse.store(true, Ordering::Release);
+    retry.submit(new_track()).unwrap();
+    let failed = event(&retry);
+    assert!(failed.error.is_some());
+    assert_eq!(failed.state.project.assets().count(), 0);
+    assert!(failed.state.project.tracks().is_empty());
+    sink.refuse.store(false, Ordering::Release);
+    retry.submit(new_track()).unwrap();
+    let accepted = event(&retry);
+    assert!(accepted.error.is_none(), "{:?}", accepted.error);
+
+    let path = template.original_path(original.facts).unwrap();
+    let mut broken = fs::read(path).unwrap();
+    *broken.last_mut().unwrap() ^= 1;
+    fs::write(path, broken).unwrap();
+    let (mut target, _) = resident_service(16);
+    target.set_default_track_template(Some(template)).unwrap();
+    target.submit(new_track()).unwrap();
+    let refused = event(&target);
+    assert!(refused.error.is_some());
+    assert!(refused.state.project.tracks().is_empty());
+    assert_eq!(refused.state.project.assets().count(), 0);
+    target
+        .submit(Request::InsertBrowserInstrumentTrack {
+            project_generation: 0,
+            revision: refused.state.revision,
+            class: NativeDeviceClass::Instrument,
+            type_id: DeviceTypeId::from_static("hex.instrument.wavetable"),
+            new_track_gain: None,
+            control: None,
+        })
+        .unwrap();
+    let instrument = event(&target);
+    assert!(instrument.error.is_none(), "{:?}", instrument.error);
+    assert_eq!(instrument.state.project.assets().count(), 0);
+    assert_eq!(
+        instrument.state.project.tracks()[0]
+            .instrument()
+            .unwrap()
+            .state()
+            .type_id(),
+        DeviceTypeId::from_static("hex.instrument.wavetable")
+    );
+}

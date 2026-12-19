@@ -1,4 +1,4 @@
-//! Atomic control-side prepared audio imports. No filesystem or callback work.
+//! Atomic control-side imports. New tracks may need verified default device originals from disk.
 use crate::{PreparedImport, ResidentAsset, Session, SessionError};
 use hex_project::{Command, Created, ExistingAudioPlacement, MAX_ASSETS, Project, TrackId};
 use std::sync::Arc;
@@ -121,7 +121,7 @@ pub enum AudioBatchDestination {
 pub(crate) struct Preparation<'a> {
     pub project: &'a Project,
     pub media: &'a crate::MediaBank,
-    pub native: &'a hex_engine::native_device_resources::ResidentDeviceAssets,
+    pub native: crate::service::NativeSamplerSources<'a>,
     pub table: Arc<hex_devices::SineTable>,
     pub transforms: &'a hex_engine::audio_transform::AudioTransformPreparation,
     /// Private import-candidate display state, published only after final admission.
@@ -242,7 +242,7 @@ impl Session {
         let media = self.media_bank();
         let waveforms = std::cell::RefCell::new(self.audio_clip_waveforms()?);
         let table = self.sine_table();
-        let native = &self.native_assets;
+        let stage = self.track_import(self.resident_frames);
         let transforms = &self.audio_transforms;
         let legacy = self
             .media
@@ -271,22 +271,29 @@ impl Session {
                 if !matches!(created, Created::Imported { asset: actual, .. } if actual == asset) {
                     return Err(SessionError::Invalid("project sample identity differs"));
                 }
-                let revision = prepare(
-                    Preparation {
-                        project: candidate,
-                        media: &media,
-                        native,
-                        table,
-                        transforms,
-                        waveforms: &waveforms,
-                        legacy: &legacy,
-                        limits,
-                        max_frames,
-                        shutdown,
-                        wake,
-                        previous,
+                let revision = stage.prepare(
+                    candidate,
+                    &mut self.native_assets,
+                    &mut self.source_overviews,
+                    |native| {
+                        prepare(
+                            Preparation {
+                                project: candidate,
+                                media: &media,
+                                native,
+                                table,
+                                transforms,
+                                waveforms: &waveforms,
+                                legacy: &legacy,
+                                limits,
+                                max_frames,
+                                shutdown,
+                                wake,
+                                previous,
+                            },
+                            &mut admit,
+                        )
                     },
-                    &mut admit,
                 )?;
                 Ok::<_, SessionError>((created, revision))
             },
@@ -575,7 +582,7 @@ impl Session {
         // a canceled candidate must not leave uncharged PCM in the display map.
         let candidate_waveforms = std::cell::RefCell::new(self.audio_clip_waveforms()?);
         let sine_table = self.sine_table();
-        let native = &self.native_assets;
+        let stage = self.track_import(total_frames);
         let transforms = &self.audio_transforms;
         let waveforms = &candidate_waveforms;
         let legacy = self
@@ -620,22 +627,29 @@ impl Session {
                         ));
                     }
                 }
-                let revision = prepare(
-                    Preparation {
-                        project: candidate,
-                        media: &candidate_media,
-                        native,
-                        table: sine_table,
-                        transforms,
-                        waveforms,
-                        legacy: &legacy,
-                        limits,
-                        max_frames,
-                        shutdown,
-                        wake,
-                        previous,
+                let revision = stage.prepare(
+                    candidate,
+                    &mut self.native_assets,
+                    &mut self.source_overviews,
+                    |native| {
+                        prepare(
+                            Preparation {
+                                project: candidate,
+                                media: &candidate_media,
+                                native,
+                                table: sine_table,
+                                transforms,
+                                waveforms,
+                                legacy: &legacy,
+                                limits,
+                                max_frames,
+                                shutdown,
+                                wake,
+                                previous,
+                            },
+                            &mut admit,
+                        )
                     },
-                    &mut admit,
                 )?;
                 Ok::<_, SessionError>((created, revision))
             },

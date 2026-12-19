@@ -10,6 +10,8 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrackTemplate {
     units: Vec<(DeviceChainSection, PortableDeviceUnit)>,
+    // Control-side resolution only. Never read a filesystem path from a preset.
+    originals: std::collections::BTreeMap<[u8; 32], std::path::PathBuf>,
 }
 
 impl Project {
@@ -77,7 +79,34 @@ impl TrackTemplate {
                 return Err(Invalid("track template exceeds device limits"));
             }
         }
-        Ok(Self { units })
+        Ok(Self {
+            units,
+            originals: Default::default(),
+        })
+    }
+
+    /// Bind an application-owned path to each original digest for this session.
+    /// The caller verifies the decoded content before publishing a candidate.
+    pub fn bind_original_paths(
+        &mut self,
+        path: impl Fn(crate::PortableDeviceAsset) -> std::path::PathBuf,
+    ) {
+        self.originals = self
+            .units
+            .iter()
+            .flat_map(|(_, u)| u.assets())
+            .map(|&a| (a.facts.content_digest(), path(a)))
+            .collect();
+    }
+
+    pub fn original_path(&self, facts: crate::OriginalSourceFacts) -> Option<&std::path::Path> {
+        self.originals
+            .get(&facts.content_digest())
+            .map(std::path::PathBuf::as_path)
+    }
+
+    pub fn has_bound_originals(&self) -> bool {
+        !self.originals.is_empty()
     }
 
     pub fn units(&self) -> &[(DeviceChainSection, PortableDeviceUnit)] {
@@ -109,14 +138,15 @@ impl TrackTemplate {
         if row.is_group() || row.is_frozen() {
             return Err(Invalid("invalid template destination"));
         }
-        let mut commands = Vec::with_capacity(self.units.len());
+        let replace_instrument = row.instrument().is_some();
+        let before_main = row.main_devices().first().map(crate::Device::id);
         let mut gap = None;
         let mut effects = 0;
         for (section, unit) in &self.units {
             let command = match unit.class() {
                 DeviceUnitClass::Instrument => {
                     gap = Some(effects);
-                    if row.instrument().is_some() {
+                    if replace_instrument {
                         continue;
                     }
                     unit.append_command(track)
@@ -127,7 +157,7 @@ impl TrackTemplate {
                         owner: DeviceChainOwner::Track(track),
                         section: *section,
                         before: if *section == DeviceChainSection::Main {
-                            row.main_devices().first().map(crate::Device::id)
+                            before_main
                         } else {
                             None
                         },
@@ -141,18 +171,32 @@ impl TrackTemplate {
                 .assets()
                 .iter()
                 .map(|asset| {
-                    project
-                        .find_portable_original(*asset)
-                        .ok_or(Invalid("default track requires a missing original sample"))
+                    if let Some(id) = project.find_portable_original(*asset) {
+                        return Ok(crate::UnitAssetResolution::Existing(id));
+                    }
+                    let path = self
+                        .original_path(asset.facts)
+                        .ok_or(Invalid("default track requires a missing original sample"))?;
+                    Ok(crate::UnitAssetResolution::Register(
+                        crate::RegisterUnitOriginal {
+                            path: path.to_owned(),
+                            source_rate: asset.source_rate,
+                            source_frames: asset.source_frames,
+                            facts: asset.facts,
+                        },
+                    ))
                 })
-                .collect::<Result<Vec<_>, _>>()?;
-            let init = DeviceInitialization::new_unit(command, unit.clone(), assets)?;
-            commands.push(Command::from(DeviceCommand::InitializeDevice(Box::new(
+                .collect::<Result<Vec<_>, Invalid>>()?;
+            // Apply one root at a time so later units can reuse its fresh asset IDs.
+            let init = DeviceInitialization::new_unit_with_originals(
+                project,
+                command,
+                unit.clone(),
+                assets,
+            )?;
+            project.apply(Command::from(DeviceCommand::InitializeDevice(Box::new(
                 init,
-            ))));
-        }
-        for command in commands {
-            project.apply(command)?;
+            ))))?;
         }
         if let Some(position) = gap {
             project.track_mut(track)?.instrument_position = Some(position);

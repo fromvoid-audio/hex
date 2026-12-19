@@ -188,21 +188,29 @@ impl Session {
             .values()
             .flat_map(|resident| [&resident.source_audio, &resident.audio])
             .collect::<Vec<_>>();
+        let stage = self.track_import(self.resident_frames);
         self.editor.execute_prepared(command, |candidate| {
-            prepare(Preparation {
-                project: candidate,
-                media: &media,
-                native: &self.native_assets,
-                table: sine_table,
-                transforms: &self.audio_transforms,
-                waveforms: &self.audio_clip_waveforms,
-                legacy: &legacy,
-                limits: self.native_reservation,
-                max_frames: self.max_resident_frames,
-                shutdown: &self.shutdown,
-                wake: &self.wake_signal,
-                previous,
-            })
+            stage.prepare(
+                candidate,
+                &mut self.native_assets,
+                &mut self.source_overviews,
+                |native| {
+                    prepare(Preparation {
+                        project: candidate,
+                        media: &media,
+                        native,
+                        table: sine_table,
+                        transforms: &self.audio_transforms,
+                        waveforms: &self.audio_clip_waveforms,
+                        legacy: &legacy,
+                        limits: self.native_reservation,
+                        max_frames: self.max_resident_frames,
+                        shutdown: &self.shutdown,
+                        wake: &self.wake_signal,
+                        previous,
+                    })
+                },
+            )
         })
     }
 }

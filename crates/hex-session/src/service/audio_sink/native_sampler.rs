@@ -25,7 +25,7 @@ pub struct NativeSamplerRetryFacts {
 /// The actual committed or still-staged transaction, borrowed only on control.
 /// Neither variant projects an owning source or a temporary committed store.
 #[derive(Clone, Copy)]
-pub(in crate::service) enum NativeSamplerSources<'a> {
+pub(crate) enum NativeSamplerSources<'a> {
     Committed(&'a hex_engine::native_device_resources::ResidentDeviceAssets),
     Staged(&'a hex_engine::native_device_resources::StagedNativeAssetView<'a>),
 }

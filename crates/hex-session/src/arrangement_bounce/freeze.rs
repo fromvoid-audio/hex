@@ -201,7 +201,7 @@ impl Session {
                 let artifact = prepare(import_batch::Preparation {
                     project: candidate,
                     media: &media,
-                    native,
+                    native: crate::service::NativeSamplerSources::Committed(native),
                     table,
                     transforms,
                     waveforms: &waveforms,

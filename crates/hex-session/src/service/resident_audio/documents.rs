@@ -432,7 +432,7 @@ pub(in crate::service) fn prepare_import_playback(
         reload_plugin_device: None,
         stopped_history: position.is_none(),
         predecessor: None,
-        native: NativeSamplerSources::Committed(input.native),
+        native: input.native,
         limits: input.limits.ok_or(SessionError::Invalid(
             "resident resource reservation unavailable",
         ))?,
