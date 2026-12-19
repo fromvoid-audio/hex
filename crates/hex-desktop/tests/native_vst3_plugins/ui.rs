@@ -35,6 +35,7 @@ pub(super) fn until(label: &str, mut ready: impl FnMut() -> bool) {
 }
 
 struct BrowserFixture {
+    owner_header: &'static str,
     window: gpui::AnyWindowHandle,
     visual: VisualTestContext,
     state: Arc<hex_session::service::ViewState>,
@@ -219,7 +220,8 @@ fn open_browser_metadata(
             .as_ref()
             .is_some_and(|s| s.revision == state.revision)
     });
-    click(&mut visual, Box::leak(target.into_boxed_str()));
+    let owner_header: &str = Box::leak(target.into_boxed_str());
+    click(&mut visual, owner_header);
     assert_eq!(
         cx.update(|app| hex_ui::plugin_effect_test_view(window, app))
             .unwrap()
@@ -232,6 +234,7 @@ fn open_browser_metadata(
         visual.debug_bounds("browser-vst3-row-0").is_some()
     });
     BrowserFixture {
+        owner_header,
         window,
         visual,
         state,
@@ -325,6 +328,7 @@ fn rendered_pending_eq_case(cx: &mut TestAppContext, finish: PendingEqFinish) {
     // The log-frequency midpoint at 48 kHz and the centre of the gain scale.
     eq.add(Node::new(node, (20.0_f32 * 20_000.0).sqrt(), 0.0, 0).unwrap())
         .unwrap();
+    let mut gate = None;
     let mut fixture = open_browser_metadata(
         cx,
         0,
@@ -336,7 +340,7 @@ fn rendered_pending_eq_case(cx: &mut TestAppContext, finish: PendingEqFinish) {
         0,
         Some(eq.encode().unwrap()),
         false,
-        None,
+        Some(&mut |h| gate = Some(h.probe_next_native_publication())),
     );
     fixture
         .visual
@@ -403,7 +407,13 @@ fn rendered_pending_eq_case(cx: &mut TestAppContext, finish: PendingEqFinish) {
         .visual
         .simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
 
-    // Complete repaints while the callback and worker-event timer are held.
+    // Hold actual EQ publication across completed repaints. The event timer
+    // can otherwise deliver the acknowledgement before the first repaint.
+    let (prepared, release, _busy) = gate.unwrap();
+    until("EQ publication before acknowledgement", || {
+        fixture.step(cx);
+        prepared.try_recv().is_ok()
+    });
     for _ in 0..3 {
         fixture.visual.update(|window, _| window.refresh());
         fixture.visual.run_until_parked();
@@ -416,6 +426,7 @@ fn rendered_pending_eq_case(cx: &mut TestAppContext, finish: PendingEqFinish) {
                 .is_some()
         );
     }
+    release.send(()).unwrap();
     until(
         "EQ reaches canonical state while hosted facts are held",
         || {
@@ -469,7 +480,7 @@ fn save_and_install_with_pending_eq(
     edited: &hex_devices::eq::EqState,
 ) {
     let selected = fixture.files.0.join("pending-eq.hex");
-    let path = fixture.files.0.join("pending-eq/pending-eq.hex");
+    let path = fixture.files.0.join("pending-eq/pending-eq_b1.hex");
     let baseline = fixture.view(cx).state.unwrap();
     fixture.visual.simulate_keystrokes("cmd-s");
     until("Save As picker while hosted Facts remain pending", || {
@@ -719,7 +730,8 @@ fn rendered_vst3_bounce(
         );
     }
     let previous_output = view(cx).applied.unwrap().output_identity;
-    visual.simulate_keystrokes("b");
+    // Keep the source active so its VST3 still processes after the bounce.
+    visual.simulate_keystrokes("cmd-b");
     let bounced_revision = original.revision + 1;
     until("applied bounce to new track", || {
         step(cx, &mut visual);
@@ -1185,6 +1197,8 @@ fn rendered_native_effect_close_and_document_replacement_cancel_exact_preparatio
         drop(operation);
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
+            // Flush entity releases queued by the asynchronous close prompt.
+            cx.update(|_| {});
             cx.run_until_parked();
             if weak.upgrade().is_none() {
                 break;
@@ -1259,7 +1273,7 @@ fn rendered_native_effect_terminals_preserve_canonical_history_and_original_sour
             Terminal::StaleRevision => {
                 click(&mut fixture.visual, "main-track-header");
                 let before = fixture.view(cx).queued_requests;
-                fixture.visual.simulate_keystrokes("t");
+                cx.dispatch_keystroke(fixture.window, gpui::Keystroke::parse("t").unwrap());
                 assert_eq!(
                     fixture.view(cx).queued_requests,
                     before + 1,
@@ -1718,6 +1732,7 @@ fn rendered_native_effect_browser_enters_actual_track_return_main_after_ack(
         );
         fixture.activate_to_facts(cx, pointer);
         let BrowserFixture {
+            owner_header,
             window,
             mut visual,
             state,
@@ -1865,6 +1880,8 @@ fn rendered_native_effect_browser_enters_actual_track_return_main_after_ack(
                 .is_some(),
             "accepted effect must be painted in its selected chain"
         );
+        // Restore editor focus after activating a browser row.
+        click(&mut visual, owner_header);
         // One UI Undo removes exactly the insertion; Redo restores the same
         // authored state and original source, not a newly loaded substitute.
         for (action, revision, project, native) in [
@@ -1927,7 +1944,7 @@ fn rendered_native_effect_browser_enters_actual_track_return_main_after_ack(
                 native
             );
         }
-        click(&mut visual, "play or pause · space");
+        click(&mut visual, "transport-play-icon");
         repaint(cx, &mut visual);
         let started = cx
             .update(|app| hex_ui::plugin_effect_test_view(window, app))
@@ -2206,10 +2223,7 @@ fn live_vst3_pointer_drag_reaches_native_device_during_playback(cx: &mut gpui::T
         assert!(view(cx).error.is_none(), "{:?}", view(cx).error);
         visual.debug_bounds(knob).is_some()
     });
-    click(
-        &mut visual,
-        "play or pause · space · right-click for history playback",
-    );
+    click(&mut visual, "transport-play-icon");
     for _ in 0..3 {
         render();
     }
@@ -2387,10 +2401,7 @@ fn stopped_vst3_host_edit_keeps_its_painted_control_through_play(cx: &mut TestAp
         .simulate_mouse_up(end, MouseButton::Left, modifiers);
     // Request Play before giving the device another callback, while the
     // stopped gesture and its publication may still be in flight.
-    click(
-        &mut fixture.visual,
-        "play or pause · space · right-click for history playback",
-    );
+    click(&mut fixture.visual, "transport-play-icon");
     assert!(
         fixture.visual.debug_bounds(knob).is_some(),
         "host dial disappeared before playback"
@@ -2514,8 +2525,10 @@ fn vst3_controller_text_edit_commits_and_undoes(cx: &mut gpui::TestAppContext) {
         !fixture.view(cx).parameter_query_pending
     });
     fixture.visual.simulate_keystrokes("cmd-a");
+    // Dispatch without draining GPUI until the competing input reaches the field.
+    // Otherwise an already queued worker reply can win before cancellation.
     fixture.visual.simulate_input("double");
-    fixture.visual.simulate_keystrokes("enter");
+    cx.dispatch_keystroke(fixture.window, gpui::Keystroke::parse("enter").unwrap());
     assert!(
         fixture.view(cx).parameter_query_pending,
         "conversion must be admitted before cancellation"
@@ -2533,9 +2546,9 @@ fn vst3_controller_text_edit_commits_and_undoes(cx: &mut gpui::TestAppContext) {
     click(&mut fixture.visual, value);
     fixture.visual.simulate_keystrokes("cmd-a");
     fixture.visual.simulate_input("double");
-    fixture.visual.simulate_keystrokes("enter");
+    cx.dispatch_keystroke(fixture.window, gpui::Keystroke::parse("enter").unwrap());
     assert!(fixture.view(cx).parameter_query_pending);
-    fixture.visual.simulate_keystrokes("cmd-a");
+    cx.dispatch_keystroke(fixture.window, gpui::Keystroke::parse("cmd-a").unwrap());
     fixture.visual.simulate_input("unity");
     until("superseded conversion retires", || {
         fixture.step(cx);
@@ -2580,11 +2593,28 @@ fn vst3_controller_text_edit_commits_and_undoes(cx: &mut gpui::TestAppContext) {
     click(&mut fixture.visual, value);
     fixture.visual.simulate_keystrokes("cmd-a");
     fixture.visual.simulate_input("double");
-    fixture.visual.simulate_keystrokes("enter");
+    cx.dispatch_keystroke(fixture.window, gpui::Keystroke::parse("enter").unwrap());
     assert!(fixture.view(cx).parameter_query_pending);
+    // History refuses unfinished text. Cancel and retire the conversion before retrying Undo.
+    cx.dispatch_keystroke(fixture.window, gpui::Keystroke::parse("cmd-z").unwrap());
+    let refused = fixture.view(cx);
+    assert!(
+        refused
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("finish or cancel the vst3 parameter value edit"))
+    );
+    assert_eq!(refused.state.unwrap().project, initial);
+    cx.dispatch_keystroke(fixture.window, gpui::Keystroke::parse("escape").unwrap());
+    assert!(fixture.view(cx).parameter_query_pending);
+    until("history barrier releases the cancelled draft", || {
+        fixture.step(cx);
+        !fixture.view(cx).parameter_query_pending
+    });
+    assert_eq!(fixture.view(cx).state.unwrap().project, initial);
     fixture.visual.simulate_keystrokes("cmd-z");
     until(
-        "undo removes the source while conversion is pending",
+        "undo removes the source after the cancellation barrier",
         || {
             fixture.step(cx);
             fixture.view(cx).state.is_some_and(|state| {
@@ -2855,7 +2885,7 @@ fn rendered_staged_effect_saves_the_confirmed_chain_before_and_after_install(
     );
     let ((prepared, enqueue, _busy), (submitted, resume)) = gates.unwrap();
     let chosen = fixture.files.0.join("staged.hex");
-    let saved = fixture.files.0.join("staged/staged.hex");
+    let saved = fixture.files.0.join("staged/staged_b1.hex");
     click(&mut fixture.visual, "main-track-header");
     fixture.visual.simulate_keystrokes("cmd-s");
     let picker_deadline = Instant::now() + Duration::from_secs(2);
