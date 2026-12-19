@@ -333,16 +333,17 @@ fn selected_role_picker_drag_updates_hsb_rgb_preview_and_saved_preferences(
         "theme-role-text",
         "theme-role-primary",
         "theme-role-secondary",
-        "theme-role-red",
-        "theme-role-orange",
-        "theme-role-amber",
-        "theme-role-olive",
-        "theme-role-green",
-        "theme-role-cyan",
-        "theme-role-blue",
-        "theme-role-violet",
-        "theme-role-rose",
-        "theme-role-gray",
+        "theme-role-1",
+        "theme-role-2",
+        "theme-role-3",
+        "theme-role-4",
+        "theme-role-5",
+        "theme-role-6",
+        "theme-role-7",
+        "theme-role-8",
+        "theme-role-9",
+        "theme-role-10",
+        "auto balance palette",
         "theme-color-picker-field",
         "theme-color-picker-hue",
         "theme-hsb-h-slider",
@@ -480,7 +481,7 @@ fn element_color_swatches_preview_save_and_reset_in_settings(cx: &mut TestAppCon
     click_tab(&mut visual, "settings-tab-appearance");
 
     let default_red_accent = theme::element_colors(&visual, hex_project::ElementColor::Red).accent;
-    click_bounds(&mut visual, "theme-role-red");
+    click_bounds(&mut visual, "theme-role-1");
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
         assert_eq!(
@@ -488,7 +489,7 @@ fn element_color_swatches_preview_save_and_reset_in_settings(cx: &mut TestAppCon
             ThemeRole::Element(hex_project::ElementColor::Red)
         );
     });
-    assert!(visual.debug_bounds("theme-red-r-slider").is_some());
+    assert!(visual.debug_bounds("theme-1-r-slider").is_some());
 
     editor.update(cx, |view, cx| {
         view.update_theme_channel(
@@ -962,4 +963,52 @@ fn escape_inside_settings_numeric_control_cancels_edit_without_closing_settings(
         let channel = ThemeChannel::new(role, RgbChannel::Red);
         assert_eq!(channel.get(view.settings.theme.draft), initial_red);
     });
+}
+
+#[gpui::test]
+fn balance_palette_previews_preserved_hues_and_supports_cancel_and_save(cx: &mut TestAppContext) {
+    let directory = TestDirectory::new();
+    let (handle, _editor) = editor_fixture(cx, &directory);
+    let mut before = ThemePreferences::default();
+    before.elements.red = hex_preferences::RgbColor::new(255, 0, 0);
+    before.elements.green = hex_preferences::RgbColor::new(80, 100, 80);
+    before.elements.blue = hex_preferences::RgbColor::new(10, 10, 11);
+    before.elements.gray = hex_preferences::RgbColor::new(120, 120, 120);
+    cx.update(|cx| theme::apply_preferences_in(cx, before));
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let preview = |visual: &mut VisualTestContext| {
+        visual.simulate_keystrokes("cmd-,");
+        click_tab(visual, "settings-tab-appearance");
+        click_bounds(visual, "auto balance palette");
+        visual.run_until_parked();
+        theme::preferences_in(visual)
+    };
+    let balanced = preview(&mut visual);
+    assert_eq!(
+        ThemePreferences {
+            elements: before.elements,
+            ..balanced
+        },
+        before
+    );
+    assert_eq!(balanced.elements.gray, before.elements.gray);
+    assert_eq!(balanced.elements.blue, before.elements.blue);
+    let red = balanced.elements.red;
+    let green = balanced.elements.green;
+    assert_eq!(red.green, red.blue);
+    assert_eq!(green.red, green.blue);
+    assert!(red.red > red.green && green.green > green.red);
+    assert!(red.red.abs_diff(green.green) < 100);
+    let saturation = |peak: u8, low: u8| 1.0 - f64::from(low) / f64::from(peak);
+    assert!((saturation(red.red, red.green) - saturation(green.green, green.red)).abs() < 0.5);
+    click_bounds(&mut visual, "cancel theme changes");
+    visual.run_until_parked();
+    assert_eq!(theme::preferences_in(&visual), before);
+    assert_eq!(preview(&mut visual), balanced);
+    click_bounds(&mut visual, "save theme settings");
+    visual.run_until_parked();
+    assert_eq!(
+        hex_preferences::load_theme_preferences(&directory.0.join("theme.json")).unwrap(),
+        balanced
+    );
 }

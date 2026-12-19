@@ -10,7 +10,66 @@ use hex_widgets::{
     NumericSpec, RgbColor,
 };
 
+/// Move each swatch halfway toward the palette averages. This keeps lighter
+/// and darker variations distinct. Exclude near-neutrals where a difference
+/// of a few RGB steps would otherwise become a strong unintended hue.
+fn balanced_palette(mut colors: ThemePreferences) -> Result<ThemePreferences, String> {
+    let swatches = hex_project::ElementColor::ALL.map(|slot| {
+        let role = ThemeRole::Element(slot);
+        let c = role.color(colors);
+        let hsv = hex_widgets::rgb_to_hsv(RgbColor::new(c.red, c.green, c.blue), 0.0);
+        (role, hsv)
+    });
+    // HSV channels are percentages. Require at least 5% absolute chroma.
+    let chromatic = swatches
+        .into_iter()
+        .filter(|(_, hsv)| hsv.saturation * hsv.value / 100.0 >= 5.0);
+    let mut count = 0.0;
+    let mut saturation = 0.0;
+    let mut value = 0.0;
+    for (_, hsv) in chromatic.clone() {
+        count += 1.0;
+        saturation += hsv.saturation;
+        value += hsv.value;
+    }
+    if count < 2.0 {
+        return Ok(colors);
+    }
+    for (role, mut hsv) in chromatic {
+        hsv.saturation = (hsv.saturation + saturation / count) * 0.5;
+        hsv.value = (hsv.value + value / count) * 0.5;
+        let rgb = hex_widgets::hsv_to_rgb(hsv).ok_or("invalid balanced color")?;
+        role.set(
+            &mut colors,
+            hex_preferences::RgbColor::new(rgb.red, rgb.green, rgb.blue),
+        );
+    }
+    Ok(colors)
+}
+
 impl EditorView {
+    pub(super) fn balance_palette(&mut self, cx: &mut Context<Self>) {
+        if self.settings.theme.saving {
+            return;
+        }
+        match self
+            .collect_theme_control_drafts(cx)
+            .and_then(balanced_palette)
+        {
+            Ok(colors) => {
+                self.settings.theme.draft = colors;
+                if theme::colors_are_legible(colors) {
+                    theme::apply_preferences_in(cx, colors);
+                }
+                self.sync_theme_controls(cx);
+            }
+            Err(error) => {
+                self.settings.theme.error = Some(format!("invalid color value · {error}"))
+            }
+        }
+        cx.notify();
+    }
+
     pub(super) fn ensure_role_rgb_controls(&mut self, role: ThemeRole, cx: &mut Context<Self>) {
         let style = crate::theme::control_style(&*cx);
         for component in RgbChannel::ALL {

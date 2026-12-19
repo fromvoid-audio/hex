@@ -1169,6 +1169,8 @@ select the time range to render and press **`command+shift+e`** (or choose **fil
 
 open **hex → settings…** or press `command+,`. choose **audio** for devices and project audio, **playback** for live mode and recording, **editing** for clip and track defaults, **midi & plug-ins** for controllers and plug-in editors, or **appearance** for colors and waveform display.
 
+under **appearance → track & element colors**, slots 1–8 match the track and scene menus. choose **auto balance** to bring the saturation and brightness of the numbered colors closer together. grays, near-grays and custom clip colors stay unchanged. preview the result, then choose **save theme** to keep it or **cancel theme** to discard your edits.
+
 under **editing → remove silence**, drag **sensitivity** or click the value to enter a threshold in dbfs. raising it from `-60` to `-40` treats more quiet audio as silence. lower it to preserve softer sounds. **min silence** sets how long the audio must stay below the threshold. **lead pad** and **trail pad** keep a margin before and after each sound. changes are saved automatically and apply the next time you run **remove silence**. **reset** restores all four defaults.
 
 right-click audio clips, a track or a time range and choose **preview silence removal…**. the strip shows the current clip with kept regions in colour, gaps in the background colour and new fades shaded at the edges. use the clip arrows to inspect each target. adjust lead and trail padding in 5 ms steps. cut fades start at 5 ms and range from 0 to 100 ms. short regions share the available space between fades. these changes apply only to this edit.

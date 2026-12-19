@@ -22,3 +22,21 @@ pub(super) fn click_tab(visual: &mut gpui::VisualTestContext, id: &'static str) 
     visual.simulate_click(bounds.center(), gpui::Modifiers::default());
     visual.run_until_parked();
 }
+
+/// Presentation only. The first eight slots follow TRACK_CHOICES. Project and
+/// preference keys continue to identify the original palette entries.
+pub(super) fn palette_slot(color: hex_project::ElementColor) -> &'static str {
+    use hex_project::ElementColor;
+    match color {
+        ElementColor::Red => "1",
+        ElementColor::Orange => "2",
+        ElementColor::Amber => "3",
+        ElementColor::Olive => "4",
+        ElementColor::Green => "5",
+        ElementColor::Cyan => "6",
+        ElementColor::Violet => "7",
+        ElementColor::Rose => "8",
+        ElementColor::Blue => "9",
+        ElementColor::Gray => "10",
+    }
+}

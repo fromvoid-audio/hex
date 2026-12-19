@@ -101,9 +101,9 @@ impl ThemeRole {
 
     pub(super) const ELEMENTS_ROW_TWO: [Self; 5] = [
         Self::Element(ElementColor::Cyan),
-        Self::Element(ElementColor::Blue),
         Self::Element(ElementColor::Violet),
         Self::Element(ElementColor::Rose),
+        Self::Element(ElementColor::Blue),
         Self::Element(ElementColor::Gray),
     ];
 
@@ -118,9 +118,9 @@ impl ThemeRole {
         Self::Element(ElementColor::Olive),
         Self::Element(ElementColor::Green),
         Self::Element(ElementColor::Cyan),
-        Self::Element(ElementColor::Blue),
         Self::Element(ElementColor::Violet),
         Self::Element(ElementColor::Rose),
+        Self::Element(ElementColor::Blue),
         Self::Element(ElementColor::Gray),
     ];
 
@@ -130,7 +130,7 @@ impl ThemeRole {
             Self::Text => "text",
             Self::Primary => "primary",
             Self::Secondary => "secondary",
-            Self::Element(color) => color.key(),
+            Self::Element(color) => super::palette_slot(color),
         }
     }
 
