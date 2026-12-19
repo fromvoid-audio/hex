@@ -711,3 +711,49 @@ fn shift_g_regroups_only_through_the_continuing_loop(cx: &mut TestAppContext) {
         assert_eq!(project.clip(clips[2]), Some(&neighbour));
     });
 }
+
+#[gpui::test]
+fn g_falls_back_to_consolidation_for_crossfaded_clips_and_ranges(cx: &mut TestAppContext) {
+    use hex_project::{ClipCommand, TimeRange};
+    for range in [false, true] {
+        let (_files, handle, editor, clips) = fixture(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        let track = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.tracks()[0].id());
+        for command in [
+            ClipCommand::MoveClip { clip: clips[1], track, start: 72_000 },
+            ClipCommand::CreateArrangementFades { range: TimeRange::new(vec![track], 70_000, 74_000).unwrap() },
+        ] {
+            editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Edit(Command::from(command)))));
+            pump(&editor, &mut visual);
+            editor.read_with(&visual, |v, _| assert!(v.error.is_none(), "{:?}", v.error));
+        }
+        click(&mut visual, clips[0], false);
+        click(&mut visual, clips[1], true);
+        let before = editor.update(&mut visual, |v, _| {
+            if range {
+                v.interaction.time_selection = Some(super::super::time_selection::TimeSelection {
+                    anchor_track: Some(track), end_track: Some(track), anchor_frame: 48_000, end_frame: 96_000,
+                });
+            }
+            v.state.as_ref().unwrap().project.snapshot()
+        });
+        visual.update(|window, cx| editor.read_with(cx, |v, _| v.focus.focus(window)));
+        visual.simulate_keystrokes("g");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            let project = &v.state.as_ref().unwrap().project;
+            let clip = project.clip(v.selected_clip.unwrap()).unwrap();
+            assert_eq!((clip.start(),clip.duration()), (48_000,48_000));
+            assert!(!clip.has_retained_audio_roots());
+            assert!(project.clip(clips[2]).is_some());
+        });
+        editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            let mut restored = v.state.as_ref().unwrap().project.snapshot();
+            restored.next_id = before.next_id;
+            assert_eq!(restored, before);
+        });
+    }
+}
