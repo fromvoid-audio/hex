@@ -162,6 +162,24 @@ pub(in crate::editor) fn retained_timeline_pointer(
     }
 }
 
+// A quarter note is one beat. Keep old short clips editable without
+// lengthening them on press. Internal loop boundaries don't resize the clip.
+pub(in crate::editor) const MIN_CLIP_BEATS: u64 = BeatTime::ONE.raw() / 16;
+
+fn inner_limit(edge: TrimEdge, fixed: BeatTime) -> BeatTime {
+    BeatTime::from_raw(match edge {
+        TrimEdge::Left => fixed.raw().saturating_sub(MIN_CLIP_BEATS),
+        TrimEdge::Right => fixed.raw().saturating_add(MIN_CLIP_BEATS),
+    })
+}
+
+fn clamp_trim<T: Ord>(edge: TrimEdge, candidate: T, original: T, limit: T) -> T {
+    match edge {
+        TrimEdge::Left => candidate.min(limit.max(original)),
+        TrimEdge::Right => candidate.max(limit.min(original)),
+    }
+}
+
 pub(in crate::editor) fn snapped_edge_frame(
     drag: &TrimDrag,
     project: &hex_project::Project,
@@ -172,9 +190,31 @@ pub(in crate::editor) fn snapped_edge_frame(
     let pointer_frame = frame_at_x(pointer_x, lane, viewport)?;
     let delta = (*drag.grab_delta.borrow())?;
     let edge = corrected_edge_frame(pointer_frame, delta);
-    drag.snap_grid
+    let snapped = drag
+        .snap_grid
         .with_platform_modifier(drag.snap_modifier.get())
-        .snap_frame(project, edge, viewport, lane.width)
+        .snap_frame(project, edge, viewport, lane.width)?;
+    if effective_loop_kind(drag) == Some(LoopHandleKind::FirstBoundary) {
+        return Some(snapped);
+    }
+    let tempo = project.tempo_map();
+    let fixed = tempo
+        .frame_to_beat(edge_frame(&drag.clip, opposite(drag.edge))?)
+        .ok()?;
+    let limit = tempo.beat_to_frame(inner_limit(drag.edge, fixed)).ok()?;
+    Some(clamp_trim(
+        drag.edge,
+        snapped,
+        edge_frame(&drag.clip, drag.edge)?,
+        limit,
+    ))
+}
+
+fn opposite(edge: TrimEdge) -> TrimEdge {
+    match edge {
+        TrimEdge::Left => TrimEdge::Right,
+        TrimEdge::Right => TrimEdge::Left,
+    }
 }
 
 pub(in crate::editor) fn preview_for_pointer(
@@ -313,9 +353,20 @@ pub(in crate::editor) fn snapped_midi_edge_beat(
     let candidate = BeatTime::from_raw(
         (i128::from(pointer.raw()) - delta).clamp(0, i128::from(u64::MAX)) as u64,
     );
-    drag.snap_grid
+    let snapped = drag
+        .snap_grid
         .with_platform_modifier(drag.snap_modifier.get())
-        .snap_beat(project, candidate, viewport, lane.width)
+        .snap_beat(project, candidate, viewport, lane.width)?;
+    if midi_loop_kind(drag) == Some(LoopHandleKind::FirstBoundary) {
+        return Some(snapped);
+    }
+    let fixed = midi_edge_beat(&drag.clip, opposite(drag.edge))?;
+    Some(clamp_trim(
+        drag.edge,
+        snapped,
+        midi_edge_beat(&drag.clip, drag.edge)?,
+        inner_limit(drag.edge, fixed),
+    ))
 }
 
 pub(in crate::editor) fn midi_preview_for_pointer(

@@ -365,7 +365,7 @@ mod midi_actions;
 mod preview_math;
 
 use preview_math::*;
-pub(super) use preview_math::{drag_admitted, edge_trim_height, preview_clip};
+pub(super) use preview_math::{MIN_CLIP_BEATS, drag_admitted, edge_trim_height, preview_clip};
 
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod tests;
