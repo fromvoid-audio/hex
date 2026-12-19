@@ -56,9 +56,8 @@ pub(super) const TRACK_ROW_HEIGHT: f32 = 2.0 * super::track_layout::HEADER_ONLY_
 /// Reserve a readable label beside the compact mixer and meter, even at the
 /// minimum header width. The remaining workspace stays available to the lane.
 pub(super) const TRACK_HEADER_WIDTH: f32 = TRACK_CONTROLS_WIDTH + 162.0;
-/// Activator, automation, sends, FX, three switches, and seven gaps
-/// (including the spacer before the arm and solo switches).
-const TRACK_CONTROLS_WIDTH: f32 = 34.0 + 16.0 + 16.0 + 18.0 + 3.0 * 16.0 + 7.0 * 2.0;
+/// Shared by the switch row and the volume and pan fields below it.
+const TRACK_CONTROLS_WIDTH: f32 = 146.0;
 pub(super) const DEFAULT_TRACK_HEADER_WIDTH: f32 = TRACK_HEADER_WIDTH;
 
 pub(super) struct ClipViewTimeline<'a> {

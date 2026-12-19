@@ -291,21 +291,6 @@ impl EditorView {
             }
             cx.notify();
         }));
-        let (hint, style) = self.automation_toggle_style(active_theme);
-        let automation = toggle_button_with_style(
-            crate::editor::transport::GLOBAL_AUTOMATION_GLYPH,
-            hint,
-            ("track-automation-toggle", track_id.value()),
-            style,
-        )
-        .w(px(16.0))
-        .h(px(16.0))
-        .px_0()
-        .debug_selector(move || format!("track-automation-toggle-{}", track_id.value()))
-        .on_click(cx.listener(move |view, _, _, cx| {
-            cx.stop_propagation();
-            view.toggle_automation_view(cx);
-        }));
         let sends = button(
             active_theme,
             TRACK_RETURN_SENDS_GLYPH,
@@ -355,7 +340,7 @@ impl EditorView {
                     .items_center()
                     .gap(px(2.0))
                     .child(activator)
-                    .children([automation, sends])
+                    .child(sends)
                     .child(processing_bypass)
                     .child(div().flex_1())
                     .child(solo)

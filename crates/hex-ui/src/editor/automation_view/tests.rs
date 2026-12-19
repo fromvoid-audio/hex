@@ -532,9 +532,15 @@ fn a_and_toolbar_share_global_layers_without_assigning_parameters(cx: &mut TestA
             .collect::<Vec<_>>()
     });
     for track in &tracks {
-        assert_eq!(
-            visual.rendered_background(selector("track-automation-toggle", track.value())),
-            Some(active)
+        assert!(
+            visual
+                .debug_bounds(selector("arrangement-track-header", track.value()))
+                .is_some()
+        );
+        assert!(
+            visual
+                .debug_bounds(selector("track-automation-toggle", track.value()))
+                .is_none()
         );
         assert!(
             visual
@@ -556,9 +562,15 @@ fn a_and_toolbar_share_global_layers_without_assigning_parameters(cx: &mut TestA
         Some(inactive)
     );
     for track in &tracks {
-        assert_eq!(
-            visual.rendered_background(selector("track-automation-toggle", track.value())),
-            Some(inactive)
+        assert!(
+            visual
+                .debug_bounds(selector("arrangement-track-header", track.value()))
+                .is_some()
+        );
+        assert!(
+            visual
+                .debug_bounds(selector("track-automation-toggle", track.value()))
+                .is_none()
         );
         assert!(
             visual

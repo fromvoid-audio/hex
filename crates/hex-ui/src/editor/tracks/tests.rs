@@ -904,18 +904,12 @@ fn track_row_focus_gap_cues_stay_in_lane_and_ignore_fold_tag_gaps(cx: &mut gpui:
             "resting border {border_sel} must never paint PaletteRole::Secondary"
         );
     }
-    // The active automation button is the only accent fill inside this header.
-    // Check its exact rectangle so a colored border still fails this test.
-    let toggle = visual
-        .debug_bounds(sel("track-automation-toggle", tracks[1].value()))
-        .unwrap()
-        .scale(visual.update(|window, _| window.scale_factor()));
-    let accent_rects = visual
-        .rendered_filled_quads(sel("arrangement-track-header", tracks[1].value()))
-        .into_iter()
-        .filter_map(|(bounds, bg)| (bg == secondary).then_some(bounds))
-        .collect::<Vec<_>>();
-    assert_eq!(accent_rects, [toggle]);
+    assert!(
+        !visual
+            .rendered_filled_quads(sel("arrangement-track-header", tracks[1].value()))
+            .into_iter()
+            .any(|(_, bg)| bg == secondary)
+    );
 
     // 2. Section focus ON with tag filter leaving only `group` and `tracks[1]` (non-contiguous
     // because `tracks[0]` is excluded by tag): zero section-hidden cues!

@@ -730,11 +730,11 @@ click **`reference`** in the top spectrum/recorder pane to open the project refe
 
 # automation
 
-![automation view in the demo. the clips dim so you can edit the lane over them. the a buttons in the track headers switch automation for the whole arrangement.](images/automation.png){width=100%}
+![automation view in the demo. the clips dim so you can edit the lane over them.](images/automation.png){width=100%}
 
 **dip the level under a vocal.** show the backing track’s volume lane. place four points, two just before the words and two just after. leave the outer pair at the original level and lower the inner pair. play through the phrase. the first pair sets the fade down, the middle holds the dip and the last pair returns to the original level. move the outer points farther apart for gentler fades.
 
-press **`a`** or click **`a`** in the toolbar or any track header to toggle **arrangement automation view** across all tracks. clips fade into the background while automation curves own editing. press **`shift+a`** to reveal all active and previously shown automation lanes across the arranger at once.
+press **`a`** or click **`a`** in the toolbar to toggle **arrangement automation view** across all tracks. clips fade into the background while automation curves own editing. press **`shift+a`** to reveal all active and previously shown automation lanes across the arranger at once.
 
 ## editing automation lanes
 

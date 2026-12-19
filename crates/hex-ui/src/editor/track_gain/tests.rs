@@ -1087,12 +1087,7 @@ fn volume_headers_fit_audio_midi_minimum_and_resized_rows_without_losing_control
                     rail, field,
                     "one filled field replaces the old separate rail/readout"
                 );
-                for prefix in [
-                    "track-automation-toggle",
-                    "track-mute",
-                    "track-solo",
-                    "track-return-sends",
-                ] {
+                for prefix in ["track-mute", "track-solo", "track-return-sends"] {
                     let control = bounds(&mut visual, prefix, track);
                     assert!(
                         control.size.width >= px(14.0),
@@ -1831,7 +1826,10 @@ fn lower_header_controls_keep_their_actions_without_selecting_background_track(
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.selected_track_ids(), [other]);
         });
-        let automation = bounds(&mut visual, "track-automation-toggle", track).center();
+        let automation = visual
+            .debug_bounds("automation-view-toggle")
+            .unwrap()
+            .center();
         visual.simulate_click(automation, Modifiers::default());
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {

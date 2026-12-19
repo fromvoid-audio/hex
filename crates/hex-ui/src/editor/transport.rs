@@ -4,7 +4,7 @@ use crate::theme;
 pub(in crate::editor) use controls::BROWSER_TOGGLE_GLYPH;
 use gpui::{Context, Div, Stateful, Window, div, prelude::*, px, rgb};
 
-pub(in crate::editor) const GLOBAL_AUTOMATION_GLYPH: &str = "a";
+const GLOBAL_AUTOMATION_GLYPH: &str = "a";
 
 #[derive(Clone, Copy)]
 pub(super) enum TransportIcon {
@@ -80,7 +80,7 @@ impl TransportIcon {
 }
 
 impl EditorView {
-    pub(super) fn automation_toggle_style(
+    fn automation_toggle_style(
         &self,
         active_theme: theme::ActiveTheme,
     ) -> (&'static str, hex_widgets::ActionStyle) {
