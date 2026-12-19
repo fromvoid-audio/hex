@@ -2015,13 +2015,13 @@ fn scene_filter_moves_to_ruler_and_keeps_selection_border_stable(cx: &mut TestAp
     assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
 
     assert_eq!(painted_color(&mut visual, "scene-filter-line"), Some(third));
+    let line = visual.debug_bounds("scene-filter-line").unwrap();
+    let rail = visual.debug_bounds("arrangement-loop-rail").unwrap();
+    assert_eq!(line.size.height, gpui::px(4.0));
     assert_eq!(
-        visual
-            .debug_bounds("scene-filter-line")
-            .unwrap()
-            .size
-            .height,
-        gpui::px(4.0)
+        line.bottom(),
+        rail.bottom(),
+        "the filter bar belongs immediately above the tracks"
     );
     // 3. Move cursor to section 0 while Q mode is ON -> section 0 and dirty dot show ready-to-filter.
     editor.update(&mut visual, |v, cx| {
