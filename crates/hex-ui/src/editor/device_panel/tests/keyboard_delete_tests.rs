@@ -1236,7 +1236,12 @@ fn device_slash_preserves_numeric_and_browser_typing_and_modified_keys(cx: &mut 
     visual.run_until_parked();
     let point = title(&mut visual, device);
     visual.simulate_click(point, Modifiers::default());
-    visual.simulate_keystrokes("0 cmd-/ alt-/ ctrl-/ shift-/");
+    visual.simulate_keystrokes("0 alt-/ ctrl-/ shift-/ cmd-/");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("command-palette-panel").is_some());
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("command-palette-panel").is_none());
     pump_until(&editor, cx, settled);
     editor.read_with(cx, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project, original)
@@ -1247,6 +1252,7 @@ fn device_slash_preserves_numeric_and_browser_typing_and_modified_keys(cx: &mut 
         ))
         .unwrap();
     visual.simulate_click(field.center(), Modifiers::default());
+    visual.run_until_parked();
     visual.simulate_keystrokes("cmd-a 0");
     editor.read_with(cx, |view, cx| {
         let ParameterControl::Float { entity, .. } = &view.device_panel.controls[&ParameterKey {
