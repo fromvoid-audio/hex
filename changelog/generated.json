@@ -538,6 +538,136 @@
         ],
         "reason": ""
       }
+    },
+    {
+      "generated_at": "2026-12-19T08:15:36.793701+00:00",
+      "generator": "manual release sync",
+      "input": {
+        "base": "dcc9a413fe132e6b0556f64feef663aa9deb43d4",
+        "format": 1,
+        "manual_path": "docs/manual/manual.md",
+        "section_sha256": "0dc0be312ba3aa30f2bcfaa2999474909897258aa954c0869485b83ea8b43cd1",
+        "source": "499556490e1b2aae927ce81d4d5698e16bcca3e4",
+        "version": "0.1.6"
+      },
+      "input_sha256": "44a693b5b365d9b000dc68d5c4c0845010b39ed9395e2eeb1e1543881c1c3aab",
+      "result": {
+        "entries": [
+          {
+            "category": "features",
+            "text": "press backtick (` ``) to toggle record regardless of editor focus. record stays armed across stop and pause."
+          },
+          {
+            "category": "features",
+            "text": "record eq node drags, filter sweeps and vst3 window gestures as editable automation. enable both record and automation record to write during playback."
+          },
+          {
+            "category": "features",
+            "text": "select automation nodes and press h to switch between step and curve. press 0 to simplify a selected continuous device automation range, one undoable pass at a time."
+          },
+          {
+            "category": "features",
+            "text": "choose file → collect samples to save a portable numbered build with audio used by clips and hex devices. external originals stay in place."
+          },
+          {
+            "category": "features",
+            "text": "tap l to place a review bookmark. hold l to move or remove bookmarks. their positions now save with the project."
+          },
+          {
+            "category": "features",
+            "text": "watch continuous white traces appear while recording automation, including each changed axis of eq and filter gestures. recorded curves use fewer editable points."
+          },
+          {
+            "category": "features",
+            "text": "enter an exact value for one or more selected automation nodes from the status bar."
+          },
+          {
+            "category": "features",
+            "text": "preview device automation while dragging during playback. the preview stays visible through release, and native effect curve edits transition more smoothly."
+          },
+          {
+            "category": "features",
+            "text": "toggle record or automation record without interrupting sounding playback. a failed audio take now switches record off instead of repeatedly retrying."
+          },
+          {
+            "category": "features",
+            "text": "the project-wide cutoff for native automation targets has been removed. compatible saved sampler settings also support automation preparation."
+          },
+          {
+            "category": "improvements",
+            "text": "clip moves and review bookmark drags snap to the grid. hold shift to align with nearby clip edges or locators, or command to move freely."
+          },
+          {
+            "category": "improvements",
+            "text": "press command+r with no clip selected to rename the focused arrangement track. selected tracks have brighter headers and dimmer lanes, and muted midi notes appear in dim gray."
+          },
+          {
+            "category": "improvements",
+            "text": "see arrangement time duplicates immediately after pressing d. musical duplicates stay on the beat, and long repeats draw through the final cycle."
+          },
+          {
+            "category": "improvements",
+            "text": "looped audio and midi editors fit one source cycle. hex remembers the pattern or piano roll view per midi clip and pattern trig counts per clip and pad."
+          },
+          {
+            "category": "improvements",
+            "text": "moving play start preserves audio events. switching automation view keeps the arrangement centered, and placing a cursor leaves the device panel open."
+          },
+          {
+            "category": "improvements",
+            "text": "merged range bounces retain external sidechain processing without mixing the external key signal into the rendered audio."
+          },
+          {
+            "category": "improvements",
+            "text": "drag browser audio directly onto the reference player. main insight stays live while switching tracks or dragging and releasing arrangement time selections."
+          },
+          {
+            "category": "features",
+            "text": "insert devices without the former project-wide processor count limit."
+          },
+          {
+            "category": "features",
+            "text": "adjust utility width more smoothly during playback. eq uses less processing for idle and automated controls, and sampler reuses steady modulation values."
+          },
+          {
+            "category": "features",
+            "text": "drum rack uses pad pitch when determining one-shot sampler release length."
+          },
+          {
+            "category": "features",
+            "text": "vst3 editor gestures retain control during playback, with improved handling of delayed parameter feedback and live mixer edits."
+          },
+          {
+            "category": "features",
+            "text": "the toolbar tuning icon lights up when project tuning is enabled."
+          },
+          {
+            "category": "fixes",
+            "text": "preserve the attack of sounds placed with v during playback. repeated placements reuse marked browser audio, and live arrangement clip drops sound smoother."
+          },
+          {
+            "category": "fixes",
+            "text": "keep held midi notes audible across scene jumps with note chase on. deleting muted midi clips preserves shared sounding voices."
+          },
+          {
+            "category": "fixes",
+            "text": "restore playback with space after certain paused playback failures. improve recovery after repeated stops with vst3 devices."
+          },
+          {
+            "category": "fixes",
+            "text": "fix project opening failures involving paused instruments and midi processor memory. improve clip duplication when existing notes use all available live voices."
+          },
+          {
+            "category": "fixes",
+            "text": "saving an untitled project during close or quit now completes the requested close or quit after a successful save."
+          },
+          {
+            "category": "fixes",
+            "text": "click the audio miss badge to open a copyable report of recent callback deadline misses. streaming failures before a main device insertion now report more precise errors."
+          }
+        ],
+        "reason": ""
+      }
     }
   ],
   "format": 1
