@@ -1441,7 +1441,7 @@ fn signed_sampler_preserves_identity_and_exact_slices() {
     assert_eq!(next.type_id(), id);
     assert_eq!(sampler_slices_on_control(&next).unwrap().unwrap().1, [0]);
     assert_eq!(clear_sampler_state(&next).unwrap(), empty);
-    exercise_package_sample_binding(id, None);
+    exercise_sample_binding(id, None);
 }
 
 #[cfg(target_os = "macos")]
@@ -1488,17 +1488,33 @@ fn resident_package_instrument_binds_and_replaces_a_sample() {
         },
     )
     .unwrap();
-    exercise_package_sample_binding(id, Some(quiet));
+    exercise_sample_binding(id, Some(quiet));
 }
 
-#[cfg(target_os = "macos")]
-fn exercise_package_sample_binding(
+#[test]
+fn wavetable_browser_audio_replaces_and_reopens() {
+    exercise_sample_binding(hex_devices::wavetable::WAVETABLE_TYPE_ID, None);
+}
+
+fn exercise_sample_binding(
     id: hex_lattice_contract::DeviceTypeId,
     preset: Option<hex_lattice_contract::NativeDeviceState>,
 ) {
     use crate::service::{SamplerLoadSlot, SamplerLoadTarget};
     let files = sampler_export::tests::Files::new(true);
     let other = sampler_export::tests::Files::new(false);
+    if id == hex_devices::wavetable::WAVETABLE_TYPE_ID {
+        for (file, n) in [(&files, 23usize), (&other, 31)] {
+            let mut wav = std::fs::read(file.source()).unwrap();
+            let samples = wav[44..].to_vec();
+            wav.truncate(44);
+            wav.extend(samples.repeat(n));
+            let size = wav.len() as u32;
+            wav[4..8].copy_from_slice(&(size - 8).to_le_bytes());
+            wav[40..44].copy_from_slice(&(size - 44).to_le_bytes());
+            std::fs::write(file.source(), wav).unwrap();
+        }
+    }
     let service = sample_service();
     let run = |request| {
         service.submit(request).unwrap();
@@ -1534,7 +1550,7 @@ fn exercise_package_sample_binding(
             .unwrap()
             .instrument()
             .unwrap();
-        run(Request::LoadFirstSampler {
+        Request::LoadFirstSampler {
             request_id,
             project_generation: generation,
             revision: before.state.revision,
@@ -1547,10 +1563,25 @@ fn exercise_package_sample_binding(
             },
             path,
             cancel: Arc::new(AtomicBool::new(false)),
-        })
+        }
     };
-    let first = load(&inserted, 1, files.source().to_owned());
-    let second = load(&first, 2, other.source().to_owned());
+    let first = run(load(&inserted, 1, files.source().to_owned()));
+    if id == hex_devices::wavetable::WAVETABLE_TYPE_ID {
+        let short = sampler_export::tests::Files::new(false);
+        service
+            .submit(load(&first, 2, short.source().to_owned()))
+            .unwrap();
+        let refused = sampler_export::tests::event(&service);
+        assert!(
+            refused
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("64 to 524288"))
+        );
+        assert_eq!(refused.state.project, first.state.project);
+        assert_eq!(refused.state.revision, first.state.revision);
+    }
+    let second = run(load(&first, 3, other.source().to_owned()));
     let binding = |event: &crate::service::Event| {
         let project = &event.state.project;
         let instrument = project.track(track).unwrap().instrument().unwrap();
@@ -1579,7 +1610,7 @@ fn exercise_package_sample_binding(
         .clone()
         .with_asset_references(vec![instrument.state().asset_references()[0], additional])
         .unwrap();
-    assert!(SamplerLoadSlot::package_sample_slot(&multi).is_none());
+    assert!(SamplerLoadSlot::device_sample_slot(&multi).is_none());
     assert_eq!(binding(&first), files.source());
     assert_eq!(binding(&second), other.source());
     assert_eq!(binding(&run(Request::Undo)), files.source());

@@ -191,6 +191,11 @@ fn installed_sample_card_receives_drop_and_shows_bound_waveform(cx: &mut TestApp
     exercise_sample_drops(cx, &["package-card"]);
 }
 
+#[gpui::test]
+fn wavetable_card_imports_browser_audio_without_replacing_the_instrument(cx: &mut TestAppContext) {
+    exercise_sample_drops(cx, &["wavetable-card"]);
+}
+
 fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
     use crate::editor::{EditorMode, device_panel::DevicePanelOwner, worker_ui_fixture};
     use gpui::size;
@@ -202,7 +207,9 @@ fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
         let path = directory.0.join("loop.WAV");
         std::fs::write(&path, mono_pcm_wav(480)).unwrap();
         let existing = route.ends_with("-card");
-        let type_id = if route == "package-card" {
+        let type_id = if route == "wavetable-card" {
+            "hex.instrument.wavetable"
+        } else if route == "package-card" {
             "hex.pkg.sampler.modes"
         } else if existing {
             "hex.instrument.sampler"
@@ -364,16 +371,21 @@ fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
             }
             assert!(view.browser.active_audio_drag.is_none());
         });
-        if route == "package-card" {
+        if matches!(route, "package-card" | "wavetable-card") {
             editor.update(&mut visual, |view, cx| {
                 view.selected_track = Some(track);
                 view.device_panel.owner = Some(DevicePanelOwner::Track(track));
                 cx.notify();
             });
             visual.run_until_parked();
-            assert!(visual.debug_bounds("sampler-source-waveform").is_some());
+            if route == "wavetable-card" {
+                assert!(visual.debug_bounds("wavetable-sample-a").is_some());
+                assert!(visual.debug_bounds("wavetable-source-a").is_some());
+            } else {
+                assert!(visual.debug_bounds("sampler-source-waveform").is_some());
+            }
         }
-        if matches!(route, "panel" | "package-card") {
+        if matches!(route, "panel" | "package-card" | "wavetable-card") {
             let loaded = editor.read_with(&visual, |view, _| {
                 Arc::clone(&view.state.as_ref().unwrap().project)
             });

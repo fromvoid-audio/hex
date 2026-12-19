@@ -45,18 +45,34 @@ impl Bank {
 pub(super) enum Tables<'a> {
     Factory(Bank),
     Imported(DeviceResourcePcm<'a>, usize, usize),
+    Sample(DeviceResourcePcm<'a>, usize, usize, Bank),
 }
 impl<'a> Tables<'a> {
+    pub(super) fn input(self, mode: f32) -> Self {
+        match self {
+            Self::Sample(_, _, _, bank) if mode == 0. => Self::Factory(bank),
+            _ => self,
+        }
+    }
+
+    /// Span the original from the first through the final full window,
+    /// including when its length isn't an exact multiple of the cycle size.
+    pub(super) fn offset(self, index: usize) -> usize {
+        match self {
+            Self::Sample(pcm, size, count, _) => index * (pcm.frames() - size) / (count - 1).max(1),
+            _ => index * self.geometry().0,
+        }
+    }
     pub(super) fn geometry(self) -> (usize, usize) {
         match self {
             Self::Factory(_) => (usize::from(DEFAULT_WAVETABLE_FRAME_SIZE), 4),
-            Self::Imported(_, size, count) => (size, count),
+            Self::Imported(_, size, count) | Self::Sample(_, size, count, _) => (size, count),
         }
     }
     pub(super) fn pcm(self, step: u64, bank_index: usize) -> DeviceResourcePcm<'a> {
         match self {
             Self::Factory(bank) => bank.pcm(step, bank_index),
-            Self::Imported(pcm, ..) => pcm,
+            Self::Imported(pcm, ..) | Self::Sample(pcm, ..) => pcm,
         }
     }
 }

@@ -96,7 +96,9 @@ pub(super) fn render_body(
         .state
         .as_ref()
         .map_or(48000, |s| s.project.sample_rate());
-    let source = wt::WavetableState::from_native(device.state()).map(|s| s.source);
+    let authored = wt::WavetableState::from_native(device.state());
+    let source = authored.as_ref().map(|s| s.source);
+    let imported = matches!(source, Ok(wt::WavetableSource::Sample(_)));
     let mut value = |parameter| {
         model
             .parameters
@@ -142,6 +144,8 @@ pub(super) fn render_body(
     };
     let shape_a = shape(wt::A_BANK, wt::A_WARP, wt::A_AMOUNT);
     let shape_b = shape(wt::B_BANK, wt::B_WARP, wt::B_AMOUNT);
+    let sample_a = imported && value(wt::A_SOURCE) != 0.;
+    let sample_b = imported && value(wt::B_SOURCE) != 0.;
     let linked = value(wt::LINK) == 1.;
     let cutoff_b = if linked { wt::F1_CUTOFF } else { wt::F2_CUTOFF };
     let responses = filters.then(|| {
@@ -618,8 +622,18 @@ pub(super) fn render_body(
             wt::B_AMOUNT,
         ]);
         let mut header = |name, bank, mode, bank_tag: &'static str, warp_tag: &'static str| {
+            let (input, sample, tag) = if bank == wt::A_BANK {
+                (wt::A_SOURCE, sample_a, "wavetable-source-a")
+            } else {
+                (wt::B_SOURCE, sample_b, "wavetable-source-b")
+            };
+            let selector = imported.then(|| {
+                control(input, "source", ControlPresentation::CompactSelector, None)
+                    .debug_selector(move || tag.into())
+            });
             let bank = match source {
-                Ok(wt::WavetableSource::BasicShapes) => {
+                Ok(wt::WavetableSource::Sample(_)) if sample => div().flex_1(),
+                Ok(wt::WavetableSource::BasicShapes | wt::WavetableSource::Sample(_)) => {
                     control(bank, "bank", ControlPresentation::CompactWideSelector, None)
                         .debug_selector(move || bank_tag.into())
                 }
@@ -634,6 +648,7 @@ pub(super) fn render_body(
                 .text_size(px(10.))
                 .text_color(rgb(theme::color_in(theme, PaletteRole::Muted)))
                 .child(theme::text(name))
+                .children(selector)
                 .child(bank)
                 .child(
                     control(mode, "warp", ControlPresentation::CompactSelector, None)
@@ -689,7 +704,20 @@ pub(super) fn render_body(
             .relative()
             .overflow_hidden()
             .debug_selector(move || selector.into());
-        if matches!(source, Ok(wt::WavetableSource::BasicShapes)) {
+        let (sample, tag) = if parameter == wt::TABLE_POSITION {
+            (sample_a, "wavetable-sample-a")
+        } else {
+            (sample_b, "wavetable-sample-b")
+        };
+        if sample {
+            graph = graph.child(sample_graph(
+                view,
+                device,
+                authored.as_ref().map_or(0, |s| s.frame_size),
+                position,
+                tag,
+            ));
+        } else if imported || matches!(source, Ok(wt::WavetableSource::BasicShapes)) {
             graph = graph
                 .child(
                     canvas(
@@ -984,4 +1012,59 @@ fn contour(env: wt::Envelope, color: u32, tag: &'static str) -> Div {
         )
         .size_full(),
     )
+}
+
+/// Show the cached original, highlighting the span covered by the scan window.
+fn sample_graph(
+    view: &EditorView,
+    device: &hex_project::Device,
+    size: u16,
+    position: f32,
+    tag: &'static str,
+) -> Div {
+    use crate::editor::overview_waveform;
+    let Some((state, asset)) = view.state.as_ref().and_then(|state| {
+        let reference = device.state().asset_references().first()?;
+        Some((state, state.project.device_asset(reference.asset)?))
+    }) else {
+        return div().child(theme::text("sample unavailable"));
+    };
+    if state.project.asset_offline(asset.id()) {
+        return div().child(theme::text("sample offline"));
+    }
+    if view.sampler_source_overview(asset).is_none() {
+        return div().child(theme::text("waveform unavailable"));
+    }
+    let width = f64::from(size) / asset.source_frames().max(1) as f64;
+    let start = f64::from(position) * (1. - width);
+    let name = asset
+        .path()
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .text_size(px(10.))
+                .w_full()
+                .truncate()
+                .child(theme::text(name.as_ref())),
+        )
+        .child(
+            overview_waveform::render(
+                overview_waveform::Source::Sampler {
+                    table: state.source_overviews.clone(),
+                    asset: asset.id(),
+                },
+                view.timeline_caches.overview_waveform_cache.clone(),
+                Some((start, start + width)),
+            )
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .debug_selector(move || tag.into()),
+        )
 }

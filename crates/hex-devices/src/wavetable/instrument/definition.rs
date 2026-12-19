@@ -250,7 +250,7 @@ fn prepare_wavetable(
         WavetableSource::BasicShapes => {
             Source::Factory(Bank::prepare().map_err(map_wavetable_error)?)
         }
-        WavetableSource::Asset(slot) => {
+        WavetableSource::Asset(slot) | WavetableSource::Sample(slot) => {
             let expected_ref = state
                 .asset_references()
                 .first()
@@ -262,14 +262,19 @@ fn prepare_wavetable(
             if view.identity.asset != expected_ref.asset {
                 return Err(DeviceContractError::AssetResourcesUnavailable);
             }
-            Source::Imported(
-                PreparedWavetableSource::prepare_on_control(
-                    view,
-                    usize::from(authored.frame_size),
-                    WavetableLimits::DEFAULT,
-                )
-                .map_err(map_wavetable_error)?,
+            let sample = matches!(authored.source, WavetableSource::Sample(_));
+            let prepared = PreparedWavetableSource::prepare_layout(
+                view,
+                usize::from(authored.frame_size),
+                WavetableLimits::DEFAULT,
+                sample,
             )
+            .map_err(map_wavetable_error)?;
+            let bank = sample
+                .then(Bank::prepare)
+                .transpose()
+                .map_err(map_wavetable_error)?;
+            Source::Imported(prepared, bank)
         }
     };
 
@@ -367,7 +372,7 @@ impl PreparedNativeInstrument for PreparedWavetableInstrument {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Source {
     Factory(Bank),
-    Imported(PreparedWavetableSource),
+    Imported(PreparedWavetableSource, Option<Bank>),
 }
 
 /// 100% inline fixed-storage factory for `hex.instrument.wavetable`.
@@ -395,9 +400,9 @@ impl PreparedWavetableInstrumentRuntime {
         &self,
         resources: &'a dyn DeviceResources,
     ) -> Option<Tables<'a>> {
-        let source = match self.source {
+        let (source, bank) = match self.source {
             Source::Factory(bank) => return resources.is_empty().then_some(Tables::Factory(bank)),
-            Source::Imported(source) => source,
+            Source::Imported(source, bank) => (source, bank),
         };
         let key = source.key();
         let limit = resources.len().min(MAX_DEVICE_ASSET_REFERENCES);
@@ -405,11 +410,12 @@ impl PreparedWavetableInstrumentRuntime {
             .filter_map(|i| resources.get(i))
             .find(|view| key.matches(*view))
             .map(|view| {
-                Tables::Imported(
-                    view.pcm,
-                    source.layout().frame_size(),
-                    source.layout().table_count(),
-                )
+                let size = source.layout().frame_size();
+                let count = source.layout().table_count();
+                match bank {
+                    Some(bank) => Tables::Sample(view.pcm, size, count, bank),
+                    None => Tables::Imported(view.pcm, size, count),
+                }
             })
     }
 }

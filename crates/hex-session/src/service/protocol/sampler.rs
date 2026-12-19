@@ -43,20 +43,22 @@ pub enum SamplerLoadSlot {
         expected_state: Box<hex_lattice_contract::NativeDeviceState>,
         pad: std::num::NonZeroU64,
     },
-    /// Preserve the exact empty sampler or single-slot installed instrument.
+    /// Preserve the exact empty sampler or single-slot instrument.
     Existing {
         device: hex_project::DeviceId,
         expected_state: hex_lattice_contract::NativeDeviceState,
     },
 }
 impl SamplerLoadSlot {
-    /// Public v1 instruments with borrowed PCM accept a browser sample in
+    /// Native wavetable and public v1 instruments with borrowed PCM accept a sample in
     /// slot one. Refuse unregistered generations and multi-slot states rather
     /// than discarding other bindings on replacement.
-    pub fn package_sample_slot(
+    pub fn device_sample_slot(
         state: &hex_lattice_contract::NativeDeviceState,
     ) -> Option<hex_lattice_contract::DeviceAssetSlot> {
-        hex_devices::installed_presentation(state.type_id())?;
+        if state.type_id() != hex_devices::wavetable::WAVETABLE_TYPE_ID {
+            hex_devices::installed_presentation(state.type_id())?;
+        }
         let registry = hex_devices::native_instrument_registry().ok()?;
         let definition = registry.definition(state.type_id())?;
         if !definition.supports_asset_resources() || definition.migrate_state(state).is_err() {
@@ -146,7 +148,7 @@ pub(in crate::service) fn validate_sampler_load_target(
                 && instrument.state() == expected_state
                 && !instrument.bypassed()
                 && (hex_engine::is_empty_sampler_state_on_control(expected_state)
-                    || SamplerLoadSlot::package_sample_slot(expected_state).is_some())
+                    || SamplerLoadSlot::device_sample_slot(expected_state).is_some())
         }),
     };
     if !slot_current

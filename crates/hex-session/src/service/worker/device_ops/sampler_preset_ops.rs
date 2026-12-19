@@ -31,14 +31,14 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         "slicing requires resident sampler playback and history",
                     ));
                 }
-                let package_slot = match &target {
+                let sample_slot = match &target {
                     SamplerLoadTarget::Track {
                         slot: SamplerLoadSlot::Existing { expected_state, .. },
                         ..
-                    } => SamplerLoadSlot::package_sample_slot(expected_state),
+                    } => SamplerLoadSlot::device_sample_slot(expected_state),
                     _ => None,
                 };
-                if package_slot.is_some() && !ctx.worker.io.events.resident_publication_enabled() {
+                if sample_slot.is_some() && !ctx.worker.io.events.resident_publication_enabled() {
                     return Err(SessionError::Invalid(
                         "device samples require resident playback",
                     ));
@@ -137,12 +137,20 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 },
                         } => {
                             let (state, source_slot) = if let Some(slot) =
-                                package_slot.filter(|_| {
+                                sample_slot.filter(|_| {
                                     !hex_devices::device_previews::is_sampler(
                                         expected_state.type_id(),
                                     )
                                 }) {
-                                (expected_state.clone(), slot)
+                                let template = if expected_state.type_id()
+                                    == hex_devices::wavetable::WAVETABLE_TYPE_ID
+                                {
+                                    hex_devices::wavetable::WavetableState::sample_template(&expected_state, slot, frames)
+                                        .map_err(|_| SessionError::Invalid("wavetable requires a wav file with 64 to 524288 frames"))?
+                                } else {
+                                    expected_state.clone()
+                                };
+                                (template, slot)
                             } else {
                                 hex_engine::sampler_replacement_template_on_control(
                                     &expected_state,
