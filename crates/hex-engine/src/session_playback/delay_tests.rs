@@ -220,9 +220,8 @@ fn removing_frozen_delay_releases_retained_track_return_and_main_history() {
             _ => removed.main_devices.clear(),
         }
         let removed = Project::from_snapshot(removed).unwrap();
-        let mut next =
-            SessionPlayback::new(revision(&removed, Arc::new(hex_devices::SineTable::new())))
-                .unwrap();
+        let removed_revision = revision(&removed, Arc::new(hex_devices::SineTable::new()));
+        let mut next = SessionPlayback::new(Arc::clone(&removed_revision)).unwrap();
         next.try_inherit_state_from(&mut candidate).unwrap();
         assert!(
             next.tails.groups.iter().any(Option::is_some)
@@ -251,9 +250,7 @@ fn removing_frozen_delay_releases_retained_track_return_and_main_history() {
         );
         // Quiescent resources stay owned until a control-side retirement; no
         // final buffer destruction is allowed in the render callback.
-        let mut clean =
-            SessionPlayback::new(revision(&removed, Arc::new(hex_devices::SineTable::new())))
-                .unwrap();
+        let mut clean = SessionPlayback::new(removed_revision).unwrap();
         clean.try_inherit_state_from(&mut next).unwrap();
         assert!(clean.tails.groups.iter().all(Option::is_none));
         assert!(
