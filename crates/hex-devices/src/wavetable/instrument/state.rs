@@ -7,7 +7,7 @@ use hex_lattice_contract::{
 };
 
 pub const WAVETABLE_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.wavetable");
-pub const WAVETABLE_STATE_VERSION: u32 = 5;
+pub const WAVETABLE_STATE_VERSION: u32 = 6;
 pub const MAX_WAVETABLE_VOICES: usize = 32;
 pub const DEFAULT_WAVETABLE_VOICES: u8 = 16;
 pub const DEFAULT_WAVETABLE_FRAME_SIZE: u16 = 256;
@@ -32,7 +32,7 @@ pub const VOICE_LIMIT: ParameterId = ParameterId::from_static(6);
 
 const INTERPOLATION_LABELS: [&str; 2] = ["linear", "cubic hermite"];
 
-pub(super) const MIX_COUNT: usize = 28;
+pub(super) const MIX_COUNT: usize = 46;
 pub(super) const TARGET_COUNT: usize = 5 + MIX_COUNT;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,7 +52,11 @@ impl OscillatorMix {
         }
         Self(values)
     };
-    pub(super) fn value(self, i: usize) -> ParameterValue {
+    /// Internal descriptor constants from A_LEVEL onward are contiguous in the payload.
+    pub(super) fn setting(&self, id: ParameterId) -> f32 {
+        self.0[(id.value() - A_LEVEL.value()) as usize]
+    }
+    pub(super) fn value(&self, i: usize) -> ParameterValue {
         let raw = self.0[i];
         match DESCRIPTORS[5 + i].kind {
             ParameterKind::Choice { .. } => ParameterValue::Choice(raw as u32),
@@ -137,6 +141,35 @@ const fn cutoff(id: ParameterId, label: &'static str) -> ParameterDescriptor {
         ..scalar(id, label, 20., 20000., 16000.)
     }
 }
+pub const DECAY: ParameterId = ParameterId::from_static(35);
+pub const SUSTAIN: ParameterId = ParameterId::from_static(36);
+pub const AMP_CURVE: ParameterId = ParameterId::from_static(37);
+pub const AMP_LOOP: ParameterId = ParameterId::from_static(38);
+pub const E2_ATTACK: ParameterId = ParameterId::from_static(39);
+pub const E2_DECAY: ParameterId = ParameterId::from_static(40);
+pub const E2_SUSTAIN: ParameterId = ParameterId::from_static(41);
+pub const E2_RELEASE: ParameterId = ParameterId::from_static(42);
+pub const E2_CURVE: ParameterId = ParameterId::from_static(43);
+pub const E2_LOOP: ParameterId = ParameterId::from_static(44);
+pub const E3_ATTACK: ParameterId = ParameterId::from_static(45);
+pub const E3_DECAY: ParameterId = ParameterId::from_static(46);
+pub const E3_SUSTAIN: ParameterId = ParameterId::from_static(47);
+pub const E3_RELEASE: ParameterId = ParameterId::from_static(48);
+pub const E3_CURVE: ParameterId = ParameterId::from_static(49);
+pub const E3_LOOP: ParameterId = ParameterId::from_static(50);
+pub const SCAN_DEPTH: ParameterId = ParameterId::from_static(51);
+pub const FILTER_DEPTH: ParameterId = ParameterId::from_static(52);
+
+pub const ENVELOPES: [[ParameterId; 6]; 3] = [
+    [ATTACK, DECAY, SUSTAIN, RELEASE, AMP_CURVE, AMP_LOOP],
+    [
+        E2_ATTACK, E2_DECAY, E2_SUSTAIN, E2_RELEASE, E2_CURVE, E2_LOOP,
+    ],
+    [
+        E3_ATTACK, E3_DECAY, E3_SUSTAIN, E3_RELEASE, E3_CURVE, E3_LOOP,
+    ],
+];
+const GATE: [&str; 2] = ["hold", "loop"];
 pub(super) const DESCRIPTORS: [ParameterDescriptor; TARGET_COUNT + 1] = [
     ParameterDescriptor {
         id: TABLE_POSITION,
@@ -219,6 +252,24 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; TARGET_COUNT + 1] = [
     scalar(F2_DRIVE, "filter 2 drive", 0., 1., 0.),
     choice(ROUTING, "filter routing", &["serial", "parallel", "split"]),
     choice(LINK, "cutoff link", &["free", "linked"]),
+    scalar(DECAY, "decay", 0., 10., 0.25),
+    scalar(SUSTAIN, "sustain", 0., 1., 1.),
+    scalar(AMP_CURVE, "amp curve", -1., 1., 0.),
+    choice(AMP_LOOP, "amp loop", &GATE),
+    scalar(E2_ATTACK, "env 2 attack", 0., 10., 0.01),
+    scalar(E2_DECAY, "env 2 decay", 0., 10., 0.35),
+    scalar(E2_SUSTAIN, "env 2 sustain", 0., 1., 0.),
+    scalar(E2_RELEASE, "env 2 release", 0., 10., 0.2),
+    scalar(E2_CURVE, "env 2 curve", -1., 1., 0.),
+    choice(E2_LOOP, "env 2 loop", &GATE),
+    scalar(E3_ATTACK, "env 3 attack", 0., 10., 0.01),
+    scalar(E3_DECAY, "env 3 decay", 0., 10., 0.35),
+    scalar(E3_SUSTAIN, "env 3 sustain", 0., 1., 0.),
+    scalar(E3_RELEASE, "env 3 release", 0., 10., 0.2),
+    scalar(E3_CURVE, "env 3 curve", -1., 1., 0.),
+    choice(E3_LOOP, "env 3 loop", &GATE),
+    scalar(SCAN_DEPTH, "scan depth", -1., 1., 0.),
+    scalar(FILTER_DEPTH, "filter depth", -1., 1., 0.),
     ParameterDescriptor {
         id: VOICE_LIMIT,
         label: hex_lattice_contract::ParameterLabel::from_static("voice limit"),
@@ -353,9 +404,9 @@ impl WavetableState {
         out.try_reserve_exact(PAYLOAD_BYTES)
             .map_err(|_| DeviceContractError::MalformedState)?;
         out.extend_from_slice(if self.source == WavetableSource::BasicShapes {
-            b"HWF5"
+            b"HWF6"
         } else {
-            b"HWT5"
+            b"HWT6"
         });
         out.push(interp_to_u8(self.interpolation));
         out.push(self.voice_limit);
@@ -387,7 +438,9 @@ impl WavetableState {
             (4, Some(b"HWF4")) => true,
             (5, Some(b"HWT5")) => false,
             (5, Some(b"HWF5")) => true,
-            (1..=5, _) => return Err(DeviceContractError::MalformedState),
+            (6, Some(b"HWT6")) => false,
+            (6, Some(b"HWF6")) => true,
+            (1..=6, _) => return Err(DeviceContractError::MalformedState),
             _ => return Err(DeviceContractError::UnsupportedStateVersion),
         };
         if payload.len()
@@ -395,6 +448,7 @@ impl WavetableState {
                 1 | 2 => 28,
                 3 => 68,
                 4 => 92,
+                5 => 140,
                 _ => PAYLOAD_BYTES,
             }
         {

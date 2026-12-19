@@ -369,6 +369,8 @@ fn stereo_wavetable_mix_reopens_and_renders_without_callback_allocations() {
     for (id, v) in [
         (A_AMOUNT, 0.3),
         (F1_DRIVE, 0.3),
+        (hex_devices::wavetable::SCAN_DEPTH, 0.8),
+        (hex_devices::wavetable::FILTER_DEPTH, -0.75),
         (B_LEVEL, 0.65),
         (B_FINE, -11.),
         (SUB_LEVEL, 0.4),

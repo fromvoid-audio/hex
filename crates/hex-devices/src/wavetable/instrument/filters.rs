@@ -60,12 +60,11 @@ pub(super) struct Pair {
     routing: u32,
 }
 impl Pair {
-    pub(super) fn new(rate: u32, mix: super::OscillatorMix) -> Self {
-        let setting = |id: hex_lattice_contract::ParameterId| {
-            mix.0[id.value() as usize - super::A_LEVEL.value() as usize]
-        };
+    pub(super) fn new(rate: u32, mix: &super::OscillatorMix, cutoff_ratio: f32) -> Self {
+        let setting = |id| mix.setting(id);
+        let cutoff = |id| (setting(id) * cutoff_ratio).clamp(20., 20000.);
         let linked = setting(super::LINK) == 1.;
-        let first = setting(super::F1_CUTOFF);
+        let first = cutoff(super::F1_CUTOFF);
         Self {
             filters: [
                 Filter::new(
@@ -82,7 +81,7 @@ impl Pair {
                     if linked {
                         first
                     } else {
-                        setting(super::F2_CUTOFF)
+                        cutoff(super::F2_CUTOFF)
                     },
                     setting(super::F2_RES),
                     setting(super::F2_SLOPE) as u32,

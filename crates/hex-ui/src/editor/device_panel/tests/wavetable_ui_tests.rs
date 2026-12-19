@@ -180,4 +180,18 @@ fn wavetable_scan_drag_commits_once_and_expands_in_place(cx: &mut TestAppContext
             && v.device_panel.gesture.snapshot().is_none()
     });
     assert_ne!(current(cx), before);
+
+    let envelopes = visual
+        .debug_bounds("wavetable-env-tab")
+        .expect("envelopes page")
+        .center();
+    visual.simulate_click(envelopes, Modifiers::default());
+    visual.run_until_parked();
+    let [a, b, c] = ["wavetable-amp", "wavetable-env2", "wavetable-env3"]
+        .map(|name| visual.debug_bounds(name).expect("envelope display"));
+    assert!(a.size.height > px(20.) && a.right() <= b.left() && b.right() <= c.left());
+    let return_tab = visual.debug_bounds("wavetable-osc-tab").unwrap().center();
+    visual.simulate_click(return_tab, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("wavetable-scan").is_some());
 }
