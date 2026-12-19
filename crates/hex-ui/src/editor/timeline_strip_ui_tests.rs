@@ -83,11 +83,40 @@ fn arrangement_elapsed_row_tracks_frames_above_beats_under_pan_and_zoom(cx: &mut
         let beat_tick = visual.debug_bounds("ruler-tick-72000").unwrap();
         assert!(elapsed_tick.top() >= elapsed.top() && elapsed_tick.bottom() <= elapsed.bottom());
         assert!(beat_tick.top() >= beats.top() && beat_tick.bottom() <= beats.bottom());
+        // Interior ticks still carry their labels, not just the grid mark.
+        assert!(elapsed_tick.size.width > px(5.0) && beat_tick.size.width > px(5.0));
         for (frame, actual) in [(48_000, elapsed_tick.left()), (72_000, beat_tick.left())] {
             let expected = ruler.left() + ruler.size.width * viewport.fraction(frame).unwrap();
             assert!((f32::from(actual - expected)).abs() <= 1.0);
         }
     }
+    // A final label can start just a few pixels before the track header.
+    for (frame, selector) in [
+        (72_000, "ruler-tick-72000"),
+        (48_000, "elapsed-ruler-tick-48000"),
+    ] {
+        let viewport = viewport::Viewport::fit(frame + 400);
+        editor.update(&mut visual, |view, cx| {
+            view.viewport = Some(viewport);
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let ruler = visual.debug_bounds("timeline-ruler").unwrap();
+        let tick = visual.debug_bounds(selector).unwrap();
+        let expected = ruler.left() + ruler.size.width * viewport.fraction(frame).unwrap();
+        assert!((f32::from(tick.left() - expected)).abs() <= 1.0);
+        assert!(
+            tick.right() <= ruler.right(),
+            "{selector} {tick:?} exceeds {ruler:?}"
+        );
+    }
+    let meter = visual.debug_bounds("arrangement-meter").unwrap();
+    assert!(meter.left() > visual.debug_bounds("timeline-ruler").unwrap().right());
+    assert!(
+        meter.size.width > px(22.0),
+        "4/4 needs room inside the button"
+    );
+    assert!(meter.right() < visual.debug_bounds("waveform-zoom-control").unwrap().left());
     editor.read_with(&visual, |view, _| {
         assert_eq!(
             view.state.as_ref().unwrap().project.as_ref(),

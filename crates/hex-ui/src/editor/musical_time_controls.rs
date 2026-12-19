@@ -111,7 +111,9 @@ impl super::EditorView {
     ) -> gpui::Stateful<Div> {
         hex_widgets::action(theme::text(label), theme::action_style(&*cx))
             .id(description)
-            .w(px(20.0))
+            .debug_selector(|| "arrangement-meter".into())
+            .px_1()
+            .whitespace_nowrap()
             .h(px(super::arrangement::ARRANGEMENT_RULER_CONTROL_HEIGHT))
             .text_xs()
             .opacity(if enabled { 1.0 } else { 0.45 })
