@@ -454,6 +454,27 @@ pub(in crate::editor) fn apply_conversion_result(
                 })
                 .unwrap_or(0);
             let control_value = control_value_from_normalized(steps, value.normalized);
+            let resolved = pending.control.update(cx, |control, cx| {
+                control.resolve_deferred_text(
+                    &pending.draft,
+                    Some(control_value),
+                    value.display.as_deref(),
+                    cx,
+                )
+            });
+            // A cancelled or superseded draft must not seed the next gesture's preview.
+            match resolved {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(error) => {
+                    if view.error.is_none() {
+                        let reason = error.to_string().to_lowercase();
+                        view.device_panel.vst3_parameters.conversion_error = Some(reason.clone());
+                        view.error = Some(reason.into());
+                    }
+                    return;
+                }
+            }
             if let Some(display) = value.display.as_deref()
                 && !display.is_empty()
                 && let Some(panel) = view
@@ -469,19 +490,6 @@ pub(in crate::editor) fn apply_conversion_result(
                     normalized: value.normalized,
                     display: display.to_owned(),
                 });
-            }
-            if let Err(error) = pending.control.update(cx, |control, cx| {
-                control.resolve_deferred_text(
-                    &pending.draft,
-                    Some(control_value),
-                    value.display.as_deref(),
-                    cx,
-                )
-            }) && view.error.is_none()
-            {
-                let reason = error.to_string().to_lowercase();
-                view.device_panel.vst3_parameters.conversion_error = Some(reason.clone());
-                view.error = Some(reason.into());
             }
         }
         Err(reason) => refuse_conversion(view, &pending.control, &pending.draft, &reason, cx),
