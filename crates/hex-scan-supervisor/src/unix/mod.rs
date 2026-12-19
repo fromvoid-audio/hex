@@ -878,18 +878,17 @@ mod tests {
 
     #[test]
     fn process_group_sigkill_terminates_sigterm_ignoring_descendant_after_direct_child_exits() {
-        // Spawn a direct child in its own process group that spawns a grandchild
-        // ignoring SIGTERM, reports the grandchild PID, and exits immediately.
+        // Only the descendant can report readiness. Publishing its PID from the
+        // leader races Python startup and lets TERM win before SIG_IGN is set.
         let mut child = Command::new("/usr/bin/python3")
             .arg("-c")
             .arg(
-                "import os, subprocess, sys\n\
-                 p = subprocess.Popen(\
-                 ['/usr/bin/python3', '-c', \
-                 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)'], \
-                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n\
-                 sys.stdout.write(f'{p.pid}\\n'); sys.stdout.flush()\n\
-                 os._exit(0)\n",
+                "import os, subprocess, sys; \
+                 subprocess.Popen([sys.executable, '-c', sys.argv[1]]); os._exit(0)",
+            )
+            .arg(
+                "import os, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); \
+                 print(os.getpid(), flush=True); os.close(1); time.sleep(30)",
             )
             .process_group(0)
             .stdin(Stdio::null())
