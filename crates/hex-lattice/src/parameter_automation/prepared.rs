@@ -536,8 +536,9 @@ impl PreparedParameterAutomation {
         self.lanes.is_empty() && self.input_target.is_none() && self.foreign.is_none()
     }
     /// Reserved recording lanes read the base state until a gesture arrives.
-    /// The reorder proof separately requires identical programs on both sides.
-    pub(crate) fn only_recording_slots(&self) -> bool {
+    /// Empty programs also qualify. Reorder callers must separately require
+    /// identical programs on both sides and exclude active input gestures.
+    pub fn only_recording_slots(&self) -> bool {
         self.input_target.is_none()
             && self.foreign.is_none()
             && self.touch.is_empty()
