@@ -807,7 +807,11 @@ fn running_fitting_saved_off_return_power_on_declicks_without_consent_and_keeps_
     use hex_engine::DeviceTypeId;
     use hex_session::device_gesture::{ParameterId, ParameterValue};
 
-    const MAIN_LATENCY: usize = 576; // two 6 ms stock Limiters (288 + 288) >= 512 VST3 bridge
+    // Each stock Limiter reserves the full 48 kHz dual-stage true-peak
+    // path, including the 6 ms lookahead and filter delays.
+    const LIMITER_LATENCY: usize = 2 * (288 + 31) + 11;
+    const MAIN_LATENCY: usize = 2 * LIMITER_LATENCY;
+    const DRAIN_BLOCKS: usize = MAIN_LATENCY.div_ceil(BLOCK);
 
     if launch_restorable_return_fixture() {
         return;
@@ -905,7 +909,7 @@ fn running_fitting_saved_off_return_power_on_declicks_without_consent_and_keeps_
         .command(PlaybackCommand::PlayFrom(2048))
         .unwrap();
     render(h);
-    for _ in 0..3 {
+    for _ in 0..DRAIN_BLOCKS {
         let _ = render_rolling(h);
     }
     assert_off_with_bed(h);
@@ -963,7 +967,7 @@ fn running_fitting_saved_off_return_power_on_declicks_without_consent_and_keeps_
         );
         assert_eq!(status(h).recording_source(), Some(predecessor));
 
-        // First block starts the 240-frame Return fade while the 576-frame ring drains.
+        // First block starts the 240-frame Return fade while the Return ring drains.
         let (first_start, first_pcm) = render_rolling(h);
         assert_eq!(status(h).recording_source(), Some(predecessor));
         for (offset, frame) in first_pcm.into_iter().enumerate() {
@@ -1017,7 +1021,7 @@ fn running_fitting_saved_off_return_power_on_declicks_without_consent_and_keeps_
                 );
                 std::thread::sleep(Duration::from_millis(2));
             }
-            for _ in 0..4 {
+            for _ in 0..DRAIN_BLOCKS + 1 {
                 let _ = render_rolling(h);
             }
             assert_off_with_bed(h);
@@ -1063,7 +1067,7 @@ fn running_fitting_saved_off_return_power_on_declicks_without_consent_and_keeps_
 
         let cut = cut_frame.get().expect("cut block observed on callback");
         let mut post = post_blocks.into_inner();
-        while post.len() < 6 {
+        while post.len() < DRAIN_BLOCKS + 2 {
             h.pump();
             post.push(render_rolling(h));
         }
@@ -1081,7 +1085,7 @@ fn running_fitting_saved_off_return_power_on_declicks_without_consent_and_keeps_
             flat.extend_from_slice(&pcm);
         }
 
-        // First 576 frames after cut (512 bridge + 64 Return ring): zero leaked Off PCM,
+        // Through the bridge and Return alignment delay, require zero leaked Off PCM,
         // exact dry track + sample-exact native Limiter bed.
         for (offset, frame) in flat[..MAIN_LATENCY].iter().enumerate() {
             let at = cut + offset;
