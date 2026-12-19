@@ -1041,18 +1041,32 @@ static void check_plugin_popup_order() {
     // A fresh helper can be active while its nonactivating panel is not key.
     // Observe the click before AppKit monitors or menu tracking can consume it.
     auto* fixture=static_cast<HexFixtureApp*>(NSApp);
-    auto click=[&](NSWindow* target) {
+    auto click=[&](NSWindow* target,bool nested) {
         fixture->click_target=target;
         auto* down=[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
             location:NSMakePoint(40,40) modifierFlags:0 timestamp:0 windowNumber:[target windowNumber]
             context:nil eventNumber:1 clickCount:1 pressure:1];
         [NSApp postEvent:down atStart:YES];
-        assert(editor.pump(false,[] {}));
+        if(nested) {
+            // A plug-in tracking loop can take the click before the worker pump.
+            auto next=[](BOOL dequeue) {
+                return [NSApp nextEventMatchingMask:NSEventMaskLeftMouseDown
+                    untilDate:[NSDate distantPast] inMode:NSEventTrackingRunLoopMode dequeue:dequeue];
+            };
+            assert([next(NO) window]==target && ![panel isKeyWindow]);
+            auto* event=next(YES);
+            assert([event window]==target);
+            [NSApp sendEvent:event];
+        } else {
+            assert(editor.pump(false,[] {}));
+        }
         assert(!fixture->click_target);
         return fixture->panel_key_at_dispatch;
     };
     assert(![panel isKeyWindow]);
-    assert(click(panel));
+    assert(click(panel,true));
+    [panel resignKeyWindow];
+    assert(click(panel,false));
 
     // A plug-in can reassert its native level on every tracking pass.
     // The host must keep it clickable without starting an ordering loop.
@@ -1063,7 +1077,9 @@ static void check_plugin_popup_order() {
     assert([normal_popup isVisible] && normal_popup->order_front_calls==0);
     assert(has_visible_plugin_popup(panel));
     [panel resignKeyWindow];
-    assert(!click(normal_popup)); // A menu click must not re-key its parent.
+    // A menu click must not re-key its parent in either event loop.
+    assert(!click(normal_popup,true));
+    assert(!click(normal_popup,false));
     for(int pass=0;pass<8;++pass) {
         if([normal_popup level]!=NSNormalWindowLevel) [normal_popup setLevel:NSNormalWindowLevel];
         assert(editor.pump(false,[] {}));
@@ -1170,9 +1186,9 @@ static void check_plugin_popup_order() {
     [normal_popup orderOut:nil];[normal_popup release];
     assert(!has_visible_plugin_popup(panel));
 
-    // Closing the editor detaches editor_panel from HexVSTEditorApplication.
+    // The application outlives the editor and must not call it after close.
     assert(editor.close());
-    assert(app->editor_panel==nil);
+    assert(app->editor_panel==nil && !app->prepare_editor_click);
     view->release();
 }
 
