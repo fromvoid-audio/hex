@@ -663,11 +663,8 @@ mod tests {
                 .any(|(x, gain)| (*x - 10.0 / 19.0).abs() < f32::EPSILON && *gain == 1.0)
         );
     }
-    fn repeated_fixture(root: u64, repeats: u64) -> (hex_project::Editor, hex_project::ClipId) {
-        use hex_project::{
-            AudioEventEdit, AudioEventFade, AudioViewResizeOperation, Command, Created, Editor,
-            Project,
-        };
+    fn imported_clip(root: u64) -> (hex_project::Editor, hex_project::ClipId) {
+        use hex_project::{Command, Created, Editor, Project};
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, .. } = editor
             .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
@@ -680,6 +677,55 @@ mod tests {
         else {
             panic!("audio import")
         };
+        (editor, clip)
+    }
+
+    #[test]
+    fn extending_a_faded_clip_keeps_the_shade_off_internal_seams() {
+        use hex_project::{AudioViewResizeOperation, ClipCommand, Command};
+
+        let (mut editor, clip) = imported_clip(1_000);
+        for command in [
+            ClipCommand::SetClipFades {
+                clip,
+                fade_in: 100,
+                fade_out: 200,
+            },
+            ClipCommand::SetAudioClipPitch { clip, cents: 137 },
+        ] {
+            editor.execute(Command::from(command)).unwrap();
+        }
+        for end in [3_000, 3_500] {
+            editor
+                .execute(Command::from(ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: AudioViewResizeOperation::RepeatOuterEnd { project_frame: end },
+                }))
+                .unwrap();
+            let project = editor.project();
+            let samples = |start, stop| {
+                projected_fade_envelope_samples(
+                    project.clip(clip).unwrap(),
+                    project.tempo_map(),
+                    start,
+                    stop,
+                    None,
+                )
+                .unwrap()
+            };
+            let full = samples(0, end);
+            assert_eq!(full.first(), Some(&(0.0, 0.0)));
+            assert_eq!(full.last(), Some(&(1.0, 0.0)));
+            for seam in (1_000..end).step_by(1_000) {
+                let zoomed = samples(seam - 50, seam + 50);
+                assert!(zoomed.is_empty(), "unexpected shade at seam {seam}");
+            }
+        }
+    }
+
+    fn repeated_fixture(root: u64, repeats: u64) -> (hex_project::Editor, hex_project::ClipId) {
+        use hex_project::{AudioEventEdit, AudioEventFade, AudioViewResizeOperation, Command};
+        let (mut editor, clip) = imported_clip(root);
         editor
             .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,

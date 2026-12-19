@@ -28,9 +28,10 @@ enum Author<'a> {
 }
 
 impl Clip {
-    /// Reauthor an instance fade at the resized clip's edges. A native root
-    /// fade on retained material stays in its source clock, including when a
-    /// clip repeats or reverses. An ordinary clip's fade is instance-owned.
+    /// Reauthor an instance fade at the resized clip's edges. Capturing a
+    /// plain clip for event, pitch or timing edits can leave its full-length
+    /// fade in the root clock. Move that envelope outside the repeat before
+    /// it can wrap with the source. Keep partial root fades in their clock.
     pub(crate) fn with_resized_instance_fade(
         self,
         original: &Clip,
@@ -40,11 +41,21 @@ impl Clip {
         if self.audio_edit().is_none()
             || fade.is_neutral()
             || (self.start(), self.duration()) == (original.start(), original.duration())
-            || original
-                .audio_edit()
-                .is_some_and(|edit| edit.domain.fade_clock == AudioClipFadeClock::LegacyRoot)
         {
             return Ok(self);
+        }
+        if let Some(edit) = original.audio_edit()
+            && edit.domain.fade_clock == AudioClipFadeClock::LegacyRoot
+        {
+            let covers_clip = fade.offset() == 0
+                && fade.span() == original.duration()
+                && edit.domain.fade_start == edit.view_start;
+            let extending_repeat = self.repeats()
+                && self.start() == original.start()
+                && self.duration() > original.duration();
+            if !extending_repeat || !covers_clip {
+                return Ok(self);
+            }
         }
         let fade = fade.reanchor_to_corners(self.duration())?;
         self.with_authored_outer_fade(tempo, fade)

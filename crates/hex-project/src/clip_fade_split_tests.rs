@@ -829,3 +829,52 @@ fn dragged_ranges_fade_only_cut_edges_including_overwrites_and_overlaps() {
     assert!(editor.undo());
     assert_eq!(editor.project().tracks(), before.tracks());
 }
+
+#[test]
+fn repeating_an_edited_one_shot_keeps_clip_fades_on_the_outside() {
+    use crate::{AudioEventFade, AudioViewResizeOperation, ClipCommand, preview_audio_view_resize};
+
+    let fade = ClipFade::new(100, 0, 20, 30).unwrap();
+    let (mut editor, clip) = imported(100, fade);
+    let inner = AudioEventFade::new(0, ClipFade::new(100, 0, 5, 6).unwrap()).unwrap();
+    editor
+        .execute(Command::from(ClipCommand::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::SetFade {
+                event: 1,
+                fade: Some(inner),
+            },
+        }))
+        .unwrap();
+    let before = editor.project().clip(clip).unwrap().clone();
+    let operation = AudioViewResizeOperation::RepeatOuterEnd { project_frame: 350 };
+    let preview =
+        preview_audio_view_resize(&before, editor.project().tempo_map(), 100, operation).unwrap();
+    editor
+        .execute(Command::from(ClipCommand::ResizeAudioClipView {
+            clip,
+            operation,
+        }))
+        .unwrap();
+    let after = editor.project().clip(clip).unwrap();
+    assert_eq!(after, &preview);
+    assert_eq!(after.audio_events().events[0].fade, Some(inner));
+    assert_eq!(
+        after.retained_fade(),
+        ClipFade::new(350, 0, 20, 30).unwrap()
+    );
+    let outer = after
+        .projected_outer_fade(editor.project().tempo_map())
+        .unwrap()
+        .unwrap();
+    for frame in [0, 19, 99, 100, 199, 200, 300, 320, 349] {
+        assert_eq!(
+            outer.gain_at(frame).unwrap(),
+            after.retained_fade().gain_at(frame)
+        );
+    }
+    assert!(editor.undo());
+    assert_eq!(editor.project().clip(clip), Some(&before));
+    assert!(editor.redo());
+    assert_eq!(editor.project().clip(clip), Some(&preview));
+}
