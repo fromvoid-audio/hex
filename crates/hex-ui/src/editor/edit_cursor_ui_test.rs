@@ -5221,3 +5221,48 @@ fn vertical_cursor_drag_skips_hidden_tracks_inside_collapsed_group(cx: &mut Test
         );
     });
 }
+
+#[gpui::test]
+fn split_guards_both_outer_pieces_and_the_selected_middle(cx: &mut TestAppContext) {
+    cx.update(super::bind_editor_keys);
+    for (project, source, _, _) in [audio_project(), midi_project()] {
+        let start = if project.track(source).unwrap().clips().is_empty() {
+            24_000
+        } else {
+            0
+        };
+        let (handle, editor) = editor_window(cx, project, Arc::default());
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        for (from, to) in [
+            (1_499, 1_499),
+            (94_501, 94_501),
+            (24_000, 25_499),
+            (1_500, 1_500),
+        ] {
+            editor.update(cx, |view, cx| {
+                view.interaction.edit_cursor = Some(super::edit_cursor::EditCursor::new(
+                    Some(source),
+                    start + from,
+                    view.project_generation,
+                ));
+                view.interaction.time_selection =
+                    (from != to).then_some(super::time_selection::TimeSelection {
+                        anchor_track: Some(source),
+                        end_track: Some(source),
+                        anchor_frame: start + from,
+                        end_frame: start + to,
+                    });
+                cx.notify();
+            });
+            visual.simulate_keystrokes("e");
+            editor.read_with(cx, |view, _| {
+                assert_eq!(
+                    view.test_probes.last_enqueued_edit.is_some(),
+                    from == 1_500,
+                    "cut {from}..{to} on clip starting at {start}"
+                );
+            });
+        }
+    }
+}

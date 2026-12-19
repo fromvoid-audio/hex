@@ -221,3 +221,38 @@ pub(super) fn trim_drag(track: TrackId, clip: Clip, asset_playback_frames: u64) 
         resolution: Default::default(),
     }
 }
+
+#[test]
+fn trim_stops_at_a_sixty_fourth_note_at_any_zoom_without_growing_short_clips() {
+    let (mut editor, track, id) = super::geometry::clip_fixture(48_000);
+    let project = editor.project();
+    let mut drag = trim_drag(track, project.clip(id).unwrap().clone(), 48_000);
+    *drag.grab_delta.borrow_mut() = Some(0);
+    let lane = drag.source_lane;
+    let viewport = Viewport {
+        start: 0,
+        length: 500,
+    };
+    assert_eq!(
+        super::snapped_edge_frame(&drag, project, 49.0, lane, viewport),
+        Some(100)
+    );
+
+    assert!(editor.undo());
+    let project = editor.project();
+    drag.clip = project.tracks()[0].clips()[0].clone();
+    assert_eq!(drag.clip.duration(), 48_000);
+    for length in [48_000, 96_000] {
+        let viewport = Viewport { start: 0, length };
+        for (edge, x, expected) in [
+            (TrimEdge::Left, 48_000.0, 46_500),
+            (TrimEdge::Right, 0.0, 1_500),
+        ] {
+            drag.edge = edge;
+            let x = lane.left + lane.width * x / length as f32;
+            let preview = super::preview_for_pointer(&drag, project, x, lane, viewport).unwrap();
+            assert_eq!(preview.command_frame, expected);
+            assert_eq!(preview.clip.duration(), 1_500);
+        }
+    }
+}
