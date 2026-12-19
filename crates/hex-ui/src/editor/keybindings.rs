@@ -171,6 +171,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("cmd-d", DuplicateAliasClip, Some("hex_editor")),
         KeyBinding::new("cmd-d", DuplicateClip, Some("hex_audio_events")),
         KeyBinding::new("d", DuplicateAudioEvent, Some("hex_audio_events && !hex_text_editing && !hex_text_input")),
+        KeyBinding::new("shift-d", DuplicateTracksWithoutClips, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_numeric_control && !hex_midi && !hex_audio_events && !hex_device_selection")),
         KeyBinding::new("d", DuplicateClip, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),
         KeyBinding::new("i", AddLocator, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),
         KeyBinding::new("cmd-alt-left", PreviousLocator, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),

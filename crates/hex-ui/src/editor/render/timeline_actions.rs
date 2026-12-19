@@ -410,6 +410,20 @@ impl EditorView {
                 cx.notify();
             },
         ))
+        .on_action(cx.trace(
+            |view, _: &super::super::DuplicateTracksWithoutClips, window, cx| {
+                if !view.recording.computer_keyboard.accepts_key("d")
+                    && view.track_clipboard_shortcut(
+                        window,
+                        super::super::track_clipboard::Shortcut::Duplicate {
+                            without_clips: true,
+                        },
+                    )
+                {
+                    cx.notify();
+                }
+            },
+        ))
         .on_action(cx.trace(|view, _: &DuplicateClip, window, cx| {
             view.duplicate_key(
                 super::super::duplicate::DuplicateKind::Independent,

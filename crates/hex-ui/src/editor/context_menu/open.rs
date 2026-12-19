@@ -273,7 +273,7 @@ impl EditorView {
                     },
                 ),
                 (
-                    "duplicate tracks without clips",
+                    "duplicate tracks without clips · shift+d",
                     Action::Duplicate {
                         tracks,
                         without_clips: true,
