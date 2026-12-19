@@ -208,6 +208,28 @@ fn successful_open_without_confirmed_failure_keeps_output_and_emits_opened() {
 }
 
 #[test]
+fn restart_releases_the_old_client_before_opening_its_replacement() {
+    let service = Service::new(48_000, 16, 0).unwrap();
+    let source = next_source(&service);
+    let generation = source.context().project_generation;
+    let (events, receiver) = mpsc::sync_channel(1);
+    let mut sink = NativeAudioSink::new(events);
+    sink.canonical_changed(source);
+    sink.lifecycle.output_identity = Some(123);
+    WorkerAudioSink::restart_audio(&mut sink, generation, 9).unwrap();
+    sink.flush_events();
+    assert!(matches!(
+        receiver.try_recv(),
+        Ok(EditorAudioEvent::OutputReleased {
+            project_generation,
+            old_output_identity: 123,
+        }) if project_generation == generation
+    ));
+    assert!(sink.lifecycle.open_pending);
+    assert_eq!(sink.lifecycle.restart_request, Some(9));
+}
+
+#[test]
 fn restart_on_a_device_at_another_rate_reports_a_typed_recoverable_mismatch() {
     let service = Service::new(48_000, 16, 0).unwrap();
     let source = next_source(&service);

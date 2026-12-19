@@ -470,10 +470,24 @@ impl NativeAudioSink {
                 .as_mut()
                 .and_then(|o| o.publication.control())
                 .is_some_and(|control| !control.audio_candidate_claims_available());
-        self.reset_refused_sampler_for_retry()?;
+        let preflight = self.reset_refused_sampler_for_retry();
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        self.preserve_restart_states(&snapshot)?;
-        self.relinquish_output();
+        let preflight = preflight.and_then(|()| self.preserve_restart_states(&snapshot));
+        if let Err(reason) = preflight {
+            // Complete the correlated restart without giving up the old
+            // output. The session error alone cannot settle UI recovery.
+            self.events.pending_open = Some(EditorAudioEvent::Unavailable {
+                project_generation: generation,
+                restart_request: Some(request_id),
+                error: reason.clone().into(),
+            });
+            return Err(reason);
+        }
+        if self.lifecycle.output_identity.is_some() {
+            self.release_output_for_document(generation);
+        } else {
+            self.relinquish_output();
+        }
         if incomplete {
             // A retained failed Root intentionally bars the native lease. Do
             // not promise an in-process reopen that can never acquire it.

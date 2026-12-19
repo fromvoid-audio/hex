@@ -17,6 +17,25 @@ use std::sync::{
 };
 use std::time::Instant;
 
+fn project_with_main_vst3() -> hex_project::Project {
+    let mut project =
+        hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
+    project
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_lattice_contract::NativeDeviceState::new(
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.vst3"),
+                    1,
+                    vec![0],
+                )
+                .unwrap(),
+            },
+        ))
+        .unwrap();
+    project.project().clone()
+}
+
 #[gpui::test]
 fn stop_before_first_vst3_graph_cancels_play_without_revoking_sources(
     cx: &mut gpui::TestAppContext,
@@ -42,24 +61,9 @@ fn stop_before_first_vst3_graph_cancels_play_without_revoking_sources(
         .unwrap();
     let client = output.take_client().unwrap();
     client.set_audio_diagnostics(AudioDiagnosticsFlags::TRANSPORT);
-    let mut project =
-        hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
-    project
-        .execute(Command::from(
-            hex_project::DeviceCommand::InsertMainDevice {
-                before: None,
-                state: hex_lattice_contract::NativeDeviceState::new(
-                    hex_lattice_contract::DeviceTypeId::from_static("hex.vst3"),
-                    1,
-                    vec![0],
-                )
-                .unwrap(),
-            },
-        ))
-        .unwrap();
     let (_, editor) = super::super::clip_drag_ui_test::editor_window(
         cx,
-        project.project().clone(),
+        project_with_main_vst3(),
         Arc::default(),
     );
     editor.update(cx, |view, _| {
@@ -779,6 +783,8 @@ fn graph_edit_recovery(cx: &mut gpui::TestAppContext, edit: EditFixture, outcome
 
     let (mut fresh_output, mut fresh_backend, fresh_audio) = open();
     editor.update(cx, |v, _| {
+        // Model the matched Opened event, including consumption of its request.
+        assert_eq!(v.audio_pub.pending_restart_request.take(), Some((0, 1)));
         v.audio = Some(fresh_audio);
         // Opening a new output clears observations belonging to the old one.
         v.device_panel.degraded_plugins = Default::default();
@@ -1293,6 +1299,70 @@ fn play_on_degraded_output(cx: &mut gpui::TestAppContext, explicit_frame: Option
             explicit_frame.unwrap_or(0) + 64
         );
         assert!(frames.iter().any(|frame| *frame != [0.0; 2]));
+    });
+    drop(backend);
+    output.publication.close();
+}
+
+#[gpui::test]
+fn restart_keeps_vst3_capture_open_until_worker_releases_the_output(cx: &mut gpui::TestAppContext) {
+    let _output_serial = hex_audio::worker_fixture::serial_output();
+    let (mut output, backend) =
+        hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+    let client = output.take_client().unwrap();
+    let identity = client.output_identity().unwrap();
+    let (_, editor) = super::super::clip_drag_ui_test::editor_window(
+        cx,
+        project_with_main_vst3(),
+        Arc::default(),
+    );
+    editor.update(cx, |view, cx| {
+        let (sender, receiver) = sync_channel(1);
+        view.audio_pub.audio_events = receiver;
+        view.audio = Some(EditorAudio {
+            control: client,
+            sample_rate: 48_000,
+            label: "restart fixture".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
+        view.recover_audio_at(120);
+        assert!(view.audio_pub.pending_restart_request.is_some());
+        assert!(
+            !backend.shutdown_requested(),
+            "worker still needs to capture plug-in state"
+        );
+        let (project_generation, request) = view.audio_pub.pending_restart_request.unwrap();
+        sender
+            .send(EditorAudioEvent::Unavailable {
+                project_generation,
+                restart_request: Some(request),
+                error: "plug-in capture refused".into(),
+            })
+            .unwrap();
+        assert!(view.poll_editor_audio_events(cx));
+        assert!(view.audio_pub.pending_restart_request.is_none());
+        assert!(view.audio_pub.recovery.generation().is_none());
+        assert!(
+            !backend.shutdown_requested(),
+            "refusal must keep the original client"
+        );
+        view.recover_audio_at(120);
+        assert!(view.audio_pub.pending_restart_request.is_some());
+        sender
+            .send(EditorAudioEvent::OutputReleased {
+                project_generation: view.project_generation,
+                old_output_identity: identity,
+            })
+            .unwrap();
+        assert!(view.poll_editor_audio_events(cx));
+        assert!(backend.shutdown_requested());
+        assert!(view.audio.is_none());
+        assert!(
+            !view.finish_audio_recovery_tick(),
+            "await the replacement output"
+        );
+        assert_eq!(view.audio_pub.recovery.position(), Some(120));
     });
     drop(backend);
     output.publication.close();
@@ -3247,7 +3317,7 @@ fn finish_fresh_recovery_output(
     restarted: &std::sync::mpsc::Receiver<(u64, u64)>,
     old_guard: FixtureOutputGuard,
 ) -> FixtureOutputGuard {
-    let (_generation, _req) = restarted
+    let request = restarted
         .recv_timeout(std::time::Duration::from_secs(2))
         .expect("restart_audio signal");
     drop(old_guard);
@@ -3258,6 +3328,7 @@ fn finish_fresh_recovery_output(
     });
     let (mut fresh_guard, fresh_audio) = FixtureOutputGuard::open();
     editor.update(cx, |v, _| {
+        assert_eq!(v.audio_pub.pending_restart_request.take(), Some(request));
         v.audio = Some(fresh_audio);
         v.device_panel.degraded_plugins = Default::default();
         v.audio_pub.applied_project_revision = v.state.as_ref().map(|s| s.revision);
