@@ -239,6 +239,7 @@ fn failed_rescans_and_cancelled_owned_worker_preserve_last_good_without_late_pro
         );
         assert!(saved.entries[0].failure.is_some());
     }
+    let before_cancel = fs::read(fixture.catalog()).unwrap();
     copy(&module("entry-hang"), &selected);
     let owner = Cancellation::default();
     let token = owner.token();
@@ -308,13 +309,8 @@ fn failed_rescans_and_cancelled_owned_worker_preserve_last_good_without_late_pro
         restored.entries[0].last_good.as_ref().unwrap().executable,
         original
     );
-    assert!(
-        restored.entries[0]
-            .failure
-            .as_ref()
-            .unwrap()
-            .contains("cancelled")
-    );
+    assert!(cancelled.catalog.is_none());
+    assert_eq!(fs::read(fixture.catalog()).unwrap(), before_cancel);
 }
 
 #[test]
@@ -405,7 +401,7 @@ fn folder_batch_publishes_known_failures_and_actual_types_then_preserves_restart
     #[cfg(unix)]
     std::os::unix::fs::symlink(root.join("C.vst3"), root.join("linked.vst3")).unwrap();
     // Both fixture entries were remembered as failures before discovery tools
-    // were tracked. The signed folder scan must retry them without file changes.
+    // were tracked. Incremental scans respect both identities until a full scan.
     let bad = root.join("A-bad.vst3");
     let effect = root.join("C.vst3");
     let old_entries = [&bad, &effect].map(|path| {
@@ -429,12 +425,37 @@ fn folder_batch_publishes_known_failures_and_actual_types_then_preserves_restart
     );
     assert_eq!(fs::read(f.catalog()).unwrap(), old_bytes);
 
-    let owner = Cancellation::default();
-    let result = worker::scan_folders(
+    let roots = [root.clone(), f.0.join("missing")];
+    let incremental = worker::scan_folders(
         &f.catalog(),
         &app(),
-        &[root.clone(), f.0.join("missing")],
-        owner.token(),
+        &roots,
+        Cancellation::default().token(),
+    );
+    assert!(
+        incremental
+            .status
+            .contains("1 discovered · 0 failed · 2 unchanged failures skipped"),
+        "{}",
+        incremental.status
+    );
+    let cached = Catalog::load(&f.catalog()).unwrap();
+    for path in [&bad, &effect] {
+        let entry = cached
+            .entries
+            .iter()
+            .find(|entry| &entry.path == path)
+            .unwrap();
+        assert_eq!(entry.failure.as_deref(), Some("historical refusal"));
+        assert!(entry.last_good.is_none());
+    }
+    let result = worker::scan_folders_with_mode(
+        &f.catalog(),
+        &app(),
+        &roots,
+        Cancellation::default().token(),
+        worker::ScanDeadline::default(),
+        worker::ScanMode::Full,
     );
     assert!(result.catalog.is_some(), "{}", result.status);
     assert!(
@@ -462,7 +483,7 @@ fn folder_batch_publishes_known_failures_and_actual_types_then_preserves_restart
     assert_eq!(fs::read(f.catalog()).unwrap(), bytes);
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["version"],
-        4
+        hex_plugin_catalog::CATALOG_VERSION
     );
     let next_scan = Cancellation::default();
     let second = worker::scan_folders(&f.catalog(), &app(), &[root], next_scan.token());
