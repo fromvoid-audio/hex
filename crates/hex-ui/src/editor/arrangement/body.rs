@@ -211,6 +211,7 @@ impl EditorView {
                             // Foreground controls own the press while open.
                             if view.has_blocking_overlay()
                                 || view.pointer_hits_review_handle(event.position)
+                                || view.pointer_hits_main_locator(event.position)
                                 || view.pointer_hits_bottom_play_start_marker(
                                     event.position,
                                     event.modifiers,

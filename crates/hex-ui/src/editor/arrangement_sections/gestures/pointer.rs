@@ -135,6 +135,7 @@ impl EditorView {
                             || view.clip_numeric_editing(cx)
                             || view.project_tempo_editing(cx)
                             || view.pointer_hits_review_handle(event.position)
+                            || view.pointer_hits_main_locator(event.position)
                             || view.pointer_hits_arrangement_scene_drag(
                                 f32::from(event.position.x),
                                 f32::from(event.position.y),
