@@ -197,9 +197,11 @@ impl ProjectCore {
         let tracks_changed = self
             .selection
             .is_some_and(|s| s.tracks() != packet.selection.tracks());
-        if tracks_changed
+        if changed
             && !gap
-            && !context_changed
+            && self
+                .selection
+                .is_some_and(|s| s.same_stream(&packet.selection))
             && self.revision == packet.revision
             && self.captured_at.is_some_and(|at| {
                 packet
@@ -209,8 +211,10 @@ impl ProjectCore {
             })
         {
             // Layer zero and the reference still describe the same output stream.
-            self.clear_layers_from(1);
-            self.insight.clear_selected();
+            if tracks_changed {
+                self.clear_layers_from(1);
+                self.insight.clear_selected();
+            }
         } else if changed || gap {
             self.clear();
             if context_changed || large_gap {

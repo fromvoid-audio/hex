@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProjectSelection {
     pub token: u64,
+    // Stable across track clicks, renewed after clear or output context change.
+    pub(super) stream_token: u64,
     pub generation: u64,
     pub activation_floor: u64,
     pub sample_rate_hz: u32,
@@ -22,6 +24,7 @@ impl Default for ProjectSelection {
     fn default() -> Self {
         Self {
             token: 0,
+            stream_token: 0,
             generation: 0,
             activation_floor: 0,
             sample_rate_hz: 0,
@@ -81,6 +84,17 @@ impl ProjectSelection {
             PROJECT_DISPLAY_STALE_AFTER
         }
     }
+    /// Same continuous master/reference capture. Selected layers still require
+    /// the exact selection, including its publication token.
+    pub(crate) fn same_stream(&self, other: &Self) -> bool {
+        self.active
+            && other.active
+            && self.stream_token != 0
+            && self.stream_token == other.stream_token
+            && self.generation == other.generation
+            && self.sample_rate_hz == other.sample_rate_hz
+    }
+
     pub fn tracks(&self) -> &[u64] {
         &self.tracks[..self.count]
     }
@@ -93,6 +107,7 @@ impl ProjectSelection {
 /// when a selection changes during a callback. Odd/changed snapshots refuse.
 pub(crate) struct ProjectSelectionMailbox {
     pub(super) version: AtomicU64,
+    stream_token: AtomicU64,
     generation: AtomicU64,
     floor: AtomicU64,
     rate: AtomicU32,
@@ -104,6 +119,7 @@ impl Default for ProjectSelectionMailbox {
     fn default() -> Self {
         Self {
             version: AtomicU64::new(0),
+            stream_token: AtomicU64::new(0),
             generation: AtomicU64::new(0),
             floor: AtomicU64::new(0),
             rate: AtomicU32::new(0),
@@ -140,6 +156,7 @@ impl ProjectSelectionMailbox {
         }
         let selection = ProjectSelection {
             token,
+            stream_token: self.stream_token.load(SeqCst),
             generation: self.generation.load(SeqCst),
             activation_floor: self.floor.load(SeqCst),
             sample_rate_hz: self.rate.load(SeqCst),
@@ -164,15 +181,16 @@ impl ProjectSelectionMailbox {
         {
             return Err("invalid project spectrum selection");
         }
-        if let Some(current) = self.read()
-            && current.active
-            && current.tracks() == tracks
-            && current.generation == generation
-            && current.sample_rate_hz == rate
+        let current = self
+            .read()
+            .filter(|s| s.active && s.generation == generation && s.sample_rate_hz == rate);
+        if let Some(selection) = current
+            && selection.tracks() == tracks
         {
-            return Ok(current);
+            return Ok(selection);
         }
         let mut selection = ProjectSelection {
+            stream_token: current.map_or(0, |s| s.stream_token),
             generation,
             activation_floor: floor,
             sample_rate_hz: rate,
@@ -201,11 +219,15 @@ impl ProjectSelectionMailbox {
         self.version
             .compare_exchange(token, token + 1, SeqCst, SeqCst)
             .map_err(|_| "project spectrum selection busy")?;
+        if selection.active && selection.stream_token == 0 {
+            selection.stream_token = next;
+        }
+        self.stream_token.store(selection.stream_token, SeqCst);
         self.generation.store(selection.generation, SeqCst);
         self.floor.store(selection.activation_floor, SeqCst);
         self.rate.store(selection.sample_rate_hz, SeqCst);
         self.count.store(selection.count, SeqCst);
-        for (to, from) in self.tracks.iter().zip(selection.tracks) {
+        for (to, from) in self.tracks.iter().zip(selection.tracks().iter().copied()) {
             to.store(from, SeqCst);
         }
         self.active.store(selection.active, SeqCst);
@@ -241,6 +263,13 @@ impl PublishedProjectSpectrum {
             .get(..self.selection.layer_count())
             .unwrap_or(&self.frames)
     }
+    /// Only master and reference data can bridge a pending track change.
+    pub fn can_bridge_selection(&self, desired: &ProjectSelection, now: Instant) -> bool {
+        self.selection.token != desired.token
+            && self.selection.same_stream(desired)
+            && self.is_fresh_at(now)
+    }
+
     pub fn is_fresh_at(&self, now: Instant) -> bool {
         now.checked_duration_since(self.captured_at)
             .is_some_and(|age| age <= self.selection.stale_after())

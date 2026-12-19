@@ -55,9 +55,15 @@ impl Callback {
         let active = self.custody.active().and_then(ActivePublication::current);
         let revision = active.as_ref().map_or(0, |active| active.revision);
         let rate = self.transport.rate();
+        // A selection edit during render does not invalidate the captured
+        // master. Queue under the original token, never relabel the old stems.
+        let mailbox = &self.transport.status().project_spectrum;
         let valid = output_valid
             && !self.transport.status().closing.load(Acquire)
-            && self.transport.status().project_spectrum.token() == selection.token
+            && (mailbox.token() == selection.token
+                || mailbox.read().is_some_and(|current| {
+                    selection.same_stream(&current) && revision >= current.activation_floor
+                }))
             && selection.sample_rate_hz == rate
             && active.is_some_and(|active| {
                 active.control_context_generation == selection.generation

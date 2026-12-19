@@ -173,6 +173,7 @@ impl EditorView {
         let mut result = None;
         let mut output_identity = None;
         let mut selection_changed = false;
+        let mut awaiting_selection = false;
         if expanded && let Some(audio) = self.audio.as_mut() {
             let desired = audio.control.project_spectrum_desired();
             let same = desired.is_some_and(|s| {
@@ -203,14 +204,12 @@ impl EditorView {
             // Only the master/reference displays can reuse a previous selection.
             let spectrum = &self.device_panel.project_spectrum;
             if result.is_none()
-                && audio.control.project_spectrum_desired().is_some()
+                && let Some(desired) = audio.control.project_spectrum_desired()
                 && spectrum.output_identity == audio.control.output_identity()
                 && let Some(previous) = spectrum.result.as_ref()
-                && previous.selection.tracks() != ids
-                && previous.selection.generation == generation
-                && previous.selection.sample_rate_hz == audio.sample_rate
-                && previous.is_fresh_at(std::time::Instant::now())
+                && previous.can_bridge_selection(&desired, std::time::Instant::now())
             {
+                awaiting_selection = true;
                 result = Some(previous.clone());
             }
         }
@@ -264,6 +263,7 @@ impl EditorView {
             _ => false,
         };
         if selection_changed
+            || self.device_panel.project_spectrum.awaiting_selection != awaiting_selection
             || !same_result
             || self.device_panel.project_spectrum.output_identity != output_identity
         {
@@ -272,6 +272,7 @@ impl EditorView {
             if let Some(peak_frame) = result.as_ref().and_then(|r| self.active_peak_hold_frame(r)) {
                 self.update_max_peak_from(peak_frame);
             }
+            self.device_panel.project_spectrum.awaiting_selection = awaiting_selection;
             self.device_panel.project_spectrum.result = result;
             self.device_panel.project_spectrum.output_identity = output_identity;
             // Repaint ONLY the isolated insight canvases when already mounted,
@@ -456,7 +457,8 @@ impl EditorView {
         } else {
             &result.main_insight
         };
-        let tracks_match = result.selection.tracks() == ids;
+        let tracks_match = !self.device_panel.project_spectrum.awaiting_selection
+            && result.selection.tracks() == ids;
         let source_ptr = Arc::as_ptr(insight);
         if let Some(cache) = self.device_panel.project_spectrum.insight_cache.as_ref()
             && cache.tracks_match == tracks_match
@@ -616,6 +618,7 @@ impl EditorView {
     pub(super) fn toggle_project_spectrum(&mut self, cx: &mut Context<Self>) {
         self.cancel_project_spectrum_resize(cx);
         self.device_panel.project_spectrum.expanded = !self.device_panel.project_spectrum.expanded;
+        self.device_panel.project_spectrum.awaiting_selection = false;
         self.device_panel.project_spectrum.result = None;
         self.device_panel.project_spectrum.options.frozen = false;
         self.device_panel.project_spectrum.clear_max_peak();
@@ -746,7 +749,8 @@ impl EditorView {
         if result.selection.sample_rate_hz != state.project.sample_rate() {
             return (SpectrumPlotLayers::default(), Vec::new());
         }
-        let tracks_match = result.selection.tracks() == ids;
+        let tracks_match = !self.device_panel.project_spectrum.awaiting_selection
+            && result.selection.tracks() == ids;
         let previous = result.selection.tracks();
         if !tracks_match
             && state
