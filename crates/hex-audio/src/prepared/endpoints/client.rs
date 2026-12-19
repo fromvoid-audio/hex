@@ -455,6 +455,18 @@ impl Client {
             .set_monitor(monitor)
     }
 
+    /// Set the listening band after the project/reference switch.
+    pub fn set_monitor_band(
+        &self,
+        band: crate::reference_player::MonitorBand,
+    ) -> Result<(), Invalid> {
+        self.endpoints
+            .owner_ref()
+            .ok_or(Invalid("audio client is closed"))?
+            .reference_player
+            .set_monitor_band(band)
+    }
+
     /// Read a lock-free snapshot of the current reference player state.
     pub fn reference_snapshot(&self) -> Option<crate::reference_player::Snapshot> {
         self.endpoints

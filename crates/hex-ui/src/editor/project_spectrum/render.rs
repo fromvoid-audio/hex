@@ -171,15 +171,18 @@ impl EditorView {
                     };
                 let has_reference = self.has_reference_track();
                 let monitor_reference = self.device_panel.reference_player.monitor_reference;
-                controls_entity.update(cx, |view, _| {
-                    view.sync(
+                let monitor_band = self.spectrum_monitor_band();
+                controls_entity.update(cx, |view, cx| {
+                    if view.sync(
                         expanded,
                         show_analyzer_pills,
                         options,
-                        has_reference,
-                        monitor_reference,
+                        monitor_band,
+                        has_reference.then_some(monitor_reference),
                         style,
-                    );
+                    ) {
+                        cx.notify();
+                    }
                 });
                 let spectrum_view = self.device_overlay_slot_or_inline(entity);
                 let controls_view = self.device_overlay_slot_or_inline(controls_entity);
@@ -286,6 +289,13 @@ impl EditorView {
                 );
 
             if expanded {
+                if let Some(active) = self.spectrum_monitor_band() {
+                    header = header.child(ProjectSpectrumControlsCanvas::listening_controls(
+                        editor.clone(),
+                        active,
+                        style,
+                    ));
+                }
                 let (layers, _) = self
                     .project_spectrum_layers_and_legend(std::time::Instant::now(), active_theme);
                 let plot = layered_spectrum_plot(layers, style);

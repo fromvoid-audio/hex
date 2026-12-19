@@ -149,3 +149,106 @@ fn ab_monitor_crossfade_preserves_mix_and_reclaims_pcm_on_control() {
     control.reclaim();
     assert!(weak.upgrade().is_none(), "control must reclaim retired PCM");
 }
+
+#[test]
+fn spectrum_listening_filters_both_sources_and_preserves_analysis() {
+    let rate = 48_000;
+    let (mut control, mut callback) = channel(rate);
+    let tones: Vec<Frame> = (0..4800)
+        .map(|i| {
+            let t = std::f32::consts::TAU * i as f32 / rate as f32;
+            [(120.0 * t).sin(), (8000.0 * t).sin()]
+        })
+        .collect();
+    let mut output = tones.clone();
+    let mut scratch = vec![[0.0; 2]; tones.len()];
+    let peak = |frames: &[Frame], channel: usize| {
+        frames[2400..]
+            .iter()
+            .map(|f| f[channel].abs())
+            .fold(0.0, f32::max)
+    };
+    control.set_monitor_band(MonitorBand::Low).unwrap();
+    callback.begin_block(false);
+    callback.render_and_mix(&mut output, &mut scratch);
+    assert!(peak(&output, 0) > 0.9 && peak(&output, 1) < 0.01);
+    let reference: Vec<Frame> = tones.iter().map(|f| [f[1], f[0]]).collect();
+    control
+        .load(Arc::new(Audio::new(rate, reference.clone()).unwrap()))
+        .unwrap();
+    control.set_playing(true).unwrap();
+    control.set_monitor(true).unwrap();
+    callback.begin_block(false);
+    output.copy_from_slice(&tones);
+    callback.render_and_mix(&mut output, &mut scratch);
+    assert!(peak(&output, 0) < 0.01 && peak(&output, 1) > 0.9);
+    assert_eq!(scratch[2400..], reference[2400..]);
+    control.set_monitor(false).unwrap();
+    control.set_monitor_band(MonitorBand::Full).unwrap();
+    output.copy_from_slice(&tones);
+    callback.begin_block(false);
+    callback.render_and_mix(&mut output, &mut scratch);
+    assert_eq!(output[2400..], tones[2400..]);
+}
+
+#[test]
+fn spectrum_listening_bands_follow_device_rate_and_switch_smoothly() {
+    for rate in [44_100, 96_000] {
+        let (control, mut callback) = channel(rate);
+        for (band, pass, reject) in [
+            (MonitorBand::Sub, 30.0, 240.0),
+            (MonitorBand::Low, 120.0, 1500.0),
+            (MonitorBand::Mid, 800.0, 50.0),
+            (MonitorBand::Presence, 3500.0, 300.0),
+            (MonitorBand::High, 10000.0, 1000.0),
+        ] {
+            control.set_monitor_band(band).unwrap();
+            let mut frames: Vec<Frame> = (0..rate / 10)
+                .map(|i| {
+                    let t = std::f32::consts::TAU * i as f32 / rate as f32;
+                    [(pass * t).sin(), (reject * t).sin()]
+                })
+                .collect();
+            for chunk in frames.chunks_mut(127) {
+                callback.render_and_mix(chunk, &mut [[0.0; 2]; 127]);
+            }
+            let tail = &frames[frames.len() / 2..];
+            assert!(tail.iter().any(|f| f[0].abs() > 0.9), "{rate} {band:?}");
+            assert!(tail.iter().all(|f| f[1].abs() < 0.02), "{rate} {band:?}");
+        }
+        callback.invalidate_on_fault();
+        assert_eq!(control.snapshot().monitor_band, MonitorBand::Full);
+        let mut frame = [[0.5; 2]];
+        control.set_monitor_band(MonitorBand::High).unwrap();
+        callback.render_and_mix(&mut frame, &mut [[0.0; 2]]);
+        assert!((frame[0][0] - 0.5).abs() < 0.005);
+    }
+}
+
+#[cfg(feature = "allocation-probe")]
+#[test]
+fn spectrum_listening_switches_without_callback_allocation_or_release() {
+    let (control, mut callback) = channel(48_000);
+    let mut frames = [[0.25; 2]; 128];
+    let mut scratch = [[0.0; 2]; 128];
+    for band in [
+        MonitorBand::Low,
+        MonitorBand::Mid,
+        MonitorBand::High,
+        MonitorBand::Full,
+    ] {
+        control.set_monitor_band(band).unwrap();
+        let usage = allocation_counter::measure(|| {
+            callback.render_and_mix(&mut frames, &mut scratch);
+        });
+        assert_eq!(
+            (
+                usage.count_total,
+                usage.bytes_total,
+                usage.count_current,
+                usage.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+    }
+}

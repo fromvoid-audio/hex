@@ -20,6 +20,7 @@ pub(crate) struct Callback {
     pub(super) cached_loop_end: u64,
     pub(super) gain: f32,
     pub(super) gain_step: f32,
+    pub(super) monitor: super::monitor::Monitor,
     pub(super) monitor_mix: f32,
     pub(super) crossfade_step: f32,
     pub(super) last_frame: Frame,
@@ -93,6 +94,10 @@ impl Callback {
             .store(epoch.saturating_add(1), SeqCst);
         self.shared.playing.store(false, SeqCst);
         self.shared.monitor_reference.store(false, SeqCst);
+        self.shared
+            .monitor_band
+            .store(super::MonitorBand::Full as u32, SeqCst);
+        self.monitor.reset();
         self.shared.generation.store(0, SeqCst);
     }
 
@@ -248,6 +253,9 @@ impl Callback {
             }
         }
 
+        // Filter only the listening bus. Reference analysis reads the unfiltered scratch.
+        self.monitor
+            .process(&mut output[..count], self.shared.monitor_band());
         produced_active
     }
 

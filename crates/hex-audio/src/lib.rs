@@ -4,6 +4,7 @@
 //! joining control worker; plugin ABI loading and native instance admission remain outside this crate.
 //!
 //! # Dependencies
+//! Uses hex-dsp for monitoring filters after the mix/reference crossfade.
 //! Uses hex-engine for musical rendering, hex-stream for verified pages, CPAL for device I/O and
 //! rtrb for bounded ownership queues. hex-plugin-host supplies the copied transport
 //! and source-bound native client; native ABI remains in its external helper.
