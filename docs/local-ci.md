@@ -15,6 +15,19 @@ partial feedback. Runner certification and reviewed change-based verification
 are distinct evidence routes under AGENTS.md; neither implies native acceptance.
 See [development-workflow.md](development-workflow.md).
 
+## Portable source checks
+
+From a clean checkout on Windows, run `py -3 scripts/portable-preflight.py`
+with Git, Cargo and rustfmt on PATH. On macOS use `python3` in place of
+`py -3`. This runs all nine quick guards, including workspace formatting,
+with a per-worktree lock and reports the commit after checking for drift.
+A fresh checkout respects the pinned byte rules for vendored files.
+
+The command produces source feedback only. It does not reserve a build
+target, issue a merge report or run Rust tests. Use the existing POSIX
+runner for build and release custody. Measure Windows UI compilation and
+execution separately in a target dedicated to the checkout.
+
 ## Default sequence for an issue
 
 Use the cheapest check that can fail first; do not use the merge runner as
