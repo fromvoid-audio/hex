@@ -1257,10 +1257,10 @@ fn header_volume_is_one_filled_numeric_field_not_a_separate_rail(cx: &mut TestAp
     let arm = self::bounds(&mut visual, "track-audio-arm", track);
     assert_eq!(activator.size.height, px(14.0));
     assert_eq!(solo.size.width, px(16.0));
-    assert_eq!(solo.size.height, px(14.0));
+    assert_eq!(solo.size.height, px(16.0));
     assert_eq!(arm.size.width, px(16.0));
-    assert_eq!(arm.size.height, px(14.0));
-    assert_eq!(activator.top(), solo.top());
+    assert_eq!(arm.size.height, px(16.0));
+    assert_eq!(activator.center().y, solo.center().y);
     assert_eq!(solo.top(), arm.top());
     assert_eq!(whole.top(), pan.top());
     assert!((activator.left() - whole.left()).abs() <= px(1.0));
