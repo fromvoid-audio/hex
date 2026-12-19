@@ -977,6 +977,14 @@ base or explicit package. Use the existing merge policy for final qualification.
 to Hex's full local CI below with its existing target admission requirements.
 Other projects use workspace formatting, checks, Clippy, tests and doctests.
 
+For repeatable full-suite timing on the Apple Silicon development host, use
+`NEXTEST_TEST_THREADS=6 ./dev verify-all` with an admitted target. For direct
+Nextest measurements, pass `--test-threads 6 --retries 0` and record the
+selection, build and test times separately. Ten workers exposed intermittent
+output-pipe failures even after successful assertions. Preserve the first log
+and treat a leak as a failed run. A lower worker count limits contention and
+does not establish the cause of an open handle.
+
 Use separate worktrees for independent edits. Pick one integration owner.
 Runtime files are keyed by absolute worktree path under the user temporary
 directory or XDG_CACHE_HOME. Commands sharing an explicit CARGO_TARGET_DIR
