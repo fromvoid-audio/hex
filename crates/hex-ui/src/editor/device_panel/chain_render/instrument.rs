@@ -135,7 +135,9 @@ pub(in crate::editor) fn render_instrument(
                         modulation,
                     )
                 } else {
-                    let body = if device_view.type_id.as_str() == Ok("hex.rack.drum") {
+                    let body = if device_view.type_id == hex_devices::wavetable::WAVETABLE_TYPE_ID {
+                        wavetable_panel::render_body(view, cx, device, device_view)
+                    } else if device_view.type_id.as_str() == Ok("hex.rack.drum") {
                         let (body, chain) =
                             drum_panel::render_body(view, cx, device, device_view, Some(track));
                         pad_chain = Some(chain);

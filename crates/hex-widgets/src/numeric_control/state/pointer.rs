@@ -167,7 +167,9 @@ impl NumericControl {
         self.focus.focus(window);
     }
 
-    pub(in crate::numeric_control) fn control_mouse_down(
+    /// Forward a press from an associated visualization to this mounted
+    /// control. Focus, availability, pointer capture and cancellation stay here.
+    pub fn control_mouse_down(
         &mut self,
         event: &MouseDownEvent,
         window: &mut Window,

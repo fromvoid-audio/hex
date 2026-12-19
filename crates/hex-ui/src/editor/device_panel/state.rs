@@ -82,6 +82,7 @@ pub(in crate::editor) struct DevicePanelState {
     )>,
     pub(in crate::editor) selected_device: Option<DeviceId>,
     pub(super) selected_others: HashSet<DeviceId>,
+    pub(super) expanded_wavetable: Option<DeviceId>,
     pub(super) collapsed: HashSet<DeviceId>,
     /// Pure UI-only collapse of a parent device's nested child chain; never alters audio.
     pub(super) collapsed_children: HashSet<DeviceId>,
