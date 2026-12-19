@@ -2072,7 +2072,9 @@ fn loop_brace_matches_retained_source_coordinates_during_zoom_and_pan(cx: &mut T
         cx.notify();
     });
     for (viewport, first, last) in [
-        (None, 0.25, 0.5),
+        // Opening the clip shows just one cycle. Explicit navigation
+        // can still reveal retained material for moving the brace.
+        (None, 0.0, 1.0),
         (
             Some(Viewport {
                 start: 0,
