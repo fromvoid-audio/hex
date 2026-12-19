@@ -139,6 +139,26 @@ fn check_midi_loop_keys(cx: &mut TestAppContext, console: bool) {
     });
     visual.simulate_keystrokes("cmd-shift-z");
     midi_canvas::creation_tests::pump(&editor, &mut visual);
+    // A newly opened editor and an explicit whole-clip fit both show
+    // one editable source interval, including a nonzero loop start.
+    editor.update(&mut visual, |v, cx| {
+        v.midi_editor.piano_view_clip = None;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    editor.update(&mut visual, |v, _| {
+        let expected = (i128::from(selection.0), selection.1 - selection.0);
+        let window = |v: &EditorView| {
+            (
+                v.midi_editor.piano_beat_start,
+                v.midi_editor.piano_beat_span.raw(),
+            )
+        };
+        assert_eq!(window(v), expected);
+        v.midi_editor.piano_beat_start = 0;
+        v.fit_clip_editor_to_selected_clip();
+        assert_eq!(window(v), expected);
+    });
     let reopened = midi_ruler::roundtrip(&editor, &mut visual, &environment);
     assert_eq!(
         reopened.midi_source(clip).unwrap().loop_start().raw(),

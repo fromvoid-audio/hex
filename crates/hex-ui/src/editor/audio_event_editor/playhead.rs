@@ -53,6 +53,7 @@ impl EditorView {
             .ok()?
             .root_position_for_frame(status.position.load(Acquire))
             .ok()??;
+        let (position, _) = raw_repeat_range(clip, position, position.checked_add(1)?)?;
         (status.applied_revision.load(Acquire) == audible.audio_revision).then_some(position)
     }
 

@@ -62,14 +62,17 @@ impl EditorView {
             return;
         };
         let owner = (clip_id, self.project_generation);
-        if self.audio_detail.event.owner != Some(owner) {
+        let opening = self.audio_detail.event.owner != Some(owner);
+        if opening {
             let clipboard = self.audio_detail.event.clipboard.take();
             let pending = self.audio_detail.event.pending.take();
             let source_view = self.audio_detail.event.source_view;
             self.audio_detail.event = State {
                 owner: Some(owner),
                 revision,
-                cursor: editor_bounds(&root).0,
+                cursor: loop_fit_bounds(&root)
+                    .unwrap_or_else(|| editor_bounds(&root))
+                    .0,
                 clipboard,
                 pending,
                 source_view,
@@ -195,6 +198,9 @@ impl EditorView {
                 (a < b).then_some((a, b))
             });
             state.revision = revision;
+        }
+        if opening && let Some(range) = loop_fit_bounds(&root) {
+            self.fit_audio_interval(range, false);
         }
         if remember_coordinates {
             self.audio_detail.event.frame_clip = self
@@ -435,10 +441,11 @@ impl EditorView {
         } else {
             self.audio_detail.event.viewport = None;
             self.audio_detail.event.negative_pan = 0;
-            if let Some((_, root, _)) = self.event_context()
-                && content_bounds(&root) != editor_bounds(&root)
-            {
-                self.fit_audio_interval(content_bounds(&root), false);
+            if let Some((_, root, _)) = self.event_context() {
+                let range = loop_fit_bounds(&root).unwrap_or_else(|| content_bounds(&root));
+                if range != editor_bounds(&root) {
+                    self.fit_audio_interval(range, false);
+                }
             }
         }
     }

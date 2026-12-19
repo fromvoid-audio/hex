@@ -48,6 +48,11 @@ pub(super) struct SourceValues {
 }
 
 impl SourceValues {
+    pub(super) fn active_loop(self) -> Option<(u64, u64)> {
+        (self.looping && self.loop_start < self.loop_end)
+            .then_some((self.loop_start, self.loop_end))
+    }
+
     pub(super) fn from_source(
         source: &MidiSource,
         arrangement_start: u64,
