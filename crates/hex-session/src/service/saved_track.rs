@@ -97,7 +97,8 @@ type Originals = Vec<(AssetId, hex_media::DecodedAudio)>;
 
 /// Stage only fresh identities. No other request can observe the control-side
 /// bank during synchronous preparation. The ordinary graph publisher owns the
-/// commit point and native original custody. Failed publication rolls back PCM.
+/// commit point and native original custody. Failed publication rolls back
+/// both PCM and verified files, including their source epoch.
 pub(super) fn with_media<T>(
     session: &mut Session,
     command: Command,
@@ -117,6 +118,8 @@ pub(super) fn with_media<T>(
                 .map_err(|_| SessionError::Invalid("native asset accounting failed"))?,
         );
     let mut staged = Vec::new();
+    let mut files = Vec::new();
+    let mut file_ids = Vec::new();
     let mut frames = session.resident_frames;
     let mut bins = session.resident_waveform_bins;
     let mut bytes = session.resident_waveform_bytes;
@@ -132,13 +135,50 @@ pub(super) fn with_media<T>(
             ));
         }
         let cancel = &session.shutdown;
-        if asset.source_frames() > remaining || cancel.load(Ordering::Acquire) {
-            return Err(limit());
+        if cancel.load(Ordering::Acquire) {
+            return Err(SessionError::Invalid("saved track import cancelled"));
         }
         missing_media::verify_relink_fingerprint(asset, asset.path(), || {
             cancel.load(Ordering::Acquire)
         })
         .map_err(SessionError::NativeAudio)?;
+        // A saved group can reference whole recordings even for short clips.
+        // Device originals still require decoded PCM and native admission.
+        if asset.original_source().is_none() && session.source_reservation.is_some() {
+            let required = if asset.source_sample_rate() == session.project().sample_rate() {
+                asset.playback_frames()
+            } else {
+                asset
+                    .source_frames()
+                    .checked_add(asset.playback_frames())
+                    .ok_or_else(limit)?
+            };
+            if session.audio_mode() == crate::DocumentAudioMode::VerifiedStreaming
+                || required > remaining
+                || crate::verified_import::exceeds_resident_decode(
+                    asset.path(),
+                    asset.source_frames(),
+                )?
+            {
+                let file = session.verify_with(
+                    asset.path().to_path_buf(),
+                    &files,
+                    Some(asset.conversion_version()),
+                    None,
+                    || false,
+                    |_, _, _| {},
+                )?;
+                if !file.matches_asset(asset, session.project().sample_rate()) {
+                    return Err(SessionError::Invalid("audio differs from saved track"));
+                }
+                files.push(file);
+                file_ids.push(id);
+                continue;
+            }
+        }
+        if asset.source_frames() > remaining {
+            return Err(limit());
+        }
         let decoded = crate::resident_import::decode_resident_import_with_frame_limit(
             asset.path(),
             usize::try_from(asset.source_frames()).map_err(|_| limit())?,
@@ -207,7 +247,17 @@ pub(super) fn with_media<T>(
             },
         ));
     }
-    if session.media.len().saturating_add(staged.len()) > hex_project::MAX_ASSETS {
+    let retained = session
+        .media
+        .len()
+        .saturating_add(staged.len())
+        .saturating_add(session.verified_sources.len())
+        .saturating_add(files.len());
+    if retained > hex_project::MAX_ASSETS
+        || session
+            .source_reservation
+            .is_some_and(|r| retained > r.max_retained_sources)
+    {
         return Err(limit());
     }
     session.validate_native_legacy_budget(frames)?;
@@ -221,6 +271,13 @@ pub(super) fn with_media<T>(
         session.resident_waveform_bins,
         session.resident_waveform_bytes,
     );
+    let old_epoch = session.semantic_source_epoch;
+    if !files.is_empty() {
+        session.semantic_source_epoch = crate::audio_sources::fresh_source_epoch()?;
+        session
+            .verified_sources
+            .extend(file_ids.iter().copied().zip(files));
+    }
     session.media.extend(staged);
     (
         session.resident_frames,
@@ -229,6 +286,10 @@ pub(super) fn with_media<T>(
     ) = (frames, bins, bytes);
     let result = publish(session, command, originals);
     if result.is_err() {
+        session.semantic_source_epoch = old_epoch;
+        for id in file_ids {
+            session.verified_sources.remove(&id);
+        }
         for id in added {
             session.media.remove(&id);
         }
