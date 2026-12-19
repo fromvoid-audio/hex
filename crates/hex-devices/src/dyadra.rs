@@ -1,6 +1,13 @@
 //! Dyadra's per-voice macro oscillator. The caller owns note timing and pitch.
 //! Both phases run continuously so changing a macro never restarts a note.
 
+mod device;
+#[cfg(test)]
+mod host_tests;
+mod runtime;
+pub mod voices;
+pub use device::{DEFINITION, TYPE_ID};
+
 use std::f64::consts::TAU;
 
 #[derive(Clone, Copy, Default)]
@@ -161,5 +168,3 @@ mod tests {
         }
     }
 }
-
-pub mod voices;

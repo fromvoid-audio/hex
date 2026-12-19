@@ -158,6 +158,7 @@ pub(super) fn fixture(
 fn device_preset_complete_state_one_undo_redo_preserves_identity_and_neighbors() {
     for (class, type_name) in [
         (NativeDeviceClass::Instrument, "hex.instrument.operator"),
+        (NativeDeviceClass::Instrument, "hex.instrument.dyadra"),
         (NativeDeviceClass::Effect, "hex.utility"),
     ] {
         let dir = Directory::new();
@@ -187,7 +188,14 @@ fn device_preset_complete_state_one_undo_redo_preserves_identity_and_neighbors()
         let original = added.state.project.clone();
         let mut state = original.device(device).unwrap().state().clone();
         let mut edits = vec![(1, ParameterValue::Float(0.37))];
-        if class == NativeDeviceClass::Instrument {
+        if type_name == "hex.instrument.dyadra" {
+            edits = vec![
+                (1, ParameterValue::Choice(1)),
+                (2, ParameterValue::Float(0.61)),
+                (17, ParameterValue::Float(-12.)),
+                (35, ParameterValue::Choice(2)),
+            ];
+        } else if class == NativeDeviceClass::Instrument {
             // Provider codec/version layout belongs to hex-devices; this
             // boundary compares the complete authored state after roundtrip.
             // Non-default values span level, tuning, envelope, signed routing
@@ -243,6 +251,13 @@ fn device_preset_complete_state_one_undo_redo_preserves_identity_and_neighbors()
             .unwrap();
         let authored = event(&service);
         assert!(authored.error.is_none(), "{:?}", authored.error);
+        if type_name == "hex.instrument.dyadra" {
+            let bytes = hex_storage::encode(&authored.state.project).unwrap();
+            assert_eq!(
+                hex_storage::decode(&bytes).unwrap(),
+                *authored.state.project
+            );
+        }
         service
             .submit(Request::SaveDevicePreset {
                 owner: owner(&authored, device, class),

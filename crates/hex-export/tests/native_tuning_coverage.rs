@@ -53,6 +53,11 @@ fn tone(kind: DeviceTypeId, vector: bool) -> NativeDeviceState {
     if kind == DeviceTypeId::from_static("hex.instrument.sine") {
         return state;
     }
+    if kind == hex_devices::dyadra::TYPE_ID {
+        // Isolate the first layer as a sine for the independent tuning oracle.
+        state = patch(state, 2, ParameterValue::Float(0.0));
+        return patch(state, 26, ParameterValue::Choice(0));
+    }
     // Stable registered parameter IDs: oscillator level, directed FM, carrier.
     // This is an independently configured single carrier, not factory-default FM.
     for op in 1..=4 {
@@ -174,7 +179,7 @@ fn observed_hz(pcm: &[i16]) -> f64 {
 }
 #[test]
 fn native_tuning_current_generators_export_non_octave_pitch_and_exact_rendered_pcm() {
-    for name in ["sine", "fm4", "operator"] {
+    for name in ["sine", "fm4", "operator", "dyadra"] {
         let kind = DeviceTypeId::new(&format!("hex.instrument.{name}")).unwrap();
         let revision = revision(kind, name == "operator");
         let scratch = Scratch::new(name);

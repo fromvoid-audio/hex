@@ -187,6 +187,14 @@ impl Voices {
     pub fn idle(&self) -> bool {
         self.notes.iter().all(|v| v.id == 0)
     }
+    pub(super) fn ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.notes.iter().map(|n| n.id).filter(|id| *id != 0).chain(
+            self.held
+                .iter()
+                .map(|k| k.id)
+                .filter(|id| *id != 0 && *id != self.notes[0].id),
+        )
+    }
     pub fn contains(&self, id: u64) -> bool {
         id != 0 && (self.notes.iter().any(|v| v.id == id) || self.held.iter().any(|k| k.id == id))
     }

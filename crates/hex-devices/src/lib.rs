@@ -137,7 +137,7 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 28] = 
     &external_audio_effect::EXTERNAL_AUDIO_EFFECT_DEFINITION,
     &kiln::KILN_DEFINITION,
 ];
-static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 8] = [
+static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 9] = [
     &SINE_INSTRUMENT,
     &sampler::catalog::DEFINITION,
     &multisample::MULTISAMPLE_DEFINITION,
@@ -146,6 +146,7 @@ static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 8] = [
     &operator_state::OPERATOR_METADATA,
     &subtractive::SUBTRACTIVE_DEFINITION,
     &external_instrument::EXTERNAL_INSTRUMENT_DEFINITION,
+    &dyadra::DEFINITION,
 ];
 static BUILTIN_NATIVE_DEVICE_REGISTRY: OnceLock<hex_lattice::NativeDeviceRegistry<'static>> =
     OnceLock::new();
@@ -153,7 +154,7 @@ static BUILTIN_LEAF_INSTRUMENT_REGISTRY: OnceLock<hex_lattice::NativeInstrumentR
     OnceLock::new();
 static BUILTIN_DRUM_RACK_DEFINITION: OnceLock<hex_lattice::drum_rack::DrumRackDefinition<'static>> =
     OnceLock::new();
-static BUILTIN_NATIVE_INSTRUMENTS: OnceLock<[&'static dyn NativeInstrumentDefinition; 9]> =
+static BUILTIN_NATIVE_INSTRUMENTS: OnceLock<[&'static dyn NativeInstrumentDefinition; 10]> =
     OnceLock::new();
 static BUILTIN_NATIVE_INSTRUMENT_REGISTRY: OnceLock<
     hex_lattice::NativeInstrumentRegistry<'static>,
@@ -253,6 +254,7 @@ pub fn native_instrument_registry()
             BUILTIN_LEAF_INSTRUMENTS[5],
             BUILTIN_LEAF_INSTRUMENTS[6],
             BUILTIN_LEAF_INSTRUMENTS[7],
+            BUILTIN_LEAF_INSTRUMENTS[8],
             drum_def,
         ]
     });

@@ -1,0 +1,389 @@
+//! Control-prepared Lattice factory and allocation-free sample-offset renderer.
+//! Voice history is transferable across tuning changes because voices hold
+//! fractional key positions and phases, never cached frequency increments.
+use super::{
+    device::{AUTOMATED, CONTROLS, Settings, semantics},
+    voices::{MAX_VOICES, Patch, Voices},
+};
+use hex_lattice::{
+    DeviceResources, InstrumentHistoryRetargetPreparation, InstrumentParameterRuntime,
+    MutableInstrumentRuntime, NativeInstrumentClock, NativeInstrumentEvent as Event,
+    NativeInstrumentExpression as Expression, NativeInstrumentOccurrenceGain as Gain,
+    NativeInstrumentRuntimeError as Error, NativeParameterAutomation, PreparedAnalyticNote,
+    PreparedInstrumentHistoryRetarget, PreparedMutableInstrumentRuntime, PreparedNativeInstrument,
+    StereoFrame, TuningTable,
+};
+use hex_lattice_contract::{
+    DeviceContractError, ParameterDescriptor, ParameterId, ParameterSemantics, ParameterValue,
+};
+use std::any::Any;
+
+const EVENTS: usize = 259;
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Factory {
+    pub settings: Settings,
+    pub rate: u32,
+    pub tuning: TuningTable,
+}
+
+impl PreparedNativeInstrument for Factory {
+    fn algorithmic_latency_frames(&self) -> Option<u32> {
+        Some(0)
+    }
+    fn validate_event_note(&self, pitch: u8, velocity: u8) -> Result<(), DeviceContractError> {
+        if pitch > 127 || velocity > 127 {
+            return Err(DeviceContractError::InvalidParameterValue);
+        }
+        Ok(())
+    }
+    fn prepare_note(&self, _: u8, _: u8) -> Result<PreparedAnalyticNote, DeviceContractError> {
+        Err(DeviceContractError::UnsupportedProcessingClass)
+    }
+    fn prepare_mutable_runtime(
+        &self,
+    ) -> Result<Option<Box<dyn PreparedMutableInstrumentRuntime>>, DeviceContractError> {
+        Ok(Some(Box::new(*self)))
+    }
+}
+impl PreparedInstrumentHistoryRetarget for Factory {
+    fn declared_fixed_storage_bytes(&self) -> usize {
+        size_of::<Self>()
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+impl PreparedMutableInstrumentRuntime for Factory {
+    fn parameter_automation_descriptors(&self) -> &[ParameterDescriptor] {
+        &CONTROLS[..AUTOMATED]
+    }
+    fn parameter_modulation_semantics(&self, id: ParameterId) -> Option<ParameterSemantics> {
+        semantics(id)
+    }
+    fn supports_active_occurrence_ids(&self) -> bool {
+        true
+    }
+    fn supports_occurrence_gain(&self) -> bool {
+        true
+    }
+    fn resource_factory_inline_bytes(&self) -> Option<usize> {
+        Some(size_of::<Self>())
+    }
+    fn algorithmic_latency_frames(&self) -> Option<u32> {
+        Some(0)
+    }
+    fn runtime_version(&self) -> u32 {
+        1
+    }
+    fn declared_twin_bytes(&self) -> usize {
+        size_of::<Runtime>()
+    }
+    fn max_events_per_block(&self) -> usize {
+        EVENTS
+    }
+    fn max_active_occurrences(&self) -> usize {
+        MAX_VOICES
+    }
+    fn max_release_tail_frames(&self) -> u64 {
+        20 * u64::from(self.rate)
+    }
+    fn steals_releasing_voices(&self) -> bool {
+        true
+    }
+    fn create_runtime(&self) -> Box<dyn MutableInstrumentRuntime> {
+        Box::new(Runtime {
+            config: *self,
+            voices: Voices::default(),
+            targets: self.settings,
+            bend: 0,
+        })
+    }
+    fn prepare_history_retarget_target(
+        &self,
+    ) -> Result<InstrumentHistoryRetargetPreparation, DeviceContractError> {
+        Ok(InstrumentHistoryRetargetPreparation::Prepared(Box::new(
+            *self,
+        )))
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+struct Runtime {
+    config: Factory,
+    voices: Voices,
+    targets: Settings,
+    bend: i16,
+}
+impl Runtime {
+    fn event(&mut self, p: &Patch, event: Event) {
+        match event {
+            Event::NoteOn {
+                occurrence_id,
+                pitch,
+                velocity,
+                ..
+            } => self.voices.on(p, occurrence_id, pitch, velocity),
+            Event::NoteOff { occurrence_id, .. } => self.voices.off(p, occurrence_id),
+            Event::PitchBend { value, .. }
+            | Event::Expression {
+                expression: Expression::PitchBend(value),
+                ..
+            } => self.bend = value,
+            Event::ControlChange { cc: 120, .. } => self.voices.reset(),
+            _ => {}
+        }
+    }
+    fn render(
+        &mut self,
+        events: &[Event],
+        frames: &mut [StereoFrame],
+        gains: &[Gain],
+        automation: Option<&dyn NativeParameterAutomation>,
+    ) {
+        let mut events = events.iter().peekable();
+        let base = self.config.settings;
+        self.targets = base;
+        let mut patch = base.patch(self.config.rate);
+        for (offset, frame) in frames.iter_mut().enumerate() {
+            if let Some(values) = automation {
+                let mut effective = base;
+                for &id in values.parameter_ids() {
+                    if let Some(i) = (id.value() as usize)
+                        .checked_sub(1)
+                        .filter(|i| *i < AUTOMATED)
+                        && let Some(value) = values.value_at(id, offset)
+                        && CONTROLS[i].validate(value).is_ok()
+                    {
+                        effective.0[i] = value;
+                    }
+                }
+                if self.targets != effective {
+                    self.targets = effective;
+                    patch = effective.patch(self.config.rate);
+                }
+            }
+            while let Some(&&e) = events.peek()
+                && e.frame_offset() == offset
+            {
+                self.event(&patch, e);
+                events.next();
+            }
+            let mut current = patch;
+            if self.bend != 0 {
+                for l in &mut current.layers {
+                    l.cents +=
+                        200. * f64::from(self.bend) / if self.bend < 0 { 8192. } else { 8191. };
+                }
+            }
+            let out = self
+                .voices
+                .sample(&current, self.config.rate, &self.config.tuning, |id| {
+                    gains
+                        .binary_search_by_key(&id, |g| g.occurrence_id())
+                        .map_or(1., |i| gains[i].value_at_offset(offset as u64))
+                });
+            for (dst, sample) in frame.iter_mut().zip(out) {
+                *dst += sample as f32;
+            }
+        }
+    }
+}
+impl MutableInstrumentRuntime for Runtime {
+    fn parameter_automation(&mut self) -> Option<&mut dyn InstrumentParameterRuntime> {
+        Some(self)
+    }
+    fn parameter_automation_readonly(&self) -> Option<&dyn InstrumentParameterRuntime> {
+        Some(self)
+    }
+    fn supports_active_occurrence_ids(&self) -> bool {
+        true
+    }
+    fn supports_occurrence_gain(&self) -> bool {
+        true
+    }
+    fn active_occurrence_ids(&self, out: &mut [u64]) -> Result<usize, Error> {
+        let mut count = 0;
+        for id in self.voices.ids() {
+            *out.get_mut(count)
+                .ok_or(Error::ActiveOccurrenceCapacityExceeded)? = id;
+            count += 1;
+        }
+        out[..count].sort_unstable();
+        Ok(count)
+    }
+    fn preflight_occurrence_gains(&self, events: &[Event], gains: &[Gain]) -> Result<(), Error> {
+        if gains.len() > MAX_VOICES + EVENTS || events.len() > EVENTS {
+            return Err(Error::EventCapacityExceeded);
+        }
+        let mut known = [false; MAX_VOICES + EVENTS];
+        let mut mark = |id| {
+            if let Ok(index) = gains.binary_search_by_key(&id, |gain| gain.occurrence_id()) {
+                known[index] = true;
+            }
+        };
+        for id in self.voices.ids() {
+            mark(id);
+        }
+        for event in events {
+            if let Event::NoteOn { occurrence_id, .. } = event {
+                mark(*occurrence_id);
+            }
+        }
+        if known[..gains.len()].contains(&false) {
+            return Err(Error::InvalidOccurrenceGain);
+        }
+        Ok(())
+    }
+    fn preflight_events(
+        &self,
+        events: &[Event],
+        frames: usize,
+        resources: &dyn DeviceResources,
+    ) -> Result<(), Error> {
+        if events.len() > EVENTS {
+            return Err(Error::EventCapacityExceeded);
+        }
+        if !resources.is_empty() {
+            return Err(Error::ResourceUnavailable);
+        }
+        let mut cursor = 0;
+        for &e in events {
+            if e.frame_offset() < cursor
+                || e.frame_offset() >= frames
+                || e.occurrence_id() == Some(0)
+            {
+                return Err(Error::InvalidEventBatch);
+            }
+            cursor = e.frame_offset();
+            let valid = match e {
+                Event::NoteOn {
+                    pitch, velocity, ..
+                } => pitch <= 127 && velocity <= 127,
+                Event::NoteOff { .. } => true,
+                Event::ControlChange { cc, value, .. } => cc <= 127 && value <= 127,
+                Event::Expression { expression, .. } => expression.is_valid(),
+                Event::PitchBend { value, .. } => (-8192..=8191).contains(&value),
+                _ => false,
+            };
+            if !valid {
+                return Err(Error::InvalidEventBatch);
+            }
+        }
+        Ok(())
+    }
+    fn process_block(&mut self, e: &[Event], frames: &mut [StereoFrame], _: &dyn DeviceResources) {
+        self.render(e, frames, &[], None);
+    }
+    fn process_block_with_clock_and_occurrence_gains(
+        &mut self,
+        e: &[Event],
+        frames: &mut [StereoFrame],
+        _: Option<&dyn NativeInstrumentClock>,
+        gains: &[Gain],
+        _: &dyn DeviceResources,
+    ) {
+        self.render(e, frames, gains, None);
+    }
+    fn reset(&mut self) {
+        self.voices.reset();
+        self.bend = 0;
+        self.targets = self.config.settings;
+    }
+    fn is_quiescent(&self) -> bool {
+        self.voices.idle()
+    }
+    fn can_copy_history_from(&self, prev: &dyn MutableInstrumentRuntime) -> bool {
+        prev.as_any()
+            .downcast_ref::<Self>()
+            .is_some_and(|r| r.config == self.config)
+    }
+    fn copy_history_from(&mut self, prev: &dyn MutableInstrumentRuntime) {
+        if let Some(r) = prev
+            .as_any()
+            .downcast_ref::<Self>()
+            .filter(|r| r.config == self.config)
+        {
+            self.voices.clone_from(&r.voices);
+            self.bend = r.bend;
+            self.targets = r.targets;
+        }
+    }
+    fn can_retarget_history_from(
+        &self,
+        prev: &dyn MutableInstrumentRuntime,
+        proof: &dyn PreparedInstrumentHistoryRetarget,
+    ) -> bool {
+        proof.as_any().downcast_ref::<Factory>() == Some(&self.config)
+            && prev.as_any().downcast_ref::<Self>().is_some_and(|r| {
+                r.config.rate == self.config.rate
+                    && r.config.settings.0[AUTOMATED..] == self.config.settings.0[AUTOMATED..]
+            })
+    }
+    fn retarget_history_from(
+        &mut self,
+        prev: &dyn MutableInstrumentRuntime,
+        proof: &dyn PreparedInstrumentHistoryRetarget,
+    ) {
+        if self.can_retarget_history_from(prev, proof)
+            && let Some(r) = prev.as_any().downcast_ref::<Self>()
+        {
+            self.voices.clone_from(&r.voices);
+            self.bend = r.bend;
+        }
+    }
+    fn fixed_storage_bytes(&self) -> usize {
+        size_of::<Self>()
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+impl InstrumentParameterRuntime for Runtime {
+    fn descriptors(&self) -> &[ParameterDescriptor] {
+        &CONTROLS[..AUTOMATED]
+    }
+    fn parameter_modulation_semantics(&self, id: ParameterId) -> Option<ParameterSemantics> {
+        semantics(id)
+    }
+    fn copy_targets(&self, out: &mut [Option<ParameterValue>]) -> Result<(), Error> {
+        if out.len() != AUTOMATED {
+            return Err(Error::InvalidParameterAutomation);
+        }
+        for (dst, v) in out.iter_mut().zip(self.targets.0) {
+            *dst = Some(v);
+        }
+        Ok(())
+    }
+    fn preflight(
+        &self,
+        e: &[Event],
+        frames: usize,
+        _: Option<&dyn NativeInstrumentClock>,
+        gains: &[Gain],
+        values: &dyn NativeParameterAutomation,
+        r: &dyn DeviceResources,
+    ) -> Result<(), Error> {
+        self.preflight_events(e, frames, r)?;
+        self.preflight_occurrence_gains(e, gains)?;
+        let ids = values.parameter_ids();
+        if ids.len() > AUTOMATED
+            || ids.iter().any(|id| semantics(*id).is_none())
+            || ids.windows(2).any(|w| w[0] >= w[1])
+        {
+            return Err(Error::InvalidParameterAutomation);
+        }
+        Ok(())
+    }
+    fn process(
+        &mut self,
+        e: &[Event],
+        frames: &mut [StereoFrame],
+        _: Option<&dyn NativeInstrumentClock>,
+        gains: &[Gain],
+        values: &dyn NativeParameterAutomation,
+        _: &dyn DeviceResources,
+    ) {
+        self.render(e, frames, gains, Some(values));
+    }
+}
