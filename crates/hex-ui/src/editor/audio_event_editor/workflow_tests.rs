@@ -310,11 +310,7 @@ fn take_event_terminal(
     }
 }
 
-fn repaint_fade_outlines(
-    visual: &mut VisualTestContext,
-    editor: &Entity<EditorView>,
-    clip: ClipId,
-) -> ([u64; 2], [u64; 2]) {
+fn refresh_fade_paint(visual: &mut VisualTestContext, editor: &Entity<EditorView>) {
     // Read newly painted outlines even when either view can reuse its geometry.
     editor.update(visual, |view, cx| {
         view.timeline_caches
@@ -329,6 +325,14 @@ fn repaint_fade_outlines(
     });
     visual.update(|window, _| window.refresh());
     visual.run_until_parked();
+}
+
+fn repaint_fade_outlines(
+    visual: &mut VisualTestContext,
+    editor: &Entity<EditorView>,
+    clip: ClipId,
+) -> ([u64; 2], [u64; 2]) {
+    refresh_fade_paint(visual, editor);
     let thumbnail =
         crate::editor::waveform_geometry::painted_clip_waveform_outline(editor, visual, clip);
     let bounds = visual.debug_bounds("audio-event-waveform-1").unwrap();
@@ -3224,6 +3228,7 @@ fn grouped_event_fade_workflow(cx: &mut TestAppContext, reflected_repeat: bool) 
     });
     repaint(&mut visual, &editor);
     let outlines = |visual: &mut VisualTestContext| {
+        refresh_fade_paint(visual, &editor);
         let thumb = painted_clip_waveform_outline(&editor, visual, group);
         let events = ["audio-event-waveform-1", "audio-event-waveform-2"].map(|selector| {
             let bounds = visual
@@ -3272,15 +3277,20 @@ fn grouped_event_fade_workflow(cx: &mut TestAppContext, reflected_repeat: bool) 
     );
     visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
     fade_key(&mut visual, false);
+    let terminal = take_event_terminal(&mut visual, &editor, "grouped fade");
     for _ in 0..3 {
-        repaint(&mut visual, &editor);
+        assert_eq!(outlines(&mut visual), preview);
         assert_eq!(visual.debug_bounds("audio-event-fade-in-top-1"), Some(held));
     }
-    assert_eq!(outlines(&mut visual), preview);
     editor.read_with(&visual, |v, _| {
         assert!(v.audio_detail.event.pending.is_some());
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
     });
+    editor.update(&mut visual, |v, cx| {
+        v.receive(terminal);
+        cx.notify();
+    });
+    assert_eq!(outlines(&mut visual), preview);
     pump(&editor, &mut visual);
     repaint(&mut visual, &editor);
     assert_eq!(visual.debug_bounds("audio-event-fade-in-top-1"), Some(held));
