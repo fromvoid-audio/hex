@@ -1055,6 +1055,73 @@ fn middle_drag_pans_both_arrangement_axes_until_release(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn browser_audio_drag_loads_and_replaces_the_reference_without_arranging(cx: &mut TestAppContext) {
+    use crate::editor::clip_drag_ui_test::pump_move;
+
+    let (handle, editor, directory, _) = browser_drag_project(cx, &Project::new(48_000).unwrap());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    editor.update(&mut visual, |view, cx| view.open_reference_player(cx));
+    visual.run_until_parked();
+
+    let drop_audio = |visual: &mut VisualTestContext, target: &'static str, refresh: bool| {
+        let source = visual.debug_bounds("browser-entry-0").unwrap().center();
+        let destination = visual.debug_bounds(target).unwrap().center();
+        visual.simulate_mouse_down(source, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(
+            point(source.x + px(12.0), source.y),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        editor.read_with(&*visual, |view, _| {
+            assert!(view.browser.active_audio_drag.is_some())
+        });
+        visual.simulate_mouse_move(destination, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        if refresh {
+            editor.update(&mut *visual, |view, _| view.browser.scans.generation += 1);
+        }
+        visual.simulate_mouse_up(destination, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&*visual, |view, _| {
+            assert!(view.browser.active_audio_drag.is_none())
+        });
+    };
+    let assert_reference = |visual: &VisualTestContext, expected: &str| {
+        editor.read_with(visual, |view, _| {
+            assert_eq!(
+                view.reference_track().expect("dropped reference").name,
+                expected
+            );
+            assert!(view.state.as_ref().unwrap().project.tracks().is_empty());
+        });
+    };
+
+    drop_audio(&mut visual, "reference-player-empty", false);
+    pump_move(&editor, &mut visual);
+    assert_reference(&visual, "loop");
+
+    let other = directory.0.join("other.wav");
+    std::fs::write(&other, mono_pcm_wav(2_400)).unwrap();
+    editor.update(&mut visual, |view, cx| {
+        view.import_reference_track_path(other, cx)
+    });
+    pump_move(&editor, &mut visual);
+    assert_reference(&visual, "other");
+
+    drop_audio(&mut visual, "reference-waveform", true);
+    editor.update(&mut visual, |view, _| {
+        assert!(!view.edit_pending());
+        assert!(view.error.take().is_some());
+    });
+    assert_reference(&visual, "other");
+
+    drop_audio(&mut visual, "reference-waveform", false);
+    pump_move(&editor, &mut visual);
+    assert_reference(&visual, "loop");
+}
+
+#[gpui::test]
 fn browser_audio_drag_release_outside_arrangement_cancels_import(cx: &mut TestAppContext) {
     let (handle, editor, _, _directory, _) = browser_drag_fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
