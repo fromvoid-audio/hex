@@ -17,27 +17,27 @@ pub fn basic_shapes(output_rate: u32, highest_hz: f64) -> Result<Vec<f32>, Wavet
     }
     step_from_frequency(highest_hz, output_rate)?;
     const N: usize = DEFAULT_WAVETABLE_FRAME_SIZE as usize;
-    let mut cycles = [[0.0_f64; N]; 4];
+    let [mut sine, mut triangle, mut saw, mut square] = [[0.0_f64; N]; 4];
     for harmonic in 1..N / 2 {
         let h = harmonic as f64;
         if h * highest_hz >= f64::from(output_rate) * 0.5 {
             break;
         }
-        for i in 0..N {
+        for (i, sample) in sine.iter_mut().enumerate() {
             let wave = (TAU * h * i as f64 / N as f64).sin();
             if harmonic == 1 {
-                cycles[0][i] = wave;
+                *sample = wave;
             }
             if harmonic % 2 == 1 {
                 let sign = if harmonic % 4 == 1 { 1. } else { -1. };
-                cycles[1][i] += sign * wave / (h * h);
-                cycles[3][i] += wave / h;
+                triangle[i] += sign * wave / (h * h);
+                square[i] += wave / h;
             }
-            cycles[2][i] += wave / h;
+            saw[i] += wave / h;
         }
     }
     let mut bank = Vec::with_capacity(4 * N);
-    for cycle in cycles {
+    for cycle in [sine, triangle, saw, square] {
         let peak = cycle.iter().map(|x| x.abs()).fold(0., f64::max);
         bank.extend(cycle.map(|v| (v / peak) as f32));
     }
