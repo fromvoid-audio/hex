@@ -284,7 +284,7 @@ fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
         });
         visual.run_until_parked();
         if route == "package-card" {
-            assert!(visual.debug_bounds("package-sample-empty").is_some());
+            assert!(visual.debug_bounds("source-sampler-empty").is_some());
         }
         let source = visual.debug_bounds("browser-entry-0").unwrap().center();
         visual.simulate_mouse_down(source, MouseButton::Left, Modifiers::default());
@@ -371,7 +371,7 @@ fn exercise_sample_drops(cx: &mut TestAppContext, routes: &[&str]) {
                 cx.notify();
             });
             visual.run_until_parked();
-            assert!(visual.debug_bounds("package-sample-waveform").is_some());
+            assert!(visual.debug_bounds("sampler-source-waveform").is_some());
         }
         if matches!(route, "panel" | "package-card") {
             let loaded = editor.read_with(&visual, |view, _| {
