@@ -279,7 +279,8 @@ impl PublicationControl {
     /// Fence the exact current ordinary graph while renewing original loaded
     /// sources, including sources removed by Undo whose tail has already ended.
     /// Stop may remove the last foreign runtime before acknowledgement; the
-    /// actual ordinary graph/source must still match. Constructor/sampler and
+    /// callback must still match the installed graph or the exact source it
+    /// returned before a revoked successor. Constructor/sampler and
     /// verified-streaming paths retain their existing fences. Readiness grants
     /// no return or renewal: original graph and endpoint ingestion remain required.
     pub fn request_ordinary_native_epoch_fence(
@@ -307,7 +308,7 @@ impl PublicationControl {
             || if ordinary {
                 self.status.applied_audio_source().is_some()
                     || !self.candidate_root.ordinary_streams_configured()
-                    || self.status.recording_source() != Some(expected)
+                    || self.status.ordinary_native_restore_source() != Some(expected)
             } else {
                 self.status.native_effect_source() != Some(expected)
             }

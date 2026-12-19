@@ -434,7 +434,18 @@ impl Callback {
         }
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         if status.sampler_edit.native_epoch.load(Acquire) {
-            let source = self.current_native_epoch_fence_source();
+            // Only a graph returned by this callback may witness a vacant
+            // ordinary retry. An installed graph must prove its own identity.
+            let vacant = self.custody.active().is_none()
+                && status.sampler_edit.ordinary_native_epoch_active();
+            let source = if vacant {
+                status
+                    .returned_ordinary_source
+                    .read()
+                    .filter(|source| source.audio_revision == status.applied_revision.load(Acquire))
+            } else {
+                self.current_native_epoch_fence_source()
+            };
             // Pin the transport at this operation's first callback witness.
             // A later Stop must not refresh an already acknowledged fence.
             if status.sampler_edit.ack.load(SeqCst) != operation {
@@ -449,6 +460,7 @@ impl Callback {
                     .and_then(|runtime| runtime.status())
                     .map(|status| status.playing),
                 Some(ActivePublication::Ordinary(active)) => Some(active.playback.playing()),
+                None if vacant => Some(false),
                 _ => None,
             };
             status.sampler_edit.acknowledge(

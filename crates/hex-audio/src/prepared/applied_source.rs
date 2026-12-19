@@ -70,6 +70,18 @@ impl AppliedSourceStatus {
     }
 }
 impl Status {
+    /// Source for ordinary native restoration only. A second Stop can revoke
+    /// the first successor after the callback returned the original graph.
+    /// Its identity survives until the next installation, but never authorizes
+    /// recording, playback or endpoint access. A fresh fence is still required.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub fn ordinary_native_restore_source(&self) -> Option<AppliedAudioSource> {
+        self.recording_source().or_else(|| {
+            let returned = self.returned_ordinary_source.read()?;
+            (self.applied_revision.load(Acquire) == returned.audio_revision).then_some(returned)
+        })
+    }
+
     /// Exact installed source for native epoch renewal. Ordinary native effects
     /// reuse the coherent recording-source ACK and its matching native revision;
     /// constructor/sampler `applied_audio_source` keeps its existing meaning.

@@ -1455,7 +1455,10 @@ fn actual_ordinary_second_stop_cannot_install_an_already_revoked_native_successo
     }
     let source = f.control.status.native_effect_source().unwrap();
     f.control.stop();
-    let fence = f.control.request_native_epoch_fence(source).unwrap();
+    let fence = f
+        .control
+        .request_ordinary_native_epoch_fence(source)
+        .unwrap();
     allocation_free(|| {
         f.data
             .owner_mut()
@@ -1518,6 +1521,49 @@ fn actual_ordinary_second_stop_cannot_install_an_already_revoked_native_successo
         );
     }
     f.control.reclaim();
+    assert_eq!(
+        f.control.stopped_edit_fence_state(fence),
+        StoppedEditFenceState::Refused
+    );
+    assert!(
+        f.control
+            .return_stopped_ordinary_native_epoch_runtime(source, fence)
+            .is_err()
+    );
+    f.control.release_stopped_edit_fence(fence);
+    assert_eq!(f.control.status.recording_source(), None);
+    assert_eq!(f.control.status.native_effect_source(), None);
+    assert_eq!(
+        f.control.status.ordinary_native_restore_source(),
+        Some(source)
+    );
+    let mut stale = source;
+    stale.context.editor_revision += 1;
+    assert!(
+        f.control
+            .request_ordinary_native_epoch_fence(stale)
+            .is_err()
+    );
+    let fresh = f
+        .control
+        .request_ordinary_native_epoch_fence(source)
+        .unwrap();
+    assert_ne!(fresh, fence);
+    assert_eq!(
+        f.control.stopped_edit_fence_state(fresh),
+        StoppedEditFenceState::Pending
+    );
+    allocation_free(|| {
+        f.data
+            .owner_mut()
+            .unwrap()
+            .run(|callback, _| callback.begin_block())
+    });
+    let fence = fresh;
+    assert_eq!(
+        f.control.stopped_edit_fence_state(fence),
+        StoppedEditFenceState::Ready
+    );
     // Preserve the actual same child after this real refusal. The output has
     // no graph, but the revoked unused cohort must return before a fresh ACK.
     f.control
@@ -1541,6 +1587,19 @@ fn actual_ordinary_second_stop_cannot_install_an_already_revoked_native_successo
     assert_eq!(block(&mut f), [[0.0; 2]; 8]);
     assert_eq!(f.control.status.applied_revision.load(Acquire), resumed);
     f.control.release_stopped_edit_fence(fence);
+    assert!(
+        f.control
+            .request_ordinary_native_epoch_fence(source)
+            .is_err()
+    );
+    assert_eq!(
+        f.control
+            .status
+            .ordinary_native_restore_source()
+            .unwrap()
+            .audio_revision,
+        resumed
+    );
     f.control.command(PlaybackCommand::Play).unwrap();
     for n in 0..3 {
         let output = block(&mut f);
