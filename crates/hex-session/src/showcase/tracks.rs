@@ -186,6 +186,7 @@ fn base_track(
 ) -> TrackSnapshot {
     TrackSnapshot {
         group_output_mutes: Vec::new(),
+        tag_order: Vec::new(),
         tags: Vec::new(),
         kind,
         parent_group,

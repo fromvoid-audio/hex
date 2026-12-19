@@ -382,6 +382,7 @@ impl EditorView {
                                     ))
                                     .children(self.track_tags_header(track, cx)),
                             )
+                            .child(self.track_tag_corner(track, cx).top(px(band_height)))
                             .children(self.route_marker_for_track(
                                 track.id().value(),
                                 route_snapshot,

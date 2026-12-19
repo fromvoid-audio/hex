@@ -595,6 +595,7 @@ fn tag_and_section_filters_intersect_only_in_arrangement_and_never_change_projec
     f.model
         .execute(Command::from(hex_project::TrackCommand::SetTrackTags {
             track: f.tracks[1],
+            tag_order: Vec::new(),
             tags: Vec::new(),
         }))
         .unwrap();

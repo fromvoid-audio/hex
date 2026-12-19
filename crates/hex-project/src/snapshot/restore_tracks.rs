@@ -388,6 +388,7 @@ pub(super) fn restore_tracks(
                 track.group_output_mutes,
             )?,
             focal_ranges,
+            tag_order: track.tag_order,
             tags: crate::track_tags::snapshot_list(track.tags)?,
             kind: track.kind,
             parent_group: track.parent_group.map(TrackId),

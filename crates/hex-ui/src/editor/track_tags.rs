@@ -9,8 +9,9 @@ use crate::{
 use gpui::{Context, Div, MouseButton, Pixels, Point, Window, div, prelude::*, px, rgb};
 use hex_project::{Track, TrackId, TrackTag};
 use std::collections::BTreeSet;
+mod picker;
 const PAGE: usize = 24;
-// Tags have normalized text identities, not persisted palette assignments.
+// Older projects and comma-separated text edits may lack a palette entry.
 // A fixed byte hash keeps this display cue stable across sessions/platforms.
 fn tag_element_color(tag: &TrackTag) -> hex_project::ElementColor {
     let hash = tag.as_str().bytes().fold(2_166_136_261_u32, |hash, byte| {
@@ -22,6 +23,7 @@ fn tag_element_color(tag: &TrackTag) -> hex_project::ElementColor {
 
 #[derive(Default)]
 pub(super) struct State {
+    picker: Option<picker::Picker>,
     stamp: Option<(u64, u64)>,
     catalog: Vec<TrackTag>,
 }
@@ -296,7 +298,7 @@ impl EditorView {
                     .child(input),
             );
         }
-        let first = track.tags().first()?.clone();
+        let first = track.primary_tag()?.clone();
         let click = first.clone();
         let all = track
             .tags()
@@ -335,7 +337,7 @@ impl EditorView {
                     .size(px(10.0))
                     .rounded_full()
                     .bg(rgb(
-                        theme::element_colors(&*cx, tag_element_color(&first)).accent
+                        theme::element_colors(&*cx, self.tag_color(&first)).accent
                     )),
             );
         Some(

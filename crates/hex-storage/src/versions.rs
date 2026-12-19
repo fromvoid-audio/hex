@@ -39,7 +39,10 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = CLIP_RGB_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = TRACK_TAG_COLORS_SCHEMA_VERSION;
+/// Schema 168 adds project tag colors and per-track pick order. Older tags
+/// keep their sorted labels and automatic colors with both collections empty.
+pub const TRACK_TAG_COLORS_SCHEMA_VERSION: u32 = 168;
 /// Schema 167 adds an optional RGB variant to clip appearance. Earlier
 /// manifests use the unchanged muted and accent variants. Only an explicit
 /// color requires the new reader, and opening never rewrites older projects.

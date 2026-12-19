@@ -178,11 +178,12 @@ impl EditorView {
                 group_depth,
                 is_group,
             )])
-            .child(track_name_view)
+            .child(track_name_view.pr(px(12.0)))
             .children(
                 (header_height >= TRACK_ROW_HEIGHT)
                     .then(|| self.build_track_io_row(&state.project, state.revision, track, cx)),
-            );
+            )
+            .child(self.track_tag_corner(track, cx).right(px(right_cut_inset)));
         let name_column = div()
             .h_full()
             .min_w_0()

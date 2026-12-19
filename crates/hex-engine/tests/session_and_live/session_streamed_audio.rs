@@ -37,6 +37,7 @@ fn project(source_start: u64, source_end: u64) -> Project {
         main_mono: false,
         automation_modes: Vec::new(),
         reference_track: None,
+        tag_colors: Default::default(),
         mark_types: Vec::new(),
         track_focal_ranges: Vec::new(),
         retained_source_paths: Vec::new(),
@@ -94,6 +95,7 @@ fn project(source_start: u64, source_end: u64) -> Project {
         tracks: vec![
             TrackSnapshot {
                 group_output_mutes: Vec::new(),
+                tag_order: Vec::new(),
                 tags: Vec::new(),
                 kind: hex_project::TrackKind::Ordinary,
                 parent_group: None,
@@ -115,6 +117,7 @@ fn project(source_start: u64, source_end: u64) -> Project {
             },
             TrackSnapshot {
                 group_output_mutes: Vec::new(),
+                tag_order: Vec::new(),
                 tags: Vec::new(),
                 kind: hex_project::TrackKind::Ordinary,
                 parent_group: None,

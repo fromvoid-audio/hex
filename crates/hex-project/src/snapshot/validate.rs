@@ -119,7 +119,10 @@ impl Project {
         crate::arrangement_locators::validate(&self.arrangement_locators, self.tempo_map())?;
         crate::arrangement_locators::validate_markers(self.review_markers(), self.tempo_map())?;
 
-        // Mark types.
+        // Tag palette and mark types.
+        if self.tag_colors.len() > crate::MAX_PROJECT_TAG_COLORS {
+            return Err(Invalid("too many project tag colors"));
+        }
         if self.mark_types.len() > crate::MAX_MARK_TYPES {
             return Err(Invalid("mark type limit reached"));
         }
@@ -325,6 +328,7 @@ impl Project {
             crate::group_output_mute::validate_ranges(track.kind, &track.group_output_mutes)?;
             crate::focal_points::validate_ranges(&track.focal_ranges, &mark_type_ids)?;
             crate::track_tags::validate_slice(&track.tags)?;
+            track.validate_tag_order()?;
 
             let audio_clips = track.clips();
             let midi_clips = track.midi_clips();

@@ -954,6 +954,7 @@ fn audio_project(source_start: u64, source_end: u64, asset_id: u64) -> Project {
         main_mono: false,
         automation_modes: Vec::new(),
         reference_track: None,
+        tag_colors: Default::default(),
         mark_types: Vec::new(),
         track_focal_ranges: Vec::new(),
         retained_source_paths: Vec::new(),
@@ -1000,6 +1001,7 @@ fn audio_project(source_start: u64, source_end: u64, asset_id: u64) -> Project {
         ],
         tracks: vec![TrackSnapshot {
             group_output_mutes: Vec::new(),
+            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,
@@ -1075,6 +1077,7 @@ fn mixed_audio_midi_project(source_start: u64, source_end: u64) -> Project {
     snapshot.next_id = 12;
     snapshot.tracks.push(TrackSnapshot {
         group_output_mutes: Vec::new(),
+        tag_order: Vec::new(),
         tags: Vec::new(),
         kind: hex_project::TrackKind::Ordinary,
         parent_group: None,
@@ -1187,6 +1190,7 @@ fn session_audio_midi_arrangement_mix_project() -> Project {
     });
     snapshot.tracks.push(TrackSnapshot {
         group_output_mutes: Vec::new(),
+        tag_order: Vec::new(),
         tags: Vec::new(),
         kind: hex_project::TrackKind::Ordinary,
         parent_group: None,
@@ -1241,6 +1245,7 @@ fn project_at_tempo(gain: f32, note_start: u64, note_duration: u64, tempo: Tempo
         main_mono: false,
         automation_modes: Vec::new(),
         reference_track: None,
+        tag_colors: Default::default(),
         mark_types: Vec::new(),
         track_focal_ranges: Vec::new(),
         retained_source_paths: Vec::new(),
@@ -1266,6 +1271,7 @@ fn project_at_tempo(gain: f32, note_start: u64, note_duration: u64, tempo: Tempo
         assets: Vec::new(),
         tracks: vec![TrackSnapshot {
             group_output_mutes: Vec::new(),
+            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,

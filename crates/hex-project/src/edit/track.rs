@@ -74,6 +74,7 @@ pub(crate) fn new_track(
     Ok(Track::from_data(crate::TrackData {
         group_output_mutes: Default::default(),
         focal_ranges: Default::default(),
+        tag_order: Vec::new(),
         tags: Vec::new(),
         kind,
         parent_group,
@@ -402,9 +403,32 @@ impl Project {
             }
             TrackCommand::RemoveTracks(ids) => self.remove_track_subtrees(&ids),
             TrackCommand::RemoveTrack(id) => self.remove_track_subtrees(&[id]),
+            TrackCommand::AssignTrackTag { track, tag, color } => {
+                let new_color = !self.tag_colors.contains_key(&tag);
+                if new_color && self.tag_colors.len() >= crate::MAX_PROJECT_TAG_COLORS {
+                    return Err(Invalid("project tag palette is full"));
+                }
+                let target = self.track_mut(track)?;
+                if let Err(index) = target.tags.binary_search(&tag) {
+                    if target.tags.len() >= crate::MAX_TRACK_TAGS {
+                        return Err(Invalid("a track supports at most 16 tags"));
+                    }
+                    target.tags.insert(index, tag.clone());
+                }
+                target.tag_order.retain(|entry| entry != &tag);
+                target.tag_order.insert(0, tag.clone());
+                if new_color {
+                    std::sync::Arc::make_mut(&mut self.tag_colors).insert(tag, color);
+                }
+                Ok(Created::None)
+            }
             TrackCommand::SetTrackTags { track, tags } => {
                 let tags = crate::track_tags::canonical_list(tags)?;
-                self.track_mut(track)?.tags = tags;
+                let target = self.track_mut(track)?;
+                target
+                    .tag_order
+                    .retain(|tag| tags.binary_search(tag).is_ok());
+                target.tags = tags;
                 Ok(Created::None)
             }
             TrackCommand::SetGroupTrackLimit { track, limit } => {

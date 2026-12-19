@@ -131,6 +131,8 @@ pub(in super::super) struct TrackSer<'a> {
     parent_group: Option<u64>,
     color: &'static str,
     tags: Vec<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tag_order: Vec<&'a str>,
     group_output_mutes: Vec<GroupMuteDto>,
     gain: f32,
     balance: f32,
@@ -162,6 +164,8 @@ pub(in super::super) struct TrackDe<'a> {
     color: Cow<'a, str>,
     #[serde(deserialize_with = "read_tags")]
     tags: Vec<String>,
+    #[serde(default, deserialize_with = "read_tags")]
+    tag_order: Vec<String>,
     #[serde(deserialize_with = "read_group_mutes")]
     group_output_mutes: Vec<GroupMuteDto>,
     gain: f32,
@@ -204,6 +208,7 @@ impl<'a> TrackSer<'a> {
             },
             parent_group: track.parent_group().map(TrackId::value),
             color: track.color().key(),
+            tag_order: track.tag_order().iter().map(|t| t.as_str()).collect(),
             tags: track.tags().iter().map(|t| t.as_str()).collect(),
             group_output_mutes: track
                 .group_output_mutes()
@@ -366,6 +371,11 @@ impl TrackDe<'_> {
         let snapshot = TrackSnapshot {
             group_output_mutes,
             tags: self.tags,
+            tag_order: self
+                .tag_order
+                .iter()
+                .map(|name| super::super::saved_tag(name))
+                .collect::<Result<_, _>>()?,
             kind: match self.kind {
                 TrackKindDto::Ordinary => TrackKind::Ordinary,
                 TrackKindDto::Group => TrackKind::Group,

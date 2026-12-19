@@ -115,6 +115,7 @@ impl PreparedRevision {
             max_id = max_id.max(id);
             snapshot.tracks.push(hex_project::TrackSnapshot {
                 group_output_mutes: Vec::new(),
+                tag_order: Vec::new(),
                 tags: Vec::new(),
                 kind: hex_project::TrackKind::Ordinary,
                 parent_group: None,

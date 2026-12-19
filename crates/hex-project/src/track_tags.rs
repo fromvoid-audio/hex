@@ -4,6 +4,14 @@
 //! equal labels on other tracks remain independent assignments, with no tag IDs.
 use crate::{Invalid, Track};
 
+/// Project palette entries remain reusable after the last assignment is removed.
+pub const MAX_PROJECT_TAG_COLORS: usize = 4096;
+
+impl crate::Project {
+    pub fn tag_colors(&self) -> &std::collections::BTreeMap<TrackTag, crate::ElementColor> {
+        &self.tag_colors
+    }
+}
 pub const MAX_TRACK_TAGS: usize = 16;
 pub const MAX_TRACK_TAG_BYTES: usize = 64;
 pub const MAX_TRACK_TAG_CHARS: usize = 32;
@@ -39,6 +47,25 @@ impl TrackTag {
     }
 }
 impl Track {
+    /// Most recently picked first. Legacy text-only assignments have no priority.
+    pub fn tag_order(&self) -> &[TrackTag] {
+        &self.tag_order
+    }
+    pub fn primary_tag(&self) -> Option<&TrackTag> {
+        self.tag_order.first().or_else(|| self.tags.first())
+    }
+    pub(crate) fn validate_tag_order(&self) -> Result<(), Invalid> {
+        if self.tag_order.len() > self.tags.len()
+            || self
+                .tag_order
+                .iter()
+                .enumerate()
+                .any(|(i, tag)| !self.has_tag(tag) || self.tag_order[..i].contains(tag))
+        {
+            return Err(Invalid("invalid track tag display order"));
+        }
+        Ok(())
+    }
     pub fn tags(&self) -> &[TrackTag] {
         &self.tags
     }
@@ -95,6 +122,65 @@ pub(crate) fn snapshot_list(values: Vec<String>) -> Result<Vec<TrackTag>, Invali
 mod tests {
     use super::*;
     use crate::{Command, Created, Editor, Project};
+    #[test]
+    fn picker_retains_recency_with_sorted_tags_and_rejects_overflow_atomically() {
+        use crate::{ElementColor, TrackCommand};
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(
+                TrackCommand::AddTrack {
+                    name: "keys".into(),
+                }
+                .into(),
+            )
+            .unwrap()
+        else {
+            panic!("missing track")
+        };
+        let assign = |name: &str, color| {
+            Command::from(TrackCommand::AssignTrackTag {
+                track,
+                tag: TrackTag::new(name).unwrap(),
+                color,
+            })
+        };
+        editor
+            .execute(assign("melody", ElementColor::Cyan))
+            .unwrap();
+        editor
+            .execute(assign("vocals", ElementColor::Rose))
+            .unwrap();
+        let owner = editor.project().track(track).unwrap();
+        assert_eq!(owner.primary_tag().unwrap().as_str(), "vocals");
+        let tags = (0..MAX_TRACK_TAGS - 1)
+            .map(|i| TrackTag::new(&format!("t{i}")).unwrap())
+            .chain([TrackTag::new("melody").unwrap()])
+            .collect();
+        editor
+            .execute(TrackCommand::SetTrackTags { track, tags }.into())
+            .unwrap();
+        assert_eq!(
+            editor
+                .project()
+                .track(track)
+                .unwrap()
+                .primary_tag()
+                .unwrap()
+                .as_str(),
+            "melody"
+        );
+        let before = editor.project().snapshot();
+        assert!(editor.execute(assign("extra", ElementColor::Red)).is_err());
+        assert_eq!(editor.project().snapshot(), before);
+        editor
+            .execute(assign("melody", ElementColor::Green))
+            .unwrap();
+        assert_eq!(
+            editor.project().tag_colors()[&TrackTag::new("melody").unwrap()],
+            ElementColor::Cyan
+        );
+    }
+
     #[test]
     fn labels_are_bounded_and_snapshot_validation_never_normalizes_saved_data() {
         assert_eq!(TrackTag::new("  LOW   End  ").unwrap().as_str(), "low end");

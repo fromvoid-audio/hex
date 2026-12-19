@@ -86,7 +86,9 @@ pub use retained_audio::MAX_RETAINED_AUDIO_DEPTH;
 mod track_groups;
 mod track_name;
 mod track_tags;
-pub use track_tags::{MAX_TRACK_TAG_BYTES, MAX_TRACK_TAG_CHARS, MAX_TRACK_TAGS, TrackTag};
+pub use track_tags::{
+    MAX_PROJECT_TAG_COLORS, MAX_TRACK_TAG_BYTES, MAX_TRACK_TAG_CHARS, MAX_TRACK_TAGS, TrackTag,
+};
 mod track_order;
 pub use audio_events::{
     AudioEvent, AudioEventEdit, AudioEventWarpSource, AudioEvents, MAX_AUDIO_EVENTS,

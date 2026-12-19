@@ -610,6 +610,10 @@ impl EditorView {
             }),
         )
         .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+            if view.tag_picker_open() && !view.has_strict_blocking_modal() {
+                view.tag_picker_key(event, window, cx);
+                return;
+            }
             if view.handle_reference_audition_key_down(event, window, cx) {
                 cx.stop_propagation();
                 return;

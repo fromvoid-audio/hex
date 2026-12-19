@@ -20,6 +20,7 @@ fn valid_snapshot() -> Snapshot {
         main_mono: false,
         automation_modes: Vec::new(),
         reference_track: None,
+        tag_colors: Default::default(),
         mark_types: Vec::new(),
         track_focal_ranges: Vec::new(),
         retained_source_paths: Vec::new(),
@@ -64,6 +65,7 @@ fn valid_snapshot() -> Snapshot {
         )],
         tracks: vec![TrackSnapshot {
             group_output_mutes: Vec::new(),
+            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,
@@ -239,6 +241,7 @@ fn rejects_track_asset_and_clip_limit_overruns() {
     tracks.tracks = (0..=MAX_TRACKS)
         .map(|index| TrackSnapshot {
             group_output_mutes: Vec::new(),
+            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,

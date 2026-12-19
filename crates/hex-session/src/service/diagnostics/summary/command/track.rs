@@ -169,6 +169,9 @@ pub(super) fn track_command(value: &TrackCommand) -> Description {
         TrackCommand::RemoveTracks(value0) => {
             describe!("remove_tracks"; ["value0_count" => value0.len()]; omitted="")
         }
+        TrackCommand::AssignTrackTag { track, .. } => {
+            describe!("assign_track_tag"; ["track" => track.value()]; omitted="tag_text")
+        }
         TrackCommand::SetTrackTags { track, tags } => {
             describe!("set_track_tags"; ["track" => track.value(), "tags_count" => tags.len()]; omitted="tag_text")
         }

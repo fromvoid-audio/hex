@@ -47,6 +47,8 @@ pub struct Snapshot {
     pub automation_modes: Vec<crate::AutomationModeSnapshot>,
     /// Optional project-stored reference track and cue/loop slots.
     pub reference_track: Option<crate::ReferenceTrackSnapshot>,
+    /// Project palette, including reusable tags with no current assignment.
+    pub tag_colors: std::collections::BTreeMap<crate::TrackTag, crate::ElementColor>,
     /// Ordered project-defined visual mark types.
     pub mark_types: Vec<crate::MarkTypeSnapshot>,
     /// Strictly ascending track IDs carrying visual Arrangement focal ranges.
@@ -171,6 +173,7 @@ pub struct GroupTrackLimitSnapshot {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackSnapshot {
     pub group_output_mutes: Vec<crate::GroupOutputMuteRange>,
+    pub tag_order: Vec<crate::TrackTag>,
     pub tags: Vec<String>,
     pub kind: crate::TrackKind,
     pub parent_group: Option<u64>,

@@ -393,6 +393,8 @@ the arrangement view displays hybrid tracks vertically and musical time horizont
 
 ## track headers, resizing, and overview mode
 
+click the triangle at the top right of a track name in arrangement or the console. type a tag, choose a color and press `enter` or click **+ add**. click an existing tag to add it or remove a checked tag. `escape` closes the picker. the triangle shows the most recently picked tag. the project keeps colors for reuse, even after you remove the last assignment.
+
 - click a track's colored name block to select it. `shift`-click selects a contiguous range, `command`-click toggles individual tracks, and `command+r` renames the focused track.
 - press `t` to add a track below the selected track in the same group. select a group header and press `t` to add a track after the entire group at the header’s level.
 - drag a selected track name vertically to reorder the selected block in one undo step.

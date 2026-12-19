@@ -170,6 +170,7 @@ fn invalid_split_positions_and_limits_leave_state_and_redo_untouched() {
         main_mono: false,
         automation_modes: Vec::new(),
         reference_track: None,
+        tag_colors: Default::default(),
         mark_types: Vec::new(),
         track_focal_ranges: Vec::new(),
         retained_source_paths: Vec::new(),
@@ -204,6 +205,7 @@ fn invalid_split_positions_and_limits_leave_state_and_redo_untouched() {
         }],
         tracks: vec![TrackSnapshot {
             group_output_mutes: Vec::new(),
+            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,
@@ -304,6 +306,7 @@ fn exhausted_id_space_refuses_split_without_state_or_history_changes() {
         main_mono: false,
         automation_modes: Vec::new(),
         reference_track: None,
+        tag_colors: Default::default(),
         mark_types: Vec::new(),
         track_focal_ranges: Vec::new(),
         retained_source_paths: Vec::new(),
@@ -338,6 +341,7 @@ fn exhausted_id_space_refuses_split_without_state_or_history_changes() {
         }],
         tracks: vec![TrackSnapshot {
             group_output_mutes: Vec::new(),
+            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,

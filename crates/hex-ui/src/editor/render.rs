@@ -187,6 +187,8 @@ impl Render for EditorView {
             "hex_cpu_profiler"
         } else if self.settings.theme.open {
             "hex_theme_settings"
+        } else if self.tag_picker_open() {
+            "hex_track_tags hex_text_editing"
         } else if self.is_focal_mark_editor_open() {
             "hex_mark_editor"
         } else if self.controller_input_is_open() {
@@ -343,6 +345,7 @@ impl Render for EditorView {
             .children(self.context_menu_overlay(window, cx))
             .children(self.focal_mark_menu_overlay(window, cx))
             .children(self.focal_mark_editor_overlay(cx))
+            .children(self.tag_picker_overlay(cx))
             .children(self.controller_input_overlay(cx))
             .children(super::theme_settings::overlay(self, cx))
             .children(self.tuning_overlay(cx))

@@ -329,6 +329,7 @@ impl Project {
                 .reference_track
                 .as_deref()
                 .map(crate::ReferenceTrackSnapshot::from),
+            tag_colors: self.tag_colors().clone(),
             mark_types: self
                 .mark_types()
                 .iter()
@@ -380,6 +381,7 @@ impl Project {
                 .iter()
                 .map(|track| TrackSnapshot {
                     group_output_mutes: track.group_output_mutes().to_vec(),
+                    tag_order: track.tag_order.clone(),
                     tags: track
                         .tags
                         .iter()

@@ -484,6 +484,7 @@ pub(super) fn same_shell(
         track_sounds,
         review_markers,
         arrangement_locators,
+        tag_colors,
         mark_types,
         tuning,
         routing,
@@ -568,6 +569,7 @@ pub(super) fn same_shell(
         || track_sounds != &b.track_sounds
         || review_markers != &b.review_markers
         || arrangement_locators != &b.arrangement_locators
+        || tag_colors != &b.tag_colors
         || mark_types != &b.mark_types
         || tuning != &b.tuning
         || routing != &b.routing
@@ -602,6 +604,7 @@ pub(super) fn same_shell(
         let crate::TrackData {
             group_output_mutes,
             focal_ranges,
+            tag_order,
             tags,
             kind,
             parent_group,
@@ -649,6 +652,7 @@ pub(super) fn same_shell(
             && input_monitoring == &b.input_monitoring
             && color == &b.color
             && id == &b.id
+            && tag_order == &b.tag_order
             && tags == &b.tags
             && group_output_mutes == &b.group_output_mutes
             && focal_ranges == &b.focal_ranges

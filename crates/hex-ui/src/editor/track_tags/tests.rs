@@ -579,3 +579,95 @@ fn tag_dots_are_compact_equal_and_shared_by_arrangement_and_console(cx: &mut Tes
         assert_eq!(v.state.as_ref().unwrap().project, before)
     });
 }
+
+#[gpui::test]
+fn tag_corner_opens_a_picker_on_untagged_headers_and_escape_cancels(cx: &mut TestAppContext) {
+    let (mut visual, view, ids) = live_tracks(cx, 2, false);
+    for mode in [EditorMode::Arrangement, EditorMode::Session] {
+        view.update(&mut visual, |v, cx| {
+            v.mode = mode;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        click(
+            &mut visual,
+            selector("track-tag-corner", ids[0]),
+            Modifiers::default(),
+        );
+        assert!(visual.debug_bounds("new-track-tag").is_some());
+        visual.simulate_keystrokes("d r u m s escape");
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("new-track-tag").is_none());
+        view.read_with(&visual, |v, _| {
+            assert!(
+                v.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .track(ids[0])
+                    .unwrap()
+                    .tags()
+                    .is_empty()
+            );
+        });
+    }
+}
+
+#[gpui::test]
+fn corner_creates_reuses_and_removes_a_colored_tag_through_the_worker(cx: &mut TestAppContext) {
+    let (mut visual, view, ids) = live_tracks(cx, 2, false);
+    let corner = |visual: &mut VisualTestContext, id| {
+        click(
+            visual,
+            selector("track-tag-corner", id),
+            Modifiers::default(),
+        )
+    };
+    let tag = TrackTag::new("low end").unwrap();
+    let plate = visual
+        .debug_bounds(selector("track-name-plate", ids[0]))
+        .unwrap();
+    let bounds = visual
+        .debug_bounds(selector("track-tag-corner", ids[0]))
+        .unwrap();
+    assert_eq!(bounds.top_right(), plate.top_right());
+    corner(&mut visual, ids[0]);
+    visual.simulate_input("Low End");
+    click(&mut visual, "track-tag-color-6", Modifiers::default());
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+    assert!(!view.read_with(&visual, |v, _| v.tag_picker_open()));
+    receive(&mut visual, &view);
+    view.read_with(&visual, |v, _| {
+        assert_eq!(v.tag_color(&tag), hex_project::ElementColor::Cyan);
+        assert_eq!(
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(ids[0])
+                .unwrap()
+                .primary_tag(),
+            Some(&tag)
+        );
+    });
+    let expected: gpui::Background =
+        rgb(theme::element_colors(&visual, hex_project::ElementColor::Cyan).accent).into();
+    assert!(
+        visual
+            .rendered_path_triangles(selector("track-tag-fill", ids[0]))
+            .iter()
+            .any(|path| path.color == expected)
+    );
+    for id in [ids[0], ids[1]] {
+        corner(&mut visual, id);
+        click(&mut visual, "track-tag-row-0", Modifiers::default());
+        receive(&mut visual, &view);
+    }
+    view.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        assert!(project.track(ids[0]).unwrap().tags().is_empty());
+        assert_eq!(project.track(ids[1]).unwrap().primary_tag(), Some(&tag));
+        assert_eq!(project.tag_colors()[&tag], hex_project::ElementColor::Cyan);
+    });
+}

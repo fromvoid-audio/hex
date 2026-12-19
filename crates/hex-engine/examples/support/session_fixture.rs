@@ -52,6 +52,7 @@ pub fn project_with_tracks(
         let arrangement_notes = notes(&mut next, index, 0);
         tracks.push(TrackSnapshot {
             group_output_mutes: Vec::new(),
+            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,
@@ -143,6 +144,7 @@ pub fn project_with_tracks(
         main_mono: false,
         automation_modes: Vec::new(),
         reference_track: None,
+        tag_colors: Default::default(),
         mark_types: Vec::new(),
         track_focal_ranges: Vec::new(),
         retained_source_paths: Vec::new(),

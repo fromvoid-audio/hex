@@ -4272,3 +4272,81 @@ fn schema167_clip_colors_round_trip_and_require_the_new_reader() {
     assert!(editor.redo());
     assert_eq!(crate::encode(editor.project()).unwrap(), bytes);
 }
+
+#[test]
+fn schema168_tag_palette_and_recent_assignments_survive_history_and_reopen() {
+    use hex_project::{ClipCommand, ClipFlavor, ElementColor, TrackCommand, TrackTag};
+    let mut editor = Editor::new(build_rich_multi_feature_project(), 8).unwrap();
+    let track = editor.project().tracks()[0].id();
+    let clip = editor.project().tracks()[0].clips()[0].id();
+    editor
+        .execute(
+            ClipCommand::SetClipFlavor {
+                clip,
+                flavor: ClipFlavor::Rgb([7, 136, 255]),
+            }
+            .into(),
+        )
+        .unwrap();
+    let bass = TrackTag::new("bass").unwrap();
+    let vox = TrackTag::new("vox").unwrap();
+    editor
+        .execute(
+            TrackCommand::SetTrackTags {
+                track,
+                tags: vec![bass.clone()],
+            }
+            .into(),
+        )
+        .unwrap();
+    let old = crate::encode(editor.project()).unwrap();
+    let prior: Value = serde_json::from_slice(&old).unwrap();
+    assert_eq!(prior["version"], 167);
+    let mut editor = Editor::new(crate::decode(&old).unwrap(), 8).unwrap();
+    assert_eq!(
+        editor.project().track(track).unwrap().primary_tag(),
+        Some(&bass)
+    );
+    editor
+        .execute(
+            TrackCommand::AssignTrackTag {
+                track,
+                tag: vox.clone(),
+                color: ElementColor::Rose,
+            }
+            .into(),
+        )
+        .unwrap();
+    let bytes = crate::encode(editor.project()).unwrap();
+    let mut doc: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(doc["version"], 168);
+    let restored = crate::decode(&bytes).unwrap();
+    assert_eq!(restored.snapshot(), editor.project().snapshot());
+    assert_eq!(restored.track(track).unwrap().primary_tag(), Some(&vox));
+    assert_eq!(restored.tag_colors().get(&vox), Some(&ElementColor::Rose));
+    let mut bad = doc.clone();
+    bad["project"]["tracks"][0]["tag_order"] = serde_json::json!(["unknown"]);
+    assert!(crate::decode(&serde_json::to_vec(&bad).unwrap()).is_err());
+    let mut bad = doc.clone();
+    bad["project"]["tag_colors"][0][0] = " VOX ".into();
+    assert!(crate::decode(&serde_json::to_vec(&bad).unwrap()).is_err());
+    doc["version"] = 167.into();
+    doc["capabilities"] = prior["capabilities"].clone();
+    assert!(crate::decode(&serde_json::to_vec(&doc).unwrap()).is_err());
+    assert!(editor.undo());
+    assert_eq!(crate::encode(editor.project()).unwrap(), old);
+    assert!(editor.redo());
+    assert_eq!(crate::encode(editor.project()).unwrap(), bytes);
+    editor
+        .execute(
+            TrackCommand::SetTrackTags {
+                track,
+                tags: vec![bass.clone()],
+            }
+            .into(),
+        )
+        .unwrap();
+    let cleared = crate::decode(&crate::encode(editor.project()).unwrap()).unwrap();
+    assert_eq!(cleared.track(track).unwrap().primary_tag(), Some(&bass));
+    assert_eq!(cleared.tag_colors().get(&vox), Some(&ElementColor::Rose));
+}

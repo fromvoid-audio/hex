@@ -39,6 +39,14 @@ impl<'a, T, U: Serialize> Serialize for SliceSeq<'a, T, U> {
     }
 }
 
+fn saved_tag(name: &str) -> Result<hex_project::TrackTag, StorageError> {
+    let tag = hex_project::TrackTag::new(name).map_err(invalid)?;
+    if tag.as_str() != name {
+        return Err(StorageError::Invalid("noncanonical tag name"));
+    }
+    Ok(tag)
+}
+
 pub(super) fn invalid(error: hex_project::Invalid) -> StorageError {
     StorageError::Invalid(error.0)
 }

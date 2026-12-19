@@ -72,6 +72,7 @@ impl Project {
             track_sounds,
             review_markers,
             arrangement_locators,
+            tag_colors,
             mark_types,
             tuning,
             routing,
@@ -108,6 +109,7 @@ impl Project {
             || track_sounds != &target.track_sounds
             || review_markers != &target.review_markers
             || arrangement_locators != &target.arrangement_locators
+            || tag_colors != &target.tag_colors
             || mark_types != &target.mark_types
             || tuning != &target.tuning
             || routing != &target.routing
@@ -145,6 +147,7 @@ impl Project {
             let crate::TrackData {
                 group_output_mutes,
                 focal_ranges,
+                tag_order,
                 tags,
                 kind,
                 parent_group,
@@ -188,6 +191,7 @@ impl Project {
                 || input_monitoring != &next.input_monitoring
                 || color != &next.color
                 || id != &next.id
+                || tag_order != &next.tag_order
                 || tags != &next.tags
                 || group_output_mutes != &next.group_output_mutes
                 || focal_ranges != &next.focal_ranges

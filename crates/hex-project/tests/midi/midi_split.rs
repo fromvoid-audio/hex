@@ -233,6 +233,7 @@ fn split_refuses_project_clip_limit_and_note_duplication_limit() {
         main_mono: false,
         automation_modes: Vec::new(),
         reference_track: None,
+        tag_colors: Default::default(),
         mark_types: Vec::new(),
         track_focal_ranges: Vec::new(),
         retained_source_paths: Vec::new(),
@@ -258,6 +259,7 @@ fn split_refuses_project_clip_limit_and_note_duplication_limit() {
         assets: Vec::new(),
         tracks: vec![TrackSnapshot {
             group_output_mutes: Vec::new(),
+            tag_order: Vec::new(),
             tags: Vec::new(),
             kind: hex_project::TrackKind::Ordinary,
             parent_group: None,
