@@ -140,7 +140,43 @@ fn actual_callback_project_and_eq_capture_preserve_pcm_and_final_context_validat
             .all(|frame| frame.bins_dbfs.iter().all(|value| value.is_finite()))
     );
     drop(published);
-    // A UI context change after rendering invalidates its staged project block.
+    // A track click between render and publication must not punch a hole in
+    // the master FFT. The old packet still belongs to the old selection.
+    callback.begin_block();
+    callback.render(&mut actual).unwrap();
+    let master_only = control
+        .status
+        .project_spectrum
+        .select(&[], 7, revision, 48_000)
+        .unwrap();
+    let mut finish = || {
+        assert_eq!(
+            callback.finish_analysis_block(Instant::now(), true).1,
+            Some(CaptureOutcome::Queued { sequence: next })
+        );
+    };
+    #[cfg(feature = "allocation-probe")]
+    {
+        let info = allocation_counter::measure(&mut finish);
+        assert_eq!(
+            (
+                info.count_total,
+                info.bytes_total,
+                info.count_current,
+                info.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+    }
+    #[cfg(not(feature = "allocation-probe"))]
+    finish();
+    assert!(
+        reader
+            .try_latest_project_at(Instant::now(), master_only)
+            .is_none()
+    );
+    next += 1;
+    // Clearing the analyzer after rendering still invalidates its staged block.
     callback.begin_block();
     callback.render(&mut actual).unwrap();
     control.status.project_spectrum.clear().unwrap();

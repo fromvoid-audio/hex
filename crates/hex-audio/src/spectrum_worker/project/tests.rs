@@ -181,6 +181,8 @@ fn selection_preserves_every_identity_and_refuses_partial_or_wrapped_snapshots()
     mailbox.version.store(first.token, SeqCst);
     mailbox.clear().unwrap();
     assert!(!mailbox.read().unwrap().active);
+    let reopened = mailbox.select(&ids, 7, 11, 48_000).unwrap();
+    assert!(!first.same_stream(&reopened));
     assert_ne!(
         mailbox.select(&[], 8, 20, 48_000).unwrap().token,
         first.token
@@ -716,6 +718,21 @@ fn track_switch_keeps_master_live_while_the_new_track_fills_its_window() {
         .unwrap();
     assert_ne!(published.frames()[1], SpectrumFrame::silent(48_000));
     assert_ne!(published.frames()[1], before.frames()[1]);
+
+    // A rapid round trip can change the token without the worker ever
+    // observing the intermediate selection. The captured stream is continuous.
+    mailbox.select(&[1], 7, 11, 48_000).unwrap();
+    let back = mailbox.select(&[6], 7, 11, 48_000).unwrap();
+    let returned_at = ready + next.analysis_interval() * 2;
+    assert!(published.can_bridge_selection(&back, returned_at));
+    assert!(!published.can_bridge_selection(&next, returned_at));
+    assert!(!published.can_bridge_selection(&back, returned_at + back.stale_after()));
+    observe(&mut capture, back, 2 * blocks, returned_at);
+    worker.poll(returned_at);
+    let returned = reader
+        .latest_at(returned_at, back)
+        .expect("master missed the round trip");
+    assert_ne!(returned.frames()[0], SpectrumFrame::silent(48_000));
 }
 
 #[test]

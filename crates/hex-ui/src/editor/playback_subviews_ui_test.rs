@@ -2018,7 +2018,7 @@ fn insight_strip_live_frames_and_crosshair_hover_do_not_rerender_editor_view(
     cx: &mut TestAppContext,
 ) {
     cx.update(crate::editor::bind_editor_keys);
-    let (project, _, _) = three_track_midi_project();
+    let (project, tracks, _) = three_track_midi_project();
     let (handle, editor) = open_hosted_editor_window(cx, project);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1280.0), px(800.0)));
@@ -2159,6 +2159,31 @@ fn insight_strip_live_frames_and_crosshair_hover_do_not_rerender_editor_view(
         !editor.read_with(&visual, |view, _| view.vsync_pump_armed()),
         "vsync visual pump must self-disarm after sustained quiet frames"
     );
+
+    // With playback idle, a track click must leave the entire strip mounted
+    // on the first redraw, without waiting for another live analysis tick.
+    for track in [tracks[0], tracks[1], tracks[0]] {
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| {
+                view.select_track(track, window);
+                assert_eq!(view.selected_track, Some(track));
+                cx.notify();
+            });
+            window.draw(cx).clear();
+        });
+        for id in [
+            "project-insight-waveform",
+            "project-spectrum-plot",
+            "project-insight-stereo",
+            "project-spectrum-controls",
+        ] {
+            assert!(
+                visual.debug_bounds(id).is_some(),
+                "{id} missing after track change"
+            );
+        }
+        visual.run_until_parked();
+    }
 }
 
 #[gpui::test]

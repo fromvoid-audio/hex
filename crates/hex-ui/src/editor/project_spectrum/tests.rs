@@ -1115,6 +1115,17 @@ fn project_insight_waveform_and_stereo_canvases_sync_and_clear_with_freshness(
         assert!(view.project_spectrum_layers(stale, &*cx).is_empty());
         assert!(view.project_insight_data(stale).0.columns.is_empty());
 
+        // A rapid return to the same IDs still awaits a new selection token.
+        view.tracks.selection.select(&project, source, false, false);
+        view.selected_track = Some(source);
+        view.device_panel.project_spectrum.awaiting_selection = true;
+        assert_eq!(view.project_spectrum_layers(later, &*cx).len(), 1);
+        let (waveform, _) = view.project_insight_data(later);
+        assert_eq!(waveform.columns[0].peak_l, 0.25);
+        assert_eq!(waveform.columns[0].selected_peak_l, 0.0);
+        view.device_panel.project_spectrum.awaiting_selection = false;
+        view.tracks.selection.select(&project, target, false, false);
+        view.selected_track = Some(target);
         view.device_panel.project_spectrum.result = Some(result(view, later));
         assert_eq!(view.project_spectrum_layers(later, &*cx).len(), 2);
     });
