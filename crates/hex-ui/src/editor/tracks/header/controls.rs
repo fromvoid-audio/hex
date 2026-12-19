@@ -105,7 +105,6 @@ impl EditorView {
                 track.name(),
                 cx,
             ))
-            .children(self.track_tags_header(track, cx))
             .children(self.group_track_counts(track).map(|(visible, total)| {
                 if let Some(input) = self.group_track_limit_input(track_id) {
                     div()
