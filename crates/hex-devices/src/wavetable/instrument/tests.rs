@@ -1691,3 +1691,47 @@ fn browser_sample_keeps_patch_settings_and_rejects_unsupported_lengths() {
         assert_eq!(def.read_parameter(&next, id), def.read_parameter(&raw, id));
     }
 }
+
+#[test]
+fn factory_presets_render_distinct_audible_sounds_and_reset() {
+    let target = WAVETABLE_DEFINITION.default_state().unwrap();
+    let tuning = TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let mut renders = vec![];
+    for (index, name) in preset_names().enumerate() {
+        let patch = preset_for(&target, index).unwrap();
+        let mut rt = WAVETABLE_DEFINITION
+            .prepare_instrument(&patch, &ctx)
+            .unwrap()
+            .prepare_mutable_runtime()
+            .unwrap()
+            .unwrap()
+            .create_runtime();
+        let mut out = vec![[0.; 2]; 8192];
+        rt.process_block(
+            &[NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 1,
+                pitch: 57,
+                velocity: 110,
+            }],
+            &mut out,
+            &EMPTY_DEVICE_RESOURCES,
+        );
+        assert!(out.iter().flatten().all(|v| v.is_finite()), "{name}");
+        for ch in 0..2 {
+            assert!(out.iter().any(|v| v[ch].abs() > 0.01), "{name}");
+        }
+        assert!(!renders.contains(&out), "{name}");
+        renders.push(out);
+    }
+    assert!(preset_for(&target, renders.len()).is_err());
+    assert_eq!(
+        preset_for(&preset_for(&target, 0).unwrap(), renders.len() - 1).unwrap(),
+        target
+    );
+}

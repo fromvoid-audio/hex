@@ -538,7 +538,7 @@ pub use instrument::{
     PreparedWavetableInstrumentRuntime, RELEASE, ROUTES, ROUTING, SCAN_DEPTH, STACK_COUNT,
     SUB_LEVEL, Strand, TABLE_POSITION, UNISON, VOICE_LIMIT, VOICE_MODE, WAVETABLE_DEFINITION,
     WAVETABLE_STATE_VERSION, WAVETABLE_TYPE_ID, WIDTH, WavetableDefinition, WavetableSource,
-    WavetableState, lfo_wave, stack,
+    WavetableState, lfo_wave, preset_for, preset_names, stack,
 };
 
 #[cfg(test)]
