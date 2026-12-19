@@ -3,6 +3,17 @@
 //! endpoint, editor/native lease and the original worker through ordinary return.
 use super::*;
 
+fn power_off_eligibility(
+    result: Result<bool, hex_audio::prepared::NativeControlError>,
+) -> Result<Option<bool>, String> {
+    use hex_audio::prepared::NativeControlError;
+    match result {
+        Err(NativeControlError::PreparationBusy | NativeControlError::SelectionBusy) => Ok(None),
+        Err(error) => Err(error.to_string()),
+        Ok(eligible) => Ok(Some(eligible)),
+    }
+}
+
 impl Plugins {
     pub(in crate::native_audio) fn power_off_binding(
         &self,
@@ -73,6 +84,7 @@ impl Plugins {
         &mut self,
         mut output: Option<&mut WorkerPreparedOutput>,
         input: &ResidentEffectPreparation<'_>,
+        cancellation: Option<&hex_session::service::RequestCancellation>,
         prepare: &mut dyn FnMut(
             &hex_engine::AudioCandidateEffects<'_, '_>,
         ) -> Result<PreparedRevision, hex_engine::Invalid>,
@@ -87,21 +99,6 @@ impl Plugins {
             .publication
             .control()
             .ok_or("running power output closed")?;
-        let actual = control.status.recording_source();
-        if actual.is_none_or(|actual| {
-            actual.context != intent.source.context
-                || actual.output_identity != intent.source.output_identity
-                || actual.audio_revision != intent.source.audio_revision
-        }) || !control
-            .status
-            .playing
-            .load(std::sync::atomic::Ordering::Acquire)
-            || actual != control.status.native_effect_source()
-            || self.power_off_binding(intent.source.context, intent.owner, intent.device)
-                != Some(intent.binding)
-        {
-            return Err("running power source changed".into());
-        }
         let stop_generation = if intent.owner == ProcessorChainOwner::Main {
             control
                 .capture_fresh_runtime_fence()
@@ -120,8 +117,27 @@ impl Plugins {
         let (owner, device, state) = target
             .filter(|(owner, device, _)| (*owner, *device) == (intent.owner, intent.device))
             .ok_or("power off target changed")?;
-        let eligible = control
-            .with_native_effect_definition(&[intent.binding], |definition| {
+        // A definition borrows both Root locks without blocking. Only contention
+        // before the read is repeatable. Recheck the live source after each wait.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(150);
+        let eligible = loop {
+            edits::check_busy_deadline(deadline, cancellation, "vst3 is busy · retry the edit")?;
+            let actual = control.status.recording_source();
+            if actual.is_none_or(|actual| {
+                actual.context != intent.source.context
+                    || actual.output_identity != intent.source.output_identity
+                    || actual.audio_revision != intent.source.audio_revision
+            }) || !control
+                .status
+                .playing
+                .load(std::sync::atomic::Ordering::Acquire)
+                || actual != control.status.native_effect_source()
+                || self.power_off_binding(intent.source.context, intent.owner, intent.device)
+                    != Some(intent.binding)
+            {
+                return Err("running power source changed".into());
+            }
+            let result = control.with_native_effect_definition(&[intent.binding], |definition| {
                 definition
                     .matches_power_off_on_control(
                         owner,
@@ -131,8 +147,12 @@ impl Plugins {
                         input.sample_rate(),
                     )
                     .map_err(|error| error.to_string())
-            })
-            .map_err(|error| error.to_string())?;
+            });
+            if let Some(eligible) = power_off_eligibility(result)? {
+                break eligible;
+            }
+            edits::poll_control(control);
+        };
         if !eligible {
             return Err("running power off requires the original 512-frame source".into());
         }
@@ -154,6 +174,24 @@ impl Plugins {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_temporary_definition_contention_defers_power_off() {
+        use hex_audio::prepared::NativeControlError;
+        for busy in [
+            NativeControlError::PreparationBusy,
+            NativeControlError::SelectionBusy,
+        ] {
+            assert_eq!(power_off_eligibility(Err(busy)), Ok(None));
+        }
+        assert_eq!(power_off_eligibility(Ok(false)), Ok(Some(false)));
+        assert_eq!(power_off_eligibility(Ok(true)), Ok(Some(true)));
+        let failure = NativeControlError::failed("native preparation is busy");
+        assert_eq!(
+            power_off_eligibility(Err(failure)),
+            Err("native preparation is busy".into())
+        );
+    }
 
     fn source(binding: Binding) -> Source {
         Source {
