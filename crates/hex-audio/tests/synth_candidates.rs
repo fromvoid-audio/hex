@@ -1352,9 +1352,13 @@ fn compare_sampled(
                         let invalid = package.with_preparation_state(&installed, bad).unwrap();
                         assert!(package.prepare_instrument(&invalid, &ctx).is_err());
                     }
-                    let mut legacy = setup.clone();
+                    let mut legacy = setup[..32].to_vec();
                     legacy[..4].copy_from_slice(&1_u32.to_le_bytes());
                     legacy[4..8].copy_from_slice(b"HWT1");
+                    let prior = package.with_preparation_state(&installed, &legacy).unwrap();
+                    package.prepare_instrument(&prior, &ctx).unwrap();
+                    legacy[..4].copy_from_slice(&2_u32.to_le_bytes());
+                    legacy[4..8].copy_from_slice(b"HWT2");
                     let prior = package.with_preparation_state(&installed, &legacy).unwrap();
                     package.prepare_instrument(&prior, &ctx).unwrap();
                     setup[0] += 1;
@@ -1382,6 +1386,12 @@ fn compare_sampled(
                     (INTERPOLATION, ParameterValue::Choice(0)),
                     (RELEASE, ParameterValue::Float(0.004)),
                     (VOICE_LIMIT, ParameterValue::Float(8.)),
+                    (hex_devices::wavetable::B_LEVEL, ParameterValue::Float(0.7)),
+                    (hex_devices::wavetable::B_FINE, ParameterValue::Float(-12.)),
+                    (
+                        hex_devices::wavetable::SUB_LEVEL,
+                        ParameterValue::Float(0.35),
+                    ),
                 ] {
                     native = stock.patch_parameter(&native, id, value).unwrap();
                     installed = package.patch_parameter(&installed, id, value).unwrap();

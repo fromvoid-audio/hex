@@ -214,6 +214,7 @@ fn registered_wavetable_instrument_playback_zero_alloc_reclamation_and_storage_m
         attack_seconds: 0.0,
         release_seconds: 0.005,
         interpolation: WavetableInterpolation::CubicHermite,
+        mix: Default::default(),
         voice_limit: 8,
     }
     .to_native_with_asset(DeviceAssetReference {
@@ -336,6 +337,26 @@ fn insert_playable_clip(editor: &mut Editor, track: TrackId, state: &NativeDevic
 
 #[test]
 fn factory_wavetable_reopens_and_renders_without_media_or_callback_allocations() {
+    check_factory_render(
+        hex_devices::wavetable::WAVETABLE_DEFINITION
+            .default_state()
+            .unwrap(),
+    );
+}
+
+#[test]
+fn stereo_wavetable_mix_reopens_and_renders_without_callback_allocations() {
+    use hex_devices::wavetable::{B_FINE, B_LEVEL, SUB_LEVEL, WAVETABLE_DEFINITION as synth};
+    let mut state = synth.default_state().unwrap();
+    for (id, v) in [(B_LEVEL, 0.65), (B_FINE, -11.), (SUB_LEVEL, 0.4)] {
+        state = synth
+            .patch_parameter(&state, id, hex_lattice_contract::ParameterValue::Float(v))
+            .unwrap();
+    }
+    check_factory_render(state);
+}
+
+fn check_factory_render(state: NativeDeviceState) {
     use hex_engine::SessionPlayback;
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
@@ -346,9 +367,6 @@ fn factory_wavetable_reopens_and_renders_without_media_or_callback_allocations()
     else {
         panic!("track")
     };
-    let state = hex_devices::wavetable::WAVETABLE_DEFINITION
-        .default_state()
-        .unwrap();
     insert_playable_clip(&mut editor, track, &state);
     let reopened = hex_storage::decode(&hex_storage::encode(editor.project()).unwrap()).unwrap();
     assert_eq!(

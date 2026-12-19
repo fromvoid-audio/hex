@@ -15,7 +15,9 @@ use hex_lattice::{
 use hex_lattice_contract::{ParameterDescriptor, ParameterValue};
 use std::any::Any;
 
+mod mixer;
 mod render;
+use super::state::{OscillatorMix, TARGET_COUNT};
 
 #[derive(Clone, Copy)]
 struct VoiceChunkContext<'a> {
@@ -89,6 +91,8 @@ struct ActiveVoice {
     occurrence_id: u64,
     velocity: u8,
     phase: u64,
+    phase_b: u64,
+    sub_phase: u64,
     base_step: u64,
     effective_step: u64,
     age: u64,
@@ -135,21 +139,26 @@ pub struct WavetableInstrumentRuntime {
     active: ActivePool,
     fading: FadingPool,
     midi: MidiState,
-    last_targets: [ParameterValue; 5],
+    last_targets: [ParameterValue; TARGET_COUNT],
 }
 
 impl WavetableInstrumentRuntime {
     pub(super) fn base_targets(
         prepared: &PreparedWavetableInstrumentRuntime,
-    ) -> [ParameterValue; 5] {
+    ) -> [ParameterValue; TARGET_COUNT] {
         let sr = f64::from(prepared.output_sample_rate);
-        [
+        let mut values = [ParameterValue::Float(0.); TARGET_COUNT];
+        values[..5].copy_from_slice(&[
             ParameterValue::Float(prepared.table_position as f32),
             ParameterValue::Float(prepared.master_gain as f32),
             ParameterValue::Float((prepared.attack_frames as f64 / sr) as f32),
             ParameterValue::Float((prepared.release_frames as f64 / sr) as f32),
             ParameterValue::Choice(u32::from(interp_to_u8(prepared.interpolation))),
-        ]
+        ]);
+        for (target, value) in values[5..].iter_mut().zip(prepared.mix.0) {
+            *target = ParameterValue::Float(value);
+        }
+        values
     }
 
     pub(super) fn new(prepared: PreparedWavetableInstrumentRuntime) -> Self {
@@ -460,6 +469,8 @@ impl WavetableInstrumentRuntime {
                         occurrence_id,
                         velocity,
                         phase: 0,
+                        phase_b: 0,
+                        sub_phase: 0,
                         base_step,
                         effective_step,
                         age: 0,

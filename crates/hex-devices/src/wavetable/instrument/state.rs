@@ -7,7 +7,7 @@ use hex_lattice_contract::{
 };
 
 pub const WAVETABLE_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.wavetable");
-pub const WAVETABLE_STATE_VERSION: u32 = 2;
+pub const WAVETABLE_STATE_VERSION: u32 = 3;
 pub const MAX_WAVETABLE_VOICES: usize = 32;
 pub const DEFAULT_WAVETABLE_VOICES: u8 = 16;
 pub const DEFAULT_WAVETABLE_FRAME_SIZE: u16 = 256;
@@ -15,7 +15,7 @@ pub const MAX_WAVETABLE_EVENTS: usize = 1024;
 pub(super) const DEFAULT_MAX_EVENTS_PER_BLOCK: usize = 259;
 
 const PAYLOAD_MAGIC_V1: [u8; 4] = *b"HWT1";
-pub(super) const PAYLOAD_BYTES: usize = 28;
+pub(super) const PAYLOAD_BYTES: usize = 28 + 4 * MIX_COUNT;
 
 /// Normalized table morph position (`0.0..=1.0`).
 pub const TABLE_POSITION: ParameterId = ParameterId::from_static(1);
@@ -32,7 +32,52 @@ pub const VOICE_LIMIT: ParameterId = ParameterId::from_static(6);
 
 const INTERPOLATION_LABELS: [&str; 2] = ["linear", "cubic hermite"];
 
-pub(super) const DESCRIPTORS: [ParameterDescriptor; 6] = [
+pub(super) const MIX_COUNT: usize = 10;
+pub(super) const TARGET_COUNT: usize = 5 + MIX_COUNT;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OscillatorMix(pub(super) [f32; MIX_COUNT]);
+
+impl OscillatorMix {
+    pub(super) const INITIAL: Self = Self([1., 0., 0., 0., 0., 0., 0., 0., 0., 0.]);
+}
+impl Default for OscillatorMix {
+    fn default() -> Self {
+        Self::INITIAL
+    }
+}
+
+const fn scalar(
+    id: ParameterId,
+    label: &'static str,
+    min: f32,
+    max: f32,
+    default: f32,
+) -> ParameterDescriptor {
+    ParameterDescriptor {
+        id,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
+        kind: ParameterKind::Float {
+            min,
+            max,
+            unit: None,
+        },
+        default: ParameterValue::Float(default),
+        presentation: ParameterPresentation::Linear,
+    }
+}
+
+pub const A_LEVEL: ParameterId = ParameterId::from_static(7);
+pub const A_PAN: ParameterId = ParameterId::from_static(8);
+pub const A_COARSE: ParameterId = ParameterId::from_static(9);
+pub const A_FINE: ParameterId = ParameterId::from_static(10);
+pub const B_POSITION: ParameterId = ParameterId::from_static(11);
+pub const B_LEVEL: ParameterId = ParameterId::from_static(12);
+pub const B_PAN: ParameterId = ParameterId::from_static(13);
+pub const B_COARSE: ParameterId = ParameterId::from_static(14);
+pub const B_FINE: ParameterId = ParameterId::from_static(15);
+pub const SUB_LEVEL: ParameterId = ParameterId::from_static(16);
+pub(super) const DESCRIPTORS: [ParameterDescriptor; TARGET_COUNT + 1] = [
     ParameterDescriptor {
         id: TABLE_POSITION,
         label: hex_lattice_contract::ParameterLabel::from_static("table position"),
@@ -86,6 +131,16 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; 6] = [
         default: ParameterValue::Choice(1),
         presentation: ParameterPresentation::Linear,
     },
+    scalar(A_LEVEL, "a level", 0., 1., 1.),
+    scalar(A_PAN, "a pan", -1., 1., 0.),
+    scalar(A_COARSE, "a coarse", -48., 48., 0.),
+    scalar(A_FINE, "a fine", -100., 100., 0.),
+    scalar(B_POSITION, "b position", 0., 1., 0.),
+    scalar(B_LEVEL, "b level", 0., 1., 0.),
+    scalar(B_PAN, "b pan", -1., 1., 0.),
+    scalar(B_COARSE, "b coarse", -48., 48., 0.),
+    scalar(B_FINE, "b fine", -100., 100., 0.),
+    scalar(SUB_LEVEL, "sub level", 0., 1., 0.),
     ParameterDescriptor {
         id: VOICE_LIMIT,
         label: hex_lattice_contract::ParameterLabel::from_static("voice limit"),
@@ -149,6 +204,7 @@ impl WavetableSource {
 /// Authored scalar state for `hex.instrument.wavetable` (no PCM or leases).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WavetableState {
+    pub mix: OscillatorMix,
     pub source: WavetableSource,
     pub frame_size: u16,
     pub table_position: f32,
@@ -163,6 +219,7 @@ impl WavetableState {
     /// Explicit empty silent state (unbound slot, 0 asset references).
     pub const fn empty() -> Self {
         Self {
+            mix: OscillatorMix::INITIAL,
             source: WavetableSource::Empty,
             frame_size: DEFAULT_WAVETABLE_FRAME_SIZE,
             table_position: 0.0,
@@ -175,6 +232,11 @@ impl WavetableState {
     }
 
     pub fn validate(self) -> Result<(), DeviceContractError> {
+        for (descriptor, value) in DESCRIPTORS[5..TARGET_COUNT].iter().zip(self.mix.0) {
+            descriptor
+                .validate(ParameterValue::Float(value))
+                .map_err(|_| DeviceContractError::MalformedState)?;
+        }
         let frame_size = usize::from(self.frame_size);
         if (self.source == WavetableSource::BasicShapes
             && self.frame_size != DEFAULT_WAVETABLE_FRAME_SIZE)
@@ -207,9 +269,9 @@ impl WavetableState {
         out.try_reserve_exact(PAYLOAD_BYTES)
             .map_err(|_| DeviceContractError::MalformedState)?;
         out.extend_from_slice(if self.source == WavetableSource::BasicShapes {
-            b"HWF2"
+            b"HWF3"
         } else {
-            b"HWT2"
+            b"HWT3"
         });
         out.push(interp_to_u8(self.interpolation));
         out.push(self.voice_limit);
@@ -220,6 +282,9 @@ impl WavetableState {
         out.extend_from_slice(&self.gain.to_le_bytes());
         out.extend_from_slice(&self.attack_seconds.to_le_bytes());
         out.extend_from_slice(&self.release_seconds.to_le_bytes());
+        for value in self.mix.0 {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
         Ok(out)
     }
 
@@ -232,10 +297,12 @@ impl WavetableState {
             (1, Some(magic)) if magic == PAYLOAD_MAGIC_V1 => false,
             (2, Some(b"HWT2")) => false,
             (2, Some(b"HWF2")) => true,
-            (1 | 2, _) => return Err(DeviceContractError::MalformedState),
+            (3, Some(b"HWT3")) => false,
+            (3, Some(b"HWF3")) => true,
+            (1..=3, _) => return Err(DeviceContractError::MalformedState),
             _ => return Err(DeviceContractError::UnsupportedStateVersion),
         };
-        if payload.len() != PAYLOAD_BYTES {
+        if payload.len() != if version == 3 { PAYLOAD_BYTES } else { 28 } {
             return Err(DeviceContractError::MalformedState);
         }
         let interpolation = interp_from_u8(payload[4])?;
@@ -257,7 +324,12 @@ impl WavetableState {
             f32::from_le_bytes([payload[20], payload[21], payload[22], payload[23]]);
         let release_seconds =
             f32::from_le_bytes([payload[24], payload[25], payload[26], payload[27]]);
+        let mut mix = OscillatorMix::INITIAL;
+        for (dst, bytes) in mix.0.iter_mut().zip(payload[28..].chunks_exact(4)) {
+            *dst = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        }
         let state = Self {
+            mix,
             source,
             frame_size,
             table_position,

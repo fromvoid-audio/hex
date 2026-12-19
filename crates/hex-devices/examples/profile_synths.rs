@@ -89,6 +89,7 @@ fn make_wavetable_runtime(
         attack_seconds: 0.002,
         release_seconds: 0.5,
         interpolation: WavetableInterpolation::CubicHermite,
+        mix: Default::default(),
         voice_limit: 32,
     }
     .to_native_with_asset(DeviceAssetReference { slot, asset })

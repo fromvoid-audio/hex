@@ -109,13 +109,25 @@ fn exercise(cx: &mut TestAppContext, name: &str, class: NativeDeviceClass) {
         if native.parameters.is_empty() {
             return None;
         }
+        if name == "wavetable" && id == stock {
+            return Some(bounds("wavetable-scan".into()).expect("stock stack").size);
+        }
         Some(
             bounds(format!("device-row-{}-0", device.value()))
                 .expect("first control row")
                 .size,
         )
     };
-    assert_eq!(render(&mut cx.new_app(), stock), render(cx, package));
+    let native_size = render(&mut cx.new_app(), stock);
+    let package_size = render(cx, package);
+    if name == "wavetable" {
+        for size in [native_size, package_size] {
+            let size = size.unwrap();
+            assert!(size.width > px(0.) && size.height > px(0.));
+        }
+    } else {
+        assert_eq!(native_size, package_size);
+    }
     if class == NativeDeviceClass::Instrument {
         let registry = hex_devices::native_instrument_registry().unwrap();
         let pitch = |id| registry.definition(id).unwrap().supports_per_note_pitch();

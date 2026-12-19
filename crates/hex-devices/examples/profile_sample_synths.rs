@@ -108,6 +108,7 @@ fn main() {
             attack_seconds: 0.002,
             release_seconds: 0.05,
             interpolation: interp,
+            mix: Default::default(),
             voice_limit: 16,
         }
         .to_native_with_asset(wt_asset_ref)

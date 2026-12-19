@@ -2,12 +2,12 @@
 
 use super::bank::{Bank, Tables};
 use super::runtime::WavetableInstrumentRuntime;
-use super::state::WavetableSource;
 use super::state::{
     ATTACK, DEFAULT_MAX_EVENTS_PER_BLOCK, DESCRIPTORS, GAIN, INTERPOLATION, MAX_WAVETABLE_EVENTS,
     MAX_WAVETABLE_VOICES, RELEASE, TABLE_POSITION, VOICE_LIMIT, WAVETABLE_STATE_VERSION,
     WAVETABLE_TYPE_ID, WavetableState, interp_from_u8, interp_to_u8, map_wavetable_error,
 };
+use super::state::{OscillatorMix, TARGET_COUNT, WavetableSource};
 use crate::wavetable::{
     MAX_SAMPLE_RATE, MIN_SAMPLE_RATE, PreparedWavetableSource, WavetableInterpolation,
     WavetableLimits, step_from_frequency,
@@ -27,16 +27,25 @@ pub static WAVETABLE_DEFINITION: WavetableDefinition = WavetableDefinition;
 
 pub struct WavetableDefinition;
 
+pub(super) fn mix_index(id: ParameterId) -> Option<usize> {
+    let index = (id.value() as usize).checked_sub(7)?;
+    (index < super::state::MIX_COUNT).then_some(index)
+}
+
 impl WavetableDefinition {
     pub(super) fn parameter_semantics(
         parameter: ParameterId,
     ) -> Option<hex_lattice_contract::ParameterSemantics> {
         use hex_lattice_contract::{ParameterModulation, ParameterSemantics};
         match parameter {
-            TABLE_POSITION | GAIN | ATTACK | RELEASE => Some(ParameterSemantics {
-                modulation: ParameterModulation::SampleRate,
-                ..crate::parameter_binding::SCALAR_ENVELOPE
-            }),
+            id if matches!(id, TABLE_POSITION | GAIN | ATTACK | RELEASE)
+                || mix_index(id).is_some() =>
+            {
+                Some(ParameterSemantics {
+                    modulation: ParameterModulation::SampleRate,
+                    ..crate::parameter_binding::SCALAR_ENVELOPE
+                })
+            }
             INTERPOLATION => Some(ParameterSemantics {
                 modulation: ParameterModulation::SampleRate,
                 ..crate::parameter_binding::CHOICE_ENVELOPE
@@ -83,6 +92,7 @@ impl NativeDeviceMetadata for WavetableDefinition {
                 Ok(Self::parameter_semantics(parameter))
             }
             VOICE_LIMIT => Ok(None),
+            id if mix_index(id).is_some() => Ok(Self::parameter_semantics(id)),
             _ => Err(DeviceContractError::UnknownParameter),
         }
     }
@@ -125,7 +135,9 @@ impl NativeDeviceMetadata for WavetableDefinition {
                 authored.interpolation,
             )))),
             VOICE_LIMIT => Ok(ParameterValue::Float(f32::from(authored.voice_limit))),
-            _ => Err(DeviceContractError::UnknownParameter),
+            id => mix_index(id)
+                .map(|i| ParameterValue::Float(authored.mix.0[i]))
+                .ok_or(DeviceContractError::UnknownParameter),
         }
     }
 
@@ -135,16 +147,11 @@ impl NativeDeviceMetadata for WavetableDefinition {
         parameter: ParameterId,
         value: ParameterValue,
     ) -> Result<NativeDeviceState, DeviceContractError> {
-        let index = match parameter {
-            TABLE_POSITION => 0,
-            GAIN => 1,
-            ATTACK => 2,
-            RELEASE => 3,
-            INTERPOLATION => 4,
-            VOICE_LIMIT => 5,
-            _ => return Err(DeviceContractError::UnknownParameter),
-        };
-        DESCRIPTORS[index].validate(value)?;
+        DESCRIPTORS
+            .iter()
+            .find(|d| d.id == parameter)
+            .ok_or(DeviceContractError::UnknownParameter)?
+            .validate(value)?;
         let mut authored = WavetableState::from_native(state)?;
         match (parameter, value) {
             (TABLE_POSITION, ParameterValue::Float(v)) => authored.table_position = v,
@@ -162,6 +169,9 @@ impl NativeDeviceMetadata for WavetableDefinition {
                     return Err(DeviceContractError::InvalidParameterValue);
                 }
                 authored.voice_limit = rounded as u8;
+            }
+            (id, ParameterValue::Float(v)) => {
+                authored.mix.0[mix_index(id).ok_or(DeviceContractError::UnknownParameter)?] = v
             }
             _ => return Err(DeviceContractError::InvalidParameterValue),
         }
@@ -266,6 +276,7 @@ fn prepare_wavetable(
 
     let factory = PreparedWavetableInstrumentRuntime {
         source,
+        mix: authored.mix,
         output_sample_rate: context.sample_rate,
         table_position: f64::from(authored.table_position),
         master_gain: f64::from(authored.gain),
@@ -350,6 +361,7 @@ enum Source {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PreparedWavetableInstrumentRuntime {
     source: Source,
+    pub(super) mix: OscillatorMix,
     pub(super) output_sample_rate: u32,
     pub(super) table_position: f64,
     pub(super) master_gain: f64,
@@ -390,7 +402,7 @@ impl PreparedWavetableInstrumentRuntime {
 
 impl PreparedMutableInstrumentRuntime for PreparedWavetableInstrumentRuntime {
     fn parameter_automation_descriptors(&self) -> &[ParameterDescriptor] {
-        &DESCRIPTORS[..5]
+        &DESCRIPTORS[..TARGET_COUNT]
     }
 
     fn parameter_modulation_semantics(

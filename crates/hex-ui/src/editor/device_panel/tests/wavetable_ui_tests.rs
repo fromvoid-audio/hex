@@ -31,6 +31,12 @@ fn wavetable_scan_drag_commits_once_and_expands_in_place(cx: &mut TestAppContext
     let stack = visual
         .debug_bounds("wavetable-scan")
         .expect("wavetable stack");
+    let second = visual
+        .debug_bounds("wavetable-scan-b")
+        .expect("oscillator b stack");
+    assert!(second.left() >= stack.right());
+    assert!(second.size.width >= px(150.));
+    let initial_b = visual.debug_bounds("wavetable-scan-marker-b").unwrap();
     let initial = visual
         .debug_bounds("wavetable-scan-marker")
         .expect("scan marker");
@@ -40,6 +46,10 @@ fn wavetable_scan_drag_commits_once_and_expands_in_place(cx: &mut TestAppContext
     visual.simulate_mouse_move(moved, Some(MouseButton::Left), Modifiers::default());
     visual.run_until_parked();
     let preview = visual.debug_bounds("wavetable-scan-marker").unwrap();
+    assert_eq!(
+        visual.debug_bounds("wavetable-scan-marker-b").unwrap(),
+        initial_b
+    );
     assert!(preview.left() > initial.left());
     visual.simulate_mouse_up(moved, MouseButton::Left, Modifiers::default());
     // Hold service events until multiple repaints have completed.
@@ -95,6 +105,22 @@ fn wavetable_scan_drag_commits_once_and_expands_in_place(cx: &mut TestAppContext
         });
         assert_eq!(current(cx), expected);
     }
+
+    let before_b = hex_devices::wavetable::WavetableState::from_native(&current(cx)).unwrap();
+    let start = visual.debug_bounds("wavetable-scan-b").unwrap().center();
+    let end = point(start.x, start.y - px(16.));
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    pump_until(&editor, cx, |v| {
+        v.worker_requests_pending == 0
+            && v.pending_requests.is_empty()
+            && v.device_panel.gesture.snapshot().is_none()
+    });
+    let after_b = hex_devices::wavetable::WavetableState::from_native(&current(cx)).unwrap();
+    assert_eq!(before_b.table_position, after_b.table_position);
+    assert_ne!(before_b.mix, after_b.mix);
 
     visual.simulate_resize(size(px(720.), px(530.)));
     visual.run_until_parked();

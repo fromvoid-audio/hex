@@ -144,10 +144,13 @@ impl WavetableInstrumentRuntime {
 
     fn sample_targets_at(
         prepared: &PreparedWavetableInstrumentRuntime,
-        base: [ParameterValue; 5],
+        base: [ParameterValue; TARGET_COUNT],
         values: &dyn NativeParameterAutomation,
         offset: usize,
-    ) -> ([ParameterValue; 5], PreparedWavetableInstrumentRuntime) {
+    ) -> (
+        [ParameterValue; TARGET_COUNT],
+        PreparedWavetableInstrumentRuntime,
+    ) {
         let mut effective = *prepared;
         let mut targets = base;
         if let Some(ParameterValue::Float(pos)) = values.value_at(TABLE_POSITION, offset)
@@ -186,6 +189,14 @@ impl WavetableInstrumentRuntime {
         {
             targets[4] = ParameterValue::Choice(raw);
             effective.interpolation = interp;
+        }
+        for (i, descriptor) in DESCRIPTORS[5..TARGET_COUNT].iter().enumerate() {
+            if let Some(value @ ParameterValue::Float(v)) = values.value_at(descriptor.id, offset)
+                && descriptor.validate(value).is_ok()
+            {
+                effective.mix.0[i] = v;
+                targets[5 + i] = value;
+            }
         }
         (targets, effective)
     }
@@ -349,6 +360,18 @@ impl WavetableInstrumentRuntime {
                             if let Some(mut voice) = active[slot_idx] {
                                 let gain_entry = gain_indices[k].map(|gi| &gains[gi]);
                                 let voice_midi_gain = midi_gain * voice.pressure_gain();
+                                if eff_prepared.mix != OscillatorMix::INITIAL {
+                                    let alive = Self::render_mix(
+                                        &ctx,
+                                        view,
+                                        &mut voice,
+                                        mixer::Gain::Held(gain_entry, chunk_start),
+                                        chunk_acc,
+                                    );
+                                    active[slot_idx] = alive.then_some(voice);
+                                    continue;
+                                }
+                                voice.advance_muted_phases(run_len as u64);
                                 let alive = if !factory && voice.timbre == 0 {
                                     let voice_ctx = VoiceChunkContext {
                                         midi_gain: voice_midi_gain,
@@ -401,6 +424,21 @@ impl WavetableInstrumentRuntime {
                         }
                         for &slot_idx in &fading_indices[..fading_len] {
                             if let Some(mut fv) = fading[slot_idx] {
+                                if eff_prepared.mix != OscillatorMix::INITIAL {
+                                    let alive = Self::render_mix(
+                                        &ctx,
+                                        view,
+                                        &mut fv.voice,
+                                        mixer::Gain::Stolen(
+                                            fv.fade_start_age,
+                                            fv.frozen_occurrence_gain,
+                                        ),
+                                        chunk_acc,
+                                    );
+                                    fading[slot_idx] = alive.then_some(fv);
+                                    continue;
+                                }
+                                fv.voice.advance_muted_phases(run_len as u64);
                                 let voice_midi_gain = midi_gain * fv.voice.pressure_gain();
                                 let band;
                                 let voice_ctx = if factory {
@@ -629,7 +667,7 @@ impl MutableInstrumentRuntime for WavetableInstrumentRuntime {
 
 impl InstrumentParameterRuntime for WavetableInstrumentRuntime {
     fn descriptors(&self) -> &[ParameterDescriptor] {
-        &DESCRIPTORS[..5]
+        &DESCRIPTORS[..TARGET_COUNT]
     }
 
     fn parameter_modulation_semantics(
@@ -643,7 +681,7 @@ impl InstrumentParameterRuntime for WavetableInstrumentRuntime {
         &self,
         output: &mut [Option<ParameterValue>],
     ) -> Result<(), NativeInstrumentRuntimeError> {
-        if output.len() != 5 {
+        if output.len() != TARGET_COUNT {
             return Err(NativeInstrumentRuntimeError::InvalidParameterAutomation);
         }
         for (dst, src) in output.iter_mut().zip(self.last_targets) {
