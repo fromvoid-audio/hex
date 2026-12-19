@@ -353,6 +353,9 @@ fn stereo_wavetable_mix_reopens_and_renders_without_callback_allocations() {
     let mut state = synth.default_state().unwrap();
     for (id, choice) in [
         (A_WARP, 1),
+        (hex_devices::wavetable::UNISON, 1),
+        (hex_devices::wavetable::STACK_COUNT, 6),
+        (hex_devices::wavetable::VOICE_MODE, 1),
         (hex_devices::wavetable::ROUTES[0][0], 4),
         (hex_devices::wavetable::ROUTES[0][1], 5),
         (B_BANK, 6),

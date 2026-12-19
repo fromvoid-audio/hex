@@ -27,11 +27,15 @@
 //!     Both stages default to bypass when migrating earlier patches.
 //!   - **v6 (212 bytes):** HWF6/HWT6 add ADSR, contours and signed depths.
 //!     Earlier patches retain linear attack/release, unity sustain and no motion.
-//!   - **v7 (348 bytes, current):** HWF7/HWT7 append two LFOs and eight routes.
+//!   - **v7 (348 bytes):** HWF7/HWT7 append two LFOs and eight routes.
 //!     All modulation routes start disconnected for earlier patches.
-//!   - Version 0 and versions > 7 are explicitly rejected (`UnsupportedStateVersion`).
+//!   - **v8 (372 bytes, current):** HWF8/HWT8 add mono, glide and stereo stacks.
+//!     Earlier patches retain polyphonic single-oscillator-pair playback.
+//!   - Version 0 and versions > 8 are explicitly rejected (`UnsupportedStateVersion`).
 
 mod bank;
+mod unison;
+pub use unison::{Strand, stack};
 mod envelope;
 pub use envelope::Envelope;
 mod filters;
@@ -48,11 +52,11 @@ pub use runtime::{WavetableInstrumentRuntime, lfo_wave};
 pub use state::{
     A_AMOUNT, A_BANK, A_COARSE, A_FINE, A_LEVEL, A_PAN, A_WARP, ATTACK, B_AMOUNT, B_BANK, B_COARSE,
     B_FINE, B_LEVEL, B_PAN, B_POSITION, B_WARP, DEFAULT_WAVETABLE_FRAME_SIZE,
-    DEFAULT_WAVETABLE_VOICES, ENVELOPES, F1_CUTOFF, F1_DRIVE, F1_MODE, F1_RES, F1_SLOPE, F2_CUTOFF,
-    F2_DRIVE, F2_MODE, F2_RES, F2_SLOPE, FILTER_DEPTH, GAIN, INTERPOLATION, LFOS, LINK,
-    MAX_WAVETABLE_EVENTS, MAX_WAVETABLE_VOICES, OscillatorMix, RELEASE, ROUTES, ROUTING,
-    SCAN_DEPTH, SUB_LEVEL, TABLE_POSITION, VOICE_LIMIT, WAVETABLE_STATE_VERSION, WAVETABLE_TYPE_ID,
-    WavetableSource, WavetableState,
+    DEFAULT_WAVETABLE_VOICES, DETUNE, ENVELOPES, F1_CUTOFF, F1_DRIVE, F1_MODE, F1_RES, F1_SLOPE,
+    F2_CUTOFF, F2_DRIVE, F2_MODE, F2_RES, F2_SLOPE, FILTER_DEPTH, GAIN, GLIDE, INTERPOLATION, LFOS,
+    LINK, MAX_WAVETABLE_EVENTS, MAX_WAVETABLE_VOICES, OscillatorMix, RELEASE, ROUTES, ROUTING,
+    SCAN_DEPTH, STACK_COUNT, SUB_LEVEL, TABLE_POSITION, UNISON, VOICE_LIMIT, VOICE_MODE,
+    WAVETABLE_STATE_VERSION, WAVETABLE_TYPE_ID, WIDTH, WavetableSource, WavetableState,
 };
 
 #[cfg(test)]

@@ -7,7 +7,7 @@ use hex_lattice_contract::{
 };
 
 pub const WAVETABLE_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.wavetable");
-pub const WAVETABLE_STATE_VERSION: u32 = 7;
+pub const WAVETABLE_STATE_VERSION: u32 = 8;
 pub const MAX_WAVETABLE_VOICES: usize = 32;
 pub const DEFAULT_WAVETABLE_VOICES: u8 = 16;
 pub const DEFAULT_WAVETABLE_FRAME_SIZE: u16 = 256;
@@ -32,7 +32,7 @@ pub const VOICE_LIMIT: ParameterId = ParameterId::from_static(6);
 
 const INTERPOLATION_LABELS: [&str; 2] = ["linear", "cubic hermite"];
 
-pub(super) const MIX_COUNT: usize = 80;
+pub(super) const MIX_COUNT: usize = 86;
 pub(super) const TARGET_COUNT: usize = 5 + MIX_COUNT;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -250,7 +250,13 @@ const DESTS: [&str; 11] = [
     "a level",
     "b level",
 ];
-pub(super) const DESCRIPTORS: [ParameterDescriptor; TARGET_COUNT + 1] = [
+pub const VOICE_MODE: ParameterId = ParameterId::from_static(87);
+pub const GLIDE: ParameterId = ParameterId::from_static(88);
+pub const UNISON: ParameterId = ParameterId::from_static(89);
+pub const STACK_COUNT: ParameterId = ParameterId::from_static(90);
+pub const DETUNE: ParameterId = ParameterId::from_static(91);
+pub const WIDTH: ParameterId = ParameterId::from_static(92);
+pub(super) static DESCRIPTORS: [ParameterDescriptor; TARGET_COUNT + 1] = [
     ParameterDescriptor {
         id: TABLE_POSITION,
         label: hex_lattice_contract::ParameterLabel::from_static("table position"),
@@ -390,6 +396,20 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; TARGET_COUNT + 1] = [
     choice(ROUTES[7][0], "route 8 source", &SOURCES),
     choice(ROUTES[7][1], "route 8 target", &DESTS),
     scalar(ROUTES[7][2], "route 8 depth", -1., 1., 0.),
+    choice(VOICE_MODE, "voice mode", &["poly", "mono"]),
+    scalar(GLIDE, "glide", 0., 5., 0.),
+    choice(
+        UNISON,
+        "unison",
+        &["off", "classic", "shimmer", "fifths", "octaves"],
+    ),
+    choice(
+        STACK_COUNT,
+        "stack voices",
+        &["2", "3", "4", "5", "6", "7", "8"],
+    ),
+    scalar(DETUNE, "detune", 0., 1., 0.24),
+    scalar(WIDTH, "width", 0., 1., 0.85),
     ParameterDescriptor {
         id: VOICE_LIMIT,
         label: hex_lattice_contract::ParameterLabel::from_static("voice limit"),
@@ -524,9 +544,9 @@ impl WavetableState {
         out.try_reserve_exact(PAYLOAD_BYTES)
             .map_err(|_| DeviceContractError::MalformedState)?;
         out.extend_from_slice(if self.source == WavetableSource::BasicShapes {
-            b"HWF7"
+            b"HWF8"
         } else {
-            b"HWT7"
+            b"HWT8"
         });
         out.push(interp_to_u8(self.interpolation));
         out.push(self.voice_limit);
@@ -562,7 +582,9 @@ impl WavetableState {
             (6, Some(b"HWF6")) => true,
             (7, Some(b"HWT7")) => false,
             (7, Some(b"HWF7")) => true,
-            (1..=7, _) => return Err(DeviceContractError::MalformedState),
+            (8, Some(b"HWT8")) => false,
+            (8, Some(b"HWF8")) => true,
+            (1..=8, _) => return Err(DeviceContractError::MalformedState),
             _ => return Err(DeviceContractError::UnsupportedStateVersion),
         };
         if payload.len()
@@ -572,6 +594,7 @@ impl WavetableState {
                 4 => 92,
                 5 => 140,
                 6 => 212,
+                7 => 348,
                 _ => PAYLOAD_BYTES,
             }
         {

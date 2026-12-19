@@ -14,6 +14,7 @@ pub(super) enum Page {
     Filters,
     Envelopes,
     Matrix,
+    Voices,
 }
 
 pub(super) fn width(view: &EditorView, device: DeviceId) -> f32 {
@@ -54,6 +55,7 @@ pub(super) fn render_body(
         (Page::Filters, "filters", "wavetable-filter-tab"),
         (Page::Envelopes, "env", "wavetable-env-tab"),
         (Page::Matrix, "matrix", "wavetable-matrix-tab"),
+        (Page::Voices, "voices", "wavetable-voice-tab"),
     ] {
         let active = page == target;
         rail = rail.child(
@@ -169,6 +171,17 @@ pub(super) fn render_body(
             f64::from(value(phase)),
         )
     });
+    let voicing = (page == Page::Voices).then(|| {
+        let mode = value(wt::UNISON) as u32;
+        let mono = value(wt::VOICE_MODE) == 1.;
+        let lanes = wt::stack(
+            mode,
+            value(wt::STACK_COUNT) as usize + 2,
+            f64::from(value(wt::DETUNE)),
+            f64::from(value(wt::WIDTH)),
+        );
+        (mono, mode, lanes)
+    });
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Instrument,
         type_id: model.type_id,
@@ -249,6 +262,105 @@ pub(super) fn render_body(
                 .w(px(84.))
                 .flex_shrink_0(),
         );
+    if let Some((mono, style, (lanes, count))) = voicing {
+        let menu = ControlPresentation::CompactWideSelector;
+        let mut settings = div()
+            .flex()
+            .flex_col()
+            .h_full()
+            .justify_between()
+            .child(
+                row()
+                    .child(heading("mode"))
+                    .child(control(wt::VOICE_MODE, "mode", menu, None)),
+            )
+            .child(
+                row()
+                    .child(heading("unison"))
+                    .child(control(wt::UNISON, "unison", menu, None)),
+            );
+        if style != 0 {
+            settings = settings.child(row().child(heading("stack voices")).child(control(
+                wt::STACK_COUNT,
+                "voices",
+                menu,
+                None,
+            )));
+        }
+        let mut dials = row();
+        if mono {
+            dials = dials.child(control(wt::GLIDE, "glide", dial, Some(Codec::Seconds)));
+        }
+        if style != 0 {
+            dials = dials
+                .child(control(wt::DETUNE, "detune", dial, Some(Codec::Percent)))
+                .child(control(wt::WIDTH, "width", dial, Some(Codec::Percent)));
+        }
+        let title = row()
+            .child(heading(if mono { "last held note" } else { "polyphonic" }))
+            .child(heading("stereo spread"));
+        let plot = div()
+            .size_full()
+            .debug_selector(|| "wavetable-spread".into())
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let at = |x: f32, y: f32| {
+                            point(
+                                bounds.origin.x + bounds.size.width * x,
+                                bounds.origin.y + bounds.size.height * y,
+                            )
+                        };
+                        let mut grid = PathBuilder::stroke(px(1.));
+                        for x in [0.06, 0.28, 0.5, 0.72, 0.94] {
+                            grid.move_to(at(x, 0.06));
+                            grid.line_to(at(x, 0.94));
+                        }
+                        grid.move_to(at(0.06, 0.5));
+                        grid.line_to(at(0.94, 0.5));
+                        if let Ok(path) = grid.build() {
+                            window.paint_path(path, gpui::Hsla::from(rgb(wave)).opacity(0.32));
+                        }
+                        let extent = if style >= 3 { 13. } else { 1.4 };
+                        for lane in &lanes[..count] {
+                            let x = 0.5 + lane.pan as f32 * 0.44;
+                            let y = 0.5 - 0.42 * (12. * lane.ratio.log2() as f32 / extent);
+                            let mut line = PathBuilder::stroke(px(1.5));
+                            line.move_to(at(0.5, 0.5));
+                            line.line_to(at(x, y));
+                            if let Ok(path) = line.build() {
+                                window.paint_path(path, rgb(accent));
+                            }
+                            let pos = at(x, y);
+                            window.paint_quad(
+                                gpui::fill(
+                                    Bounds::new(
+                                        point(pos.x - px(4.), pos.y - px(4.)),
+                                        gpui::size(px(8.), px(8.)),
+                                    ),
+                                    rgb(accent),
+                                )
+                                .corner_radii(px(4.)),
+                            );
+                        }
+                    },
+                )
+                .size_full(),
+            );
+        let axis = row()
+            .child(heading("left"))
+            .child(heading("pitch offset"))
+            .child(heading("right"));
+        return body
+            .child(
+                device_composition::dense_rail(theme, settings.child(dials))
+                    .w(px(250.))
+                    .flex_shrink_0(),
+            )
+            .child(device_composition::plot_column(theme, title, plot, axis))
+            .child(output);
+    }
     if page == Page::Matrix {
         let mut matrix = div().flex().flex_col().h_full().justify_between();
         for (i, [source, target, depth]) in wt::ROUTES.iter().copied().enumerate() {
