@@ -25,6 +25,11 @@ pub(super) fn render_body(
     let theme = theme::ActiveTheme::get(cx);
     let id = device.id();
     let expanded = view.device_panel.expanded_wavetable == Some(id);
+    let filters = view.device_panel.wavetable_filters == Some(id);
+    let rate = view
+        .state
+        .as_ref()
+        .map_or(48000, |s| s.project.sample_rate());
     let source = wt::WavetableState::from_native(device.state()).map(|s| s.source);
     let mut value = |parameter| {
         model
@@ -61,6 +66,28 @@ pub(super) fn render_body(
     };
     let shape_a = shape(wt::A_BANK, wt::A_WARP, wt::A_AMOUNT);
     let shape_b = shape(wt::B_BANK, wt::B_WARP, wt::B_AMOUNT);
+    let linked = value(wt::LINK) == 1.;
+    let cutoff_b = if linked { wt::F1_CUTOFF } else { wt::F2_CUTOFF };
+    let responses = filters.then(|| {
+        let mut response = |mode, cutoff, res, slope| {
+            let hz = value(cutoff);
+            (
+                wt::Filter::new(
+                    rate,
+                    value(mode) as u32,
+                    hz,
+                    value(res),
+                    value(slope) as u32,
+                    0.,
+                ),
+                hz,
+            )
+        };
+        [
+            response(wt::F1_MODE, wt::F1_CUTOFF, wt::F1_RES, wt::F1_SLOPE),
+            response(wt::F2_MODE, cutoff_b, wt::F2_RES, wt::F2_SLOPE),
+        ]
+    });
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Instrument,
         type_id: model.type_id,
@@ -87,70 +114,147 @@ pub(super) fn render_body(
             .unwrap_or_else(|| div().child(theme::text("unavailable")))
     };
     let dial = ControlPresentation::CompactDial;
-    let mut oscillator_controls = |[scan, coarse, fine, pan, level, amount]: [ParameterId; 6]| {
-        let small = ControlPresentation::MicroDial;
-        [
-            control(scan, "position", small, Some(Codec::Percent)),
-            control(coarse, "coarse", small, None),
-            control(fine, "fine", small, None),
-            control(pan, "pan", small, Some(Codec::Balance)),
-            control(level, "level", small, Some(Codec::Percent)),
-            control(amount, "warp", small, Some(Codec::Percent)),
-        ]
-    };
-    let controls_a = oscillator_controls([
-        wt::TABLE_POSITION,
-        wt::A_COARSE,
-        wt::A_FINE,
-        wt::A_PAN,
-        wt::A_LEVEL,
-        wt::A_AMOUNT,
-    ]);
-    let controls_b = oscillator_controls([
-        wt::B_POSITION,
-        wt::B_COARSE,
-        wt::B_FINE,
-        wt::B_PAN,
-        wt::B_LEVEL,
-        wt::B_AMOUNT,
-    ]);
-    let mut header = |name, bank, mode, bank_tag: &'static str, warp_tag: &'static str| {
-        let bank = match source {
-            Ok(wt::WavetableSource::BasicShapes) => {
-                control(bank, "bank", ControlPresentation::CompactWideSelector, None)
-                    .debug_selector(move || bank_tag.into())
-            }
-            Ok(wt::WavetableSource::Asset(_)) => div().child(theme::text("sample table")),
-            _ => div().child(theme::text("empty table")),
+    let ((header_a, controls_a), (header_b, controls_b)) = if filters {
+        let mut section = |name: &'static str,
+                           [mode, cutoff, res, slope, drive]: [ParameterId; 5],
+                           linked_cutoff| {
+            let title = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(4.))
+                .text_size(px(10.))
+                .text_color(rgb(theme::color_in(theme, PaletteRole::Muted)))
+                .child(theme::text(name))
+                .child(control(
+                    mode,
+                    "mode",
+                    ControlPresentation::CompactWideSelector,
+                    None,
+                ))
+                .child(control(
+                    slope,
+                    "slope",
+                    ControlPresentation::CompactSelector,
+                    None,
+                ));
+            let frequency = if linked_cutoff {
+                div()
+                    .text_size(px(10.))
+                    .text_color(rgb(theme::color_in(theme, PaletteRole::Muted)))
+                    .child(theme::text("linked to 1"))
+            } else {
+                control(cutoff, "cutoff", dial, Some(Codec::Hertz))
+            };
+            let mut controls = vec![
+                frequency,
+                control(res, "res", dial, Some(Codec::Percent)),
+                control(drive, "drive", dial, Some(Codec::Percent)),
+            ];
+            controls.push(if mode == wt::F1_MODE {
+                control(
+                    wt::ROUTING,
+                    "routing",
+                    ControlPresentation::CompactWideSelector,
+                    None,
+                )
+            } else {
+                control(wt::LINK, "link", ControlPresentation::CompactSelector, None)
+            });
+            (title, controls)
         };
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(4.))
-            .text_size(px(10.))
-            .text_color(rgb(theme::color_in(theme, PaletteRole::Muted)))
-            .child(theme::text(name))
-            .child(bank)
-            .child(
-                control(mode, "warp", ControlPresentation::CompactSelector, None)
-                    .debug_selector(move || warp_tag.into()),
-            )
+        (
+            section(
+                "filter 1",
+                [
+                    wt::F1_MODE,
+                    wt::F1_CUTOFF,
+                    wt::F1_RES,
+                    wt::F1_SLOPE,
+                    wt::F1_DRIVE,
+                ],
+                false,
+            ),
+            section(
+                "filter 2",
+                [
+                    wt::F2_MODE,
+                    wt::F2_CUTOFF,
+                    wt::F2_RES,
+                    wt::F2_SLOPE,
+                    wt::F2_DRIVE,
+                ],
+                linked,
+            ),
+        )
+    } else {
+        let mut oscillator_controls = |[scan, coarse, fine, pan, level, amount]: [ParameterId;
+                                           6]| {
+            let small = ControlPresentation::MicroDial;
+            [
+                control(scan, "position", small, Some(Codec::Percent)),
+                control(coarse, "coarse", small, None),
+                control(fine, "fine", small, None),
+                control(pan, "pan", small, Some(Codec::Balance)),
+                control(level, "level", small, Some(Codec::Percent)),
+                control(amount, "warp", small, Some(Codec::Percent)),
+            ]
+        };
+        let controls_a = oscillator_controls([
+            wt::TABLE_POSITION,
+            wt::A_COARSE,
+            wt::A_FINE,
+            wt::A_PAN,
+            wt::A_LEVEL,
+            wt::A_AMOUNT,
+        ]);
+        let controls_b = oscillator_controls([
+            wt::B_POSITION,
+            wt::B_COARSE,
+            wt::B_FINE,
+            wt::B_PAN,
+            wt::B_LEVEL,
+            wt::B_AMOUNT,
+        ]);
+        let mut header = |name, bank, mode, bank_tag: &'static str, warp_tag: &'static str| {
+            let bank = match source {
+                Ok(wt::WavetableSource::BasicShapes) => {
+                    control(bank, "bank", ControlPresentation::CompactWideSelector, None)
+                        .debug_selector(move || bank_tag.into())
+                }
+                Ok(wt::WavetableSource::Asset(_)) => div().child(theme::text("sample table")),
+                _ => div().child(theme::text("empty table")),
+            };
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(4.))
+                .text_size(px(10.))
+                .text_color(rgb(theme::color_in(theme, PaletteRole::Muted)))
+                .child(theme::text(name))
+                .child(bank)
+                .child(
+                    control(mode, "warp", ControlPresentation::CompactSelector, None)
+                        .debug_selector(move || warp_tag.into()),
+                )
+        };
+        let header_a = header(
+            "osc a",
+            wt::A_BANK,
+            wt::A_WARP,
+            "wavetable-bank-a",
+            "wavetable-warp-a",
+        );
+        let header_b = header(
+            "osc b",
+            wt::B_BANK,
+            wt::B_WARP,
+            "wavetable-bank-b",
+            "wavetable-warp-b",
+        );
+        ((header_a, controls_a.into()), (header_b, controls_b.into()))
     };
-    let header_a = header(
-        "osc a",
-        wt::A_BANK,
-        wt::A_WARP,
-        "wavetable-bank-a",
-        "wavetable-warp-a",
-    );
-    let header_b = header(
-        "osc b",
-        wt::B_BANK,
-        wt::B_WARP,
-        "wavetable-bank-b",
-        "wavetable-warp-b",
-    );
     let sub = control(wt::SUB_LEVEL, "sub", dial, Some(Codec::Percent));
     let gain = control(wt::GAIN, "gain", dial, Some(Codec::AmplitudeDb));
     let attack_dial = control(wt::ATTACK, "attack", dial, Some(Codec::Seconds));
@@ -170,6 +274,25 @@ pub(super) fn render_body(
     let accent = theme::color_in(theme, PaletteRole::WarmAccent);
     let wave = theme::color_in(theme, PaletteRole::Waveform);
     let muted = theme::color_in(theme, PaletteRole::Muted);
+    let drag = |mut graph: Div, parameter| {
+        if let Some(ParameterControl::Float { entity, .. }) =
+            view.device_panel.controls.get(&ParameterKey {
+                device: id,
+                parameter,
+            })
+        {
+            let entity = entity.clone();
+            graph = graph.cursor(gpui::CursorStyle::ResizeUpDown).on_mouse_down(
+                MouseButton::Left,
+                move |event, window, cx| {
+                    entity.update(cx, |control, cx| {
+                        control.control_mouse_down(event, window, cx)
+                    });
+                },
+            );
+        }
+        graph
+    };
     let make_graph = |parameter,
                       position: f32,
                       selector: &'static str,
@@ -229,40 +352,56 @@ pub(super) fn render_body(
                     },
                 ));
         }
-        if let Some(ParameterControl::Float { entity, .. }) =
-            view.device_panel.controls.get(&ParameterKey {
-                device: id,
-                parameter,
-            })
-        {
-            let entity = entity.clone();
-            graph = graph.cursor(gpui::CursorStyle::ResizeUpDown).on_mouse_down(
-                MouseButton::Left,
-                move |event, window, cx| {
-                    entity.update(cx, |control, cx| {
-                        control.control_mouse_down(event, window, cx)
-                    });
-                },
-            );
-        }
-        graph
+        drag(graph, parameter)
     };
-    let graph_a = make_graph(
-        wt::TABLE_POSITION,
-        position,
-        "wavetable-scan",
-        "wavetable-scan-marker",
-        accent,
-        shape_a,
-    );
-    let graph_b = make_graph(
-        wt::B_POSITION,
-        position_b,
-        "wavetable-scan-b",
-        "wavetable-scan-marker-b",
-        theme::color_in(theme, PaletteRole::Primary),
-        shape_b,
-    );
+    let (graph_a, graph_b) = if let Some([a, b]) = responses {
+        let plot = |parameter, (filter, hz): (wt::Filter, f32), selector: &'static str, color| {
+            drag(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .debug_selector(move || selector.into())
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                paint_response(bounds, window, filter, hz, color, wave);
+                            },
+                        )
+                        .size_full(),
+                    ),
+                parameter,
+            )
+        };
+        (
+            plot(wt::F1_CUTOFF, a, "wavetable-filter-1", accent),
+            plot(
+                cutoff_b,
+                b,
+                "wavetable-filter-2",
+                theme::color_in(theme, PaletteRole::Primary),
+            ),
+        )
+    } else {
+        let graph_a = make_graph(
+            wt::TABLE_POSITION,
+            position,
+            "wavetable-scan",
+            "wavetable-scan-marker",
+            accent,
+            shape_a,
+        );
+        let graph_b = make_graph(
+            wt::B_POSITION,
+            position_b,
+            "wavetable-scan-b",
+            "wavetable-scan-marker-b",
+            theme::color_in(theme, PaletteRole::Primary),
+            shape_b,
+        );
+        (graph_a, graph_b)
+    };
     let heading = |name: &'static str| {
         div()
             .text_size(px(10.))
@@ -289,7 +428,19 @@ pub(super) fn render_body(
             view.device_panel.expanded_wavetable = (!expanded).then_some(id);
             cx.notify();
         }));
-    let oscillator = |header: Div, graph: Div, controls: [Div; 6]| {
+    let tab = div()
+        .id(("wavetable-filter-tab", id.value()))
+        .debug_selector(|| "wavetable-filter-tab".into())
+        .cursor_pointer()
+        .text_size(px(10.))
+        .text_color(rgb(accent))
+        .px(px(4.))
+        .child(theme::text(if filters { "oscillators" } else { "filters" }))
+        .on_click(cx.listener(move |view, _, _, cx| {
+            view.device_panel.wavetable_filters = (!filters).then_some(id);
+            cx.notify();
+        }));
+    let section = |header: Div, graph: Div, controls: Vec<Div>| {
         div()
             .flex()
             .flex_col()
@@ -344,8 +495,12 @@ pub(super) fn render_body(
     device_composition::body(theme)
         .gap(px(5.))
         .py(px(3.))
-        .child(oscillator(header_a.child(switch), graph_a, controls_a))
-        .child(oscillator(header_b, graph_b, controls_b))
+        .child(section(
+            header_a.child(tab).child(switch),
+            graph_a,
+            controls_a,
+        ))
+        .child(section(header_b, graph_b, controls_b))
         .child(
             device_composition::dense_rail(theme, amp)
                 .w(px(150.))
@@ -435,4 +590,52 @@ fn paint_stack(
             window.paint_path(path, color);
         }
     }
+}
+
+/// Show the linear response at the project's rate. The drive saturator
+/// is level-dependent and is intentionally excluded.
+fn paint_response(
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    filter: wt::Filter,
+    hz: f32,
+    color: u32,
+    grid: u32,
+) {
+    let w = f32::from(bounds.size.width);
+    let h = f32::from(bounds.size.height);
+    let xy = |x: f32, y: f32| point(bounds.origin.x + px(x * w), bounds.origin.y + px(y * h));
+    let mut lines = PathBuilder::stroke(px(1.));
+    for f in [100_f32, 1000., 10000.] {
+        let t = (f / 20.).log10() / 3.;
+        lines.move_to(xy(t, 0.));
+        lines.line_to(xy(t, 1.));
+    }
+    lines.move_to(xy(0., 0.25));
+    lines.line_to(xy(1., 0.25));
+    if let Ok(path) = lines.build() {
+        window.paint_path(path, gpui::Hsla::from(rgb(grid)).opacity(0.28));
+    }
+    let mut path = PathBuilder::stroke(px(1.7));
+    let y =
+        |f| (0.25 - 20. * filter.magnitude(f).max(0.0001).log10() as f32 / 64.).clamp(0.02, 0.98);
+    path.move_to(xy(0., y(20.)));
+    for i in 1..=192 {
+        let t = i as f32 / 192.;
+        path.line_to(xy(t, y(20. * 1000f64.powf(f64::from(t)))));
+    }
+    if let Ok(path) = path.build() {
+        window.paint_path(path, rgb(color));
+    }
+    let at = xy((hz / 20.).log10() / 3., y(f64::from(hz)));
+    window.paint_quad(
+        gpui::fill(
+            Bounds::new(
+                point(at.x - px(3.), at.y - px(3.)),
+                gpui::size(px(6.), px(6.)),
+            ),
+            rgb(color),
+        )
+        .corner_radii(px(3.)),
+    );
 }

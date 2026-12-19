@@ -38,7 +38,14 @@ impl WavetableDefinition {
     ) -> Option<hex_lattice_contract::ParameterSemantics> {
         use hex_lattice_contract::{ParameterModulation, ParameterSemantics};
         match parameter {
-            INTERPOLATION | super::A_BANK | super::B_BANK | super::A_WARP | super::B_WARP => {
+            id if id == INTERPOLATION
+                || mix_index(id).is_some_and(|i| {
+                    matches!(
+                        DESCRIPTORS[5 + i].kind,
+                        hex_lattice_contract::ParameterKind::Choice { .. }
+                    )
+                }) =>
+            {
                 Some(ParameterSemantics {
                     modulation: ParameterModulation::SampleRate,
                     ..crate::parameter_binding::CHOICE_ENVELOPE

@@ -157,4 +157,27 @@ fn wavetable_scan_drag_commits_once_and_expands_in_place(cx: &mut TestAppContext
             && v.device_panel.gesture.snapshot().is_none()
     });
     assert_ne!(current(cx), before);
+
+    let before = current(cx);
+    let switch = visual
+        .debug_bounds("wavetable-filter-tab")
+        .expect("filter tab")
+        .center();
+    visual.simulate_click(switch, Modifiers::default());
+    visual.run_until_parked();
+    let first = visual.debug_bounds("wavetable-filter-1").expect("filter 1");
+    let second = visual.debug_bounds("wavetable-filter-2").expect("filter 2");
+    assert!(first.size.height > px(20.) && first.right() <= second.left());
+    let start = first.center();
+    let end = point(start.x, start.y + px(25.));
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    pump_until(&editor, cx, |v| {
+        v.worker_requests_pending == 0
+            && v.pending_requests.is_empty()
+            && v.device_panel.gesture.snapshot().is_none()
+    });
+    assert_ne!(current(cx), before);
 }

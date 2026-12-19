@@ -7,6 +7,7 @@ use crate::wavetable::{WavetableInterpolation, instrument::bank::Tables};
 impl ActiveVoice {
     // Preserve phase when a later automation span brings B or the sub into the mix.
     pub(super) fn advance_muted_phases(&mut self, frames: u64) {
+        self.filters = Default::default();
         self.phase_b = self
             .phase_b
             .wrapping_add(self.effective_step.wrapping_mul(frames));
@@ -113,6 +114,7 @@ impl WavetableInstrumentRuntime {
             b_warp,
             a_amount,
             b_amount,
+            ..,
         ] = p.mix.0;
         let timbre = 0.5 * f64::from(voice.timbre) / 127.;
         let a = Oscillator::new(
@@ -137,6 +139,7 @@ impl WavetableInstrumentRuntime {
                 amount: f64::from(b_amount),
             },
         );
+        let filters = super::super::filters::Pair::new(p.output_sample_rate, p.mix);
         let scale = f64::from(voice.velocity) / 127.
             * p.master_gain
             * ctx.midi_gain
@@ -161,8 +164,9 @@ impl WavetableInstrumentRuntime {
                 0.
             };
             voice.sub_phase = voice.sub_phase.wrapping_add(voice.effective_step / 2);
+            let pair = filters.process(&mut voice.filters, sample_a, sample_b, sub);
             for channel in 0..2 {
-                dst[channel] += (sample_a[channel] + sample_b[channel] + sub) * level;
+                dst[channel] += pair[channel] * level;
             }
             voice.age = voice.age.saturating_add(1);
             if voice

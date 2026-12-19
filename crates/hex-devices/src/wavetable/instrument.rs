@@ -21,11 +21,15 @@
 //!     immutable factory bank with no asset references.
 //!   - **v3 (68 bytes):** HWF3 and HWT3 append ten mix scalars. Older
 //!     states retain unity A, centered tuning, muted B and muted sub.
-//!   - **v4 (92 bytes, current):** HWF4 and HWT4 append two bank choices and
+//!   - **v4 (92 bytes):** HWF4 and HWT4 append two bank choices and
 //!     two warp mode/depth pairs. Earlier patches retain basic shapes and no warp.
-//!   - Version 0 and versions > 4 are explicitly rejected (`UnsupportedStateVersion`).
+//!   - **v5 (140 bytes, current):** HWF5/HWT5 add two filters, routing and link.
+//!     Both stages default to bypass when migrating earlier patches.
+//!   - Version 0 and versions > 5 are explicitly rejected (`UnsupportedStateVersion`).
 
 mod bank;
+mod filters;
+pub use filters::Filter;
 mod definition;
 mod runtime;
 mod state;
@@ -38,9 +42,10 @@ pub use runtime::WavetableInstrumentRuntime;
 pub use state::{
     A_AMOUNT, A_BANK, A_COARSE, A_FINE, A_LEVEL, A_PAN, A_WARP, ATTACK, B_AMOUNT, B_BANK, B_COARSE,
     B_FINE, B_LEVEL, B_PAN, B_POSITION, B_WARP, DEFAULT_WAVETABLE_FRAME_SIZE,
-    DEFAULT_WAVETABLE_VOICES, GAIN, INTERPOLATION, MAX_WAVETABLE_EVENTS, MAX_WAVETABLE_VOICES,
-    OscillatorMix, RELEASE, SUB_LEVEL, TABLE_POSITION, VOICE_LIMIT, WAVETABLE_STATE_VERSION,
-    WAVETABLE_TYPE_ID, WavetableSource, WavetableState,
+    DEFAULT_WAVETABLE_VOICES, F1_CUTOFF, F1_DRIVE, F1_MODE, F1_RES, F1_SLOPE, F2_CUTOFF, F2_DRIVE,
+    F2_MODE, F2_RES, F2_SLOPE, GAIN, INTERPOLATION, LINK, MAX_WAVETABLE_EVENTS,
+    MAX_WAVETABLE_VOICES, OscillatorMix, RELEASE, ROUTING, SUB_LEVEL, TABLE_POSITION, VOICE_LIMIT,
+    WAVETABLE_STATE_VERSION, WAVETABLE_TYPE_ID, WavetableSource, WavetableState,
 };
 
 #[cfg(test)]

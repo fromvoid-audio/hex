@@ -177,7 +177,7 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         patched
     );
     let mut invalid_factory = patched.payload().to_vec();
-    invalid_factory[..4].copy_from_slice(b"HWF4");
+    invalid_factory[..4].copy_from_slice(b"HWF5");
     assert_eq!(
         WavetableState::decode_payload(&invalid_factory),
         Err(DeviceContractError::MalformedState)
@@ -186,7 +186,7 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         WavetableState::decode_versioned(1, patched.payload()),
         Err(DeviceContractError::MalformedState)
     );
-    let newer = NativeDeviceState::new(WAVETABLE_TYPE_ID, 5, patched.payload().to_vec())
+    let newer = NativeDeviceState::new(WAVETABLE_TYPE_ID, 6, patched.payload().to_vec())
         .unwrap()
         .with_asset_references(patched.asset_references().to_vec())
         .unwrap();
@@ -1123,7 +1123,18 @@ fn version_two_factory_preserves_single_oscillator_and_rejects_bad_mix() {
     .unwrap();
     let migrated = WAVETABLE_DEFINITION.migrate_state(&old).unwrap();
     assert_eq!(migrated, WAVETABLE_DEFINITION.default_state().unwrap());
-    assert_eq!(migrated.state_version(), 4);
+    assert_eq!(migrated.state_version(), 5);
+    let mut history = migrated.payload()[..92].to_vec();
+    history[..4].copy_from_slice(b"HWF4");
+    history[68..72].copy_from_slice(&3f32.to_le_bytes());
+    let fourth = NativeDeviceState::new(WAVETABLE_TYPE_ID, 4, history).unwrap();
+    let expected = WAVETABLE_DEFINITION
+        .patch_parameter(&migrated, A_BANK, ParameterValue::Choice(3))
+        .unwrap();
+    assert_eq!(
+        WAVETABLE_DEFINITION.migrate_state(&fourth).unwrap(),
+        expected
+    );
     let mut previous = migrated.payload()[..68].to_vec();
     previous[..4].copy_from_slice(b"HWF3");
     previous[48..52].copy_from_slice(&0.75f32.to_le_bytes());
@@ -1228,4 +1239,86 @@ fn banks_and_warp_change_only_the_selected_channel() {
             );
         }
     }
+}
+
+#[test]
+fn dual_filters_route_split_parallel_and_serial_with_independent_history() {
+    let def = &WAVETABLE_DEFINITION;
+    let tuning = TuningTable::default();
+    let resources = &EMPTY_DEVICE_RESOURCES;
+    let ctx = DevicePreparationContext {
+        sample_rate: 48000,
+        tuning: &tuning,
+        resources,
+    };
+    let set = |patch: &NativeDeviceState, label: &str, v| {
+        let id = def
+            .descriptors()
+            .iter()
+            .find(|p| p.label.as_str() == label)
+            .unwrap_or_else(|| panic!("missing {label}"))
+            .id;
+        def.patch_parameter(patch, id, v).unwrap()
+    };
+    let mut patch = def.default_state().unwrap();
+    for (name, v) in [
+        ("a pan", -1.),
+        ("b pan", 1.),
+        ("b level", 1.),
+        ("filter 1 cutoff", 55.),
+        ("filter 2 cutoff", 9000.),
+    ] {
+        patch = set(&patch, name, ParameterValue::Float(v));
+    }
+    let render = |state: &NativeDeviceState, route, split| {
+        let state = set(state, "filter routing", ParameterValue::Choice(route));
+        let recalled = def.migrate_state(&state).unwrap();
+        assert_eq!(state, recalled);
+        let mut rt = def
+            .prepare_instrument(&recalled, &ctx)
+            .unwrap()
+            .prepare_mutable_runtime()
+            .unwrap()
+            .unwrap()
+            .create_runtime();
+        let mut out = vec![[0.; 2]; 4800];
+        let event = NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 69,
+            velocity: 127,
+        };
+        for (i, dst) in out.chunks_mut(split).enumerate() {
+            rt.process_block(
+                if i == 0 {
+                    std::slice::from_ref(&event)
+                } else {
+                    &[]
+                },
+                dst,
+                resources,
+            );
+        }
+        out
+    };
+    let dry = render(&patch, 0, 4800);
+    patch = set(&patch, "filter 1 mode", ParameterValue::Choice(1));
+    let split = render(&patch, 2, 4800);
+    assert_eq!(split, render(&patch, 2, 37));
+    let serial = render(&patch, 0, 4800);
+    let parallel = render(&patch, 1, 4800);
+    for i in 2400..4800 {
+        assert_eq!(dry[i][1], split[i][1]);
+        assert!(split[i][0].abs() < 0.03);
+        assert_eq!(serial[i], [split[i][0]; 2]);
+        assert!((parallel[i][1] - 0.5 * (dry[i][1] + split[i][0])).abs() < 1e-6);
+    }
+    patch = set(&patch, "filter 2 mode", ParameterValue::Choice(1));
+    assert!(
+        render(&patch, 2, 4800)[2400..]
+            .iter()
+            .any(|f| f[1].abs() > 0.9)
+    );
+    patch = set(&patch, "cutoff link", ParameterValue::Choice(1));
+    assert!(render(&patch, 2, 4800).iter().all(|f| f[0] == f[1]));
 }
