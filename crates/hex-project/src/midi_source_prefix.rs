@@ -16,31 +16,35 @@ pub(crate) fn apply(
     if notes.is_empty() || notes.len() > crate::MAX_NOTES {
         return Err(Invalid("invalid midi update batch size"));
     }
-    if prefix == BeatTime::ZERO
-        || notes
-            .iter()
-            .map(|note| note.start)
-            .min()
-            .is_none_or(|start| start >= prefix)
-    {
-        return Err(Invalid(
-            "negative midi authoring needs a positive prefix containing an authored note",
-        ));
-    }
-    let original = project.midi_clip(clip).ok_or(Invalid(
-        "negative note movement requires an arrangement midi clip",
-    ))?;
-    let original_volume = original.volume().clone();
-    let source = project.midi_source_mut(clip)?;
-    source.prepend(prefix)?;
-    let volume = original_volume.shifted(prefix, source.source_length())?;
-    project.replace_midi_clip_volume(clip, volume)?;
+    prepend(project, clip, prefix, notes.iter().map(|n| n.start).min())?;
     // Reuse stable-ID, active-state and same-pitch overwrite semantics, including
     // a possible rightward extension in this same private Editor candidate.
     crate::midi::apply(
         project,
         crate::MidiCommand::UpdateMidiNotesWithSourceExtent { clip, notes },
     )
+}
+
+pub(crate) fn prepend(
+    project: &mut Project,
+    clip: ClipId,
+    prefix: BeatTime,
+    earliest: Option<BeatTime>,
+) -> Result<(), Invalid> {
+    if prefix == BeatTime::ZERO || earliest.is_none_or(|start| start >= prefix) {
+        return Err(Invalid(
+            "negative midi authoring needs a positive prefix containing an authored note",
+        ));
+    }
+    let original_volume = project
+        .midi_clip_volume(clip)
+        .ok_or(Invalid("midi clip no longer exists"))?
+        .clone();
+    let source = project.midi_source_mut(clip)?;
+    source.prepend(prefix)?;
+    let volume = original_volume.shifted(prefix, source.source_length())?;
+    project.replace_midi_clip_volume(clip, volume)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -193,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn invalid_note_and_console_target_cannot_publish_a_partial_translation() {
+    fn duplicate_and_foreign_note_ids_cannot_publish_a_partial_translation() {
         let (mut e, clip, held, moved) = fixture();
         let Created::Scene(scene) = e
             .execute(Command::from(crate::ClipCommand::AddScene {
@@ -235,6 +239,79 @@ mod tests {
             assert!(!candidate.can_undo());
         }
     }
+    #[test]
+    fn insert_across_both_edges_translates_once_and_undo_restores_source() {
+        let (mut editor, arrangement, _, _) = fixture();
+        let Created::Scene(scene) = editor
+            .execute(Command::from(crate::ClipCommand::AddScene {
+                name: "console".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("scene")
+        };
+        let Created::SessionClip(console) = editor
+            .execute(Command::from(
+                crate::ClipCommand::CopyArrangementMidiToSession {
+                    source: arrangement,
+                    scene,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("console")
+        };
+        for clip in [console, arrangement] {
+            let before = editor.project().clone();
+            let original = before.midi_source(clip).unwrap().notes()[0].id();
+            let insert = [0, 6].map(|start| crate::MidiNoteInsert {
+                start: beat(start),
+                duration: beat(1),
+                active: true,
+                pitch: 52,
+                channel: 0,
+                velocity: 100,
+            });
+            editor
+                .execute(Command::from(
+                    crate::MidiCommand::EditMidiNotesWithSourcePrefix {
+                        clip,
+                        prefix: beat(1),
+                        remove: vec![],
+                        insert: insert.to_vec(),
+                    },
+                ))
+                .unwrap();
+            let after = editor.project().clone();
+            let source = after.midi_source(clip).unwrap();
+            assert_eq!(source.source_start(), beat(1));
+            assert_eq!(source.source_length(), beat(7));
+            assert_eq!(source.notes().len(), 4);
+            assert_eq!(
+                source
+                    .notes()
+                    .iter()
+                    .find(|note| note.id() == original)
+                    .unwrap()
+                    .start(),
+                beat(1)
+            );
+            assert_eq!(Project::from_snapshot(after.snapshot()).unwrap(), after);
+            assert!(editor.undo());
+            // Undo keeps the ID allocator monotonic. Compare both complete clip owners.
+            assert_eq!(
+                editor.project().midi_clip(arrangement),
+                before.midi_clip(arrangement)
+            );
+            assert_eq!(
+                editor.project().session_midi_clip(console),
+                before.session_midi_clip(console)
+            );
+            assert!(editor.redo());
+            assert_eq!(editor.project(), &after);
+        }
+    }
+
     #[test]
     fn invalid_prefixes_refuse_atomically() {
         let (e, clip, _, moved) = fixture();

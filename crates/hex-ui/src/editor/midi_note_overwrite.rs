@@ -61,7 +61,7 @@ impl EditorView {
         if let Some(preview) = self.displayed_midi_stroke_preview() {
             return MidiNoteOverwriteGeometry::new(&preview.inserted).map(Some);
         }
-        if let Some(note) = self.displayed_midi_creation() {
+        if let Some((note, _)) = self.displayed_midi_creation() {
             return MidiNoteOverwriteGeometry::new(&[note]).map(Some);
         }
         Ok(None)
@@ -72,6 +72,7 @@ pub(super) fn retained_geometry(
     scene: &MidiScene,
     note: NoteGeometry,
     preview: Option<&MidiNoteOverwriteGeometry>,
+    prefix: u64,
 ) -> Option<NoteGeometry> {
     let Some(preview) = preview else {
         return Some(note);
@@ -79,7 +80,7 @@ pub(super) fn retained_geometry(
     let duration = preview
         .retained_duration(
             note.pitch,
-            BeatTime::from_raw(note.start),
+            BeatTime::from_raw(note.start.checked_add(prefix)?),
             BeatTime::from_raw(note.duration),
         )?
         .raw();

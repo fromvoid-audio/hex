@@ -272,6 +272,11 @@ pub(super) fn paint_roll_content(
             }
         }
     }
+    let insert_prefix = draw_stroke
+        .as_ref()
+        .map(|s| s.source_prefix)
+        .or_else(|| draw_creation.map(|(_, prefix)| prefix))
+        .unwrap_or(0);
     for note in canvas_scene.notes() {
         if draw_selected.binary_search(&note.id).is_ok()
             || draw_stroke
@@ -291,6 +296,7 @@ pub(super) fn paint_roll_content(
             &canvas_scene,
             *note,
             draw_overwrite.as_ref(),
+            insert_prefix,
         ) else {
             continue;
         };
@@ -338,6 +344,7 @@ pub(super) fn paint_roll_content(
             &canvas_scene,
             note,
             draw_overwrite.as_ref(),
+            insert_prefix,
         ) else {
             continue;
         };
@@ -373,7 +380,7 @@ pub(super) fn paint_roll_content(
     for (index, mut note) in draw_stroke
         .iter()
         .flat_map(|stroke| stroke.inserted.iter().copied())
-        .chain(draw_creation)
+        .chain(draw_creation.map(|(note, _)| note))
         .enumerate()
     {
         let Some(duration) = draw_overwrite
@@ -385,11 +392,11 @@ pub(super) fn paint_roll_content(
             continue;
         };
         note.duration = duration;
-        if let Some(rect) = canvas_scene.insert_geometry(note) {
+        if let Some(rect) = canvas_scene.rebased_insert_geometry(note, insert_prefix) {
             let x = rect.x * width;
             let right = (rect.x + rect.width) * width;
             let (y, note_height) = note_band(rect.y);
-            let start = i128::from(note.start.raw());
+            let start = i128::from(note.start.raw()) - i128::from(insert_prefix);
             let end = start + i128::from(note.duration.raw());
             let ends = (
                 start >= beat_start,

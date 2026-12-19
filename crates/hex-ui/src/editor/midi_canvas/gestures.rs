@@ -165,11 +165,6 @@ impl EditorView {
 
     pub(super) fn update_midi_copy_modifier(&mut self, copy: bool) -> bool {
         if copy && let Some(note) = self.midi_editor.note_gesture {
-            if note.source_prefix > 0 {
-                self.midi_editor.note_gesture = None;
-                self.error = Some("copying a note before source zero is not available".into());
-                return true;
-            }
             match crate::editor::midi_group_drag::GroupGesture::from_note_copy(
                 note,
                 self.midi_editor.selection.epoch(),
@@ -187,17 +182,6 @@ impl EditorView {
                     return true;
                 }
             }
-        }
-        if copy
-            && self
-                .midi_editor
-                .group_gesture
-                .as_ref()
-                .is_some_and(|gesture| gesture.source_prefix() > 0)
-        {
-            self.midi_editor.group_gesture = None;
-            self.error = Some("copying notes before source zero is not available".into());
-            return true;
         }
         self.midi_editor
             .group_gesture

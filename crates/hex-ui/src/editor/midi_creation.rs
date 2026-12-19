@@ -26,6 +26,7 @@ struct CaptureKey {
 }
 
 pub(super) struct Creation {
+    pub(super) prefix: u64,
     context: StrokeContext,
     down_x: f32,
     dragged: bool,
@@ -97,10 +98,17 @@ impl EditorView {
         let Some(length) = context.authoring_length() else {
             return false;
         };
+        let Some(mut prefix) = context.authoring_prefix() else {
+            return false;
+        };
+        if note.start.raw() >= prefix {
+            note.start = BeatTime::from_raw(note.start.raw() - prefix);
+            prefix = 0;
+        }
         let current = self.current_stroke_context(context.bounds, modifiers);
         if !context.bounds.is_valid()
             || !x.is_finite()
-            || note.start.raw() >= length
+            || note.start.raw() >= length + prefix
             || note.duration.raw() == 0
             || note.start.raw().checked_add(note.duration.raw()).is_none()
             || self.edit_pending()
@@ -127,11 +135,12 @@ impl EditorView {
         let down_raw = midi_drag::beat_at_point(
             x,
             [b.x, b.y, b.width, b.height],
-            context.view_start,
+            context.view_start + i128::from(prefix),
             context.view_span,
         )
         .unwrap_or(note.start.raw());
         let creation = Creation {
+            prefix,
             context,
             down_x: x,
             dragged: false,
@@ -314,8 +323,12 @@ impl EditorView {
             creation.preview.duration = duration;
             return changed;
         }
-        let Some(raw) = midi_drag::beat_at_point(x, bounds, current.view_start, current.view_span)
-        else {
+        let Some(raw) = midi_drag::beat_at_point(
+            x,
+            bounds,
+            current.view_start + i128::from(creation.prefix),
+            current.view_span,
+        ) else {
             self.midi_editor.creation = None;
             return true;
         };
@@ -364,7 +377,14 @@ impl EditorView {
                 .active_matches_bank(creation.context.clip, &[(note.pitch, note.velocity)]);
             let grows =
                 note.start.raw().saturating_add(note.duration.raw()) > creation.context.clip_length;
-            let command = if grows {
+            let command = if creation.prefix > 0 {
+                Command::from(hex_project::MidiCommand::EditMidiNotesWithSourcePrefix {
+                    clip: creation.context.clip,
+                    prefix: BeatTime::from_raw(creation.prefix),
+                    remove: Vec::new(),
+                    insert: vec![note],
+                })
+            } else if grows {
                 Command::from(hex_project::MidiCommand::EditMidiNotesWithSourceExtent {
                     clip: creation.context.clip,
                     remove: Vec::new(),
@@ -382,7 +402,7 @@ impl EditorView {
             };
             self.submit_midi_drag_preview_with_audition(
                 creation.context.clip,
-                super::midi_pending_drag::Frozen::Creation(note),
+                super::midi_pending_drag::Frozen::Creation((note, creation.prefix)),
                 command,
                 already_auditioned,
             );

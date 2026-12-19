@@ -67,6 +67,24 @@ impl StrokeContext {
             .and_then(|end| u64::try_from(end.max(i128::from(self.clip_length))).ok())
     }
 
+    /// Grid-aligned working origin for unsigned note coordinates. Only commit
+    /// the translation if the completed gesture actually inserts before zero.
+    pub fn authoring_prefix(self) -> Option<u64> {
+        if self.view_start >= 0 {
+            return Some(0);
+        }
+        let (_, prefix) = crate::midi_viewport_grid::source_prefix(
+            self.view_start,
+            u64::MAX - self.authoring_length()?,
+            self.view_start,
+            self.view_span,
+            self.grid
+                .step_raw()
+                .unwrap_or(hex_project::BeatTime::ONE.raw()),
+        )?;
+        Some(prefix)
+    }
+
     fn is_valid(self) -> bool {
         self.minimum_gate > 0
             && self.view_span > 0
@@ -84,6 +102,7 @@ impl StrokeContext {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StrokePoint {
+    /// Pointer time including the working origin from StrokeContext::authoring_prefix.
     pub beat_raw: u64,
     pub pitch: u8,
 }
@@ -111,6 +130,7 @@ pub enum StrokeError {
 
 #[derive(Default)]
 pub struct StrokePreview {
+    pub source_prefix: u64,
     pub removed: Vec<NoteId>,
     pub inserted: Vec<MidiNoteInsert>,
 }
@@ -130,6 +150,7 @@ enum Action {
 pub struct MidiStroke {
     context: StrokeContext,
     authoring_length: u64,
+    source_prefix: u64,
     intervals: Vec<Interval>,
     prefix_max_end: Vec<u64>,
     pitch_ranges: [(usize, usize); 128],
@@ -170,8 +191,12 @@ impl MidiStroke {
         if !context.is_valid() || clip_length == 0 || context.clip_length != clip_length {
             return Err(StrokeError::InvalidContext);
         }
+        let prefix = context
+            .authoring_prefix()
+            .ok_or(StrokeError::InvalidContext)?;
         let clip_length = context
             .authoring_length()
+            .and_then(|length| length.checked_add(prefix))
             .ok_or(StrokeError::InvalidContext)?;
         validate_point(down, clip_length)?;
         if baseline.len() > MAX_NOTES {
@@ -198,10 +223,11 @@ impl MidiStroke {
             time: 0,
             pitch: down.pitch,
         };
-        let index = build_interval_index(&baseline, context.clip_length)?;
+        let index = build_interval_index(&baseline, context.clip_length, prefix)?;
         let mut stroke = Self {
             context,
             authoring_length: clip_length,
+            source_prefix: prefix,
             intervals: index.intervals,
             prefix_max_end: index.prefix_max_end,
             pitch_ranges: index.pitch_ranges,
@@ -363,6 +389,22 @@ impl MidiStroke {
         if remove.is_empty() && insert.is_empty() {
             return Ok(None);
         }
+        let prefix = self.source_prefix;
+        if insert.iter().any(|note| note.start.raw() < prefix) {
+            return Ok(Some(Command::from(
+                hex_project::MidiCommand::EditMidiNotesWithSourcePrefix {
+                    clip: self.context.clip,
+                    prefix: hex_project::BeatTime::from_raw(prefix),
+                    remove,
+                    insert,
+                },
+            )));
+        }
+        if prefix > 0 {
+            for note in &mut insert {
+                note.start = hex_project::BeatTime::from_raw(note.start.raw() - prefix);
+            }
+        }
         let grows = insert.iter().any(|note| {
             note.start.raw().saturating_add(note.duration.raw()) > self.context.clip_length
         });
@@ -394,7 +436,10 @@ impl MidiStroke {
     }
 
     fn refresh_preview(&mut self) -> Result<(), StrokeError> {
-        let mut preview = StrokePreview::default();
+        let mut preview = StrokePreview {
+            source_prefix: self.source_prefix,
+            ..StrokePreview::default()
+        };
         preview
             .removed
             .try_reserve_exact(self.active.len())

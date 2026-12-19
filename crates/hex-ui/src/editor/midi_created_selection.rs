@@ -65,6 +65,7 @@ impl EditorView {
             MidiCommand::AddMidiNotes { clip, notes } if !notes.is_empty() => *clip,
             MidiCommand::EditMidiNotes { clip, insert, .. }
             | MidiCommand::EditMidiNotesWithSourceExtent { clip, insert, .. }
+            | MidiCommand::EditMidiNotesWithSourcePrefix { clip, insert, .. }
                 if !insert.is_empty() =>
             {
                 *clip

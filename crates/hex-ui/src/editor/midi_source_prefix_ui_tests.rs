@@ -396,3 +396,142 @@ fn negative_keyboard_nudge_uses_one_history_edit_and_exact_origin_ack(cx: &mut T
         });
     }
 }
+
+#[gpui::test]
+fn copy_drag_before_source_zero_preserves_original(cx: &mut TestAppContext) {
+    let (mut visual, editor, _environment, clip) = fixture(cx);
+    let half = BeatTime::from_ratio(1, 2).unwrap();
+    editor.update(&mut visual, |v, _| {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: half,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100
+            }
+        ))));
+    });
+    pump(&editor, &mut visual);
+    let original = editor.update(&mut visual, |v, cx| {
+        v.midi_editor.piano_beat_start = -i128::from(BeatTime::ONE.raw());
+        cx.notify();
+        v.state
+            .as_ref()
+            .unwrap()
+            .project
+            .midi_source(clip)
+            .unwrap()
+            .notes()[0]
+            .id()
+    });
+    visual.run_until_parked();
+    let down = position(&editor, &mut visual, 0.75, 60);
+    let roll = visual.debug_bounds("midi-note-roll").unwrap();
+    let end = down - point((roll.size.width - px(2.0)) / 4.0, px(0.0));
+    let alt = Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    visual.simulate_mouse_down(down, MouseButton::Left, alt);
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), alt);
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        let group = v.midi_editor.group_gesture.as_ref().unwrap();
+        assert!(group.is_copy());
+        assert_eq!(
+            group.preview(original).unwrap().start + half.raw(),
+            group.source_prefix()
+        );
+    });
+    visual.simulate_mouse_up(end, MouseButton::Left, alt);
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let project = &v.state.as_ref().unwrap().project;
+        let source = project.midi_source(clip).unwrap();
+        assert_eq!(source.notes().len(), 2);
+        let copy = source.notes().iter().find(|n| n.id() != original).unwrap();
+        assert_eq!(copy.start().raw() + half.raw(), source.source_start().raw());
+        assert_eq!(
+            project.midi_note(original).unwrap().start().raw(),
+            source.source_start().raw() + half.raw()
+        );
+    });
+}
+
+#[gpui::test]
+fn create_notes_outside_both_edges_by_double_click(cx: &mut TestAppContext) {
+    check_creation(cx, false);
+}
+#[gpui::test]
+fn create_notes_outside_both_edges_by_drawing(cx: &mut TestAppContext) {
+    check_creation(cx, true);
+}
+fn check_creation(cx: &mut TestAppContext, draw: bool) {
+    use super::super::creation_tests::double_down;
+    use crate::editor::midi_drag::MidiGrid;
+
+    for left in [true, false] {
+        let cx = &mut cx.new_app();
+        let (mut visual, editor, _environment, clip) = fixture(cx);
+        let one = BeatTime::ONE.raw();
+        let before = editor.update(&mut visual, |v, cx| {
+            v.midi_editor.draw_mode = draw;
+            v.midi_editor.snap_grid = MidiGrid::Sixteenth;
+            v.midi_editor.piano_beat_start = -i128::from(one * 2);
+            v.midi_editor.piano_beat_span = BeatTime::from_quarters(8).unwrap();
+            cx.notify();
+            v.state.as_ref().unwrap().project.clone()
+        });
+        visual.run_until_parked();
+        let roll = visual.debug_bounds("midi-note-roll").unwrap();
+        let at = point(
+            // Aim inside the first sixteenth of the target beat, clear of the roll inset.
+            roll.left() + roll.size.width * if left { 0.13 } else { 0.88 },
+            roll.center().y,
+        );
+        if draw {
+            visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        } else {
+            double_down(&mut visual, at, Modifiers::default());
+        }
+        visual.run_until_parked();
+        let held = bodies(&editor, &mut visual);
+        assert_eq!(held.len(), 1);
+        visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        repaint(&editor, &mut visual);
+        assert_eq!(bodies(&editor, &mut visual), held);
+        pump(&editor, &mut visual);
+        assert_eq!(bodies(&editor, &mut visual), held);
+        let after = editor.read_with(&visual, |v, _| {
+            let project = &v.state.as_ref().unwrap().project;
+            let old = before.midi_clip(clip).unwrap();
+            let new = project.midi_clip(clip).unwrap();
+            assert_eq!((new.start(), new.length()), (old.start(), old.length()));
+            let source = project.midi_source(clip).unwrap();
+            assert_eq!(source.notes().len(), 1);
+            let onset = i128::from(source.notes()[0].start().raw())
+                - i128::from(source.source_start().raw());
+            assert_eq!(onset, i128::from(one) * if left { -1 } else { 5 });
+            assert_eq!(
+                new.loop_end().raw() - new.loop_start().raw(),
+                old.loop_end().raw() - old.loop_start().raw()
+            );
+            project.snapshot()
+        });
+        visual.simulate_keystrokes("cmd-z");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(
+                v.state.as_ref().unwrap().project.midi_clip(clip),
+                before.midi_clip(clip)
+            );
+        });
+        visual.simulate_keystrokes("cmd-shift-z");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.state.as_ref().unwrap().project.snapshot(), after)
+        });
+    }
+}

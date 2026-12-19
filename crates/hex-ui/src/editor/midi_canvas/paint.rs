@@ -37,7 +37,7 @@ pub(super) struct RollPaintInput {
         crate::editor::midi_group_drag::GroupGesture,
     )>,
     pub(super) draw_stroke: Option<std::sync::Arc<crate::editor::midi_stroke::StrokePreview>>,
-    pub(super) draw_creation: Option<hex_project::MidiNoteInsert>,
+    pub(super) draw_creation: Option<(hex_project::MidiNoteInsert, u64)>,
     pub(super) draw_live_recorded: Vec<(hex_project::MidiNoteInsert, bool)>,
     pub(super) draw_marquee: Option<crate::editor::midi_selection::Marquee>,
     pub(super) draw_marker: Option<u64>,

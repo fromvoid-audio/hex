@@ -61,7 +61,7 @@ pub(super) fn geometry(
     channel: u8,
     velocity: u8,
 ) -> Option<NoteGeometry> {
-    let rect = insert_geometry(key, start, duration, pitch)?;
+    let rect = insert_geometry(key, i128::from(start), duration, pitch)?;
     Some(NoteGeometry {
         id,
         active: true,
@@ -81,12 +81,11 @@ pub(super) fn geometry(
 
 pub(super) fn insert_geometry(
     key: SceneKey,
-    start: u64,
+    start: i128,
     duration: u64,
     pitch: u8,
 ) -> Option<InsertGeometry> {
     let view_end = key.beat_start.checked_add(i128::from(key.beat_span))?;
-    let start = i128::from(start);
     let end = start.checked_add(i128::from(duration))?;
     if key.beat_span == 0
         || key.beat_start != clamp_start(key.beat_start, key.beat_span)

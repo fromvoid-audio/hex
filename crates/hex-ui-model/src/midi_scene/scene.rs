@@ -152,7 +152,20 @@ impl MidiScene {
     }
 
     pub fn insert_geometry(&self, note: MidiNoteInsert) -> Option<InsertGeometry> {
-        insert_geometry(self.key, note.start.raw(), note.duration.raw(), note.pitch)
+        self.rebased_insert_geometry(note, 0)
+    }
+
+    pub fn rebased_insert_geometry(
+        &self,
+        note: MidiNoteInsert,
+        prefix: u64,
+    ) -> Option<InsertGeometry> {
+        insert_geometry(
+            self.key,
+            i128::from(note.start.raw()) - i128::from(prefix),
+            note.duration.raw(),
+            note.pitch,
+        )
     }
 
     pub fn hit(

@@ -434,10 +434,14 @@ pub(super) fn register_roll_events(
             if view.midi_editor.draw_mode && event.click_count > 1 {
                 return;
             }
+            let Some(prefix) = rendered_context.authoring_prefix() else {
+                return;
+            };
+            let authoring_length = BeatTime::from_raw(authoring_length.raw() + prefix);
             let Some(local_beat) = beat_at_x(
                 x,
                 width,
-                beat_start,
+                beat_start + i128::from(prefix),
                 beat_span,
                 authoring_length,
                 effective_grid,
