@@ -160,3 +160,6 @@ fn sync_directory(parent: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+mod track;
+pub use track::{load_track, save_track};

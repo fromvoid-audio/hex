@@ -201,3 +201,40 @@ fn complete_default_replaces_a_legacy_value_without_losing_nested_state() {
     assert_eq!(fs::read(&target).unwrap(), invalid);
     assert_eq!(fs::read_dir(target.parent().unwrap()).unwrap().count(), 1);
 }
+
+#[test]
+fn track_template_roundtrip_clear_and_preserve_unreadable() {
+    use hex_project::{DeviceChainSection, DeviceUnitClass, PortableDeviceNode, TrackTemplate};
+    let root = Directory::new();
+    let unit = |value| {
+        PortableDeviceUnit::new(
+            DeviceUnitClass::Effect,
+            vec![PortableDeviceNode {
+                parent: None,
+                state: preset(DeviceClass::Effect, "hex.test.track", value).state,
+                comparison: None,
+                bypassed: value == 2,
+                modulation: Default::default(),
+            }],
+            vec![],
+        )
+        .unwrap()
+    };
+    let template = TrackTemplate::new(vec![
+        (DeviceChainSection::Main, unit(1)),
+        (DeviceChainSection::Out, unit(2)),
+    ])
+    .unwrap();
+    assert_eq!(load_track(&root.0).unwrap(), None);
+    save_track(&root.0, Some(&template)).unwrap();
+    assert_eq!(load_track(&root.0).unwrap(), Some(template.clone()));
+    save_track(&root.0, None).unwrap();
+    assert_eq!(load_track(&root.0).unwrap(), None);
+    let path = root.0.join("default-track.json");
+    for invalid in [br#"{"schema":999,"devices":[]}"#.as_slice(), b"{"] {
+        fs::write(&path, invalid).unwrap();
+        assert!(load_track(&root.0).is_err());
+        assert!(save_track(&root.0, Some(&template)).is_err());
+        assert_eq!(fs::read(&path).unwrap(), invalid);
+    }
+}
