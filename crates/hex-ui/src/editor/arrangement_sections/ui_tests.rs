@@ -512,24 +512,22 @@ fn held_recovery_allows_queued_duplicate(cx: &mut TestAppContext, copy_kind: u8)
     visual.run_until_parked();
     assert_eq!(visual.debug_bounds("arrangement-section-1"), Some(marker));
     editor.update(&mut visual, |view, cx| {
-        view.history_action(Request::Undo, cx)
-    });
-    // A user can press Redo as soon as Undo is visible, before the callback
-    // installs its graph. Render the Undo lease once, then hold that installation.
-    loop {
-        let requested = editor.read_with(&visual, |view, _| {
-            view.audio_status().unwrap().stopped_edit_pending()
-        });
-        if requested {
-            break;
+        view.history_action(Request::Undo, cx);
+        // A real callback runs independently of GPUI. Acknowledge the Undo
+        // lease before returning to deferred UI work, which can outlast the
+        // fence. Hold the next callback so Redo races the unapplied Undo.
+        let status = view.audio_status().unwrap();
+        assert!(!status.playing.load(Acquire));
+        while !status.stopped_edit_pending() {
+            assert!(Instant::now() < deadline, "undo lease request");
+            std::thread::yield_now();
         }
-        assert!(Instant::now() < deadline, "undo lease request");
-        std::thread::yield_now();
-    }
-    fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    });
     loop {
         let undone = editor.update(&mut visual, |view, cx| {
             view.tick(cx);
+            assert!(view.error.is_none(), "undo refused: {:?}", view.error);
             view.state
                 .as_ref()
                 .is_some_and(|state| state.revision == revision + 3)
