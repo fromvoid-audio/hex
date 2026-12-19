@@ -11,7 +11,13 @@ fn run(service: &Service, request: Request) -> Event {
 }
 fn request(event: &Event, action: TrackClipboardAction) -> Request {
     Request::TrackClipboard {
-        project_generation: 0,
+        project_generation: event
+            .state
+            .canonical_audio_source
+            .as_ref()
+            .unwrap()
+            .context()
+            .project_generation,
         revision: event.state.revision,
         action,
     }
@@ -356,4 +362,148 @@ fn saved_track_import_reads_relative_media_preserves_document_and_rejects_stale_
     let stale = next_event(&service);
     assert!(stale.error.as_deref().unwrap().contains("changed or moved"));
     assert_eq!(stale.state.project, opened.state.project);
+}
+
+fn saved_audio_group(dir: &TestDir) -> SavedTrack {
+    use hex_project::{ClipCommand, TrackCommand};
+    use std::fs;
+
+    // Cross the real per-file byte ceiling with a sparse JUNK chunk, keeping
+    // audio analysis small. The other group member should stay resident.
+    let path = dir.0.join("large.wav");
+    let mut wav = wav_mono(&[3000; 512]);
+    fs::write(dir.0.join("small.wav"), &wav).unwrap();
+    let padding = crate::resident_import::IMPORT_FILE_LIMIT as u32;
+    wav.extend_from_slice(b"JUNK");
+    wav.extend_from_slice(&padding.to_le_bytes());
+    let size = wav.len() as u32 + padding;
+    wav[4..8].copy_from_slice(&(size - 8).to_le_bytes());
+    fs::write(&path, wav).unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(u64::from(size))
+        .unwrap();
+
+    let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    for file in ["large.wav", "small.wav"] {
+        editor
+            .execute(Command::from(ClipCommand::ImportAudioTrack {
+                name: file.into(),
+                path: file.into(),
+                sample_rate: 48_000,
+                frames: 512,
+            }))
+            .unwrap();
+    }
+    let ids = editor
+        .project()
+        .tracks()
+        .iter()
+        .map(|track| track.id())
+        .collect::<Vec<_>>();
+    editor
+        .execute(Command::from(TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&ids).unwrap(),
+            name: "group".into(),
+        }))
+        .unwrap();
+    let song = dir.0.join("source.hex");
+    fs::write(&song, hex_storage::encode(editor.project()).unwrap()).unwrap();
+    let group = saved_project_tracks(song).unwrap().remove(0);
+    assert_eq!(group.name(), "group");
+    group
+}
+
+fn group_reservation() -> crate::SourcePlanReservation {
+    let mut reservation = super::verified_source_tests::reservation(2);
+    reservation.reader.reader.max_file_bytes = crate::MAX_STREAMED_FILE_BYTES;
+    reservation
+}
+
+#[test]
+fn saved_group_drop_streams_over_limit_audio_and_preserves_history() {
+    let dir = TestDir::new();
+    let group = saved_audio_group(&dir);
+    let service = Service::new(48_000, 16, 8_000_000).unwrap();
+    next_event(&service);
+    run(
+        &service,
+        Request::NewWithAudioMode {
+            mode: crate::DocumentAudioMode::Resident,
+            reservation: Some(group_reservation()),
+        },
+    );
+    let before = run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "existing".into(),
+        })),
+    );
+    let imported = run(
+        &service,
+        request(
+            &before,
+            TrackClipboardAction::Import {
+                source: group,
+                before: None,
+            },
+        ),
+    );
+    assert!(imported.state.project.has_group_tracks());
+    assert_eq!(imported.state.project.tracks().len(), 4);
+    let check_sources = |event: &Event| {
+        let sources = event
+            .state
+            .canonical_audio_source
+            .as_ref()
+            .unwrap()
+            .sources();
+        assert_eq!(sources.len(), 2);
+        for (id, binding) in sources {
+            let asset = event.state.project.asset(*id).unwrap();
+            assert_eq!(
+                matches!(binding, crate::AudioSourceBinding::VerifiedFile(_)),
+                asset.path().ends_with("large.wav")
+            );
+        }
+    };
+    check_sources(&imported);
+    assert_eq!(
+        run(&service, Request::Undo).state.project.tracks(),
+        before.state.project.tracks()
+    );
+    let redo = run(&service, Request::Redo);
+    assert_eq!(redo.state.project.tracks(), imported.state.project.tracks());
+    check_sources(&redo);
+}
+
+#[test]
+fn saved_group_drop_refusal_releases_both_banks_and_restores_the_epoch() {
+    let dir = TestDir::new();
+    let group = saved_audio_group(&dir);
+    let mut session = Session::new_with_audio_mode(
+        48_000,
+        8,
+        8_000_000,
+        crate::DocumentAudioMode::Resident,
+        Some(group_reservation()),
+    )
+    .unwrap();
+    let epoch = session.semantic_source_epoch;
+    let command = group.command(session.project(), None).unwrap();
+    let refused = saved_track::with_media(&mut session, command, Vec::new(), |candidate, _, _| {
+        assert_eq!(candidate.media.len(), 1);
+        assert_eq!(candidate.verified_sources.len(), 1);
+        assert_ne!(candidate.semantic_source_epoch, epoch);
+        Err::<(), _>(SessionError::Invalid("refused publication"))
+    });
+    assert!(matches!(
+        refused,
+        Err(SessionError::Invalid("refused publication"))
+    ));
+    assert!(session.media.is_empty() && session.verified_sources.is_empty());
+    assert_eq!(session.semantic_source_epoch, epoch);
+    assert_eq!(session.resident_frames, 0);
 }
