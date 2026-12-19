@@ -41,9 +41,12 @@ impl Arm {
             Self::Main => Source::Main,
         }
     }
-    fn identity(self) -> (&'static str, u64) {
+    fn identity(self, mode: super::EditorMode) -> (&'static str, u64) {
         match self.source() {
-            Source::Track(id) => ("sample-arm-track", id),
+            Source::Track(id) => match mode {
+                super::EditorMode::Arrangement => ("track-audio-arm", id),
+                super::EditorMode::Session => ("console-track-arm", id),
+            },
             Source::Return(id) => ("sample-arm-return", id.value()),
             Source::Main => ("sample-arm-main", 0),
         }
@@ -165,27 +168,46 @@ impl EditorView {
         }
     }
 
-    pub(super) fn sample_arm_button(&self, arm: Arm, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn record_arm_button(&self, arm: Arm, cx: &mut Context<Self>) -> Stateful<Div> {
         let active_theme = theme::ActiveTheme::get(cx);
-        let armed = self.device_panel.sample_recorder.generation == Some(self.project_generation)
-            && self.device_panel.sample_recorder.armed.contains(&arm);
-        let (background, text) = if armed {
-            let background = active_theme.color(theme::PaletteRole::Recording);
+        let generation = self.project_generation;
+        let sampling = self.device_panel.sample_recorder.is_armed(generation, arm);
+        let track = match arm {
+            Arm::Output(OutputCaptureId::Track(id)) => Some(id),
+            _ => None,
+        };
+        let recording = track.is_some_and(|id| self.is_track_armed(id));
+        let can_record = self.audio_pub.document_audio_mode
+            == hex_session::DocumentAudioMode::Resident
+            && track
+                .and_then(|id| self.state.as_ref()?.project.track(id))
+                .is_some_and(|t| !t.is_group());
+        let (glyph, background, text) = if sampling {
+            let cyan = theme::element_colors(active_theme, hex_project::ElementColor::Cyan);
+            ("◉", cyan.accent, cyan.accent_text)
+        } else if recording {
             (
-                background,
+                "●",
+                active_theme.color(theme::PaletteRole::Recording),
                 active_theme.color(theme::PaletteRole::Background),
             )
         } else {
-            super::track_gain::activator_colors(active_theme, false)
+            let (bg, fg) = super::track_gain::activator_colors(active_theme, false);
+            (if can_record { "○" } else { "◉" }, bg, fg)
         };
-        let (key, id) = arm.identity();
+        let hint = match (track, can_record, sampling, recording) {
+            (None, _, true, _) => "disarm for sampling",
+            (None, _, false, _) => "arm for sampling",
+            (_, false, true, _) => "option+click to disarm sampling",
+            (_, false, false, _) => "option+click to arm for sampling",
+            (_, _, true, _) => "arm for recording · option+click to disarm sampling",
+            (_, _, _, true) => "disarm recording · option+click to arm for sampling",
+            _ => "arm for recording · cmd+click to arm multiple · option+click to arm for sampling",
+        };
+        let (key, id) = arm.identity(self.mode);
         toggle_button_with_style(
-            "◉",
-            if armed {
-                "disarm for sampling"
-            } else {
-                "arm for sampling"
-            },
+            glyph,
+            hint,
             (key, id),
             theme::action_style(active_theme).with_state_colors(background, text),
         )
@@ -196,25 +218,50 @@ impl EditorView {
         .border_1()
         .border_color(rgb(theme::control_style(active_theme).border))
         .flex_shrink_0()
-        .on_click(cx.listener(move |view, _, _, cx| {
+        .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
             cx.stop_propagation();
-            if view.persistence.opening_project || view.sample_source_name(arm.source()).is_none() {
-                return;
-            }
-            view.sync_sample_arm_context();
-            if let Some(index) = view
-                .device_panel
-                .sample_recorder
-                .armed
-                .iter()
-                .position(|entry| *entry == arm)
-            {
-                view.device_panel.sample_recorder.armed.remove(index);
-            } else {
-                view.device_panel.sample_recorder.armed.push(arm);
-            }
+            view.toggle_arm(arm, generation, event.modifiers());
             cx.notify();
         }))
+    }
+
+    /// Recording and sampling share one slot per track. Change the recording
+    /// target through its owner first so a refused switch preserves both arms.
+    fn toggle_arm(&mut self, arm: Arm, generation: u64, modifiers: gpui::Modifiers) {
+        if self.project_generation != generation
+            || self.persistence.opening_project
+            || self.sample_source_name(arm.source()).is_none()
+        {
+            return;
+        }
+        self.sync_sample_arm_context();
+        if let Arm::Output(OutputCaptureId::Track(track)) = arm {
+            if !modifiers.alt {
+                self.toggle_track_arm(track, generation, modifiers.platform);
+                if self.is_track_armed(track) {
+                    self.device_panel
+                        .sample_recorder
+                        .armed
+                        .retain(|entry| *entry != arm);
+                }
+                return;
+            }
+            if self.is_track_armed(track) {
+                // Additive disarm leaves other recording targets alone.
+                self.toggle_track_arm(track, generation, true);
+                if self.is_track_armed(track) {
+                    return;
+                }
+            }
+        }
+        let armed = &mut self.device_panel.sample_recorder.armed;
+        if let Some(index) = armed.iter().position(|entry| *entry == arm) {
+            armed.remove(index);
+            self.status = "sampling disarmed".into();
+        } else {
+            armed.push(arm);
+            self.status = "armed for sampling".into();
+        }
     }
 
     fn sync_sample_arm_context(&mut self) -> bool {
@@ -795,6 +842,73 @@ mod tests {
     }
 
     #[gpui::test]
+    fn unified_arm_switches_between_recording_and_sampling_in_both_views(cx: &mut TestAppContext) {
+        let (project, track, other, _) = audio_project();
+        let (window, editor) = editor_window(cx, project, Default::default());
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.run_until_parked();
+        let sampling = Arm::Output(OutputCaptureId::Track(track));
+        let click = |visual: &mut VisualTestContext, key: &str, modifiers, record, sample| {
+            let selector = Box::leak(format!("{key}-{}", track.value()).into_boxed_str());
+            let center = visual.debug_bounds(selector).unwrap().center();
+            visual.simulate_click(center, modifiers);
+            visual.simulate_mouse_move(gpui::point(px(0.), px(0.)), None, Modifiers::default());
+            visual.run_until_parked();
+            editor.read_with(visual, |v, _| {
+                assert_eq!(v.is_track_armed(track), record);
+                assert_eq!(
+                    v.device_panel
+                        .sample_recorder
+                        .is_armed(v.project_generation, sampling),
+                    sample
+                );
+            });
+            if record || sample {
+                let fill = if sample {
+                    theme::element_colors(&*visual, hex_project::ElementColor::Cyan).accent
+                } else {
+                    theme::color_in(&*visual, theme::PaletteRole::Recording)
+                };
+                assert_eq!(visual.rendered_background(selector), Some(rgb(fill).into()));
+            }
+        };
+        let option = Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let ordinary = Modifiers::default();
+        let header = "track-audio-arm";
+        click(&mut visual, header, ordinary, true, false);
+        let second = Box::leak(format!("{header}-{}", other.value()).into_boxed_str());
+        let center = visual.debug_bounds(second).unwrap().center();
+        visual.simulate_click(center, Modifiers::command());
+        visual.run_until_parked();
+        click(&mut visual, header, option, false, true);
+        editor.read_with(&visual, |v, _| assert!(v.is_track_armed(other)));
+        let old = Box::leak(format!("sample-arm-track-{}", track.value()).into_boxed_str());
+        assert!(visual.debug_bounds(old).is_none());
+        editor.update(&mut visual, |v, cx| {
+            v.mode = crate::editor::EditorMode::Session;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds(old).is_none());
+        let console = "console-track-arm";
+        assert_eq!(
+            visual.rendered_background(Box::leak(
+                format!("{console}-{}", track.value()).into_boxed_str()
+            )),
+            Some(
+                rgb(theme::element_colors(&visual, hex_project::ElementColor::Cyan).accent).into()
+            )
+        );
+        click(&mut visual, console, ordinary, true, false);
+        click(&mut visual, console, ordinary, false, false);
+        click(&mut visual, console, option, false, true);
+        click(&mut visual, console, option, false, false);
+    }
+
+    #[gpui::test]
     fn sampler_mode_switch_preserves_independent_arrangement_and_main_arms(
         cx: &mut TestAppContext,
     ) {
@@ -803,17 +917,29 @@ mod tests {
         let (window, editor) = editor_window(cx, project, Default::default());
         let mut visual = VisualTestContext::from_window(window, cx);
         visual.run_until_parked();
-        let track_arm = Box::leak(format!("sample-arm-track-{}", track.value()).into_boxed_str());
+        let track_arm = Box::leak(format!("track-audio-arm-{}", track.value()).into_boxed_str());
         for selector in [track_arm, "sample-arm-main-0"] {
             let bounds = visual.debug_bounds(selector).unwrap();
             assert_eq!(bounds.size.width, px(16.0));
-            assert_eq!(bounds.size.height, px(14.0));
-            visual.simulate_click(bounds.center(), Modifiers::default());
+            assert_eq!(
+                bounds.size.height,
+                px(if selector == track_arm { 16. } else { 14. })
+            );
+            visual.simulate_click(
+                bounds.center(),
+                Modifiers {
+                    alt: selector == track_arm,
+                    ..Default::default()
+                },
+            );
             visual.simulate_mouse_move(gpui::point(px(0.0), px(0.0)), None, Modifiers::default());
             visual.run_until_parked();
             assert_eq!(
                 visual.rendered_background(selector),
-                Some(rgb(theme::color_in(&visual, theme::PaletteRole::Recording)).into())
+                Some(
+                    rgb(theme::element_colors(&visual, hex_project::ElementColor::Cyan).accent)
+                        .into()
+                )
             );
         }
         let switch = visual
@@ -842,7 +968,9 @@ mod tests {
         assert!(column.contains(&arm.center()));
         assert_eq!(
             visual.rendered_background("sample-arm-main-0"),
-            Some(rgb(theme::color_in(&visual, theme::PaletteRole::Recording)).into())
+            Some(
+                rgb(theme::element_colors(&visual, hex_project::ElementColor::Cyan).accent).into()
+            )
         );
         visual.simulate_click(arm.center(), Modifiers::default());
         visual.run_until_parked();
