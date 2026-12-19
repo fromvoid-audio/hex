@@ -1517,7 +1517,7 @@ fn audio_root_retirement_after_midi_worker_teardown_preserves_port_without_error
 }
 
 #[gpui::test]
-fn live_expression_defers_while_computer_keyboard_or_audio_publication_is_in_flight(
+fn live_expression_waits_for_keyboard_audio_publication_and_device_gestures(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::editor::midi_canvas::creation_tests::{fixture, pump};
@@ -1627,6 +1627,47 @@ fn live_expression_defers_while_computer_keyboard_or_audio_publication_is_in_fli
         assert_eq!(view.recording.controller_input.target, Some(target));
         assert!(view.recording.controller_input.input.is_some());
         assert!(view.error.is_none());
+
+        // Without a reusable note root, keyboard ticks retire the controller
+        // until the gesture settles. No expression lease can survive that gap.
+        use hex_session::device_gesture::{GestureTarget, ParameterValue};
+        view.device_panel
+            .gesture
+            .begin(
+                view.project_generation,
+                GestureTarget::TrackGain { track: target.1 },
+                ParameterValue::Float(1.0),
+            )
+            .unwrap();
+        view.tick_computer_keyboard();
+        let activation = view.recording.controller_input.activation;
+        let requests = view.worker_requests_pending;
+        for _ in 0..2 {
+            view.tick_computer_keyboard();
+            view.tick_controller_input(cx);
+            assert!(
+                view.recording.controller_input.input.is_none(),
+                "must not republish expression during a gesture"
+            );
+        }
+        view.device_panel
+            .gesture
+            .finish(ParameterValue::Float(0.75))
+            .unwrap();
+        view.tick_controller_input(cx);
+        assert!(
+            view.recording.controller_input.input.is_none(),
+            "must not queue the old revision behind commit"
+        );
+        assert_eq!(view.worker_requests_pending, requests);
+        assert_eq!(view.recording.controller_input.activation, activation);
+        assert!(view.recording.controller_input.has_selected_ports());
+        assert!(view.device_panel.gesture_barriers.is_empty());
+
+        view.device_panel.gesture.reset();
+        assert!(view.tick_controller_input(cx));
+        assert_eq!(view.recording.controller_input.target, Some(target));
+        assert!(view.recording.controller_input.input.is_some());
         view.audio = None;
     });
     drop(output);

@@ -266,6 +266,19 @@ impl ControllerInput {
             self.live_floor_pending = false;
         }
     }
+    // Idle polling must not invalidate port discovery or send repeated disconnects.
+    fn cancel_active_route(&mut self) -> bool {
+        if self.target.is_none()
+            && self.input.is_none()
+            && self.held_notes.is_none()
+            && self.note_input.is_none()
+        {
+            return false;
+        }
+        self.cancel();
+        true
+    }
+
     fn cancel(&mut self) {
         self.connecting = false;
         self.expression_prepared = false;

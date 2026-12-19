@@ -575,10 +575,7 @@ impl EditorView {
                 return changed;
             }
             self.recording.controller_input.failed_expression_revision = None;
-            let had_active = self.recording.controller_input.target.is_some()
-                || self.recording.controller_input.input.is_some()
-                || self.recording.controller_input.held_notes.is_some();
-            self.recording.controller_input.cancel();
+            let had_active = self.recording.controller_input.cancel_active_route();
             let Some((generation, track, instrument)) = target else {
                 return true;
             };
@@ -587,6 +584,12 @@ impl EditorView {
                 return true;
             }
             if !self.controller_target_uses_vst3_notes() {
+                // Keyboard polling retires non-reusable roots during a gesture.
+                // Rebuilding here would race cancellation on the next tick and
+                // queue the old revision behind the gesture's commit.
+                if self.device_gesture_pending() {
+                    return changed || had_active;
+                }
                 // Wait for any in-flight resident audio publication (including
                 // a PrepareComputerKeyboard just submitted in the same tick) so
                 // the single-slot publication handoff does not reject
