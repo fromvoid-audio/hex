@@ -204,7 +204,7 @@ impl Plugins {
         }
         if input.running_power_off().is_some() {
             return self
-                .prepare_running_power_off(output, &input, prepare)
+                .prepare_running_power_off(output, &input, cancellation, prepare)
                 .map(Some);
         }
         // Document preparation precedes source_changed/request_reopen. Its
