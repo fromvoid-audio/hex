@@ -20,11 +20,15 @@ enum Owner {
     Session,
 }
 
-/// A note held from frame 0 across the pause, then a new note-on at beat 1:
+// A sixteenth leaves 6,000 frames for release, including a full silent block.
+const STEP: u64 = Q / 4;
+const STEP_FRAMES: usize = BEAT_FRAMES / 4;
+
+/// A note held from frame 0 across the pause, then a new note-on one sixteenth later:
 /// the next loop iteration (looped clip) or a second note (linear clip). The
 /// Arrangement clip and the launched Session clip carry the same material.
 fn held_note_project(looped: bool, instrument: Instrument) -> Project {
-    let mut snapshot = project(1.0, 0, 3 * Q / 4).snapshot();
+    let mut snapshot = project(1.0, 0, 3 * STEP / 4).snapshot();
     let next_id = snapshot.next_id;
     let track = snapshot.tracks.first_mut().expect("fixture track");
     if matches!(instrument, Instrument::Mutable) {
@@ -42,12 +46,12 @@ fn held_note_project(looped: bool, instrument: Instrument) -> Project {
         panic!("fixture Arrangement MIDI clip")
     };
     let clip = midi_clips.first_mut().expect("fixture Arrangement clip");
-    clip.length_raw = 2 * Q;
+    clip.length_raw = 2 * STEP;
     let second = |id| MidiNoteSnapshot {
         active: true,
         id,
-        start_raw: Q,
-        duration_raw: Q / 4,
+        start_raw: STEP,
+        duration_raw: STEP / 4,
         pitch: 60,
         channel: 0,
         velocity: 100,
@@ -57,7 +61,7 @@ fn held_note_project(looped: bool, instrument: Instrument) -> Project {
     if looped {
         clip.looping = true;
         clip.loop_start_raw = 0;
-        clip.loop_end_raw = Q;
+        clip.loop_end_raw = STEP;
     } else {
         clip.notes.push(second(next_id));
     }
@@ -72,7 +76,7 @@ fn held_note_project(looped: bool, instrument: Instrument) -> Project {
     if looped {
         cell.source.looping = true;
         cell.source.loop_start_raw = 0;
-        cell.source.loop_end_raw = Q;
+        cell.source.loop_end_raw = STEP;
     } else {
         cell.source.notes.push(second(next_id + 1));
     }
@@ -113,14 +117,15 @@ fn voices_idle(playback: &SessionPlayback) -> bool {
 }
 
 fn assert_pause_releases_held_notes(owner: Owner) {
+    let pause_at = STEP_FRAMES / 4;
     for instrument in [Instrument::Analytic, Instrument::Mutable] {
         for looped in [false, true] {
+            let project = held_note_project(looped, instrument);
+            let revision = prepared(&project, instrument);
+            let session_clip = revision.session().midi_clips()[0].id;
             for block in [1, 64, 512] {
                 let case = format!("{owner:?} {instrument:?}, looped={looped}, block={block}");
-                let project = held_note_project(looped, instrument);
-                let revision = prepared(&project, instrument);
-                let session_clip = revision.session().midi_clips()[0].id;
-                let mut playback = SessionPlayback::new(revision).unwrap();
+                let mut playback = SessionPlayback::new(Arc::clone(&revision)).unwrap();
                 // Pause cuts gates on source-owner runtimes; every
                 // instrument track binds a native source, so that is all.
                 assert!(
@@ -140,35 +145,35 @@ fn assert_pause_releases_held_notes(owner: Owner) {
                         .unwrap();
                 }
                 playback.apply(SessionPlaybackCommand::Play).unwrap();
-                let held = render_frames(&mut playback, PAUSE_AT, block);
+                let held = render_frames(&mut playback, pause_at, block);
                 assert!(
-                    held[PAUSE_AT - 64..].iter().any(|frame| *frame != [0.0; 2]),
+                    held[pause_at - 64..].iter().any(|frame| *frame != [0.0; 2]),
                     "{case}: the note sounds before the pause"
                 );
                 playback.apply(SessionPlaybackCommand::Pause).unwrap();
                 // The held voice releases while paused, then goes idle.
-                let paused = render_frames(&mut playback, BEAT_FRAMES, block);
+                let paused = render_frames(&mut playback, STEP_FRAMES, block);
                 assert!(
                     paused[..64].iter().any(|frame| *frame != [0.0; 2]),
                     "{case}: the release plays out after the pause"
                 );
                 assert!(
-                    paused[BEAT_FRAMES - 512..]
+                    paused[STEP_FRAMES - 512..]
                         .iter()
                         .all(|frame| *frame == [0.0; 2]),
                     "{case}: the release ends while paused"
                 );
                 assert!(voices_idle(&playback), "{case}: every voice is idle");
-                assert_eq!(playback.performance_frame(), PAUSE_AT as u64);
+                assert_eq!(playback.performance_frame(), pause_at as u64);
                 // Resume: the note held at the pause is not re-sounded.
                 playback.apply(SessionPlaybackCommand::Play).unwrap();
-                let resumed = render_frames(&mut playback, BEAT_FRAMES - PAUSE_AT, block);
+                let resumed = render_frames(&mut playback, STEP_FRAMES - pause_at, block);
                 assert!(
                     resumed.iter().all(|frame| *frame == [0.0; 2]),
                     "{case}: no voice for a note held across the pause"
                 );
                 // A new note-on after the pause plays normally.
-                let next = render_frames(&mut playback, BEAT_FRAMES / 8, block);
+                let next = render_frames(&mut playback, STEP_FRAMES / 8, block);
                 assert!(
                     next.iter().any(|frame| *frame != [0.0; 2]),
                     "{case}: the next note-on sounds"
