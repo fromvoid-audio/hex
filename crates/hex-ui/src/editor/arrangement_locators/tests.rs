@@ -2435,11 +2435,15 @@ fn review_drag_follows_grid_live_modifiers_and_release(cx: &mut TestAppContext) 
     fixture.finish(cx);
 }
 
-#[gpui::test]
-fn main_locator_play_handles_start_and_queue_inside_scenes(cx: &mut TestAppContext) {
-    use crate::editor::arrangement_seek::SeekKind;
+fn scene_with_locators(
+    cx: &mut TestAppContext,
+) -> (
+    crate::editor::worker_ui_fixture::WorkerUiFixture,
+    VisualTestContext,
+    [LocatorId; 3],
+) {
     use hex_engine::LaunchQuantization;
-    let mut fixture = crate::editor::worker_ui_fixture::open_with_section_support(
+    let fixture = crate::editor::worker_ui_fixture::open_with_section_support(
         cx,
         vec![
             Command::from(hex_project::TrackCommand::SetLoopRegion {
@@ -2461,7 +2465,7 @@ fn main_locator_play_handles_start_and_queue_inside_scenes(cx: &mut TestAppConte
         true,
     );
     let mut visual = VisualTestContext::from_window(fixture.handle, cx);
-    let [first, second, outside] = fixture.editor.update(&mut visual, |view, cx| {
+    let ids = fixture.editor.update(&mut visual, |view, cx| {
         view.viewport = Some(Viewport {
             start: 0,
             length: 144_000,
@@ -2472,6 +2476,48 @@ fn main_locator_play_handles_start_and_queue_inside_scenes(cx: &mut TestAppConte
         [locators[0].id(), locators[1].id(), locators[2].id()]
     });
     visual.run_until_parked();
+    (fixture, visual, ids)
+}
+
+#[gpui::test]
+fn scene_selection_keeps_locator_handles_painted_through_press_and_release(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, mut visual, [first, second, _]) = scene_with_locators(cx);
+    let ids = [first, second];
+    let handles = ids.map(|id| bounds(&mut visual, "locator-main-play", id));
+    let at = visual
+        .debug_bounds("arrangement-section-header-0")
+        .unwrap()
+        .center();
+    for pressed in [true, false] {
+        if pressed {
+            visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        } else {
+            visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        }
+        visual.run_until_parked();
+        fixture.editor.read_with(&visual, |view, _| {
+            assert_eq!(view.timeline_nav.sections.held(), pressed);
+            assert_eq!(view.timeline_nav.sections.selected_ids().len(), 1);
+        });
+        assert_eq!(
+            ids.map(|id| bounds(&mut visual, "locator-main-play", id)),
+            handles
+        );
+        assert!(
+            !visual
+                .rendered_path_triangles("main-locator-play-outline")
+                .is_empty()
+        );
+    }
+}
+
+#[gpui::test]
+fn main_locator_play_handles_start_and_queue_inside_scenes(cx: &mut TestAppContext) {
+    use crate::editor::arrangement_seek::SeekKind;
+    use hex_engine::LaunchQuantization;
+    let (mut fixture, mut visual, [first, second, outside]) = scene_with_locators(cx);
     let accent = theme::element_colors(&visual, hex_project::ElementColor::Blue).accent;
     for selector in ["scene-play-outline", "main-locator-play-outline"] {
         let paths = visual.rendered_path_triangles(selector);
