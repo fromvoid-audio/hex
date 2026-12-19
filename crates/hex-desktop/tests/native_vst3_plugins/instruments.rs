@@ -3949,6 +3949,30 @@ fn render_takeover_partial(
     }
 }
 
+fn recorded_arc(
+    [(start, a), (middle, b), (finish, c)]: [(BeatTime, f32); 3],
+) -> Option<hex_project::AutomationInterpolation> {
+    use hex_project::AutomationInterpolation::{self, Linear};
+    // Independently search the public tension grid for the three observed
+    // values. A reversal needs two lines. Preserve a linear fit within
+    // 0.05% and split if no arc meets the capture limit of 0.5%.
+    let t = (middle.raw() - start.raw()) as f64 / (finish.raw() - start.raw()) as f64;
+    let error = |shape: AutomationInterpolation| {
+        (shape.interpolate(a.into(), c.into(), t) - f64::from(b)).abs()
+    };
+    let shape = if error(Linear) <= 0.0005 {
+        Linear
+    } else {
+        (-1000..=1000)
+            .map(|i| {
+                AutomationInterpolation::Curve(hex_project::CurveTension::from_millis(i).unwrap())
+            })
+            .min_by(|x, y| error(*x).total_cmp(&error(*y)))
+            .unwrap()
+    };
+    (error(shape) <= 0.005).then_some(shape)
+}
+
 fn verify_instrument_takeover(
     h: &mut ResidentHarness,
     original: &hex_project::Project,
@@ -4618,16 +4642,20 @@ fn verify_instrument_takeover(
                     h.render_worker_step();
                     if let Ok(export) = h.service.try_export_event() {
                         assert_eq!(export.revision, completed.state.revision);
-                        // Offline foreign automation has a separate Engine/SDK
-                        // owner (#2955). This barrier must preserve its explicit
-                        // refusal at the exact committed revision, never export
-                        // the old curve or publish a misleading file.
-                        assert!(
-                            export.result.unwrap_err().message().contains(
-                                "vst3 automation requires interactive arrangement playback"
-                            )
+                        let report = export.result.unwrap();
+                        assert_eq!(report.path, path);
+                        assert_eq!(
+                            (report.sample_rate, report.frames, report.data_bytes),
+                            (48_000, 512, 2048)
                         );
-                        assert!(!path.exists());
+                        let wave = std::fs::read(path).unwrap();
+                        assert_eq!(&wave[..4], b"RIFF");
+                        assert_eq!(&wave[8..12], b"WAVE");
+                        assert!(
+                            wave[wave.len() - 2048..]
+                                .chunks_exact(2)
+                                .any(|sample| i16::from_le_bytes([sample[0], sample[1]]) != 0)
+                        );
                         break;
                     }
                     assert!(Instant::now() < deadline, "export timed out");
@@ -4730,7 +4758,14 @@ fn verify_instrument_takeover(
                 .unwrap()
                 .automation_target(target)
                 .unwrap();
-            assert_eq!(recorded.touch.len(), 1);
+            assert!(recorded.is_reading() && recorded.touch.is_empty());
+            assert!(
+                recorded
+                    .points
+                    .iter()
+                    .any(|point| point.value.get() == 0.75)
+            );
+            assert_eq!(recorded.points.last().unwrap().value.get(), 0.25);
             let undone = loop {
                 h.pump();
                 h.render_worker_step();
@@ -4871,25 +4906,24 @@ fn verify_instrument_takeover(
         let target = DeviceAutomationTarget::Vst3 { parameter: 7 };
         let lane = result.automation_target(target).unwrap();
         assert!(lane.is_reading());
-        if first_lane {
-            assert!(prior.automation_target(target).is_none());
-            assert!(
-                lane.points.is_empty(),
-                "a first take must not invent a base knot"
+        assert_eq!(prior.automation_target(target).is_none(), first_lane);
+        assert_eq!(lane.vst3_class, Some(class));
+        let delivered = [0.75, 0.375, final_value.normalized() as f32];
+        if case == "session_recover" {
+            // Sealed drafts retain exact steps rather than fitting a new curve.
+            assert_eq!(lane.points, prior.automation_target(target).unwrap().points);
+            assert_eq!(lane.touch.len(), 1);
+            assert_eq!(
+                lane.touch[0]
+                    .steps
+                    .iter()
+                    .map(|step| step.value.get())
+                    .collect::<Vec<_>>(),
+                delivered
             );
         } else {
-            assert_eq!(lane.points, prior.automation_target(target).unwrap().points);
+            assert!(lane.touch.is_empty());
         }
-        assert_eq!(lane.vst3_class, Some(class));
-        assert_eq!(lane.touch.len(), 1);
-        assert_eq!(
-            lane.touch[0]
-                .steps
-                .iter()
-                .map(|step| step.value.get())
-                .collect::<Vec<_>>(),
-            [0.75, 0.375, final_value.normalized() as f32]
-        );
         assert_eq!(
             result.automation_target(DeviceAutomationTarget::Vst3 { parameter: 11 }),
             prior.automation_target(DeviceAutomationTarget::Vst3 { parameter: 11 })
@@ -4917,7 +4951,7 @@ fn verify_instrument_takeover(
             saved.error
         );
         assert_eq!(hex_storage::load(&path).unwrap(), *saved.state.project);
-        // Build an ordinary Step programme from the original SDK delivery
+        // Build a separate automation programme from the original SDK delivery
         // observations, independently of the draft/adoption/touch evaluator.
         // Reopening both projects exercises actual new SDK instances, their
         // MIDI scheduling and foreign PCM path with identical transport input.
@@ -4929,8 +4963,7 @@ fn verify_instrument_takeover(
                 .lock()
                 .unwrap()
                 .clone();
-        let mut values =
-            std::collections::BTreeMap::from([(BeatTime::ZERO, origin.initial.normalized())]);
+        let mut values = Vec::new();
         let mut end_frame = None;
         for observation in originals {
             let (point, value) = match observation {
@@ -4951,13 +4984,44 @@ fn verify_instrument_takeover(
                 Observation::Ready { .. } => continue,
                 _ => panic!("normal recording must not abort"),
             };
-            values.insert(
-                before
-                    .tempo_map()
-                    .frame_to_beat(point.application.origin.content_frame)
-                    .unwrap(),
-                value,
-            );
+            let beat = before
+                .tempo_map()
+                .frame_to_beat(point.application.origin.content_frame)
+                .unwrap();
+            values.push((beat, value as f32));
+        }
+        let base = origin.initial.normalized() as f32;
+        let [(start, a), (middle, b), (finish, c), (release, restored)] = values[..] else {
+            panic!("three deliveries and one restoration required: {values:?}");
+        };
+        assert_eq!([a, b, c], delivered);
+        assert_eq!(restored, base);
+        assert!(start < middle && middle < finish && finish < release);
+        let point = |beat, value, outgoing| AutomationPoint {
+            beat,
+            value: AutomationValue::new(value).unwrap(),
+            outgoing,
+        };
+        use AutomationInterpolation::{Linear, Step};
+        let mut points = vec![point(BeatTime::ZERO, base, Step)];
+        if case == "session_recover" {
+            points.extend(values.iter().map(|&(beat, value)| point(beat, value, Step)));
+        } else {
+            if let Some(shape) = recorded_arc([(start, a), (middle, b), (finish, c)]) {
+                points.push(point(start, a, shape));
+            } else {
+                points.extend([point(start, a, Linear), point(middle, b, Linear)]);
+            }
+            points.push(point(finish, c, Linear));
+            let hold = before
+                .tempo_map()
+                .frame_to_beat(end_frame.unwrap() - 1)
+                .unwrap();
+            points.push(point(hold, c, Step));
+            if c != base {
+                points.push(point(release, base, Step));
+            }
+            assert_eq!(lane.points, points);
         }
         let mut reference = hex_project::Editor::new(before.clone(), 8).unwrap();
         reference
@@ -4965,18 +5029,11 @@ fn verify_instrument_takeover(
                 hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
                     device,
                     target,
-                    points: values
-                        .into_iter()
-                        .map(|(beat, value)| AutomationPoint {
-                            beat,
-                            value: AutomationValue::new(value as f32).unwrap(),
-                            outgoing: AutomationInterpolation::Step,
-                        })
-                        .collect(),
+                    points,
                 },
             ))
             .unwrap();
-        let reference_path = files.0.join("independent-delivered-steps.hex");
+        let reference_path = files.0.join("independent-delivery.hex");
         hex_storage::save_new(&reference_path, reference.project()).unwrap();
         let end_frame = end_frame.expect("a committed take has an actual restored output witness");
         let blocks = usize::try_from(end_frame / 256 + 8).unwrap();
@@ -5002,7 +5059,7 @@ fn verify_instrument_takeover(
         );
         assert!(
             error < 1.0e-6,
-            "reopened recorded PCM differs from original delivered Step oracle: {error}"
+            "reopened recorded PCM differs from independent delivery oracle: {error}"
         );
         return;
     }
