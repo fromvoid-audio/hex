@@ -167,11 +167,6 @@ impl EditorView {
         let inset = size / 2.0;
         let tempo = state.project.tempo_map();
         let placed = fade_handles::knots(controls).map(|(handle, (position, subframe), gain)| {
-            // Lower fade handles also trim. Reserve them for explicit fade
-            // editing without interrupting an already captured drag.
-            if matches!(handle, Handle::InBottom | Handle::OutBottom) && !held && !active {
-                return None;
-            }
             let source = origin.checked_add(position)?;
             let (displayed_source, frame) = match handle {
                 Handle::InBottom => (source_start, event_frames.start),
@@ -205,7 +200,14 @@ impl EditorView {
             let knot_x = ((frame - visible_start) as f32
                 / (visible_end - visible_start).saturating_sub(1).max(1) as f32)
                 * inner_width;
-            let x = knot_x.clamp(inset, inner_width - inset);
+            // Keep the side wall free for starting a time selection. The
+            // pointer offset still refers to the exact fade endpoint.
+            let margin = if matches!(handle, Handle::InBottom | Handle::OutBottom) && !held {
+                inset + (inner_width / 2.0 - size).clamp(0.0, 4.0)
+            } else {
+                inset
+            };
+            let x = knot_x.clamp(margin, inner_width - margin);
             let adjustment = i128::from(displayed_source) - i128::from(source);
             Some((handle, x, knot_x - x, gain, adjustment))
         });

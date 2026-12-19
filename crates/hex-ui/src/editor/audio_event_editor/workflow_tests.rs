@@ -1573,6 +1573,15 @@ fn event_content_hover_reveals_only_its_fade_handles_and_preserves_capture(
     let handle = visual
         .debug_bounds(first_handle)
         .expect("content reveals fade");
+    for key in [
+        "audio-event-fade-in-bottom-1",
+        "audio-event-fade-out-bottom-1",
+    ] {
+        assert!(
+            visual.debug_bounds(key).is_some(),
+            "hover should reveal {key}"
+        );
+    }
     assert!(visual.debug_bounds(second_handle).is_none());
     visual.simulate_mouse_move(handle.center(), None, Modifiers::default());
     visual.run_until_parked();
