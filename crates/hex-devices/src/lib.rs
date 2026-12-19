@@ -41,6 +41,7 @@ pub mod eq8;
 pub mod rack_template;
 pub use eq8::flexible as eq;
 pub mod drum_bus;
+pub mod dyadra;
 pub mod eq_three;
 pub mod erosion;
 pub mod external_audio_effect;
