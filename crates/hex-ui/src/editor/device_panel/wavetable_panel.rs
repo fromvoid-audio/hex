@@ -59,13 +59,15 @@ pub(super) fn render_body(
                 .id((tag, id.value()))
                 .debug_selector(move || tag.into())
                 .cursor_pointer()
-                .rounded(px(3.))
                 .px(px(6.))
                 .py(px(3.))
                 .text_size(px(11.))
                 .text_color(rgb(if active { accent } else { muted }))
-                .bg(gpui::Hsla::from(rgb(accent)).opacity(if active { 0.14 } else { 0.02 }))
-                .child(theme::text(label))
+                .child(theme::text(if active {
+                    format!("• {label}")
+                } else {
+                    format!("  {label}")
+                }))
                 .on_click(cx.listener(move |v, _, _, cx| {
                     v.device_panel.wavetable_page = Some((id, target));
                     cx.notify();
@@ -233,7 +235,11 @@ pub(super) fn render_body(
             format!("device-body-{}", id.value()).into(),
         ))
         .debug_selector(move || format!("device-body-{}", id.value()))
-        .child(rail);
+        .child(
+            device_composition::dense_rail(theme, rail)
+                .w(px(84.))
+                .flex_shrink_0(),
+        );
     if page == Page::Envelopes {
         for (i, (name, tag)) in [
             ("amplitude", "wavetable-amp"),
