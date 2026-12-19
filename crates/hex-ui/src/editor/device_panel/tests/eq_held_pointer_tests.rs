@@ -2312,3 +2312,44 @@ fn eq_zero_swap_live_preview_drag_retires_held_visual_preview_on_delayed_commit_
         settled(view) && read(view, device) == before
     });
 }
+
+#[gpui::test]
+fn solo_keeps_new_eq_node_under_the_held_pointer(cx: &mut TestAppContext) {
+    let (handle, editor, _environment, device) = held_node_window(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let graph = graph(&editor, cx, device);
+    let before = editor.read_with(cx, |view, _| read(view, device));
+    let soloed = |view: &EditorView| view.state.as_ref().unwrap().project.tracks()[0].soloed();
+    let start = plot(&mut visual, device, 0.8, 0.8);
+    let middle = plot(&mut visual, device, 0.72, 0.75);
+    let end = plot(&mut visual, device, 0.64, 0.3);
+    eq_double_click_down(&mut visual, start);
+    visual.simulate_mouse_move(middle, Some(MouseButton::Left), Modifiers::default());
+    visual.run_until_parked();
+    assert!(graph.read_with(cx, |graph, _| graph.is_dragging()));
+    visual.simulate_keystrokes("s");
+    pump_until(&editor, cx, |view| soloed(view) || settled(view));
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert!(soloed(view), "solo must apply before mouse up");
+        assert_eq!(read(view, device), before, "creation is still a preview");
+        assert!(view.device_panel.gesture.snapshot().is_some());
+    });
+    assert!(graph.read_with(cx, |graph, _| graph.is_dragging()));
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    let after = editor.read_with(cx, |view, _| read(view, device));
+    assert_eq!(after.nodes.len(), before.nodes.len() + 1);
+    let id = after.nodes.last().unwrap().id.value();
+    let position = graph.read_with(cx, |graph, _| graph.node_position(id).unwrap());
+    assert!((position[0] - 0.64).abs() < 0.001 && (position[1] - 0.3).abs() < 0.001);
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, settled);
+    editor.read_with(cx, |view, _| {
+        assert_eq!(read(view, device), before);
+        assert!(soloed(view));
+    });
+}
