@@ -562,19 +562,19 @@ press `tab` for the console. each column is a track with a mixer strip. put a lo
 
 selecting an audio clip opens the lower audio clip editor with **events** and **source** tabs (each maintaining independent zoom and scroll, extending up to 4× content length or at least 16 beats; `z` fits the selection/source range).
 
-## non-destructive clip grouping and event editing (`g`)
+## clip grouping and event editing (`g`)
 
 with the computer midi keyboard off, select one or more clips of one media kind on a track (or make a positive time selection across tracks) and press `g`:
 
-- **audio grouping** builds a non-destructive event container retaining original files, source processing, repeats, and inactive events while leaving track effects and routing live.
+- **audio grouping** keeps the original files, processing, repeats and inactive events editable whenever possible. if an editable group cannot represent the selection, for example when two clips crossfade, `g` automatically consolidates the selection into flat audio on each affected track. track effects and routing stay live. undo restores the originals.
 - **regroup an audio loop** by selecting one edited cycle on a single arrangement lane and pressing `shift+g`. end the selection inside the continuing loop. the selected cuts and gaps repeat up to the original clip end. undo restores the separate pieces.
 - **midi grouping** consolidates selected clips into one finite midi clip preserving notes, inactive notes, and retained volume curves.
-- in the lower audio event editor, press `g` on a selected event or non-repeating time span to extract it as its own clip while preserving material on both sides.
+- in the lower audio event editor, press `g` to group the selection into one event. if grouping is unsupported, hex can render the selected span as a separate arrangement clip, preserving the audio on both sides. the selection must map to a single placed span.
 - press `/` in the audio clip editor to mute or unmute the selected event or active time selection.
 - for nested grouped events, click **`src`** to step into retained source events, use the adjacent left/right arrows to switch source events, up/down arrows to traverse nested levels, and `c` or `/` to toggle activation.
 - drag the vertical **play-start marker** (arrow at top of the ruler) to choose the first sound. the arrangement start stays fixed. with looping off, starting later shortens playback to the remaining material before the end marker.
 
-- to consolidate arrangement clips in place, select audio or midi clips or an arrangement time range and press `command+g` or `option+g`. audio consolidation renders clip processing into a flat clip before the track's device chain, leaving track effects live. use plain `g` to keep audio sources editable inside an event container.
+- to consolidate arrangement clips in place, select audio or midi clips or an arrangement time range and press `command+g` or `option+g`. audio consolidation renders clip processing into a flat clip before the track's device chain, leaving track effects live.
 - new audio clips take the sample filename without its extension. select a clip and press `command+r` to rename it. the audio inspector shows the clip name. hover over it to see the source filename.
 - drag the divider beside the waveform to resize the audio inspector. narrow it to stack the controls or widen it to see sample and clip settings side by side. press `escape` during a drag to restore the previous width.
 - hover over a time field to see its frame count. enter seconds with an `s` suffix, such as `7.5s`, or type a whole number for frames.

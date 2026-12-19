@@ -42,7 +42,7 @@ impl EditorView {
             let Some(revision) = self.state.as_ref().map(|state| state.revision) else {
                 return;
             };
-            self.prepare_group_selection(true);
+            self.prepare_group_selection(true, (!repeat).then_some(revision));
             if !self.enqueue(Request::GroupTimeRange {
                 project_generation: self.project_generation,
                 revision,
@@ -71,7 +71,7 @@ impl EditorView {
         let Some(revision) = self.state.as_ref().map(|state| state.revision) else {
             return;
         };
-        self.prepare_group_selection(false);
+        self.prepare_group_selection(false, Some(revision));
         if !self.enqueue(Request::GroupClips {
             project_generation: self.project_generation,
             revision,
@@ -99,6 +99,21 @@ impl EditorView {
             self.error = Some("finish the close action before editing".into());
             return;
         }
+        self.consolidate_selection();
+    }
+
+    pub(super) fn retry_group_as_consolidation(&mut self, before: Selection) {
+        if self.mode == EditorMode::Arrangement
+            && !self.edit_pending()
+            && !self.persistence.close_prompt_open
+            && !self.has_blocking_overlay()
+            && before.matches(self)
+        {
+            self.consolidate_selection();
+        }
+    }
+
+    fn consolidate_selection(&mut self) {
         if self
             .interaction
             .time_selection
@@ -125,25 +140,30 @@ impl EditorView {
             return;
         }
         if has_audio {
-            self.prepare_group_selection(false);
-            if !self.start_consolidate_bounce(hex_project::BounceTarget::Consolidate {
-                clips,
-                range: None,
-            }) {
-                self.retire_group_selection();
-            }
+            self.consolidate_audio(clips, None);
             return;
         }
         if self.edit_pending() {
             self.error = Some("applying edit · wait before consolidating clips".into());
             return;
         }
-        self.prepare_group_selection(false);
+        self.prepare_group_selection(false, None);
         if !self.enqueue(Request::GroupClips {
             project_generation: self.project_generation,
             revision,
             clips,
         }) {
+            self.retire_group_selection();
+        }
+    }
+
+    pub(super) fn consolidate_audio(
+        &mut self,
+        clips: Vec<hex_project::ClipId>,
+        range: Option<hex_project::TimeRange>,
+    ) {
+        self.prepare_group_selection(range.is_some(), None);
+        if !self.start_consolidate_bounce(hex_project::BounceTarget::Consolidate { clips, range }) {
             self.retire_group_selection();
         }
     }
@@ -209,13 +229,7 @@ impl EditorView {
             return;
         }
         if !audio_ids.is_empty() {
-            self.prepare_group_selection(true);
-            if !self.start_consolidate_bounce(hex_project::BounceTarget::Consolidate {
-                clips: audio_ids,
-                range: Some(range),
-            }) {
-                self.retire_group_selection();
-            }
+            self.consolidate_audio(audio_ids, Some(range));
             return;
         }
         if !midi_ids.is_empty() {
@@ -230,7 +244,7 @@ impl EditorView {
                 && project.midi_clip(midi_ids[0]).is_some_and(|clip| {
                     clip.start() == left && clip.length().raw() == right.raw() - left.raw()
                 });
-            self.prepare_group_selection(!exact_single_midi);
+            self.prepare_group_selection(!exact_single_midi, None);
             let request = if exact_single_midi {
                 Request::GroupClips {
                     project_generation: self.project_generation,
@@ -263,11 +277,41 @@ mod ui_tests;
 // Canonical history has a maximum of 128 entries, so older receipts can expire.
 #[derive(Default)]
 pub(super) struct SelectionHistory {
-    pending: Option<(super::pending_edit::Receipt, bool, Selection)>,
+    pending: Option<PendingGroup>,
     receipts: std::collections::VecDeque<(hex_project::ClipId, Selection)>,
 }
+struct PendingGroup {
+    receipt: super::pending_edit::Receipt,
+    time_range: bool,
+    before: Selection,
+    // Only plain G can fall back. A bounce or Shift+G never retries.
+    fallback_revision: Option<u64>,
+}
+
+// The worker currently transports project refusals as text. Fail closed on
+// unknown errors, stale selections, media failures and resource exhaustion.
+pub(super) fn grouping_requires_render(reason: &str) -> bool {
+    matches!(
+        reason,
+        "grouping overlapping audio crossfades is unsupported; keep the clips separate"
+            | "grouping clips across tracks would change routing; select one track"
+            | "grouped audio event limit reached"
+            | "grouped audio source limit reached"
+            | "long granular roots cannot yet be nested as retained audio sources"
+            | "silent repeat gaps cannot yet be nested in grouped audio"
+            | "long frame event timelines, plain reversals and plain pitch cannot be nested as retained audio sources"
+            | "grouped audio event must not move its clip window"
+            | "retained audio nesting limit reached"
+            | "project retained audio root limit reached"
+            | "grouped audio exceeds bounded preparation length"
+            | "grouped audio event exceeds bounded preparation length"
+            | "grouping non-contiguous audio events requires a frame or unplaced musical clip"
+            | "grouping non-contiguous audio events on a warped looped or reversed clip is unsupported"
+    )
+}
+
 #[derive(Clone)]
-struct Selection {
+pub(super) struct Selection {
     track: Option<hex_project::TrackId>,
     primary: Option<hex_project::ClipId>,
     clips: super::clip_selection::ClipSelection,
@@ -298,22 +342,23 @@ impl Selection {
     }
 }
 impl EditorView {
-    fn prepare_group_selection(&mut self, time_range: bool) {
-        self.timeline_nav.group_selection_history.pending = Some((
-            super::pending_edit::Receipt::new(self.project_generation),
+    fn prepare_group_selection(&mut self, time_range: bool, fallback_revision: Option<u64>) {
+        self.timeline_nav.group_selection_history.pending = Some(PendingGroup {
+            receipt: super::pending_edit::Receipt::new(self.project_generation),
             time_range,
-            Selection::capture(self),
-        ));
+            before: Selection::capture(self),
+            fallback_revision,
+        });
     }
     pub(super) fn pending_group_selection_matches(&self, request: &Request) -> bool {
         self.timeline_nav
             .group_selection_history
             .pending
             .as_ref()
-            .is_some_and(|(receipt, range, _)| {
-                receipt.is_queued()
+            .is_some_and(|pending| {
+                pending.receipt.is_queued()
                     && matches!(
-                        (range, request),
+                        (pending.time_range, request),
                         (true, Request::GroupTimeRange { .. })
                             | (false, Request::GroupClips { .. })
                             | (
@@ -340,29 +385,52 @@ impl EditorView {
             })
     }
     pub(super) fn group_selection_submitted(&mut self) {
-        if let Some((receipt, _, _)) = &mut self.timeline_nav.group_selection_history.pending {
-            receipt.submitted(self.worker_requests_pending);
+        if let Some(pending) = &mut self.timeline_nav.group_selection_history.pending {
+            pending.receipt.submitted(self.worker_requests_pending);
         }
     }
     pub(super) fn retire_group_selection(&mut self) {
         self.timeline_nav.group_selection_history.pending = None;
     }
-    pub(super) fn reconcile_group_selection(&mut self, event: &hex_session::service::Event) {
+    /// Return the original selection only for a refused plain group. The
+    /// caller must finish installing this response before starting a bounce.
+    pub(super) fn reconcile_group_selection(
+        &mut self,
+        event: &hex_session::service::Event,
+    ) -> Option<Selection> {
         if event.project_replaced {
             self.timeline_nav.group_selection_history = SelectionHistory::default();
-            return;
+            return None;
         }
-        if let Some((receipt, _, _)) = &mut self.timeline_nav.group_selection_history.pending {
-            let disposition = receipt.observe(
+        if let Some(pending) = &mut self.timeline_nav.group_selection_history.pending {
+            let disposition = pending.receipt.observe(
                 self.project_generation,
                 event.project_replaced,
                 event.request_complete,
             );
             if disposition != super::pending_edit::Disposition::Waiting {
-                let Some((_, _, before)) = self.timeline_nav.group_selection_history.pending.take()
-                else {
-                    return;
-                };
+                let PendingGroup {
+                    before,
+                    fallback_revision,
+                    time_range,
+                    ..
+                } = self.timeline_nav.group_selection_history.pending.take()?;
+                if disposition == super::pending_edit::Disposition::Terminal
+                    && fallback_revision == Some(event.state.revision)
+                    && event.created.is_none()
+                    && event
+                        .error
+                        .as_deref()
+                        .and_then(|e| e.strip_prefix("project edit failed: "))
+                        .is_some_and(grouping_requires_render)
+                    && (time_range
+                        || before
+                            .ids
+                            .iter()
+                            .all(|id| event.state.project.clip(*id).is_some()))
+                {
+                    return Some(before);
+                }
                 if disposition == super::pending_edit::Disposition::Terminal
                     && event.error.is_none()
                     && let Some(hex_project::Created::Clip(result)) = event.created
@@ -374,14 +442,12 @@ impl EditorView {
                     }
                     receipts.push_back((result, before));
                 }
-                return;
+                return None;
             }
         }
-        let Some(old) = &self.state else {
-            return;
-        };
+        let old = self.state.as_ref()?;
         if old.revision == event.state.revision {
-            return;
+            return None;
         }
         let project = &event.state.project;
         let selection = self
@@ -426,5 +492,6 @@ impl EditorView {
         if let Some(selection) = selection {
             selection.install(self);
         }
+        None
     }
 }

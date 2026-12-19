@@ -4625,40 +4625,68 @@ fn g_falls_back_to_consolidation_only_inside_selected_warped_event_range(cx: &mu
     let (_files, mut visual, editor, clip) = open(cx);
     let settings = editor.read_with(&visual, |v, _| {
         let p = &v.state.as_ref().unwrap().project;
-        hex_project::default_audio_warp(p.clip(clip).unwrap(), p.tempo_map(),hex_project::WarpMode::RePitch).unwrap()
+        hex_project::default_audio_warp(
+            p.clip(clip).unwrap(),
+            p.tempo_map(),
+            hex_project::WarpMode::RePitch,
+        )
+        .unwrap()
     });
     let beat = hex_project::BeatTime::ONE.raw();
     for command in [
-        ClipCommand::SetAudioClipWarp {clip,settings:Some(settings)},
-        ClipCommand::EditAudioEvents {clip,operation:AudioEventEdit::Delete{start:beat*2,end:beat*2+beat/2}},
-        ClipCommand::SetClipFades {clip,fade_in:1200,fade_out:1200},
+        ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(settings),
+        },
+        ClipCommand::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::Delete {
+                start: beat * 2,
+                end: beat * 2 + beat / 2,
+            },
+        },
+        ClipCommand::SetClipFades {
+            clip,
+            fade_in: 1200,
+            fade_out: 1200,
+        },
     ] {
-        editor.update(&mut visual, |v,_|assert!(v.enqueue(Request::Edit(Command::from(command)))));
+        editor.update(&mut visual, |v, _| {
+            assert!(v.enqueue(Request::Edit(Command::from(command))))
+        });
         pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| assert!(v.error.is_none(), "{:?}", v.error));
     }
+    let original = editor.read_with(&visual, |v, _| render_state(v));
     focus_events(&mut visual);
-    let before = editor.update(&mut visual, |v,_| {
-        v.audio_detail.event.range = Some((beat,3*beat));
+    let before = editor.update(&mut visual, |v, _| {
+        v.audio_detail.event.range = Some((beat, 3 * beat));
         v.state.as_ref().unwrap().project.snapshot()
     });
     visual.simulate_keystrokes("g");
     pump(&editor, &mut visual);
-    editor.read_with(&visual, |v,_| {
-        assert!(v.error.is_none(), "{:?}",v.error);
+    editor.read_with(&visual, |v, _| {
+        assert!(v.error.is_none(), "{:?}", v.error);
         let project = &v.state.as_ref().unwrap().project;
-        let mut pieces: Vec<_> = project.tracks()[0].clips().iter().map(|c|(c.start(),c.duration())).collect();
+        let mut pieces: Vec<_> = project.tracks()[0]
+            .clips()
+            .iter()
+            .map(|c| (c.start(), c.duration()))
+            .collect();
         pieces.sort();
-        assert_eq!(pieces, [(0,24000),(24000,48000),(72000,24000)]);
+        assert_eq!(pieces, [(0, 24_000), (24_000, 48_000), (72_000, 24_000)]);
         let result = project.clip(v.selected_clip.unwrap()).unwrap();
-        assert_eq!(result.start(),24000);
+        assert_eq!(result.start(), 24_000);
         assert!(result.audio_edit().is_none());
+        let rendered = render_state(v);
+        assert!(original[..24_000] == rendered[..24_000]);
+        assert!(original[72_000..] == rendered[72_000..]);
     });
-    editor.update(&mut visual, |v,_|assert!(v.enqueue(Request::Undo)));
+    editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
     pump(&editor, &mut visual);
-    editor.read_with(&visual, |v,_| {
+    editor.read_with(&visual, |v, _| {
         let mut restored = v.state.as_ref().unwrap().project.snapshot();
-        restored.next_id=before.next_id;
-        assert_eq!(restored,before);
+        restored.next_id = before.next_id;
+        assert_eq!(restored, before);
     });
 }

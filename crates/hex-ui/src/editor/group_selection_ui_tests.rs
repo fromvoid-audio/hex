@@ -715,15 +715,25 @@ fn shift_g_regroups_only_through_the_continuing_loop(cx: &mut TestAppContext) {
 #[gpui::test]
 fn g_falls_back_to_consolidation_for_crossfaded_clips_and_ranges(cx: &mut TestAppContext) {
     use hex_project::{ClipCommand, TimeRange};
-    for range in [false, true] {
+    for (range, change_selection) in [(false, false), (true, false), (true, true)] {
         let (_files, handle, editor, clips) = fixture(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
-        let track = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.tracks()[0].id());
+        let track = editor.read_with(&visual, |v, _| {
+            v.state.as_ref().unwrap().project.tracks()[0].id()
+        });
         for command in [
-            ClipCommand::MoveClip { clip: clips[1], track, start: 72_000 },
-            ClipCommand::CreateArrangementFades { range: TimeRange::new(vec![track], 70_000, 74_000).unwrap() },
+            ClipCommand::MoveClip {
+                clip: clips[1],
+                track,
+                start: 72_000,
+            },
+            ClipCommand::CreateArrangementFades {
+                range: TimeRange::new(vec![track], 70_000, 74_000).unwrap(),
+            },
         ] {
-            editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Edit(Command::from(command)))));
+            editor.update(&mut visual, |v, _| {
+                assert!(v.enqueue(Request::Edit(Command::from(command))))
+            });
             pump(&editor, &mut visual);
             editor.read_with(&visual, |v, _| assert!(v.error.is_none(), "{:?}", v.error));
         }
@@ -732,19 +742,31 @@ fn g_falls_back_to_consolidation_for_crossfaded_clips_and_ranges(cx: &mut TestAp
         let before = editor.update(&mut visual, |v, _| {
             if range {
                 v.interaction.time_selection = Some(super::super::time_selection::TimeSelection {
-                    anchor_track: Some(track), end_track: Some(track), anchor_frame: 48_000, end_frame: 96_000,
+                    anchor_track: Some(track),
+                    end_track: Some(track),
+                    anchor_frame: 48_000,
+                    end_frame: 96_000,
                 });
             }
             v.state.as_ref().unwrap().project.snapshot()
         });
         visual.update(|window, cx| editor.read_with(cx, |v, _| v.focus.focus(window)));
         visual.simulate_keystrokes("g");
+        if change_selection {
+            editor.update(&mut visual, |v, _| v.interaction.time_selection = None);
+            pump(&editor, &mut visual);
+            editor.read_with(&visual, |v, _| {
+                assert!(v.error.is_some());
+                assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
+            });
+            continue;
+        }
         pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| {
             assert!(v.error.is_none(), "{:?}", v.error);
             let project = &v.state.as_ref().unwrap().project;
             let clip = project.clip(v.selected_clip.unwrap()).unwrap();
-            assert_eq!((clip.start(),clip.duration()), (48_000,48_000));
+            assert_eq!((clip.start(), clip.duration()), (48_000, 48_000));
             assert!(!clip.has_retained_audio_roots());
             assert!(project.clip(clips[2]).is_some());
         });

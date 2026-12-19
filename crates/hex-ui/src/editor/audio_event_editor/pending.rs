@@ -49,6 +49,13 @@ impl EditorView {
         let placement = match self.placement_preview_result(&operation) {
             Ok(placement) => placement,
             Err(error) => {
+                if let AudioEventEdit::GroupRange { start, end } = operation
+                    && super::super::group_selection::grouping_requires_render(error.0)
+                    && let Some(range) = self.placed_event_range(clip, start, end)
+                {
+                    self.consolidate_audio(vec![clip], Some(range));
+                    return;
+                }
                 self.error = Some(error.0.into());
                 return;
             }

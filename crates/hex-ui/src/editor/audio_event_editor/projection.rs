@@ -3,6 +3,55 @@
 use super::*;
 
 impl EditorView {
+    /// Resolve a source selection to one placed span. A retained child or a
+    /// range crossing a repeat seam cannot safely replace its parent audio.
+    pub(super) fn placed_event_range(
+        &self,
+        id: ClipId,
+        start: u64,
+        end: u64,
+    ) -> Option<hex_project::TimeRange> {
+        if self.audio_detail.event.source_view
+            || !self.audio_detail.event.retained_ancestors.is_empty()
+        {
+            return None;
+        }
+        let project = &self.state.as_ref()?.project;
+        let clip = project.clip(id)?;
+        let track = project
+            .tracks()
+            .iter()
+            .find(|row| row.clips().iter().any(|c| c.id() == id))?;
+        let projection = hex_project::AudioViewProjection::new(clip, project.tempo_map()).ok()?;
+        let offset = projection.root_origin() - projection.base_reference_start();
+        let a = u64::try_from(offset + i128::from(start)).ok()?;
+        let b = u64::try_from(offset + i128::from(end)).ok()?;
+        let (a, b) = match projection.content_window() {
+            Some(window) if window.reversed => {
+                (window.end.checked_sub(b)?, window.end.checked_sub(a)?)
+            }
+            Some(window) => (a.checked_sub(window.start)?, b.checked_sub(window.start)?),
+            None => (a, b),
+        };
+        let first = projection.frame_at_elapsed(a).ok()?;
+        let last = projection.frame_at_elapsed(b).ok()?;
+        let (left, right) = projection.outer_frame_bounds();
+        if first < left || last > right || first >= last {
+            return None;
+        }
+        // Verify the inverse in sample frames, allowing beat quantization
+        // only when it projects back to exactly the same samples.
+        let [Some(read), None] = projection.root_ranges_for_frames(first..last).ok()? else {
+            return None;
+        };
+        let root = clip.audio_event_root();
+        let frame = |position| root.root_frame_at(position, project.tempo_map()).ok();
+        if frame(read.start)? != frame(start)? || frame(read.end)? != frame(end)? {
+            return None;
+        }
+        hex_project::TimeRange::new(vec![track.id()], first, last).ok()
+    }
+
     pub(in crate::editor) fn event_frame_window(
         &self,
         root: &AudioClipEdit,
