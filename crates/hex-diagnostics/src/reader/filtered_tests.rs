@@ -1,4 +1,5 @@
 use super::*;
+use std::fmt::Write as _;
 use std::fs;
 
 fn event(sequence: usize, category: &str, time: u128, message: &str) -> String {
@@ -13,18 +14,28 @@ fn filtered_snapshot_reaches_matches_outside_the_current_page_in_retained_order(
     let path = dir.join("session.log");
     let mut old = "session_started log_schema=3 segment=0 build=fixture\n".to_owned();
     old.push_str(&event(1, "audio", 1, "keep First"));
-    for sequence in 2..=55_001 {
-        old.push_str(&event(sequence, "ui", 2, "noise"));
+    old.push_str(&event(2, "audio", 2, "noise"));
+    old.push_str(&event(3, "ui", 2, "KEEP"));
+    let mut current = "session_started log_schema=3 segment=1 build=fixture\n".to_owned();
+    // Cross the real page limit with minimal parseable events in both segments.
+    for sequence in 4..=MAX_LINES {
+        let segment = if sequence <= MAX_LINES / 2 {
+            &mut old
+        } else {
+            &mut current
+        };
+        writeln!(
+            segment,
+            "event unix_nanos=2 elapsed_nanos=1 sequence={sequence} message=\"\""
+        )
+        .unwrap();
     }
     fs::write(path.with_extension("1.log"), old).unwrap();
-    let mut current = "session_started log_schema=3 segment=1 build=fixture\n".to_owned();
-    for sequence in 55_002..=110_001 {
-        current.push_str(&event(sequence, "ui", 3, "noise"));
-    }
-    current.push_str(&event(110_002, "audio", 4, "Keep last"));
+    current.push_str(&event(MAX_LINES + 1, "audio", 4, "Keep last"));
     fs::write(&path, current).unwrap();
     let page = read_session_page(&path, 0).unwrap();
     assert!(page.has_older);
+    assert_eq!(page.snapshot.lines.len(), MAX_LINES);
     assert!(
         !page
             .snapshot
@@ -54,7 +65,7 @@ fn filtered_snapshot_reaches_matches_outside_the_current_page_in_retained_order(
             .iter()
             .map(|event| event.sequence)
             .collect::<Vec<_>>(),
-        [1, 110_002]
+        [1, (MAX_LINES + 1) as u64]
     );
     assert!(
         result
