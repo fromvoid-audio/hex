@@ -12,7 +12,48 @@ use gpui::{
 use hex_project::{Command, Project, ReturnId, ReturnTrack, Track, TrackId};
 use hex_session::service::Request;
 use hex_widgets::TextInput;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Cleanup is project-wide, independent of mixer mute, focus and selection.
+/// Group deletion would expand to the entire subtree, including active children.
+fn track_cleanup_candidates(project: &Project) -> Vec<TrackId> {
+    use hex_project::SessionCellContent;
+    let active_session: BTreeSet<_> = project
+        .session_cells()
+        .iter()
+        .filter(|cell| match cell.content() {
+            SessionCellContent::Audio(clip) => clip.active(),
+            SessionCellContent::Midi(clip) => clip.active(),
+            SessionCellContent::Stop => false,
+        })
+        .map(|cell| cell.track())
+        .collect();
+    let mut candidates = Vec::new();
+    let mut live_sources = BTreeSet::new();
+    for track in project.tracks() {
+        if track.is_group()
+            || active_session.contains(&track.id())
+            || track.clips().iter().any(|clip| clip.active())
+            || track.midi_clips().iter().any(|clip| clip.active())
+        {
+            live_sources.extend(track.source_id());
+        } else {
+            candidates.push(track);
+        }
+    }
+    // A retained receiver may have no clips of its own while carrying
+    // another track's instrument. Removing it would invalidate the whole edit.
+    candidates
+        .into_iter()
+        .filter(|track| {
+            !track.retained_source_path()
+                || !track
+                    .source_id()
+                    .is_some_and(|id| live_sources.contains(&id))
+        })
+        .map(Track::id)
+        .collect()
+}
 
 /// Stable naming owners; Return identities never pass through ordinary track APIs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -232,6 +273,54 @@ impl EditorView {
         if !tracks.is_empty() {
             self.remove_ordinary_tracks(tracks, cx);
         }
+    }
+
+    pub(super) fn confirm_track_cleanup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selection_delete_blocked() || self.edit_pending() {
+            return;
+        }
+        let Some(state) = &self.state else { return };
+        let tracks = track_cleanup_candidates(&state.project);
+        if tracks.is_empty() {
+            self.status = "no empty or muted-only tracks".into();
+            return;
+        }
+        let generation = self.project_generation;
+        let revision = state.revision;
+        let title = theme::text(format!(
+            "remove {} {}?",
+            tracks.len(),
+            if tracks.len() == 1 { "track" } else { "tracks" }
+        ));
+        let answer = window.prompt(
+            gpui::PromptLevel::Warning,
+            &title,
+            Some(&theme::text(
+                "these tracks have no active clips in arrangement or session. \
+                 their devices and automation will also be removed. undo restores them together.",
+            )),
+            &[
+                gpui::PromptButton::cancel(theme::text("cancel")),
+                gpui::PromptButton::new(theme::text("remove")),
+            ],
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            if answer.await != Ok(1) {
+                return;
+            }
+            let _ = this.update(cx, |view, cx| {
+                if view.project_generation != generation
+                    || view.state.as_ref().is_none_or(|s| s.revision != revision)
+                {
+                    view.error = Some("project changed. run track cleanup again".into());
+                } else {
+                    view.remove_ordinary_tracks(tracks, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn remove_ordinary_tracks(&mut self, tracks: Vec<TrackId>, cx: &mut Context<Self>) {

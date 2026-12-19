@@ -4,9 +4,10 @@ use super::{
     ImportAudio, InstallUpdateOnQuit, NewProject, OpenAutomationRecovery, OpenCommandPalette,
     OpenProject, OpenRecentProject, OpenRelinkedProject, OpenSettings, PanTimelineLeft,
     PanTimelineRight, QuitFromMenu, RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject,
-    RecoverUntitledProject, Redo, RemoveTrack, ResetDefaultTemplate, SaveAndRestartForUpdate,
-    SaveAsDefaultTemplate, SaveAsProject, SaveProject, SplitClip, ToggleObjectTimeSelection,
-    ToggleUndoHistory, Undo, WaveformZoomIn, WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
+    RecoverUntitledProject, Redo, RemoveEmptyTracks, RemoveTrack, ResetDefaultTemplate,
+    SaveAndRestartForUpdate, SaveAsDefaultTemplate, SaveAsProject, SaveProject, SplitClip,
+    ToggleObjectTimeSelection, ToggleUndoHistory, Undo, WaveformZoomIn, WaveformZoomOut,
+    WaveformZoomReset, ZoomIn, ZoomOut,
 };
 use crate::theme;
 use gpui::{App, Menu, MenuItem};
@@ -155,6 +156,10 @@ fn application_menus_with_history(
                 MenuItem::action(theme::text("add midi clip"), AddMidiClip),
                 MenuItem::separator(),
                 MenuItem::action(theme::text("remove selected track"), RemoveTrack),
+                MenuItem::action(
+                    theme::text("remove empty and muted-only tracks…"),
+                    RemoveEmptyTracks,
+                ),
             ],
         },
         Menu {
@@ -301,6 +306,9 @@ mod tests {
         assert!(has_action("track", &|a| a.as_any().is::<AddMidiTrack>()));
         assert!(has_action("track", &|a| a.as_any().is::<AddMidiClip>()));
         assert!(has_action("track", &|a| a.as_any().is::<RemoveTrack>()));
+        assert!(has_action("track", &|a| a
+            .as_any()
+            .is::<RemoveEmptyTracks>()));
         assert!(has_action("view", &|a| a.as_any().is::<PanTimelineLeft>()));
         assert!(has_action("view", &|a| a.as_any().is::<PanTimelineRight>()));
         assert!(has_action("view", &|a| a.as_any().is::<ZoomIn>()));

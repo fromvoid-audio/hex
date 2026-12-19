@@ -583,3 +583,160 @@ fn option_x_prefers_a_selected_clip_owner_over_an_old_cursor_and_protects_main(
         ));
     });
 }
+
+#[gpui::test]
+fn track_cleanup_confirms_all_views_and_undo_restores_every_track(cx: &mut TestAppContext) {
+    use hex_project::{BeatTime, ClipCommand, MidiCommand, TrackCommand, TrackSelectionIds};
+    cx.update(crate::editor::bind_editor_keys);
+    let files = crate::editor::external_audio_drop_ui_test::BatchFiles::new();
+    let service = Service::new(48_000, 32, 8_000_000).unwrap();
+    next(&service);
+    service
+        .submit(Request::Import(files.wav("cleanup.wav", 48_000, 48_000)))
+        .unwrap();
+    let imported = next(&service);
+    let edit = |command| {
+        service.submit(Request::Edit(command)).unwrap();
+        next(&service)
+    };
+    let clip = imported.state.project.tracks()[0].clips()[0].id();
+    edit(
+        ClipCommand::SetClipActive {
+            clip,
+            active: false,
+        }
+        .into(),
+    );
+    let [empty, muted, live, session] = ["empty", "muted", "live", "session"].map(|name| {
+        let added = edit(TrackCommand::AddTrack { name: name.into() }.into());
+        added.state.project.tracks().last().unwrap().id()
+    });
+    service
+        .submit(Request::AddNativeDevice {
+            track: empty,
+            class: hex_engine::NativeDeviceClass::Effect,
+            type_id: Box::new(
+                hex_engine::native_device_catalog()
+                    .unwrap()
+                    .remove(0)
+                    .type_id,
+            ),
+            before: None,
+        })
+        .unwrap();
+    next(&service);
+    let length = BeatTime::from_quarters(4).unwrap();
+    for track in [live, muted] {
+        let added = edit(
+            MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::from_quarters(0).unwrap(),
+                length,
+            }
+            .into(),
+        );
+        if track == muted {
+            let clip = added.state.project.track(track).unwrap().midi_clips()[0].id();
+            edit(
+                ClipCommand::SetClipActive {
+                    clip,
+                    active: false,
+                }
+                .into(),
+            );
+        }
+    }
+    edit(TrackCommand::ToggleMute(live).into());
+    let added = edit(
+        ClipCommand::AddScene {
+            name: "scene".into(),
+        }
+        .into(),
+    );
+    let scene = added.state.project.scenes().last().unwrap().id();
+    for track in [muted, session] {
+        let added = edit(
+            ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "cell".into(),
+                source_length: length,
+            }
+            .into(),
+        );
+        if track == muted {
+            let Some(hex_project::SessionCellContent::Midi(cell)) =
+                added.state.project.session_cell(track, scene)
+            else {
+                panic!("missing midi cell")
+            };
+            edit(
+                ClipCommand::SetClipActive {
+                    clip: cell.id(),
+                    active: false,
+                }
+                .into(),
+            );
+        }
+    }
+    let event = edit(
+        TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[muted, live]).unwrap(),
+            name: "group".into(),
+        }
+        .into(),
+    );
+    let before = event.state.project.snapshot();
+    let handle = *cx.add_window(|_, _| gpui::Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let editor = window.replace_root(cx, |window, cx| {
+                EditorView::new(window, cx, service, Err("offline cleanup test".into()))
+            });
+            editor.update(cx, |view, cx| {
+                view.state = Some(event.state);
+                cx.notify();
+            });
+            editor
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let cleanup = |visual: &mut VisualTestContext| {
+        visual.update(|window, cx| {
+            window.dispatch_action(Box::new(crate::editor::RemoveEmptyTracks), cx)
+        });
+        visual.run_until_parked();
+    };
+    for answer in ["cancel", "remove"] {
+        cleanup(&mut visual);
+        assert!(
+            visual
+                .pending_prompt()
+                .expect("confirm cleanup")
+                .0
+                .contains("3 tracks")
+        );
+        visual.simulate_prompt_answer(answer);
+        visual.run_until_parked();
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            let project = &view.state.as_ref().unwrap().project;
+            if answer == "cancel" {
+                assert_eq!(project.snapshot(), before);
+            } else {
+                assert_eq!(project.tracks().len(), 3);
+                assert!(project.track(live).unwrap().muted());
+                assert!(project.track(session).is_some());
+                assert!(project.tracks().iter().any(Track::is_group));
+            }
+        });
+    }
+    cleanup(&mut visual);
+    assert!(!visual.has_pending_prompt());
+    visual.simulate_keystrokes("cmd-z");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before)
+    });
+}
