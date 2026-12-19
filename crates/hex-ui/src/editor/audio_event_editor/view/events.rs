@@ -20,6 +20,7 @@ pub(super) fn add_event_elements(
     mut body: Stateful<Div>,
     view: &EditorView,
     frame: &RenderFrame<'_>,
+    window: &gpui::Window,
     cx: &mut Context<EditorView>,
 ) -> Option<Stateful<Div>> {
     let active_theme = theme::ActiveTheme::get(cx);
@@ -121,6 +122,11 @@ pub(super) fn add_event_elements(
         };
     let mut spans = Vec::new();
     let mut header_height = 0.;
+    let label_size = window.rem_size() * 0.75;
+    let font = window
+        .text_system()
+        .resolve_font(&gpui::font(theme::FONT_FAMILY));
+    let advance = window.text_system().ch_advance(font, label_size).ok();
     let owner = frame.owner;
     let revision = frame.revision;
     for (index, event) in frame.preview.events.iter().enumerate() {
@@ -400,30 +406,37 @@ pub(super) fn add_event_elements(
                 element = element.child(waveform);
             }
         }
-        element = element.child(
-            div()
-                .debug_selector(move || {
-                    format!(
-                        "audio-event-{}-{}",
-                        event_id,
-                        if event_active { "active" } else { "inactive" }
-                    )
-                })
-                .absolute()
-                .top_0()
-                .left(px(3.0))
-                .text_xs()
-                .text_color(rgb(active_theme.color(if event.active {
-                    theme::PaletteRole::Text
-                } else {
-                    theme::PaletteRole::Muted
-                })))
-                .child(theme::text(if event.active {
-                    format!("event {}", event.id)
-                } else {
-                    format!("inactive · event {}", event.id)
-                })),
-        );
+        let label = if event_active {
+            format!("event {event_id}")
+        } else {
+            format!("inactive · event {event_id}")
+        };
+        // Include both borders and a three-pixel inset on either side.
+        if advance.is_some_and(|width| {
+            width * label.chars().count() as f32 + px(8.0) <= px(event_pixel_width)
+        }) {
+            element = element.child(
+                div()
+                    .debug_selector(move || {
+                        format!(
+                            "audio-event-{}-{}",
+                            event_id,
+                            if event_active { "active" } else { "inactive" }
+                        )
+                    })
+                    .absolute()
+                    .top_0()
+                    .left(px(3.0))
+                    .text_size(label_size)
+                    .whitespace_nowrap()
+                    .text_color(rgb(active_theme.color(if event.active {
+                        theme::PaletteRole::Text
+                    } else {
+                        theme::PaletteRole::Muted
+                    })))
+                    .child(theme::text(label)),
+            );
+        }
         if event.start >= bounds_content.0 && i128::from(start) >= frame.root_window.start {
             element = element.child(
                 div()
