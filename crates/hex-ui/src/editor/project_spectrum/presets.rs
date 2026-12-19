@@ -40,9 +40,10 @@ impl SlopePreset {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::editor) enum SmoothingPreset {
-    #[default]
     Human,
+    #[default]
     Fine,
+    Twelfth,
     Sixth,
     Third,
 }
@@ -51,7 +52,8 @@ impl SmoothingPreset {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Human => "erb",
-            Self::Fine => "1/12",
+            Self::Fine => "1/24",
+            Self::Twelfth => "1/12",
             Self::Sixth => "1/6",
             Self::Third => "1/3",
         }
@@ -60,7 +62,8 @@ impl SmoothingPreset {
     pub(super) fn next(self) -> Self {
         match self {
             Self::Human => Self::Fine,
-            Self::Fine => Self::Sixth,
+            Self::Fine => Self::Twelfth,
+            Self::Twelfth => Self::Sixth,
             Self::Sixth => Self::Third,
             Self::Third => Self::Human,
         }

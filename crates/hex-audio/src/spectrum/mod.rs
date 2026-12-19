@@ -37,7 +37,7 @@ pub const FFT_SIZE: usize = 4096;
 /// Decimated bass stage transform length, in decimated frames.
 pub const BASS_FFT_SIZE: usize = 2048;
 /// Logarithmically spaced display points per frame.
-pub const SPECTRUM_BANDS: usize = 192;
+pub const SPECTRUM_BANDS: usize = 256;
 pub const MIN_FREQUENCY_HZ: f64 = 20.0;
 pub const MAX_FREQUENCY_HZ: f64 = 20_000.0;
 pub const FLOOR_DBFS: f32 = -120.0;
@@ -91,7 +91,7 @@ pub struct SpectrumSettings {
 impl SpectrumSettings {
     pub const DEFAULT: Self = Self {
         slope_db_per_octave: 4.5,
-        smoothing_octaves: 1.0 / 12.0,
+        smoothing_octaves: 1.0 / 24.0,
     };
 
     fn is_valid(self) -> bool {

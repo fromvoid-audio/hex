@@ -76,6 +76,7 @@ impl DisplayBandPlan {
             for i in 0..SPECTRUM_BANDS {
                 let oct_width = match smoothing {
                     SmoothingPreset::Fine => 0.0,
+                    SmoothingPreset::Twelfth => 1.0 / 12.0,
                     SmoothingPreset::Sixth => 1.0 / 6.0,
                     SmoothingPreset::Third => 1.0 / 3.0,
                     SmoothingPreset::Human => {
@@ -189,7 +190,7 @@ pub(super) fn sample_normalized_curve(points: &[[f32; 2]], x: f32) -> f32 {
 }
 
 /// Apply display-side slope tilt (around 1 kHz) and optional power-domain
-/// octave / ERB psychoacoustic smoothing over the 192 calibrated log-spaced bands.
+/// octave / ERB psychoacoustic smoothing over the calibrated log-spaced bands.
 pub(super) fn process_display_bands(
     raw_dbfs: &[f32; SPECTRUM_BANDS],
     sample_rate_hz: u32,
@@ -250,6 +251,11 @@ pub(super) fn process_display_bands(
         if mean_power > 1.0e-12 {
             gaussian_db[i] = (LOG10_2_TIMES_10 * mean_power.log2()).max(FLOOR_DBFS);
         }
+    }
+
+    // The extra five-point blur would dominate the narrow 1/12-octave kernel.
+    if smoothing == SmoothingPreset::Twelfth {
+        return gaussian_db;
     }
 
     // Gentle 5-tap dB-domain corner polish: preserves flat levels exactly while

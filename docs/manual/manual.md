@@ -714,6 +714,8 @@ the [rolling recorder](#rescue-a-sound-you-played-before-pressing-record) holds 
 
 ## reference track player and spectrum comparison
 
+the project spectrum starts at **1/24** octave so you can see nearby peaks in the highs. click **1/24** to cycle through **1/12**, **1/6**, **1/3** and **erb** for a smoother view. these settings only change the display.
+
 click **`reference`** in the top spectrum/recorder pane to open the project reference track player. loaded reference tracks, level-matching gain trim, and all four cue/loop slots are saved with the project and surface in missing media relinking if moved.
 
 - **load audio**: click **`load…`** or drag a wav, aiff, or flac file onto the reference player pane.
