@@ -294,23 +294,26 @@ impl EditorView {
                     id: row.id,
                 };
                 let frame = row.frame;
-                let x = position(
-                    self.timeline_nav.locators.preview_frame(row.id, frame),
-                    viewport,
-                );
+                let preview = self.timeline_nav.locators.preview_frame(row.id, frame);
                 let name = row.name.clone();
                 let id = row.id.value();
-                hex_widgets::action(theme::text("▶"), theme::action_style(theme))
+                div()
                     .id(("locator-main-play", id))
                     .debug_selector(move || format!("locator-main-play-{id}"))
                     .absolute()
-                    .left(relative(x))
-                    .ml(px(-7.0))
-                    .bottom(px(4.0))
+                    .left(relative(position(preview, viewport)))
+                    .bottom_0()
+                    // Let the hit target straddle the line, with the glyph starting on it.
+                    .ml(px(-4.0))
+                    .pl(px(4.0))
                     .size(px(15.0))
-                    .rounded_full()
-                    .text_size(px(8.0))
+                    .flex()
+                    .items_end()
+                    .text_size(px(10.0))
                     .line_height(px(12.0))
+                    .text_color(rgb(self.locator_color(row, preview, theme)))
+                    .cursor(self.arrangement_tool_pointer_cursor(gpui::CursorStyle::PointingHand))
+                    .child(theme::text("▶"))
                     .tooltip(move |_, cx| {
                         cx.new(|_| crate::editor::transport::MiniTooltip {
                             kind: crate::tooltips::Kind::Identification,
