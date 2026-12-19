@@ -384,7 +384,7 @@ impl EditorView {
                         .items_center()
                         .gap(px(3.0))
                         .child(mute)
-                        .child(self.sample_arm_button(
+                        .child(self.record_arm_button(
                             super::sample_recorder::Arm::Output(
                                 hex_engine::OutputCaptureId::Return(id),
                             ),
@@ -875,7 +875,9 @@ mod ui_tests {
         visual.run_until_parked();
         assert_eq!(
             visual.rendered_background(selector("sample-arm-return", id, "")),
-            Some(rgb(theme::color_in(&visual, theme::PaletteRole::Recording)).into())
+            Some(
+                rgb(theme::element_colors(&visual, hex_project::ElementColor::Cyan).accent).into()
+            )
         );
         // The Return bank must not become a regular-track insertion or group
         // destination, even while the existing global reorder capture is held.

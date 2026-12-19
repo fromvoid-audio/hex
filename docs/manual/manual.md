@@ -675,6 +675,12 @@ press `command+shift+t` to add a track and `command+shift+m` to create a midi cl
 
 recording locks the grid at the start of the take. monitoring stays live. hex snaps starts when you finish and keeps note lengths intact.
 
+## arming tracks
+
+in arrangement or console, click **`○`** to arm a track for recording. the button turns red **`●`**. use `command+click` to arm several tracks for recording.
+
+`option+click` the same button to arm the track’s output for sampling. the button turns cyan **`◉`**. repeat `option+click` to disarm sampling, or click normally to switch back to recording. groups support sampling only. on main and returns, click **`◉`** directly to toggle sampling.
+
 ## recording midi notes
 
 1. arm the target track (`○`), select a track with an enabled instrument (native or vst3), and choose **overdub** or **replace** mode on the transport record controls.

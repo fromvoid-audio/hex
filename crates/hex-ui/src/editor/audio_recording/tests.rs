@@ -99,6 +99,24 @@ fn audio_arm_refuses_changes_during_preparation_and_clears_stale_target(cx: &mut
             },
             setup: TakeSetupJob::from_test_parts(Arc::new(AtomicBool::new(false)), result),
         };
+    });
+    visual.run_until_parked();
+    let arm = Box::leak(format!("track-audio-arm-{}", first.value()).into_boxed_str());
+    let position = visual.debug_bounds(arm).unwrap().center();
+    visual.simulate_click(
+        position,
+        Modifiers {
+            alt: true,
+            ..Default::default()
+        },
+    );
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, _| {
+        assert!(view.is_track_armed(first));
+        assert!(!view.device_panel.sample_recorder.is_armed(
+            view.project_generation,
+            crate::editor::sample_recorder::Arm::Output(hex_engine::OutputCaptureId::Track(first)),
+        ));
         view.toggle_audio_arm(second, view.project_generation);
         assert!(
             view.recording.audio
@@ -677,6 +695,23 @@ fn audio_record_target_refuses_a_group_track(cx: &mut TestAppContext) {
                 .audio
                 .is_audio_armed(view.project_generation, group)
         );
+    });
+    visual.simulate_click(
+        position,
+        Modifiers {
+            alt: true,
+            ..Default::default()
+        },
+    );
+    visual.run_until_parked();
+    visual.simulate_click(position, Modifiers::default());
+    visual.run_until_parked();
+    view.read_with(&visual, |view, _| {
+        assert!(!view.is_track_armed(group));
+        assert!(view.device_panel.sample_recorder.is_armed(
+            view.project_generation,
+            crate::editor::sample_recorder::Arm::Output(hex_engine::OutputCaptureId::Track(group)),
+        ));
     });
 }
 

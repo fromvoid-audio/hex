@@ -1725,22 +1725,28 @@ fn unused_lower_header_space_selects_tracks_with_modifiers_in_both_audio_modes(
                     ))
                     .is_none()
             );
-            let sample_arm = bounds(&mut visual, "sample-arm-track", first);
-            visual.simulate_click(sample_arm.center(), Modifiers::default());
+            let sample_arm = bounds(&mut visual, "track-audio-arm", first);
+            visual.simulate_click(
+                sample_arm.center(),
+                Modifiers {
+                    alt: true,
+                    ..Default::default()
+                },
+            );
             visual.simulate_mouse_move(point(px(0.0), px(0.0)), None, Modifiers::default());
             visual.run_until_parked();
             assert_eq!(
                 visual.rendered_background(Box::leak(
-                    format!("sample-arm-track-{}", first.value()).into_boxed_str()
+                    format!("track-audio-arm-{}", first.value()).into_boxed_str()
                 )),
                 Some(
-                    gpui::rgb(crate::theme::color_in(
-                        &visual,
-                        crate::theme::PaletteRole::Recording,
-                    ))
-                    .into(),
+                    gpui::rgb(
+                        crate::theme::element_colors(&visual, hex_project::ElementColor::Cyan)
+                            .accent
+                    )
+                    .into()
                 ),
-                "armed recording stays red when interaction highlights are blue"
+                "sampling uses a distinct color from normal recording"
             );
             editor.read_with(&visual, |view, _| {
                 assert_eq!(
@@ -1749,11 +1755,9 @@ fn unused_lower_header_space_selects_tracks_with_modifiers_in_both_audio_modes(
                     "sample arm owns its click"
                 );
             });
-            assert!(bypass.right() < sample_arm.left());
-            let gap = point(
-                (bypass.right() + sample_arm.left()) / 2.0,
-                bypass.center().y,
-            );
+            let solo = bounds(&mut visual, "track-solo", first);
+            assert!(bypass.right() < solo.left() && solo.right() <= sample_arm.left());
+            let gap = point((bypass.right() + solo.left()) / 2.0, bypass.center().y);
             visual.simulate_click(gap, Modifiers::default());
             visual.run_until_parked();
             editor.read_with(&visual, |view, _| {

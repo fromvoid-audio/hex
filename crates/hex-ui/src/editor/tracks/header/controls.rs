@@ -4,54 +4,6 @@ use super::super::*;
 pub(in crate::editor) const TRACK_RETURN_SENDS_GLYPH: &str = "↪";
 
 impl EditorView {
-    pub(in crate::editor::tracks) fn audio_arm_button(
-        &self,
-        track: hex_project::TrackId,
-        eligible: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        let active_theme = theme::ActiveTheme::get(cx);
-        let generation = self.project_generation;
-        let armed = self.is_track_armed(track);
-        let (background, text) = if armed {
-            (
-                theme::color_in(active_theme, theme::PaletteRole::Recording),
-                theme::color_in(active_theme, theme::PaletteRole::Background),
-            )
-        } else {
-            crate::editor::track_gain::activator_colors(active_theme, false)
-        };
-        toggle_button_with_style(
-            "○",
-            if !eligible {
-                "recording unavailable on this track"
-            } else if armed {
-                "disarm track for recording · cmd+click to arm multiple"
-            } else {
-                "arm track for recording · cmd+click to arm multiple"
-            },
-            ("track-audio-arm", track.value()),
-            theme::action_style(active_theme).with_state_colors(background, text),
-        )
-        .debug_selector(move || format!("track-audio-arm-{}", track.value()))
-        .w(px(16.0))
-        .h(px(16.0))
-        .text_size(px(10.0))
-        .border_1()
-        .border_color(rgb(theme::control_style(active_theme).border))
-        .flex_shrink_0()
-        .when(!eligible, |button| {
-            button.opacity(0.45).cursor(gpui::CursorStyle::Arrow)
-        })
-        .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
-            if eligible {
-                cx.stop_propagation();
-                view.toggle_track_arm(track, generation, event.modifiers().platform);
-                cx.notify();
-            }
-        }))
-    }
-
     pub(in crate::editor) fn build_track_header(
         &mut self,
         state: &ViewState,
@@ -406,11 +358,8 @@ impl EditorView {
                     .children([automation, sends])
                     .child(processing_bypass)
                     .child(div().flex_1())
-                    .child(self.sample_arm_button(sample_source, cx))
                     .child(solo)
-                    .children(
-                        resident_layout.then(|| self.audio_arm_button(track_id, !is_group, cx)),
-                    ),
+                    .child(self.record_arm_button(sample_source, cx).h(px(16.0))),
             )
             .children((header_height >= TRACK_ROW_HEIGHT).then(|| {
                 div()

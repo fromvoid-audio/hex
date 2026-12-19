@@ -8,8 +8,7 @@ use super::{
     waveform::toggle_button_with_style,
 };
 use crate::theme;
-use gpui::{Context, Div, Stateful, div, prelude::*, px, relative, rgb};
-use hex_project::TrackId;
+use gpui::{Context, Div, div, prelude::*, px, relative, rgb};
 use hex_ui_model::{
     console_mixer_layout::{
         BOTTOM_COLOR_BAR_HEIGHT, COMPACT_COLUMN_WIDTH_THRESHOLD, FADER_SECTION_BOTTOM_PAD,
@@ -152,55 +151,6 @@ impl EditorView {
                     .child(self.routing_toggle_button(routing_open, cx))
                     .children(self.console_return_paging(returns, frame, cx)),
             )
-    }
-
-    fn console_audio_arm_button(
-        &self,
-        track: TrackId,
-        eligible: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let active_theme = theme::ActiveTheme::get(cx);
-        let generation = self.project_generation;
-        let armed = self.is_track_armed(track);
-        let (background, text) = if armed {
-            (
-                theme::color_in(active_theme, theme::PaletteRole::Recording),
-                theme::color_in(active_theme, theme::PaletteRole::Background),
-            )
-        } else {
-            super::track_gain::activator_colors(active_theme, false)
-        };
-        toggle_button_with_style(
-            if armed { "●" } else { "○" },
-            if !eligible {
-                "recording unavailable on this track"
-            } else if armed {
-                "disarm track for recording · cmd+click to arm multiple"
-            } else {
-                "arm track for recording · cmd+click to arm multiple"
-            },
-            ("console-track-arm", track.value()),
-            theme::action_style(active_theme).with_state_colors(background, text),
-        )
-        .debug_selector(move || format!("console-track-arm-{}", track.value()))
-        .w(px(20.0))
-        .h(px(14.0))
-        .rounded(px(2.0))
-        .text_size(px(9.5))
-        .border_1()
-        .border_color(rgb(theme::control_style(active_theme).border))
-        .flex_shrink_0()
-        .when(!eligible, |button| {
-            button.opacity(0.45).cursor(gpui::CursorStyle::Arrow)
-        })
-        .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
-            if eligible {
-                cx.stop_propagation();
-                view.toggle_track_arm(track, generation, event.modifiers().platform);
-                cx.notify();
-            }
-        }))
     }
 
     pub(super) fn console_mixer_row(
@@ -446,8 +396,6 @@ impl EditorView {
         container = container.child(self.console_mixer_resize_handle("console-mixer-resize", cx));
 
         // 4. Resizable vertical fader, meter, dB scale, pan, and activator section.
-        let resident_layout =
-            self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident;
         let mut fader_tracks = div()
             .h_full()
             .flex_1()
@@ -547,14 +495,13 @@ impl EditorView {
                 .items_center()
                 .justify_center()
                 .gap(px(if compact { 2.0 } else { 3.0 }))
-                .children(
-                    resident_layout
-                        .then(|| self.console_audio_arm_button(id, !track.is_group(), cx)),
+                .child(
+                    self.record_arm_button(
+                        super::sample_recorder::Arm::Output(hex_engine::OutputCaptureId::Track(id)),
+                        cx,
+                    )
+                    .w(px(20.0)),
                 )
-                .child(self.sample_arm_button(
-                    super::sample_recorder::Arm::Output(hex_engine::OutputCaptureId::Track(id)),
-                    cx,
-                ))
                 .child(self.track_processing_bypass_button(active_theme, track, 16.0, true, cx));
             let left_col = div()
                 .flex_1()
@@ -745,7 +692,7 @@ impl EditorView {
                                                 true,
                                                 cx,
                                             ))
-                                            .child(self.sample_arm_button(
+                                            .child(self.record_arm_button(
                                                 super::sample_recorder::Arm::Main,
                                                 cx,
                                             )),
@@ -811,6 +758,7 @@ mod tests {
     use gpui::{
         Modifiers, MouseButton, MouseDownEvent, TestAppContext, VisualTestContext, point, size,
     };
+    use hex_project::TrackId;
 
     #[gpui::test]
     fn console_sends_follow_all_return_pages_and_keep_drafts_on_resize(cx: &mut TestAppContext) {
