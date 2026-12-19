@@ -7,7 +7,7 @@ impl EditorView {
     /// disappearance and silently turn hardware input off.
     pub(in crate::editor) fn reprepare_controller_for_recording(&mut self) {
         if self.controller_wants_live_notes() {
-            self.recording.controller_input.cancel();
+            self.recording.controller_input.cancel_active_route();
         }
     }
     pub(in crate::editor) fn controller_capture_ready(&self) -> bool {
