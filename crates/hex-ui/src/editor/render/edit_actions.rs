@@ -45,8 +45,12 @@ impl EditorView {
         if self.edit_automation_range(RangeEdit::Duplicate, window, cx) {
             return;
         }
-        if self.track_clipboard_shortcut(window, super::super::track_clipboard::Shortcut::Duplicate)
-        {
+        if self.track_clipboard_shortcut(
+            window,
+            super::super::track_clipboard::Shortcut::Duplicate {
+                without_clips: false,
+            },
+        ) {
             cx.notify();
             return;
         }

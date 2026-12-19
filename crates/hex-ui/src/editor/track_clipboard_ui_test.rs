@@ -941,7 +941,7 @@ fn track_clipboard_cut_paste_and_setup_only_menu(cx: &mut TestAppContext) {
             .unwrap()
             .items
             .iter()
-            .position(|i| i.label == "duplicate tracks without clips")
+            .position(|i| i.label == "duplicate tracks without clips · shift+d")
             .unwrap()
     });
     for _ in 0..index {
@@ -974,7 +974,7 @@ fn track_clipboard_cut_paste_and_setup_only_menu(cx: &mut TestAppContext) {
         let item = menu
             .items
             .iter()
-            .find(|i| i.label == "duplicate tracks without clips")
+            .find(|i| i.label == "duplicate tracks without clips · shift+d")
             .unwrap();
         let EditorContextAction::TrackClipboard {
             action: TrackClipboardAction::Duplicate { tracks, .. },
@@ -996,7 +996,7 @@ fn track_clipboard_keys_stay_in_name_editor(cx: &mut TestAppContext) {
     v.run_until_parked();
     assert!(e.read_with(&v, |e, _| e.tracks.name.is_editing()));
     let before = snapshot(&v, &e);
-    for key in ["cmd-c", "cmd-x", "cmd-v", "cmd-d"] {
+    for key in ["cmd-c", "cmd-x", "cmd-v", "cmd-d", "shift-d"] {
         v.simulate_keystrokes(key);
     }
     v.run_until_parked();
@@ -1430,4 +1430,53 @@ fn grouping_tracks_in_session_view_scrolls_offscreen_group_head_into_view(cx: &m
             .is_some(),
         "group head created to the right of the current Session page must scroll into view"
     );
+}
+
+#[gpui::test]
+fn shift_d_duplicates_track_setup_without_clips(cx: &mut TestAppContext) {
+    let (mut visual, editor, ids) = live_tracks_with_notes(cx, 2, 1);
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            view.enqueue(hex_session::service::Request::AddNativeDevice {
+                track: ids[0],
+                class: hex_engine::NativeDeviceClass::Effect,
+                type_id: Box::new(
+                    hex_engine::native_device_catalog()
+                        .unwrap()
+                        .remove(0)
+                        .type_id
+                ),
+                before: None,
+            })
+        );
+    });
+    receive(&mut visual, &editor);
+    select(&mut visual, ids[0], false);
+    let mut before = snapshot(&visual, &editor);
+    visual.simulate_keystrokes("shift-d");
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.pending_edits.pending_track_clipboard.is_some(),
+            "shift+d must request a track setup copy"
+        );
+    });
+    receive(&mut visual, &editor);
+    editor.read_with(&visual, |view, _| {
+        let tracks = view.state.as_ref().unwrap().project.tracks();
+        assert_eq!(tracks.len(), 3);
+        assert_eq!(view.selected_track_ids(), [tracks[1].id()]);
+        assert_eq!(tracks[0].midi_clips().len(), 1);
+        assert!(tracks[1].clips().is_empty() && tracks[1].midi_clips().is_empty());
+        assert_eq!(tracks[1].devices().len(), 1);
+        assert_ne!(tracks[0].devices()[0].id(), tracks[1].devices()[0].id());
+        assert_eq!(
+            tracks[0].devices()[0].state(),
+            tracks[1].devices()[0].state()
+        );
+    });
+    // Undo restores the authored state without recycling track or device IDs.
+    before.next_id = snapshot(&visual, &editor).next_id;
+    visual.simulate_keystrokes("cmd-z");
+    receive(&mut visual, &editor);
+    assert_eq!(snapshot(&visual, &editor), before);
 }

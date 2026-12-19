@@ -549,6 +549,7 @@ actions!(
         InsertArrangementTime,
         ToggleFocalPoint,
         DuplicateClip,
+        DuplicateTracksWithoutClips,
         DuplicateAudioEvent,
         DuplicateAliasClip,
         AddLocator,

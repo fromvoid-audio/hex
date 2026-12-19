@@ -12,7 +12,7 @@ pub(super) enum Shortcut {
     Copy,
     Cut,
     Paste,
-    Duplicate,
+    Duplicate { without_clips: bool },
 }
 
 pub(super) struct Pending {
@@ -134,10 +134,12 @@ impl EditorView {
             Shortcut::Paste => Some(TrackClipboardAction::Paste {
                 before: self.track_paste_anchor(),
             }),
-            Shortcut::Duplicate => tracks.map(|tracks| TrackClipboardAction::Duplicate {
-                tracks,
-                without_clips: false,
-            }),
+            Shortcut::Duplicate { without_clips } => {
+                tracks.map(|tracks| TrackClipboardAction::Duplicate {
+                    tracks,
+                    without_clips,
+                })
+            }
         };
         let Some(action) = action else {
             return true;
