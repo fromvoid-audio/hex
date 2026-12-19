@@ -147,7 +147,12 @@ impl EditorView {
             .filter(|gain| *gain != clip.gain());
         let fade = self.fade_preview(clip.id());
         let trim = self.fade_trim_preview(clip.id());
-        let prepared = state.audio_clip_waveforms.get(&clip.id());
+        // Prepared output belongs to the accepted placement. A slide must
+        // project the shifted reads over source PCM, never those stale peaks.
+        let prepared = state
+            .audio_clip_waveforms
+            .get(&clip.id())
+            .filter(|_| !self.displaying_audio_slide(clip.id()));
         if let Some(prepared) = prepared
             && let Some(projection) = crate::editor::waveform_loop::LoopProjection::shared_root(
                 clip,
@@ -354,6 +359,54 @@ impl EditorView {
         }
     }
 
+    /// Use the same bounded tiles as the stationary lane. Unsupported
+    /// transforms fall through to the accepted processing-root preview.
+    fn slide_waveform_body(
+        &self,
+        state: &ViewState,
+        original: &Clip,
+        spec: &AudioClipBodySpec<'_>,
+    ) -> Option<Div> {
+        let visible = &spec.visible;
+        let viewport = self.visible_viewport(state.timeline_frames);
+        let mut body = div().absolute().inset_0();
+        for tile in crate::editor::waveform_detail_cache::arrangement_tiles(
+            state,
+            original,
+            visible.clone(),
+            viewport.length,
+        ) {
+            let start = tile.start.max(visible.start);
+            let end = tile.end.min(visible.end);
+            let (waveform, mapping) =
+                self.resolve_audio_waveform_source(state, spec.clip, start, end)?;
+            let canvas = crate::editor::waveform::timeline_waveform_view_cached_transient(
+                waveform,
+                mapping,
+                start..end,
+                std::rc::Rc::clone(&self.timeline_caches.waveform_geometry_cache),
+                spec.grid,
+                spec.ink,
+                true,
+            );
+            if start == visible.start && end == visible.end {
+                return Some(canvas);
+            }
+            let width = (visible.end - visible.start) as f32;
+            body = body.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(relative((start - visible.start) as f32 / width))
+                    .right(relative((visible.end - end) as f32 / width))
+                    .overflow_hidden()
+                    .child(canvas),
+            );
+        }
+        Some(body)
+    }
+
     pub(in crate::editor::tracks) fn audio_clip_body(
         &self,
         theme: impl theme::ThemeSource,
@@ -362,38 +415,25 @@ impl EditorView {
     ) -> Div {
         let AudioClipBodySpec {
             clip,
-            visible,
+            ref visible,
             grid,
             ink,
         } = spec;
         let (visible_start, visible_end) = (visible.start, visible.end);
-        // A slide changes the read positions, so the accepted output peaks
-        // can be stale or absent. Project the live placement and its fixed
-        // fades over the asset when the frame renderer supports the source.
-        let displayed = if self.displaying_audio_slide(clip.id())
-            && let Some(waveform) = state.waveforms.get(&clip.asset())
-            && let Some(projection) = crate::editor::waveform_frame::Projection::new(
-                &state.project,
-                clip,
-                waveform,
-                None,
-                None,
-                None,
-            ) {
-            Some((
-                std::sync::Arc::clone(waveform),
-                crate::editor::waveform_geometry::WaveformMapping::Frame {
-                    projection: std::sync::Arc::new(projection),
-                    clock: crate::editor::waveform_frame::Clock::Arrangement,
-                    fallback: None,
-                },
-            ))
-        } else if self.audio_scope_preview_active(clip.id(), state)
+        if self.audio_scope_preview_active(clip.id(), state)
             && let Some(original) = state
                 .project
                 .clip(clip.id())
                 .filter(|original| !std::ptr::eq(*original, clip))
         {
+            if self.displaying_audio_slide(clip.id())
+                && let Some(body) = self.slide_waveform_body(state, original, &spec)
+            {
+                return crate::editor::waveform::clip_waveform_activity(
+                    body,
+                    self.displayed_clip_active(clip.id(), clip.active()),
+                );
+            }
             return crate::editor::waveform::preview_waveform_view_cached(
                 crate::editor::waveform::WaveformPreview {
                     original,
@@ -409,9 +449,8 @@ impl EditorView {
                 grid,
             )
             .unwrap_or_else(|| div().absolute().inset_0());
-        } else {
-            self.resolve_audio_waveform_source(state, clip, visible_start, visible_end)
-        };
+        }
+        let displayed = self.resolve_audio_waveform_source(state, clip, visible_start, visible_end);
         let transient_fade = self.fade_preview(clip.id()).is_some();
         let body = match displayed {
             Some((waveform, mapping)) => {
