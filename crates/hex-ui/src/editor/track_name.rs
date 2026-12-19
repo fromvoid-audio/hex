@@ -437,6 +437,24 @@ impl EditorView {
         };
         self.begin_name_target(target, window, cx);
     }
+
+    /// A plain lane click leaves keyboard focus on the arrangement and a
+    /// zero-length selection. A range or project cursor does not own a track.
+    pub(super) fn begin_lane_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode == super::EditorMode::Arrangement
+            && self.focus.is_focused(window)
+            && self.session_grid.focused_return.is_none()
+            && self.project_point_cursor().is_none()
+            && !self.interaction.time_selection_project_scope
+            && self.normalized_time_selection().is_none()
+            && let Some(track) = self.selected_track
+            && self.selected_track_ids() == [track]
+            && self.arrangement_track_visible(track)
+        {
+            self.begin_name_target(Target::Track(track), window, cx);
+        }
+    }
+
     /// A delayed menu answer cannot retarget a newer document or canonical edit.
     pub(super) fn begin_captured_name(
         &mut self,
@@ -904,6 +922,47 @@ mod tests {
         drop(service);
         drop(directory);
     }
+    #[gpui::test]
+    fn empty_lane_cmd_r_renames_the_active_track(cx: &mut TestAppContext) {
+        cx.update(crate::editor::bind_editor_keys);
+        let (project, _, empty, _) = audio_project();
+        let (handle, editor) = editor_window(cx, project, Arc::default());
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let lane = visual
+            .debug_bounds(Box::leak(
+                format!("arrangement-lane-{}", empty.value()).into_boxed_str(),
+            ))
+            .unwrap();
+        let start = gpui::point(lane.left() + lane.size.width * 0.2, lane.center().y);
+        let end = gpui::point(lane.left() + lane.size.width * 0.4, lane.center().y);
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_keystrokes("cmd-r");
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(view.normalized_time_selection().is_some());
+            assert!(view.tracks.name.edit.is_none());
+        });
+
+        visual.simulate_click(lane.center(), Modifiers::default());
+        visual.run_until_parked();
+        visual.simulate_keystrokes("cmd-r");
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("track-name-input").is_some());
+        visual.simulate_input("Drums");
+        visual.simulate_keystrokes("enter");
+        editor.read_with(&visual, |view, _| {
+            assert!(matches!(
+                view.test_probes.last_enqueued_edit.as_ref().and_then(|c| c.as_track()),
+                Some(hex_project::TrackCommand::RenameTrack { track, name })
+                    if *track == empty && name == "Drums"
+            ));
+        });
+    }
+
     #[gpui::test]
     fn focused_track_header_renames_inline_enter_is_one_persisted_canonical_edit(
         cx: &mut TestAppContext,
