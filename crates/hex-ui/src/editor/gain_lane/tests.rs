@@ -747,10 +747,10 @@ pub(in crate::editor) mod native {
         fixture.finish(cx);
     }
     #[gpui::test]
-    fn header_automation_toggles_the_arrangement_without_opening_a_gain_editor(
+    fn toolbar_automation_toggles_the_arrangement_without_opening_a_gain_editor(
         cx: &mut TestAppContext,
     ) {
-        let (handle, entity, track) = window(cx);
+        let (handle, entity, _) = window(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(880.0), px(540.0)));
         entity.update(&mut visual, |view, cx| {
@@ -759,10 +759,11 @@ pub(in crate::editor) mod native {
             cx.notify();
         });
         visual.run_until_parked();
-        let selector =
-            Box::leak(format!("track-automation-toggle-{}", track.value()).into_boxed_str());
         for enabled in [true, false] {
-            let button = visual.debug_bounds(selector).unwrap().center();
+            let button = visual
+                .debug_bounds("automation-view-toggle")
+                .unwrap()
+                .center();
             visual.simulate_click(button, Modifiers::default());
             visual.run_until_parked();
             entity.read_with(&visual, |view, _| {
