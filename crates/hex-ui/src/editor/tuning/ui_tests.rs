@@ -578,6 +578,10 @@ fn tuning_idle_numeric_escape_closes_modal_and_header_undo_redo_use_history_acti
         });
     });
     visual.run_until_parked();
+    let icon = "project tuning · cmd+alt+t";
+    let inactive = visual
+        .rendered_background(icon)
+        .expect("tuning toolbar icon");
     let enable = visual
         .debug_bounds("tuning-enable")
         .expect("tuning enable button")
@@ -588,6 +592,11 @@ fn tuning_idle_numeric_escape_closes_modal_and_header_undo_redo_use_history_acti
     editor.read_with(&visual, |view, _| {
         assert!(view.state.as_ref().unwrap().project.tuning().enabled());
     });
+
+    let active = visual
+        .rendered_background(icon)
+        .expect("enabled tuning icon");
+    assert_ne!(active, inactive);
 
     // Start a local tempo text draft before clicking Tuning header Undo:
     // routing through history_action() must cancel the local draft and undo cleanly.
@@ -605,6 +614,8 @@ fn tuning_idle_numeric_escape_closes_modal_and_header_undo_redo_use_history_acti
         );
     });
 
+    assert_eq!(visual.rendered_background(icon), Some(inactive));
+
     let redo_btn = visual
         .debug_bounds("tuning-redo")
         .expect("tuning redo button")
@@ -618,4 +629,5 @@ fn tuning_idle_numeric_escape_closes_modal_and_header_undo_redo_use_history_acti
             "Tuning Redo button must redo the tuning change"
         );
     });
+    assert_eq!(visual.rendered_background(icon), Some(active));
 }

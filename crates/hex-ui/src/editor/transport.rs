@@ -122,6 +122,17 @@ impl EditorView {
         let tempo_editing = self.tempo_binding_editing(tempo_control.as_ref(), cx);
         let narrow = f32::from(window.viewport_size().width) < header::WIDE_TOOLBAR_MIN_WIDTH;
 
+        let control_palette = theme::control_style(active_theme);
+        let tuning_hint = "project tuning · cmd+alt+t";
+        let mut tuning_style = theme::action_style(active_theme);
+        if self
+            .state()
+            .is_some_and(|state| state.project.tuning().enabled())
+        {
+            tuning_style =
+                tuning_style.with_state_colors(control_palette.accent, control_palette.accent_text);
+        }
+
         // Left zone: tempo, metronome, quantization, tuning, and input/recording setup.
         let left_zone = div()
             .id("transport-left-zone")
@@ -139,16 +150,17 @@ impl EditorView {
             .child(self.transport_metronome_element(cx))
             .children([self.launch_quantization_control(cx)])
             .children([self.input_quantization_control(cx)])
-            .child(self.control_icon(
+            .child(self.control_icon_description(
                 "♯",
-                "project tuning · cmd+alt+t",
+                tuning_hint,
+                tuning_hint.into(),
+                tuning_style,
                 |view, window, cx| view.open_tuning(window, cx),
                 cx,
             ))
             .child(super::gain_recording::retained_controls(self, cx));
 
         // Center zone: grouped playback transport, record/capture flags, and position/loop controls.
-        let control_palette = theme::control_style(active_theme);
         let recording_bg = active_theme.color(theme::PaletteRole::Recording);
         let recording_fg = active_theme.color(theme::PaletteRole::Background);
         let flag_style = |active: bool, active_bg: u32, active_fg: u32| {
