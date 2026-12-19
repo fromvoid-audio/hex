@@ -1,4 +1,9 @@
 use super::*;
+
+// Page zero is playing and page one may already be verified by prefetch.
+// A changed-source test requires a fresh read from the worker.
+const COLD_SEEK_FRAME: u64 = 2 * hex_engine::STREAM_PAGE_FRAMES as u64;
+
 fn zero(measured: allocation_counter::AllocationInfo) {
     assert_eq!(
         (
@@ -254,7 +259,7 @@ fn split_client_stream_case(case: StreamCase) {
         );
         std::fs::write(source_path, b"changed source bytes").unwrap();
         let seek = client
-            .command_with_ticket(PlaybackCommand::Seek(4096))
+            .command_with_ticket(PlaybackCommand::Seek(COLD_SEEK_FRAME))
             .unwrap();
         let receipt = loop {
             zero(allocation_counter::measure(|| {
@@ -802,7 +807,7 @@ fn changed_source_rejects_streamed_seek_with_recovery_guidance() {
     assert_eq!(output, [[0.25; 2]; 8]);
     std::fs::write(source_path, b"changed source bytes").unwrap();
     let seek = control
-        .command_with_ticket(PlaybackCommand::Seek(4096))
+        .command_with_ticket(PlaybackCommand::Seek(COLD_SEEK_FRAME))
         .unwrap();
     zero(allocation_counter::measure(|| {
         data.owner_mut().unwrap().run(|c, _| {
@@ -2269,12 +2274,12 @@ fn streamed_seek_refusal_and_priority_stop_preserve_smooth_recovery_and_custody(
             outcome: ActionOutcome::Applied,
         })
     );
-    // Corrupt source on disk so the target page (frame 4096) fails with
+    // Corrupt source on disk so the uncached target page fails with
     // StreamSourceChanged after the F-frame fade-out; resumed old playback
     // must ramp back in with step <= 1/F.
     std::fs::write(&source_path, b"corrupted").unwrap();
     let seek = client
-        .command_with_ticket(PlaybackCommand::Seek(4096))
+        .command_with_ticket(PlaybackCommand::Seek(COLD_SEEK_FRAME))
         .unwrap();
     let mut rejected = false;
     let mut recovery_frames = 0usize;
