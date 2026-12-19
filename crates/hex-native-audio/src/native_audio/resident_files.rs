@@ -306,6 +306,14 @@ impl NativeAudioSink {
         for domain in self.verified.domains.iter_mut().flatten().filter(|domain| {
             domain.sources.catalog_generation() == files.metadata().catalog_generation()
         }) {
+            // A cancelled edit may have borrowed the playing graph's catalog.
+            // Retiring it would prevent reuse while that same graph pins its
+            // slot, blocking later edits from making room for a successor.
+            if control.audio_candidate_domain_endpoint_is_installed(domain.token)
+                && !control.audio_candidate_domain_has_no_graph_users(domain.token)
+            {
+                continue;
+            }
             domain.request_retirement(control);
         }
     }
