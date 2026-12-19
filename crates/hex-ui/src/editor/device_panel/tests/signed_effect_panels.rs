@@ -209,6 +209,11 @@ fn exercise(cx: &mut TestAppContext, name: &str) {
             Box::leak(format!("{prefix}-{}", device.value()).into_boxed_str())
         };
         let graph = if name == "compressor" {
+            let toggle = visual
+                .debug_bounds(selector("compressor-toggle-sidechain"))
+                .expect("signed compressor sidechain disclosure");
+            visual.simulate_click(toggle.center(), gpui::Modifiers::default());
+            visual.run_until_parked();
             "compressor-transfer"
         } else {
             "gate-activity"
