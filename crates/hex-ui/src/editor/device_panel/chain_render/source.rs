@@ -80,6 +80,19 @@ pub(in crate::editor) fn render_source(
                     .children(macros)
                     .children(modulation),
             )
+    } else if metadata.type_id == hex_devices::dyadra::TYPE_ID {
+        let width = dyadra_panel::width(view, device.id());
+        let body = dyadra_panel::render_body(view, cx, device, &metadata)
+            .w(px(width))
+            .flex_shrink_0();
+        div()
+            .id("source-dyadra-scroll")
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_x_scroll()
+            .overflow_y_hidden()
+            .child(body)
     } else if type_name == Ok("hex.rack.drum") {
         let (body, chain) = drum_panel::render_body(view, cx, device, &metadata, None);
         div()

@@ -82,6 +82,7 @@ pub(in crate::editor) struct DevicePanelState {
     )>,
     pub(in crate::editor) selected_device: Option<DeviceId>,
     pub(super) selected_others: HashSet<DeviceId>,
+    pub(super) dyadra: Option<(DeviceId, dyadra_panel::Selection)>,
     pub(super) wavetable_page: Option<(DeviceId, wavetable_panel::Page)>,
     pub(super) expanded_wavetable: Option<DeviceId>,
     pub(super) collapsed: HashSet<DeviceId>,

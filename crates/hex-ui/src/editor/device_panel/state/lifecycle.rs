@@ -453,6 +453,7 @@ pub(in crate::editor) fn clear_owner_state(
         }
         view.device_panel.expanded_wavetable = None;
         view.device_panel.wavetable_page = None;
+        view.device_panel.dyadra = None;
         view.device_panel.collapsed.clear();
         view.device_panel.collapsed_children.clear();
         view.device_panel.generation = view.project_generation;
