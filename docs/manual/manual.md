@@ -1563,6 +1563,7 @@ released 2026-12-06.
 
 ### arrangement, editing and mixing
 
+- **track → remove empty and muted-only tracks…** checks every regular track in arrangement and session, including hidden tracks. the confirmation counts tracks with no clips or only deactivated clips. mixer mute alone does not qualify. groups, returns, main, and retained source paths needed by surviving tracks stay in place. devices and automation on removed tracks go with them. undo once to restore them all.
 - **group and track actions**: move tracks to groups from the track context menu, apply group color to member tracks, clear muted clips from the track header menu, and collapse grouped tracks into a single bounced track in place.
 - **midi, looping, and shortcuts**: grid-aligned midi note resize/move with smooth latching, `§` mapped to toggle the metronome, `command+r` random browser selection auto-expands and focuses the file, and pasting into a time selection extends looped audio clips cleanly.
 

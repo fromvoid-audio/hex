@@ -335,6 +335,14 @@ const COMMANDS: &[CommandEntry] = &[
         RemoveTrack
     ),
     action_cmd!(
+        "remove-empty-tracks",
+        Track,
+        "remove empty and muted-only tracks…",
+        "",
+        "cleanup delete inactive clips",
+        RemoveEmptyTracks
+    ),
+    action_cmd!(
         "group-selection",
         Track,
         "group selected tracks",

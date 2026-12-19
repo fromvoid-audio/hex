@@ -579,6 +579,7 @@ actions!(
         AddMidiTrack,
         AddMidiClip,
         RemoveTrack,
+        RemoveEmptyTracks,
         RemoveHeaderTracks,
         SelectAllHeaderTracks,
         SelectAllTrackClips,

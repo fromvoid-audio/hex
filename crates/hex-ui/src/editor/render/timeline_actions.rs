@@ -720,6 +720,12 @@ impl EditorView {
             view.add_midi_clip();
             cx.notify();
         }))
+        .on_action(
+            cx.trace(|view, _: &super::super::RemoveEmptyTracks, window, cx| {
+                view.confirm_track_cleanup(window, cx);
+                cx.notify();
+            }),
+        )
         .on_action(cx.trace(|view, _: &RemoveTrack, _, cx| {
             view.remove_track(cx);
             cx.notify();
