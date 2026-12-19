@@ -5,6 +5,7 @@ impl EditorView {
     pub(in crate::editor::arrangement_sections) fn section_launch_action(
         &self,
         id: SectionId,
+        color: ElementColor,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let active_theme = theme::ActiveTheme::get(cx);
@@ -18,21 +19,25 @@ impl EditorView {
             .or_insert_with(|| cx.focus_handle().tab_index(0).tab_stop(true))
             .clone();
         let click_focus = focus.clone();
-        hex_widgets::action(theme::text("▶"), theme::action_style(active_theme))
+        div()
             .id(("section-launch", id.value()))
             .debug_selector(move || format!("section-launch-{}", id.value()))
             .absolute()
             .left(px(crate::editor::section_launch::ACTION_LEFT))
             .top(px(crate::editor::section_launch::ACTION_TOP))
             .size(px(crate::editor::section_launch::ACTION_SIZE))
-            .rounded_full()
-            .text_size(px(8.0))
+            .flex()
+            .items_center()
+            .text_color(rgb(theme::element_colors(active_theme, color).accent))
+            .text_size(px(10.0))
             .line_height(px(12.0))
+            .cursor(self.arrangement_tool_pointer_cursor(gpui::CursorStyle::PointingHand))
+            .child(theme::text("▶"))
             .track_focus(&focus)
             .key_context("hex_section_launch")
             .focus(move |style| {
                 style
-                    .border_1()
+                    .border_b_1()
                     .border_color(rgb(active_theme.color(theme::PaletteRole::Text)))
             })
             .tooltip(|_, cx| {

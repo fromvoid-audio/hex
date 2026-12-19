@@ -2,8 +2,9 @@
 use gpui::{Bounds, Pixels, point, px, size};
 
 pub(crate) const ACTION_SIZE: f32 = 12.0;
-pub(crate) const ACTION_LEFT: f32 = 6.0;
-pub(crate) const ACTION_TOP: f32 = 1.0;
+/// Keep the seam and the first pixel inside the scene available for resizing.
+pub(crate) const ACTION_LEFT: f32 = 2.0;
+pub(crate) const ACTION_TOP: f32 = 0.0;
 /// One geometry contract for the painted action and the raw capture exclusion.
 pub(crate) fn action_bounds(left: f32, top: f32, width: f32) -> Option<Bounds<Pixels>> {
     if !left.is_finite() || !top.is_finite() || !width.is_finite() || width < 26.0 {
@@ -23,7 +24,7 @@ mod tests {
         assert_eq!(
             action_bounds(10.0, 20.0, 26.0),
             Some(Bounds::new(
-                point(px(16.0), px(21.0)),
+                point(px(12.0), px(20.0)),
                 size(px(12.0), px(12.0))
             ))
         );

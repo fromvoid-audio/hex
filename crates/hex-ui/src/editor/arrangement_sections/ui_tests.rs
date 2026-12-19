@@ -1415,7 +1415,8 @@ fn section_lower_body_paints_all_tracks_without_section_edit_even_when_focused(
 fn section_has_opaque_chamfered_fill_and_compact_header_across_palettes_and_layouts(
     cx: &mut TestAppContext,
 ) {
-    let (handle, editor, _) = fixture(cx);
+    let (handle, editor, ids) = fixture(cx);
+    let play = Box::leak(format!("section-launch-{}", ids[0].value()).into_boxed_str());
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let before = editor.read_with(&visual, |view, _| {
@@ -1456,6 +1457,11 @@ fn section_has_opaque_chamfered_fill_and_compact_header_across_palettes_and_layo
             "header remains a fixed compact height"
         );
         assert!(header.right() <= body.right() + px(1.0));
+        assert_eq!(
+            painted_fill_for(&mut visual, play),
+            painted_fill(&mut visual, 0),
+            "the play triangle leaves the scene fill visible"
+        );
         let (fill, _, _) = theme::section_colors(&visual, ElementColor::Blue, false, false);
         assert_eq!(
             painted_fill(&mut visual, 0),

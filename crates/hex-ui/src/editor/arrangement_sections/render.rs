@@ -1,5 +1,6 @@
 //! Section lane element rendering (headers, chamfered fills, drop indicators and rename inputs).
 use super::*;
+use crate::editor::section_launch::{ACTION_LEFT, ACTION_SIZE, action_bounds};
 
 fn header_edge(part: RectanglePart, width: f32) -> gpui::Div {
     hex_widgets::rectangle_edge(part, width, 0.0)
@@ -300,13 +301,16 @@ impl EditorView {
                     .as_ref()
                     .filter(|name| name.id == id)
             });
+            let mut leading_width = INNER_EDGE_WIDTH;
             if name_edit.is_none() {
-                if let Some(id) = m.id.filter(|_| {
-                    crate::editor::section_launch::action_bounds(0.0, 0.0, pixel_width).is_some()
-                }) {
+                if let Some(id) =
+                    m.id.filter(|_| action_bounds(0.0, 0.0, pixel_width).is_some())
+                {
+                    // Keep the resize cursor off the launch target.
+                    leading_width = ACTION_LEFT;
                     header = header
-                        .pl(px(16.0))
-                        .child(self.section_launch_action(id, cx));
+                        .pl(px(leading_width + ACTION_SIZE))
+                        .child(self.section_launch_action(id, m.color, cx));
                 }
                 header = header.child(theme::text(if marker_only {
                     format!("◇ {}", m.name)
@@ -352,14 +356,9 @@ impl EditorView {
                 // pointer/range captures are disabled for its entire lifetime.
                 element = element.children([name.input.clone()]);
             }
-            for right in [false, true] {
-                let part = if right {
-                    RectanglePart::Trailing
-                } else {
-                    RectanglePart::Leading
-                };
-                element = element.child(header_edge(part, INNER_EDGE_WIDTH));
-            }
+            element = element
+                .child(header_edge(RectanglePart::Leading, leading_width))
+                .child(header_edge(RectanglePart::Trailing, INNER_EDGE_WIDTH));
             elements.push(
                 crate::editor::clip_boundary::clip_boundary_shell(
                     element,
