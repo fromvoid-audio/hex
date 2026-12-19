@@ -310,11 +310,7 @@ fn take_event_terminal(
     }
 }
 
-fn repaint_fade_outlines(
-    visual: &mut VisualTestContext,
-    editor: &Entity<EditorView>,
-    clip: ClipId,
-) -> ([u64; 2], [u64; 2]) {
+fn refresh_fade_paint(visual: &mut VisualTestContext, editor: &Entity<EditorView>) {
     // Read newly painted outlines even when either view can reuse its geometry.
     editor.update(visual, |view, cx| {
         view.timeline_caches
@@ -329,6 +325,14 @@ fn repaint_fade_outlines(
     });
     visual.update(|window, _| window.refresh());
     visual.run_until_parked();
+}
+
+fn repaint_fade_outlines(
+    visual: &mut VisualTestContext,
+    editor: &Entity<EditorView>,
+    clip: ClipId,
+) -> ([u64; 2], [u64; 2]) {
+    refresh_fade_paint(visual, editor);
     let thumbnail =
         crate::editor::waveform_geometry::painted_clip_waveform_outline(editor, visual, clip);
     let bounds = visual.debug_bounds("audio-event-waveform-1").unwrap();
@@ -3224,6 +3228,7 @@ fn grouped_event_fade_workflow(cx: &mut TestAppContext, reflected_repeat: bool) 
     });
     repaint(&mut visual, &editor);
     let outlines = |visual: &mut VisualTestContext| {
+        refresh_fade_paint(visual, &editor);
         let thumb = painted_clip_waveform_outline(&editor, visual, group);
         let events = ["audio-event-waveform-1", "audio-event-waveform-2"].map(|selector| {
             let bounds = visual
@@ -3272,15 +3277,20 @@ fn grouped_event_fade_workflow(cx: &mut TestAppContext, reflected_repeat: bool) 
     );
     visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
     fade_key(&mut visual, false);
+    let terminal = take_event_terminal(&mut visual, &editor, "grouped fade");
     for _ in 0..3 {
-        repaint(&mut visual, &editor);
+        assert_eq!(outlines(&mut visual), preview);
         assert_eq!(visual.debug_bounds("audio-event-fade-in-top-1"), Some(held));
     }
-    assert_eq!(outlines(&mut visual), preview);
     editor.read_with(&visual, |v, _| {
         assert!(v.audio_detail.event.pending.is_some());
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
     });
+    editor.update(&mut visual, |v, cx| {
+        v.receive(terminal);
+        cx.notify();
+    });
+    assert_eq!(outlines(&mut visual), preview);
     pump(&editor, &mut visual);
     repaint(&mut visual, &editor);
     assert_eq!(visual.debug_bounds("audio-event-fade-in-top-1"), Some(held));
@@ -4616,4 +4626,77 @@ fn random_gain_changes_only_touched_events_and_redoes_the_same_draw(cx: &mut Tes
         pump(&editor, &mut visual);
         editor.read_with(&visual, |view, _| assert_eq!(events(view), expected));
     }
+}
+
+#[gpui::test]
+fn g_falls_back_to_consolidation_only_inside_selected_warped_event_range(cx: &mut TestAppContext) {
+    use hex_project::ClipCommand;
+    cx.update(super::super::bind_editor_keys);
+    let (_files, mut visual, editor, clip) = open(cx);
+    let settings = editor.read_with(&visual, |v, _| {
+        let p = &v.state.as_ref().unwrap().project;
+        hex_project::default_audio_warp(
+            p.clip(clip).unwrap(),
+            p.tempo_map(),
+            hex_project::WarpMode::RePitch,
+        )
+        .unwrap()
+    });
+    let beat = hex_project::BeatTime::ONE.raw();
+    for command in [
+        ClipCommand::SetAudioClipWarp {
+            clip,
+            settings: Some(settings),
+        },
+        ClipCommand::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::Delete {
+                start: beat * 2,
+                end: beat * 2 + beat / 2,
+            },
+        },
+        ClipCommand::SetClipFades {
+            clip,
+            fade_in: 1200,
+            fade_out: 1200,
+        },
+    ] {
+        editor.update(&mut visual, |v, _| {
+            assert!(v.enqueue(Request::Edit(Command::from(command))))
+        });
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| assert!(v.error.is_none(), "{:?}", v.error));
+    }
+    let original = editor.read_with(&visual, |v, _| render_state(v));
+    focus_events(&mut visual);
+    let before = editor.update(&mut visual, |v, _| {
+        v.audio_detail.event.range = Some((beat, 3 * beat));
+        v.state.as_ref().unwrap().project.snapshot()
+    });
+    visual.simulate_keystrokes("g");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert!(v.error.is_none(), "{:?}", v.error);
+        let project = &v.state.as_ref().unwrap().project;
+        let mut pieces: Vec<_> = project.tracks()[0]
+            .clips()
+            .iter()
+            .map(|c| (c.start(), c.duration()))
+            .collect();
+        pieces.sort();
+        assert_eq!(pieces, [(0, 24_000), (24_000, 48_000), (72_000, 24_000)]);
+        let result = project.clip(v.selected_clip.unwrap()).unwrap();
+        assert_eq!(result.start(), 24_000);
+        assert!(result.audio_edit().is_none());
+        let rendered = render_state(v);
+        assert!(original[..24_000] == rendered[..24_000]);
+        assert!(original[72_000..] == rendered[72_000..]);
+    });
+    editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Undo)));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let mut restored = v.state.as_ref().unwrap().project.snapshot();
+        restored.next_id = before.next_id;
+        assert_eq!(restored, before);
+    });
 }

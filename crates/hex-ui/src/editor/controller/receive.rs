@@ -217,7 +217,7 @@ impl EditorView {
             self.persistence.audio_batch = None;
             self.persistence.audio_batch_progress = None;
         }
-        self.reconcile_group_selection(&event);
+        let consolidate = self.reconcile_group_selection(&event);
         let bounce_completed = event.bounce_complete.as_ref().is_some_and(|completed| {
             self.persistence
                 .bounce_control
@@ -631,7 +631,7 @@ impl EditorView {
                 self.acknowledge_automation_capture();
             }
         }
-        self.reconcile_received_event(
+        let path = self.reconcile_received_event(
             event,
             ReceivePostState {
                 event_state,
@@ -661,7 +661,12 @@ impl EditorView {
                 duplicate_completion,
                 track_clipboard_completion,
             },
-        )
+        );
+        // Finish the refusal before admitting a second, independently guarded job.
+        if let Some(before) = consolidate {
+            self.retry_group_as_consolidation(before);
+        }
+        path
     }
 }
 
