@@ -7,6 +7,9 @@ use super::*;
 use std::{sync::atomic::AtomicU64, time::Instant};
 
 pub(super) struct QueuedRequest {
+    /// Submitted requests snapshot the preference, including an explicit clear.
+    /// Worker continuations keep the admitted editor configuration.
+    pub track_template: Option<Option<Arc<hex_project::TrackTemplate>>>,
     /// Frozen application configuration for fresh catalog creation only.
     pub native_device_defaults: Option<Arc<PathBuf>>,
     pub request: Request,
@@ -23,6 +26,7 @@ pub(super) struct QueuedRequest {
 impl QueuedRequest {
     pub(super) fn continuation(request: Request, intent: &AtomicU64) -> Self {
         Self {
+            track_template: None,
             native_device_defaults: None,
             request,
             recording_barrier: None,
@@ -131,6 +135,7 @@ impl RequestCancellation {
 /// queued New/Open/audio restart advances cancellation intent. Full/closed sends return the
 /// original request without cancelling any admitted operation. No extra queue.
 pub(super) struct Sender {
+    pub(super) track_template: Option<Arc<hex_project::TrackTemplate>>,
     device_defaults_directory: Option<Arc<PathBuf>>,
     channel: SyncSender<QueuedRequest>,
     document_intent: Arc<AtomicU64>,
@@ -142,6 +147,7 @@ pub(super) struct Sender {
 impl Sender {
     pub(super) fn new(channel: SyncSender<QueuedRequest>, document_intent: Arc<AtomicU64>) -> Self {
         Self {
+            track_template: None,
             device_defaults_directory: None,
             channel,
             document_intent,
@@ -243,6 +249,7 @@ impl Sender {
             _ => None,
         };
         match self.channel.try_send(QueuedRequest {
+            track_template: Some(self.track_template.clone()),
             native_device_defaults,
             request,
             recording_barrier: None,

@@ -59,6 +59,12 @@ pub(super) enum EditorContextAction {
         revision: u64,
         promotion: Option<(TrackId, u64, u64)>,
     },
+    SaveDefaultTrack {
+        track: TrackId,
+        generation: u64,
+        revision: u64,
+    },
+    ClearDefaultTrack,
     ExplainTrack {
         track: TrackId,
         generation: u64,

@@ -216,6 +216,9 @@ impl WorkerLoop {
         let request_document_intent = queued.document_intent;
         let open_token = queued.open_token;
         let save_correlation = queued.save_correlation;
+        if let Some(template) = queued.track_template {
+            session.editor.set_default_track_template(template);
+        }
         let defaults_directory = queued.native_device_defaults;
         let defaults_root = defaults_directory.as_deref().map(PathBuf::as_path);
         let recording_barrier_completion = queued.recording_barrier;

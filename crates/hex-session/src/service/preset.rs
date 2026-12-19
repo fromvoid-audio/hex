@@ -413,6 +413,45 @@ pub(super) fn save_default(
     .map_err(|error| error.to_string())
 }
 
+fn validate_template(template: &hex_project::TrackTemplate) -> Result<(), String> {
+    for (_, unit) in template.units() {
+        validate_unit(native_class(unit.class()), unit)?;
+    }
+    Ok(())
+}
+
+/// Read and validate all providers on a control worker before enabling creation.
+pub fn load_track_template(root: &Path) -> Result<Option<hex_project::TrackTemplate>, String> {
+    validate_default_root(root)?;
+    let template = hex_storage::preset::defaults::load_track(root).map_err(|e| e.to_string())?;
+    if let Some(template) = &template {
+        validate_template(template)?;
+    }
+    Ok(template)
+}
+
+/// Publish or clear on a control worker. A successful publication with a
+/// directory-sync warning is already visible and must update the active setting.
+pub fn save_track_template(
+    root: &Path,
+    template: Option<&hex_project::TrackTemplate>,
+) -> Result<Option<String>, String> {
+    validate_default_root(root)?;
+    if let Some(template) = template {
+        if template.units().is_empty() {
+            return Err("choose a track with devices".into());
+        }
+        validate_template(template)?;
+    }
+    match hex_storage::preset::defaults::save_track(root, template) {
+        Ok(()) => Ok(None),
+        Err(error @ hex_storage::preset::Error::PublishedButNotDurable { .. }) => {
+            Ok(Some(error.to_string()))
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 pub(super) fn validate_default_root(root: &Path) -> Result<(), String> {
     if root.as_os_str().is_empty() || root.as_os_str().len() > 4096 {
         return Err("device default data folder must contain 1–4096 bytes".into());

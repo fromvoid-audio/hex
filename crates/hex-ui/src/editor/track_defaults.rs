@@ -1,4 +1,4 @@
-//! New-track gain preference and admission-time capture. Persistence runs
+//! New-track gain and device preferences and admission-time capture. Persistence runs
 //! on a background executor; a pending or failed save never changes the value
 //! used by a creation request. Empty track display follows its own ordered
 //! Service reply while project and audio preparation retain canonical custody.
@@ -51,6 +51,7 @@ fn empty_track_key(request: &Request) -> Option<(TrackDestination, u32)> {
 pub(super) struct State {
     path: Option<PathBuf>,
     committed: TrackDefaults,
+    pub(super) has_template: bool,
     loading: bool,
     saving: bool,
     writable: bool,
@@ -66,6 +67,7 @@ impl State {
         Self {
             path,
             committed: TrackDefaults::default(),
+            has_template: false,
             loading: true,
             saving: false,
             writable: true,
@@ -134,12 +136,30 @@ impl EditorView {
                 .spawn(async move {
                     #[cfg(test)]
                     let _test_environment = test_environment;
-                    hex_preferences::load_track_defaults(&path)
+                    let template = path
+                        .parent()
+                        .ok_or_else(|| "default track folder unavailable".to_string())
+                        .and_then(hex_session::service::preset::load_track_template);
+                    (hex_preferences::load_track_defaults(&path), template)
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 let state = &mut view.settings.track_defaults;
                 state.loading = false;
+                let (result, template) = result;
+                match template.and_then(|template| {
+                    let enabled = template.is_some();
+                    view.service
+                        .set_default_track_template(template.map(std::sync::Arc::new))?;
+                    Ok(enabled)
+                }) {
+                    Ok(enabled) => state.has_template = enabled,
+                    Err(error) => {
+                        state.writable = false;
+                        state.error = Some(format!("could not load default track · {error}"));
+                        view.error = state.error.clone().map(Into::into);
+                    }
+                }
                 match result {
                     Ok(preferences) => {
                         state.committed = preferences;
@@ -160,6 +180,78 @@ impl EditorView {
             });
         })
         .detach();
+    }
+
+    pub(super) fn save_track_template(&mut self, source: Option<TrackId>, cx: &mut Context<Self>) {
+        let state = &mut self.settings.track_defaults;
+        if state.loading || state.saving || !state.writable {
+            self.error = Some("track defaults unavailable · check editing settings".into());
+            cx.notify();
+            return;
+        }
+        let Some(root) = state
+            .path
+            .as_deref()
+            .and_then(|path| path.parent())
+            .map(PathBuf::from)
+        else {
+            self.error = Some("default track folder unavailable".into());
+            cx.notify();
+            return;
+        };
+        let Some(project) = self.state.as_ref().map(|state| state.project.clone()) else {
+            return;
+        };
+        state.saving = true;
+        self.status = "saving default track…".into();
+        #[cfg(test)]
+        let test_environment = self.test_environment.clone();
+        let this = cx.entity().downgrade();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    #[cfg(test)]
+                    let _test_environment = test_environment;
+                    let template = source
+                        .map(|track| project.capture_track_template(track))
+                        .transpose()
+                        .map_err(|error| error.to_string())?;
+                    let warning = hex_session::service::preset::save_track_template(
+                        &root,
+                        template.as_ref(),
+                    )?;
+                    Ok::<_, String>((template.map(std::sync::Arc::new), warning))
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.settings.track_defaults.saving = false;
+                match result.and_then(|(template, warning)| {
+                    view.service.set_default_track_template(template)?;
+                    Ok(warning)
+                }) {
+                    Ok(warning) => {
+                        view.settings.track_defaults.has_template = source.is_some();
+                        view.status = if source.is_some() {
+                            "default track saved"
+                        } else {
+                            "default track cleared"
+                        }
+                        .into();
+                        if let Some(message) = warning {
+                            view.error = Some(message.into());
+                        }
+                    }
+                    Err(error) => {
+                        view.status = "default track unchanged".into();
+                        view.error = Some(format!("could not save default track · {error}").into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn save_track_defaults_value(&mut self, preferences: TrackDefaults, cx: &mut Context<Self>) {

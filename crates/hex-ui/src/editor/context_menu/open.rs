@@ -118,6 +118,33 @@ impl EditorView {
         });
         let revision = state.revision;
         let generation = self.project_generation;
+        if let Some(menu) = &mut self.interaction.context_menu {
+            if let Some(track) = after_track
+                && state
+                    .project
+                    .track(track)
+                    .is_some_and(|t| !t.is_group() && !t.is_frozen())
+            {
+                menu.items.push(MenuItem {
+                    label: "save as default track",
+                    swatch: None,
+                    checked: false,
+                    action: EditorContextAction::SaveDefaultTrack {
+                        track,
+                        generation,
+                        revision,
+                    },
+                });
+            }
+            if self.settings.track_defaults.has_template {
+                menu.items.push(MenuItem {
+                    label: "clear default track",
+                    swatch: None,
+                    checked: false,
+                    action: EditorContextAction::ClearDefaultTrack,
+                });
+            }
+        }
         if let Some(track) = after_track
             && let Some(menu) = &mut self.interaction.context_menu
         {
