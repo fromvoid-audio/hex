@@ -141,7 +141,7 @@ fn group_action_refuses_during_track_name_edit(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn clip_right_click_toggles_flavor_without_track_insertion(cx: &mut TestAppContext) {
+fn clip_right_click_picks_color_without_changing_track(cx: &mut TestAppContext) {
     for midi in [false, true] {
         let (project, track, _, clip) = if midi {
             super::super::clip_drag_ui_test::midi_project()
@@ -192,7 +192,7 @@ fn clip_right_click_toggles_flavor_without_track_insertion(cx: &mut TestAppConte
             ));
             assert!(menu.items.iter().all(|item| matches!(
                 &item.action,
-                EditorContextAction::ClipFlavor { .. }
+                EditorContextAction::ClipColor { .. }
                     | EditorContextAction::Groove(_)
                     | EditorContextAction::Variations { .. }
                     | EditorContextAction::ClipAlias(_)
@@ -214,12 +214,37 @@ fn clip_right_click_toggles_flavor_without_track_insertion(cx: &mut TestAppConte
                 !midi
             );
             assert_eq!(menu.items.iter().any(|i| matches!(i.action, EditorContextAction::NormalizeAudio {clip: id,event: None,..} if id == clip)), !midi);
-            assert_eq!(menu.items[0].label, "use accent flavor");
+            assert_eq!(menu.items[0].label, "clip color…");
         });
+        visual.simulate_keystrokes("enter");
+        visual.run_until_parked();
+        for control in ["clip-color-hue", "clip-color-field"] {
+            let at = visual
+                .debug_bounds(control)
+                .expect("picker visible")
+                .center();
+            visual.simulate_click(at, Modifiers::default());
+            visual.run_until_parked();
+        }
+        let color = editor.read_with(cx, |view, cx| {
+            assert!(view.test_probes.last_enqueued_edit.is_none());
+            let menu = view.interaction.context_menu.as_ref().unwrap();
+            assert!(menu.items[1].checked);
+            let EditorContextAction::ClipColor {
+                choice: ClipColorChoice::Apply(picker),
+                ..
+            } = &menu.items[0].action
+            else {
+                panic!("apply")
+            };
+            picker.read(cx).color()
+        });
+        assert!(color.red < color.green && color.green.abs_diff(color.blue) <= 2);
         visual.simulate_keystrokes("enter");
         editor.read_with(cx, |view, _| {
             assert!(view.interaction.context_menu.is_none());
-            assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::SetClipFlavor { clip: id, flavor: ClipFlavor::Accent }) if id == clip));
+            let expected = ClipFlavor::Rgb([color.red, color.green, color.blue]);
+            assert!(matches!((view.test_probes.last_enqueued_edit).as_ref().and_then(|c| c.as_clip()).cloned(), Some(hex_project::ClipCommand::SetClipFlavor { clip: id, flavor }) if id == clip && flavor == expected));
             assert_eq!(view.state.as_ref().unwrap().project.track(track).unwrap().color(), original_color);
         });
     }
@@ -444,11 +469,11 @@ fn track_header_offers_eight_non_blue_swatches_and_stale_clip_action_is_ignored(
             let old_generation = view.project_generation;
             view.project_generation += 1;
             view.select_context_item(
-                EditorContextAction::ClipFlavor {
+                EditorContextAction::ClipColor {
                     generation: old_generation,
                     track,
                     clip,
-                    flavor: ClipFlavor::Accent,
+                    choice: ClipColorChoice::Track,
                 },
                 window,
                 cx,

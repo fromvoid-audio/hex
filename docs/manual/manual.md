@@ -416,7 +416,7 @@ press `option+x` to remove the active track lanes. use `command+z` to restore th
 - press `e` to split at the edit cursor or both time-selection edges. a vertical cursor drag with `e` splits clips on every track it crosses.
 - drag a time selection and press `r` to reverse the pattern in place. hex splits clips at the selection edges and mirrors the clips and gaps within those edges on each selected track. undo once to restore the original clips.
 - without a time selection, press `r` to toggle reverse playback for selected audio or midi clips. fades retain their timeline positions. frame-based audio reverses in frames, and warped audio and midi reverse in the clip's beat clock.
-- use `c` or `/` to toggle activation for the focused selection. muted clips dim their names and note previews. right-click a clip to choose its accent or muted visual flavor.
+- use `c` or `/` to toggle activation for the focused selection. muted clips dim their names and note previews. clips follow their track color by default. right-click a clip and choose **clip color…**. drag the hue strip and the color field, then choose **apply color**. press `escape` to cancel or choose **use track color** to follow the track again.
 
 **edit one repeat.** the audio and midi editors fit a looped clip to one source cycle. the arrangement still shows the repeated passage through its final cycle. moving play start leaves the underlying audio events intact.
 

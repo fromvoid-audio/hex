@@ -39,7 +39,11 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = REVIEW_MARKERS_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = CLIP_RGB_SCHEMA_VERSION;
+/// Schema 167 adds an optional RGB variant to clip appearance. Earlier
+/// manifests use the unchanged muted and accent variants. Only an explicit
+/// color requires the new reader, and opening never rewrites older projects.
+pub const CLIP_RGB_SCHEMA_VERSION: u32 = 167;
 /// Schema 166 stores the sorted frame positions of L markers. Older projects
 /// had session-only markers and migrate to an empty list without a disk write.
 pub const REVIEW_MARKERS_SCHEMA_VERSION: u32 = 166;

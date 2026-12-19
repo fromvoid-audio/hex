@@ -9,6 +9,7 @@ use super::*;
 pub(in super::super) enum ClipFlavorDto {
     Muted,
     Accent,
+    Rgb([u8; 3]),
 }
 
 impl From<ClipFlavor> for ClipFlavorDto {
@@ -16,6 +17,7 @@ impl From<ClipFlavor> for ClipFlavorDto {
         match f {
             ClipFlavor::Muted => Self::Muted,
             ClipFlavor::Accent => Self::Accent,
+            ClipFlavor::Rgb(rgb) => Self::Rgb(rgb),
         }
     }
 }
@@ -25,6 +27,7 @@ impl From<ClipFlavorDto> for ClipFlavor {
         match f {
             ClipFlavorDto::Muted => Self::Muted,
             ClipFlavorDto::Accent => Self::Accent,
+            ClipFlavorDto::Rgb(rgb) => Self::Rgb(rgb),
         }
     }
 }

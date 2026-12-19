@@ -1,4 +1,4 @@
-//! Shared semantic element identities. RGB values belong to the active UI theme.
+//! Tracks use semantic theme identities. Clips may override them with opaque sRGB.
 use crate::{ClipId, Created, Invalid, Project, SessionCellContent};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -176,15 +176,19 @@ mod automatic_color_tests {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ClipFlavor {
+    /// Follow the current track's standard clip color.
     #[default]
     Muted,
+    /// Historical brighter track-relative tint, retained for existing projects.
     Accent,
+    /// Explicit sRGB override, independent of track and theme changes.
+    Rgb([u8; 3]),
 }
 impl ClipFlavor {
     pub fn toggled(self) -> Self {
         match self {
             Self::Muted => Self::Accent,
-            Self::Accent => Self::Muted,
+            Self::Accent | Self::Rgb(_) => Self::Muted,
         }
     }
 }

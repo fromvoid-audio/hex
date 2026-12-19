@@ -120,44 +120,31 @@ impl EditorView {
                     let title = clip.name().to_lowercase();
                     let route_markers =
                         cell_route_markers(route, clip_id.value(), transport_playing);
+                    let fill = theme::clip_activity_fill(
+                        active_theme,
+                        track.color(),
+                        clip.flavor(),
+                        selected_cell,
+                        clip.active(),
+                    );
+                    let text = session_clip_text(
+                        active_theme,
+                        track.color(),
+                        clip.flavor(),
+                        fill,
+                        clip.active(),
+                    );
                     cell = cell
                         .gap(px(4.0))
                         .px(px(6.0))
                         .child(session_clip_backdrop(
                             active_theme,
                             clip_id,
-                            theme::clip_activity_fill(
-                                active_theme,
-                                track.color(),
-                                clip.flavor(),
-                                selected_cell,
-                                clip.active(),
-                            ),
+                            fill,
                             stroke,
                             clip.active(),
                         ))
-                        .text_color(rgb(if !clip.active() {
-                            theme::clip_activity_text(
-                                active_theme,
-                                theme::clip_activity_fill(
-                                    active_theme,
-                                    track.color(),
-                                    clip.flavor(),
-                                    selected_cell,
-                                    false,
-                                ),
-                                false,
-                            )
-                        } else {
-                            match clip.flavor() {
-                                hex_project::ClipFlavor::Muted => {
-                                    theme::element_colors(active_theme, track.color()).muted_text
-                                }
-                                hex_project::ClipFlavor::Accent => {
-                                    theme::element_colors(active_theme, track.color()).accent_text
-                                }
-                            }
-                        }))
+                        .text_color(rgb(text))
                         .on_mouse_down(
                             gpui::MouseButton::Right,
                             cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
@@ -271,44 +258,31 @@ impl EditorView {
                     );
                     let route_markers =
                         cell_route_markers(route, clip_id.value(), transport_playing);
+                    let fill = theme::clip_activity_fill(
+                        active_theme,
+                        track.color(),
+                        clip.flavor(),
+                        selected_cell,
+                        clip.active(),
+                    );
+                    let text = session_clip_text(
+                        active_theme,
+                        track.color(),
+                        clip.flavor(),
+                        fill,
+                        clip.active(),
+                    );
                     cell = cell
                         .gap(px(4.0))
                         .px(px(6.0))
                         .child(session_clip_backdrop(
                             active_theme,
                             clip_id,
-                            theme::clip_activity_fill(
-                                active_theme,
-                                track.color(),
-                                clip.flavor(),
-                                selected_cell,
-                                clip.active(),
-                            ),
+                            fill,
                             stroke,
                             clip.active(),
                         ))
-                        .text_color(rgb(if !clip.active() {
-                            theme::clip_activity_text(
-                                active_theme,
-                                theme::clip_activity_fill(
-                                    active_theme,
-                                    track.color(),
-                                    clip.flavor(),
-                                    selected_cell,
-                                    false,
-                                ),
-                                false,
-                            )
-                        } else {
-                            match clip.flavor() {
-                                hex_project::ClipFlavor::Muted => {
-                                    theme::element_colors(active_theme, track.color()).muted_text
-                                }
-                                hex_project::ClipFlavor::Accent => {
-                                    theme::element_colors(active_theme, track.color()).accent_text
-                                }
-                            }
-                        }))
+                        .text_color(rgb(text))
                         .on_mouse_down(
                             gpui::MouseButton::Right,
                             cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
@@ -617,5 +591,20 @@ impl EditorView {
             SCENE_ROW_HEIGHT,
         )
         .id(("session-scene-row", scene_id.value()))
+    }
+}
+
+fn session_clip_text(
+    theme: theme::ActiveTheme,
+    track: hex_project::ElementColor,
+    flavor: hex_project::ClipFlavor,
+    fill: u32,
+    active: bool,
+) -> u32 {
+    use hex_project::ClipFlavor;
+    match flavor {
+        ClipFlavor::Muted if active => theme::element_colors(theme, track).muted_text,
+        ClipFlavor::Accent if active => theme::element_colors(theme, track).accent_text,
+        _ => theme::clip_activity_text(theme, fill, active),
     }
 }

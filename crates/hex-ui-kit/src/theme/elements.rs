@@ -173,6 +173,13 @@ pub fn clip_waveform_ink(
             let values = match flavor {
                 hex_project::ClipFlavor::Muted => inks.muted,
                 hex_project::ClipFlavor::Accent => inks.accent,
+                hex_project::ClipFlavor::Rgb([r, g, b]) => {
+                    let fill = u32::from_be_bytes([0, r, g, b]);
+                    return waveform_ink_for_background(
+                        fill,
+                        arrangement_clip_body_fill(fill, selected),
+                    );
+                }
             };
             values[usize::from(selected)]
         }
@@ -259,6 +266,7 @@ pub fn clip_fill(
     let base = match flavor {
         hex_project::ClipFlavor::Muted => theme.muted_clip_fills[color as usize],
         hex_project::ClipFlavor::Accent => theme.elements[color as usize].accent,
+        hex_project::ClipFlavor::Rgb([r, g, b]) => u32::from_be_bytes([0, r, g, b]),
     };
     if selected {
         lighten(base, CLIP_SELECTION_LIFT)
@@ -331,6 +339,15 @@ pub fn clip_activity_fill(
 ) -> u32 {
     if active {
         clip_fill(theme, color, flavor, selected)
+    } else if let hex_project::ClipFlavor::Rgb([r, g, b]) = flavor {
+        let gray = neutral_gray(theme.active_theme().color(PaletteRole::Background));
+        let base = mix(gray, contrasting_pole(gray), INACTIVE_BASE_STEP);
+        let fill = mix(base, u32::from_be_bytes([0, r, g, b]), INACTIVE_HUE_TINT);
+        if selected {
+            inactive_selected_fill(fill)
+        } else {
+            fill
+        }
     } else {
         theme.active_theme().tokens.inactive_clip_fills[color as usize][usize::from(selected)]
     }
@@ -406,11 +423,16 @@ pub fn clip_activity_text(theme: impl ThemeSource, fill: u32, active: bool) -> u
 
 /// MIDI clip note-preview ink `(rgb, opacity)` shared by Arrangement canvas quads,
 /// rasterized loop tiles, fallback lanes, and drag/trim/time-move previews.
-/// Active clips use `ClipText` at full opacity; muted clips use subdued neutral
+/// Active clips prefer `ClipText` where it contrasts. Muted clips use neutral
 /// ink at `clip_detail_opacity(false)`.
 pub fn clip_note_preview_ink(theme: impl ThemeSource, body_fill: u32, active: bool) -> (u32, f32) {
     let rgb = if active {
-        theme.active_theme().color(PaletteRole::ClipText)
+        let preferred = theme.active_theme().color(PaletteRole::ClipText);
+        if contrast_ratio(body_fill, preferred) >= 3.0 {
+            preferred
+        } else {
+            contrasting_pole(body_fill)
+        }
     } else {
         neutral_gray(readable_text(
             body_fill,

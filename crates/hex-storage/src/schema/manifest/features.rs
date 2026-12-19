@@ -107,6 +107,22 @@ impl SchemaFeature {
     }
 }
 
+fn has_clip_rgb(project: &Project) -> bool {
+    use hex_project::{ClipFlavor, SessionCellContent};
+    let custom = |flavor| matches!(flavor, ClipFlavor::Rgb(_));
+    project.tracks().iter().any(|track| {
+        track.clips().iter().any(|clip| custom(clip.flavor()))
+            || track.midi_clips().iter().any(|clip| custom(clip.flavor()))
+    }) || project
+        .session_cells()
+        .iter()
+        .any(|cell| match cell.content() {
+            SessionCellContent::Audio(clip) => custom(clip.flavor()),
+            SessionCellContent::Midi(clip) => custom(clip.flavor()),
+            _ => false,
+        })
+}
+
 fn has_arrangement_locators(project: &Project) -> bool {
     !project.arrangement_locators().is_empty()
 }
@@ -277,6 +293,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         contains_clap_device_state,
         ManifestGate::DecodedProject {
             refusal: "schemas before 139 cannot carry clap_device_state",
+        },
+    ),
+    SchemaFeature::manifest(
+        "clip_rgb",
+        crate::CLIP_RGB_SCHEMA_VERSION,
+        "older schema cannot save custom clip colors",
+        has_clip_rgb,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 167 cannot carry custom clip colors",
         },
     ),
     SchemaFeature::post_112(

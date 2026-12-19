@@ -558,7 +558,6 @@ impl EditorView {
         let active_theme = crate::theme::ActiveTheme::get(cx);
         let focus = cx.focus_handle();
         window.focus(&focus);
-        let target = flavor.toggled();
         self.interaction.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             icon_grid: None,
@@ -567,22 +566,18 @@ impl EditorView {
             focus,
             previous_focus,
             items: vec![MenuItem {
-                label: if target == ClipFlavor::Accent {
-                    "use accent flavor"
-                } else {
-                    "use muted flavor"
-                },
+                label: "clip color…",
                 swatch: self
                     .state
                     .as_ref()
                     .and_then(|s| s.project.track(track))
-                    .map(|t| crate::theme::clip_fill(active_theme, t.color(), target, false)),
+                    .map(|t| crate::theme::clip_fill(active_theme, t.color(), flavor, false)),
                 checked: false,
-                action: EditorContextAction::ClipFlavor {
+                action: EditorContextAction::ClipColor {
                     generation: self.project_generation,
                     track,
                     clip,
-                    flavor: target,
+                    choice: ClipColorChoice::Open,
                 },
             }],
         });

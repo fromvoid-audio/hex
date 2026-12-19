@@ -54,6 +54,7 @@ type Navigate<T> = fn(&mut T, bool, &mut Context<T>);
 type ItemPresentation<A> = (
     fn(&MenuItem<A>) -> gpui::SharedString,
     fn(&MenuItem<A>) -> bool,
+    Option<(Div, f32)>,
 );
 
 pub fn popup<T: 'static, A: Clone + 'static>(
@@ -86,7 +87,7 @@ pub fn popup_with_labels<T: 'static, A: Clone + 'static>(
         select,
         dismiss,
         navigate,
-        (label_for, |_| true),
+        (label_for, |_| true, None),
     )
 }
 
@@ -100,7 +101,7 @@ pub fn popup_with_item_state<T: 'static, A: Clone + 'static>(
     navigate: Navigate<T>,
     presentation: ItemPresentation<A>,
 ) -> Div {
-    let (label_for, enabled_for) = presentation;
+    let (label_for, enabled_for, header) = presentation;
     let active_theme = theme::ActiveTheme::get(cx);
     let grid = menu.icon_grid.as_ref();
     let (width, height) = if grid.is_some() {
@@ -113,6 +114,7 @@ pub fn popup_with_item_state<T: 'static, A: Clone + 'static>(
     } else {
         (WIDTH, menu.items.len() as f32 * ROW_HEIGHT + 6.0)
     };
+    let height = height + header.as_ref().map_or(0.0, |(_, height)| *height);
     let height = height.min((f32::from(window.bounds().size.height) - 2.0 * EDGE).max(ROW_HEIGHT));
     let position = clamped_position(menu.position, window.bounds().size, height, width);
     let selected_action = menu
@@ -146,6 +148,9 @@ pub fn popup_with_item_state<T: 'static, A: Clone + 'static>(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation());
+    if let Some((header, _)) = header {
+        panel = panel.child(header);
+    }
     let is_icon_menu = grid.is_some();
     let mut cells = Vec::new();
     let mut trailing = Vec::new();
