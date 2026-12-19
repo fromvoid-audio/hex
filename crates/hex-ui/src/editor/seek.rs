@@ -1,7 +1,7 @@
 //! Delegates to [`hex_ui_model::seek`]; pure math and unit tests live in `hex-ui-model`.
 pub(super) use hex_ui_model::seek::{pointer_to_frame, seek_is_pending};
 
-#[cfg(all(test, feature = "ui-unit-tier"))]
+#[cfg(all(test, any(feature = "ui-unit-tier", not(feature = "ui-test-support"))))]
 mod tests {
     use super::super::viewport::Viewport;
     use super::{pointer_to_frame, seek_is_pending};

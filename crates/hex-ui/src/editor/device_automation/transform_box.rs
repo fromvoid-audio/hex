@@ -762,7 +762,7 @@ fn normalize_points(points: Vec<AutomationPoint>) -> Option<Vec<AutomationPoint>
     Some(out)
 }
 
-#[cfg(all(test, feature = "ui-unit-tier"))]
+#[cfg(all(test, any(feature = "ui-unit-tier", not(feature = "ui-test-support"))))]
 mod tests {
     use super::*;
 
