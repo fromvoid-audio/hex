@@ -26,7 +26,8 @@ def verify_cumulative_patch(root: Path, manifest: dict) -> list[str]:
             shutil.copyfile(root / relative, destination)
         try:
             result = subprocess.run(
-                ["git", "apply", "--reverse", str((root / "hex-patches.diff").resolve())],
+                ["git", "-c", "core.autocrlf=false", "apply", "--reverse",
+                 str((root / "hex-patches.diff").resolve())],
                 cwd=restored,
                 capture_output=True,
                 text=True,
@@ -45,7 +46,7 @@ def verify_cumulative_patch(root: Path, manifest: dict) -> list[str]:
             ):
                 errors.append(f"CPAL cumulative patch does not restore original source: {name}")
         actual = {
-            str(path.relative_to(restored))
+            path.relative_to(restored).as_posix()
             for path in restored.rglob("*")
             if path.is_file() or path.is_symlink()
         }
@@ -63,7 +64,7 @@ def main() -> int:
     # Finder metadata is ignored by Git and is not a dependency build input.
     # Keep symlinks and every other unexpected file visible to this check.
     actual = {
-        str(path.relative_to(root))
+        path.relative_to(root).as_posix()
         for path in root.rglob("*")
         if "target" not in path.relative_to(root).parts
         and (path.is_symlink() or (path.is_file() and path.name != ".DS_Store"))

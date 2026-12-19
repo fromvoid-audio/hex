@@ -93,7 +93,7 @@ def check():
         # Finder metadata is ignored by Git and is not a dependency build input.
         # Keep symlinks and every other unexpected file visible to this check.
         actual = {
-            str(path.relative_to(vendor)) for path in vendor.rglob("*")
+            path.relative_to(vendor).as_posix() for path in vendor.rglob("*")
             if path.is_symlink() or (path.is_file() and path.name != ".DS_Store")
         }
         require(

@@ -1,3 +1,10 @@
 # Preserve the published CPAL archive and the literal unified patch context.
 third_party/cpal/.gitignore whitespace=-blank-at-eof
 third_party/cpal/hex-patches.diff whitespace=-blank-at-eol
+
+# Patch manifests hash the exact upstream and patched bytes on every platform.
+third_party/gpui/** -text
+third_party/cpal/** -text
+third_party/xattr/** -text
+third_party/block/** -text
+third_party/proc-macro-error2/** -text
