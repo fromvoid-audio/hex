@@ -6,10 +6,19 @@ use hex_widgets::CurvePlotGrid;
 
 pub(super) const WIDTH: f32 = 344.;
 
+pub(super) fn width(kind: DeviceTypeId) -> f32 {
+    if kind == hex_devices::drum_bus::TYPE_ID {
+        560.
+    } else {
+        WIDTH
+    }
+}
+
 pub(super) fn supports(kind: DeviceTypeId) -> bool {
     matches!(
         hex_devices::effect_panel_type(kind).as_str(),
-        Ok("hex.transient-shaper"
+        Ok("hex.drum-bus"
+            | "hex.transient-shaper"
             | "hex.clipper"
             | "hex.declick"
             | "hex.channel_eq"
@@ -53,7 +62,7 @@ pub(super) fn render_body(
             count.div_ceil(2)
         };
         let mut body = crate::device_composition::body(active)
-            .min_w(px(WIDTH))
+            .min_w(px(width(metadata.type_id)))
             .flex_col()
             .items_center()
             .justify_center()

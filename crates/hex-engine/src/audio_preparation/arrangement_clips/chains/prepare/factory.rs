@@ -225,6 +225,8 @@ pub(super) fn native_effect_metadata(
         Ok(&hex_devices::declick::DEFINITION)
     } else if migrated_type == hex_devices::clipper::TYPE_ID {
         Ok(&hex_devices::clipper::DEFINITION)
+    } else if migrated_type == hex_devices::drum_bus::TYPE_ID {
+        Ok(&hex_devices::drum_bus::DEFINITION)
     } else if migrated_type == hex_devices::transient_shaper::TYPE_ID {
         Ok(&hex_devices::transient_shaper::DEFINITION)
     } else if migrated_type == hex_devices::limiter::TYPE_ID {

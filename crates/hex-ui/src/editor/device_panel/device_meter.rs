@@ -525,6 +525,11 @@ fn sample_levels(
     // charged observation that owns it, especially when this panel is no longer visible.
     let has_source = source.is_some() || preserves_handoff_source(view, id, type_id);
     let peaks = source.map_or_else(Default::default, hex_engine::DeviceMeter::take_peaks);
+    let scope_input = if type_id == hex_devices::drum_bus::TYPE_ID {
+        source.map_or(0., |meter| meter.take_dynamics().post_input_peak)
+    } else {
+        peaks.input
+    };
     let state = view.device_panel.meter_states.entry(id).or_default();
     state.attach(type_id, has_source);
     let now = Instant::now();
@@ -536,7 +541,7 @@ fn sample_levels(
             type_id,
             has_source && healthy,
             playing,
-            peaks.input,
+            scope_input,
             peaks.output,
         ) {
             cx.notify();

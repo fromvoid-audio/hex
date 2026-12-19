@@ -511,8 +511,35 @@ fn saturator_track_and_return_revision_admission_and_render_allocate_nothing() {
 fn overdrive_track_return_handoff_and_render_allocate_nothing() {
     use hex_devices::overdrive::{OVERDRIVE_DEFINITION as d, parameter};
     use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
+    check_effect_handoff(d.default_state().unwrap(), |original| {
+        d.patch_parameter(original, parameter::DRIVE, ParameterValue::Float(1.0))
+            .unwrap()
+    });
+}
+
+#[cfg(feature = "allocation-probe")]
+#[test]
+fn drum_bus_track_return_handoff_and_render_allocate_nothing() {
+    use hex_devices::drum_bus::DEFINITION as d;
+    use hex_lattice_contract::{NativeDeviceMetadata, ParameterId, ParameterValue};
+    check_effect_handoff(d.default_state().unwrap(), |original| {
+        d.patch_parameter(
+            original,
+            ParameterId::from_static(9),
+            ParameterValue::Float(70.),
+        )
+        .unwrap()
+    });
+}
+
+#[cfg(feature = "allocation-probe")]
+fn check_effect_handoff(
+    original: hex_lattice_contract::NativeDeviceState,
+    change: impl FnOnce(
+        &hex_lattice_contract::NativeDeviceState,
+    ) -> hex_lattice_contract::NativeDeviceState,
+) {
     let (mut control, mut callback) = channel(48_000).unwrap();
-    let original = d.default_state().unwrap();
     control
         .publish(native_effect_track_and_return_graph(original.clone()))
         .unwrap();
@@ -520,9 +547,7 @@ fn overdrive_track_return_handoff_and_render_allocate_nothing() {
     let mut output = [[0.0; 2]; 128];
     callback.begin_block();
     callback.render(&mut output).unwrap();
-    let changed = d
-        .patch_parameter(&original, parameter::DRIVE, ParameterValue::Float(1.0))
-        .unwrap();
+    let changed = change(&original);
     control
         .publish(native_effect_track_and_return_graph(changed))
         .unwrap();

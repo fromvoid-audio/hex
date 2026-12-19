@@ -159,6 +159,7 @@ impl ChainCustody {
                 device.state().type_id() == hex_devices::compressor::COMPRESSOR_TYPE_ID;
             let declick = device.state().type_id() == hex_devices::declick::TYPE_ID;
             let clipper = device.state().type_id() == hex_devices::clipper::TYPE_ID;
+            let drum_bus = device.state().type_id() == hex_devices::drum_bus::TYPE_ID;
             let transient_shaper =
                 device.state().type_id() == hex_devices::transient_shaper::TYPE_ID;
             let rattle = device.state().type_id() == hex_devices::rattle::RATTLE_TYPE_ID;
@@ -252,6 +253,11 @@ impl ChainCustody {
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?
             } else if clipper {
                 hex_devices::clipper::DEFINITION
+                    .migrate_state(device.state())
+                    .and_then(|state| state.with_host_metadata_from(device.state()))
+                    .map_err(|_| AudioStorageError::UnsupportedGraph)?
+            } else if drum_bus {
+                hex_devices::drum_bus::DEFINITION
                     .migrate_state(device.state())
                     .and_then(|state| state.with_host_metadata_from(device.state()))
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?
@@ -414,6 +420,7 @@ impl ChainCustody {
                 || rattle
                 || declick
                 || clipper
+                || drum_bus
                 || transient_shaper
                 || eq
                 || eq8
@@ -547,6 +554,16 @@ impl ChainCustody {
                 Some(
                     OwnedShared::new_owned(
                         hex_devices::clipper::PreparedClipper::prepare_owned(
+                            &migrated, rate, parameters,
+                        )
+                        .map_err(|_| AudioStorageError::UnsupportedGraph)?,
+                    )
+                    .into_owned_processor_parts_on_control(),
+                )
+            } else if drum_bus {
+                Some(
+                    OwnedShared::new_owned(
+                        hex_devices::drum_bus::PreparedDrumBus::prepare_owned(
                             &migrated, rate, parameters,
                         )
                         .map_err(|_| AudioStorageError::UnsupportedGraph)?,

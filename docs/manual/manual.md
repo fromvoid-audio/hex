@@ -866,6 +866,16 @@ select a track, press `command+shift+p` and choose **open / focus device chain**
 
 hex no longer applies a single project-wide processor count limit when inserting devices. individual chain limits and available processing resources still matter. the project-wide cutoff for native automation targets has also been removed.
 
+## shape a kick with drum bus
+
+loop a kick and leave a little headroom with **trim**. turn up **bass**, then raise **solo** to 100% to hear just the added tone. tune it in hz. at 100%, **snap** pulls the frequency to the nearest equal-tempered note. the line shows the bass return and the columns show the output over the last two seconds.
+
+lower **solo** and shorten **decay** until the next kick has room. at 145 bpm, quarter notes are about 414 ms apart. try 250 ms first. decay sets the time for the resonator to fall by 60 db after excitation stops. it also shapes the original low end with bass at zero. 300 ms leaves the original bass envelope unchanged.
+
+use **comp** to blend in compression before **drive**. **shape** moves from soft saturation through limiting at 50% to bass-heavy clipping at 100%. add **crunch** for upper harmonics and lower **damp** to tame the top. turn **transient** left for a shorter hit or right for more sustain. both bring out the onset. use **attack** to adjust the click separately.
+
+set **mix** and match **output** against bypass by ear. raise **delta** to 100% to hear the difference from dry. return **delta** and **solo** to zero before exporting.
+
 ## reading device displays
 
 - hover over the stereo meter beside a device to inspect recent peaks. transient shaper, clipper, declick, channel eq, eq three, redux, erosion and phaser-flanger show the history directly on the card. the line shows input and the columns show output. the readouts show the loudest peaks in the last two seconds. the top grid line is 0 dbfs. output above it uses the overload color. these are meter peaks, so individual sample shapes and phase are not shown.

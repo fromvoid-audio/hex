@@ -40,6 +40,7 @@ pub mod drum_rack_drop;
 pub mod eq8;
 pub mod rack_template;
 pub use eq8::flexible as eq;
+pub mod drum_bus;
 pub mod eq_three;
 pub mod erosion;
 pub mod external_audio_effect;
@@ -105,7 +106,7 @@ pub use installed::{
     publish_template_on_control,
 };
 
-static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 27] = [
+static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 28] = [
     &utility::UTILITY_DEFINITION,
     &eq8::EQ8_DEFINITION,
     &eq::EQ_DEFINITION,
@@ -118,6 +119,7 @@ static BUILTIN_NATIVE_DEVICES: [&dyn hex_lattice::NativeDeviceDefinition; 27] = 
     &limiter::DEFINITION,
     &declick::DEFINITION,
     &clipper::DEFINITION,
+    &drum_bus::DEFINITION,
     &transient_shaper::DEFINITION,
     &auto_pan::AUTO_PAN_DEFINITION,
     &chorus::CHORUS_DEFINITION,
@@ -933,7 +935,7 @@ mod tests {
     }
 
     #[test]
-    fn all_seven_newly_admitted_zero_latency_effects_declare_source_effect_factory_bytes() {
+    fn newly_admitted_zero_latency_effects_declare_source_effect_factory_bytes() {
         let registry = native_registry().unwrap();
         let tuning = hex_lattice::TuningTable::default();
         let context = hex_lattice::DevicePreparationContext {
@@ -944,6 +946,7 @@ mod tests {
         let admitted = [
             eq_three::EQ_THREE_TYPE_ID,
             channel_eq::CHANNEL_EQ_TYPE_ID,
+            drum_bus::TYPE_ID,
             transient_shaper::TYPE_ID,
             phaser_flanger::PHASER_FLANGER_TYPE_ID,
             redux::REDUX_TYPE_ID,
