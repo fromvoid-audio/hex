@@ -74,6 +74,57 @@ pub(in crate::editor) fn prepared_event_root_waveform<'a>(
     }
 }
 
+/// Opening a repeat fits one interval in the original root clock. Manual
+/// navigation retains the whole root so the brace can still be extended.
+pub(in crate::editor) fn loop_fit_bounds(root: &AudioClipEdit) -> Option<(u64, u64)> {
+    if !root.is_view_looping(root.domain.looping) {
+        return None;
+    }
+    let (start, mut end) = root.loop_bounds();
+    if root.placement.is_none() && root.loop_range.is_none() && root.domain.events.is_none() {
+        let period = if root.domain.warp_enabled {
+            root.domain.warp.as_ref()?.markers.last()?.beat.raw()
+        } else if matches!(root.domain.clock, hex_project::AudioDomainClock::Frames(_)) {
+            root.domain.source_length
+        } else {
+            return Some((start, end));
+        };
+        end = end.min(start.saturating_add(period));
+    }
+    (start < end).then_some((start, end))
+}
+
+/// A raw source can repeat inside an unfolded root. Placed repeats already
+/// project to source coordinates, and authored event sequences stay distinct.
+pub(in crate::editor) fn raw_repeat_range(
+    clip: &hex_project::Clip,
+    start: u64,
+    end: u64,
+) -> Option<(u64, u64)> {
+    if !clip.looping() {
+        return Some((start, end));
+    }
+    let (first, last) = if let Some(root) = clip.audio_edit() {
+        let Some(bounds) = loop_fit_bounds(root) else {
+            return Some((start, end));
+        };
+        if root.placement.is_some() || root.loop_range.is_some() || bounds.1 >= root.view_end {
+            return Some((start, end));
+        }
+        bounds
+    } else {
+        (0, clip.source_length())
+    };
+    let period = last.checked_sub(first).filter(|length| *length > 0)?;
+    let length = end.checked_sub(start)?;
+    if length >= period {
+        return Some((first, last));
+    }
+    let folded = first + start.checked_sub(first)? % period;
+    let end = folded.checked_add(length)?;
+    (end <= last).then_some((folded, end))
+}
+
 /// Placed cycles expose the complete retained root while loop markers move.
 /// Frame containers also expose material after the Arrangement window ends;
 /// their camera origin stays at the Arrangement window start. These

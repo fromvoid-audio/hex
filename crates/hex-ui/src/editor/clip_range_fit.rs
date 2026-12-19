@@ -1,8 +1,8 @@
 //! Mirror arranger time drags in the clip editor's local clock. Keep focus
 //! in the arranger and fit the existing viewport only on release. A wrapped
 //! selection can visit disjoint source intervals. In that case fit the whole
-//! source without making unrelated material an editable time selection.
-use super::EditorView;
+//! cycle (or unlooped source) without making unrelated material an editable time selection.
+use super::{EditorView, midi_source_controls::SourceValues};
 use hex_project::{BeatTime, Clip, MidiClip, TempoMap};
 
 /// Source-beat clip editor range for an Arrangement frame range over a MIDI
@@ -54,21 +54,28 @@ fn audio_root_range(tempo: &TempoMap, clip: &Clip, range: (u64, u64)) -> Option<
     let [Some(interval), None] = projection.root_ranges_for_frames(range.0..range.1).ok()? else {
         return None;
     };
-    Some((interval.start, interval.end))
+    super::audio_event_editor::raw_repeat_range(clip, interval.start, interval.end)
 }
 
 impl EditorView {
     /// Whole-clip selection fits the visible detail pane once. The user can
     /// still navigate freely until their next explicit clip selection.
     pub(super) fn fit_clip_editor_to_selected_clip(&mut self) {
-        if !self.audio_detail.clip_view_open
-            || self.device_panel.active
-            || self.selected_clip.is_none()
-        {
+        if !self.audio_detail.clip_view_open || self.device_panel.active {
             return;
         }
-        if let Some(length) = self.midi_clip().map(|clip| clip.source_length().raw()) {
-            self.fit_midi_interval((0, length), false);
+        let Some(clip) = self.detail_clip_id() else {
+            return;
+        };
+        if let Some(values) = self
+            .state
+            .as_ref()
+            .and_then(|state| SourceValues::for_clip(&state.project, clip))
+        {
+            self.fit_midi_interval(
+                values.active_loop().unwrap_or((0, values.source_length)),
+                false,
+            );
         } else if self.mode == super::EditorMode::Arrangement {
             self.fit_selected_audio_clip();
         }
@@ -107,7 +114,9 @@ impl EditorView {
             return;
         };
         if let Some(placement) = track.midi_clips().iter().find(|c| c.id() == clip) {
-            let whole = (0, placement.source().source_length().raw());
+            let whole = SourceValues::from_clip(placement)
+                .active_loop()
+                .unwrap_or((0, placement.source().source_length().raw()));
             let source = midi_source_range(project.tempo_map(), placement, frames);
             if let Some((start, end)) = source {
                 if self.midi_time_selection_bounds() != source
@@ -133,7 +142,9 @@ impl EditorView {
         let root = audio_root_range(project.tempo_map(), audio, frames);
         let viewport = fit.then(|| {
             root.unwrap_or_else(|| {
-                super::audio_event_editor::editor_bounds(&audio.audio_event_root())
+                let edit = audio.audio_event_root();
+                super::audio_event_editor::loop_fit_bounds(&edit)
+                    .unwrap_or_else(|| super::audio_event_editor::editor_bounds(&edit))
             })
         });
         self.mirror_audio_range(root);
@@ -294,23 +305,23 @@ mod tests {
             .unwrap();
         let looped = audio(&editor);
         assert_eq!(looped.duration(), 192_000);
-        let projection = hex_project::AudioViewProjection::new(&looped, &tempo).unwrap();
-        let root = |frame| projection.root_position_for_frame(frame).unwrap().unwrap();
-        let bounds = super::super::audio_event_editor::editor_bounds(&looped.audio_event_root());
-        assert!(
-            bounds.0 <= root(90_000) && root(119_999) < bounds.1,
-            "the editor's fit clamp keeps unfolded repeat positions"
+        let edit = looped.audio_event_root();
+        assert_eq!(
+            super::super::audio_event_editor::loop_fit_bounds(&edit),
+            Some((0, 96_000))
         );
-        // The looped editor root spans the placement; a selection in the second
-        // repeat lands where the playback line is drawn for those frames.
         assert_eq!(
             audio_root_range(&tempo, &looped, (100_000, 120_000)),
-            Some((root(100_000), root(119_999) + 1))
+            Some((4_000, 24_000))
         );
         assert_eq!(
             audio_root_range(&tempo, &looped, (90_000, 100_000)),
-            Some((root(90_000), root(99_999) + 1)),
-            "a range across the repeat boundary stays contiguous"
+            None,
+            "a selection across the seam has two disjoint pieces"
+        );
+        assert_eq!(
+            audio_root_range(&tempo, &looped, (0, 192_000)),
+            Some((0, 96_000))
         );
     }
 }

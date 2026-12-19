@@ -9,6 +9,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext, px, size};
 use hex_project::Command;
 use std::{sync::atomic::Ordering::Acquire, time::Instant};
 
+#[track_caller]
 fn marker(
     visual: &mut VisualTestContext,
     selector: &'static str,
@@ -136,6 +137,10 @@ fn audio_playhead_case(cx: &mut TestAppContext, warped: bool) {
         });
         pump_move(&editor, &mut visual);
     }
+    editor.update(cx, |v, cx| {
+        v.fit_selected_audio_clip();
+        cx.notify();
+    });
     visual.run_until_parked();
     marker(
         &mut visual,
@@ -168,7 +173,7 @@ fn audio_playhead_case(cx: &mut TestAppContext, warped: bool) {
             &mut visual,
             "audio-playback-position",
             "audio-events-waveform",
-            Some(root as f32 / 60_000.0),
+            Some((root - 12_000) as f32 / 24_000.0),
         );
     }
     editor.update(cx, |v, _| v.queue_audio_command(PlaybackCommand::Pause));
@@ -256,6 +261,9 @@ fn audio_playhead_case(cx: &mut TestAppContext, warped: bool) {
     );
     editor.update(cx, |v, cx| {
         v.audio_detail.event.source_view = false;
+        // Seek 126k is 6k into the second 24k cycle. The full-root
+        // viewport above shows 18k / 60k instead.
+        v.fit_selected_audio_clip();
         cx.notify();
     });
     for fault in [0, 1, 2, 3, 4] {
@@ -321,7 +329,7 @@ fn audio_playhead_case(cx: &mut TestAppContext, warped: bool) {
             &mut visual,
             "audio-playback-position",
             "audio-events-waveform",
-            Some(0.3),
+            Some(0.25),
         );
     }
     for frame in [90_000, 156_000] {
@@ -346,7 +354,7 @@ fn audio_playhead_case(cx: &mut TestAppContext, warped: bool) {
         &mut visual,
         "audio-playback-position",
         "audio-events-waveform",
-        Some(0.3),
+        Some(0.25),
     );
     editor.update(cx, |v, _| {
         assert!(v.enqueue(Request::Edit(Command::from(
@@ -382,7 +390,7 @@ fn audio_playhead_case(cx: &mut TestAppContext, warped: bool) {
         &mut visual,
         "audio-playback-position",
         "audio-events-waveform",
-        Some(0.3),
+        Some(0.25),
     );
     editor.update(cx, |v, _| {
         assert!(v.enqueue(Request::Edit(Command::from(
@@ -449,7 +457,7 @@ fn audio_playhead_case(cx: &mut TestAppContext, warped: bool) {
         &mut visual,
         "audio-playback-position",
         "audio-events-waveform",
-        Some(0.3),
+        Some(0.25),
     );
     editor.update(cx, |v, _| {
         v.queue_session_command(

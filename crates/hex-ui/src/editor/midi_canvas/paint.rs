@@ -90,9 +90,15 @@ impl EditorView {
         let clip_id = self.detail_clip_id()?;
         let source = state.project.midi_source(clip_id)?;
         let clip_len = source.source_length();
+        let source_values = self
+            .midi_header_loop_values(clip_id, state.revision)
+            .or_else(|| {
+                crate::editor::midi_source_controls::SourceValues::for_clip(&state.project, clip_id)
+            })?;
         let owner = (self.project_generation, clip_id);
         let grid_height = self.piano_grid_height();
         if self.midi_editor.piano_view_clip != Some(owner) {
+            let cycle = source_values.active_loop();
             self.midi_editor.pattern = Default::default();
             self.midi_editor.piano_pitch =
                 crate::editor::PitchViewport::default_for_height(grid_height);
@@ -103,7 +109,7 @@ impl EditorView {
                 || self.midi_time_selection_bounds().is_none()
             {
                 self.clear_midi_time_selection();
-                self.midi_editor.marker = Some(BeatTime::ZERO.raw());
+                self.midi_editor.marker = Some(cycle.map_or(0, |(start, _)| start));
             }
             self.midi_editor.piano_view_clip = Some(owner);
             self.cancel_midi_audition();
@@ -121,10 +127,14 @@ impl EditorView {
                     clip_len.raw().max(loop_end).max(clip_end)
                 });
             self.midi_editor.piano_zoom_wheel_accum = 0.0;
-            self.midi_editor.piano_beat_start = 0;
-            self.midi_editor.piano_beat_span = BeatTime::from_raw(
-                crate::editor::midi_scene::fit_span(initial_end, BeatTime::ONE.raw()),
-            );
+            let (start, end) = cycle.unwrap_or_else(|| {
+                (
+                    0,
+                    crate::editor::midi_scene::fit_span(initial_end, BeatTime::ONE.raw()),
+                )
+            });
+            self.midi_editor.piano_beat_start = i128::from(start);
+            self.midi_editor.piano_beat_span = BeatTime::from_raw(end - start);
         } else if self.midi_editor.piano_pitch_grid_height != grid_height
             && !self.midi_editor.piano_pitch_note_fit
         {
@@ -142,11 +152,6 @@ impl EditorView {
         let arrangement = state.project.midi_clip(clip_id);
         let revision = state.revision;
         let generation = self.project_generation;
-        let source_values = self
-            .midi_header_loop_values(clip_id, revision)
-            .or_else(|| {
-                crate::editor::midi_source_controls::SourceValues::for_clip(&state.project, clip_id)
-            })?;
         let key_width = self.refresh_drum_keys();
         if source.pattern_mode() && self.pattern_available() {
             return Some(self.pattern_panel(clip_id, source_values, source, cx));

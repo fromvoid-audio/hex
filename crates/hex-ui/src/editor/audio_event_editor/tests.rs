@@ -2093,7 +2093,11 @@ fn loop_brace_matches_retained_source_coordinates_during_zoom_and_pan(cx: &mut T
         ),
     ] {
         editor.update(&mut visual, |v, cx| {
-            v.audio_detail.event.viewport = viewport;
+            if viewport.is_none() {
+                v.audio_detail.event.owner = None;
+            } else {
+                v.audio_detail.event.viewport = viewport;
+            }
             cx.notify();
         });
         visual.run_until_parked();

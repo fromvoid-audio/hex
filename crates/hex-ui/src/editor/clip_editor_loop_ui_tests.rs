@@ -149,7 +149,10 @@ fn check_midi_loop_keys(cx: &mut TestAppContext, console: bool) {
     editor.update(&mut visual, |v, _| {
         let expected = (i128::from(selection.0), selection.1 - selection.0);
         let window = |v: &EditorView| {
-            (v.midi_editor.piano_beat_start, v.midi_editor.piano_beat_span.raw())
+            (
+                v.midi_editor.piano_beat_start,
+                v.midi_editor.piano_beat_span.raw(),
+            )
         };
         assert_eq!(window(v), expected);
         v.midi_editor.piano_beat_start = 0;
