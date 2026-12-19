@@ -21,7 +21,7 @@ fn click(visual: &mut VisualTestContext, name: &'static str, modifiers: Modifier
 }
 fn choices(visual: &mut VisualTestContext, track: TrackId) {
     let at = visual
-        .debug_bounds(selector("track-tag-first", track))
+        .debug_bounds(selector("track-tag-corner", track))
         .unwrap()
         .center();
     visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
@@ -78,7 +78,7 @@ fn rendered_tag_selection_modifiers_overflow_and_filter_are_view_only(cx: &mut T
     }
     let canonical = view.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
     let from = visual
-        .debug_bounds(selector("track-tag-first", ids[0]))
+        .debug_bounds(selector("track-tag-corner", ids[0]))
         .unwrap()
         .center();
     let to = visual
@@ -93,15 +93,16 @@ fn rendered_tag_selection_modifiers_overflow_and_filter_are_view_only(cx: &mut T
         assert!(!v.track_reorder_active());
         assert_eq!(v.state.as_ref().unwrap().project, canonical);
     });
-    click(
+    choices(&mut visual, ids[0]);
+    choose(
         &mut visual,
-        selector("track-tag-first", ids[0]),
-        Modifiers::default(),
+        &view,
+        |action| matches!(action, Action::Select { tag, .. } if tag.as_str() == "drums"),
     );
     view.read_with(&visual, |v, _| assert_eq!(v.selected_track_ids(), ids[..2]));
     click(
         &mut visual,
-        selector("track-tag-first", ids[0]),
+        selector("track-tag-corner", ids[0]),
         Modifiers {
             platform: true,
             ..Default::default()
@@ -115,7 +116,7 @@ fn rendered_tag_selection_modifiers_overflow_and_filter_are_view_only(cx: &mut T
     );
     click(
         &mut visual,
-        selector("track-tag-first", ids[0]),
+        selector("track-tag-corner", ids[0]),
         Modifiers {
             shift: true,
             ..Default::default()
@@ -124,7 +125,7 @@ fn rendered_tag_selection_modifiers_overflow_and_filter_are_view_only(cx: &mut T
     view.read_with(&visual, |v, _| assert_eq!(v.selected_track_ids(), ids));
     click(
         &mut visual,
-        selector("track-tag-first", ids[0]),
+        selector("track-tag-corner", ids[0]),
         Modifiers {
             shift: true,
             platform: true,
@@ -140,7 +141,7 @@ fn rendered_tag_selection_modifiers_overflow_and_filter_are_view_only(cx: &mut T
     });
     click(
         &mut visual,
-        selector("track-tag-first", ids[0]),
+        selector("track-tag-corner", ids[0]),
         Modifiers {
             platform: true,
             ..Default::default()
@@ -168,12 +169,12 @@ fn rendered_tag_selection_modifiers_overflow_and_filter_are_view_only(cx: &mut T
     });
     assert!(
         visual
-            .debug_bounds(selector("track-tag-first", ids[0]))
+            .debug_bounds(selector("track-tag-corner", ids[0]))
             .is_some()
     );
     assert!(
         visual
-            .debug_bounds(selector("track-tag-first", ids[1]))
+            .debug_bounds(selector("track-tag-corner", ids[1]))
             .is_none()
     );
     click(&mut visual, "clear-track-tag-filter", Modifiers::default());
@@ -314,10 +315,11 @@ fn folded_matches_stay_selected_and_filter_applies_to_console_headers(cx: &mut T
         selector("group-fold", group),
         Modifiers::default(),
     );
-    click(
+    choices(&mut visual, ids[1]);
+    choose(
         &mut visual,
-        selector("track-tag-first", ids[1]),
-        Modifiers::default(),
+        &view,
+        |action| matches!(action, Action::Select { tag, .. } if tag.as_str() == "drums"),
     );
     view.read_with(&visual, |v, _| {
         assert_eq!(v.selected_track_ids(), ids[..2]);
@@ -337,7 +339,7 @@ fn folded_matches_stay_selected_and_filter_applies_to_console_headers(cx: &mut T
     visual.run_until_parked();
     assert!(
         visual
-            .debug_bounds(selector("track-tag-first", ids[1]))
+            .debug_bounds(selector("track-tag-corner", ids[1]))
             .is_some()
     );
     click(&mut visual, "track-tag-filter-menu", Modifiers::default());
@@ -514,7 +516,7 @@ fn add_button_replaces_the_only_tag_once_and_undo_restores_the_assignment(cx: &m
 }
 
 #[gpui::test]
-fn tag_dots_are_compact_equal_and_shared_by_arrangement_and_console(cx: &mut TestAppContext) {
+fn tagged_headers_show_only_colored_corners_in_arrangement_and_session(cx: &mut TestAppContext) {
     let (mut visual, view, ids) = live_tracks(cx, 2, false);
     for track in &ids {
         edit(
@@ -535,28 +537,28 @@ fn tag_dots_are_compact_equal_and_shared_by_arrangement_and_console(cx: &mut Tes
         for width in [880.0, 1440.0] {
             visual.simulate_resize(gpui::size(px(width), px(800.0)));
             visual.run_until_parked();
-            let mut color = None;
+            let color = view.read_with(&visual, |v, _| {
+                v.tag_color(&TrackTag::new("rhythm").unwrap())
+            });
+            let expected: gpui::Background =
+                rgb(theme::element_colors(&visual, color).accent).into();
             for track in &ids {
-                let circle = visual
-                    .debug_bounds(selector("track-tag-first", *track))
+                let corner = visual
+                    .debug_bounds(selector("track-tag-corner", *track))
                     .unwrap();
-                let dot = visual
-                    .debug_bounds(selector("track-tag-dot", *track))
-                    .unwrap();
-                assert_eq!(circle.size, gpui::size(px(16.0), px(16.0)));
-                assert_eq!(dot.size, gpui::size(px(10.0), px(10.0)));
-                assert_eq!(circle.center(), dot.center());
-                let fill = visual.rendered_background(selector("track-tag-dot", *track));
-                assert!(fill.is_some());
-                if let Some(previous) = color {
-                    assert_eq!(Some(previous), fill);
-                }
-                color = fill;
+                assert_eq!(corner.size, gpui::size(px(16.0), px(16.0)));
                 assert!(
                     visual
-                        .debug_bounds(selector("track-tag-more", *track))
-                        .is_none()
+                        .rendered_path_triangles(selector("track-tag-fill", *track))
+                        .iter()
+                        .any(|path| path.color == expected)
                 );
+                for removed in ["track-tags", "track-tag-first", "track-tag-dot"] {
+                    assert!(
+                        visual.debug_bounds(selector(removed, *track)).is_none(),
+                        "{removed} still occupies header space"
+                    );
+                }
             }
         }
     }

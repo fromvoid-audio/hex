@@ -379,8 +379,7 @@ impl EditorView {
                                     .children(self.track_latency_indicator(
                                         active_theme,
                                         crate::editor::track_latency::Owner::Track(track_id),
-                                    ))
-                                    .children(self.track_tags_header(track, cx)),
+                                    )),
                             )
                             .child(self.track_tag_corner(track, cx).top(px(band_height)))
                             .children(self.route_marker_for_track(

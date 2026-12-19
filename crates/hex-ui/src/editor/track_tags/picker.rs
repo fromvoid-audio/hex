@@ -57,8 +57,9 @@ impl EditorView {
         });
         let hint = tag.map_or_else(
             || "tag track".to_owned(),
-            |tag| format!("{} · edit track tags", tag.as_str()),
+            |tag| format!("{} · click to edit · right click to select or filter · shift adds · cmd/ctrl toggles", tag.as_str()),
         );
+        let tag = tag.cloned();
         div()
             .id(("track-tag-corner", id.value()))
             .debug_selector(move || format!("track-tag-corner-{}", id.value()))
@@ -68,10 +69,28 @@ impl EditorView {
             .size(px(16.))
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |view, _, window, cx| {
-                cx.stop_propagation();
-                view.open_tag_picker(id, window, cx);
-            }))
+            .when(tag.is_some(), |corner| {
+                corner.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        view.open_track_tag_choices(id, event.position, window, cx);
+                    }),
+                )
+            })
+            .on_click(
+                cx.listener(move |view, event: &gpui::ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    let modifiers = event.modifiers();
+                    if let Some(tag) = &tag
+                        && (modifiers.shift || modifiers.platform)
+                    {
+                        view.select_tag_tracks(tag, modifiers, Some(id), window, cx);
+                    } else {
+                        view.open_tag_picker(id, window, cx);
+                    }
+                }),
+            )
             .tooltip(move |_, cx| {
                 cx.new(|_| crate::editor::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::control("track tags"),
