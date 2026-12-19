@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -15,18 +16,28 @@ SPEC.loader.exec_module(release)
 
 
 class ReleaseLedgerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Share only the seed history. Each test can rewrite its own refs,
+        # index, working files and outputs without touching another case.
+        directory = tempfile.TemporaryDirectory(prefix='hex-release-ledger-seed-')
+        cls.addClassCleanup(directory.cleanup)
+        cls.template = Path(directory.name)
+        seed = cls()
+        seed.root = cls.template
+        seed.git('init', '-q')
+        seed.git('config', 'user.name', 'fixture')
+        seed.git('config', 'user.email', 'fixture@example.invalid')
+        seed.write('Cargo.toml', '[workspace.package]\nversion = "0.2.0-beta.1"\n')
+        seed.write('track.txt', 'initial\n')
+        cls.base = seed.commit('baseline')
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='hex-release-ledger-')
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name) / 'repo'
-        self.root.mkdir()
         self.store = Path(self.tmp.name) / 'ledger'
-        self.git('init', '-q')
-        self.git('config', 'user.name', 'fixture')
-        self.git('config', 'user.email', 'fixture@example.invalid')
-        self.write('Cargo.toml', '[workspace.package]\nversion = "0.2.0-beta.1"\n')
-        self.write('track.txt', 'initial\n')
-        self.base = self.commit('baseline')
+        shutil.copytree(self.template, self.root)
 
     def git(self, *args):
         return subprocess.check_output(['git', '-C', str(self.root), *args], stderr=subprocess.PIPE).decode().strip()

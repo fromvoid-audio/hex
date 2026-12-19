@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -12,16 +13,27 @@ spec.loader.exec_module(notes)
 
 
 class ChangelogTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Share only the seed history. Each test can rewrite its own refs,
+        # index, working files and outputs without touching another case.
+        directory = tempfile.TemporaryDirectory(prefix='hex-changelog-seed-')
+        cls.addClassCleanup(directory.cleanup)
+        cls.template = Path(directory.name)
+        seed = cls()
+        seed.root = cls.template
+        seed.git('init', '-q')
+        (seed.root / 'Cargo.toml').write_text('[workspace.package]\nversion="0.1.0"\n')
+        (seed.root / 'feature.txt').write_text('first\n')
+        cls.base = seed.commit('initial fixture')
+        (seed.root / 'feature.txt').write_text('first\nsecond\n')
+        cls.source = seed.commit('fix clip selection fixture')
+
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix='hex-changelog-test-')
-        self.addCleanup(self.directory.cleanup)
-        self.root = Path(self.directory.name)
-        self.git('init', '-q')
-        (self.root / 'Cargo.toml').write_text('[workspace.package]\nversion="0.1.0"\n')
-        (self.root / 'feature.txt').write_text('first\n')
-        self.base = self.commit('initial fixture')
-        (self.root / 'feature.txt').write_text('first\nsecond\n')
-        self.source = self.commit('fix clip selection fixture')
+        temporary = tempfile.TemporaryDirectory(prefix='hex-changelog-test-')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name) / "repo"
+        shutil.copytree(self.template, self.root)
         self.calls = 0
 
     def git(self, *args):
