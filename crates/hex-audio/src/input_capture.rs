@@ -84,8 +84,8 @@ const OPEN_FAILED: u8 = 5;
 const WORKER_FAILED: u8 = 6;
 static INPUT_OCCUPIED: AtomicBool = AtomicBool::new(false);
 
-/// The requested device format. Only mono and stereo f32 at 8–192 kHz are
-/// admitted; the selected device must report this exact configuration.
+/// Capture requires mono or stereo at the requested rate (8–192 kHz).
+/// Native signed integer and f32 samples are copied into f32 blocks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InputConfig {
     pub sample_rate: u32,

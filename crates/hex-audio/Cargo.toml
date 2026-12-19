@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
+asio = ["cpal/asio"]
 # Headless worker/input fixture for downstream UI/Desktop tests; no allocation counting.
 worker-test-support = []
 # Instrumented headless tests only; never referenced by production code.

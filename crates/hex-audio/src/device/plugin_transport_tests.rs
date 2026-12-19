@@ -299,6 +299,7 @@ fn host_callback_subslices_frames_above_256_into_plugin_quanta_without_fault_or_
             &mut warm_512,
             &info,
             super::callback::HostCallbackConfig {
+                origin: crate::sample_recording::OutputClockOrigin::CoreAudioHostTime,
                 channels: 2,
                 rate: 48_000,
                 bridge_quantum: Some(256),
@@ -352,6 +353,7 @@ fn host_callback_subslices_frames_above_256_into_plugin_quanta_without_fault_or_
             &mut host_512,
             &info,
             super::callback::HostCallbackConfig {
+                origin: crate::sample_recording::OutputClockOrigin::CoreAudioHostTime,
                 channels: 2,
                 rate: 48_000,
                 bridge_quantum: Some(256),
@@ -402,6 +404,7 @@ fn host_callback_subslices_frames_above_256_into_plugin_quanta_without_fault_or_
         &mut misaligned,
         &info,
         super::callback::HostCallbackConfig {
+            origin: crate::sample_recording::OutputClockOrigin::CoreAudioHostTime,
             channels: 2,
             rate: 48_000,
             bridge_quantum: Some(256),
@@ -429,6 +432,7 @@ fn host_callback_subslices_frames_above_256_into_plugin_quanta_without_fault_or_
     let mut bridge_prev = None;
     let run_large = || {
         let host_config = super::callback::HostCallbackConfig {
+            origin: crate::sample_recording::OutputClockOrigin::CoreAudioHostTime,
             channels: 2,
             rate: 48_000,
             bridge_quantum: Some(256),
@@ -571,6 +575,7 @@ fn subsliced_512_frame_44100_callback_stamps_exact_output_clock_offsets_without_
                 &mut host,
                 &info,
                 super::callback::HostCallbackConfig {
+                    origin: crate::sample_recording::OutputClockOrigin::CoreAudioHostTime,
                     channels: 2,
                     rate: RATE,
                     bridge_quantum: Some(QUANTUM as u16),
@@ -611,6 +616,7 @@ fn subsliced_512_frame_44100_callback_stamps_exact_output_clock_offsets_without_
         &mut drain_host,
         &drain_info,
         super::callback::HostCallbackConfig {
+            origin: crate::sample_recording::OutputClockOrigin::CoreAudioHostTime,
             channels: 2,
             rate: RATE,
             bridge_quantum: Some(QUANTUM as u16),

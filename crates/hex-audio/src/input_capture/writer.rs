@@ -33,7 +33,10 @@ pub(super) struct Writer<T> {
     pub(super) previous: Option<T>,
 }
 impl<T: Copy + Ord> Writer<T> {
-    pub(super) fn submit(&mut self, input: &[f32], stamp: T) {
+    pub(super) fn submit<S: cpal::Sample>(&mut self, input: &[S], stamp: T)
+    where
+        f32: cpal::FromSample<S>,
+    {
         let phase = self.shared.phase.load(Acquire);
         if self.shared.stop.load(Acquire)
             || !matches!(phase, STARTING | CAPTURING)
@@ -43,7 +46,9 @@ impl<T: Copy + Ord> Writer<T> {
         }
         if !input.len().is_multiple_of(self.channels)
             || input.len() / self.channels > MAX_CALLBACK_FRAMES
-            || input.iter().any(|sample| !sample.is_finite())
+            || input
+                .iter()
+                .any(|sample| !sample.to_sample::<f32>().is_finite())
         {
             self.shared.fail(INVALID_BUFFER);
             return;
@@ -70,11 +75,13 @@ impl<T: Copy + Ord> Writer<T> {
                 .iter_mut()
                 .zip(samples.chunks_exact(self.channels))
             {
-                *frame = if self.channels == 1 {
-                    [input[0], input[0]]
+                let left = input[0].to_sample::<f32>();
+                let right = if self.channels == 1 {
+                    left
                 } else {
-                    [input[0], input[1]]
+                    input[1].to_sample::<f32>()
                 };
+                *frame = [left, right];
             }
             match &mut self.output {
                 WriterOutput::Recording { output, monitor } => {

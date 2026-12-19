@@ -54,10 +54,17 @@ pub struct InputFormat {
     pub sample_format: cpal::SampleFormat,
 }
 
+pub(crate) const CAPTURE_FORMATS: [cpal::SampleFormat; 4] = [
+    cpal::SampleFormat::F32,
+    cpal::SampleFormat::I32,
+    cpal::SampleFormat::I24,
+    cpal::SampleFormat::I16,
+];
+
 impl InputFormat {
-    /// Whether this reported range supports the capture worker's exact f32 format.
+    /// The capture worker normalizes native samples to f32 as it copies each frame.
     pub fn supports_recording(&self, sample_rate: u32, channels: u16) -> bool {
-        self.sample_format == cpal::SampleFormat::F32
+        CAPTURE_FORMATS.contains(&self.sample_format)
             && self.channels == channels
             && (self.min_sample_rate..=self.max_sample_rate).contains(&sample_rate)
     }
@@ -71,7 +78,7 @@ pub struct InputDevice {
     pub formats: Vec<InputFormat>,
 }
 
-/// Snapshot of one host. Default is absent if the host reports no default.
+/// Snapshot of enabled hosts. Only the system host supplies the default.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputDevices {
     host: cpal::HostId,
@@ -178,13 +185,14 @@ impl InputDevices {
     /// Resolve only the exact identity in this snapshot; names are never used
     /// as keys. Re-probe immediately before opening a device.
     pub fn resolve(&self, id: &InputDeviceId) -> Result<&InputDevice, InputDeviceError> {
-        if id.0.host() != self.host {
-            return Err(InputDeviceError::WrongHost);
-        }
         self.devices
             .iter()
             .find(|device| &device.id == id)
-            .ok_or(InputDeviceError::NotFound)
+            .ok_or(if id.0.host() == self.host {
+                InputDeviceError::NotFound
+            } else {
+                InputDeviceError::WrongHost
+            })
     }
 
     /// Resolve an explicit identity exactly, or resolve the current default
@@ -207,7 +215,7 @@ fn probe_error(operation: &'static str, error: impl fmt::Display) -> InputDevice
     }
 }
 
-/// Enumerate inputs using the default host on control. Device and format
+/// Enumerate inputs using enabled hosts on control. Device and format
 /// queries can block and must never run from an audio callback.
 pub fn input_devices_on_control() -> Result<InputDevices, InputDeviceError> {
     let host = cpal::default_host();
@@ -223,7 +231,22 @@ pub fn input_devices_on_control() -> Result<InputDevices, InputDeviceError> {
     let devices = host
         .devices()
         .map_err(|error| probe_error("enumeration", error))?;
-    collect_input_devices(host.id(), default, devices.map(probe_input_device))
+    let mut snapshot = collect_input_devices(host.id(), default, devices.map(probe_input_device))?;
+    if let Some(asio) = crate::native_hosts::asio() {
+        let inputs = asio
+            .input_devices()
+            .map_err(|error| probe_error("asio enumeration", error))?;
+        let extra = collect_input_devices(
+            asio.id(),
+            None,
+            inputs.map(|device| probe_formats(device, true)),
+        )?;
+        if snapshot.devices.len() + extra.devices.len() > MAX_DEVICES {
+            return Err(InputDeviceError::TooManyDevices);
+        }
+        snapshot.devices.extend(extra.devices);
+    }
+    Ok(snapshot)
 }
 
 fn collect_input_devices(
@@ -246,11 +269,22 @@ fn collect_input_devices(
 }
 
 fn probe_input_device(device: cpal::Device) -> Result<Option<InputDevice>, InputDeviceError> {
+    probe_formats(device, false)
+}
+
+fn probe_formats(
+    device: cpal::Device,
+    stereo_only: bool,
+) -> Result<Option<InputDevice>, InputDeviceError> {
     let supported = device
         .supported_input_configs()
         .map_err(|error| probe_error("formats", error))?;
     let mut formats = Vec::new();
     for format in supported {
+        // ASIO reports every channel count at every rate. Capture uses only mono or stereo.
+        if stereo_only && format.channels() > 2 {
+            continue;
+        }
         if formats.len() == MAX_FORMATS {
             return Err(InputDeviceError::TooManyFormats);
         }
@@ -274,6 +308,7 @@ fn probe_input_device(device: cpal::Device) -> Result<Option<InputDevice>, Input
         .map_err(|error| probe_error("name", error))?
         .name()
         .to_owned();
+    let name = crate::native_hosts::label(id.0.host(), name);
     Ok(Some(InputDevice { id, name, formats }))
 }
 
@@ -282,9 +317,6 @@ fn probe_input_device(device: cpal::Device) -> Result<Option<InputDevice>, Input
 pub fn resolve_input_device_on_control(
     id: &InputDeviceId,
 ) -> Result<InputDevice, InputDeviceError> {
-    if id.0.host() != cpal::default_host().id() {
-        return Err(InputDeviceError::WrongHost);
-    }
     Ok(input_devices_on_control()?.resolve(id)?.clone())
 }
 
@@ -293,7 +325,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn recording_format_checks_exact_rate_channels_and_float_samples() {
+    fn recording_format_checks_exact_rate_channels_and_native_samples() {
         let format = InputFormat {
             channels: 2,
             min_sample_rate: 44_100,
@@ -304,9 +336,19 @@ mod tests {
         assert!(format.supports_recording(44_100, 2));
         assert!(!format.supports_recording(48_000, 1));
         assert!(!format.supports_recording(192_000, 2));
+        use cpal::SampleFormat::{I16, I24, I32};
+        for sample_format in [I16, I24, I32] {
+            assert!(
+                InputFormat {
+                    sample_format,
+                    ..format
+                }
+                .supports_recording(48_000, 2)
+            );
+        }
         assert!(
             !InputFormat {
-                sample_format: cpal::SampleFormat::I16,
+                sample_format: cpal::SampleFormat::U8,
                 ..format
             }
             .supports_recording(48_000, 2)

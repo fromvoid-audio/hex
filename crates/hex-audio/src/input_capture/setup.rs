@@ -235,7 +235,7 @@ fn selected_input_config(
                 .iter()
                 .any(|format| format.supports_recording(rate, *channels))
         })
-        .ok_or("selected audio input does not support f32 at the project sample rate")?;
+        .ok_or("selected audio input does not support mono or stereo capture at the project sample rate")?;
     Ok((
         id,
         InputConfig {

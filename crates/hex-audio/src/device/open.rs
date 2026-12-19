@@ -92,7 +92,11 @@ pub(crate) fn open_prepared_with_selection(
     let sample_format = supported.sample_format();
     if !matches!(
         sample_format,
-        cpal::SampleFormat::F32 | cpal::SampleFormat::I16 | cpal::SampleFormat::U16
+        cpal::SampleFormat::F32
+            | cpal::SampleFormat::I16
+            | cpal::SampleFormat::I24
+            | cpal::SampleFormat::I32
+            | cpal::SampleFormat::U16
     ) {
         return Err(format!("unsupported output format: {sample_format:?}").into());
     }
@@ -228,6 +232,10 @@ pub(crate) fn open_prepared_with_selection(
         build::<f32>(&device, &config, bridge, data_guard, error_guard)
     } else if sample_format == cpal::SampleFormat::I16 {
         build::<i16>(&device, &config, bridge, data_guard, error_guard)
+    } else if sample_format == cpal::SampleFormat::I24 {
+        build::<cpal::I24>(&device, &config, bridge, data_guard, error_guard)
+    } else if sample_format == cpal::SampleFormat::I32 {
+        build::<i32>(&device, &config, bridge, data_guard, error_guard)
     } else {
         build::<u16>(&device, &config, bridge, data_guard, error_guard)
     }
@@ -237,14 +245,18 @@ pub(crate) fn open_prepared_with_selection(
     let buffer_suffix = buffer_plan
         .hardware_buffer
         .map_or_else(String::new, |frames| format!(" · {frames} frames"));
+    let backend = device
+        .id()
+        .map(|id| id.host())
+        .unwrap_or_else(|_| cpal::default_host().id());
     let label = if config.sample_rate == device_rate {
         format!(
-            "coreaudio · {} hz{buffer_suffix} · {} channels",
+            "{backend} · {} hz{buffer_suffix} · {} channels",
             config.sample_rate, config.channels
         )
     } else {
         format!(
-            "coreaudio · {} hz converted to device {} hz{buffer_suffix} · {} channels",
+            "{backend} · {} hz converted to device {} hz{buffer_suffix} · {} channels",
             config.sample_rate, device_rate, config.channels
         )
     };

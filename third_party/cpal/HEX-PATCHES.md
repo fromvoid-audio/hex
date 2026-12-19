@@ -11,6 +11,11 @@ and companion files (`src/host/coreaudio/macos/mod.rs`, `src/host/coreaudio/mod.
 In `src/host/mod.rs`, Windows builds compile `frames_to_duration` only for
 ASIO or JACK. The default WASAPI backend has no caller for this helper.
 
+In `src/host/asio/device.rs`, keep walking the finite driver list when a
+different driver is busy. This lets discovery find the already open driver
+for input or refresh even when it is listed after another interface.
+Remove this change when upstream handles that enumeration order.
+
 ## Retired upstream patches (0.17.3 -> 0.18.2)
 
 - **Direct Core Audio device-property route probe:** upstream `cpal 0.18.2`

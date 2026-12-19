@@ -158,7 +158,7 @@
       "original": "ece7cc31f84d9460934bef283c8d1d16b3a9ca59f29a0d8181db6cecb832857b"
     },
     "src/host/asio/device.rs": {
-      "current": "5d2652131543bc75925ee8c94c8c2f16893cd67ee2343b545a9da8594ff2e787",
+      "current": "6cce0d14a5cd13a840f44d655902d1b65991d46fe50ac9b8abd2cab26b1436ce",
       "original": "5d2652131543bc75925ee8c94c8c2f16893cd67ee2343b545a9da8594ff2e787"
     },
     "src/host/asio/mod.rs": {
@@ -323,7 +323,7 @@
     }
   },
   "package": "cpal",
-  "patch_sha256": "19db362344bc79c5c0bfd56d5645ee9cafcad0b7f34d42ae8557b1471c542f09",
+  "patch_sha256": "a319f885432660d8bd44dd847e7e1ab78fe2804f85f211b95c6b237f6204753f",
   "upstream_vcs": "e1612d5d98152f8dc2a62e1b51ef7cbf4f7f26b7",
   "version": "0.18.2"
 }

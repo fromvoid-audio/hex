@@ -25,6 +25,7 @@ pub mod cpu_meter;
 mod device;
 pub mod input_capture;
 pub mod input_devices;
+mod native_hosts;
 mod open_outcome;
 pub mod output_devices;
 mod output_route;

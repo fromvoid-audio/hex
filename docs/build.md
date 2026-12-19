@@ -129,6 +129,8 @@ The first two commands should show versions and the last two should show file pa
 
 ### 3. Download, build and run hex
 
+The standard build uses Windows audio (WASAPI). For [ASIO](#windows-asio), follow the commands through `rustc --version`, then use the optional build below.
+
 ```bat
 cd /d "%USERPROFILE%"
 git clone https://github.com/fromvoid-audio/hex.git
@@ -142,6 +144,41 @@ When Cargo prints `Finished`, try opening the program.
 ```bat
 .\target\release\hex-desktop.exe
 ```
+
+### Windows ASIO
+
+ASIO support is experimental. You need the **SDK to compile hex** and your **interface manufacturer's 64-bit Windows ASIO driver to use it**. Install that driver, connect the interface and check that its control panel opens. If you already have an ASIO-enabled executable, skip to **Select the interface**.
+
+**Build with ASIO**
+
+1. Complete Windows steps 1 and 2 above and clone hex as in step 3. Install [LLVM for Windows x64](https://github.com/llvm/llvm-project/releases) using the `LLVM-…-win64.exe` installer. The build uses [libclang](https://rust-lang.github.io/rust-bindgen/requirements.html) to read the SDK headers.
+2. In the x64 Native Tools Command Prompt, download the [ASIO SDK](https://github.com/audiosdk/asio) once, outside the hex checkout. Review its [license](https://github.com/audiosdk/asio/blob/496a0765b8bb9c26f764f22f9a9712a937177db2/LICENSE.txt) before distributing a build.
+
+```bat
+git clone https://github.com/audiosdk/asio.git "%USERPROFILE%\asio-sdk"
+git -C "%USERPROFILE%\asio-sdk" checkout 496a0765b8bb9c26f764f22f9a9712a937177db2
+```
+
+3. Run this block each time you build in a new prompt. Adjust the paths if you installed LLVM or the SDK elsewhere. Both `dir` commands should find a file before you run Cargo.
+
+```bat
+cd /d "%USERPROFILE%\hex"
+set "LIBCLANG_PATH=C:\Program Files\LLVM\bin"
+set "CPAL_ASIO_DIR=%USERPROFILE%\asio-sdk"
+dir "%LIBCLANG_PATH%\libclang.dll"
+dir "%CPAL_ASIO_DIR%\common\asio.h"
+cargo build --release --locked -p hex-desktop --features asio
+```
+
+When Cargo prints `Finished`, run `.\target\release\hex-desktop.exe`. A standard build writes to the same location, so keep using `--features asio` for updates.
+
+**Select the interface**
+
+1. Set the interface sample rate to match the project in the driver's control panel. Start with the driver's default buffer size.
+2. In hex settings, find **audio output**, click **refresh**, choose **asio ·** followed by your driver name and click **apply audio output**. Play a project to check the output.
+3. For recording, select the same **asio ·** driver in the audio input menu. Arm an arrangement track, record a short take against a click and check its placement on playback. For WASAPI use Windows audio for both input and output. Mixing ASIO and WASAPI prevents automatic placement because the two backends use different clocks.
+
+Only one ASIO driver can be active at a time. To switch, stop recording, select **follow system default**, apply it and refresh the list. This also returns playback to WASAPI. If the driver is missing, close other audio apps, check the manufacturer’s driver installation and confirm you launched the ASIO build.
 
 ## Run hex again
 

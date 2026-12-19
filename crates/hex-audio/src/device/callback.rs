@@ -4,6 +4,7 @@ use super::{
 };
 use crate::audio_diagnostics::AudioDiagnosticsFlags;
 use crate::prepared;
+use crate::sample_recording::OutputClockOrigin;
 use cpal::{FromSample, SizedSample, traits::DeviceTrait};
 use hex_engine::Frame;
 use std::{
@@ -29,6 +30,7 @@ fn callback_quantum_frames(
 
 #[derive(Clone, Copy)]
 pub(super) struct HostCallbackConfig {
+    pub(super) origin: OutputClockOrigin,
     pub(super) channels: usize,
     pub(super) rate: u32,
     pub(super) bridge_quantum: Option<u16>,
@@ -46,6 +48,7 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
     f32: FromSample<T>,
 {
     let HostCallbackConfig {
+        origin,
         channels,
         rate,
         bridge_quantum,
@@ -131,7 +134,7 @@ pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
             }
             let block_start_frame = status.position.load(Relaxed);
             let rendered = callback.render(&mut block[..frames]);
-            let clock = sample_output_clock(info, offset_frames);
+            let clock = sample_output_clock(info, offset_frames, origin);
             callback.set_sample_recording_output_clock(clock);
             if !finish_host_chunk(
                 callback,
@@ -181,6 +184,9 @@ pub(super) fn build<T: SizedSample + FromSample<f32>>(
 where
     f32: FromSample<T>,
 {
+    let origin = device.id().map_or(OutputClockOrigin::Unknown, |id| {
+        OutputClockOrigin::for_backend(id.host().name())
+    });
     let channels = usize::from(config.channels);
     let rate = config.sample_rate;
     let bridge_quantum = bridge.map(|plan| plan.project_quantum);
@@ -203,6 +209,7 @@ where
                 data,
                 info,
                 HostCallbackConfig {
+                    origin,
                     channels,
                     rate,
                     bridge_quantum,
@@ -247,16 +254,13 @@ pub(super) fn callback_start_interval(
 fn sample_output_clock(
     info: &cpal::OutputCallbackInfo,
     offset_frames: usize,
+    origin: OutputClockOrigin,
 ) -> Option<crate::sample_recording::OutputClock> {
     Some(crate::sample_recording::OutputClock {
         playback: info.timestamp().playback,
         offset_frames: u32::try_from(offset_frames).ok()?,
         graph_latency_frames: None,
-        origin: if cfg!(target_os = "macos") {
-            crate::sample_recording::OutputClockOrigin::CoreAudioHostTime
-        } else {
-            crate::sample_recording::OutputClockOrigin::Unknown
-        },
+        origin,
     })
 }
 
@@ -271,27 +275,20 @@ mod output_clock_tests {
             callback: cpal::StreamInstant::new(25, 100),
             playback,
         });
-        assert_eq!(sample_output_clock(&info, 0).unwrap().offset_frames, 0);
-        let second = sample_output_clock(&info, 256).unwrap();
+        let origin = OutputClockOrigin::AsioSystemTime;
+        let clock = |offset| sample_output_clock(&info, offset, origin);
+        assert_eq!(clock(0).unwrap().offset_frames, 0);
+        let second = clock(256).unwrap();
         assert_eq!((second.playback, second.offset_frames), (playback, 256));
-        let narrowed = sample_output_clock(&info, 384).unwrap();
+        let narrowed = clock(384).unwrap();
         assert_eq!((narrowed.playback, narrowed.offset_frames), (playback, 384));
-        #[cfg(target_os = "macos")]
-        assert_eq!(
-            second.origin,
-            crate::sample_recording::OutputClockOrigin::CoreAudioHostTime
-        );
-        #[cfg(not(target_os = "macos"))]
-        assert_eq!(
-            second.origin,
-            crate::sample_recording::OutputClockOrigin::Unknown
-        );
-        assert!(sample_output_clock(&info, usize::MAX).is_none());
-        assert!(sample_output_clock(&info, (u32::MAX as usize) + 1).is_none());
+        assert_eq!(second.origin, origin);
+        assert!(clock(usize::MAX).is_none());
+        assert!(clock((u32::MAX as usize) + 1).is_none());
         #[cfg(feature = "allocation-probe")]
         {
             let measured = allocation_counter::measure(|| {
-                assert!(sample_output_clock(&info, 256).is_some());
+                assert!(clock(256).is_some());
             });
             assert_eq!(
                 (
