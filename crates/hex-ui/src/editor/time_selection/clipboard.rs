@@ -55,6 +55,24 @@ impl EditorView {
         self.paste_or_insert_time_selection(false, window);
     }
 
+    /// Cmd+Y uses only the forward half of Y. Never fall back to a cursor
+    /// paste when conversion fails or there is no selection.
+    pub(in super::super) fn paste_over_selection(&mut self, window: &Window, cx: &Context<Self>) {
+        if !self.focus.is_focused(window)
+            || !self.paste_shortcut_allowed(window, cx, false)
+            || !self.can_convert_arrangement_selection()
+        {
+            return;
+        }
+        let range = self.normalized_time_selection().or_else(|| {
+            self.convert_arrangement_selection_to_time();
+            self.normalized_time_selection()
+        });
+        if let Some(range) = range {
+            self.enqueue_arrangement_paste(Request::PasteTimeRangeInto(range));
+        }
+    }
+
     pub(in super::super) fn insert_time_selection(&mut self, window: &Window) {
         self.paste_or_insert_time_selection(true, window);
     }

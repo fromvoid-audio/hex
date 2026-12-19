@@ -212,6 +212,12 @@ impl EditorView {
             }
             cx.notify();
         }))
+        .on_action(
+            cx.trace(|view, _: &super::super::PasteOverSelection, window, cx| {
+                view.paste_over_selection(window, cx);
+                cx.notify();
+            }),
+        )
         .on_action(cx.trace(|view, _: &InsertTimeSelection, window, cx| {
             if !view.edit_automation_range(RangeEdit::Insert, window, cx)
                 && !view.paste_arrangement_time(window)

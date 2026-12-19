@@ -557,6 +557,7 @@ actions!(
         MakeClipUnique,
         SplitClip,
         ToggleObjectTimeSelection,
+        PasteOverSelection,
         LoopSelection,
         SetScopeStart,
         SetScopeEnd,

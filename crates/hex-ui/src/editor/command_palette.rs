@@ -262,6 +262,14 @@ const COMMANDS: &[CommandEntry] = &[
         PasteTimeSelection
     ),
     action_cmd!(
+        "paste-over-selection",
+        Edit,
+        "paste over arrangement selection",
+        "cmd+y",
+        "clipboard clips time range",
+        PasteOverSelection
+    ),
+    action_cmd!(
         "toggle-object-time-selection",
         Edit,
         "toggle object / time selection",
