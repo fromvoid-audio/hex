@@ -14,17 +14,11 @@ pub fn control_style(theme: impl ThemeSource) -> hex_widgets::ControlStyle {
 /// lanes. Below this threshold, stereo channels sum into one clearer lane.
 pub const WAVEFORM_STEREO_MIN_HEIGHT: f32 = 36.0;
 
-/// Workspace outlines stay visible above graphite surfaces without changing the
-/// darker borders used by meters and controls. Custom palette roles still apply.
+/// Workspace panels use the surface fill up to their rounded edges.
 pub fn workspace_panel_style(theme: impl ThemeSource) -> hex_widgets::PanelStyle {
     let theme = theme.active_theme();
     hex_widgets::PanelStyle {
         surface: theme.color(PaletteRole::Surface),
-        border: mix(
-            theme.color(PaletteRole::Background),
-            theme.color(PaletteRole::Text),
-            0.15,
-        ),
     }
 }
 
