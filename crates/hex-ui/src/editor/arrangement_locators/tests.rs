@@ -18,6 +18,17 @@ fn bounds(
         .expect("visible locator element")
 }
 
+fn double_click_marker(visual: &mut VisualTestContext, marker: gpui::Point<gpui::Pixels>) {
+    visual.simulate_event(MouseDownEvent {
+        position: marker,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual.simulate_mouse_up(marker, MouseButton::Left, Modifiers::default());
+}
+
 fn wait_for_locator_checkpoint(path: &std::path::Path, project: &hex_project::Project) {
     let deadline = crate::test_wait::hang_deadline();
     loop {
@@ -143,8 +154,7 @@ fn applied_locator_actions_survive_held_recovery(cx: &mut TestAppContext) {
     });
     visual.run_until_parked();
     let marker = bounds(&mut visual, "locator-play", id).center();
-    visual.simulate_mouse_down(marker, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(marker, MouseButton::Left, Modifiers::default());
+    double_click_marker(&mut visual, marker);
     editor.read_with(&visual, |view, _| {
         assert!(
             view.test_probes.last_transport_command.is_none(),
@@ -275,8 +285,7 @@ fn applied_locator_actions_survive_held_recovery(cx: &mut TestAppContext) {
         );
         view.audio_pub.pending_audio_commands.pop_back();
     });
-    visual.simulate_mouse_down(marker, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(marker, MouseButton::Left, Modifiers::default());
+    double_click_marker(&mut visual, marker);
     editor.read_with(&visual, |view, _| {
         assert_eq!(
             view.test_probes.last_transport_command,
@@ -402,8 +411,7 @@ fn stateful_locator_actions_survive_held_checkpoint(cx: &mut TestAppContext) {
     });
     visual.run_until_parked();
     let marker = bounds(&mut visual, "locator-play", id).center();
-    visual.simulate_mouse_down(marker, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(marker, MouseButton::Left, Modifiers::default());
+    double_click_marker(&mut visual, marker);
     editor.read_with(&visual, |view, _| {
         assert!(
             view.test_probes.last_transport_command.is_none(),
@@ -438,8 +446,7 @@ fn stateful_locator_actions_survive_held_checkpoint(cx: &mut TestAppContext) {
         std::thread::yield_now();
     }
     visual.run_until_parked();
-    visual.simulate_mouse_down(marker, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(marker, MouseButton::Left, Modifiers::default());
+    double_click_marker(&mut visual, marker);
     editor.read_with(&visual, |view, _| {
         assert_eq!(
             view.test_probes.last_transport_command,
@@ -496,8 +503,7 @@ fn stateful_locator_actions_survive_held_checkpoint(cx: &mut TestAppContext) {
         view.session_grid.quantization = hex_engine::LaunchQuantization::Immediate;
         view.test_probes.last_transport_command = None;
     });
-    visual.simulate_mouse_down(marker, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(marker, MouseButton::Left, Modifiers::default());
+    double_click_marker(&mut visual, marker);
     editor.read_with(&visual, |view, _| {
         assert_eq!(
             view.test_probes.last_transport_command,
@@ -740,8 +746,7 @@ fn quantized_committed_locator_applies_at_captured_boundary_while_checkpoint_hel
     });
     visual.run_until_parked();
     let marker = bounds(&mut visual, "locator-play", id).center();
-    visual.simulate_mouse_down(marker, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(marker, MouseButton::Left, Modifiers::default());
+    double_click_marker(&mut visual, marker);
     editor.update(&mut visual, |view, _| {
         let seek = view
             .audio_pub
@@ -1082,8 +1087,7 @@ fn committed_locators_paint_and_accept_naming_before_terminals(cx: &mut TestAppC
     let marker = bounds(&mut visual, "locator-play", ids[1]).center();
     let previous_transport =
         editor.read_with(&visual, |view, _| view.test_probes.last_transport_command);
-    visual.simulate_mouse_down(marker, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(marker, MouseButton::Left, Modifiers::default());
+    double_click_marker(&mut visual, marker);
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.test_probes.last_transport_command, previous_transport);
         assert_eq!(
@@ -1333,6 +1337,7 @@ fn locator_click_uses_the_captured_grid_only_while_playing(cx: &mut TestAppConte
     use crate::editor::arrangement_seek::{SeekKind, SeekStage};
     use hex_engine::{LaunchQuantization, PlaybackCommand};
 
+    cx.update(super::super::bind_editor_keys);
     let region = hex_project::LoopRegion::new(0, 96_000, true).unwrap();
     let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
         cx,
@@ -1381,10 +1386,20 @@ fn locator_click_uses_the_captured_grid_only_while_playing(cx: &mut TestAppConte
     visual.run_until_parked();
     let click_locator = |visual: &mut VisualTestContext, id| {
         let marker = bounds(visual, "locator-play", id).center();
-        visual.simulate_mouse_down(marker, MouseButton::Left, Modifiers::default());
-        visual.simulate_mouse_up(marker, MouseButton::Left, Modifiers::default());
+        double_click_marker(visual, marker);
     };
-
+    let marker = bounds(&mut visual, "locator-play", first).center();
+    visual.simulate_click(marker, Modifiers::default());
+    fixture.editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.timeline_nav.locators.selected,
+            Some((view.project_generation, first))
+        );
+        assert!(
+            view.test_probes.last_transport_command.is_none(),
+            "selecting should not launch playback"
+        );
+    });
     click_locator(&mut visual, first);
     fixture.backend.render(&mut [[0.0; 2]; 16]).unwrap();
     fixture.editor.update(&mut visual, |view, cx| {
@@ -1480,6 +1495,53 @@ fn locator_click_uses_the_captured_grid_only_while_playing(cx: &mut TestAppConte
     fixture.editor.read_with(&visual, |view, _| {
         assert_eq!(view.audio_status().unwrap().position.load(Acquire), 23_976);
     });
+    fixture.editor.update(&mut visual, |view, _| {
+        view.session_grid.quantization = LaunchQuantization::Quarter;
+    });
+    click_locator(&mut visual, second);
+    let deadline = crate::test_wait::hang_deadline();
+    while !fixture.editor.update(&mut visual, |view, cx| {
+        view.tick(cx);
+        view.audio_pub
+            .prepared_seek
+            .as_ref()
+            .is_some_and(|seek| matches!(seek.stage, SeekStage::Published { .. }))
+    }) {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("queued-locator-launch").is_some());
+    visual.simulate_keystrokes("backspace");
+    let deadline = crate::test_wait::hang_deadline();
+    let mut position = 23_976;
+    loop {
+        fixture.backend.render(&mut [[0.0; 2]; 16]).unwrap();
+        position += 16;
+        let done = fixture.editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            let status = view.audio_status().unwrap();
+            assert!(status.playing.load(Acquire));
+            assert_eq!(
+                status.position.load(Acquire),
+                position,
+                "deleted launch jumped"
+            );
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .arrangement_locator(second)
+                .is_none()
+        });
+        if done && position > 24_000 {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("queued-locator-launch").is_none());
     drop(visual);
     fixture.finish(cx);
 }
@@ -1712,8 +1774,7 @@ fn rendered_locator_add_play_move_rename_delete_and_cull(cx: &mut TestAppContext
 
     let marker = bounds(&mut visual, "locator-play", id).center();
     assert!(bounds(&mut visual, "locator-line", id).size.height > px(18.0));
-    visual.simulate_mouse_down(marker, MouseButton::Left, Modifiers::default());
-    visual.simulate_mouse_up(marker, MouseButton::Left, Modifiers::default());
+    double_click_marker(&mut visual, marker);
     editor.update(&mut visual, |view, _| {
         assert!(view.test_probes.last_transport_command.is_none());
         assert_eq!(
@@ -2411,6 +2472,12 @@ fn main_locator_play_handles_start_and_queue_inside_scenes(cx: &mut TestAppConte
         [locators[0].id(), locators[1].id(), locators[2].id()]
     });
     visual.run_until_parked();
+    let accent = theme::element_colors(&visual, hex_project::ElementColor::Blue).accent;
+    for selector in ["scene-play-outline", "main-locator-play-outline"] {
+        let paths = visual.rendered_path_triangles(selector);
+        assert!(!paths.is_empty(), "missing {selector}");
+        assert_ne!(paths[0].color, gpui::rgb(accent).into());
+    }
     let outside_play = Box::leak(format!("locator-main-play-{}", outside.value()).into_boxed_str());
     assert!(visual.debug_bounds(outside_play).is_none());
     for id in [first, second] {

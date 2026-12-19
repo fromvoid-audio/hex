@@ -706,6 +706,11 @@ mod tests {
         visual.simulate_keystrokes("space");
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
         let first = fixture.editor.update(&mut visual, |view, cx| {
+            view.viewport = Some(crate::editor::Viewport {
+                start: 0,
+                length: 120_000,
+            });
+            cx.notify();
             view.tick(cx);
             assert!(view.audio_status().unwrap().playing.load(Acquire));
             view.session_grid.quantization = hex_engine::LaunchQuantization::OneBar;
@@ -734,6 +739,9 @@ mod tests {
             );
             std::thread::yield_now();
         };
+        fixture.editor.update(&mut visual, |_, cx| cx.notify());
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("queued-scene-launch").is_some());
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
         fixture.editor.update(&mut visual, |view, cx| {
             view.tick(cx);

@@ -75,8 +75,10 @@ pub fn surface(theme: impl theme::ThemeSource, spec: SectionSurfaceSpec) -> Div 
                     };
                     let over = hovered || bounds.contains(&window.mouse_position());
                     let colors = theme::section_colors(active_theme, color, selected, over);
-                    let outline =
-                        focus_outline.or_else(|| (selected || over).then_some((colors.2, 1.0)));
+                    let hover_outline =
+                        over && focus_border != theme::SectionFocusBorder::SelectionOnly;
+                    let outline = focus_outline
+                        .or_else(|| (selected || hover_outline).then_some((colors.2, 1.0)));
                     paint_fills(bounds, chamfer, colors.0, outline, rects, window);
                 },
             )

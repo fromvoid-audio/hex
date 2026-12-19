@@ -8,20 +8,60 @@ impl EditorView {
         {
             return false;
         }
-        if self.locator_edit_available()
-            && let Some((generation, id)) = self.timeline_nav.locators.selected
-            && generation == self.project_generation
-            && self
-                .state
-                .as_ref()
-                .is_some_and(|state| state.project.arrangement_locator(id).is_some())
-            && self.enqueue(Request::Edit(Command::from(
-                hex_project::SectionCommand::RemoveArrangementLocator(id),
-            )))
+        let Some((generation, id)) = self.timeline_nav.locators.selected else {
+            return true;
+        };
+        let Some(state) = self
+            .state
+            .as_ref()
+            .filter(|_| generation == self.project_generation)
+        else {
+            return true;
+        };
+        let Some(locator) = state.project.arrangement_locator(id) else {
+            return true;
+        };
+        let source = Source {
+            generation,
+            revision: state.revision,
+            id,
+        };
+        self.timeline_nav.locators.drag = None;
+        if self.locator_launch_queued(locator.frame()) {
+            self.timeline_nav.locators.delete_after_cancel = Some(source);
+            self.invalidate_prepared_seek();
+            self.wake_poll();
+        } else if self.locator_edit_available() {
+            self.remove_locator(id);
+        }
+        true
+    }
+
+    // Cancellation is conditional on the published revision. Let the audio
+    // acknowledgement release the publication slot before submitting Delete.
+    pub(in crate::editor) fn tick_locator_delete(&mut self) -> bool {
+        let Some(source) = self.timeline_nav.locators.delete_after_cancel else {
+            return false;
+        };
+        if !source.current(self) {
+            self.timeline_nav.locators.delete_after_cancel = None;
+            return true;
+        }
+        if self.audio_pub.prepared_seek.is_some() || !self.locator_edit_available() {
+            return false;
+        }
+        self.timeline_nav.locators.delete_after_cancel = None;
+        self.remove_locator(source.id);
+        true
+    }
+
+    fn remove_locator(&mut self, id: LocatorId) {
+        if self.enqueue(Request::Edit(Command::from(
+            hex_project::SectionCommand::RemoveArrangementLocator(id),
+        ))) && self.timeline_nav.locators.selected == Some((self.project_generation, id))
         {
             self.timeline_nav.locators.selected = None;
         }
-        true
     }
 
     pub(in crate::editor) fn rename_selected_locator(
@@ -197,7 +237,7 @@ impl EditorView {
         }
         if let Some(drag) = &mut self.timeline_nav.locators.drag {
             drag.moved = moved;
-            drag.click_disqualified |= vertical >= DRAG_THRESHOLD;
+            drag.play_on_release &= vertical < DRAG_THRESHOLD;
             drag.preview = preview;
         }
     }
@@ -212,8 +252,10 @@ impl EditorView {
         {
             return;
         }
-        if !drag.moved && !drag.click_disqualified {
-            self.launch_visible_locator(drag.frame);
+        if !drag.moved {
+            if drag.play_on_release {
+                self.launch_visible_locator(drag.frame);
+            }
         } else if self.timeline_nav.locators.committed.is_some() {
             self.status = "locator playback is waiting for the current edit".into();
         } else if drag.preview != drag.frame && self.locator_edit_available() {
@@ -311,9 +353,15 @@ impl EditorView {
                     .items_end()
                     .text_size(px(10.0))
                     .line_height(px(12.0))
-                    .text_color(rgb(self.locator_color(row, preview, theme)))
                     .cursor(self.arrangement_tool_pointer_cursor(gpui::CursorStyle::PointingHand))
-                    .child(theme::text("▶"))
+                    .child(crate::editor::arrangement_seek::launch_triangle(
+                        self.locator_launch_queued(frame),
+                        "queued-main-locator-launch",
+                        Some((
+                            self.locator_color(row, preview, theme),
+                            "main-locator-play-outline",
+                        )),
+                    ))
                     .tooltip(move |_, cx| {
                         cx.new(|_| crate::editor::transport::MiniTooltip {
                             kind: crate::tooltips::Kind::Identification,
@@ -664,7 +712,14 @@ impl EditorView {
                     .flex()
                     .items_center()
                     .text_size(px(10.0))
+                    .id(("locator-flag", id))
                     .text_color(rgb(self.locator_color(row, frame, active_theme)))
+                    .when(selected, |el| el
+                        .bg(rgb(theme::color_in(active_theme, theme::PaletteRole::Secondary)))
+                        .text_color(rgb(theme::color_in(active_theme, theme::PaletteRole::OnSecondary))))
+                    .when(!selected, |el| el.hover(move |style| style
+                        .bg(rgb(theme::color_in(active_theme, theme::PaletteRole::Hover)))
+                        .text_color(rgb(theme::color_in(active_theme, theme::PaletteRole::Text)))))
                     .on_mouse_down(MouseButton::Right,cx.listener(move|v,_,w,cx|{
                         if source.current(v){v.begin_review(original,w,cx);}
                         cx.stop_propagation();
@@ -683,10 +738,7 @@ impl EditorView {
                                     gpui::CursorStyle::PointingHand,
                                 ),
                             )
-                            .when(selected, |el| {
-                                el.bg(rgb(theme::color_in(active_theme, theme::PaletteRole::Hover)))
-                            })
-                            .child(theme::text("▶"))
+                            .child(crate::editor::arrangement_seek::launch_triangle(self.locator_launch_queued(original), "queued-locator-launch", None))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |view, event: &MouseDownEvent, window, cx| {
@@ -713,7 +765,7 @@ impl EditorView {
                                             frame: original,
                                             preview: original,
                                             moved: false,
-                                            click_disqualified: false,
+                                            play_on_release: event.click_count == 2,
                                         });
                                         cx.notify();
                                     }

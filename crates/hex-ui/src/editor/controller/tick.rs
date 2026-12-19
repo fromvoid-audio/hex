@@ -142,6 +142,7 @@ impl EditorView {
         }
         visible_change |= self.tick_section_launch();
         visible_change |= self.tick_prepared_arrangement_seek();
+        visible_change |= self.tick_locator_delete();
         visible_change |= self.tick_scrub();
         visible_change |= self.poll_resident_publication();
         // Snapshot private ACK-source eligibility before borrowing the audio

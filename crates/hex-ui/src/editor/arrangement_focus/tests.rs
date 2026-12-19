@@ -1960,9 +1960,7 @@ fn cursor_section_preparation_respects_manual_override_multi_select_and_locked_c
 }
 
 #[gpui::test]
-fn section_border_color_distinguishes_ready_to_filter_dirty_and_clean_states(
-    cx: &mut TestAppContext,
-) {
+fn scene_filter_moves_to_ruler_and_keeps_selection_border_stable(cx: &mut TestAppContext) {
     let (mut visual, editor, mut f) = open(cx);
     let painted_color = |visual: &mut VisualTestContext, selector: &'static str| {
         visual
@@ -1980,14 +1978,22 @@ fn section_border_color_distinguishes_ready_to_filter_dirty_and_clean_states(
             .into()
         };
 
-    let clean_color = expected(&visual, theme::SectionFocusBorder::FilteredClean);
+    let selection = gpui::rgb(theme::color_in(&visual, theme::PaletteRole::Primary)).into();
+    let line = |index: usize| -> gpui::Background {
+        gpui::rgb(
+            theme::element_colors(
+                &visual,
+                f.model.project().arrangement_sections()[index].color(),
+            )
+            .accent,
+        )
+        .into()
+    };
+    let first = line(0);
+    let third = line(2);
     let dirty_color = expected(&visual, theme::SectionFocusBorder::FilteredDirty);
     let ready_color = expected(&visual, theme::SectionFocusBorder::ReadyToFilter);
-    assert_ne!(clean_color, dirty_color);
-    assert_ne!(clean_color, ready_color);
-    assert_ne!(dirty_color, ready_color);
-
-    // 1. Focus OFF, cursor inside section 2 -> ready-to-filter border color.
+    assert!(visual.debug_bounds("scene-filter-line").is_none());
     editor.update(&mut visual, |v, cx| {
         v.place_locator_play_start(150_000);
         cx.notify();
@@ -1995,18 +2001,28 @@ fn section_border_color_distinguishes_ready_to_filter_dirty_and_clean_states(
     visual.run_until_parked();
     assert_eq!(
         painted_color(&mut visual, "arrangement-section-selected-trailing-2"),
-        Some(ready_color)
+        Some(selection)
     );
 
+    assert!(visual.debug_bounds("scene-filter-line").is_none());
     // 2. Press Q -> section 2 is cleanly filtered (pressing Q again will disable).
     visual.simulate_keystrokes("q");
     visual.run_until_parked();
     assert_eq!(
         painted_color(&mut visual, "arrangement-section-selected-trailing-2"),
-        Some(clean_color)
+        Some(selection)
     );
     assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
 
+    assert_eq!(painted_color(&mut visual, "scene-filter-line"), Some(third));
+    assert_eq!(
+        visual
+            .debug_bounds("scene-filter-line")
+            .unwrap()
+            .size
+            .height,
+        gpui::px(4.0)
+    );
     // 3. Move cursor to section 0 while Q mode is ON -> section 0 and dirty dot show ready-to-filter.
     editor.update(&mut visual, |v, cx| {
         v.place_locator_play_start(50_000);
@@ -2015,22 +2031,24 @@ fn section_border_color_distinguishes_ready_to_filter_dirty_and_clean_states(
     visual.run_until_parked();
     assert_eq!(
         painted_color(&mut visual, "arrangement-section-selected-trailing-0"),
-        Some(ready_color)
+        Some(selection)
     );
     assert_eq!(
         painted_color(&mut visual, "section-focus-dirty-dot"),
         Some(ready_color)
     );
 
+    assert_eq!(painted_color(&mut visual, "scene-filter-line"), Some(third));
     // 4. Press Q -> section 0 is cleanly filtered (Q disables).
     visual.simulate_keystrokes("q");
     visual.run_until_parked();
     assert_eq!(
         painted_color(&mut visual, "arrangement-section-selected-trailing-0"),
-        Some(clean_color)
+        Some(selection)
     );
     assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
 
+    assert_eq!(painted_color(&mut visual, "scene-filter-line"), Some(first));
     // 5. Create a new empty track while focused on section 0 -> section 0 becomes dirty
     //    (pressing Q will sweep/filter out the unmatched track instead of disabling).
     let added = f
@@ -2050,13 +2068,14 @@ fn section_border_color_distinguishes_ready_to_filter_dirty_and_clean_states(
     replace(&mut visual, &editor, f.model.project().clone());
     assert_eq!(
         painted_color(&mut visual, "arrangement-section-selected-trailing-0"),
-        Some(dirty_color)
+        Some(selection)
     );
     assert_eq!(
         painted_color(&mut visual, "section-focus-dirty-dot"),
         Some(dirty_color)
     );
 
+    assert_eq!(painted_color(&mut visual, "scene-filter-line"), Some(first));
     // 6. Press Q -> sweeps the unmatched track; section 0 flips back to clean (Q disables).
     visual.simulate_keystrokes("q");
     visual.run_until_parked();
@@ -2066,7 +2085,7 @@ fn section_border_color_distinguishes_ready_to_filter_dirty_and_clean_states(
     });
     assert_eq!(
         painted_color(&mut visual, "arrangement-section-selected-trailing-0"),
-        Some(clean_color)
+        Some(selection)
     );
     assert!(visual.debug_bounds("section-focus-dirty-dot").is_none());
 
@@ -2076,4 +2095,5 @@ fn section_border_color_distinguishes_ready_to_filter_dirty_and_clean_states(
     editor.read_with(&visual, |v, _| {
         assert!(!v.timeline_nav.arrangement_focus.projection.enabled);
     });
+    assert!(visual.debug_bounds("scene-filter-line").is_none());
 }

@@ -46,7 +46,7 @@ struct Drag {
     frame: u64,
     preview: u64,
     moved: bool,
-    click_disqualified: bool,
+    play_on_release: bool,
 }
 
 struct Pending {
@@ -83,6 +83,7 @@ struct NameEdit {
 pub(super) struct Locators {
     focus: FocusHandle,
     selected: Option<(u64, LocatorId)>,
+    delete_after_cancel: Option<Source>,
     review_frames: std::collections::BTreeSet<u64>,
     marker_receipt: Option<Receipt>,
     saved_markers: Vec<u64>,
@@ -105,6 +106,7 @@ impl Locators {
         Self {
             focus: cx.focus_handle(),
             selected: None,
+            delete_after_cancel: None,
             review_frames: Default::default(),
             marker_receipt: None,
             saved_markers: Vec::new(),
@@ -290,6 +292,7 @@ impl Locators {
             self.review_hover = None;
             self.review_key = review_markers::ReviewMarkerKey::Up;
             self.selected = None;
+            self.delete_after_cancel = None;
             self.drag = None;
             self.name = None;
             self.review = None;
