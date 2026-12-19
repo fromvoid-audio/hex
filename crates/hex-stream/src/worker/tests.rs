@@ -1050,11 +1050,16 @@ fn held_failures_backpressure_blocks_granular_polling_and_preserves_capacity() {
         max_shared_handles: 64,
     };
     let prepared = granular::PreparedGranular::new(bank, config, allowance).unwrap();
-    let mut routing = prepared.start(&AtomicBool::new(false), None).unwrap();
+    let signal = Arc::new(WorkerSignal::new());
+    let mut routing = prepared
+        .start(&AtomicBool::new(false), Some(Arc::clone(&signal)))
+        .unwrap();
+    let before = signal.current_epoch();
 
     // Submit an out-of-range page (page_index 999) so the granular worker
     // produces a failure outcome.
     let page = PageBuffer::new().unwrap();
+    let frames = page.frames.as_ptr();
     routing
         .submit(
             crate::ResourcePageKey {
@@ -1065,8 +1070,15 @@ fn held_failures_backpressure_blocks_granular_polling_and_preserves_capacity() {
         )
         .ok()
         .expect("submit out-of-range granular page");
-    // Wait briefly for the granular worker to enqueue the failure result.
-    std::thread::sleep(Duration::from_millis(20));
+    // This worker is the only publisher. Its wake follows the result ring write.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while signal.current_epoch() == before {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .expect("granular failure was not published");
+        signal.wait_event(before, Some(remaining));
+    }
+    assert!(!routing.faulted());
 
     // Fill the failure queue and pre-populate `held_failures` to its exact
     // pre-reserved capacity; polling under backpressure must not poll
@@ -1108,8 +1120,7 @@ fn held_failures_backpressure_blocks_granular_polling_and_preserves_capacity() {
     flush_held_failures(&mut held_failures, &mut failure_tx);
     assert!(held_failures.is_empty());
     assert_eq!(failure_rx.pop(), Ok(sentinel));
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while !poll_granular_outcomes(
+    assert!(poll_granular_outcomes(
         &mut routing,
         4,
         &mut ready_tx,
@@ -1117,13 +1128,22 @@ fn held_failures_backpressure_blocks_granular_polling_and_preserves_capacity() {
         &mut held_pages,
         &mut held_failures,
         &mut free_pages,
-    ) {
-        assert!(Instant::now() < deadline, "granular failure not delivered");
-        std::thread::yield_now();
-    }
+    ));
+    assert_eq!(
+        failure_rx.pop(),
+        Ok(StreamFailure {
+            page_index: 999,
+            kind: StreamFailureKind::DecodeFailed,
+            ..sentinel
+        })
+    );
+    assert!(failure_rx.is_empty());
+    assert!(held_failures.is_empty());
+    assert!(!routing.has_active_loans());
     assert_eq!(free_pages.len(), 1);
-    assert!(failure_rx.pop().is_ok());
     routing.stop_into(&mut free_pages).unwrap();
+    assert_eq!(free_pages.len(), 1);
+    assert_eq!(free_pages[0].frames.as_ptr(), frames);
 }
 
 #[test]
