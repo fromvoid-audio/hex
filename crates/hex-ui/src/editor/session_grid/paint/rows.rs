@@ -475,8 +475,13 @@ impl EditorView {
             row = row.child(cell);
         }
         let scene_drag_entity = cx.entity();
-        let drag_color = hex_project::ElementColor::TRACK_CHOICES
-            [index % hex_project::ElementColor::TRACK_CHOICES.len()];
+        let drag_color = scene.timeline().map_or_else(
+            || {
+                hex_project::ElementColor::TRACK_CHOICES
+                    [index % hex_project::ElementColor::TRACK_CHOICES.len()]
+            },
+            hex_project::SceneTimeline::color,
+        );
         let scene_drag_payload = crate::editor::arrangement_sections::ConsoleSceneDrag {
             project_generation: generation,
             revision,

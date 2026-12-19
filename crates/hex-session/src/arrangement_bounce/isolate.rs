@@ -257,7 +257,9 @@ fn isolate_item(
         && match target {
             BounceTarget::Track(_) | BounceTarget::Tracks(_) => !group_bus,
             BounceTarget::Clips(_) | BounceTarget::Range(_) => !in_place && !group_bus,
-            BounceTarget::AudioGroup { .. } | BounceTarget::Consolidate { .. } => true,
+            BounceTarget::ConsoleScene { .. }
+            | BounceTarget::AudioGroup { .. }
+            | BounceTarget::Consolidate { .. } => true,
             BounceTarget::MergedRange { .. }
             | BounceTarget::MergeInto { .. }
             | BounceTarget::PasteClipboard { .. } => false,
@@ -331,13 +333,33 @@ fn isolate_item(
         // mixer automation, sends, routing and activation remain live on adoption.
         snapshot.device_output_routes.clear();
         snapshot.sidechains.clear();
-        snapshot.track_midi_processors.clear();
+        let scene = if let BounceTarget::ConsoleScene { section, .. } = target {
+            Some(
+                project
+                    .arrangement_section(*section)
+                    .ok_or("missing scene")?,
+            )
+        } else {
+            None
+        };
+        let hybrid = scene.is_some_and(|s| {
+            project.track(item.track).is_some_and(|track| {
+                track.midi_clips().iter().any(|clip| {
+                    clip.start() < s.end()
+                        && clip.start().raw().saturating_add(clip.length().raw()) > s.start().raw()
+                })
+            })
+        });
+        if !hybrid {
+            snapshot.track_midi_processors.clear();
+        }
         snapshot.frozen_tracks.clear();
         for track in &mut snapshot.tracks {
             let audio = if track.id == item.track.value() {
                 let mut clips = std::mem::take(track.audio_clips_mut().map_err(|e| e.to_string())?);
                 clips.retain(|clip| selected.contains(&clip.id));
-                let activate_all = target.is_audio_group() || clips.iter().all(|clip| !clip.active);
+                let activate_all = target.is_audio_group()
+                    || (scene.is_none() && clips.iter().all(|clip| !clip.active));
                 if activate_all {
                     for clip in &mut clips {
                         clip.active = true;
@@ -347,14 +369,30 @@ fn isolate_item(
             } else {
                 Vec::new()
             };
+            let midi_clips = if let Some(scene) = scene
+                && hybrid
+                && track.id == selected_track_id
+            {
+                let TrackContentSnapshot::Hybrid { midi_clips, .. } = &mut track.content else {
+                    return Err("missing mixed scene lane".into());
+                };
+                midi_clips.retain(|clip| {
+                    clip.start_raw < scene.end().raw()
+                        && clip.start_raw.saturating_add(clip.length_raw) > scene.start().raw()
+                });
+                track.instrument_position = track.instrument.as_ref().map(|_| 0);
+                std::mem::take(midi_clips)
+            } else {
+                track.instrument = None;
+                track.instrument_position = None;
+                Vec::new()
+            };
             track.content = TrackContentSnapshot::Hybrid {
                 audio_clips: audio,
-                midi_clips: Vec::new(),
+                midi_clips,
             };
             track.group_output_mutes.clear();
             track.devices.clear();
-            track.instrument = None;
-            track.instrument_position = None;
             track.gain = 1.0;
             track.balance = 0.0;
             track.muted = false;

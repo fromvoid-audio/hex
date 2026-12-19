@@ -578,8 +578,8 @@ pub enum ClipCommand {
         source: ClipId,
         scene: crate::SceneId,
     },
-    /// Insert a Console scene from an Arrangement scene whose
-    /// entire clip layout can be represented by the single-clip grid.
+    /// Capture a finite scene. If console_scene_render_target returns a render,
+    /// adopt that pre-device audio with BounceTarget::ConsoleScene instead.
     CopyArrangementSceneToConsole {
         section: crate::SectionId,
         before: Option<crate::SceneId>,

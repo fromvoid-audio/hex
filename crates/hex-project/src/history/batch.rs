@@ -217,6 +217,7 @@ impl Editor {
                 candidate.validate_aliases()?;
             }
         }
+        candidate.sync_edited_scene_cells(&self.project)?;
         candidate.sync_auto_first_section()?;
         candidate.validate_serial_units()?;
         candidate.validate_source_bindings()?;

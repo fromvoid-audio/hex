@@ -27,6 +27,23 @@ impl SceneTimeline {
     pub fn lane(&self, id: TrackId) -> Option<&TrackContent> {
         self.lanes.get(&id)
     }
+    pub(crate) fn replace_lane(
+        &mut self,
+        track: TrackId,
+        lane: TrackContent,
+    ) -> Result<(), Invalid> {
+        if lane.audio_clips.is_empty() && lane.midi_clips.is_empty() {
+            self.lanes.remove(&track);
+        } else {
+            if lane.audio_clips.iter().any(|c| c.duration() > self.frames)
+                || lane.midi_clips.iter().any(|c| c.length() > self.length)
+            {
+                return Err(Invalid("edited cell exceeds the scene length"));
+            }
+            self.lanes.insert(track, lane);
+        }
+        Ok(())
+    }
     pub(crate) fn new(
         length: BeatTime,
         frames: u64,

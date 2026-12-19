@@ -126,16 +126,13 @@ fn group(
         .filter(|c| selected.contains(&c.id()))
         .collect();
     clips.sort_by_key(|c| (c.start(), c.id()));
-    let first = clips.first().ok_or(Invalid("no midi clips selected"))?;
-    // Use the largest scalar, keeping each scaled curve within its 0..=4 domain.
-    let merged_gain = clips
-        .iter()
-        .map(|clip| clip.volume().clip_gain())
-        .max_by_key(|gain| gain.millidb())
-        .ok_or(Invalid("no midi clips selected"))?;
     let start = match range {
         Some(range) => project.tempo_map().frame_to_beat(range.start())?.raw(),
-        None => first.start().raw(),
+        None => clips
+            .first()
+            .ok_or(Invalid("no midi clips selected"))?
+            .start()
+            .raw(),
     };
     let end = clips.iter().try_fold(start, |end, c| {
         c.start()
@@ -185,6 +182,36 @@ fn group(
     {
         return Err(Invalid("midi note limit reached"));
     }
+    let mut merged = midi_span(clips, start, length, count)?;
+    merged.id = project.assign_midi_clip_ids(&mut Arc::make_mut(&mut merged.source).notes)?;
+    // Preserve unrelated material exactly; the canonical occupancy validator
+    // refuses a new container spanning any nonselected clip, including audio.
+    let row = project.track_mut(track)?;
+    row.content
+        .midi_clips
+        .retain(|c| !selected.contains(&c.id()));
+    let result = merged.id;
+    project.track_mut(track)?.content.midi_clips.push(merged);
+    validate_grouped_placements(project)?;
+    Ok(Created::Clip(result))
+}
+
+/// Selected clips arrive in non-overlapping song order. Points within each
+/// lane can therefore be appended without sorting the combined timeline.
+/// Materialize a finite MIDI span for grouping or a scene playback cell.
+pub(crate) fn midi_span(
+    clips: Vec<&MidiClip>,
+    start: u64,
+    length: BeatTime,
+    count: usize,
+) -> Result<MidiClip, Invalid> {
+    let first = clips.first().ok_or(Invalid("no midi clips selected"))?;
+    // Use the largest scalar, keeping each scaled curve within its 0..=4 domain.
+    let merged_gain = clips
+        .iter()
+        .map(|clip| clip.volume().clip_gain())
+        .max_by_key(|gain| gain.millidb())
+        .ok_or(Invalid("no midi clips selected"))?;
     let lanes = grouped_lanes(&clips, start)?;
     let mut notes = Vec::new();
     notes
@@ -286,24 +313,12 @@ fn group(
         volume: MidiClipVolume::new(points, length)?.with_clip_gain(merged_gain),
         source: Arc::new(MidiSource::defaults(length)),
     };
-    merged.id = project.assign_midi_clip_ids(&mut notes)?;
-    // Preserve unrelated material exactly; the canonical occupancy validator
-    // refuses a new container spanning any nonselected clip, including audio.
-    let row = project.track_mut(track)?;
-    row.content
-        .midi_clips
-        .retain(|c| !selected.contains(&c.id()));
     let source = Arc::make_mut(&mut merged.source);
     source.notes = notes;
     source.expression_lanes = lanes;
-    let result = merged.id;
-    project.track_mut(track)?.content.midi_clips.push(merged);
-    validate_grouped_placements(project)?;
-    Ok(Created::Clip(result))
+    Ok(merged)
 }
 
-/// Selected clips arrive in non-overlapping song order. Points within each
-/// lane can therefore be appended without sorting the combined timeline.
 fn grouped_lanes(
     clips: &[&MidiClip],
     start: u64,

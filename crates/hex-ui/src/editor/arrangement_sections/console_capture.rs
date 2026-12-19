@@ -22,6 +22,45 @@ pub(super) fn capture_drag_modifiers(modifiers: Modifiers) -> bool {
 }
 
 impl EditorView {
+    pub(in crate::editor::arrangement_sections) fn capture_console_scene(
+        &mut self,
+        section: SectionId,
+        before: Option<hex_project::SceneId>,
+        alias: bool,
+        generation: u64,
+        revision: u64,
+    ) {
+        let Some(state) = self
+            .state
+            .as_ref()
+            .filter(|s| s.revision == revision && self.project_generation == generation)
+        else {
+            return;
+        };
+        if !alias {
+            match state.project.console_scene_render_target(section, before) {
+                Ok(Some(target)) => {
+                    self.start_consolidate_bounce(target);
+                    return;
+                }
+                Err(reason) => {
+                    self.error = Some(reason.to_string().into());
+                    return;
+                }
+                Ok(None) => {}
+            }
+        }
+        self.enqueue(Request::MoveExistingClips {
+            project_generation: generation,
+            revision,
+            command: Command::from(ClipCommand::CopyArrangementSceneToConsole {
+                section,
+                before,
+                alias,
+            }),
+        });
+    }
+
     pub(in crate::editor) fn pointer_hits_arrangement_scene_drag(
         &self,
         x: f32,
@@ -106,15 +145,13 @@ impl EditorView {
                             && state.project.arrangement_section(drag.section).is_some()
                     });
                 if current {
-                    view.enqueue(Request::MoveExistingClips {
-                        project_generation: drag.generation,
-                        revision: drag.revision,
-                        command: Command::from(ClipCommand::CopyArrangementSceneToConsole {
-                            section: drag.section,
-                            before,
-                            alias: false,
-                        }),
-                    });
+                    view.capture_console_scene(
+                        drag.section,
+                        before,
+                        false,
+                        drag.generation,
+                        drag.revision,
+                    );
                 }
                 cx.notify();
             }),

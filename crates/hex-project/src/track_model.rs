@@ -5,7 +5,6 @@ use std::sync::Arc;
 pub(crate) struct CowContent<T>(pub(crate) Arc<T>);
 
 impl<T> CowContent<T> {
-    #[cfg(test)]
     pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }

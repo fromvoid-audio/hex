@@ -306,8 +306,17 @@ impl Project {
             .filter(move |section| section.linked_scene == Some(scene))
     }
     /// Default beat length when placing `scene` onto the Arrangement Main track:
-    /// longest active cell length in beats, or 4 bars (16 quarter notes) when empty.
+    /// the captured span including silence, otherwise the longest active cell
+    /// length in beats, or 4 bars (16 quarter notes) when empty.
     pub fn default_scene_placement_length(&self, scene: crate::SceneId) -> BeatTime {
+        if let Some(timeline) = self
+            .scenes()
+            .iter()
+            .find(|row| row.id() == scene)
+            .and_then(crate::Scene::timeline)
+        {
+            return timeline.length();
+        }
         let mut longest = BeatTime::ZERO;
         for cell in self.session_cells().iter().filter(|c| c.scene() == scene) {
             let cell_beats = match cell.content() {
