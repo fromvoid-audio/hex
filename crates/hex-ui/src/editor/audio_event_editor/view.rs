@@ -14,6 +14,9 @@ use std::borrow::Cow;
 const EVENT_RULER_HEIGHT: f32 = crate::editor::timeline_strip::RULER_HEIGHT;
 const EVENT_TOP: f32 = EVENT_RULER_HEIGHT + 1.0;
 const EVENT_BORDER_WIDTH: f32 = 1.0;
+const EVENT_TRIM_WIDTH: f32 = 6.0;
+// GPUI hitboxes include their bottom edge. Stop on the last header pixel.
+const EVENT_TRIM_BOTTOM: f32 = fades::CONTENT_TOP - 1.0;
 const EVENT_GAIN_STRIP_HEIGHT: f32 = 4.0;
 const EVENT_GAIN_INNER_INSET: f32 = 7.0;
 const EVENT_GAIN_OUTER_INSET: f32 = EVENT_BORDER_WIDTH + EVENT_GAIN_INNER_INSET;

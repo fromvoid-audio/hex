@@ -167,6 +167,11 @@ impl EditorView {
         let inset = size / 2.0;
         let tempo = state.project.tempo_map();
         let placed = fade_handles::knots(controls).map(|(handle, (position, subframe), gain)| {
+            // Lower fade handles also trim. Reserve them for explicit fade
+            // editing without interrupting an already captured drag.
+            if matches!(handle, Handle::InBottom | Handle::OutBottom) && !held && !active {
+                return None;
+            }
             let source = origin.checked_add(position)?;
             let (displayed_source, frame) = match handle {
                 Handle::InBottom => (source_start, event_frames.start),

@@ -87,11 +87,11 @@ fn fixture(cx: &mut TestAppContext, kind: &str) -> Fixture {
             CursorStyle::OpenHand,
         ),
         "leading" => (
-            point(event.left() + px(2.), event.center().y),
+            point(event.left() + px(2.), event.top() + px(8.)),
             CursorStyle::ResizeLeftBracket,
         ),
         "trailing" => (
-            point(event.right() - px(2.), event.center().y),
+            point(event.right() - px(2.), event.top() + px(8.)),
             CursorStyle::ResizeRightBracket,
         ),
         "gain" => (
