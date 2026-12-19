@@ -177,7 +177,7 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         patched
     );
     let mut invalid_factory = patched.payload().to_vec();
-    invalid_factory[..4].copy_from_slice(b"HWF6");
+    invalid_factory[..4].copy_from_slice(b"HWF7");
     assert_eq!(
         WavetableState::decode_payload(&invalid_factory),
         Err(DeviceContractError::MalformedState)
@@ -186,7 +186,7 @@ fn state_codec_parameters_migration_and_malformed_refusals() {
         WavetableState::decode_versioned(1, patched.payload()),
         Err(DeviceContractError::MalformedState)
     );
-    let newer = NativeDeviceState::new(WAVETABLE_TYPE_ID, 7, patched.payload().to_vec())
+    let newer = NativeDeviceState::new(WAVETABLE_TYPE_ID, 8, patched.payload().to_vec())
         .unwrap()
         .with_asset_references(patched.asset_references().to_vec())
         .unwrap();
@@ -1123,7 +1123,15 @@ fn version_two_factory_preserves_single_oscillator_and_rejects_bad_mix() {
     .unwrap();
     let migrated = WAVETABLE_DEFINITION.migrate_state(&old).unwrap();
     assert_eq!(migrated, WAVETABLE_DEFINITION.default_state().unwrap());
-    assert_eq!(migrated.state_version(), 6);
+    assert_eq!(migrated.state_version(), 7);
+    let mut sixth = migrated.payload()[..212].to_vec();
+    sixth[..4].copy_from_slice(b"HWF6");
+    sixth[204..208].copy_from_slice(&0.6f32.to_le_bytes());
+    let old = NativeDeviceState::new(WAVETABLE_TYPE_ID, 6, sixth).unwrap();
+    let expected = WAVETABLE_DEFINITION
+        .patch_parameter(&migrated, SCAN_DEPTH, ParameterValue::Float(0.6))
+        .unwrap();
+    assert_eq!(WAVETABLE_DEFINITION.migrate_state(&old).unwrap(), expected);
     let mut fifth = migrated.payload()[..140].to_vec();
     fifth[..4].copy_from_slice(b"HWF5");
     fifth[92..96].copy_from_slice(&2f32.to_le_bytes());
@@ -1416,4 +1424,86 @@ fn shaped_amplitude_releases_from_current_level_and_repeats_while_held() {
     );
     let moving = render(&set(&patch, "scan depth", ParameterValue::Float(1.)), 900);
     assert_ne!(held, moving);
+}
+
+#[test]
+fn matrix_routes_bipolar_expression_and_tracks_the_host_clock() {
+    struct Clock(u64);
+    impl hex_lattice::NativeInstrumentClock for Clock {
+        fn beat_at_offset(&self, offset: usize) -> Option<u64> {
+            Some(self.0 + ((offset as u64) << 32) / 24000)
+        }
+    }
+    let def = &WAVETABLE_DEFINITION;
+    let tuning = TuningTable::default();
+    let resources = &EMPTY_DEVICE_RESOURCES;
+    let ctx = DevicePreparationContext {
+        sample_rate: 48000,
+        tuning: &tuning,
+        resources,
+    };
+    let set = |patch: &NativeDeviceState, label: &str, v| {
+        let id = def
+            .descriptors()
+            .iter()
+            .find(|p| p.label.as_str() == label)
+            .unwrap_or_else(|| panic!("missing {label}"))
+            .id;
+        def.patch_parameter(patch, id, v).unwrap()
+    };
+    let render = |state: &NativeDeviceState, beat| {
+        let mut rt = def
+            .prepare_instrument(state, &ctx)
+            .unwrap()
+            .prepare_mutable_runtime()
+            .unwrap()
+            .unwrap()
+            .create_runtime();
+        let mut out = vec![[0.; 2]; 600];
+        let events = [
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 1,
+                pitch: 69,
+                velocity: 127,
+            },
+            NativeInstrumentEvent::ControlChange {
+                frame_offset: 300,
+                cc: 1,
+                value: 127,
+            },
+        ];
+        rt.process_block_with_clock(&events, &mut out, Some(&Clock(beat)), resources);
+        out
+    };
+    let mut patch = def.default_state().unwrap();
+    let dry = render(&patch, 0);
+    patch = set(&patch, "route 1 source", ParameterValue::Choice(8));
+    patch = set(&patch, "route 1 target", ParameterValue::Choice(4));
+    assert_eq!(dry, render(&patch, 0));
+    patch = set(&patch, "route 1 depth", ParameterValue::Float(1.));
+    let right = render(&patch, 0);
+    assert_eq!(right[..300], dry[..300]);
+    assert!(
+        right[300..]
+            .iter()
+            .zip(&dry[300..])
+            .all(|(f, d)| f[0] == 0. && f[1] == d[1])
+    );
+    let left = render(&set(&patch, "route 1 depth", ParameterValue::Float(-1.)), 0);
+    assert!(
+        left[300..]
+            .iter()
+            .zip(&dry[300..])
+            .all(|(f, d)| f[1] == 0. && f[0] == d[0])
+    );
+    for (source, sync) in [(4, "lfo 1 sync"), (5, "lfo 2 sync")] {
+        let lfo = set(&patch, "route 1 source", ParameterValue::Choice(source));
+        assert_eq!(render(&lfo, 0), render(&lfo, 1 << 30));
+        let synced = set(&lfo, sync, ParameterValue::Choice(3));
+        assert_eq!(render(&synced, 0), render(&synced, 1 << 32));
+        let quarter = render(&synced, 1 << 30);
+        assert!(quarter[250][0].abs() < 0.01 && quarter[250][1].abs() > 0.1);
+        assert_ne!(render(&synced, 0), quarter);
+    }
 }

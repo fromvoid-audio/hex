@@ -1142,6 +1142,9 @@ fn compare_sampled(
     empty
         .preflight_events(&on[..1], silent.len(), &EMPTY_DEVICE_RESOURCES)
         .unwrap();
+    empty
+        .preflight_clock(None, silent.len(), &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
     empty.process_block(&on[..1], &mut silent, &EMPTY_DEVICE_RESOURCES);
     assert_eq!(silent, [[0.; 2]; 64]);
 
@@ -1388,6 +1391,22 @@ fn compare_sampled(
                     (VOICE_LIMIT, ParameterValue::Float(8.)),
                     (hex_devices::wavetable::B_LEVEL, ParameterValue::Float(0.7)),
                     (hex_devices::wavetable::B_WARP, ParameterValue::Choice(3)),
+                    (
+                        hex_devices::wavetable::LFOS[1][2],
+                        ParameterValue::Choice(3),
+                    ),
+                    (
+                        hex_devices::wavetable::ROUTES[7][0],
+                        ParameterValue::Choice(5),
+                    ),
+                    (
+                        hex_devices::wavetable::ROUTES[7][1],
+                        ParameterValue::Choice(4),
+                    ),
+                    (
+                        hex_devices::wavetable::ROUTES[7][2],
+                        ParameterValue::Float(0.35),
+                    ),
                     (
                         hex_devices::wavetable::SCAN_DEPTH,
                         ParameterValue::Float(-0.3),
@@ -1714,6 +1733,14 @@ fn compare_block(
     step: Option<&Step>,
     resources: &dyn hex_lattice::DeviceResources,
 ) -> Vec<[f32; 2]> {
+    struct BeatClock;
+    impl hex_lattice::NativeInstrumentClock for BeatClock {
+        fn beat_at_offset(&self, offset: usize) -> Option<u64> {
+            Some((1_u64 << 30) + offset as u64 * 180_000)
+        }
+    }
+    let clock =
+        (name == "wavetable").then_some(&BeatClock as &dyn hex_lattice::NativeInstrumentClock);
     let mut expected = vec![[0.; 2]; len];
     let mut actual = expected.clone();
     let mut gains = Vec::new();
@@ -1735,6 +1762,9 @@ fn compare_block(
     let render = |voice: &mut dyn hex_lattice::MutableInstrumentRuntime,
                   frames: &mut [[f32; 2]]| {
         voice.preflight_events(events, len, resources).unwrap();
+        if clock.is_some() {
+            voice.preflight_clock(clock, len, resources).unwrap();
+        }
         voice.preflight_occurrence_gains(events, &gains).unwrap();
         if let Some(step) = step {
             let controls = voice.parameter_automation().unwrap();
@@ -1744,7 +1774,7 @@ fn compare_block(
             controls.process(events, frames, None, &gains, step, resources);
         } else {
             voice.process_block_with_clock_and_occurrence_gains(
-                events, frames, None, &gains, resources,
+                events, frames, clock, &gains, resources,
             );
         }
     };

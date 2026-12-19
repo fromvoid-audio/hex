@@ -4,7 +4,7 @@
 //! `PreparedWavetableSource` and `hex_lattice`'s borrowed-resource host lease
 //! contract. Exposes two independently scanned and warped oscillators,
 //! a centered sub, original factory banks or shared borrowed PCM,
-//! linear/cubic-Hermite interpolation, linear attack/release envelope,
+//! linear/cubic-Hermite interpolation, three looping envelopes, dual filters and a bipolar matrix,
 //! bounded polyphony with oldest-releasing voice stealing, and exact host
 //! resource identity verification.
 //!
@@ -25,9 +25,11 @@
 //!     two warp mode/depth pairs. Earlier patches retain basic shapes and no warp.
 //!   - **v5 (140 bytes):** HWF5/HWT5 add two filters, routing and link.
 //!     Both stages default to bypass when migrating earlier patches.
-//!   - **v6 (212 bytes, current):** HWF6/HWT6 add ADSR, contours and signed depths.
+//!   - **v6 (212 bytes):** HWF6/HWT6 add ADSR, contours and signed depths.
 //!     Earlier patches retain linear attack/release, unity sustain and no motion.
-//!   - Version 0 and versions > 6 are explicitly rejected (`UnsupportedStateVersion`).
+//!   - **v7 (348 bytes, current):** HWF7/HWT7 append two LFOs and eight routes.
+//!     All modulation routes start disconnected for earlier patches.
+//!   - Version 0 and versions > 7 are explicitly rejected (`UnsupportedStateVersion`).
 
 mod bank;
 mod envelope;
@@ -42,14 +44,14 @@ mod tables;
 pub use definition::{
     PreparedWavetableInstrumentRuntime, WAVETABLE_DEFINITION, WavetableDefinition,
 };
-pub use runtime::WavetableInstrumentRuntime;
+pub use runtime::{WavetableInstrumentRuntime, lfo_wave};
 pub use state::{
     A_AMOUNT, A_BANK, A_COARSE, A_FINE, A_LEVEL, A_PAN, A_WARP, ATTACK, B_AMOUNT, B_BANK, B_COARSE,
     B_FINE, B_LEVEL, B_PAN, B_POSITION, B_WARP, DEFAULT_WAVETABLE_FRAME_SIZE,
     DEFAULT_WAVETABLE_VOICES, ENVELOPES, F1_CUTOFF, F1_DRIVE, F1_MODE, F1_RES, F1_SLOPE, F2_CUTOFF,
-    F2_DRIVE, F2_MODE, F2_RES, F2_SLOPE, FILTER_DEPTH, GAIN, INTERPOLATION, LINK,
-    MAX_WAVETABLE_EVENTS, MAX_WAVETABLE_VOICES, OscillatorMix, RELEASE, ROUTING, SCAN_DEPTH,
-    SUB_LEVEL, TABLE_POSITION, VOICE_LIMIT, WAVETABLE_STATE_VERSION, WAVETABLE_TYPE_ID,
+    F2_DRIVE, F2_MODE, F2_RES, F2_SLOPE, FILTER_DEPTH, GAIN, INTERPOLATION, LFOS, LINK,
+    MAX_WAVETABLE_EVENTS, MAX_WAVETABLE_VOICES, OscillatorMix, RELEASE, ROUTES, ROUTING,
+    SCAN_DEPTH, SUB_LEVEL, TABLE_POSITION, VOICE_LIMIT, WAVETABLE_STATE_VERSION, WAVETABLE_TYPE_ID,
     WavetableSource, WavetableState,
 };
 

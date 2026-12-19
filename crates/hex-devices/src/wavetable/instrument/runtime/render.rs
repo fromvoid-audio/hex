@@ -33,6 +33,7 @@ impl WavetableInstrumentRuntime {
             morphing,
             precomputed,
             midi_gain,
+            ..
         } = *ctx;
         let vel_scale = f64::from(voice.velocity) / 127.0;
         let master_gain = prepared.master_gain;
@@ -101,6 +102,7 @@ impl WavetableInstrumentRuntime {
             morphing,
             precomputed,
             midi_gain,
+            ..
         } = *ctx;
         let vel_scale = f64::from(fading.voice.velocity) / 127.0;
         let master_gain = prepared.master_gain;
@@ -211,6 +213,7 @@ impl WavetableInstrumentRuntime {
         frames: &mut [StereoFrame],
         gains: &[NativeInstrumentOccurrenceGain],
         values: Option<&dyn NativeParameterAutomation>,
+        clock: Option<&dyn NativeInstrumentClock>,
         resources: &dyn DeviceResources,
     ) {
         let total_frames = frames.len();
@@ -236,6 +239,7 @@ impl WavetableInstrumentRuntime {
         let mut cursor = 0_usize;
         let mut span_start = 0_usize;
         let mut acc = [[0.0_f64; 2]; RENDER_CHUNK_FRAMES];
+        let mut beats = [None; RENDER_CHUNK_FRAMES];
         let active_values = values.filter(|v| !v.parameter_ids().is_empty());
 
         while span_start < total_frames {
@@ -346,12 +350,26 @@ impl WavetableInstrumentRuntime {
                 let fading = &mut self.fading;
                 let chunk_acc = &mut acc[..run_len];
                 chunk_acc.fill([0.0; 2]);
+                let matrix = motion::Matrix::new(&eff_prepared.mix);
+                // One clock query per frame, shared across every sounding voice.
+                if matrix.sync
+                    && let Some(clock) = clock
+                {
+                    for (i, beat) in beats[..run_len].iter_mut().enumerate() {
+                        *beat = clock
+                            .beat_at_offset(chunk_start + i)
+                            .map(|q| q as f64 / 4294967296.);
+                    }
+                }
                 tables.with_precomputed_cubic(
                     eff_prepared.interpolation,
                     morphing,
                     if factory { 0 } else { active_len + fading_len },
                     |precomputed| {
                         let ctx = VoiceChunkContext {
+                            beats: &beats[..run_len],
+                            matrix: &matrix,
+                            midi: self.midi,
                             prepared: &eff_prepared,
                             tables: &tables,
                             slice,
@@ -414,6 +432,7 @@ impl WavetableInstrumentRuntime {
                                         morphing: vmorphing,
                                         precomputed: PrecomputedCubic::None,
                                         midi_gain: voice_midi_gain,
+                                        ..ctx
                                     };
                                     Self::render_active_voice_chunk(
                                         &vctx,
@@ -612,18 +631,28 @@ impl MutableInstrumentRuntime for WavetableInstrumentRuntime {
         frames: &mut [StereoFrame],
         resources: &dyn DeviceResources,
     ) {
-        self.render_block(events, frames, &[], None, resources);
+        self.render_block(events, frames, &[], None, None, resources);
+    }
+
+    fn process_block_with_clock(
+        &mut self,
+        events: &[NativeInstrumentEvent],
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        resources: &dyn DeviceResources,
+    ) {
+        self.render_block(events, frames, &[], None, clock, resources);
     }
 
     fn process_block_with_clock_and_occurrence_gains(
         &mut self,
         events: &[NativeInstrumentEvent],
         frames: &mut [StereoFrame],
-        _clock: Option<&dyn NativeInstrumentClock>,
+        clock: Option<&dyn NativeInstrumentClock>,
         gains: &[NativeInstrumentOccurrenceGain],
         resources: &dyn DeviceResources,
     ) {
-        self.render_block(events, frames, gains, None, resources);
+        self.render_block(events, frames, gains, None, clock, resources);
     }
 
     fn reset(&mut self) {
@@ -711,11 +740,11 @@ impl InstrumentParameterRuntime for WavetableInstrumentRuntime {
         &mut self,
         events: &[NativeInstrumentEvent],
         frames: &mut [StereoFrame],
-        _clock: Option<&dyn NativeInstrumentClock>,
+        clock: Option<&dyn NativeInstrumentClock>,
         gains: &[NativeInstrumentOccurrenceGain],
         values: &dyn NativeParameterAutomation,
         resources: &dyn DeviceResources,
     ) {
-        self.render_block(events, frames, gains, Some(values), resources);
+        self.render_block(events, frames, gains, Some(values), clock, resources);
     }
 }
