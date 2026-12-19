@@ -42,7 +42,7 @@ mod editor;
 mod editor_backend;
 #[cfg(any(test, feature = "ui-test-support"))]
 mod test_temp;
-#[cfg(feature = "ui-test-support")]
+#[cfg(any(feature = "ui-test-support", all(test, feature = "ui-unit-tier")))]
 mod test_wait;
 pub use editor::parse_package_ui_json;
 pub use editor::screenshot_showcase::{
