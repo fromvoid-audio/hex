@@ -459,8 +459,9 @@ impl Render for CpuMeterView {
             self.secondary_color
         };
         let fill_alpha = if self.warning { 0.28 } else { 0.20 };
+        let inner_width = CPU_METER_WIDTH - 2.0; // one-pixel border on each side
         let fill_width = if self.fraction.is_finite() {
-            (CPU_METER_WIDTH * self.fraction).clamp(0.0, CPU_METER_WIDTH)
+            inner_width * self.fraction.clamp(0.0, 1.0)
         } else {
             0.0
         };
@@ -520,7 +521,18 @@ impl Render for CpuMeterView {
                         .bottom_0()
                         .left_0()
                         .w(px(fill_width))
-                        .bg(gpui::Hsla::from(rgb(fill_color)).alpha(fill_alpha)),
+                        .overflow_hidden()
+                        // GPUI masks are rectangular. Reveal a slice of the full
+                        // inner pill so small readings follow the curved edge.
+                        .child(
+                            div()
+                                .debug_selector(|| "cpu-load-fill".into())
+                                .w(px(inner_width))
+                                .h_full()
+                                .flex_shrink_0()
+                                .rounded_full()
+                                .bg(gpui::Hsla::from(rgb(fill_color)).alpha(fill_alpha)),
+                        ),
                 )
             })
             .child(

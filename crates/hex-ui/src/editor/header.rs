@@ -292,6 +292,52 @@ mod ui_tests {
     }
 
     #[gpui::test]
+    fn cpu_meter_reveals_load_inside_both_rounded_caps(cx: &mut TestAppContext) {
+        let (handle, editor) = super::super::clip_drag_ui_test::editor_window(
+            cx,
+            Project::new(48_000).expect("project"),
+            Arc::default(),
+        );
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        for elapsed in [10, 16, 98, 110] {
+            editor.update(&mut visual, |view, cx| {
+                let sample = crate::editor::cpu_meter::CpuSample {
+                    elapsed,
+                    budget: 100,
+                    peak: 0,
+                    frames: 256,
+                    rate: 48_000,
+                };
+                // A fresh source avoids smoothing between independent readings.
+                view.diagnostics
+                    .cpu_meter
+                    .observe(Some((elapsed, sample, 0)), std::time::Instant::now());
+                cx.notify();
+            });
+            visual.run_until_parked();
+            let bounds = visual.debug_bounds("editor-cpu-meter").expect("cpu meter");
+            let fill = visual.debug_bounds("cpu-load-fill").expect("load fill");
+            assert_eq!(fill, bounds.inset(px(1.0)));
+            let (corners, mask) = visual
+                .rendered_surface_geometry("cpu-load-fill")
+                .expect("painted load");
+            let scaled = fill.scale(visual.update(|window, _| window.scale_factor()));
+            let radius = f64::from(scaled.size.height) / 2.0;
+            for corner in [
+                corners.top_left,
+                corners.bottom_left,
+                corners.top_right,
+                corners.bottom_right,
+            ] {
+                assert!(f64::from(corner) >= radius);
+            }
+            let expected = f64::from(scaled.size.width) * elapsed.min(100) as f64 / 100.0;
+            // GPUI snaps the clip edge to a physical pixel.
+            assert!((f64::from(mask.size.width) - expected).abs() <= 1.0);
+        }
+    }
+
+    #[gpui::test]
     fn cpu_meter_click_resets_the_visible_overload(cx: &mut TestAppContext) {
         let (handle, editor) = super::super::clip_drag_ui_test::editor_window(
             cx,
