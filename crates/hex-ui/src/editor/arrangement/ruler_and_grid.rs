@@ -12,6 +12,14 @@ pub(in crate::editor) const ARRANGEMENT_RULER_HEIGHT: f32 = 19.0;
 pub(in crate::editor) const ARRANGEMENT_RULER_CONTROL_HEIGHT: f32 = 16.0;
 pub(in crate::editor) const ELAPSED_ROW_HEIGHT: f32 = 7.0;
 const ELAPSED_FONT_SIZE: f32 = 6.0;
+const BEAT_FONT_SIZE: f32 = 10.0;
+
+// Keep the grid mark at its frame, but never show a partial time or bar number.
+// Ioskeley Mono advances 0.6 em per glyph. The tick and inset take 1 + 4 px.
+fn fitting_label(label: &str, remaining: f32, font_size: f32) -> &str {
+    let width = 5.0 + label.chars().count() as f32 * font_size * 0.6;
+    if width <= remaining { label } else { "" }
+}
 
 impl EditorView {
     pub(super) fn ruler(
@@ -44,16 +52,19 @@ impl EditorView {
                 .into_iter()
                 .filter_map(|tick| {
                     let x = viewport.fraction(tick.frame)?;
+                    let label =
+                        fitting_label(&tick.label, (1.0 - x) * ruler_width, ELAPSED_FONT_SIZE);
                     crate::editor::timeline_strip::ruler_tick(
                         active_theme,
                         x,
-                        tick.label,
+                        label,
                         false,
                         false,
                         false,
                     )
                     .map(|tick_view| {
                         tick_view
+                            .when(label.is_empty(), |tick| tick.pl_0())
                             .pb_0()
                             .text_size(px(ELAPSED_FONT_SIZE))
                             .line_height(px(ELAPSED_FONT_SIZE))
@@ -68,22 +79,26 @@ impl EditorView {
             .min_h_0()
             .children(ruler_ticks.iter().filter_map(|tick| {
                 let x = viewport.fraction(tick.frame)?;
+                let label = fitting_label(&tick.label, (1.0 - x) * ruler_width, BEAT_FONT_SIZE);
                 crate::editor::timeline_strip::ruler_tick(
                     active_theme,
                     x,
-                    &tick.label,
+                    label,
                     tick.bar_start,
                     tick.meter_marker,
                     tick.fragmentary_bar,
                 )
                 .map(|tick_view| {
                     tick_view
+                        .when(label.is_empty(), |tick| tick.pl_0())
                         .pb_0()
-                        .line_height(px(10.0))
+                        .text_size(px(BEAT_FONT_SIZE))
+                        .line_height(px(BEAT_FONT_SIZE))
                         .debug_selector(move || format!("ruler-tick-{}", tick.frame))
                 })
             }));
         let labels = div()
+            .overflow_hidden()
             .absolute()
             .inset_0()
             .flex()
