@@ -207,7 +207,6 @@ fn default_palette_keeps_the_four_shipped_roles_and_readable_derived_tokens() {
     );
     assert_eq!(track_selection_fill(theme), 0xa4ccd7);
     assert_eq!(workspace_panel_style(theme).surface, 0x202020);
-    assert_eq!(workspace_panel_style(theme).border, 0x363636);
     assert_eq!(workspace_gutter_fill(theme), 0x121212);
     assert_eq!(theme.color(PaletteRole::ClipOutline), 0x000000);
     assert!(colors_are_legible(defaults));

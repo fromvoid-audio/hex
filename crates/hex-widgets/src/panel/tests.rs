@@ -32,15 +32,9 @@ impl Render for Fixture {
                     .size_full(),
                 ),
         );
-        panel_frame(
-            PanelStyle {
-                surface: 0x202020,
-                border: 0x363636,
-            },
-            content,
-        )
-        .debug_selector(|| "panel".into())
-        .size_full()
+        panel_frame(PanelStyle { surface: 0x202020 }, content)
+            .debug_selector(|| "panel".into())
+            .size_full()
     }
 }
 
@@ -72,10 +66,7 @@ fn rounded_panel_contains_oversized_paint_and_hits_at_both_sizes(cx: &mut TestAp
         ] {
             assert_eq!(radius, px(4.0).scale(scale));
         }
-        assert_eq!(
-            visual.rendered_border("panel").unwrap().0,
-            rgb(0x363636).into()
-        );
+        assert!(visual.rendered_border("panel").is_none());
         let inner = mask.get();
         assert_eq!(inner.origin, panel.origin + point(px(4.0), px(4.0)));
         assert_eq!(inner.size, panel.size - size(px(8.0), px(8.0)));

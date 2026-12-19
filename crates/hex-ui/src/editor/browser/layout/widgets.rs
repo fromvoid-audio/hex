@@ -138,7 +138,7 @@ pub(super) fn picker_row(active_theme: theme::ActiveTheme, active: bool, missing
 }
 
 // Keep the full capture gutter independent of its visible separator. The leading
-// line adjoins the existing 1px panel border without consuming layout width.
+// line sits alongside the panel without consuming layout width.
 pub(in crate::editor::browser) fn resize_divider_line(
     active_theme: theme::ActiveTheme,
     group: &'static str,

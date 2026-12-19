@@ -2,14 +2,12 @@
 use gpui::{Div, IntoElement, div, prelude::*, px, rgb};
 
 pub const PANEL_FRAME_RADIUS: f32 = 4.0;
-/// Complete surround per edge, including the one-pixel outline.
+/// Padding per edge keeps content inside the rounded corners.
 pub const PANEL_FRAME_INSET: f32 = 4.0;
-pub const PANEL_FRAME_BORDER_WIDTH: f32 = 1.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct PanelStyle {
     pub surface: u32,
-    pub border: u32,
 }
 
 /// A rounded shell around one rectangular content viewport. Callers own its size.
@@ -21,9 +19,7 @@ pub fn panel_frame(style: PanelStyle, content: impl IntoElement) -> Div {
         .min_h_0()
         .flex()
         .rounded(px(PANEL_FRAME_RADIUS))
-        .border(px(PANEL_FRAME_BORDER_WIDTH))
-        .border_color(rgb(style.border))
-        .p(px(PANEL_FRAME_INSET - PANEL_FRAME_BORDER_WIDTH))
+        .p(px(PANEL_FRAME_INSET))
         .bg(rgb(style.surface))
         .child(
             div()
