@@ -484,12 +484,12 @@ impl EditorView {
                     && !view.edit_pending()
                     && !view.has_blocking_overlay();
                 view.clear_browser_audio_drag(drag);
-                if current {
-                    view.import_reference_track_path(drag.path.clone(), cx);
-                } else {
+                if !current {
                     view.error =
                         Some("reference drop canceled · try dragging the file again".into());
                     cx.notify();
+                } else if view.import_reference_track_path(drag.path.clone(), cx) {
+                    view.stop_browser_preview_for_drop();
                 }
             }))
             .on_drop(cx.listener(|view, paths: &ExternalPaths, _, cx| {

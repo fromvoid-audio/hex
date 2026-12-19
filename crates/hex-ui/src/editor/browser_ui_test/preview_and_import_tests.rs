@@ -1057,8 +1057,10 @@ fn middle_drag_pans_both_arrangement_axes_until_release(cx: &mut TestAppContext)
 #[gpui::test]
 fn browser_audio_drag_loads_and_replaces_the_reference_without_arranging(cx: &mut TestAppContext) {
     use crate::editor::clip_drag_ui_test::pump_move;
+    use hex_audio::sample_preview::Phase;
 
-    let (handle, editor, directory, _) = browser_drag_project(cx, &Project::new(48_000).unwrap());
+    let (handle, editor, directory, path) =
+        browser_drag_project(cx, &Project::new(48_000).unwrap());
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |view, cx| view.open_reference_player(cx));
     visual.run_until_parked();
@@ -1078,13 +1080,26 @@ fn browser_audio_drag_loads_and_replaces_the_reference_without_arranging(cx: &mu
         });
         visual.simulate_mouse_move(destination, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
+        // The offline fixture has no device to start the row's pointer-down audition.
+        editor.update(&mut *visual, |view, _| {
+            view.accept_browser_sample_phase(Phase::Playing);
+            view.browser.playback_output = Some((1, 1));
+            view.browser.playback_path = Some(path.clone());
+        });
         if refresh {
             editor.update(&mut *visual, |view, _| view.browser.scans.generation += 1);
         }
         visual.simulate_mouse_up(destination, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
         editor.read_with(&*visual, |view, _| {
-            assert!(view.browser.active_audio_drag.is_none())
+            assert!(view.browser.active_audio_drag.is_none());
+            if refresh {
+                assert_eq!(view.browser.playback_phase, Phase::Playing);
+                assert_eq!(view.browser.playback_output, Some((1, 1)));
+            } else {
+                assert_eq!(view.browser.playback_phase, Phase::Idle);
+                assert!(view.browser.playback_output.is_none());
+            }
         });
     };
     let assert_reference = |visual: &VisualTestContext, expected: &str| {
