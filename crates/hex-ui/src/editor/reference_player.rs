@@ -329,10 +329,11 @@ impl EditorView {
         &mut self,
         path: PathBuf,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         self.device_panel.reference_player.error = None;
-        self.enqueue(Request::ImportReferenceTrack { path });
+        let admitted = self.enqueue(Request::ImportReferenceTrack { path });
         cx.notify();
+        admitted
     }
 
     fn refresh_project_insight_display(&mut self, cx: &mut Context<Self>) {
