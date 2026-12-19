@@ -15,6 +15,16 @@ pub struct TrackTemplate {
 impl Project {
     /// Capture authored device state only. The caller owns persistence and media.
     pub fn capture_track_template(&self, track: TrackId) -> Result<TrackTemplate, Invalid> {
+        self.capture_track_template_with_verified_originals(track, |_| None)
+    }
+
+    /// Resolve unstamped source identities from the control worker without
+    /// mutating the source track or excluding inactive comparison settings.
+    pub fn capture_track_template_with_verified_originals(
+        &self,
+        track: TrackId,
+        mut verified: impl FnMut(crate::AssetId) -> Option<crate::OriginalSourceFacts>,
+    ) -> Result<TrackTemplate, Invalid> {
         let row = self.track(track).ok_or(Invalid("missing template track"))?;
         if row.is_group() || row.is_frozen() {
             return Err(Invalid("choose an unfrozen regular track"));
@@ -32,7 +42,13 @@ impl Project {
             let section = row
                 .device_section(device.id())
                 .ok_or(Invalid("missing device section"))?;
-            units.push((section, self.capture_portable_device_unit(device.id())?));
+            units.push((
+                section,
+                self.capture_portable_device_unit_with_verified_originals(
+                    device.id(),
+                    &mut verified,
+                )?,
+            ));
         }
         TrackTemplate::new(units)
     }

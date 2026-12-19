@@ -81,6 +81,7 @@ impl EditorView {
         visible_change |= self.poll_background_import(cx);
         visible_change |= self.poll_audio_batch();
         visible_change |= self.drain_service_events_for_tick(cx);
+        visible_change |= self.poll_track_template_save();
         visible_change |= self.poll_transition(cx);
         visible_change |= self.poll_comparison(cx);
         // Preset publication is a worker barrier. Coalesce folder refreshes

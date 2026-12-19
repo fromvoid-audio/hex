@@ -87,6 +87,7 @@ pub(super) fn retire_failed_finalize_barriers(
             | Request::CompareDevice { .. }
             | Request::SaveDevicePreset { .. }
             | Request::SaveDeviceDefault { .. }
+            | Request::SaveTrackDefault { .. }
             | Request::SaveChainPreset { .. }
             | Request::SaveDeviceUnitPreset { .. }
             | Request::SaveDeviceUnitDefault { .. }

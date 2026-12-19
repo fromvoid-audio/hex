@@ -136,6 +136,7 @@ impl Request {
                 | Request::SaveDefaultTemplate
                 | Request::SaveDevicePreset { .. }
                 | Request::SaveDeviceDefault { .. }
+                | Request::SaveTrackDefault { .. }
                 | Request::SaveChainPreset { .. }
                 | Request::SaveDeviceUnitPreset { .. }
                 | Request::SaveDeviceUnitDefault { .. }

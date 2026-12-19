@@ -619,6 +619,39 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             }
         }
 
+        Request::SaveTrackDefault {
+            project_generation,
+            revision,
+            track,
+            root,
+            reply,
+        } => {
+            let doc = &ctx.worker.doc;
+            let revision = super::reconcile_barrier_revision(
+                revision,
+                ctx.meta.revision_before_request,
+                doc.revision,
+            );
+            if project_generation != doc.project_generation || revision != doc.revision {
+                ctx.outcome.error = Some("track changed · save the default again".into());
+            } else {
+                match preset::publish_track_default(&doc.session, track, &root) {
+                    Ok((template, warning)) => {
+                        let _ = reply.try_send(template.map(Arc::new));
+                        ctx.outcome.status = Some(
+                            if track.is_some() {
+                                "default track saved"
+                            } else {
+                                "default track cleared"
+                            }
+                            .into(),
+                        );
+                        ctx.outcome.error = warning;
+                    }
+                    Err(reason) => ctx.outcome.error = Some(reason),
+                }
+            }
+        }
         Request::SaveDeviceDefault { mut owner, root } => {
             owner.revision = super::reconcile_barrier_revision(
                 owner.revision,

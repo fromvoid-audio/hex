@@ -300,6 +300,15 @@ pub enum Request {
         owner: preset::Owner,
         root: PathBuf,
     },
+    /// Capture one regular track on the canonical worker. A successful save
+    /// returns the exact published preference once, before the terminal event.
+    SaveTrackDefault {
+        project_generation: u64,
+        revision: u64,
+        track: Option<hex_project::TrackId>,
+        root: PathBuf,
+        reply: std::sync::mpsc::SyncSender<Option<Arc<hex_project::TrackTemplate>>>,
+    },
     /// Save provider settings on the control worker, without changing the project.
     /// Root is the configured app data directory, never an external preset path.
     SaveDeviceDefault {

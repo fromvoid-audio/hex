@@ -370,6 +370,7 @@ impl WorkerLoop {
                 | Request::ReplaceNativeDevice { .. }
                 | Request::SamplerEdit(..)
                 | Request::SaveDeviceDefault { .. }
+                | Request::SaveTrackDefault { .. }
                 | Request::SaveDevicePreset { .. }
                 | Request::SaveDeviceUnitDefault { .. }
                 | Request::SaveChainPreset { .. }
