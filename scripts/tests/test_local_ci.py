@@ -4820,6 +4820,22 @@ class MergeBudgetAndPreflightTests(unittest.TestCase):
 
 
 class NextestRunnerTests(unittest.TestCase):
+    def test_full_workspace_runs_executables_and_doctests_once_per_backend(self):
+        for backend in ("nextest", "cargo"):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as directory:
+                runner = local_ci.LocalCiRunner(Path(directory), test_runner=backend)
+                steps = [step for step in local_ci.FULL_STEPS
+                         if step.argv[:2] == ("cargo", "test") and "--workspace" in step.argv]
+                commands = [runner._effective_step_argv(step) for step in steps]
+                docs = [argv for argv in commands if "--doc" in argv]
+                self.assertEqual(len(docs), 1)
+                self.assertEqual(docs[0][:2], ("cargo", "test"))
+                binaries = [argv for argv in commands if "--doc" not in argv]
+                self.assertEqual(len(binaries), 1)
+                self.assertIn("--tests", binaries[0])
+                self.assertEqual(binaries[0][1], "nextest" if backend == "nextest" else "test")
+                self.assertTrue(all(step.requires_tests for step in steps))
+
     def test_macos_serializes_only_nextest_launches(self):
         step = local_ci.Step("probe", ("cargo", "test", "--lib"), requires_tests=True)
         with tempfile.TemporaryDirectory() as directory:

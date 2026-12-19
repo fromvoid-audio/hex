@@ -15,6 +15,12 @@ partial feedback. Runner certification and reviewed change-based verification
 are distinct evidence routes under AGENTS.md; neither implies native acceptance.
 See [development-workflow.md](development-workflow.md).
 
+The full audit runs workspace test executables and workspace doctests as
+separate required steps. Nextest runs the executables when available.
+Cargo always runs the doctests, including compile-fail examples that
+guard API boundaries. To reproduce just the latter, run
+`cargo test --workspace --doc --locked`.
+
 ## Portable source checks
 
 From a clean checkout on Windows, run `py -3 scripts/portable-preflight.py`
