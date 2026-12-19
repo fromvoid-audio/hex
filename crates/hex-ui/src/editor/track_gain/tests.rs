@@ -1088,7 +1088,7 @@ fn volume_headers_fit_audio_midi_minimum_and_resized_rows_without_losing_control
                     "one filled field replaces the old separate rail/readout"
                 );
                 for prefix in [
-                    "gain-lane-show",
+                    "track-automation-toggle",
                     "track-mute",
                     "track-solo",
                     "track-return-sends",
@@ -1827,13 +1827,12 @@ fn lower_header_controls_keep_their_actions_without_selecting_background_track(
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.selected_track_ids(), [other]);
         });
-        // Automation deliberately selects its owner; retain that existing action.
-        let automation = bounds(&mut visual, "gain-lane-show", track).center();
+        let automation = bounds(&mut visual, "track-automation-toggle", track).center();
         visual.simulate_click(automation, Modifiers::default());
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
-            assert_eq!(view.tracks.gain_lane.track, Some(track));
-            assert_eq!(view.selected_track, Some(track));
+            assert!(view.tracks.automation_view.enabled);
+            assert_eq!(view.selected_track_ids(), [other]);
         });
     }
 }

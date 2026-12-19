@@ -585,7 +585,7 @@ pub(in crate::editor) fn format_sample_rate(sample_rate: u32) -> String {
 mod glyph_tests {
     use super::{ARRANGEMENT_VIEW_GLYPH, BROWSER_TOGGLE_GLYPH, CONSOLE_VIEW_GLYPH};
     use crate::editor::device_panel::VST3_EDITOR_GLYPH;
-    use crate::editor::tracks::{TRACK_GAIN_LANE_GLYPH, TRACK_RETURN_SENDS_GLYPH};
+    use crate::editor::tracks::TRACK_RETURN_SENDS_GLYPH;
     use crate::editor::transport::GLOBAL_AUTOMATION_GLYPH;
 
     #[test]
@@ -595,7 +595,6 @@ mod glyph_tests {
             ("arrangement view", ARRANGEMENT_VIEW_GLYPH),
             ("console view", CONSOLE_VIEW_GLYPH),
             ("global automation", GLOBAL_AUTOMATION_GLYPH),
-            ("track gain lane", TRACK_GAIN_LANE_GLYPH),
             ("track return sends", TRACK_RETURN_SENDS_GLYPH),
             ("vst3 editor", VST3_EDITOR_GLYPH),
         ];

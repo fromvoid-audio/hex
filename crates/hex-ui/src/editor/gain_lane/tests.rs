@@ -747,7 +747,9 @@ pub(in crate::editor) mod native {
         fixture.finish(cx);
     }
     #[gpui::test]
-    fn header_a_opens_selected_lane_and_retains_operable_rows(cx: &mut TestAppContext) {
+    fn header_automation_toggles_the_arrangement_without_opening_a_gain_editor(
+        cx: &mut TestAppContext,
+    ) {
         let (handle, entity, track) = window(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.simulate_resize(size(px(880.0), px(540.0)));
@@ -757,25 +759,28 @@ pub(in crate::editor) mod native {
             cx.notify();
         });
         visual.run_until_parked();
-        let selector = Box::leak(format!("gain-lane-show-{}", track.value()).into_boxed_str());
-        let bounds = visual.debug_bounds(selector).unwrap();
-        visual.simulate_mouse_down(bounds.center(), MouseButton::Left, Modifiers::default());
-        visual.simulate_mouse_up(bounds.center(), MouseButton::Left, Modifiers::default());
-        visual.run_until_parked();
-        assert!(visual.debug_bounds("gain-lane").is_some());
-        assert!(
-            visual
-                .debug_bounds("arrangement-content")
-                .unwrap()
-                .size
-                .height
-                > px(1.0)
-        );
-        entity.update(&mut visual, |view, _| {
-            assert_eq!(view.selected_track, Some(track));
-            assert!(!view.audio_detail.clip_view_open);
-            assert_eq!(view.tracks.gain_lane.selected, Some(BeatTime::from_raw(1)));
-        });
+        let selector =
+            Box::leak(format!("track-automation-toggle-{}", track.value()).into_boxed_str());
+        for enabled in [true, false] {
+            let button = visual.debug_bounds(selector).unwrap().center();
+            visual.simulate_click(button, Modifiers::default());
+            visual.run_until_parked();
+            entity.read_with(&visual, |view, _| {
+                assert_eq!(view.tracks.automation_view.enabled, enabled);
+                assert!(view.tracks.gain_lane.track.is_none());
+                assert!(view.audio_detail.clip_view_open);
+                assert_eq!(view.state.as_ref().unwrap().revision, 1);
+            });
+            assert!(visual.debug_bounds("gain-lane").is_none());
+            assert!(
+                visual
+                    .debug_bounds("arrangement-content")
+                    .unwrap()
+                    .size
+                    .height
+                    > px(1.0)
+            );
+        }
     }
     #[gpui::test]
     fn reopening_details_closes_local_lane_without_consuming_history(cx: &mut TestAppContext) {

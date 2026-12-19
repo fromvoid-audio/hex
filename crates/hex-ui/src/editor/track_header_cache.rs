@@ -39,6 +39,7 @@ struct HeaderKey {
     has_processing: bool,
     audio_armed: bool,
     sample_armed: bool,
+    automation_enabled: bool,
     resident_layout: bool,
     show_track_latency: bool,
     send_menu_open: bool,
@@ -316,6 +317,7 @@ impl EditorView {
                 .device_panel
                 .sample_recorder
                 .is_armed(self.project_generation, sample_source),
+            automation_enabled: self.tracks.automation_view.enabled,
             resident_layout: self.audio_pub.document_audio_mode
                 == hex_session::DocumentAudioMode::Resident,
             show_track_latency: self.diagnostics.show_track_latency,

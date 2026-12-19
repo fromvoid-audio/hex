@@ -80,6 +80,23 @@ impl TransportIcon {
 }
 
 impl EditorView {
+    pub(super) fn automation_toggle_style(
+        &self,
+        active_theme: theme::ActiveTheme,
+    ) -> (&'static str, hex_widgets::ActionStyle) {
+        let mut style = theme::action_style(active_theme);
+        if self.tracks.automation_view.enabled && self.mode == EditorMode::Arrangement {
+            let control = theme::control_style(active_theme);
+            (
+                "hide automation · a",
+                style.with_state_colors(control.accent, control.accent_text),
+            )
+        } else {
+            style.text = active_theme.color(theme::PaletteRole::Muted);
+            ("show automation · a", style)
+        }
+    }
+
     pub(super) fn transport(
         &mut self,
         tempo_control: &mut Option<super::tempo_input::Binding>,
@@ -102,18 +119,7 @@ impl EditorView {
             theme::PaletteRole::Muted
         });
         loop_style.hover_text = Some(loop_style.text);
-        let automation_active =
-            self.tracks.automation_view.enabled && self.mode == EditorMode::Arrangement;
-        let automation_hint = "automation view · a · all arrangement tracks · track gain";
-        let mut automation_style = theme::action_style(active_theme);
-        automation_style.text = active_theme.color(theme::PaletteRole::Muted);
-        if automation_active {
-            let style = theme::control_style(active_theme);
-            automation_style.background = style.accent;
-            automation_style.text = style.accent_text;
-            automation_style.hover_background = style.accent;
-            automation_style.hover_text = Some(style.accent_text);
-        }
+        let (automation_hint, automation_style) = self.automation_toggle_style(active_theme);
         let keyboard_description = format!(
             "computer midi keyboard · m · base midi {} · velocity {} · z/x octave · c/v velocity",
             self.recording.computer_keyboard.base_pitch, self.recording.computer_keyboard.velocity
